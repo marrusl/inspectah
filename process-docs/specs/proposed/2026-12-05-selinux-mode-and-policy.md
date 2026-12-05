@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-05 |
-| Status | Proposed. The decisions in § 4.1 are Mark Russell's (2026-12-04 and 2026-12-05). Each item in § 4.2 is proposed, for Mark to confirm; items marked *writer's call* were not put to him in the brainstorm. |
+| Status | Approved by Mark Russell, 2026-12-05. The decisions in § 4.1 are Mark Russell's (2026-12-04 and 2026-12-05). |
 | Release | 0.9.1-beta.1 (the tag waits on this spec, 2026-12-05). |
 | Scope | What the scan records about the SELinux mode a host boots with; the base image's SELinux configuration and local policy store, read from the baseline container; carrying hand-built policy modules and permissive domains; reading port labels from the policy store; what the Containerfile writes for the mode and the local policy; which SELinux kernel arguments the kargs.d file carries; the fleet rule for mode. |
 | Out of scope | The `--in-place` scan mode (§ 12.2 records an input). Booleans, file contexts and ports beyond what changes here: the one-`RUN` grouping and the install-line rule are the Containerfile simplification spec's (§ 2 below). The refine UI. |
@@ -69,25 +69,22 @@ This spec lands in the same release and the same schema change (§ 6.4). It take
 9. **Standing rules:** gather, don't guard (Mark Russell, 2026-12-05). Cut edge cases that keep failing review when the common case stays easy (Mark Russell, 2026-11-29). No backwards-compatibility promise before 1.0: no compat code, the schema version goes up, re-scan (Mark Russell, 2026-11-20).
 10. **Local label rules are replayed whole, in the host's order, and never compared against the base.** This narrows decision 6's "settings the base already holds are not rendered" (Mark Russell, 2026-12-05). Where two local expressions match one path the newer wins, and `-a` on a key already present modifies it in place (§ 3). So the base's own local label rules stay older than every carried rule, and a carried rule that overlaps one wins whatever the host's order was; leaving out the ones the base holds does not change that, and planning around it would take the delete-and-re-add logic decision 6 removed with the script. No RHEL base holds a local label rule (§ 3), so on them the replay reproduces the host's order exactly. A base that does hold one gets one comment, that its precedence against the carried rules is not planned, and an audit row. Subtraction still applies to booleans, equivalences, ports and modules, where leaving out what the base holds changes nothing.
 11. **Every host-derived token the policy `RUN` writes is a checked value** (§ 7.2), at the render for every kind and, for module names, at deserialization too (Mark Russell, 2026-12-05).
-
-### 4.2 Proposed, for Mark to confirm
-
-- **A. Record what decides the boot mode**, as an enum, not a string: `SELINUX=` and `SELINUXTYPE=` from `/etc/selinux/config`, `selinux=` and `enforcing=` from `/proc/cmdline`, and `getenforce`. § 6.1.
-- **B. The decision follows the mode the host boots with** (config plus kernel arguments, § 6.1's table). A runtime-only difference, such as `setenforce 0` on a host configured enforcing, leaves the image enforcing and is an audit row.
-- **C. Mode lines.** An enforcing host gets nothing about mode. A permissive or disabled host gets one `sed` on `SELINUX=` in `/etc/selinux/config`, first in the policy `RUN`, with the teaching comment; disabled adds the relabel paragraph (data under `/var`, `restorecon -RF`, done while permissive, `/.autorelabel` does not work here). The config file rather than a kernel argument, because it is the line a person writes and deleting it is the obvious way back. *Writer's call within C:* the `sed` is written whenever the mode the hosts call for differs from the base's `SELINUX=`, so a base that ever ships permissive gets `SELINUX=enforcing` for an enforcing host by the same line. A base with no `SELINUX=` line gets no `sed`: a comment says the image's mode is not set and which mode the hosts call for, and an audit row. A base whose own kargs.d sets `selinux=` or `enforcing=` gets a comment naming them, since they override the config line, and an audit row; inspectah does not remove them.
-- **D. Never write `SELINUX=disabled` or `selinux=0` into an image.** A disabled image leaves the derived layers unlabeled and the host cannot repair `/usr` (§ 3).
-- **E. The kargs.d file leaves out `selinux=`, `enforcing=` and `autorelabel`.** The mode is expressed once, by the config line: a carried `enforcing=0` would silently override both that line and an admin's later edit, a carried `selinux=0` would boot every host disabled, against D, and a persistent `autorelabel` relabels and reboots on every boot. When the host had `selinux=` or `enforcing=`, the mode comment says the image does not carry it; `autorelabel` gets an audit row. *Writer's call:* adding `autorelabel` to the two names put to Mark.
-- **F. Fleet.** If any host boots non-enforcing, the image boots permissive, and the audit report names those hosts; if any boots disabled, the comment carries the relabel paragraph. *Writer's call:* the disabled half.
-- **G. Port labels come from the policy store file** (`active/ports.local`), not `semanage port -l -C`, which reports nothing, silently, on a host without `semanage`.
-- **H. A host setting the base already holds is not rendered.** "Already holds", per kind: a boolean, same name and value in the base's `booleans.local`; an equivalence, same subject and target in `file_contexts.subs` or `subs_dist`; a port, same protocol, port and type in `ports.local`; a module, permissive domains included (proposal I), same name with the same CIL as the base's copy in effect at a local priority. Label rules are not subtracted (decision 10). *Writer's call:* a carried module whose name is in the base's module inventory (§ 6.2: every name in effect at a local priority, generated ones included, and every name the base turned off) and that the base does not hold is **not** carried: the render writes a comment naming it and why, and an audit row. With other content in the base, `semodule -i` would replace the base's module with no error, dropping whatever the base needed it for; with the name turned off in the base, it would install the host's module turned off, with only a warning. Both are silent hazards, so decision 6 makes them comments.
-- **I. A permissive domain is the module `semanage permissive -a` writes.** A carried module named `permissive_T` whose CIL, trimmed, is exactly `(typepermissive T)`, with `T` a valid CIL name, renders as `semanage permissive -a T`, which writes that same module. Any other module, including a hand-named one holding only a `typepermissive`, is loaded with `semodule -i` under its own name. Since the image installs the module name the host had, every name check (proposal H, proposal P) runs on one namespace, before the render decides which line to write. A `typepermissive` anywhere in a carried module is named in the comment and the audit report (§ 7.3).
-- **J. `semodule -d` disabled modules: unchanged** (FIXME and a commented command).
-- **K. In-place migration** (the host's `/etc/selinux/config` wins the `/etc` merge) is recorded as an input for the `--in-place` spec (§ 12.2), not designed here.
-- **L. Mode not read** (*writer's call*). A host whose `booted()` is `None` does not count. When no host counts, the image keeps the base's mode (`ImageMode::KeepBase`, § 7.1), nothing is written, and the audit report says the mode was not read; a base configured disabled is the one exception, and gets permissive (decision 1, proposal D). In a fleet, the hosts that count decide, and the audit report names the rest. An unread value is not evidence the host was not enforcing.
-- **M. Another policy type** (*writer's call*). A host whose `SELINUXTYPE` is not the base's (`mls`, `minimum`) gets one FIXME line naming both; its settings are still written and fail loudly if the base's policy lacks them.
-- **N. The README stops coupling `--enforce-container-sigpolicy` to SELinux** (*writer's call*). The condition has never been true on a real scan (§ 3), so removing it and the flag changes no real output; whether to recommend the flag at all is § 12.1.
-- **O. Module text travels in the snapshot** (*writer's call*), scrubbed by the file-content redaction pass; a module whose text redaction changed is not carried. § 6.3.
-- **P. A fleet's modules** (*writer's call*): same name and same CIL on every host that has it, carried once; same name and different CIL, not carried, with a FIXME naming the hosts on each side, as a boolean conflict is today. A conflict keeps each variant's digest and hosts, so merging an aggregate again gives what merging its hosts directly gives.
+12. **Record what decides the boot mode**, as an enum, not a string: `SELINUX=` and `SELINUXTYPE=` from `/etc/selinux/config`, `selinux=` and `enforcing=` from `/proc/cmdline`, and `getenforce`. § 6.1 (Mark Russell, 2026-12-05).
+13. **The decision follows the mode the host boots with** (config plus kernel arguments, § 6.1's table). A runtime-only difference, such as `setenforce 0` on a host configured enforcing, leaves the image enforcing and is an audit row (Mark Russell, 2026-12-05).
+14. **Mode lines.** An enforcing host gets nothing about mode. A permissive or disabled host gets one `sed` on `SELINUX=` in `/etc/selinux/config`, first in the policy `RUN`, with the teaching comment; disabled adds the relabel paragraph (data under `/var`, `restorecon -RF`, done while permissive, `/.autorelabel` does not work here). The config file rather than a kernel argument, because it is the line a person writes and deleting it is the obvious way back. The `sed` is written whenever the mode the hosts call for differs from the base's `SELINUX=`, so a base that ever ships permissive gets `SELINUX=enforcing` for an enforcing host by the same line. A base with no `SELINUX=` line gets no `sed`: a comment says the image's mode is not set and which mode the hosts call for, and an audit row. A base whose own kargs.d sets `selinux=` or `enforcing=` gets a comment naming them, since they override the config line, and an audit row; inspectah does not remove them (Mark Russell, 2026-12-05).
+15. **Never write `SELINUX=disabled` or `selinux=0` into an image.** A disabled image leaves the derived layers unlabeled and the host cannot repair `/usr` (§ 3) (Mark Russell, 2026-12-05).
+16. **The kargs.d file leaves out `selinux=`, `enforcing=` and `autorelabel`.** The mode is expressed once, by the config line: a carried `enforcing=0` would silently override both that line and an admin's later edit, a carried `selinux=0` would boot every host disabled, against decision 15, and a persistent `autorelabel` relabels and reboots on every boot. When the host had `selinux=` or `enforcing=`, the mode comment says the image does not carry it; `autorelabel` gets an audit row (Mark Russell, 2026-12-05).
+17. **Fleet.** If any host boots non-enforcing, the image boots permissive, and the audit report names those hosts; if any boots disabled, the comment carries the relabel paragraph (Mark Russell, 2026-12-05). Mark accepts this rule for now; he expects fleet mode to become majority rule, with an override in refine (§ 12.4) (Mark Russell, 2026-12-05).
+18. **Port labels come from the policy store file** (`active/ports.local`), not `semanage port -l -C`, which reports nothing, silently, on a host without `semanage` (Mark Russell, 2026-12-05).
+19. **A host setting the base already holds is not rendered.** "Already holds", per kind: a boolean, same name and value in the base's `booleans.local`; an equivalence, same subject and target in `file_contexts.subs` or `subs_dist`; a port, same protocol, port and type in `ports.local`; a module, permissive domains included (decision 20), same name with the same CIL as the base's copy in effect at a local priority. Label rules are not subtracted (decision 10). A carried module whose name is in the base's module inventory (§ 6.2: every name in effect at a local priority, generated ones included, and every name the base turned off) and that the base does not hold is **not** carried: the render writes a comment naming it and why, and an audit row. With other content in the base, `semodule -i` would replace the base's module with no error, dropping whatever the base needed it for; with the name turned off in the base, it would install the host's module turned off, with only a warning. Both are silent hazards, so decision 6 makes them comments (Mark Russell, 2026-12-05).
+20. **A permissive domain is the module `semanage permissive -a` writes.** A carried module named `permissive_T` whose CIL, trimmed, is exactly `(typepermissive T)`, with `T` a valid CIL name, renders as `semanage permissive -a T`, which writes that same module. Any other module, including a hand-named one holding only a `typepermissive`, is loaded with `semodule -i` under its own name. Since the image installs the module name the host had, every name check (decisions 19 and 27) runs on one namespace, before the render decides which line to write. A `typepermissive` anywhere in a carried module is named in the comment and the audit report (§ 7.3) (Mark Russell, 2026-12-05).
+21. **`semodule -d` disabled modules: unchanged** (FIXME and a commented command) (Mark Russell, 2026-12-05).
+22. **In-place migration** (the host's `/etc/selinux/config` wins the `/etc` merge) is recorded as an input for the `--in-place` spec (§ 12.2), not designed here (Mark Russell, 2026-12-05).
+23. **Mode not read.** A host whose `booted()` is `None` does not count. When no host counts, the image keeps the base's mode (`ImageMode::KeepBase`, § 7.1), nothing is written, and the audit report says the mode was not read; a base configured disabled is the one exception, and gets permissive (decisions 1 and 15). In a fleet, the hosts that count decide, and the audit report names the rest. An unread value is not evidence the host was not enforcing (Mark Russell, 2026-12-05).
+24. **Another policy type.** A host whose `SELINUXTYPE` is not the base's (`mls`, `minimum`) gets one FIXME line naming both; its settings are still written and fail loudly if the base's policy lacks them (Mark Russell, 2026-12-05).
+25. **The README stops coupling `--enforce-container-sigpolicy` to SELinux.** The condition has never been true on a real scan (§ 3), so removing it and the flag changes no real output; whether to recommend the flag at all is § 12.1 (Mark Russell, 2026-12-05).
+26. **Module text travels in the snapshot**, scrubbed by the file-content redaction pass; a module whose text redaction changed is not carried. § 6.3 (Mark Russell, 2026-12-05).
+27. **A fleet's modules:** same name and same CIL on every host that has it, carried once; same name and different CIL, not carried, with a FIXME naming the hosts on each side, as a boolean conflict is today. A conflict keeps each variant's digest and hosts, so merging an aggregate again gives what merging its hosts directly gives (Mark Russell, 2026-12-05).
 
 ## 5. Approaches considered
 
@@ -99,7 +96,7 @@ This spec lands in the same release and the same schema change (§ 6.4). It take
 
 **Mode**
 
-1. **`SELINUX=permissive` in the image's config.** **Picked** (decision 2, proposal C).
+1. **`SELINUX=permissive` in the image's config.** **Picked** (decisions 2 and 14).
 2. **`enforcing=0` in `/usr/lib/bootc/kargs.d/`.** Rejected: it silently overrides an admin who later sets enforcing in the config, and its removal semantics across image updates are bootc's, not the admin's.
 3. **Enforcing, with a loud comment listing the risk.** Rejected by decision 1. It is the strongest alternative for redeployed servers with no carried `/var`, and § 13 keeps it as such.
 4. **A commented `sed` line.** Rejected by decision 2.
@@ -197,7 +194,7 @@ pub struct BaseSelinux {
     /// `ports.local`.
     pub port_labels: BTreeSet<PortLabelKey>,
     /// The module inventory every carried module's name is checked
-    /// against (proposal H), by name: each name whose copy in effect is at
+    /// against (decision 19), by name: each name whose copy in effect is at
     /// a local priority, permissive domains and the generated
     /// `extra_varrun` and `extra_binsbin` included, and each name in
     /// `modules/disabled/`, at whatever priority.
@@ -234,13 +231,13 @@ pub struct SelinuxSection {
     /// Was `mode: String` (getenforce's output).
     pub mode: SelinuxModes,
     /// Was `Vec<String>` of names. Each module whose copy in effect is at
-    /// a local priority, permissive domains included (proposal I).
+    /// a local priority, permissive domains included (decision 20).
     pub custom_modules: Vec<LocalModule>,
     /// A fleet's modules whose CIL differs between hosts. Empty for a host.
     pub module_conflicts: Vec<SelinuxModuleConflict>,
     // disabled_modules, boolean_overrides, boolean_conflicts,
     // fcontext_rules, fcontext_source, fips_mode, port_labels: unchanged
-    // types; port_labels now read from ports.local (proposal G).
+    // types; port_labels now read from ports.local (decision 18).
 }
 
 /// A module name libsemanage accepts (`is_module_name`). Deserializes only
@@ -252,14 +249,14 @@ pub struct LocalModule {
     pub name: ModuleName,
     /// Its decompressed CIL from the policy store, after redaction.
     pub cil: String,
-    /// Whether redaction changed `cil` (proposal O).
+    /// Whether redaction changed `cil` (decision 26).
     pub redacted: bool,
     pub aggregate: Option<AggregatePrevalence>,
 }
 
 impl LocalModule {
     /// `Some(T)` for the module `semanage permissive -a T` writes
-    /// (proposal I).
+    /// (decision 20).
     pub fn permissive_type(&self) -> Option<&str>;
     /// What its `typepermissive` statements establish without evaluating
     /// CIL (§ 7.3).
@@ -289,11 +286,11 @@ pub struct ModuleVariant {
 }
 ```
 
-**Collection.** `collect_custom_modules` keeps its store walk and its warnings, and widens the walk to every priority directory, so it can choose each name's copy in effect (§ 3) before anything else: a name in `modules/disabled/` goes to `disabled_modules` as today (proposal J); otherwise the highest-priority copy is in effect, and only when that copy is at a local priority, and not generated, is the module recorded. A local copy below the one in effect does nothing on the host, so it is not carried and is a scan warning naming the module and both priorities, which the audit report lists. The recorded module's `cil` is read through `PolicyStore::join`, decompressed when the file starts with the bzip2 magic. A module over the read cap, whose file cannot be read, or whose name fails `is_module_name` is not recorded and is a scan warning naming the module (escaped), never the store's path. The base's inventory (§ 6.2) comes from the same function without the generated filter, its disabled names kept as `BaseModule::Disabled`. `collect_port_labels` reads `ports.local` (`portcon <protocol> <port or low-high> <context>` lines); an unreadable file is a scan warning, an absent one means none. The `chroot semanage port -l -C` call and `parse_semanage_ports` go.
+**Collection.** `collect_custom_modules` keeps its store walk and its warnings, and widens the walk to every priority directory, so it can choose each name's copy in effect (§ 3) before anything else: a name in `modules/disabled/` goes to `disabled_modules` as today (decision 21); otherwise the highest-priority copy is in effect, and only when that copy is at a local priority, and not generated, is the module recorded. A local copy below the one in effect does nothing on the host, so it is not carried and is a scan warning naming the module and both priorities, which the audit report lists. The recorded module's `cil` is read through `PolicyStore::join`, decompressed when the file starts with the bzip2 magic. A module over the read cap, whose file cannot be read, or whose name fails `is_module_name` is not recorded and is a scan warning naming the module (escaped), never the store's path. The base's inventory (§ 6.2) comes from the same function without the generated filter, its disabled names kept as `BaseModule::Disabled`. `collect_port_labels` reads `ports.local` (`portcon <protocol> <port or low-high> <context>` lines); an unreadable file is a scan warning, an absent one means none. The `chroot semanage port -l -C` call and `parse_semanage_ports` go.
 
 **Redaction.** The classifier in `render/mod.rs` gains: `mode`, exempt (enums, booleans, host names, a policy type name); `custom_modules[].name`, exempt (module names, as today); `cil`, **scrubbed by the file-content pass**: `redact()` runs `scan_and_redact_scrubbed_field` over each module's text keyed by `selinux/modules/<name>.cil`, as it does over `config.files[].content`, and sets `redacted` when that pass changed the text, by a numbered token or by the URL credential mask `[REDACTED]`; `redacted`, exempt; `module_conflicts`, exempt (module names, digests, host names); `baseline.selinux`, exempt (read from the base image, not the host). One function, `module_is_redacted`, answers for staging and for the render: `redacted`, or a CIL that holds either placeholder form, which covers a snapshot redacted elsewhere. A redacted module is not staged and not loaded (§ 7.2): a placeholder is not policy, and `[REDACTED]` inside a `filecon` path is still a valid regex.
 
-**Fleet.** `merge_selinux_sections` builds `SelinuxModes::Fleet` from every host's facts in place of `most_prevalent_scalar` on `mode`, and merges modules by name and CIL digest (proposal P), as `merge_selinux_booleans` merges booleans: every input's `custom_modules` (one host, or its aggregate's hosts) and every input's `module_conflicts` variants feed one map of name to digest to hosts; a name with one digest is a module, carried, with its hosts; a name with more is a conflict with every variant. `merge(merge(A, B), C)` therefore equals the direct merge of the three. `redacted` holds for a merged module when it held on any input. The base facts come from the aggregate's one baseline input (the approved spec's proposal K).
+**Fleet.** `merge_selinux_sections` builds `SelinuxModes::Fleet` from every host's facts in place of `most_prevalent_scalar` on `mode`, and merges modules by name and CIL digest (decision 27), as `merge_selinux_booleans` merges booleans: every input's `custom_modules` (one host, or its aggregate's hosts) and every input's `module_conflicts` variants feed one map of name to digest to hosts; a name with one digest is a module, carried, with its hosts; a name with more is a conflict with every variant. `merge(merge(A, B), C)` therefore equals the direct merge of the three. `redacted` holds for a merged module when it held on any input. The base facts come from the aggregate's one baseline input (the approved spec's proposal K).
 
 ### 6.4 Schema
 
@@ -308,7 +305,7 @@ One change with the approved spec's schema 37, since both land in 0.9.1-beta.1: 
 /// read by the Containerfile, audit report, HTML report and README.
 pub enum ImageMode {
     /// No host's mode was read: the image keeps the base's `SELINUX=` and
-    /// nothing is written (proposal L).
+    /// nothing is written (decision 23).
     KeepBase,
     /// Every host whose mode was read boots enforcing.
     Enforcing,
@@ -320,9 +317,9 @@ pub enum ImageMode {
 }
 ```
 
-No host read gives `KeepBase`, or `Permissive` on a base configured disabled. `SELINUX=disabled` has no variant, so no render path can write it (proposal D). The `sed` is written when the variant is not `KeepBase` and its word differs from `baseline.selinux.configured`; with no `baseline`, the base is taken to be enforcing; with a `baseline` whose `configured` is `None`, the C comment replaces the `sed`. When `baseline.selinux.kernel_args` is not empty, one comment names them and says they decide the mode on every host this image installs, whatever the config line says.
+No host read gives `KeepBase`, or `Permissive` on a base configured disabled. `SELINUX=disabled` has no variant, so no render path can write it (decision 15). The `sed` is written when the variant is not `KeepBase` and its word differs from `baseline.selinux.configured`; with no `baseline`, the base is taken to be enforcing; with a `baseline` whose `configured` is `None`, the C comment replaces the `sed`. When `baseline.selinux.kernel_args` is not empty, one comment names them and says they decide the mode on every host this image installs, whatever the config line says.
 
-**Kernel arguments.** A `KARGS_SELINUX_NAMES` list (`selinux`, `enforcing`, `autorelabel`) beside `KARGS_BOOTLOADER_NAMES` in `render/safety.rs`, filtered in `operator_kargs`, so these are neither carried, owed nor counted as unwritable (proposal E).
+**Kernel arguments.** A `KARGS_SELINUX_NAMES` list (`selinux`, `enforcing`, `autorelabel`) beside `KARGS_BOOTLOADER_NAMES` in `render/safety.rs`, filtered in `operator_kargs`, so these are neither carried, owed nor counted as unwritable (decision 16).
 
 ### 7.2 The policy `RUN`
 
@@ -334,9 +331,9 @@ Order, each part only when it has something to say:
 4. Equivalences, the render's `/srv` one first, then the host's in store order.
 5. Label rules, all of the host's, in store order (decision 10).
 6. `semanage port -a`, in store order.
-7. `semanage permissive -a`, one per domain (proposal I): last, because a domain can come from a module.
+7. `semanage permissive -a`, one per domain (decision 20): last, because a domain can come from a module.
 
-**Modules.** Each carried module is the copy in effect on the host (§ 6.3), so plain `semodule -i` installs it at 400, where it is in effect in the image too: above the base's own copies at 100 and 200; any name in the base's inventory (§ 6.2) is caught by proposal H first. This is read from libsemanage's selection rule, not measured. Module files are staged by both export paths at `selinux/modules/<name>.cil` and copied by one `COPY selinux/modules/ /tmp/selinux-modules/` directly before the `RUN`. A module that is not carried (a name in the base's inventory with different CIL, a name the base turned off, a fleet conflict, `module_is_redacted`) is not staged, and gets one comment line naming it and why, and an audit row; for the last, the comment says `semodule -c -E <name>` on the host writes it. Disabled modules keep today's lines (proposal J).
+**Modules.** Each carried module is the copy in effect on the host (§ 6.3), so plain `semodule -i` installs it at 400, where it is in effect in the image too: above the base's own copies at 100 and 200; any name in the base's inventory (§ 6.2) is caught by decision 19 first. This is read from libsemanage's selection rule, not measured. Module files are staged by both export paths at `selinux/modules/<name>.cil` and copied by one `COPY selinux/modules/ /tmp/selinux-modules/` directly before the `RUN`. A module that is not carried (a name in the base's inventory with different CIL, a name the base turned off, a fleet conflict, `module_is_redacted`) is not staged, and gets one comment line naming it and why, and an audit row; for the last, the comment says `semodule -c -E <name>` on the host writes it. Disabled modules keep today's lines (decision 21).
 
 **Command safety** (decision 11). Every comment line goes through `join_lines`, which escapes what could end a comment, so host names, module names and types in comments are inert. A host-derived token in an instruction is checked, never escaped (`containerfile-value-quoting.md`), at render, where an imported snapshot passes as well as a collected one:
 
@@ -425,7 +422,7 @@ A carried module whose `permissive_effects` names types gets one more sentence: 
 
 - **Audit report:** the Mode row gives the booted mode, how it was set (config, kernel argument) and the image's mode; a row when `running` differs from `booted`; a row for mode not read (in a fleet, naming the hosts), another policy type, a left-out `autorelabel`, a base with no `SELINUX=` line, the base's own SELinux kernel arguments, the base's own label rules, each hazard, each base-held setting left out (by name), each module not carried, each carried module that makes a type permissive or whose permissive effects were not resolved; in a fleet, the hosts by booted mode and each permissive domain's hosts. A local module copy not in effect on the host is a scan warning, listed with the others.
 - **HTML report:** shows the booted mode where it shows `getenforce`'s string today.
-- **README:** the `--enforce-container-sigpolicy` branch goes (proposal N).
+- **README:** the `--enforce-container-sigpolicy` branch goes (decision 25).
 - **Refine:** no new control. The Containerfile and audit views show the new output.
 
 ### 7.5 Before and after
@@ -490,7 +487,7 @@ Output contract, never plan internals; table-driven where cases share a template
 - **Mode table.** One row per (config, `selinux=`, `enforcing=`, `getenforce`, base `SELINUX=`): the Containerfile's mode lines, the kargs.d file, and the audit rows. Enforcing everywhere: nothing. Config permissive: `sed` and the permissive paragraph. Config enforcing with `enforcing=0`: `sed`, the kernel-argument sentence, `enforcing=0` absent from kargs.d. `selinux=0` with config enforcing, and config disabled: `sed` to permissive and the relabel paragraph. Config enforcing, running permissive: nothing, one audit row. Host enforcing on a base configured permissive: `sed` to enforcing. Nothing readable, crossed with a base configured enforcing, permissive, disabled, with no `SELINUX=` line, and with no `baseline`: nothing except on the disabled base (`sed` to permissive), and the not-read row each time. A read host on a base with no `SELINUX=` line: no `sed`, the comment and its row. A base kargs.d with `enforcing=1`: its comment and row, for an enforcing host too.
 - **Config parsing**, host and base by the same parser: `SELINUX=permissive # for now`, `SELINUX=Permissive`, `SELINUX= permissive`, a `SELINUX=bogus` line before a `SELINUX=permissive` one: each permissive, and with `getenforce` `Enforcing` still booted permissive. ` SELINUX=permissive` (leading blank) and no line: `None` and the warning.
 - **Never disabled.** Over every fixture and a property test over generated snapshots: no output file of either export contains `SELINUX=disabled`, and no kargs.d file contains `selinux=`, `enforcing=` or `autorelabel`; `quiet foo=1 selinux=0 enforcing=0 autorelabel=1` yields `kargs = ["foo=1"]`, nothing owed, nothing unwritable.
-- **Base subtraction**, one row per kind of proposal H: held renders nothing and an audit row; differing renders the line. A module whose name is in the base's inventory with different CIL: comment, no `semodule` line, no staged file; the same when the base's module of that name is a permissive domain and the host's is not, and the other way round. A base whose generated `extra_varrun` is at 400 and a host whose own `extra_varrun` is in effect at 500: comment, no staged file, no `semodule` line. A base with `myapp` at 200 and in `modules/disabled/`, and a host with `myapp` in effect at 400: the same, the comment saying the base turned it off. Label rules held by the base are written; a base with any local label rule adds its comment.
+- **Base subtraction**, one row per kind of decision 19: held renders nothing and an audit row; differing renders the line. A module whose name is in the base's inventory with different CIL: comment, no `semodule` line, no staged file; the same when the base's module of that name is a permissive domain and the host's is not, and the other way round. A base whose generated `extra_varrun` is at 400 and a host whose own `extra_varrun` is in effect at 500: comment, no staged file, no `semodule` line. A base with `myapp` at 200 and in `modules/disabled/`, and a host with `myapp` in effect at 400: the same, the comment saying the base turned it off. Label rules held by the base are written; a base with any local label rule adds its comment.
 - **Module in effect**, over a store fixture: a local copy at 150 under a packaged copy at 200, and one at 300 under one at 400: only the copy in effect is recorded, each shadowed one a warning; a name in `disabled/` is not recorded; a local copy at 500 over a packaged one is recorded. The same fixture read as a base: the generated `extra_varrun` at 400 is `Local`, a name in `disabled/` is `Disabled`, an enabled name only at 200 is absent.
 - **Permissive recognition.** `permissive_x` with `(typepermissive x)`, with a trailing newline and surrounding spaces: `semanage permissive -a x`. `myperm` with the same content, and `permissive_x` with a second statement: `semodule -i` under their own names, with the "also makes x permissive" sentence and row. A module whose only `typepermissive` sits inside a `block`: loaded, the not-resolved sentence and row, and no type named. Compressed and plain store files.
 - **Hazards.** Base `subs` maps `/var/srv` to `/opt`: the hazard (1) comment, no `-a -e`, the `/srv` label rules still written; the same for a host equivalence whose subject `subs_dist` maps elsewhere. `subs_dist` already has `/var/srv /srv`: no equivalence line. Rules on `/var/srv`, `/var/srv(/.*)?`, `/var/srv(/.*)?$`, `/var/srv/www(/.*)?` and `/var/srv.d`: the hazard (2) comment each. A rule on `/var/srvx`: written. With no `baseline`, a host equivalence `/data2 = /data` and a rule on `/data2(/.*)?`: the hazard (2) comment.
@@ -539,9 +536,10 @@ Read in inspectah-team `workflow/backlog/inspectah/`. This spec does not edit th
 
 ## 12. Follow-ups
 
-1. **`--enforce-container-sigpolicy`** (proposal N): whether the README should recommend it, on what condition. It has nothing to do with SELinux.
+1. **`--enforce-container-sigpolicy`** (decision 25): whether the README should recommend it, on what condition. It has nothing to do with SELinux.
 2. **`--in-place` input.** A host that ran permissive has edited `/etc/selinux/config`, so on the merge path its own file wins and the image's `sed` does not arrive; only a kernel argument would override it. Whether PR #2586's install-time relabel of the kept `/var` reads the image's config or the merged host's is not traced.
 3. **A support statement** on SELinux-disabled bootc images, before inspectah states a support position. This spec states none.
+4. **Fleet SELinux mode by majority of hosts**, with an override in refine, replacing the any-host-non-enforcing rule of decision 17 (Mark Russell, 2026-12-05).
 
 ## 13. Strongest case against
 
