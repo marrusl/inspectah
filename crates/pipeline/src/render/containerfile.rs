@@ -216,12 +216,6 @@ fn render_containerfile_inner(
     }
     lines.extend(drop_ins_section_lines(snap));
 
-    // 3. Firewall zones
-    if is_degraded(&snap.completeness, InspectorId::Network) {
-        lines.push("# FIXME: network data may be incomplete (inspector returned degraded)".into());
-    }
-    lines.extend(network_section_lines(snap, true));
-
     // 4. Scheduled tasks
     if is_degraded(&snap.completeness, InspectorId::ScheduledTasks) {
         lines.push(
@@ -289,8 +283,12 @@ fn render_containerfile_inner(
     }
     lines.extend(selinux_section_lines(snap));
 
-    // 11. Network (non-firewall)
-    lines.extend(network_section_lines(snap, false));
+    // 11. Network. Firewall zones get no section of their own: they are
+    //     config files, carried by the configuration COPY.
+    if is_degraded(&snap.completeness, InspectorId::Network) {
+        lines.push("# FIXME: network data may be incomplete (inspector returned degraded)".into());
+    }
+    lines.extend(network_section_lines(snap));
 
     // 12. Secrets comments
     lines.extend(secrets_comment_lines(snap));
@@ -1621,47 +1619,16 @@ fn drop_ins_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
 
 // --- Network section ---
 
-fn network_section_lines(snap: &InspectionSnapshot, firewall_only: bool) -> Vec<String> {
+fn network_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
     let mut lines = Vec::new();
     let network = match &snap.network {
         Some(n) => n,
         None => return lines,
     };
 
-    if firewall_only {
-        // Only count actionable (non-inventory, non-advisory) items.
-        // Network findings are inventory — they display data but never
-        // produce Containerfile output.
-        // Counted from what the stager writes: a zone it withholds is
-        // named in the configuration FIXME, not in the COPY.
-        let staged = staged_writes(snap);
-        let included_zones: usize = network
-            .firewall_zones
-            .iter()
-            .filter(|z| z.disposition.is_included() && is_staged(&staged, &z.path))
-            .count();
-        let included_direct_rules: usize = network
-            .firewall_direct_rules
-            .iter()
-            .filter(|r| r.disposition.is_included())
-            .count();
-        if included_zones > 0 || included_direct_rules > 0 {
-            let mut fw_body: Vec<String> = Vec::new();
-            if included_zones > 0 {
-                fw_body.push(format!(
-                    "# {} custom firewall zone(s): included in COPY config/etc/ below",
-                    included_zones
-                ));
-            }
-            lines.extend(section("Firewall Configuration", fw_body));
-        }
-        return lines;
-    }
-
-    // Non-firewall network config. Static route files get no section: a
-    // list of file names asks nothing of the reader, the config tree carries
-    // the files, and the kickstart and audit report say how to translate
-    // them.
+    // Static route files and firewall zones get no section: a list or count
+    // of files asks nothing of the reader, the config tree carries the files,
+    // and the kickstart and audit report say how to translate the routes.
     {
         let mut body: Vec<String> = Vec::new();
         if !network.hosts_additions.is_empty() {

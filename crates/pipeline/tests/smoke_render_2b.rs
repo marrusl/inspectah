@@ -219,24 +219,32 @@ fn snapshot_with_quadlets_and_compose() -> InspectionSnapshot {
 }
 
 // ---------------------------------------------------------------------------
-// Test 1: containerfile_network_firewall_copy_comment
-// Firewall zones produce zone count + COPY comment (NOT firewall-cmd).
+// Test 1: containerfile_network_firewall_no_section
+// Firewall zones are carried by the configuration COPY and get no section
+// of their own: a count of files asks nothing of the reader. No firewall-cmd.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn containerfile_network_firewall_copy_comment() {
+fn containerfile_network_firewall_no_section() {
     let snap = snapshot_with_firewall();
-    let output = containerfile::render_containerfile(&snap, None, None);
+    // Render from the roots the config tree stager wrote, as the export
+    // does: the zones are the only config content here.
+    let dir = TempDir::new().unwrap();
+    let roots = configtree::write_config_tree(&snap, dir.path()).unwrap();
+    let output = containerfile::render_containerfile(&snap, Some(&roots), None);
 
-    // Must mention zone count
     assert!(
-        output.contains("2 custom firewall zone(s)"),
-        "Containerfile must show the count of included firewall zones"
+        !output.contains("Firewall Configuration"),
+        "Containerfile must not render a Firewall Configuration section:\n{output}"
     );
-    // Must reference COPY config/etc/ (the zones live in the config tree)
     assert!(
-        output.contains("COPY config/etc/"),
-        "Containerfile must reference COPY config/etc/ for firewall zones"
+        !output.contains("custom firewall zone"),
+        "Containerfile must not count firewall zones:\n{output}"
+    );
+    // The configuration COPY carries the zones (they live in the config tree)
+    assert!(
+        output.contains("COPY config/etc/ /etc/"),
+        "Containerfile must COPY config/etc/ for firewall zones:\n{output}"
     );
     // Must NOT use firewall-cmd (zones are file-based, not command-based)
     assert!(

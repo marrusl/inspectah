@@ -1432,14 +1432,16 @@ fn a_path_longer_than_a_filesystem_allows_is_refused() {
 
 // --- Counts describe what the export stages ------------------------------
 
-/// The GPG keys heading and the firewall zones comment count the files the
-/// stager writes: a key or zone it withholds (a config entry needs its path
-/// as a directory) is named in the configuration FIXME and not counted.
-/// Control: without the conflicting entry, both are counted. An included
-/// key with an empty path, which the stager refuses, is named in the GPG
-/// section with the rule; a key with an ordinary path gets no such line.
+/// The GPG keys heading counts the files the stager writes: a key or zone
+/// it withholds (a config entry needs its path as a directory) is named in
+/// the configuration FIXME and not counted. Control: without the conflicting
+/// entry, both keys are counted. Firewall zones are never counted: the
+/// configuration COPY carries them and the Containerfile has no firewall
+/// section. An included key with an empty path, which the stager refuses,
+/// is named in the GPG section with the rule; a key with an ordinary path
+/// gets no such line.
 #[test]
-fn key_and_zone_counts_follow_what_the_export_stages() {
+fn key_counts_follow_what_the_export_stages() {
     use inspectah_core::types::network::{FirewallZone, NetworkSection};
     use inspectah_core::types::rpm::{RepoFile, RpmSection};
     const KEY_A: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-a";
@@ -1475,8 +1477,10 @@ fn key_and_zone_counts_follow_what_the_export_stages() {
         });
         snap
     };
-    let zones_line =
-        |n: usize| format!("# {n} custom firewall zone(s): included in COPY config/etc/ below");
+    let no_firewall_section = |containerfile: &str| {
+        !containerfile.contains("Firewall Configuration")
+            && !containerfile.contains("custom firewall zone")
+    };
 
     let conflicts = vec![
         config_entry(&format!("{KEY_B}/x"), "x\n"),
@@ -1487,7 +1491,7 @@ fn key_and_zone_counts_follow_what_the_export_stages() {
         containerfile.contains("# === GPG Keys (1) ==="),
         "{containerfile}"
     );
-    assert!(containerfile.contains(&zones_line(1)), "{containerfile}");
+    assert!(no_firewall_section(&containerfile), "{containerfile}");
     for path in [KEY_B, ZONE_B] {
         assert!(
             fixme_naming(&containerfile, path).is_some(),
@@ -1500,7 +1504,7 @@ fn key_and_zone_counts_follow_what_the_export_stages() {
         containerfile.contains("# === GPG Keys (2) ==="),
         "{containerfile}"
     );
-    assert!(containerfile.contains(&zones_line(2)), "{containerfile}");
+    assert!(no_firewall_section(&containerfile), "{containerfile}");
 
     let refused = "# FIXME: GPG key  not copied: path names no file";
     let (_, containerfile) = export(&snapshot(vec![], &[KEY_A, ""]));
