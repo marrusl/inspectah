@@ -7,7 +7,7 @@
 | Date | 2026-12-05 |
 | Status | Proposed. The decisions in § 4.1 are Mark Russell's (2026-12-05). Each item in § 4.2 is proposed, for Mark to confirm. |
 | Release | 0.9.1-beta.1 (the tag waits on this spec, 2026-12-05). |
-| Scope | What the generated Containerfile writes for accounts, ownership, directory links, unit state, SELinux lines and the base image tag; the new facts the scan reads from the base image container it already starts; one new build-context script, `verify-base.sh`; the readability rewrite of `selinux/apply-file-contexts.sh`; how `RUN` lines are grouped; a user docs page on update size and rechunking. |
+| Scope | What the generated Containerfile writes for accounts, ownership, directory links, unit state, SELinux lines and the base image tag; the new facts the scan reads from the base image container it already starts, and the snapshot fields only the removed blocks read; one new build-context script, `verify-base.sh`; the readability rewrite of `selinux/apply-file-contexts.sh`; how `RUN` lines are grouped; a user docs page on update size and rechunking. |
 | Out of scope | The `--in-place` scan mode (§ 14.1). SELinux mode (§ 14.2). The target image chooser, presets, EUS and ELCP images (§ 14.3). Scan-time dnf resolution (decision 10). Any chunkah flag (decision 11). |
 | Backlog items | § 10 lists the seven read for this spec and what this spec does to each. |
 | Inputs | The 2026-12-04 inventory of every Containerfile mechanism and what it protects against; the 2026-12-05 research on layer count, `RUN` grouping and chunkah; the 2026-12-05 research on ids on the in-place path (bootc #2317, #2384, #2586); the upstream sources on directory metadata named in § 3. Facts this spec needs from them are restated where used. |
@@ -28,7 +28,7 @@ What the render cannot know is what happens after it: a user edits `FROM`, or `:
 **Goals**
 
 - The gate B export's Containerfile goes from 415 lines and 46 layers to about 237 lines and 29 layers (§ 7.10), with no guard loops, no `awk`, and no account, directory or sysusers block.
-- Every fact the render decides from is in the snapshot, read at scan time from the host or the base image.
+- Every fact the render decides from is in the snapshot, read at scan time from the host or the base image, and the snapshot keeps no fact that nothing reads (decision 16).
 - Each fact the build relies on that could change under a new base without an error is checked once, by `verify-base.sh`, with a message that says what to do.
 - Scripts an admin reads use descriptive names, comments and functions (decision 4).
 - `RUN` lines are grouped by what they do, which also removes duplicated policy-store copies.
@@ -68,6 +68,7 @@ What the render cannot know is what happens after it: a user edits `FROM`, or `:
 13. **Directory ownership follows the every-layer rule (§ 3).** A real ownership difference on a directory created by a package the build installs is applied in the same `RUN` as that `dnf install`. After the `COPY` that writes a directory `root:root`, one plain `chown` line restores the owner of each copied directory whose final owner is not root, whether that is the package's default or a real difference. Mode needs nothing: the staged tree carries it. A directory the base holds whose host metadata differs from the base's cannot be changed on an ostree host: it gets a one-line comment and an audit row. No link loop, no `if [ ! -e ]`, no restating root-owned defaults (Mark Russell, 2026-12-05). § 7.4. Review found the mode clause too broad; proposal B corrects it, for Mark to confirm.
 14. **An account follows the package that creates it.** If that package does not reach the image (excluded, not carried, or not in the target), inspectah declares nothing. The carried files that name that owner are copied `root:root` and get a one-line comment instead of a `chown`: "owned by appsvc on the source host; appsvc comes from `appsvc-server`, which this image does not install" (Mark Russell, 2026-12-05). § 7.3.
 15. **Excluded packages in refine.** When a package is excluded, its configs and units are greyed out and excluded by default, and the user can override. A follow-up for the refine UI, not this spec (Mark Russell, 2026-12-05). § 14.6.
+16. **The schema change removes what this spec retires.** A snapshot field that only the machinery this spec removes reads leaves the schema in the same change that adds the base facts, so schema 37 is one change, not an addition with cruft left behind (Mark Russell, 2026-12-05). § 6.5.
 
 ### 4.2 Proposed, for Mark to confirm
 
@@ -106,8 +107,9 @@ pub struct BaselineData {
     pub image_digest: String,
     pub packages: HashMap<String, BaselinePackageEntry>,
     pub extracted_at: String,
-    /// `ID` and `VERSION_ID` from the base's /etc/os-release.
-    pub release: BaseRelease,
+    /// The base's /etc/os-release, in the `OsRelease` type the snapshot
+    /// already uses for the host's (`os_release`).
+    pub release: OsRelease,
     /// Every account `getent passwd` and `getent group` list in the base.
     pub accounts: BaseAccounts,
     /// Directories and directory links under /etc, /opt and /usr/local, and
@@ -117,11 +119,6 @@ pub struct BaselineData {
     pub paths: BTreeMap<AbsolutePath, BasePath>,
     /// `install_weak_deps` from the base's /etc/dnf/dnf.conf.
     pub installs_weak_deps: bool,
-}
-
-pub struct BaseRelease {
-    pub id: String,         // "rhel"
-    pub version_id: String, // "10.2"
 }
 
 pub struct BaseAccounts {
@@ -144,21 +141,21 @@ pub enum BasePath {
 
 | # | Fact | Command in the baseline container | Used for |
 |---|---|---|---|
-| 1 | Release | read `/etc/os-release` | The `FROM` comment; the release note in `verify-base.sh` |
+| 1 | Release | read `/etc/os-release`, parsed as the host's is | The `FROM` comment; the header and release note of `verify-base.sh` (`NAME`, `ID`, `VERSION_ID`) |
 | 2 | Accounts | `getent passwd`, `getent group` | Whether an account a carried path needs is in the base (§ 7.3); whether a declared id is taken at render (§ 7.3) |
 | 3 | Directories and directory links | `find /etc /opt /usr/local -xdev \( -type d -o -type l -xtype d \)` with mode, uid, gid and link target, plus the links directly under `/` | Directory links a `COPY` would replace (§ 7.5); a carried directory's metadata in the base (§ 7.4); the `/var`-linked top-level directories the SELinux script needs, replacing `VAR_SYMLINKED_TOPLEVELS` and `BASE_VAR_SYMLINKS` (`render/selinux.rs`) |
 | 4 | Weak dependencies | read `/etc/dnf/dnf.conf` | The weak-dependency comment (§ 7.6) |
 
 Two host-side facts:
 
-- **Which package creates each account** is computed at render from fields the snapshot already has and the aggregate already merges: the host's sysusers.d declaration (`ownership.users[].declared_by`, `ownership.groups[].declared_by`, merged by most hosts) joined to `rpm.file_ownership` for the package that ships the declaring file. Nothing new persists. A package that only ships files owned by an account is not evidence that it creates the account.
+- **Which package creates each account** is computed at render from fields the snapshot already has and the aggregate already merges: the name of the host's `/usr/lib/sysusers.d` file that declares it (`ownership.users[].declared_by`, `ownership.groups[].declared_by`, merged by most hosts as today), joined to `rpm.file_ownership` for the package that ships that file. Nothing new persists, and the declaration keeps only the file name (§ 6.5). A package that only ships files owned by an account is not evidence that it creates the account.
 - **`%ghost` paths.** The flags query the config inspector already runs lists every packaged path with its flags; the scan keeps the `%ghost` ones under `/etc`, `/opt` and `/usr/local` as `rpm.ghost_paths` (the aggregate takes the union). A package that lists a directory only as `%ghost` does not create it (§ 7.4).
 
 ```rust
 /// What creates an account on the source host, as far as the scan can tell.
 pub enum AccountCreator {
     /// A sysusers.d file this package ships declares it.
-    PackageSysusers { package: String, file: SysusersFileName },
+    PackageSysusers { package: String },
     /// Nothing the scan can see creates it.
     Unknown,
 }
@@ -176,7 +173,23 @@ Today `select_target_image` picks the most common target reference (or `--target
 
 ### 6.5 Schema
 
-`SCHEMA_VERSION` goes from 36 to 37. `**Breaking:**` changelog line: the snapshot records more of the base image and the Containerfile changes in the ways below; re-scan.
+`SCHEMA_VERSION` goes from 36 to 37 in one change that adds the base facts and removes the fields only the removed blocks read (decision 16).
+
+**Added:** `baseline.release`, `baseline.accounts`, `baseline.paths` and `baseline.installs_weak_deps` (§ 6.1), required whenever `baseline` is present (proposal F); `rpm.ghost_paths` (§ 6.2). `AccountPlan`, `DirectoryPlan`, `FileLine` and `AccountCreator` are render types and never persist.
+
+**Removed**, all in `crates/core/src/types/ownership.rs`:
+
+| Field or type | What reads it today | Why nothing reads it after this spec |
+|---|---|---|
+| `SysusersDeclaration.id` and its type `SysusersId` (`Pinned`, `Unpinned`) | The sysusers override (`declared`, `render/ownership.rs`), which pins a package line that leaves the planned id free or fixes another; the aggregate's `declaration_key`, as the last tie-break between declarations | The override goes (§ 9, rule 13.10). A package's account gets dnf's id (decision 7), so whether the package's line fixes one decides nothing. The aggregate breaks ties on the file name alone |
+| `SysusersFile` (`Named`, `Refused`), `SysusersFileName` and `SysusersFileNameError`: the `ExportToken` parse with its `.conf` and leading-character rules | The override writes the file name into a `RUN` line as an operand and a redirect target; `Refused` feeds the `RefusedSysusersFile` notice row | No instruction writes a host sysusers.d file name. The creator join (§ 6.2) only looks the name up in `rpm.file_ownership`, and a name the parse would refuse is still a valid key there |
+| `HostUser.shell` | The accounts block's `useradd -s` (`SystemAccount::User`, `render/ownership.rs`) | The accounts block goes. A `00-<name>.conf` `u` line writes name, id, GECOS and home (§ 7.3). Local users keep the users section's own `shell` |
+
+With its id and the parse gone, a declaration is the name of the declaring file: `declared_by: Option<String>` on `HostUser` and `HostGroup`, a file name under `/usr/lib/sysusers.d` as the host has it. A fleet merges it by `process-docs/specs/proposed/2026-11-29-aggregate-contract-convergence.md` decision 51: the most prevalent among the hosts holding the pinned id, a tie to the first file name; the rule's last tie-break, by declared id, has no id left to compare. `SysusersDeclaration` goes with its fields.
+
+Everything else in the ownership section stays, each field read by § 7.3 or § 7.4 or by the audit report's account and ownership rows. `ownership.paths` keeps its recording rule: a carried directory the scan does not record is `root:root 0755` on the host, which is also what every first writer other than the base or a package gives it, so the rule still yields every carried directory's final metadata (§ 7.4).
+
+`**Breaking:**` changelog line: the snapshot records more of the base image and drops the sysusers id, file-name and shell fields the removed blocks read, and the Containerfile changes in the ways below; re-scan.
 
 ## 7. Render changes
 
@@ -717,7 +730,8 @@ Rough counts from reading the files at `82a549ef`; test code changes at least as
 |---|---|---|
 | `render/containerfile.rs` | The accounts block (`account_command`, `accounts_section_lines`, `accounts_phase_lines`, `account_comments`), the sysusers block (`ACCOUNTS_MIRROR` and its constants, `SYSUSERS_FIELDS_AWK`, `SYSUSERS_PARSE_AWK`, `mirror_prune_command`, `OVERRIDE_AWK`, `sysusers_override_command`, `sysusers_section_lines`), the numeric guards (`guard_commands`, `guard_comment`, `GUARD_COMMENT_*`), the directory block (`block_entry_command`, `directory_section_lines`, `DIRECTORY_COMMENT`, `ANCESTOR_DIRECTORY_MODE`), the link checks (`COPY_REPLACES_LINK`, `copy_guard`, `guard_copy_of`, `link_checked`, `LINK_IN_IMAGE`, `link_refusal`). `ownership_section_lines` shrinks to the `chown` chain | 650 out, 80 in |
 | `render/ownership.rs` | `SystemAccount` and the plan's `create` list, `declared`, `SysusersOverride`, `NumericGuard` and `guard`, `DirectoryHolder`, `FirstLayerCause`, `BlockAccount`, `BlockDirectory`, `BlockEntry`, `DirectoryBlock`, `directory_block`, `block_account`, most of `Holders`. `EarlyCopies` stays for the early-copy order (§ 7.4). Replaced by `AccountPlan`, `DirectoryPlan` and `FileLine` | 900 out of 2,344 non-test, 250 in |
-| `render/ownership_notice.rs` | The `created_accounts`, `required_accounts` and `sysusers` notice groups, merged into one group reading `AccountPlan` | 200 out, 80 in |
+| `render/ownership_notice.rs` | The `created_accounts`, `required_accounts` and `sysusers` notice groups, merged into one group reading `AccountPlan`; the `RefusedSysusersFile` row | 200 out, 80 in |
+| `core/src/types/ownership.rs`, `collect/src/accounts.rs`, `core/src/accounts.rs`, `core/src/aggregate/ownership.rs` | The schema removals of § 6.5: `SysusersDeclaration`, `SysusersFile`, `SysusersFileName`, `SysusersFileNameError`, `SysusersId`, `HostUser::shell`; the collector's id parse (`user_line_id`, `plain_id`) and its `Refused` branch; the id half of `declaration_key` | 150 out, 10 in |
 | `render/unit_plan.rs` | The guarded tier: `PresenceDecision`'s guarded outcome, `GUARDED_COMMANDS_COMMENT`, `guarded_command`, the `possible` set in `Presence`, the `guard` accessors; `trigger_presence` keeps only its decline cases | 250 |
 | `render/selinux.rs` | Unconditional `INSTALL_PRECONDITION`, `count_paragraph`, `replay_paragraph`, `symlink_paragraph`, `VAR_SYMLINKED_TOPLEVELS`, `BASE_VAR_SYMLINKS`. The script generator is rewritten | 150 out, similar in |
 | `core/src/baseline.rs` | `RHEL_BOOTC_MIN` and the RHEL clamp in `resolve_from_os_release` | 20 |
@@ -725,7 +739,7 @@ Rough counts from reading the files at `82a549ef`; test code changes at least as
 | `core/src/aggregate/mod.rs` | `select_baseline` and `find_baseline_host_idx`, replaced by one selection (§ 6.4) | 40 out, 30 in |
 | Tests | `ownership_contract_test.rs` (2,079 lines) and `ownership_support` (1,166) largely rewritten; `landing2_render_unchanged.rs` (359) has served its landing and goes; `unit_plan_test.rs` guarded cases and `selinux_block_shell_test.rs` text expectations change | several thousand lines |
 
-**Comes:** `BaseRelease`, `BaseAccounts`, `BasePath`, `rpm.ghost_paths` and the extraction steps (about 200 lines with tests); `AccountCreator`; `AccountPlan`, `DirectoryPlan`, `FileLine` and their render; `verify-base.sh` and the sysusers file generators, staged in both export paths.
+**Comes:** `BaseAccounts`, `BasePath`, `baseline.release` as an `OsRelease`, `rpm.ghost_paths` and the extraction steps (about 200 lines with tests); `AccountCreator`; `AccountPlan`, `DirectoryPlan`, `FileLine` and their render; `verify-base.sh` and the sysusers file generators, staged in both export paths.
 
 ## 9. Earlier decisions this supersedes
 
@@ -775,7 +789,7 @@ Tests assert on rendered output, never on plan internals. Table-driven where cas
 
 - **Gate B golden.** The gate B snapshot, upgraded to schema 37 with base facts from a recorded 10.2 extraction, renders a Containerfile whose changed sections are § 7.10's after excerpts, the § 7.2 `verify-base.sh` and the § 7.7 script, compared whole (`insta`).
 - **No-guard invariant.** For every fixture, the Containerfile contains no `getent`, no `[ -L`, no `[ -e`, no `awk`, and no `RUN for `. A property test over generated snapshots checks the same.
-- **Schema.** `SCHEMA_VERSION` 37 is accepted and 36 refused, before any field is decoded, through all three loaders: `InspectionSnapshot::load`, refine's `tarball::from_tarball`, and `inspectah aggregate`'s `load_snapshot_from_tarball`. A version 37 snapshot whose `baseline` lacks a base fact is refused. An extraction whose `podman exec` fails at any step leaves no `baseline` and removes the container.
+- **Schema.** `SCHEMA_VERSION` 37 is accepted and 36 refused, before any field is decoded, through all three loaders: `InspectionSnapshot::load`, refine's `tarball::from_tarball`, and `inspectah aggregate`'s `load_snapshot_from_tarball`. A version 37 snapshot whose `baseline` lacks a base fact is refused. A version 37 snapshot round-trips with `declared_by` as a file name and no `shell` on a user. An extraction whose `podman exec` fails at any step leaves no `baseline` and removes the container.
 - **Accounts table.** One row per `AccountPlan` kind: what the Containerfile, `sysusers/`, `verify-base.sh` and the audit report contain. `InBase`, `PackageCreates` and `ImageDelivered` render no declaration and chown by name. `CreatorNotInImage` renders a comment per path, no `chown` and no declaration. A package that only owns files under the account's name gives `Declare`, not `PackageCreates`. `Declare` renders `COPY sysusers/` and the `systemd-sysusers` line before the repositories, one `00-<name>.conf`, and that file in the script's sysusers loop; with `base_holder` the file carries a FIXME naming the holder. A user whose primary group has another name renders `u appsvc 975:appgrp` and `00-appgrp.conf`; a same-named pair whose gid differs from its uid renders one file, `g` line first. `Declare` with no id (a fleet left it unpinned) writes `-` and no check. `Provisioned` and `DirectoryService` with a numeric `chown` add one `check_account` line per id; named only in a tmpfiles line, nothing. Each `Fallback` cause keeps today's row and `root:root`.
 - **Ownership table.** Directory matching its package, root-owned: nothing. Directory matching its package, owned by an account: `chown` after the last `COPY`. Directory differing from a package the build installs: `chown` or `chmod` at the end of the install `RUN`, plus the `chown` after the `COPY` when the owner is not root. Base-held directory differing from the host: one comment, staged at the base's mode. Unheld `root:root 0700` directory holding one file copied by file-form `COPY`, and one holding only links: `install -d -m 0700` in the install `RUN`. Unheld `0700` parent above an account-owned child: the parent's `install -d` before the child's. A `%ghost` directory at `0750`: `install -d`. A key directory copied before the install: its `install -d` in a `RUN` before that `COPY`. No install line: the same lines in one `RUN` before the first `COPY`. Files: root-owned `4755` gets `chmod 4755` and no `chown`; root-owned `0040` gets `chmod 0040` and no `chown`; an account's `0640` file gets `chown -h` and no `chmod`; an account's setuid file gets `chown -h`, then `chmod`.
 - **Links.** A carried directory that is a `DirectoryLink` in the base is absent from the staged tree and named in a FIXME; a real directory renders nothing and appears on `verify-base.sh`'s list. The repository and key directories are listed only when a later `COPY` writes into them.
@@ -799,7 +813,7 @@ Tests assert on rendered output, never on plan internals. Table-driven where cas
 
 - **New page, `docs/how-to/update-size-and-rechunking.md`** (proposal E). Covers: why a base update forces the derived layers to rebuild, and that merging `RUN` lines does not change that; what rechunking does, and how it improves reuse of unchanged content; that chunkah is available upstream (`quay.io/coreos/chunkah`) and not supported downstream yet, and that `rpm-ostree compose build-chunked-oci` is the rough downstream equivalent; the builder floor (chunkah's `FROM --after` needs podman 6 or buildah 1.44 or later; RHEL 10.2 ships podman 5.8.2 and RHEL 9 ships 5.8.x); that a fully rechunked image drops the base's own layers, its ostree commit and Red Hat's labels, so the first update after switching downloads everything; the 128-layer limit and bootc 1.9.0; and chunkah issue #127 (rechunking only the layers added since `FROM`). Example stages are written for the reader to adapt, not generated.
 - **Changed pages:** the build how-to (`verify-base.sh`, the `sysusers/` directory, the SELinux block), the output-artifacts reference (two new build-context entries), the CLI reference and getting-started (default base tag `:latest`, sample output), the CI integration how-to (pinning a minor with `--base-image`), and a short section on stating an account's id with a `00-<name>.conf` file.
-- **CHANGELOG `[Unreleased]`:** `**Breaking:**` snapshot schema 37 records the base image's release, accounts and directories, and the host's `%ghost` paths; re-scan. `**Breaking:**` the default base image is `:latest` for the host's major release. Changed: the Containerfile drops its account, sysusers, directory, link-check and id-guard blocks and checks the base once with `verify-base.sh`. Changed: unit-state commands are written plain. Changed: SELinux settings apply in one `RUN`, and `policycoreutils-python-utils` is installed only when the base lacks it. Changed: `migrated-var.conf` leaves out caches and dnf state.
+- **CHANGELOG `[Unreleased]`:** `**Breaking:**` snapshot schema 37 records the base image's release, accounts and directories, and the host's `%ghost` paths, and drops the sysusers id, file-name and account shell fields only the removed Containerfile blocks read; re-scan. `**Breaking:**` the default base image is `:latest` for the host's major release. Changed: the Containerfile drops its account, sysusers, directory, link-check and id-guard blocks and checks the base once with `verify-base.sh`. Changed: unit-state commands are written plain. Changed: SELinux settings apply in one `RUN`, and `policycoreutils-python-utils` is installed only when the base lacks it. Changed: `migrated-var.conf` leaves out caches and dnf state.
 
 ## 13. Left to the builder
 
