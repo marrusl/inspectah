@@ -680,8 +680,18 @@ from root's containers-storage.
   booted host, for a directory the `COPY` created and for one the base
   created, which is why the directory block exists. Base directories keep the base's metadata (`/etc/sudoers.d`
   `750`), so the `COPY` reset to `755` does not reach a host either.
-  Upstream tracks this as bootc pull request 2571 (from a web search,
-  not checked against bootc's source).
+  The cause is bootc's ostree backend: ostree-ext's
+  `write_merge_commit_impl` checks out each layer in `UnionFiles` mode,
+  and ostree's checkout skips `fchown`, `fchmod` and xattrs on a
+  directory that already exists. The composefs backend
+  (`Directory::merge` in composefs-rs) is last-wins, as the OCI
+  image-spec `layer.md` requires. bootc pull request 2571 (merged
+  2026-11-20, in v1.17.5) fixes only `/`; the general fix is deferred
+  to open pull request 2236. **The rule that holds on both backends:
+  every layer that has an entry for a directory carries its final owner
+  and mode.** Only the first and last such layers decide, so a `COPY`
+  that writes the directory `root:root` in between is harmless when a
+  `chown` after it restores the owner.
 - **File ownership, mode and setuid arrive.** `/opt/app/bin/helper` is
   `4750 975:970` deployed; `/` is a composefs overlay mounted `ro`
   without `nosuid`; `/opt` and `/usr/local` are real read-only
