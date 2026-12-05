@@ -2,9 +2,13 @@
 //!
 //! Two test targets read this module: `smoke_render.rs`, which compares the
 //! rendered block against the § 5.1 text, and `selinux_block_shell_test.rs`,
-//! which executes the block's `RUN` bodies under a stub `semanage`. They have
-//! to agree on how a `RUN` is split out of the block and on how a build folds
-//! its continuations, so that lives here once.
+//! which executes the block's commands under a stub `semanage`. The file
+//! context rules run as steps of the staged script
+//! (`render::selinux::FCONTEXT_SCRIPT`), which the block copies and runs with
+//! one `RUN`; the other commands are `RUN`s of the block itself. Both tests
+//! read the commands in the order a build runs them, through
+//! [`block_runs`], so how a `RUN` and a script step are split out lives here
+//! once.
 
 #![allow(dead_code)]
 
@@ -14,7 +18,7 @@ use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, FcontextSource, SelinuxContext, SelinuxPortLabel,
     SelinuxSection,
 };
-use inspectah_pipeline::render::containerfile;
+use inspectah_pipeline::render::{containerfile, selinux};
 
 /// The banner `section()` emits for the Security & Access Control section.
 pub const SELINUX_HEADER: &str = "# === Security & Access Control ===";
@@ -175,17 +179,22 @@ pub fn selinux_block(output: &str) -> Vec<String> {
     body
 }
 
-/// One `RUN` instruction of the block.
+/// One command the block runs: a `RUN` instruction of the block, or one step
+/// of the file context script the block's script `RUN` runs.
 pub struct RunInstruction {
-    /// The instruction as rendered, its lines rejoined with `\n`. This is what
-    /// § 8.9's whole-body comparison compares.
+    /// The instruction or step as rendered, its lines rejoined with `\n`,
+    /// comments excluded. This is what § 8.9's whole-body comparison compares.
     pub rendered: String,
-    /// The command a build hands to `/bin/sh -c`: the `RUN` keyword removed
-    /// and every `\`-continuation folded away, the way the Containerfile
-    /// parser folds them (the backslash and the newline go, the continuation
-    /// line's own leading whitespace stays).
+    /// What a shell runs for it: for a `RUN`, the keyword removed and every
+    /// `\`-continuation folded away, the way the Containerfile parser folds
+    /// them (the backslash and the newline go, the continuation line's own
+    /// leading whitespace stays); for a script step, the step under the
+    /// script's strict mode ([`SCRIPT_MODE`]).
     pub command: String,
 }
+
+/// The strict mode the file context script sets before its first step.
+pub const SCRIPT_MODE: &str = "set -euo pipefail";
 
 /// Every `RUN` of the block, in order.
 ///
@@ -212,10 +221,13 @@ pub fn run_instructions(block: &[String]) -> Vec<RunInstruction> {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
             continue;
         }
+        if *line == script_copy_line() {
+            continue;
+        }
         assert!(
             line.starts_with("RUN "),
             "unclassifiable line in the SELinux block: {line:?}. Only blank lines, \
-             comments, and RUN instructions are understood here."
+             comments, the script's COPY and RUN instructions are understood here."
         );
         open = line.ends_with('\\');
         runs.push(vec![line.clone()]);
@@ -233,18 +245,107 @@ pub fn run_instructions(block: &[String]) -> Vec<RunInstruction> {
         .collect()
 }
 
-/// Render the block for a snapshot and split out its `RUN` instructions.
-pub fn block_runs(snap: &InspectionSnapshot) -> Vec<RunInstruction> {
+/// The body lines of the Security & Access Control section with the script's
+/// `RUN` replaced, in place, by the script's lines after its header: the
+/// block as a reader follows it through to what the build runs. Text checks
+/// that ask what the block does read this; [`selinux_block`] is the
+/// Containerfile alone.
+pub fn expanded_block(snap: &InspectionSnapshot) -> Vec<String> {
     let output = containerfile::render_containerfile(snap, None, None);
-    run_instructions(&selinux_block(&output))
+    let mut lines = Vec::new();
+    for line in selinux_block(&output) {
+        if line == SCRIPT_RUN {
+            let script = selinux::fcontext_script(snap)
+                .expect("the block runs the script, so the snapshot has one");
+            let rest = script
+                .strip_prefix(SCRIPT_HEADER)
+                .expect("the script opens with its header");
+            lines.extend(rest.lines().filter(|l| !l.is_empty()).map(str::to_string));
+        } else {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
-/// Fold one rendered `RUN` into the command a build hands to `/bin/sh -c`.
-/// Lets the executed-shell test run a body it built itself, which is how
-/// § 8.9's negative case gets a round 2 `echo` diagnostic in front of a shell.
+/// The block's line that copies the file context script into the build.
+pub fn script_copy_line() -> String {
+    format!("COPY {} {SCRIPT_IN_IMAGE}", selinux::FCONTEXT_SCRIPT)
+}
+
+/// Where the block copies the script, and the one `RUN` that runs it.
+pub const SCRIPT_IN_IMAGE: &str = "/tmp/apply-file-contexts.sh";
+pub const SCRIPT_RUN: &str =
+    "RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh";
+
+/// The opening of the file context script, through its strict mode.
+pub const SCRIPT_HEADER: &str = "#!/bin/bash
+# Replays the source host's custom SELinux file context rules into this
+# image's policy store. inspectah wrote it from the scan; the Containerfile
+# copies it in and runs it once.
+#
+# Each step reads the image's own local rules before it changes anything,
+# because the export cannot see the base image's policy. A step that cannot
+# proceed safely prints a FIXME and either skips its rule or stops the build.
+#
+# Labels are computed when bootc pulls the image, so nothing here runs
+# restorecon.
+set -euo pipefail";
+
+/// The steps of the file context script, in order: blocks of the script
+/// separated by blank lines, comment lines dropped, the header checked whole
+/// and skipped, and a block of comments alone (a paragraph) skipped.
+pub fn script_steps(script: &str) -> Vec<RunInstruction> {
+    let rest = script
+        .strip_prefix(SCRIPT_HEADER)
+        .unwrap_or_else(|| panic!("the script does not open with its header:\n{script}"));
+    rest.split("\n\n")
+        .filter_map(|block| {
+            let lines: Vec<&str> = block
+                .lines()
+                .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+                .collect();
+            (!lines.is_empty()).then(|| {
+                let rendered = lines.join("\n");
+                RunInstruction {
+                    command: command_of(&rendered),
+                    rendered,
+                }
+            })
+        })
+        .collect()
+}
+
+/// Render the block for a snapshot and split out the commands a build runs,
+/// in order: each `RUN` of the block, with the script's `RUN` replaced by the
+/// script's steps.
+pub fn block_runs(snap: &InspectionSnapshot) -> Vec<RunInstruction> {
+    let output = containerfile::render_containerfile(snap, None, None);
+    let mut runs = Vec::new();
+    for run in run_instructions(&selinux_block(&output)) {
+        if run.rendered == SCRIPT_RUN {
+            let script = selinux::fcontext_script(snap)
+                .expect("the block runs the script, so the snapshot has one");
+            runs.extend(script_steps(&script));
+        } else {
+            runs.push(run);
+        }
+    }
+    runs
+}
+
+/// What a shell runs for one rendered command: a `RUN` folded into the
+/// command a build hands to `/bin/sh -c`, or a script step under the script's
+/// strict mode. Lets the executed-shell test run a body it built itself,
+/// which is how § 8.9's negative case gets a round 2 `echo` diagnostic in
+/// front of a shell.
 pub fn command_of(rendered: &str) -> String {
-    let lines: Vec<String> = rendered.lines().map(|l| l.to_string()).collect();
-    fold_continuations(&lines)
+    if rendered.starts_with("RUN ") {
+        let lines: Vec<String> = rendered.lines().map(|l| l.to_string()).collect();
+        fold_continuations(&lines)
+    } else {
+        format!("{SCRIPT_MODE}\n{rendered}")
+    }
 }
 
 fn fold_continuations(lines: &[String]) -> String {
@@ -281,13 +382,16 @@ pub const FLAG_ORDER: &[&str] = &["-f", "-r", "-s", "-t"];
 /// both operands: measured on rhel9/rhel-bootc:9.8 (2026-10-28), the one-operand
 /// form answers with a `KeyError` and exits 1. Rule 1 does not capture the
 /// equivalence's target, so its own diagnostic names it as a placeholder.
-const RULE1_TEMPLATE: &str = r#"RUN spec='@SPEC@'; \
-    eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }; \
-    if printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }' | grep -qxF -- "$spec"; then \
-      printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2; \
-    else semanage fcontext -d@D_ARGS@ "$spec" 2>/dev/null || true; \
-      semanage fcontext -a @AM_ARGS@ "$spec" \
-      || semanage fcontext -m @AM_ARGS@ "$spec"; fi"#;
+const RULE1_TEMPLATE: &str = r#"spec='@SPEC@'
+eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }
+subjects="$(printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }')"
+if grep -qxF -- "$spec" <<<"$subjects"; then
+  printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2
+else
+  semanage fcontext -d@D_ARGS@ "$spec" 2>/dev/null || true
+  semanage fcontext -a @AM_ARGS@ "$spec" \
+    || semanage fcontext -m @AM_ARGS@ "$spec"
+fi"#;
 
 /// § 3.1 rule 2, transcribed from the spec, with the listing capture the spec
 /// omits.
@@ -298,10 +402,14 @@ const RULE1_TEMPLATE: &str = r#"RUN spec='@SPEC@'; \
 /// (2026-10-28): the `-a -e` prints "Equivalence class for /var/srv already
 /// exists, modifying instead" and exits 0, destroying the operator's
 /// equivalence. The capture is rule 1's, applied symmetrically.
-const RULE2_TEMPLATE: &str = r#"RUN eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '@SUBJECT@' >&2; exit 1; }; \
-    eq="$(printf '%s\n' "$eqs" | awk -v s='@SUBJECT@' '$2 == "=" && $1 == s { print $3 }')"; \
-    if [ -z "$eq" ]; then semanage fcontext -a -e '@LABELED_LIKE@' '@SUBJECT@'; \
-    elif [ "$eq" != '@LABELED_LIKE@' ]; then printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '@SUBJECT@' "$eq" '@LABELED_LIKE@' "$eq" '@SUBJECT@' >&2; exit 1; fi"#;
+const RULE2_TEMPLATE: &str = r#"eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '@SUBJECT@' >&2; exit 1; }
+eq="$(printf '%s\n' "$eqs" | awk -v s='@SUBJECT@' '$2 == "=" && $1 == s { print $3 }')"
+if [ -z "$eq" ]; then
+  semanage fcontext -a -e '@LABELED_LIKE@' '@SUBJECT@'
+elif [ "$eq" != '@LABELED_LIKE@' ]; then
+  printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '@SUBJECT@' "$eq" '@LABELED_LIKE@' "$eq" '@SUBJECT@' >&2
+  exit 1
+fi"#;
 
 /// The rule 1 body for a rule whose `-d` carries `d_args` and whose `-a`/`-m`
 /// carry `am_args`.
@@ -323,7 +431,7 @@ pub fn rule2_rendered(subject: &str, labeled_like: &str) -> String {
 /// substitutes away.
 pub fn rule2_printf_line(subject: &str, labeled_like: &str) -> String {
     format!(
-        "    elif [ \"$eq\" != '{labeled_like}' ]; then printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\\n' '{subject}' \"$eq\" '{labeled_like}' \"$eq\" '{subject}' >&2; exit 1; fi"
+        "  printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\\n' '{subject}' \"$eq\" '{labeled_like}' \"$eq\" '{subject}' >&2"
     )
 }
 
@@ -332,7 +440,7 @@ pub fn rule2_printf_line(subject: &str, labeled_like: &str) -> String {
 /// the `printf` line and requires the whole-body comparison to reject it.
 pub fn rule2_echo_line(subject: &str, labeled_like: &str) -> String {
     format!(
-        "    elif [ \"$eq\" != '{labeled_like}' ]; then echo \"FIXME: {subject} is already equivalent to $eq on the target, not {labeled_like}; delete that equivalence with semanage fcontext -d -e $eq {subject}, or exclude this rule, then rebuild\" >&2; exit 1; fi"
+        "  echo \"FIXME: {subject} is already equivalent to $eq on the target, not {labeled_like}; delete that equivalence with semanage fcontext -d -e $eq {subject}, or exclude this rule, then rebuild\" >&2"
     )
 }
 

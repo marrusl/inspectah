@@ -681,6 +681,15 @@ fn a_differing_file_context_rule_is_included_only_with_the_acknowledgement() {
             .cloned()
     };
 
+    // What the export ships for the rule: the Containerfile preview and the
+    // file context script it copies, where the rule's commands live.
+    let shipped = |session: &RefineSession| {
+        let script =
+            inspectah_pipeline::render::selinux::fcontext_script(&session.snapshot_projected())
+                .unwrap_or_default();
+        format!("{}\n{script}", preview(session))
+    };
+
     let mut session = RefineSession::new(snap);
     let semanage = format!("semanage fcontext -a -t {X} \"$spec\"");
     for cascade in [
@@ -710,7 +719,7 @@ fn a_differing_file_context_rule_is_included_only_with_the_acknowledgement() {
         "{err:?}"
     );
     assert_eq!(session.ops_history().len(), steps, "nothing recorded");
-    assert!(!preview(&session).contains(&semanage));
+    assert!(!shipped(&session).contains(&semanage));
 
     session
         .apply(set_include(id.clone(), true, true))
@@ -724,17 +733,17 @@ fn a_differing_file_context_rule_is_included_only_with_the_acknowledgement() {
         })
     );
     assert!(
-        preview(&session).contains(&semanage),
+        shipped(&session).contains(&semanage),
         "{}",
-        preview(&session)
+        shipped(&session)
     );
-    assert!(!preview(&session).contains(Y), "{}", preview(&session));
+    assert!(!shipped(&session).contains(Y), "{}", shipped(&session));
 
     // An exclusion needs no acknowledgement.
     session
         .apply(set_include(id, false, false))
         .expect("the exclusion applies");
-    assert!(!preview(&session).contains(&semanage));
+    assert!(!shipped(&session).contains(&semanage));
 }
 
 /// An unparsed file-context line keeps the hosts that hold it through the

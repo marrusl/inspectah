@@ -72,6 +72,7 @@ system did not have the relevant configuration.
 | `unmanaged/` | `--include-unmanaged` was used and `unmanaged_files` has included entries | Files from `/opt`, `/srv`, `/usr/local` not owned by RPM or language packages. Symlinks preserved as tar symlink entries. Findings under `/srv` are bundled here too, but the Containerfile emits no `COPY` for them: it carries a comment block, and `audit-report.md` a note, saying to carry them with your `/var` strategy (restore them into `/var/srv` after deployment, or give them their own mount). |
 | `repoless-packages/` | Repo-less RPMs detected with cached or uploaded `.rpm` files | RPM files for packages with no repository source. Used by `dnf localinstall` in the Containerfile. |
 | `compose/` | `containers.compose_files` has included entries with captured content | Each compose file at its host path, for the Containerfile's compose note. A fleet writes the selected version of each path and keeps the others under `aggregate/variants/`. |
+| `selinux/apply-file-contexts.sh` | `selinux.fcontext_rules` has an included rule that renders as a command | Script that replays the file context rules into the image's policy store. The Containerfile's SELinux block copies it in and runs it once. |
 
 ### `/var` provisioning
 
@@ -359,6 +360,7 @@ Same conditions as scan:
 | `aggregate/unmanaged/` | A fleet export only: the aggregate tarball's payload store, carried unchanged, so a re-opened export can select another version. |
 | `repoless-packages/` | Repo-less RPMs detected (cached or uploaded). |
 | `compose/` | Included compose files exist. |
+| `selinux/apply-file-contexts.sh` | An included file context rule renders as a command. |
 
 ### RPM-modified config files
 

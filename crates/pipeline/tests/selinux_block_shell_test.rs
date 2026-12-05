@@ -1,9 +1,11 @@
-//! The SELinux block's `RUN` bodies, executed (spec § 8.9).
+//! The SELinux block's commands, executed (spec § 8.9).
 //!
 //! Every other test in this suite reads the renderer's output. This one runs
-//! it. Each case takes a `RUN` of the block, folds its continuations the way a
-//! build does, and hands the result to `/bin/sh -c` under a `PATH` whose first
-//! entry holds a stub `semanage`. `awk`, `grep`, and `printf` are the host's.
+//! it. Each case takes a command of the block, a `RUN` folded the way a build
+//! folds it or a step of the file context script under the script's strict
+//! mode, and hands it to `bash -c` (the script runs under `bash`) with a
+//! `PATH` whose first entry holds a stub `semanage`. `awk`, `grep`, and
+//! `printf` are the host's.
 //!
 //! **What makes an absence assertion mean something here.** Every case asserts
 //! that no operand executed, and an absence is only evidence if the harness
@@ -157,7 +159,7 @@ impl Harness {
         let host_path = std::env::var("PATH").unwrap_or_default();
         // The command goes in as one argument. Re-quoting it through another
         // shell would be a second parse the real build never performs.
-        let out = Command::new("/bin/sh")
+        let out = Command::new("bash")
             .arg("-c")
             .arg(command)
             .env("PATH", format!("{}:{host_path}", bin.display()))
@@ -314,11 +316,19 @@ fn rule_commands(snap: &InspectionSnapshot) -> Vec<String> {
     commands
 }
 
+/// A script step's command without the strict mode line it runs under.
+fn step_body(command: &str) -> &str {
+    command
+        .strip_prefix(sel::SCRIPT_MODE)
+        .and_then(|rest| rest.strip_prefix('\n'))
+        .unwrap_or(command)
+}
+
 /// The single rule 1 (`Label`/`Unlabel`) command of a fixture.
 fn rule1_command(snap: &InspectionSnapshot) -> String {
     let mut found: Vec<String> = rule_commands(snap)
         .into_iter()
-        .filter(|c| c.starts_with("spec="))
+        .filter(|c| step_body(c).starts_with("spec="))
         .collect();
     assert_eq!(
         found.len(),
@@ -334,7 +344,7 @@ fn rule2_command(snap: &InspectionSnapshot) -> String {
     // it on the next line.
     let mut found: Vec<String> = rule_commands(snap)
         .into_iter()
-        .filter(|c| c.starts_with("eqs="))
+        .filter(|c| step_body(c).starts_with("eqs="))
         .collect();
     assert_eq!(
         found.len(),

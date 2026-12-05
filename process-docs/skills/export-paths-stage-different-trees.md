@@ -74,7 +74,8 @@ the ownership matrix's scanned hosts:
 - `Containerfile`, `audit-report.md` and `secrets-review.md` in both,
   byte for byte; every member under `config/`, `drop-ins/`, `quadlet/`,
   `flatpak/`, `tuned/`, `env-files/`, `compose/`, `language-packages/`,
-  `unmanaged/`, `repoless-packages/`, `aggregate/` and `schema/`, and
+  `unmanaged/`, `repoless-packages/`, `selinux/`, `aggregate/` and
+  `schema/`, and
   `inspectah-users.ks` and `.toml`, byte for byte with its mode (a link
   by its target) when either side writes it;
 - `inspection-snapshot.json` as a value;

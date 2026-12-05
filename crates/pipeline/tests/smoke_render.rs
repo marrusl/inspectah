@@ -538,9 +538,10 @@ use inspectah_core::types::selinux::{FcontextFileType, FcontextSource};
 const AFTER_TEXT: &str = r#"# SELinux file contexts (1 custom rule). Labels for image content are computed
 # when bootc pulls the image, from the image's own policy under /etc/selinux, so
 # a rule only needs to be in the policy store: no restorecon at build time. Each
-# rule below is either a command or a FIXME saying why it could not be one. Data
-# you restore into /var (/var/srv included) keeps the labels it arrived with;
-# run restorecon -R on it before starting the services that use it.
+# rule is a step of selinux/apply-file-contexts.sh or a FIXME below saying why
+# it could not be one. Data you restore into /var (/var/srv included) keeps the
+# labels it arrived with; run restorecon -R on it before starting the services
+# that use it.
 # The file context and port rules below need semanage, which this base does not
 # carry; policycoreutils-python-utils provides it.
 RUN dnf install -y policycoreutils-python-utils \
@@ -551,28 +552,60 @@ RUN dnf install -y policycoreutils-python-utils \
         /var/log/dnf* \
         /var/log/hawkey.log \
         /var/log/rhsm
+# selinux/apply-file-contexts.sh replays these rules; read it for what each step does.
+COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh
+RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh
+# 1 custom SELinux port label(s) detected
+RUN semanage port -a -t ssh_port_t -p tcp 2222"#;
+
+/// The script the host's own rule stages, quoted whole: the header, the
+/// replay paragraph, the `/var/srv` equivalence the `/srv` rule needs, then
+/// the rule. The equivalence and the rule are the § 3.1 forms as script
+/// steps; the per-step templates pin them separately.
+const AFTER_SCRIPT: &str = r#"#!/bin/bash
+# Replays the source host's custom SELinux file context rules into this
+# image's policy store. inspectah wrote it from the scan; the Containerfile
+# copies it in and runs it once.
+#
+# Each step reads the image's own local rules before it changes anything,
+# because the export cannot see the base image's policy. A step that cannot
+# proceed safely prints a FIXME and either skips its rule or stops the build.
+#
+# Labels are computed when bootc pulls the image, so nothing here runs
+# restorecon.
+set -euo pipefail
+
 # Each rule removes its own key from the local store if present, then adds it, or
 # modifies it when the target policy defines the key; the rules end the local
 # list in the order the source host held them. A rule whose path the target
 # already maps as an equivalence is skipped with a FIXME in the build output,
 # because deleting its key would delete that equivalence.
+
 # /srv is a symlink to /var/srv on this base and the policy has no /var/srv alias;
 # this makes every /srv rule, stock and custom, apply to the real path. The
 # equivalence is added when absent and left alone when identical; a different
 # target mapping stops the build with an instruction.
-RUN eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '/var/srv' >&2; exit 1; }; \
-    eq="$(printf '%s\n' "$eqs" | awk -v s='/var/srv' '$2 == "=" && $1 == s { print $3 }')"; \
-    if [ -z "$eq" ]; then semanage fcontext -a -e '/srv' '/var/srv'; \
-    elif [ "$eq" != '/srv' ]; then printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '/var/srv' "$eq" '/srv' "$eq" '/var/srv' >&2; exit 1; fi
-RUN spec='/srv/www(/.*)?'; \
-    eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }; \
-    if printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }' | grep -qxF -- "$spec"; then \
-      printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2; \
-    else semanage fcontext -d "$spec" 2>/dev/null || true; \
-      semanage fcontext -a -t httpd_sys_content_t "$spec" \
-      || semanage fcontext -m -t httpd_sys_content_t "$spec"; fi
-# 1 custom SELinux port label(s) detected
-RUN semanage port -a -t ssh_port_t -p tcp 2222"#;
+eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '/var/srv' >&2; exit 1; }
+eq="$(printf '%s\n' "$eqs" | awk -v s='/var/srv' '$2 == "=" && $1 == s { print $3 }')"
+if [ -z "$eq" ]; then
+  semanage fcontext -a -e '/srv' '/var/srv'
+elif [ "$eq" != '/srv' ]; then
+  printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '/var/srv' "$eq" '/srv' "$eq" '/var/srv' >&2
+  exit 1
+fi
+
+# /srv/www(/.*)? -> httpd_sys_content_t
+spec='/srv/www(/.*)?'
+eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }
+subjects="$(printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }')"
+if grep -qxF -- "$spec" <<<"$subjects"; then
+  printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2
+else
+  semanage fcontext -d "$spec" 2>/dev/null || true
+  semanage fcontext -a -t httpd_sys_content_t "$spec" \
+    || semanage fcontext -m -t httpd_sys_content_t "$spec"
+fi
+"#;
 
 const HTTPD_TYPE: &str = "httpd_sys_content_t";
 const HTTPD_ARGS: &str = "-t httpd_sys_content_t";
@@ -590,7 +623,14 @@ fn host_snapshot() -> inspectah_core::snapshot::InspectionSnapshot {
     )
 }
 
+/// The block as a build runs it: the Containerfile's lines with the file
+/// context script's `RUN` replaced by the script's steps and comments.
 fn render_block_text(snap: &inspectah_core::snapshot::InspectionSnapshot) -> String {
+    sel::expanded_block(snap).join("\n")
+}
+
+/// The block exactly as the Containerfile carries it.
+fn containerfile_block_text(snap: &inspectah_core::snapshot::InspectionSnapshot) -> String {
     let output = containerfile::render_containerfile(snap, None, None);
     sel::selinux_block(&output).join("\n")
 }
@@ -611,7 +651,39 @@ fn install_run() -> String {
 
 #[test]
 fn selinux_block_renders_the_spec_after_text() {
-    assert_eq!(render_block_text(&host_snapshot()), AFTER_TEXT);
+    assert_eq!(containerfile_block_text(&host_snapshot()), AFTER_TEXT);
+}
+
+/// The logic the block once carried inline is the staged script's, and it
+/// reads on its own: a header saying what and why, strict mode, then plain
+/// steps.
+#[test]
+fn selinux_script_renders_whole_for_the_host_rule() {
+    assert_eq!(
+        inspectah_pipeline::render::selinux::fcontext_script(&host_snapshot()).as_deref(),
+        Some(AFTER_SCRIPT)
+    );
+}
+
+/// A block whose rules all render as FIXMEs, and a block of port labels
+/// alone, stage no script and copy none.
+#[test]
+fn selinux_no_script_without_a_replayed_rule() {
+    for snap in [
+        sel::snapshot(
+            Vec::new(),
+            FcontextSource::PolicyStore,
+            vec![sel::port_label("ssh_port_t", "tcp", "2222")],
+        ),
+        sel::snapshot_rules(vec![sel::unparsed("garbage line")]),
+    ] {
+        assert_eq!(
+            inspectah_pipeline::render::selinux::fcontext_script(&snap),
+            None
+        );
+        let block = containerfile_block_text(&snap);
+        assert!(!block.contains("apply-file-contexts.sh"), "{block}");
+    }
 }
 
 #[test]
@@ -1015,7 +1087,7 @@ fn selinux_semanage_list_renders_the_order_caveat_and_policy_store_does_not() {
         .unwrap_or_else(|| panic!("a SemanageList snapshot must carry the caveat:\n{block}"));
     let first_rule_at = block
         .lines()
-        .position(|l| l.starts_with("RUN spec="))
+        .position(|l| l.starts_with("spec="))
         .unwrap_or_else(|| panic!("no rule rendered in:\n{block}"));
     assert!(
         note_at < first_rule_at,
@@ -1169,7 +1241,7 @@ fn selinux_install_precondition_renders_for_an_fcontext_rule_alone() {
         FcontextFileType::All,
         HTTPD_TYPE,
     )]);
-    assert_precondition_present(&snap, "RUN spec=");
+    assert_precondition_present(&snap, "spec=");
 }
 
 #[test]
@@ -1842,7 +1914,7 @@ fn selinux_rule_under_an_emitted_equivalence_subject_is_refused() {
 fn selinux_restorecon_appears_only_in_its_three_known_sentences() {
     const KNOWN: &[&str] = &[
         "# a rule only needs to be in the policy store: no restorecon at build time. Each",
-        "# run restorecon -R on it before starting the services that use it.",
+        "# labels it arrived with; run restorecon -R on it before starting the services",
         sel::UNRENDERABLE_FIXME_INSTRUCTION,
     ];
     let fixtures: Vec<(&str, inspectah_core::snapshot::InspectionSnapshot)> = vec![
@@ -2060,7 +2132,7 @@ fn selinux_a_block_of_refused_labels_carries_no_replay_prose() {
         "the equivalence must render, or this is the empty-block case:\n{block}"
     );
     assert!(
-        !block.contains("RUN spec="),
+        !block.contains("spec='"),
         "the label must be refused, or the assertions below prove nothing:\n{block}"
     );
     assert!(
@@ -2866,10 +2938,8 @@ fn html_escape(text: &str) -> String {
         .replace('/', "&#x2f;")
 }
 
-/// The sentence that opens the audit's fcontext section. Its 21 MB is
-/// measured, not estimated: on `registry.redhat.io/rhel9/rhel-bootc:9.8`
-/// (2026-10-28) three rules added 21.4, 21.0 and 21.0 MB, one layer each.
-const AUDIT_FCONTEXT_INTRO: &str = "What the Containerfile's SELinux block does with each rule. Every rule it replays runs its own `semanage` command in its own build layer, which costs roughly 21 MB of image size per rule.";
+/// The sentence that opens the audit's fcontext section.
+const AUDIT_FCONTEXT_INTRO: &str = "What the Containerfile's SELinux block does with each rule. The rules it replays are steps of `selinux/apply-file-contexts.sh`, which the block copies into the build and runs once.";
 
 /// The § 5.1 host rule's two rows, as the reports name them.
 const SYNTHESIS_ROW: &str = "/var/srv = /srv";

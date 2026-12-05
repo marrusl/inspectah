@@ -167,7 +167,7 @@ Artifact generators invoked after triage decisions finalized:
 - `baseline_fmt.rs` — Baseline comparison formatting
 - `readme.rs` — Auto-generated README for output directory
 - `advisory.rs`: the reports' advisories and reasons, all text from the catalog: `config_advisories`, `unit_advisories` (every units advisory, stored or computed, the full shadow's with its `FileCarriage` from `staged_writes`), `catalog_label`, `reason_sentence`; `repo_enabling.rs`: repository enablement
-- `selinux.rs` — SELinux file context rule rendering and the build-time equivalence table (`selinux_equivalences`)
+- `selinux.rs` — SELinux file context rule rendering into the staged script `selinux/apply-file-contexts.sh` (`fcontext_script`, `write_fcontext_script`, which both export paths call), and the build-time equivalence table (`selinux_equivalences`)
 - `var_dirs.rs` — Effective `/var` directory backing at export time (`VarDirOutcome`, `EffectiveBacking`)
 - `tmpfiles_accounts.rs`: carried `tmpfiles.d` lines naming an account the ownership plan cannot give the image (unknown to NSS, an uncreatable system user, a local account neither path delivers, a refused name), for both audit reports and refine's `tmpfiles_missing_owners` (the Containerfile gets only the ownership counts line); lines are parsed by `TmpfilesEntry` in `crates/core/src/types/storage.rs`, the one `tmpfiles.d` line parser, which unquotes and unescapes fields as systemd does. The collector's `/var` backing index deliberately does not use it: it matches the raw, whitespace-split path, because a matched line counts as backing whether or not systemd can run it, so decoding paths there would drop the export's fallback provisioning for a quoted line whose owner the image lacks
 

@@ -48,7 +48,7 @@ mod manifest_parity {
     /// Compared byte for byte when either side writes them.
     const OPTIONAL_FILES: [&str; 2] = ["inspectah-users.ks", "inspectah-users.toml"];
     /// Every member under each is compared byte for byte.
-    const COMPARED_DIRS: [&str; 12] = [
+    const COMPARED_DIRS: [&str; 13] = [
         "config",
         "drop-ins",
         "quadlet",
@@ -59,6 +59,7 @@ mod manifest_parity {
         "language-packages",
         "unmanaged",
         "repoless-packages",
+        "selinux",
         "aggregate",
         "schema",
     ];
@@ -1110,6 +1111,65 @@ mod manifest_parity {
             "the aggregate tarball and its untouched export differ:\n{}",
             differences.join("\n")
         );
+    }
+
+    /// § 12.2 over `selinux/`: a scan with a file context rule stages the
+    /// script its Containerfile copies, and the untouched export stages the
+    /// same bytes.
+    #[test]
+    fn untouched_parity_with_a_file_context_rule() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut snap, _cache) = defaults_scan();
+        snap.selinux
+            .get_or_insert_with(Default::default)
+            .fcontext_rules
+            .push(inspectah_core::types::selinux::FcontextRule::Label {
+                spec: "/srv/www(/.*)?".into(),
+                file_type: inspectah_core::types::selinux::FcontextFileType::All,
+                context: inspectah_core::types::selinux::SelinuxContext {
+                    user: "system_u".into(),
+                    role: "object_r".into(),
+                    type_: "httpd_sys_content_t".into(),
+                    level: Some("s0".into()),
+                },
+                disposition: Disposition::included(),
+                aggregate: None,
+                values: None,
+            });
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir.path());
+        let export = export_untouched(&open(&scan), dir.path());
+        for tarball in [&scan, &export] {
+            let members = members(tarball);
+            let Some(Member::File {
+                bytes: containerfile,
+                ..
+            }) = members.get("Containerfile")
+            else {
+                panic!("no Containerfile in {}", tarball.display());
+            };
+            let containerfile = String::from_utf8_lossy(containerfile);
+            assert!(
+                containerfile.lines().any(|l| l
+                    == format!(
+                        "COPY {} /tmp/apply-file-contexts.sh",
+                        render::selinux::FCONTEXT_SCRIPT
+                    )),
+                "{}: the Containerfile copies the script:\n{containerfile}",
+                tarball.display()
+            );
+            assert!(
+                matches!(
+                    members.get(render::selinux::FCONTEXT_SCRIPT),
+                    Some(Member::File { bytes, .. })
+                        if String::from_utf8_lossy(bytes).contains("spec='/srv/www(/.*)?'")
+                ),
+                "{}: the script the Containerfile copies is staged",
+                tarball.display()
+            );
+        }
+        assert_parity("single host with a file context rule", &scan, &export);
     }
 
     /// Opening a fleet changes no disposition: every row of the session's

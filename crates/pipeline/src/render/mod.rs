@@ -157,6 +157,10 @@ pub fn render_all(
     //     renderer emits those lines under.
     language_packages::write_language_package_manifests(snap, output_dir)?;
 
+    // 8e. selinux/: the script the SELinux block's one `RUN` replays the
+    //     file context rules with, staged on the condition it is copied.
+    selinux::write_fcontext_script(snap, output_dir)?;
+
     // 1. Containerfile — COPY lines derived from materialized config tree roots
     //
     //    The installed groups render in their untouched states, as an

@@ -377,6 +377,13 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
         }
     }
 
+    if super::selinux::fcontext_script(snap).is_some() {
+        lines.push(format!(
+            "| `{}` | SELinux file context rules, run once by the Containerfile |",
+            super::selinux::FCONTEXT_SCRIPT
+        ));
+    }
+
     lines.push("| `audit-report.md` | Full findings (markdown) |".into());
     lines.push("| `audit-report.html` | Interactive report (open in browser) |".into());
     lines.push("| `secrets-review.md` | Redacted items requiring manual handling |".into());

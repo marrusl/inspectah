@@ -1152,17 +1152,11 @@ fn render_fcontext_rules(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
 
     lines.push("#### File Context Rules".into());
     lines.push(String::new());
-    // The per-rule cost is measured, not estimated: on
-    // `registry.redhat.io/rhel9/rhel-bootc:9.8` (2026-10-28) three rules
-    // added 21.4, 21.0 and 21.0 MB, one layer each. It is inherent to the
-    // approach, since each rule is its own `RUN`, so the sentence states it
-    // and stops there.
-    lines.push(
-        "What the Containerfile's SELinux block does with each rule. Every rule it replays \
-         runs its own `semanage` command in its own build layer, which costs roughly 21 MB \
-         of image size per rule."
-            .into(),
-    );
+    lines.push(format!(
+        "What the Containerfile's SELinux block does with each rule. The rules it replays \
+         are steps of `{}`, which the block copies into the build and runs once.",
+        selinux::FCONTEXT_SCRIPT
+    ));
     lines.push(String::new());
 
     for row in &rows {

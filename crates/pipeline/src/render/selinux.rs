@@ -3,7 +3,10 @@
 //! The renderer has no access to the target system, so every decision that
 //! depends on the target's policy is made by the emitted commands at build
 //! time: each rule reads the target's local equivalence table and branches on
-//! what it finds. This module holds the two emitted forms, the operand
+//! what it finds. That logic is shell a person would not write into a
+//! Containerfile, so it goes into one script the export stages
+//! ([`FCONTEXT_SCRIPT`]) and the Containerfile copies and runs once. This
+//! module holds the two emitted forms, the script around them, the operand
 //! validation that decides whether a rule can be emitted at all, and
 //! [`selinux_equivalences`], the one equivalence list the Containerfile, the
 //! audit report, and the HTML report all read, so that "synthesized by
@@ -48,6 +51,33 @@ pub const BOOTC_OWNED_MOUNT_POINTS: &[&str] = &["/", "/boot", "/boot/efi", "/sys
 
 /// The top level of the read-only image on the target.
 pub const IMAGE_USR: &str = "/usr";
+
+/// The export member that replays the file context rules, relative to the
+/// export root. Both export paths stage it with [`write_fcontext_script`],
+/// and the Containerfile copies it under exactly this name.
+pub const FCONTEXT_SCRIPT: &str = "selinux/apply-file-contexts.sh";
+
+/// Where the Containerfile copies [`FCONTEXT_SCRIPT`] for the one `RUN` that
+/// runs it, which removes it again.
+const FCONTEXT_SCRIPT_IN_IMAGE: &str = "/tmp/apply-file-contexts.sh";
+
+/// The script's opening: what it is, why it exists, and the strict mode
+/// every step below relies on (a failed `semanage` stops the build, as it
+/// stopped the per-rule `RUN` it replaces).
+const FCONTEXT_SCRIPT_HEADER: &[&str] = &[
+    "#!/bin/bash",
+    "# Replays the source host's custom SELinux file context rules into this",
+    "# image's policy store. inspectah wrote it from the scan; the Containerfile",
+    "# copies it in and runs it once.",
+    "#",
+    "# Each step reads the image's own local rules before it changes anything,",
+    "# because the export cannot see the base image's policy. A step that cannot",
+    "# proceed safely prints a FIXME and either skips its rule or stops the build.",
+    "#",
+    "# Labels are computed when bootc pulls the image, so nothing here runs",
+    "# restorecon.",
+    "set -euo pipefail",
+];
 
 /// § 3.1's install precondition: `semanage` is not in the bootc base, and
 /// every command this block emits needs it.
@@ -176,12 +206,17 @@ pub struct FcontextRendering {
     /// Lines that introduce the rules: the order caveat for a sorted source
     /// and the count paragraph. They precede the install precondition.
     pub preamble: Vec<String>,
-    /// The rules themselves: `RUN` instructions, the comments that explain
-    /// them, and the FIXME blocks of the rules that could not be rendered.
+    /// The Containerfile lines for the rules: the comment, `COPY` and `RUN`
+    /// that run [`FCONTEXT_SCRIPT`] when it holds a command, then the FIXME
+    /// blocks of the rules that could not be rendered.
     pub rules: Vec<String>,
-    /// Whether `rules` holds at least one `semanage` command. The install
+    /// The steps of [`FCONTEXT_SCRIPT`] in collected order: each rule's
+    /// commands and the comments that explain them. Empty when no rule
+    /// renders as a command.
+    pub script: Vec<String>,
+    /// Whether `script` holds at least one `semanage` command. The install
     /// precondition installs the tool those commands need, so a block that
-    /// emits none does not carry it.
+    /// emits none does not carry it, and no script is staged.
     pub emits_command: bool,
 }
 
@@ -598,6 +633,7 @@ pub fn render_fcontext_rules(snap: &InspectionSnapshot) -> FcontextRendering {
     let mut rendering = FcontextRendering {
         preamble: Vec::new(),
         rules: Vec::new(),
+        script: Vec::new(),
         emits_command: false,
     };
     let Some(sel) = snap.selinux.as_ref() else {
@@ -620,7 +656,8 @@ pub fn render_fcontext_rules(snap: &InspectionSnapshot) -> FcontextRendering {
         if sel.fcontext_source == FcontextSource::SemanageList {
             rendering.preamble.insert(0, SEMANAGE_LIST_NOTE.to_string());
         }
-        rendering.rules.extend(replay_paragraph());
+        rendering.script.push(String::new());
+        rendering.script.extend(replay_paragraph());
     }
 
     for rule in &sel.fcontext_rules {
@@ -643,8 +680,8 @@ pub fn render_fcontext_rules(snap: &InspectionSnapshot) -> FcontextRendering {
             continue;
         };
 
-        let lines = match collision(&equivalences, rule) {
-            Some(cause) => fixme_lines(&cause),
+        match collision(&equivalences, rule) {
+            Some(cause) => rendering.rules.extend(fixme_lines(&cause)),
             None => {
                 // The equivalence that makes a `/srv` rule apply to the real
                 // path goes ahead of the first rule needing it (§ 3.1).
@@ -656,13 +693,60 @@ pub fn render_fcontext_rules(snap: &InspectionSnapshot) -> FcontextRendering {
                 }
                 rendering.emits_command = true;
                 let args = rule1_args(replay.file_type, replay.context);
-                rule1_lines(replay.spec, &args.delete, &args.add_modify)
+                rendering.script.push(String::new());
+                rendering.script.push(format!("# {}", summary_label(rule)));
+                rendering
+                    .script
+                    .extend(rule1_lines(replay.spec, &args.delete, &args.add_modify));
             }
-        };
-        rendering.rules.extend(lines);
+        }
+    }
+
+    if rendering.emits_command {
+        let mut run = vec![
+            format!("# {FCONTEXT_SCRIPT} replays these rules; read it for what each step does."),
+            format!("COPY {FCONTEXT_SCRIPT} {FCONTEXT_SCRIPT_IN_IMAGE}"),
+            format!("RUN bash {FCONTEXT_SCRIPT_IN_IMAGE} && rm {FCONTEXT_SCRIPT_IN_IMAGE}"),
+        ];
+        run.append(&mut rendering.rules);
+        rendering.rules = run;
     }
 
     rendering
+}
+
+/// The whole of [`FCONTEXT_SCRIPT`] for this snapshot, or `None` when no
+/// rule renders as a command and the Containerfile does not copy it.
+pub fn fcontext_script(snap: &InspectionSnapshot) -> Option<String> {
+    let rendering = render_fcontext_rules(snap);
+    if !rendering.emits_command {
+        return None;
+    }
+    let mut lines: Vec<String> = FCONTEXT_SCRIPT_HEADER
+        .iter()
+        .map(|l| (*l).to_string())
+        .collect();
+    lines.extend(rendering.script);
+    let mut text = lines.join("\n");
+    text.push('\n');
+    Some(text)
+}
+
+/// Stage [`FCONTEXT_SCRIPT`] under `out` on the condition the Containerfile
+/// copies it under. Both export paths call this before rendering the
+/// Containerfile, so its `COPY` always has a source.
+pub fn write_fcontext_script(
+    snap: &InspectionSnapshot,
+    out: &std::path::Path,
+) -> std::io::Result<()> {
+    let Some(script) = fcontext_script(snap) else {
+        return Ok(());
+    };
+    let dest = out.join(FCONTEXT_SCRIPT);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(dest, script)
 }
 
 /// The two variants rule 1 replays, carrying only the fields the replay
@@ -740,30 +824,38 @@ fn renders_as_replay(rule: &FcontextRule, equivalences: &[Equivalence]) -> bool 
 /// The lines of § 3.1 rule 1 that carry no operand: by the time they run the
 /// spec is in `$spec`, which the shell expands as data and never re-parses.
 /// Literal text, so they read against the spec byte for byte.
+///
+/// The equivalence subjects are listed into a variable and searched with a
+/// here-string rather than piped into `grep -q`: under the script's
+/// `pipefail`, `grep -q` leaving early could fail the pipeline's writer and
+/// turn a match into a miss.
 const RULE1_GUARD_LINES: &[&str] = &[
-    r#"    eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }; \"#,
-    r#"    if printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }' | grep -qxF -- "$spec"; then \"#,
-    r#"      printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2; \"#,
+    r#"eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }"#,
+    r#"subjects="$(printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }')""#,
+    r#"if grep -qxF -- "$spec" <<<"$subjects"; then"#,
+    r#"  printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2"#,
+    "else",
 ];
 
 /// § 3.1 rule 1: delete the exact key, then add, then modify, guarded by the
-/// target's own equivalence table.
+/// target's own equivalence table. Script lines, one step per line.
 fn rule1_lines(spec: &str, delete_args: &str, add_modify_args: &str) -> Vec<String> {
-    let mut lines = vec![format!("RUN spec='{spec}'; \\")];
+    let mut lines = vec![format!("spec='{spec}'")];
     lines.extend(RULE1_GUARD_LINES.iter().map(|l| (*l).to_string()));
     lines.push(format!(
-        r#"    else semanage fcontext -d{delete_args} "$spec" 2>/dev/null || true; \"#
+        r#"  semanage fcontext -d{delete_args} "$spec" 2>/dev/null || true"#
     ));
     // § 5.1 requires the `-a` and the `-m` to carry identical arguments.
     // One binding interpolated twice in one expression is what holds that:
     // there is no second argument list to drift from this one.
     lines.extend(
         format!(
-            "      semanage fcontext -a {add_modify_args} \"$spec\" \\\n      || semanage fcontext -m {add_modify_args} \"$spec\"; fi"
+            "  semanage fcontext -a {add_modify_args} \"$spec\" \\\n    || semanage fcontext -m {add_modify_args} \"$spec\""
         )
         .lines()
         .map(|l| l.to_string()),
     );
+    lines.push("fi".into());
     lines
 }
 
@@ -788,22 +880,24 @@ fn rule2_lines(subject: &str, labeled_like: &str) -> Vec<String> {
     // single braces.
     vec![
         format!(
-            r#"RUN eqs="$(semanage fcontext -l -C)" || {{ printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '{subject}' >&2; exit 1; }}; \"#
+            r#"eqs="$(semanage fcontext -l -C)" || {{ printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '{subject}' >&2; exit 1; }}"#
         ),
         format!(
-            r#"    eq="$(printf '%s\n' "$eqs" | awk -v s='{subject}' '$2 == "=" && $1 == s {{ print $3 }}')"; \"#
+            r#"eq="$(printf '%s\n' "$eqs" | awk -v s='{subject}' '$2 == "=" && $1 == s {{ print $3 }}')""#
         ),
-        format!(
-            r#"    if [ -z "$eq" ]; then semanage fcontext -a -e '{labeled_like}' '{subject}'; \"#
-        ),
+        r#"if [ -z "$eq" ]; then"#.to_string(),
+        format!("  semanage fcontext -a -e '{labeled_like}' '{subject}'"),
+        format!(r#"elif [ "$eq" != '{labeled_like}' ]; then"#),
         // The diagnostic is a static `printf` format with the operands as
         // arguments: a double-quoted `echo` would run the backticks a
         // target's own equivalence table can put in `$eq`. It spells the
         // whole delete command because `semanage fcontext -d -e` without
         // both operands answers with a KeyError.
         format!(
-            r#"    elif [ "$eq" != '{labeled_like}' ]; then printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '{subject}' "$eq" '{labeled_like}' "$eq" '{subject}' >&2; exit 1; fi"#
+            r#"  printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '{subject}' "$eq" '{labeled_like}' "$eq" '{subject}' >&2"#
         ),
+        "  exit 1".to_string(),
+        "fi".to_string(),
     ]
 }
 
@@ -873,9 +967,10 @@ fn count_paragraph(count: usize) -> Vec<String> {
         ),
         "# when bootc pulls the image, from the image's own policy under /etc/selinux, so".into(),
         "# a rule only needs to be in the policy store: no restorecon at build time. Each".into(),
-        "# rule below is either a command or a FIXME saying why it could not be one. Data".into(),
-        "# you restore into /var (/var/srv included) keeps the labels it arrived with;".into(),
-        "# run restorecon -R on it before starting the services that use it.".into(),
+        format!("# rule is a step of {FCONTEXT_SCRIPT} or a FIXME below saying why"),
+        "# it could not be one. Data you restore into /var (/var/srv included) keeps the".into(),
+        "# labels it arrived with; run restorecon -R on it before starting the services".into(),
+        "# that use it.".into(),
     ]
 }
 
@@ -1267,11 +1362,14 @@ fn emit_equivalence(entry: &Equivalence, emitted: &mut bool, rendering: &mut Fco
     let Some((subject, labeled_like)) = equivalence_pair(rule) else {
         return;
     };
+    rendering.script.push(String::new());
     if matches!(origin, EquivalenceOrigin::Synthesized { .. }) {
         rendering
-            .rules
+            .script
             .extend(symlink_paragraph(labeled_like, subject));
+    } else {
+        rendering.script.push(format!("# {}", summary_label(rule)));
     }
-    rendering.rules.extend(rule2_lines(subject, labeled_like));
+    rendering.script.extend(rule2_lines(subject, labeled_like));
     rendering.emits_command = true;
 }

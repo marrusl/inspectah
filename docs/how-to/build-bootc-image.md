@@ -200,16 +200,17 @@ Look for:
 - **FIXME comments:** inspectah flags items that need manual review. Search for `FIXME` and resolve each one before building.
 - **Configuration files:** `COPY` lines should reference files present in the `config/` directory.
 - **Repo-enabling packages:** a package that enables a repository, such as `epel-release`, installs by name only when the repository that serves it is carried in the export. Otherwise the Containerfile has no install line for it, and a `FIXME` names the repository to re-include or the RPM to upload (see [Handle Repo-less RPMs](repoless-rpms.md)). When the source host had CodeReady Builder enabled, the package, group, module-stream, repo-enabling and disabled-repo `dnf` transactions carry `--enablerepo=<id>` for it, with one comment that says why. When it is repo-less, the scan excludes it by default, so it has no install line unless you include it in refine.
-- **SELinux block:** the Containerfile installs `policycoreutils-python-utils`, replays each file context rule from the source host as a `semanage fcontext` command, and adds a `/var/srv` equivalence when `/srv` is a symlink to `/var/srv`. It emits no `restorecon`: the rules are applied against the target base image's policy at build time, and labels are computed from that policy when bootc pulls the image. Here is the start of that block:
+- **SELinux block:** the Containerfile installs `policycoreutils-python-utils`, then copies in and runs `selinux/apply-file-contexts.sh`, which replays each file context rule from the source host as a `semanage fcontext` command and adds a `/var/srv` equivalence when `/srv` is a symlink to `/var/srv`. Each step checks the image's own local rules first, which is why it lives in a script. Port labels stay as plain `semanage port` lines in the Containerfile. Nothing runs `restorecon`: the rules are applied against the target base image's policy at build time, and labels are computed from that policy when bootc pulls the image. Here is the start of that block:
 
 ```
 # === Security & Access Control ===
 # SELinux file contexts (1 custom rule). Labels for image content are computed
 # when bootc pulls the image, from the image's own policy under /etc/selinux, so
 # a rule only needs to be in the policy store: no restorecon at build time. Each
-# rule below is either a command or a FIXME saying why it could not be one. Data
-# you restore into /var (/var/srv included) keeps the labels it arrived with;
-# run restorecon -R on it before starting the services that use it.
+# rule is a step of selinux/apply-file-contexts.sh or a FIXME below saying why
+# it could not be one. Data you restore into /var (/var/srv included) keeps the
+# labels it arrived with; run restorecon -R on it before starting the services
+# that use it.
 # The file context and port rules below need semanage, which this base does not
 # carry; policycoreutils-python-utils provides it.
 RUN dnf install -y policycoreutils-python-utils \
@@ -220,6 +221,9 @@ RUN dnf install -y policycoreutils-python-utils \
         /var/log/dnf* \
         /var/log/hawkey.log \
         /var/log/rhsm
+# selinux/apply-file-contexts.sh replays these rules; read it for what each step does.
+COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh
+RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh
 ```
 
 The Containerfile is longer than the block above; this listing is shortened to
