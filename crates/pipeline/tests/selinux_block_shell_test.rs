@@ -5,7 +5,9 @@
 //! folds it or a step of the file context script under the script's strict
 //! mode, and hands it to `bash -c` (the script runs under `bash`) with a
 //! `PATH` whose first entry holds a stub `semanage`. `awk`, `grep`, and
-//! `printf` are the host's.
+//! `printf` are the host's. A step run alone cannot show that a failing rule
+//! stops the rules after it, so the whole-script cases at the end stage the
+//! export's `selinux/apply-file-contexts.sh` and run it as the build does.
 //!
 //! **What makes an absence assertion mean something here.** Every case asserts
 //! that no operand executed, and an absence is only evidence if the harness
@@ -46,6 +48,7 @@
 use crate::selinux_support as sel;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::selinux::FcontextFileType;
+use inspectah_pipeline::render::selinux;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -124,6 +127,14 @@ impl Harness {
         )
     }
 
+    /// A stub whose listing is empty and whose `fcontext -a` and `-m` exit 1
+    /// when their last argument, the spec or subject, is `failing`: the rule
+    /// for `failing` fails its add whatever form it takes, and every other
+    /// rule succeeds.
+    fn failing(failing: &str) -> Self {
+        Self::build("", &FAILING_STUB.replace("@FAIL@", failing))
+    }
+
     /// The temp dir, the listing file, the argv log and the `c6_exec` marker
     /// script, with `@LOG@` and `@LISTING@` filled in the stub.
     fn build(listing: &str, semanage: &str) -> Self {
@@ -182,6 +193,25 @@ impl Harness {
             executed: self.dir.path().join(EXEC_MARKER).exists(),
             store: fs::read_to_string(self.dir.path().join("listing")).unwrap_or_default(),
         }
+    }
+
+    /// Stage the export's file context script for `snap`, with the writer
+    /// both export paths call, and run it whole the way the block's `RUN`
+    /// does: `bash <script>`, one process for every step.
+    fn run_script(&self, snap: &InspectionSnapshot) -> Outcome {
+        let export = self.dir.path().join("export");
+        selinux::write_fcontext_script(snap, &export).expect("stage the script");
+        let script = export.join(selinux::FCONTEXT_SCRIPT);
+        assert!(script.exists(), "the snapshot staged no script");
+        self.run(&format!("bash '{}'", script.display()))
+    }
+
+    /// Run a script text the test built itself, whole, as [`Self::run_script`]
+    /// runs the staged one.
+    fn run_script_text(&self, text: &str) -> Outcome {
+        let script = self.dir.path().join("edited.sh");
+        fs::write(&script, text).expect("write the script");
+        self.run(&format!("bash '{}'", script.display()))
     }
 }
 
@@ -255,6 +285,26 @@ if [ "$1" = fcontext ] && { [ "$2" = -a ] || [ "$2" = -m ]; }; then
         ;;
     esac
   done < '@LISTING@'
+fi
+exit 0
+"#;
+
+/// A `semanage` stub for [`Harness::failing`]: it logs every call, lists
+/// nothing, and refuses an add or modify of the `@FAIL@` spec or subject.
+const FAILING_STUB: &str = r#"#!/bin/sh
+for a in "$@"; do
+  printf '%s\n' "$a" >> '@LOG@'
+done
+if [ "$1" = fcontext ] && [ "$2" = -l ] && [ "$3" = -C ]; then
+  cat '@LISTING@'
+  exit 0
+fi
+last=''
+for a in "$@"; do
+  last="$a"
+done
+if [ "$1" = fcontext ] && { [ "$2" = -a ] || [ "$2" = -m ]; } && [ "$last" = '@FAIL@' ]; then
+  exit 1
 fi
 exit 0
 "#;
@@ -891,5 +941,156 @@ fn selinux_a_rule_under_an_equivalence_subject_would_end_the_build() {
         ok.status, 0,
         "a sibling path must not be refused: {:?}",
         ok.stderr
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The whole script, as the build runs it
+// ---------------------------------------------------------------------------
+
+/// The rules the whole-script cases replay, in snapshot order: a label, an
+/// equivalence, a directory label and a label. None is under `/srv`, whose
+/// rules add the image's own `/var/srv = /srv` step ahead of them.
+const SCRIPT_FIRST: &str = "/data/a(/.*)?";
+const SCRIPT_SUBJECT: &str = "/var/web";
+const SCRIPT_LABELED_LIKE: &str = "/data/www";
+const SCRIPT_THIRD: &str = "/data/b";
+const SCRIPT_LAST: &str = "/data/c(/.*)?";
+
+fn script_snapshot() -> InspectionSnapshot {
+    sel::snapshot_rules(vec![
+        sel::label(SCRIPT_FIRST, FcontextFileType::All, HTTPD_TYPE),
+        sel::equivalence(SCRIPT_SUBJECT, SCRIPT_LABELED_LIKE),
+        sel::label(SCRIPT_THIRD, FcontextFileType::Directory, HTTPD_TYPE),
+        sel::label(SCRIPT_LAST, FcontextFileType::All, HTTPD_TYPE),
+    ])
+}
+
+/// The calls one rule 1 step makes when nothing stops it: the listing, the
+/// tolerated `-d`, and the `-a`.
+fn label_calls<'a>(spec: &'a str, file_type: &[&'a str]) -> Vec<&'a str> {
+    [
+        LISTING_CALL,
+        &["fcontext", "-d"],
+        file_type,
+        &[spec],
+        &["fcontext", "-a"],
+        file_type,
+        &["-t", HTTPD_TYPE, spec],
+    ]
+    .concat()
+}
+
+/// The calls the rule 2 step makes for an equivalence the target lacks.
+fn equivalence_calls<'a>(subject: &'a str, labeled_like: &'a str) -> Vec<&'a str> {
+    [
+        LISTING_CALL,
+        &["fcontext", "-a", "-e", labeled_like, subject],
+    ]
+    .concat()
+}
+
+/// Every rule of [`script_snapshot`] runs, in snapshot order, in one
+/// process: the steps share the script's strict mode, so this is the
+/// success half of the boundary the failure cases below test.
+#[test]
+fn selinux_full_script_runs_every_rule_in_order() {
+    let got = Harness::new("", 0, 0).run_script(&script_snapshot());
+    let expected = [
+        label_calls(SCRIPT_FIRST, &[]),
+        equivalence_calls(SCRIPT_SUBJECT, SCRIPT_LABELED_LIKE),
+        label_calls(SCRIPT_THIRD, &["-f", "d"]),
+        label_calls(SCRIPT_LAST, &[]),
+    ]
+    .concat();
+    assert_outcome("full script", &got, 0, "", "", &expected);
+}
+
+/// A rule whose add fails, by both `-a` and `-m` for a label or `-a -e` for
+/// an equivalence, stops the script: it exits nonzero and no later rule
+/// makes a call. The executed-step cases above run each step in its own
+/// shell, so they cannot see this.
+#[test]
+fn selinux_full_script_stops_at_the_first_failing_rule() {
+    let label_failure: Vec<&str> = [
+        label_calls(SCRIPT_FIRST, &[]),
+        vec!["fcontext", "-m", "-t", HTTPD_TYPE, SCRIPT_FIRST],
+    ]
+    .concat();
+    let equivalence_failure: Vec<&str> = [
+        label_calls(SCRIPT_FIRST, &[]),
+        equivalence_calls(SCRIPT_SUBJECT, SCRIPT_LABELED_LIKE),
+    ]
+    .concat();
+    let cases = [
+        ("label: -a and -m fail", SCRIPT_FIRST, label_failure),
+        (
+            "equivalence: -a -e fails",
+            SCRIPT_SUBJECT,
+            equivalence_failure,
+        ),
+    ];
+    for (case, failing, expected) in cases {
+        let got = Harness::failing(failing).run_script(&script_snapshot());
+        assert_outcome(case, &got, 1, "", "", &expected);
+    }
+}
+
+/// A target listing much larger than a pipe buffer, its one matching
+/// subject on the first line. The first rule sees the match and is skipped
+/// with its diagnostic; the rules after it still run. Under `pipefail` a
+/// `grep -q` that exits on that first line fails a pipeline still writing
+/// into it, turning the match into a miss, which is why the script reads
+/// the subjects from a here-string. The control replays the piped form on
+/// the same listing and sees it miss, so the listing is large enough to
+/// show the difference.
+#[test]
+fn selinux_full_script_matches_early_in_a_large_listing() {
+    const PADDING_ROWS: usize = 20_000;
+    const MATCHED: &str = "/data/matched";
+    const AFTER: &str = "/data/after(/.*)?";
+    let snap = sel::snapshot_rules(vec![
+        sel::label(MATCHED, FcontextFileType::All, HTTPD_TYPE),
+        sel::label(AFTER, FcontextFileType::All, HTTPD_TYPE),
+        sel::equivalence(SCRIPT_SUBJECT, SCRIPT_LABELED_LIKE),
+    ]);
+    let mut listing = format!("{MATCHED} = /data\n");
+    for row in 0..PADDING_ROWS {
+        listing.push_str(&format!("/padding/{row:05} = /data\n"));
+    }
+
+    let got = Harness::new(&listing, 0, 0).run_script(&snap);
+    let expected = [
+        LISTING_CALL.to_vec(),
+        label_calls(AFTER, &[]),
+        equivalence_calls(SCRIPT_SUBJECT, SCRIPT_LABELED_LIKE),
+    ]
+    .concat();
+    assert_outcome(
+        "large listing, early match",
+        &got,
+        0,
+        "",
+        &skip_diagnostic(MATCHED),
+        &expected,
+    );
+
+    // Control: the piped form the here-string replaced, on the same listing.
+    const HERE_STRING: &str = r#"grep -qxF -- "$spec" <<<"$subjects""#;
+    const PIPED: &str = r#"printf '%s\n' "$subjects" | grep -qxF -- "$spec""#;
+    let script = selinux::fcontext_script(&snap).expect("the snapshot has a script");
+    assert!(
+        script.contains(HERE_STRING),
+        "the script no longer reads the subjects from a here-string:\n{script}"
+    );
+    let piped = Harness::new(&listing, 0, 0).run_script_text(&script.replace(HERE_STRING, PIPED));
+    assert!(
+        piped
+            .argv
+            .windows(3)
+            .any(|w| w == ["fcontext", "-d", MATCHED]),
+        "the piped form matched too, so this listing does not exercise the \
+         early exit: {:?}",
+        piped.stderr
     );
 }
