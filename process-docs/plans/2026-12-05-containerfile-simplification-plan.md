@@ -55,9 +55,10 @@ This plan lands first. The SELinux plan (`process-docs/plans/2026-12-05-selinux-
 | `crates/core/src/snapshot.rs` | `SCHEMA_VERSION`, `MIN_SCHEMA` to 37 (Task 2) |
 | `crates/core/src/types/ownership.rs` | `HostUser.declared_by`, `HostGroup.declared_by` become `Option<String>`; `SysusersDeclaration`, `SysusersFile`, `SysusersFileName`, `SysusersFileNameError`, `SysusersId`, `HostUser.shell` go (Task 7) |
 | `crates/core/src/types/system.rs` | `MigrationContext`, `MigrationKind`, `target_major_version` go (Task 4) |
-| `crates/core/src/aggregate/{mod.rs,merge.rs,ownership.rs}` | One baseline input chosen by newest extraction (Task 3); `ghost_paths` union (Task 2); `declaration_key` by file name (Task 7) |
+| `crates/core/src/aggregate/{mod.rs,merge.rs,ownership.rs}` | One baseline input chosen by newest extraction, each host's base kept in its host record (Task 3); `ghost_paths` union (Task 2); `declaration_key` by file name (Task 7) |
+| `crates/core/src/types/aggregate.rs` | `HostRecord.baseline: Option<HostBaseline>` (Task 3) |
 | `crates/collect/src/baseline.rs` | Four new `podman exec` reads between `rpm -qa` and `rm` (Task 2) |
-| `crates/collect/src/inspectors/config/*` | Keep `%ghost` paths under `/etc`, `/opt`, `/usr/local` into `rpm.ghost_paths` (Task 2) |
+| `crates/collect/src/inspectors/rpm/mod.rs`, `inspectors/config/ghost.rs` | The RPM inspector runs the file-flags query and keeps `%ghost` paths under `/etc`, `/opt`, `/usr/local` in `rpm.ghost_paths` (Task 2) |
 | `crates/collect/src/accounts.rs` | `user_line_id`, `plain_id`, the `Refused` branch go; record the declaring file name (Task 7) |
 | `crates/collect/src/inspectors/rpm/modules.rs` | `parse_rpm_va` keeps directory lines with `U`, `G`, `M` (Task 9) |
 | `crates/pipeline/src/render/ownership.rs` | `AccountCreator`, `AccountPlan`, `Metadata`, `DirectoryPlan`, `FirstLayer`, `FileLine`; old account, guard, override and directory-block types go (Tasks 6, 9, 10) |
@@ -125,7 +126,8 @@ cat /etc/dnf/dnf.conf                                  > dnf.conf
 
 **Files:**
 - Modify: `crates/core/src/baseline.rs`, `crates/core/src/types/rpm.rs`, `crates/core/src/snapshot.rs`, `crates/core/src/aggregate/merge.rs` (`merge_rpm_sections` unions `ghost_paths`)
-- Modify: `crates/collect/src/baseline.rs` (`extract_baseline`), `crates/collect/src/inspectors/config/ghost.rs` or the flags query that lists `%ghost` paths
+- Modify: `crates/collect/src/baseline.rs` (`extract_baseline`)
+- Modify: `crates/collect/src/inspectors/rpm/mod.rs` (the RPM inspector runs the file-flags query and fills `RpmSection.ghost_paths`), `crates/collect/src/inspectors/config/ghost.rs` (the record reader `parse_ghost_files` uses, shared with a second reader that keeps `%ghost` paths under given prefixes). RPM collection owns the query because the config inspector returns a Config section and sees RPM facts only through the read-only `RpmState` (`core/src/traits/inspector.rs`), so it cannot fill an RPM field.
 - Modify: every fixture and test builder holding `"baseline"` or `schema_version: 36` (`grep -rlE '"schema_version": *36|"image_digest"' testdata crates --include='*.json' --include='*.snap'`; Rust builders by `grep -rn "BaselineData {" crates`)
 - Test: `crates/collect/tests/baseline_test.rs`, `crates/core/tests/snapshot_test.rs`, `crates/cli/tests/baseline_requirement_test.rs`
 
@@ -179,11 +181,11 @@ impl BaselineData {
 }
 ```
 
-  `install_weak_deps=False` in a fixture `dnf.conf` gives `false`; an absent key gives `true` (dnf 4's default). In `crates/core/tests/snapshot_test.rs`: `schema_36_refused_by_every_loader` (`InspectionSnapshot::load`, refine's `tarball::from_tarball`, the CLI's `load_snapshot_from_tarball`, each reporting the version message); `schema_37_baseline_without_release_refused` (and the same for `accounts`, `paths`, `installs_weak_deps`). In `ghost_config_scan_test.rs`: a `%ghost` directory under `/etc` reaches `rpm.ghost_paths`. Aggregate: two hosts' `ghost_paths` union.
+  `install_weak_deps=False` in a fixture `dnf.conf` gives `false`; an absent key gives `true` (dnf 4's default). In `crates/core/tests/snapshot_test.rs`: `schema_36_refused_by_every_loader` (`InspectionSnapshot::load`, refine's `tarball::from_tarball`, the CLI's `load_snapshot_from_tarball`, each reporting the version message); `schema_37_baseline_without_release_refused` (and the same for `accounts`, `paths`, `installs_weak_deps`). In the RPM inspector's unit tests, `ghost_paths_from_flags_query` (mock executor answering `rpm -qa --queryformat` with `RPM_FILE_FLAGS_FORMAT`): `%ghost` paths under `/etc`, `/opt` and `/usr/local` are kept, a `%ghost` path under `/var` and a non-ghost path under `/opt` are not; a failed or unreadable answer gives an empty set and one RPM degraded reason. In `ghost_config_scan_test.rs`: a `%ghost` directory under `/etc` reaches `rpm.ghost_paths`, and the config branch still carries the `%ghost` files it carries today. Aggregate: two hosts' `ghost_paths` union.
 
-- [ ] **Step 2: Run** `cargo test -p inspectah-collect --test integration baseline` and `cargo test -p inspectah-core --test integration schema`. Expected: compile errors on the new fields.
+- [ ] **Step 2: Run** `cargo test -p inspectah-collect --test integration baseline`, `cargo test -p inspectah-collect --lib ghost_paths` and `cargo test -p inspectah-core --test integration schema`. Expected: compile errors on the new fields.
 
-- [ ] **Step 3: Implement.** The new reads run between `rpm -qa` and the explicit `rm`, each through `run_nsenter`, each failing with `container_failed(ContainerStep::Exec, ...)`. Parse `os-release` with the host's parser; `getent` lines by `:` field 1 and 3; `paths.tsv` rows by tab (`%y` `d` gives `Directory`, `l` gives `DirectoryLink { target: %l }`), mode from `%m` through `Mode::new(u16::from_str_radix(..., 8))`. Bump both constants to 37. `docs/reference/snapshot-schema.md` changes in Task 16, not here.
+- [ ] **Step 3: Implement.** The new reads run between `rpm -qa` and the explicit `rm`, each through `run_nsenter`, each failing with `container_failed(ContainerStep::Exec, ...)`. Parse `os-release` with the host's parser; `getent` lines by `:` field 1 and 3; `paths.tsv` rows by tab (`%y` `d` gives `Directory`, `l` gives `DirectoryLink { target: %l }`), mode from `%m` through `Mode::new(u16::from_str_radix(..., 8))`. The RPM inspector runs `ghost::RPM_FILE_FLAGS_FORMAT` once after its ownership query; a failed or unreadable answer leaves `ghost_paths` empty and adds a degraded reason worded like the config branch's. The config branch keeps its own run of the same query, unchanged: that costs one more `rpm -qa` per scan, and the alternative, handing one parsed run to config through `RpmState`, would rework the config branch's failure handling and tests for no change in output. Bump both constants to 37. `docs/reference/snapshot-schema.md` changes in Task 16, not here.
 
 - [ ] **Step 4: Run** the same commands. Expected: PASS.
 
@@ -194,16 +196,18 @@ impl BaselineData {
 **Spec:** § 6.4; § 11.1 Aggregate row (first two sentences).
 
 **Files:**
-- Modify: `crates/core/src/aggregate/mod.rs` (`select_baseline`, `find_baseline_host_idx` replaced), `crates/core/src/aggregate/merge.rs` (`merge_rpm_sections` takes the chosen index)
+- Modify: `crates/core/src/aggregate/mod.rs` (`select_baseline`, `find_baseline_host_idx` replaced; `host_records` fills each record's `baseline`), `crates/core/src/aggregate/merge.rs` (`merge_rpm_sections` takes the chosen index)
+- Modify: `crates/core/src/types/aggregate.rs` (`HostRecord.baseline`, `HostBaseline`)
 - Modify: `crates/pipeline/src/render/audit.rs` (one row per host checked against another minor or digest)
 - Test: `crates/core/tests/aggregate_merge_test.rs`, `crates/pipeline/tests/fleet_notices_test.rs`
 
 **Interfaces:**
 - Produces: `fn select_baseline_input(inputs: &[InspectionSnapshot], target: &str) -> Option<usize>` in `aggregate/mod.rs`: among inputs whose target reference is `target` and that have a `baseline`, the newest `extracted_at`, ties to the lower host name. Both the aggregate's `baseline` and the RPM baseline fields come from that index.
+- Produces, in `types/aggregate.rs`: `pub struct HostBaseline { pub version_id: Option<String>, pub image_digest: String }` and `HostRecord.baseline: Option<HostBaseline>`, under schema 37 with no further bump and no `#[serde(default)]`. The merged snapshot keeps one `baseline`, and today's `HostRecord` carries no host's base release or digest, so without this field the audit renderer, which reads only the merged snapshot, has nothing to compare.
 
-- [ ] **Step 1: Failing tests.** `baseline_from_newest_extraction`: hosts `a` (extracted `2026-12-05T10:00:00Z`, digest `sha256:new`) and `b` (`2026-12-01T10:00:00Z`, `sha256:old`), names in the opposite order to extraction: the aggregate's `baseline.image_digest` and its `rpm.baseline_package_names` both come from `a`. `other_target_never_chosen`: a newer host with another target reference is skipped. In `fleet_notices_test.rs`, `audit_names_hosts_checked_against_another_base`: the audit report names `b` with `sha256:old`.
-- [ ] **Step 2: Run** `cargo test -p inspectah-core --test integration baseline_from`. Expected: FAIL (first host by name chosen).
-- [ ] **Step 3: Implement** `select_baseline_input` and route both callers through it.
+- [ ] **Step 1: Failing tests.** `baseline_from_newest_extraction`: hosts `a` (extracted `2026-12-01T10:00:00Z`, digest `sha256:old`) and `b` (`2026-12-05T10:00:00Z`, `sha256:new`), so the first host by name is the older extraction: the aggregate's `baseline.image_digest` and its `rpm.baseline_package_names` both come from `b`. `other_target_never_chosen`: a newer host with another target reference is skipped. `host_records_keep_each_base`: `aggregate_meta.hosts` holds `a` with `sha256:old` and `b` with `sha256:new`, each with its `version_id`, and a host with no `baseline` holds `None`. In `fleet_notices_test.rs`, `audit_names_hosts_checked_against_another_base`: the merged snapshot is serialized, loaded back with `InspectionSnapshot::load`, and only then rendered; the audit report names `a` with `sha256:old` and does not name `b`.
+- [ ] **Step 2: Run** `cargo test -p inspectah-core --test integration baseline_from`. Expected: FAIL (`a`, the first host by name, chosen).
+- [ ] **Step 3: Implement** `select_baseline_input` and route both callers through it. In `host_records`, copy each input's `baseline.release.version_id` and `baseline.image_digest` into its record while the inputs are still held, before the merge drops them. The audit row compares each `aggregate_meta.hosts[].baseline` with the merged `baseline` and names each host whose `version_id` or `image_digest` differs.
 - [ ] **Step 4: Run** both crates' filters. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(aggregate): take a fleet's base facts from its newest extraction`.
 
@@ -498,7 +502,7 @@ impl OwnershipPlan { pub fn directories(&self) -> &BTreeMap<Destination, Directo
 **Spec:** § 11.1 Gate B golden, No-guard invariant, Both export paths; § 7.10.
 
 **Files:**
-- Create: `testdata/fixtures/gate-b/rhel10-single.json`: the gate B RHEL 10.2 single-host snapshot, which the orchestrator supplies at dispatch, at schema 37, trimmed to the sections the Containerfile reads, with `baseline` filled from Task 1's `rhel-10.2` reads and digest `sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870`. Keep it under 500 KB and run the repository's sensitive tarball gate (`scripts/`) over it.
+- Create: `testdata/fixtures/gate-b/rhel10-single.json`: the gate B RHEL 10.2 single-host snapshot, which the orchestrator supplies at dispatch, at schema 37, trimmed to the sections the Containerfile reads, with `baseline` filled from Task 1's `rhel-10.2` reads and digest `sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870`. Keep it under 500 KB. `scripts/check-sensitive-tarballs.sh` reads only archives: given the raw JSON it fails as an unreadable tarball, and its `--staged` and `--tracked` modes skip a `.json` file. So package the fixture for the check and run it on the archive, in a temporary directory nothing commits: `cp testdata/fixtures/gate-b/rhel10-single.json "$tmp/inspection-snapshot.json" && tar -czf "$tmp/gate-b.tar.gz" -C "$tmp" inspection-snapshot.json && scripts/check-sensitive-tarballs.sh "$tmp/gate-b.tar.gz"`, with `tmp=$(mktemp -d)`. Expected: exit 0. Remove `$tmp` after.
 - Create: `crates/pipeline/tests/gate_b_golden_test.rs`, `crates/pipeline/tests/no_guard_invariant_test.rs`
 - Modify: `crates/pipeline/tests/main.rs`
 
@@ -530,7 +534,7 @@ Hosts: the rhel9 (9.8) and rhel10 (10.2) test VMs, reverted to their clean snaps
 
 **Files:**
 - Create: `docs/how-to/update-size-and-rechunking.md` (§ 12 first bullet, every listed point; example stages for the reader to adapt)
-- Modify: `docs/how-to/build-bootc-image.md` (`verify-base.sh`, the `sysusers/` directory, the shell a declared account gets, § 7.11's limitations, "Stating an account's id" with a `00-<name>.conf` file and adding it to the `systemd-sysusers` line), `docs/reference/output-artifacts.md` (`verify-base.sh`, `sysusers/`), `docs/reference/cli.md` and `docs/getting-started.md` (default tag `:latest`, sample output), `docs/how-to/ci-integration.md` (pin a minor with `--base-image`), `docs/how-to/index.md` (link the new page), `docs/reference/snapshot-schema.md` (schema 37 version paragraph and the new and removed fields)
+- Modify: `docs/how-to/build-bootc-image.md` (`verify-base.sh`, the `sysusers/` directory, the shell a declared account gets, § 7.11's limitations, "Stating an account's id" with a `00-<name>.conf` file and adding it to the `systemd-sysusers` line), `docs/reference/output-artifacts.md` (`verify-base.sh`, `sysusers/`), `docs/reference/cli.md` and `docs/getting-started.md` (default tag `:latest`, sample output), `docs/how-to/ci-integration.md` (pin a minor with `--base-image`), `docs/how-to/index.md` (link the new page), `docs/reference/snapshot-schema.md` (schema 37 version paragraph and the new and removed fields, `aggregate_meta.hosts[].baseline` included)
 
 - [ ] **Step 1:** Write the pages. No em dashes, not "shape", not "immutable".
 - [ ] **Step 2:** `grep -nP '\x{2014}' <each file>` (the em dash) returns nothing new.

@@ -43,7 +43,7 @@ The Containerfile plan (`process-docs/plans/2026-12-05-containerfile-simplificat
 2. **A redacted module loaded as policy.** A CIL holding a numbered token or the URL mask `[REDACTED]`, including an imported snapshot with `redacted: false`, is never staged or loaded. Task 9, `redacted_module_not_loaded`.
 3. **A host config with comments or odd case.** `SELINUX=permissive # for now`, `SELINUX=Permissive`, `SELINUX= permissive` all read permissive, the same way for host and base. Task 2, `config_parser_matches_libselinux`.
 4. **A fleet merged twice.** `merge(merge(A, B), C)` equals the direct merge for modules and keeps every host's mode. Tasks 2 and 5, `fleet_mode_survives_remerge` and `module_merge_associative`.
-5. **A host-derived token that reaches an instruction unchecked.** A module name, permissive type, boolean, port, label spec or equivalence operand holding `; touch /pwned`, `$(id)`, a quote or a newline renders one FIXME and appears in no instruction line. Tasks 3 and 8, `hostile_module_name_refused_at_load`, `hostile_values_never_reach_instructions`.
+5. **A host-derived token that reaches an instruction unchecked.** A module name, boolean, port, label spec or equivalence operand holding `; touch /pwned`, `$(id)`, a quote or a newline renders one FIXME and appears in no instruction line. A permissive type that fails the CIL name check never reaches `semanage permissive`: its module loads with `semodule -i`, its CIL unchanged. Tasks 3, 8 and 9, `hostile_module_name_refused_at_load`, `hostile_values_never_reach_instructions`, `unsafe_permissive_type_loads_as_module`.
 
 ---
 
@@ -128,10 +128,11 @@ impl SelinuxModes { pub fn hosts(&self) -> Vec<(Option<&str>, &HostSelinuxMode)>
 
 **Files:**
 - Modify: `crates/core/src/types/selinux.rs` (`ModuleName`, `LocalModule`, `PermissiveEffects`, `CilDigest`; `custom_modules: Vec<LocalModule>`)
-- Modify: `crates/collect/src/inspectors/selinux.rs` (`collect_custom_modules` walks every priority directory and keeps the copy in effect; CIL through `PolicyStore::join`, decompressed when it starts with `BZh`; `collect_port_labels` reads `ports.local`; remove `PORT_RE`, `parse_semanage_ports` and the `chroot semanage port -l -C` call)
+- Modify: `crates/collect/src/inspectors/selinux.rs` (`collect_custom_modules` walks every priority directory and keeps the copy in effect; CIL through `PolicyStore::join`, read with `read_file_bytes`, decompressed when it starts with `BZh`; `collect_port_labels` reads `ports.local`; remove `PORT_RE`, `parse_semanage_ports` and the `chroot semanage port -l -C` call)
+- Modify: `crates/core/src/traits/executor.rs` (`Executor::read_file_bytes`), `crates/core/src/machine_state.rs` (`ScreenedExecutor::read_file_bytes`), `crates/collect/src/executor/{real.rs,mock.rs}`, and the test executors `ScanTestExecutor` (`crates/cli/src/commands/scan.rs`) and `RootedHost` (`crates/collect/tests/screen_test.rs`)
 - Modify: `crates/collect/Cargo.toml` (`bzip2` on its pure-Rust `libbz2-rs-sys` backend; `cargo tree -p inspectah-collect -i bzip2-sys` shows nothing)
 - Modify: readers of `custom_modules` names: `crates/pipeline/src/render/{audit.rs,report.rs,containerfile.rs}`, `crates/refine/src/projection/reference.rs`, `crates/core/src/aggregate/merge.rs` (`dedup_strings` on modules replaced by a by-name dedup until Task 5)
-- Test: `crates/collect/tests/selinux_test.rs`, `crates/core/tests/snapshot_test.rs`
+- Test: `crates/collect/tests/selinux_test.rs`, `crates/collect/tests/screen_test.rs`, `crates/core/tests/snapshot_test.rs`
 
 **Interfaces:**
 - Produces:
@@ -149,10 +150,19 @@ pub struct PermissiveEffects<'a> { pub types: Vec<&'a str>, pub unresolved: bool
 pub const MAX_MODULE_CIL_BYTES: usize; // the read cap, named; 1 MiB decompressed
 ```
 
+- Produces, the binary-safe host read: `Executor::read_file` returns `String` (`read_to_string` in the real executor), so it cannot carry a compressed `cil` file. The raw readers of `HostRead` (`read_head`, `open_regular`, `open_read`) are not reachable from an inspector: `InspectionContext.executor` is the `ScreenedExecutor` gate, which deliberately does not implement `HostRead`. So the byte read is one more `Executor` method, gated like `read_file`:
+
+```rust
+/// The file's bytes, refused past `max` bytes. Through the gate, screened as `read_file` is.
+fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>>;
+```
+
+  `RealExecutor` reads through `HostRead::open_regular` and `take(max + 1)`, so a FIFO or device is never opened for I/O and an oversized file is an error, never a truncated read. `ScreenedExecutor` screens the path, opens it once with `open_regular`, screens the open file by inode as `file_magic` does, then applies `read_file`'s keytab, DER and `credential_content` checks to the bytes. `MockExecutor` answers from the bytes `with_file_bytes` already stores, logged as a full read, and honours `with_file_error`. The two test executors follow their own `read_file`: `ScanTestExecutor` answers `NotFound`, `RootedHost` reads its on-disk copy. The compressed read's `max` is `MAX_MODULE_CIL_BYTES`; the decompressed text is read through `take` with the same cap.
+
 - Produces, in the collector, for Task 6 to reuse: `pub(crate) fn modules_in_effect(entries: &[(u16, String)], disabled: &BTreeSet<String>) -> ModulesInEffect` with `pub(crate) struct ModulesInEffect { pub in_effect: BTreeMap<String, u16>, pub shadowed: Vec<(String, u16, u16)> }`.
 
-- [ ] **Step 1: Failing tests.** `module_in_effect_store`: a store fixture with a local copy at 150 under a packaged copy at 200, one at 300 under one at 400, a name in `disabled/`, and a local copy at 500 over a packaged one: only the copies at 400 and 500 are recorded, each shadowed one is a warning naming the module and both priorities and no path, the disabled one is in `disabled_modules`. `cil_read_compressed_and_plain`: `myapp.cil.bz2` and `myapp-plain.cil` give equal `cil`. `oversized_module_warned`: over `MAX_MODULE_CIL_BYTES`, not recorded, one warning. Table `permissive_recognition`: `permissive_x` with `(typepermissive x)`, with a trailing newline, with surrounding spaces: `permissive_type() == Some("x")`; `myperm` with the same text and `permissive_x` with a second statement: `None`, and `permissive_effects().types == ["x"]`; a `typepermissive` inside a `block`: `types` empty, `unresolved`. `ports_local_parsed_without_semanage`: `portcon tcp 8081 system_u:object_r:http_port_t:s0`, a udp port and `portcon tcp 9000-9010 ...` give three labels on a mocked host with no `semanage`; an unreadable file is one warning naming no path; an absent one gives none. `hostile_module_name_refused_at_load`: a snapshot whose module name holds `;`, a space, `/` or a newline does not load.
-- [ ] **Step 2: Run** `cargo test -p inspectah-collect --test integration selinux` and `cargo test -p inspectah-core --test integration hostile_module`. Expected: FAIL.
+- [ ] **Step 1: Failing tests.** `module_in_effect_store`: a store fixture with a local copy at 150 under a packaged copy at 200, one at 300 under one at 400, a name in `disabled/`, and a local copy at 500 over a packaged one: only the copies at 400 and 500 are recorded, each shadowed one is a warning naming the module and both priorities and no path, the disabled one is in `disabled_modules`. `cil_read_compressed_and_plain`: `myapp.cil.bz2` (mocked with `with_file_bytes`) and `myapp-plain.cil` give equal `cil`. `read_file_bytes_gated`, in `crates/collect/tests/screen_test.rs` beside the `file_magic` gate tests: through the gate, a withheld path and a carriable member's alias are refused as `read_file` refuses them, a private key's bytes are refused, a file over `max` is an error, and a non-UTF-8 file comes back byte for byte. `oversized_module_warned`: over `MAX_MODULE_CIL_BYTES`, not recorded, one warning. Table `permissive_recognition`: `permissive_x` with `(typepermissive x)`, with a trailing newline, with surrounding spaces: `permissive_type() == Some("x")`; `myperm` with the same text and `permissive_x` with a second statement: `None`, and `permissive_effects().types == ["x"]`; a `typepermissive` inside a `block`: `types` empty, `unresolved`. `ports_local_parsed_without_semanage`: `portcon tcp 8081 system_u:object_r:http_port_t:s0`, a udp port and `portcon tcp 9000-9010 ...` give three labels on a mocked host with no `semanage`; an unreadable file is one warning naming no path; an absent one gives none. `hostile_module_name_refused_at_load`: a snapshot whose module name holds `;`, a space, `/` or a newline does not load.
+- [ ] **Step 2: Run** `cargo test -p inspectah-collect --test integration selinux`, `cargo test -p inspectah-collect --test integration read_file_bytes` and `cargo test -p inspectah-core --test integration hostile_module`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Keep the existing store walk, warnings and `POLICY_GENERATED_MODULES` filter for the host.
 - [ ] **Step 4: Run** the same. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(selinux)!: carry module text and read port labels from the store`.
@@ -265,7 +275,7 @@ const KARGS_SELINUX_NAMES: &[&str] = &["selinux", "enforcing", "autorelabel"];
   - `srv_equivalence_from_base_paths`: `/srv` a `DirectoryLink` to `var/srv` and a host `/srv` rule: `-a -e /srv /var/srv`; `subs_dist` already maps it: no line.
   - Hazard (1): base `subs` maps `/var/srv` to `/opt`: the § 7.2 comment, no `-a -e`, the `/srv` rules still written; the same for a host equivalence whose subject `subs_dist` maps elsewhere.
   - Hazard (2): rules on `/var/srv`, `/var/srv(/.*)?`, `/var/srv(/.*)?$`, `/var/srv/www(/.*)?`, `/var/srv.d`: the comment each; `/var/srvx`: written; no `baseline`, host equivalence `/data2 = /data` and a rule on `/data2(/.*)?`: the comment.
-  - `hostile_values_never_reach_instructions`: a boolean name, port type, context type, label spec, equivalence operand and permissive type each holding `; touch /pwned`, `$(id)`, a quote or a newline: one FIXME each, the value in no instruction line; a fleet host name with a newline stays one comment line.
+  - `hostile_values_never_reach_instructions`: a boolean name, port type, context type, label spec and equivalence operand each holding `; touch /pwned`, `$(id)`, a quote or a newline: one FIXME each, the value in no instruction line; a fleet host name with a newline stays one comment line. A permissive type is not in this list: Task 3's recognition rule already keeps a type failing `is_cil_name` out of `permissive_type()`, and Task 3's name check refuses a module name holding shell syntax at load, so no such value can reach this render as a type. The case that can (a valid module name over an invalid CIL name, `permissive_-x` holding `(typepermissive -x)`, where `-x` would read as an option) is pinned here as: no `semanage permissive` line and no FIXME for it, and in Task 9 as the spec's fallback (§ 7.2 Command safety, Permissive type row; § 9.1's Hostile values row lists no permissive type either).
   - `policy_run_order`: a fixture with every part: one `RUN`, parts in § 7.2's order. No fixture's Containerfile contains `apply-file-contexts`, `semanage fcontext -l`, `semanage fcontext -d` or `||`.
   - `booleans_only_no_copy`: one `setsebool -P` `RUN`, no `COPY`.
   - `empty_settings_no_section`.
@@ -292,8 +302,9 @@ const KARGS_SELINUX_NAMES: &[&str] = &["selinux", "enforcing", "autorelabel"];
   - `redacted_module_not_loaded`: numbered token, URL mask only, imported CIL with either form and `redacted: false`: not staged or loaded, comment each saying `semodule -c -E <name>` on the host writes it.
   - `fleet_module_conflict_fixme`: two hosts, one name, different CIL: a FIXME naming the hosts on each side, no staged file.
   - `permissive_effects_sentences`: `myperm` holding `(typepermissive sshd_t)`: loaded with `semodule -i`, "Module myperm also makes sshd_t permissive." and its row; a nested `typepermissive`: the not-resolved sentence and row, no type named.
+  - `unsafe_permissive_type_loads_as_module`: `permissive_-x` holding `(typepermissive -x)`, and `permissive_9x` holding `(typepermissive 9x)`: each staged as `selinux/modules/<name>.cil` byte-equal to the snapshot's CIL and loaded with `semodule -i`; no instruction line holds `semanage permissive`, and neither type appears in an instruction line.
   - `disabled_modules_unchanged`: today's FIXME and commented `semodule -d` lines.
-- [ ] **Step 2: Run** `cargo test -p inspectah-pipeline --test integration -- modules_staged inventory_collision redacted_module`. Expected: FAIL.
+- [ ] **Step 2: Run** `cargo test -p inspectah-pipeline --test integration -- modules_staged inventory_collision redacted_module unsafe_permissive_type`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Decision 19's name checks run before choosing `semodule -i` or `semanage permissive -a`, on one namespace (decision 20).
 - [ ] **Step 4: Run** the same and `cargo test -p inspectah-refine --test integration export`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(render): carry hand-built SELinux modules into the image`.
@@ -309,7 +320,7 @@ const KARGS_SELINUX_NAMES: &[&str] = &["selinux", "enforcing", "autorelabel"];
 - [ ] **Step 1: Failing tests.** `audit_mode_row`: booted mode, how it was set (config or kernel argument) and the image's mode. `audit_running_differs_row`. Fleet: hosts by booted mode, each permissive domain's hosts, the not-read hosts. `html_shows_booted_mode`. Each § 7.4 row kind appears once for its fixture from Tasks 7 to 9.
 - [ ] **Step 2: Run** `cargo test -p inspectah-pipeline --test integration audit_mode`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Host names and module names in rows are escaped as today's rows escape them.
-- [ ] **Step 4: Run** the same and `report`, then the landing check: `cargo test -p inspectah-pipeline --test integration -- selinux gate_b no_guard never_disabled` and `cargo test -p inspectah-refine --test integration export`. Expected: PASS. `grep -rn "apply-file-contexts\|FCONTEXT_SCRIPT\|VAR_SYMLINKED_TOPLEVELS\|parse_semanage_ports" crates docs/reference` returns nothing.
+- [ ] **Step 4: Run** the same and `report`, then the landing check: `cargo test -p inspectah-pipeline --test integration -- selinux gate_b no_guard never_disabled` and `cargo test -p inspectah-refine --test integration export`. Expected: PASS. `grep -rn "apply-file-contexts\|FCONTEXT_SCRIPT\|VAR_SYMLINKED_TOPLEVELS\|parse_semanage_ports" crates` returns nothing. The same check over `docs/reference` runs in Task 12, which removes the script's rows there.
 - [ ] **Step 5: Commit** `feat(report): show the boot mode and each SELinux decision`.
 
 **Landing D ends.** The orchestrator lands `feat/selinux-policy-run`.
@@ -339,7 +350,8 @@ Hosts: the rhel9 (9.8) and rhel10 (10.2) test VMs, reverted to their clean snaps
 - Modify: `process-docs/skills/selinux-policy-store.md` (`ports.local`, the CIL read and decompression, the module copy in effect, permissive recognition, the base store and its kargs.d), `process-docs/skills/codebase-layout.md` (`core/src/selinux_config.rs`, `core/src/cmdline.rs`)
 
 - [ ] **Step 1:** Write the changes. No em dashes, not "shape", not "immutable".
-- [ ] **Step 2: Commit** (docs-only) `docs: document SELinux mode, carried modules and the plain policy RUN`.
+- [ ] **Step 2: Check.** `grep -rn "apply-file-contexts\|FCONTEXT_SCRIPT\|VAR_SYMLINKED_TOPLEVELS\|parse_semanage_ports" docs/reference docs/how-to/build-bootc-image.md` returns nothing. This is the documentation half of Task 10's landing check, which cannot pass before this task: `docs/reference/output-artifacts.md` lists the script in two tables until Step 1 removes it.
+- [ ] **Step 3: Commit** (docs-only) `docs: document SELinux mode, carried modules and the plain policy RUN`.
 
 ### Task 13: Move the spec to implemented
 
