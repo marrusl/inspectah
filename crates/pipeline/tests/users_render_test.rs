@@ -426,7 +426,7 @@ fn t10_a_kept_var_parent_gets_its_own_line_before_its_leaf() {
         .expect("render");
     let var_conf = std::fs::read_to_string(
         dir.path()
-            .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
     )
     .expect("the /var fragment");
 
@@ -474,7 +474,7 @@ fn u5_homes_across_the_whole_export() {
     let containerfile = std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
     let var_conf = std::fs::read_to_string(
         dir.path()
-            .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
     )
     .expect("the /var fragment");
 
@@ -558,7 +558,7 @@ fn u5b_var_home_group_by_name_when_delivered() {
             .expect("render");
         let var_conf = std::fs::read_to_string(
             dir.path()
-                .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+                .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
         )
         .expect("the /var fragment");
         assert_eq!(
@@ -652,7 +652,7 @@ fn u5c_package_account_by_name_from_the_accounts_block() {
             .expect("render");
         let var_conf = std::fs::read_to_string(
             dir.path()
-                .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+                .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
         )
         .expect("the /var fragment");
         assert!(
@@ -691,7 +691,7 @@ fn nfsnobody_owned_dir_names_the_account_the_accounts_block_creates() {
         .expect("render");
     let var_conf = std::fs::read_to_string(
         dir.path()
-            .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
     )
     .expect("the /var fragment");
     assert_eq!(
@@ -782,7 +782,7 @@ fn package_account_rows_name_every_system_account() {
             .expect("render");
         let var_conf = std::fs::read_to_string(
             dir.path()
-                .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+                .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
         )
         .expect("the /var fragment");
         if !var_conf.lines().any(|l| l == expected) {
@@ -934,7 +934,7 @@ fn u7_refusals_and_the_plan() {
         .expect("render");
     let var_conf = std::fs::read_to_string(
         dir.path()
-            .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
     )
     .expect("the /var fragment");
     assert_eq!(
@@ -1028,7 +1028,7 @@ fn u9_unknown_owner_falls_back() {
         .expect("render");
     let var_conf = std::fs::read_to_string(
         dir.path()
-            .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
     )
     .expect("the /var fragment");
     assert!(

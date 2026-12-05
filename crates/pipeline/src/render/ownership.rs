@@ -414,7 +414,7 @@ pub enum VarLineKind {
     Advisory,
 }
 
-/// The owner, group and mode of one `inspectah-var.conf` line, for a
+/// The owner, group and mode of one `migrated-var.conf` line, for a
 /// `/var` directory the export provisions or proposes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VarLine {
@@ -676,7 +676,7 @@ pub struct OwnershipPlan {
     pub guards: Vec<NumericGuard>,
     /// Package-declared accounts with an unpinned id, one per file.
     pub overrides: Vec<SysusersOverride>,
-    /// Mode, owner and group for each `inspectah-var.conf` line, active
+    /// Mode, owner and group for each `migrated-var.conf` line, active
     /// and advisory.
     pub var_lines: Vec<VarLine>,
     /// The directory block: carried directories made with their owner

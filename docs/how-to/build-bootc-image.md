@@ -91,7 +91,7 @@ the Containerfile:
 - **`var-tmpfiles`** and **`nonempty-run-tmp`**, naming content that
   packages leave under `/var`, `/run` or `/tmp` during the build, such as
   `/var/lib/dnf` or `/run/rhsm`. The `/var` directories inspectah carries
-  are `d` lines in `/usr/lib/tmpfiles.d/inspectah-var.conf` and are not
+  are `d` lines in `/usr/lib/tmpfiles.d/migrated-var.conf` and are not
   listed.
 - **`nonempty-boot`** on RHEL 10.2, naming `efi` and `grub2` under
   `/boot`. The export writes nothing there.
@@ -248,7 +248,7 @@ create each one: a package, a `StateDirectory=`, `CacheDirectory=` or
 A directory is `backed: creator carried by this export` when one does, and the
 export adds nothing for it. An `unbacked: provisioned by this export`
 directory has no creator, so the export provisions it: a `d` line in
-`config/usr/lib/tmpfiles.d/inspectah-var.conf`, which the Containerfile copies
+`config/usr/lib/tmpfiles.d/migrated-var.conf`, which the Containerfile copies
 to `/usr/lib/tmpfiles.d/`, or, when the scan could not read the directory's
 owner and mode, a create-only line in that file (`d <path> :0700 :root :root -`),
 never a `RUN mkdir`. When the scan can neither place the creator nor
@@ -258,7 +258,7 @@ carries a `FIXME` with the `d` line commented out for you to decide:
 ```
 # === /var directory provisioning ===
 # /var directories with known ownership/mode provisioned via tmpfiles.d
-COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf
+COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf
 # FIXME: confirm the base image creates /var/lib/myapp; on the host myapp.service created it and no package owns that unit; if the base does not, uncomment the next line
 #d /var/lib/myapp 0755 root root -
 ```
@@ -302,7 +302,7 @@ The Containerfile does this in blocks, in this order, each under its own
    recorded). `chown` comes first because it clears setuid and setgid. A
    path that is a symlink in the image stops the build.
 6. **`/var` directory provisioning**: `d` lines naming each directory's
-   owner and group in `inspectah-var.conf`, because bootc applies `/var`
+   owner and group in `migrated-var.conf`, because bootc applies `/var`
    content from an image only at install, while a `d` line sets owner and
    mode at every boot. A directory the scan could not read gets a
    create-only line.

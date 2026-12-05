@@ -12,7 +12,7 @@
 //! - the `dnf install` package names, with the two out-of-class packages
 //!   (one `anaconda`-sourced, one repo-less) removed from both sides;
 //! - the `systemctl` lines and the `# Omitted:` lines;
-//! - `inspectah-var.conf`;
+//! - `migrated-var.conf`;
 //! - the `# Not carried:` Containerfile block and the `### Not carried`
 //!   audit table, compared whole;
 //! - the files staged under `config/etc/` and the Containerfile's
@@ -445,7 +445,7 @@ impl Surfaces {
             containerfile: read("Containerfile"),
             audit: read("audit-report.md"),
             var_conf: std::fs::read_to_string(
-                root.join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+                root.join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
             )
             .ok(),
             etc_files: etc_files(&root.join("config")),
@@ -781,7 +781,7 @@ fn inspectah_var_conf_is_byte_identical() {
     for (label, refine) in &run.refine {
         assert_eq!(
             refine.var_conf, run.scan.var_conf,
-            "{label}: inspectah-var.conf differs"
+            "{label}: migrated-var.conf differs"
         );
     }
 }

@@ -67,7 +67,7 @@ const INSTALL_HTTPD: &str = "RUN dnf -y install httpd";
 
 /// The users tmpfiles file and the `/var` fragment, as installed.
 const USERS_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-users.conf";
-const VAR_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-var.conf";
+const VAR_CONF: &str = "/usr/lib/tmpfiles.d/migrated-var.conf";
 
 /// What a group line prints when it stops the build.
 const STOP_MESSAGE: &str = "the image already uses the name or the gid differently";

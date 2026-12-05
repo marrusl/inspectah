@@ -271,7 +271,7 @@ owner and mode, in one `RUN` of their own, from the plan's
 ## `/var` lines
 
 `/var` ownership reaches a host only as `d` lines in
-`/usr/lib/tmpfiles.d/inspectah-var.conf`, never as image content: bootc
+`/usr/lib/tmpfiles.d/migrated-var.conf`, never as image content: bootc
 unpacks `/var` content at install only, while a `d` line sets owner and
 mode on every boot. `var_conf` (`render/containerfile.rs`) writes one line
 per provisioned or unresolved directory from the plan's `var_lines`, and

@@ -353,7 +353,7 @@ fn var_snapshot(
 fn provisioned(tree: &tempfile::TempDir, dir: &str) -> bool {
     std::fs::read_to_string(
         tree.path()
-            .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
     )
     .is_ok_and(|conf| {
         conf.lines()

@@ -298,7 +298,7 @@ On a package-mode host, `/var` directories exist because something created them.
 
 The summary row reads `all backed by tmpfiles.d, unit directives, or package ownership` when every directory is backed, and otherwise counts `unbacked` and `unconfirmed` directories separately.
 
-**Provisioning.** The export writes `config/usr/lib/tmpfiles.d/inspectah-var.conf` with one `d` entry (path, mode, owner, group) per unbacked directory, and the Containerfile copies it to `/usr/lib/tmpfiles.d/`. A directory whose owner and mode the scan could not read gets a create-only line in the same file instead (`d <path> :0700 :root :root -`, where the `:` prefix applies each field only when the line creates the directory), with a row in the ownership notice. The owner and group fields name the account when the image creates it, and carry the number only for a directory-service account. A backing-unconfirmed directory gets a FIXME comment and a commented-out `d` line in both places.
+**Provisioning.** The export writes `config/usr/lib/tmpfiles.d/migrated-var.conf` with one `d` entry (path, mode, owner, group) per unbacked directory, and the Containerfile copies it to `/usr/lib/tmpfiles.d/`. A directory whose owner and mode the scan could not read gets a create-only line in the same file instead (`d <path> :0700 :root :root -`, where the `:` prefix applies each field only when the line creates the directory), with a row in the ownership notice. The owner and group fields name the account when the image creates it, and carry the number only for a directory-service account. A backing-unconfirmed directory gets a FIXME comment and a commented-out `d` line in both places.
 
 ---
 

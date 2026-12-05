@@ -177,7 +177,7 @@ as `state_directory` naming `crond.service`, the shadow in
 `/usr/lib/systemd/system/crond.service`.
 
 Exclude the shadow and the export still calls the directory `Carried`,
-and `inspectah-var.conf` comes out **empty** — the export neither makes
+and `migrated-var.conf` comes out **empty** — the export neither makes
 the directory nor flags it. `Evidence::from_snapshot` builds
 `config_units` from `config.files` alone, so an operator decision taken
 on a `services.drop_ins` entry is invisible to `/var` classification, and
@@ -202,7 +202,7 @@ set so the package cascade above could not decide it:
 |---|---|---|
 | snapshot backing | `{"unit": "crond.service"}` | `{"declared_by": ["/etc/systemd/system/crond.service"]}` |
 | verdict with the shadow excluded | `Carried` | `Provision` |
-| `inspectah-var.conf` | no mention | comment naming the lost creator, then `d /var/lib/crondstate 0755 root root -` |
+| `migrated-var.conf` | no mention | comment naming the lost creator, then `d /var/lib/crondstate 0755 root root -` |
 | audit report | no row | `created on host by crond.service \| not carried, provisioned` |
 
 The control still holds: include the shadow and the directory is
@@ -739,7 +739,7 @@ RHEL 9.
 **What moved from the `e55a45f7` scan tarball.** The Containerfile gains
 only the block. The install lines were already leaf names only, so they
 did not change, and neither did the export's file tree.
-`inspectah-var.conf` gains `/var/lib/rsyslog` on both hosts and
+`migrated-var.conf` gains `/var/lib/rsyslog` on both hosts and
 `/var/log/insights-client` on RHEL 9, each with a comment naming the
 creator the export does not carry.
 
@@ -750,7 +750,7 @@ permitted differences seen:
   RHEL 9 refine export. On RHEL 10 it has no repo source, so both paths
   render it as a manual step.
 - `sshd.service` is enabled in the refine export on both hosts.
-- `inspectah-var.conf` is identical on both paths.
+- `migrated-var.conf` is identical on both paths.
 
 **One difference is outside the permitted list, on both hosts.**
 Refine's list has one more entry, `dnf-plugins-core.noarch` (39 and 25).

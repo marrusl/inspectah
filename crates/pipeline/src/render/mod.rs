@@ -63,7 +63,7 @@ use std::path::Path;
 /// Where the Storage block's `COPY` expects the `/var` provisioning
 /// fragment to be, relative to the output directory.
 const VAR_TMPFILES_DIR: &str = "config/usr/lib/tmpfiles.d";
-const VAR_TMPFILES_FILE: &str = "inspectah-var.conf";
+const VAR_TMPFILES_FILE: &str = "migrated-var.conf";
 /// The fragment's mode in the image: generated content.
 const VAR_TMPFILES_MODE: u32 = 0o644;
 
@@ -71,7 +71,7 @@ const VAR_TMPFILES_MODE: u32 = 0o644;
 ///
 /// **Every path that renders a Containerfile must call this first.**
 /// `var_dir_section_lines` emits
-/// `COPY config/usr/lib/tmpfiles.d/inspectah-var.conf …` under exactly the
+/// `COPY config/usr/lib/tmpfiles.d/migrated-var.conf …` under exactly the
 /// condition this writes under — `render_tmpfiles_conf` returning `Some` —
 /// so an output set that has the one and not the other fails at that line
 /// under `podman build`, with nothing said before then. That is what

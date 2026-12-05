@@ -336,7 +336,7 @@ fn rendered(snap: &InspectionSnapshot, exec: &MockExecutor) -> Vec<(&'static str
 }
 
 /// The `/var` fragment the export stages.
-const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
+const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
 
 #[test]
 fn landing2_render_unchanged() {

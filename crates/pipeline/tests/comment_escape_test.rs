@@ -649,7 +649,7 @@ fn var_fragment(path: &str, backing: VarDirBacking) -> String {
     write_tmpfiles_conf(&snap, dir.path(), &Default::default()).expect("tmpfiles fragment");
     std::fs::read_to_string(
         dir.path()
-            .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
     )
     .expect("fragment written")
 }

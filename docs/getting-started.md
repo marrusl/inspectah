@@ -344,7 +344,7 @@ whether you can decide it at all:
 |-------------|---------|-------------------------|
 | **Decided** | You decide whether it reaches the image. A reason shows why the default is what it is | Yes |
 | **Locked** | On the host, never shipped, because including it would break the image. The lock badge names the reason | No |
-| **Informational** | Shown for reference, with an advisory when there is something to say. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `inspectah-var.conf`, or a create-only line, `d <path> :0700 :root :root -`, when the owner and mode were not recorded | No |
+| **Informational** | Shown for reference, with an advisory when there is something to say. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `migrated-var.conf`, or a create-only line, `d <path> :0700 :root :root -`, when the owner and mode were not recorded | No |
 
 The refine server refuses a request to toggle a Locked or Informational
 finding. See [Finding dispositions](reference/triage-classification.md#finding-dispositions)

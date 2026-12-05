@@ -865,7 +865,7 @@ const KEPT_KEYS_COMMENT: &str =
     "# inspectah-users.ks has the sshkey lines for the keys this scan kept.";
 
 /// The users the Containerfile creates, each proved once. Every line the
-/// users block writes, and every account name `inspectah-var.conf` may use
+/// users block writes, and every account name `migrated-var.conf` may use
 /// for a user, comes from `accepted`.
 pub(crate) struct ContainerfileUserPlan {
     accepted: Vec<PlannedUser>,

@@ -59,7 +59,7 @@ system did not have the relevant configuration.
 |------------------|-----------|-------------|
 | `config/etc/` | Config files with `include: true` exist | Modified configs, repo files, GPG keys, firewall zones, audit rules, PAM configs, kernel modules, modprobe, dracut conf, sysctl files (`etc/sysctl.conf` and `etc/sysctl.d/*.conf`, copied as the host had them), and custom tuned profiles (`etc/tuned/<profile>/`), each by its own row's include, whatever the active profile row decides. |
 | `config/usr/lib/bootc/kargs.d/inspectah-migrated.toml` | Kernel cmdline has operator kargs whose values were not redacted | Kernel argument drop-in for bootc, a top-level `kargs = [...]` array. Each entry is spelled to stand beside the arguments bootc adds after it, so an unclosed quote the host wrote last (`audit="1`) is written closed. An argument whose value was redacted is left out, and the audit report's Provisioning steps names it for `bootc install to-disk --karg`. An argument whose value holds an unclosed double quote no spelling can close is left out, and the export notices count it. |
-| `config/usr/lib/tmpfiles.d/inspectah-var.conf` | The storage inspector found `/var` directories the image must provision, and they carry an owner and mode | tmpfiles.d fragment that creates those directories. See [`/var` provisioning](#var-provisioning). |
+| `config/usr/lib/tmpfiles.d/migrated-var.conf` | The storage inspector found `/var` directories the image must provision, and they carry an owner and mode | tmpfiles.d fragment that creates those directories. See [`/var` provisioning](#var-provisioning). |
 | `env-files/` | `non_rpm_software.env_files` has included entries | `.env` files, separated from `config/` because they are high-probability secret carriers. |
 | `quadlet/` | `containers.quadlet_units` has included entries | Quadlet unit files for container workloads. One file per unit. |
 | `flatpak/flatpak-install.json` | `containers.flatpak_apps` has included entries | JSON manifest of Flatpak apps to install. |
@@ -78,7 +78,7 @@ system did not have the relevant configuration.
 The storage inspector discovers directories under `/var/lib`, `/var/log`,
 and `/var/cache` to a depth of two, and works out what creates each one
 on the image. A directory with an owner and mode that nothing in the
-image creates is listed in `config/usr/lib/tmpfiles.d/inspectah-var.conf`,
+image creates is listed in `config/usr/lib/tmpfiles.d/migrated-var.conf`,
 and the Containerfile copies that file to `/usr/lib/tmpfiles.d/`. A
 directory whose owner and mode the scan could not read gets a
 create-only line in the same file instead, `d <path> :0700 :root :root -`:
@@ -95,7 +95,7 @@ d /var/lib/containers/cache 0700 root root -
 ```
 
 *Sample output from a RHEL 9.8 test host: the first four lines of
-`config/usr/lib/tmpfiles.d/inspectah-var.conf` in the extracted refine
+`config/usr/lib/tmpfiles.d/migrated-var.conf` in the extracted refine
 export (`tar xzf export.tar.gz`).* Later lines in the same file carry
 comments naming the creator on the source host and whether the export
 carries it, and a `FIXME` entry (commented out) where the export cannot
@@ -347,7 +347,7 @@ Same conditions as scan:
 | File / Directory | Condition |
 |------------------|-----------|
 | `subscription/` | Subscription data preserved in snapshot. |
-| `config/` | Included config files exist in projected snapshot. Includes `config/usr/lib/tmpfiles.d/inspectah-var.conf` under the same conditions as scan. |
+| `config/` | Included config files exist in projected snapshot. Includes `config/usr/lib/tmpfiles.d/migrated-var.conf` under the same conditions as scan. |
 | `env-files/` | Included env files exist. |
 | `quadlet/` | Included quadlet units exist. |
 | `flatpak/` | Included flatpak apps exist. |
@@ -428,7 +428,7 @@ rhel9-20261104-223931/config/
 rhel9-20261104-223931/config/usr/
 rhel9-20261104-223931/config/usr/lib/
 rhel9-20261104-223931/config/usr/lib/tmpfiles.d/
-rhel9-20261104-223931/config/usr/lib/tmpfiles.d/inspectah-var.conf
+rhel9-20261104-223931/config/usr/lib/tmpfiles.d/migrated-var.conf
 rhel9-20261104-223931/drop-ins/
 rhel9-20261104-223931/drop-ins/etc/
 rhel9-20261104-223931/drop-ins/etc/systemd/
@@ -507,7 +507,7 @@ inspectah-rhel9-refined/config/
 inspectah-rhel9-refined/config/usr/
 inspectah-rhel9-refined/config/usr/lib/
 inspectah-rhel9-refined/config/usr/lib/tmpfiles.d/
-inspectah-rhel9-refined/config/usr/lib/tmpfiles.d/inspectah-var.conf
+inspectah-rhel9-refined/config/usr/lib/tmpfiles.d/migrated-var.conf
 inspectah-rhel9-refined/drop-ins/
 inspectah-rhel9-refined/drop-ins/etc/
 inspectah-rhel9-refined/drop-ins/etc/systemd/
@@ -556,7 +556,7 @@ aggregate-scans-20261104-234031/config/
 aggregate-scans-20261104-234031/config/usr/
 aggregate-scans-20261104-234031/config/usr/lib/
 aggregate-scans-20261104-234031/config/usr/lib/tmpfiles.d/
-aggregate-scans-20261104-234031/config/usr/lib/tmpfiles.d/inspectah-var.conf
+aggregate-scans-20261104-234031/config/usr/lib/tmpfiles.d/migrated-var.conf
 aggregate-scans-20261104-234031/drop-ins/
 aggregate-scans-20261104-234031/drop-ins/etc/
 aggregate-scans-20261104-234031/drop-ins/etc/systemd/

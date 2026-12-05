@@ -159,7 +159,7 @@ generated unit. Still written outside the decision: the flatpak manifest
 (`flatpak/flatpak-install.json`), quadlets (`quadlet/`), env files
 (`env-files/`), subscription files (`subscription/`), and the `/var`
 tmpfiles fragment, which `write_tmpfiles_conf` writes after the stager
-with a plain write at `config/usr/lib/tmpfiles.d/inspectah-var.conf`.
+with a plain write at `config/usr/lib/tmpfiles.d/migrated-var.conf`.
 That last one is under `config/` and no offer is checked against its
 path. A new writer under those three directories goes through
 `offers` and `staged_writes`, or the Containerfile and the export can

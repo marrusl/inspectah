@@ -855,7 +855,7 @@ expression: stable
   
   <li><strong>&#x2f;etc directories.</strong> A directory&#x27;s owner and mode stop following the image on any host with a modified or added file directly inside it: the merge copies the host&#x27;s directory metadata over the image&#x27;s.</li>
   
-  <li><strong>&#x2f;var directories.</strong> A host&#x27;s change to the owner or mode of a directory a recorded <code>inspectah-var.conf</code> line names is reverted at the next boot. A create-only fallback line leaves an existing directory alone.</li>
+  <li><strong>&#x2f;var directories.</strong> A host&#x27;s change to the owner or mode of a directory a recorded <code>migrated-var.conf</code> line names is reverted at the next boot. A create-only fallback line leaves an existing directory alone.</li>
   
   <li><strong>&#x2f;opt and &#x2f;usr&#x2f;local.</strong> Read-only on a deployed host, so the image is the only place to change them.</li>
   

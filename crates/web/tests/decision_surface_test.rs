@@ -16,7 +16,7 @@
 //! in the export rather than in any surface. Both are fixed.
 //!
 //! 1. **Fixed.** The Containerfile's Storage block emitted
-//!    `COPY config/usr/lib/tmpfiles.d/inspectah-var.conf` and the refine
+//!    `COPY config/usr/lib/tmpfiles.d/migrated-var.conf` and the refine
 //!    export never wrote that member, so a download whose snapshot has a
 //!    provisioned `/var` directory failed at that line under
 //!    `podman build`. Both render paths now stage it through
@@ -104,7 +104,7 @@ const APPONE_D_LINE: &str = "d /var/lib/appone 0750 root root -";
 /// `export_contract_test::every_copy_source_is_in_the_archive`.
 const VAR_PROVISIONING_HEADER: &str = "# === /var directory provisioning ===";
 const VAR_PROVISIONING_COPY: &str =
-    "COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf";
+    "COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf";
 /// `var_directory_rows`' advisory rationale for the same directory. The
 /// view and the export say the same thing because they are the same
 /// sentence.

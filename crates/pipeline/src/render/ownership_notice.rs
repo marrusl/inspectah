@@ -66,7 +66,7 @@ const AFTER_DEPLOYMENT: [(&str, &str); 4] = [
     (
         "/var directories.",
         "A host's change to the owner or mode of a directory a recorded \
-         `inspectah-var.conf` line names is reverted at the next boot. A create-only \
+         `migrated-var.conf` line names is reverted at the next boot. A create-only \
          fallback line leaves an existing directory alone.",
     ),
     (

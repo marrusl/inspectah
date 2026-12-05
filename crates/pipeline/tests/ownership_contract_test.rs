@@ -53,7 +53,7 @@ mod ownership_support;
 use ownership_support::*;
 
 /// The `/var` fragment the export stages.
-const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
+const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
 /// The tarball's top-level directory.
 const TARBALL_PREFIX: &str = "export";
 /// The Containerfile header of the package install.

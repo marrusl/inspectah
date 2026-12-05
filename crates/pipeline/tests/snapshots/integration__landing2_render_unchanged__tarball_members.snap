@@ -12,7 +12,7 @@ expression: text
 0755 export/config/usr/
 0755 export/config/usr/lib/
 0755 export/config/usr/lib/tmpfiles.d/
-0644 export/config/usr/lib/tmpfiles.d/inspectah-var.conf
+0644 export/config/usr/lib/tmpfiles.d/migrated-var.conf
 0644 export/inspectah-users.ks
 0644 export/inspectah-users.toml
 0644 export/inspection-snapshot.json

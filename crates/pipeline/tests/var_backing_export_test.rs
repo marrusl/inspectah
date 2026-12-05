@@ -155,7 +155,7 @@ fn export(snap: &InspectionSnapshot) -> Export {
         containerfile: std::fs::read_to_string(out.path().join("Containerfile")).expect("cf"),
         var_conf: std::fs::read_to_string(
             out.path()
-                .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+                .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
         )
         .ok(),
         appone_fragment_exported: out

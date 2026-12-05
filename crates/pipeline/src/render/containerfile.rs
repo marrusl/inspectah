@@ -2707,7 +2707,7 @@ fn secrets_comment_lines(snap: &InspectionSnapshot) -> Vec<String> {
 /// `creator` is host-sourced in every case the caller can reach: a
 /// tmpfiles.d fragment path, a unit filename, or a package name, each an
 /// unrestricted `String` inside `VarDirBacking`. This comment goes into
-/// `inspectah-var.conf`, where a newline ends the comment and promotes
+/// `migrated-var.conf`, where a newline ends the comment and promotes
 /// the rest to a directive, so it is escaped rather than refused: a
 /// comment that only labels cannot execute once its newline is gone, and
 /// refusing would cost the operator the reason for a line they are being
@@ -2766,7 +2766,7 @@ fn refused_field_comment(path: &str, reason: &str) -> String {
 /// instruction naming the cause (§ 5.6), then the plan's advisory `d`
 /// line to uncomment.
 ///
-/// Both `inspectah-var.conf` and the Containerfile's Storage block carry
+/// Both `migrated-var.conf` and the Containerfile's Storage block carry
 /// it, so the wording is produced in one place.
 ///
 /// `path` and the line's fields are proved, not escaped: the commented
@@ -2902,7 +2902,7 @@ fn var_dir_section_lines(
     if tmpfiles_staged {
         body.push("# /var directories provisioned via tmpfiles.d".into());
         body.push(
-            "COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf"
+            "COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf"
                 .into(),
         );
     }
@@ -8697,7 +8697,7 @@ RUN dnf install -y \
         let output = render_containerfile(&snap, None, None);
         assert!(
             output.contains(
-                "COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf"
+                "COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf"
             ),
             "must have COPY for tmpfiles.d: {output}"
         );
@@ -8721,7 +8721,7 @@ RUN dnf install -y \
 
         let output = render_containerfile(&snap, None, None);
         assert!(
-            output.contains("COPY config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            output.contains("COPY config/usr/lib/tmpfiles.d/migrated-var.conf"),
             "must emit COPY"
         );
         assert!(
@@ -8743,7 +8743,7 @@ RUN dnf install -y \
 
         let output = render_containerfile(&snap, None, None);
         assert!(
-            output.contains("COPY config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            output.contains("COPY config/usr/lib/tmpfiles.d/migrated-var.conf"),
             "must emit COPY: {output}"
         );
         assert!(!output.contains("RUN mkdir"), "no RUN mkdir: {output}");
@@ -12274,7 +12274,7 @@ mod account_block_tests {
     }
 }
 
-/// § 5.6: `/var` directory lines in `inspectah-var.conf`, written from the
+/// § 5.6: `/var` directory lines in `migrated-var.conf`, written from the
 /// ownership plan's `var_lines`.
 #[cfg(test)]
 mod var_line_tests {
@@ -12462,7 +12462,7 @@ mod var_line_tests {
         assert!(!output.contains("RUN mkdir"), "{output}");
         assert!(
             output.contains(
-                "COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf"
+                "COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf"
             ),
             "{output}"
         );

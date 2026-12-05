@@ -371,7 +371,7 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
         let has_tmpfiles = super::containerfile::render_tmpfiles_conf(snap, &no_uploads).is_some();
         if has_tmpfiles {
             lines.push(
-                "| `config/usr/lib/tmpfiles.d/inspectah-var.conf` | /var directory ownership provisioning |"
+                "| `config/usr/lib/tmpfiles.d/migrated-var.conf` | /var directory ownership provisioning |"
                     .into(),
             );
         }

@@ -19,7 +19,7 @@ dies at that step naming a path, with nothing earlier in the log
 pointing at the export, and `x-export-warnings` empty. Four instances
 to date, all found by hand on a real host rather than by the suite:
 
-1. `config/usr/lib/tmpfiles.d/inspectah-var.conf` — written by
+1. `config/usr/lib/tmpfiles.d/migrated-var.conf` — written by
    `render_all` only. Fixed by extracting `write_tmpfiles_conf`, which
    now carries the warning comment that is the short form of this file.
 2. `quadlet/` — written by `write_config_tree` on **both** paths, then

@@ -119,7 +119,7 @@ RUN for p in /opt/app /opt/app/helper; do \
 
 # === /var directory provisioning ===
 # /var directories provisioned via tmpfiles.d
-COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf
+COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf
 
 # === Validate bootc compatibility ===
 RUN bootc container lint

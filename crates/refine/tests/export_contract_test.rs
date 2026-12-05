@@ -179,7 +179,7 @@ fn active_copy_sources(containerfile: &str) -> Vec<String> {
 /// operator can exclude, which is the § 3.4 route that makes
 /// `render_tmpfiles_conf` produce a line.
 const APPONE_CONF: &str = "/etc/tmpfiles.d/appone.conf";
-const VAR_TMPFILES_MEMBER: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
+const VAR_TMPFILES_MEMBER: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
 
 /// Every active `COPY` in the exported Containerfile names something the
 /// archive carries.
@@ -188,7 +188,7 @@ const VAR_TMPFILES_MEMBER: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf"
 /// so it holds for the next `COPY` the renderer learns to emit as well
 /// as for the ones it emits today. The defect it was written for:
 /// `render_tmpfiles_conf` returning `Some` makes the Containerfile stage
-/// `inspectah-var.conf`, and the refine export did not write it, so the
+/// `migrated-var.conf`, and the refine export did not write it, so the
 /// archive a user downloads failed at that line under `podman build`
 /// with nothing from inspectah saying why.
 ///

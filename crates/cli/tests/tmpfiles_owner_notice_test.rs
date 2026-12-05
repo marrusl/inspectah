@@ -79,7 +79,7 @@ fn with_accounts(host: SysctlHost, passwd: &str, group: &str) -> SysctlHost {
 }
 
 /// The export's own `/var` provisioning fragment.
-const VAR_TMPFILES: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
+const VAR_TMPFILES: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
 
 /// A host whose `/var/lib/appone/cache` exists, owned by `appuser`, and
 /// whose carried fragment quotes that path on a line naming `appuser`.
