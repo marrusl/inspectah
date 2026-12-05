@@ -242,7 +242,7 @@ A full shadow that has no state change gets no unit row, in the scan or in `refi
 | `/etc/NetworkManager/system-connections/` | NetworkManager connection profiles |
 | `/etc/sysconfig/network-scripts/` | Legacy ifcfg connection files |
 | `/etc/firewalld/zones/`, `/etc/firewalld/direct.xml` | Firewall zones and direct rules |
-| `/etc/sysconfig/network-scripts/route-*`, `/etc/iproute2/` | Static route files and iproute2 configuration |
+| `/etc/sysconfig/network-scripts/route-*`, `/etc/iproute2/rt_*` | Static route files and iproute2 routing-table files |
 | `ip route`, `ip rule` | Active routes and policy rules |
 | `/etc/hosts` | Custom host entries (non-localhost lines) |
 | `/etc/environment`, `/etc/profile.d/`, `/etc/dnf/dnf.conf`, `/etc/yum.conf` | Proxy settings |

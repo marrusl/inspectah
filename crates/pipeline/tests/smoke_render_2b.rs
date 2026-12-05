@@ -247,7 +247,8 @@ fn containerfile_network_firewall_copy_comment() {
 
 // ---------------------------------------------------------------------------
 // Test 2: containerfile_network_static_routes
-// Static routes produce comment lines in Containerfile.
+// Static route files render no Containerfile section: a list of file names
+// is nothing to act on, and the kickstart says how to translate them.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -256,12 +257,12 @@ fn containerfile_network_static_routes() {
     let output = containerfile::render_containerfile(&snap, None, None);
 
     assert!(
-        output.contains("Static Routes"),
-        "Containerfile must contain Static Routes section heading"
+        !output.contains("Static Routes"),
+        "Containerfile must not render a Static Routes section:\n{output}"
     );
     assert!(
-        output.contains("route-eth0"),
-        "Containerfile must reference the static route file name"
+        !output.contains("route-eth0"),
+        "Containerfile must not list the static route file:\n{output}"
     );
 }
 

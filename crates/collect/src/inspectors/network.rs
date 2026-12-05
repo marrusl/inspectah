@@ -541,7 +541,12 @@ fn collect_hosts_additions(
 // Static route files
 // ---------------------------------------------------------------------------
 
-/// Scans for legacy route-* files and iproute2 configs.
+/// Name prefix of iproute2's routing-table files (`rt_tables`,
+/// `rt_tables.d`, `rt_protos` and the like). Every other file in
+/// `/etc/iproute2` is a name map or iproute2's stock README, not routing.
+const IPROUTE2_ROUTE_FILE_PREFIX: &str = "rt_";
+
+/// Scans for legacy `route-*` files and iproute2 routing-table files.
 fn collect_static_routes(exec: &dyn Executor, section: &mut NetworkSection) {
     // Legacy network-scripts route files.
     let ns_dir = Path::new("/etc/sysconfig/network-scripts");
@@ -565,7 +570,10 @@ fn collect_static_routes(exec: &dyn Executor, section: &mut NetworkSection) {
     if let Ok(entries) = exec.read_dir(ip_dir) {
         let mut names = entries;
         names.sort();
-        for name in &names {
+        for name in names
+            .iter()
+            .filter(|n| n.starts_with(IPROUTE2_ROUTE_FILE_PREFIX))
+        {
             let path = format!("/etc/iproute2/{name}");
             let rel_path = path.strip_prefix('/').unwrap_or(&path).to_string();
             section.static_routes.push(StaticRouteFile {
@@ -977,6 +985,57 @@ mod tests {
             section.firewall_direct_rules[0]
                 .args
                 .contains("--dport 9090")
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Static route files
+    // -----------------------------------------------------------------------
+
+    /// iproute2's stock README (the only file in `/etc/iproute2` on a stock
+    /// RHEL 9.8 or 10.2 host) and its other name maps are not route files;
+    /// only the `rt_*` routing-table files and `route-*` scripts count.
+    #[test]
+    fn static_routes_keep_only_route_files() {
+        let exec = MockExecutor::new()
+            .with_dir(
+                "/etc/sysconfig/network-scripts",
+                vec!["ifcfg-eth0", "readme-ifcfg-rh.txt", "route-eth0"],
+            )
+            .with_dir(
+                "/etc/iproute2",
+                vec!["README", "group", "ematch_map", "rt_tables", "rt_tables.d"],
+            );
+
+        let mut section = NetworkSection::default();
+        collect_static_routes(&exec, &mut section);
+
+        let paths: Vec<&str> = section
+            .static_routes
+            .iter()
+            .map(|r| r.path.as_str())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                "etc/sysconfig/network-scripts/route-eth0",
+                "etc/iproute2/rt_tables",
+                "etc/iproute2/rt_tables.d",
+            ]
+        );
+    }
+
+    #[test]
+    fn static_routes_none_for_a_readme_only_iproute2() {
+        let exec = MockExecutor::new().with_dir("/etc/iproute2", vec!["README"]);
+
+        let mut section = NetworkSection::default();
+        collect_static_routes(&exec, &mut section);
+
+        assert!(
+            section.static_routes.is_empty(),
+            "{:?}",
+            section.static_routes
         );
     }
 

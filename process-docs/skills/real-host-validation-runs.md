@@ -334,8 +334,9 @@ Curated fixtures hold only interesting files. Real hosts hold the
 distro's furniture, and several inspectors pick it up:
 
 - `/etc/iproute2/README` is the only file in that directory on stock
-  RHEL 9 (iproute2 moved to stateless config), and it is reported as a
-  static route on **every** stock RHEL 9 scan.
+  RHEL 9.8 and 10.2 (iproute2 moved to stateless config). It was
+  reported as a static route on every stock scan until the collector
+  kept only `rt_*` files there.
 - `/var/spool/at/spool` is a stock *directory* of the `at` package,
   collected as an at job with every field empty.
 - The `/var` walk returns ~65 directories on a lightly-used host, of

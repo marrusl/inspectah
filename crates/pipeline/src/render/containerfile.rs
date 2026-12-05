@@ -1658,16 +1658,10 @@ fn network_section_lines(snap: &InspectionSnapshot, firewall_only: bool) -> Vec<
         return lines;
     }
 
-    // Non-firewall network config
-    {
-        let body: Vec<String> = network
-            .static_routes
-            .iter()
-            .map(|r| format!("# Static route file: {}", r.path))
-            .collect();
-        lines.extend(section("Static Routes", body));
-    }
-
+    // Non-firewall network config. Static route files get no section: a
+    // list of file names asks nothing of the reader, the config tree carries
+    // the files, and the kickstart and audit report say how to translate
+    // them.
     {
         let mut body: Vec<String> = Vec::new();
         if !network.hosts_additions.is_empty() {

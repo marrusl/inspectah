@@ -451,19 +451,6 @@ const CONTAINERFILE_ROWS: &[Row] = &[
         render: |v| containerfile(&with_non_rpm(migration_item("/opt/tool", "elf", "", &[v]))),
     },
     Row {
-        field: "static route file path",
-        comment: "# Static route file:",
-        render: |v| {
-            containerfile(&with_network(NetworkSection {
-                static_routes: vec![StaticRouteFile {
-                    path: v.into(),
-                    name: "route-eth0".into(),
-                }],
-                ..Default::default()
-            }))
-        },
-    },
-    Row {
         field: "/etc/hosts addition",
         comment: "#   x",
         render: |v| {
