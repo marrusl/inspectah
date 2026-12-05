@@ -60,12 +60,41 @@ const tierColors: Record<string, string> = {
 
 const NO_FAILURES: ReadonlyMap<string, RepoFailure> = new Map();
 
-/** Export states whose file the built image has, shipped or not. */
-const IN_IMAGE_STATES: ReadonlySet<RepoOwnedEntry["export"]["state"]> = new Set([
-  "ships",
-  "base_image",
-  "default_repo_file",
-]);
+type ExportState = RepoOwnedEntry["export"]["state"];
+
+/**
+ * Whether the built image has an owned file: `present` whether shipped or
+ * already in the base image, `lost` when the build drops it. A state this
+ * UI does not know is `unsupported`, so it is shown as sent rather than
+ * guessed at. A new state in the union fails to compile here until it is
+ * placed.
+ */
+function inImage(state: ExportState): "present" | "lost" | "unsupported" {
+  switch (state) {
+    case "ships":
+    case "base_image":
+    case "default_repo_file":
+      return "present";
+    case "not_shipped":
+    case "rejected":
+    case "withheld":
+    case "no_owner":
+      return "lost";
+    default: {
+      const unsupported: never = state;
+      logUnsupportedState(String(unsupported));
+      return "unsupported";
+    }
+  }
+}
+
+const loggedUnsupported = new Set<string>();
+
+function logUnsupportedState(state: string): void {
+  if (loggedUnsupported.has(state)) return;
+  loggedUnsupported.add(state);
+  console.warn(`inspectah refine: unsupported repo file export state "${state}"`);
+}
 
 function displayName(repo: RepoGroupInfo): string {
   return repo.section_id === "@commandline"
@@ -96,11 +125,17 @@ function OwnsLine({
     >
       {repo.owns.map((destination, i) => {
         const entry = owned?.get(destination);
-        const word = entry ? ownedStateWord(entry) : "";
+        const presence = entry ? inImage(entry.export.state) : "present";
+        // An unsupported state has no word of its own: show it as sent.
+        const word = !entry
+          ? ""
+          : presence === "unsupported"
+            ? entry.export.state
+            : ownedStateWord(entry);
         // Struck through only when the build loses the file. A base image
         // key or default repo file is not shipped either, but the image
         // already has it, and the state word says so.
-        const leftOut = entry ? !IN_IMAGE_STATES.has(entry.export.state) : false;
+        const leftOut = presence === "lost";
         // The li names itself, so its ownership is its description.
         const ownershipId = `${idPrefix}-owned-${i}`;
         return (

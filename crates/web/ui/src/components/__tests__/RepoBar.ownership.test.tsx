@@ -213,6 +213,84 @@ describe("Repositories rows strike through only files the build loses", () => {
   });
 });
 
+// Every export state decides the strikethrough on its own: struck only
+// when the built image does not have the file.
+describe("Repositories rows strike through by export state", () => {
+  const CUSTOM_REPO = "/etc/yum.repos.d/custom.repo";
+  const LEFT_OUT = "inspectah-repo-bar__owned--left-out";
+
+  function withState(exp: unknown): RepoBody {
+    return {
+      ...scanned,
+      repo_owned: scanned.repo_owned.map((e) =>
+        e.destination === CUSTOM_REPO
+          ? { ...e, export: exp as RepoOwnedEntry["export"] }
+          : e,
+      ),
+    };
+  }
+
+  const cases: {
+    state: RepoOwnedEntry["export"]["state"];
+    exp: RepoOwnedEntry["export"];
+    word: string;
+    struck: boolean;
+  }[] = [
+    { state: "ships", exp: { state: "ships", kept_by: [] }, word: "ships", struck: false },
+    {
+      state: "base_image",
+      exp: { state: "base_image", package: "custom-release" },
+      word: "base image",
+      struck: false,
+    },
+    {
+      state: "default_repo_file",
+      exp: { state: "default_repo_file" },
+      word: "default repo file",
+      struck: false,
+    },
+    { state: "not_shipped", exp: { state: "not_shipped" }, word: "not shipped", struck: true },
+    {
+      state: "rejected",
+      exp: { state: "rejected", reason: "not_pgp" },
+      word: "rejected: is not a PGP public key",
+      struck: true,
+    },
+    {
+      state: "withheld",
+      exp: { state: "withheld", reason: "It holds a secret." },
+      word: "withheld: It holds a secret",
+      struck: true,
+    },
+    {
+      state: "no_owner",
+      exp: { state: "no_owner", cause: { kind: "redacted", repo_files: [] } },
+      word: "no owner",
+      struck: true,
+    },
+  ];
+
+  it.each(cases)("$state is struck: $struck", ({ exp, word, struck }) => {
+    renderBody(withState(exp));
+    const item = within(row("custom")).getByLabelText(`${CUSTOM_REPO}: ${word}`);
+    expect(item.classList.contains(LEFT_OUT)).toBe(struck);
+  });
+
+  it("does not strike a state it does not know, and shows and logs it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    renderBody(withState({ state: "quarantined" }));
+    const item = within(row("custom")).getByLabelText(
+      `${CUSTOM_REPO}: quarantined`,
+    );
+    expect(item).not.toHaveClass(LEFT_OUT);
+    expect(within(item).getByText("quarantined")).toBeTruthy();
+    expect(warn).toHaveBeenCalledWith(
+      'inspectah refine: unsupported repo file export state "quarantined"',
+    );
+    warn.mockRestore();
+  });
+});
+
 describe("Repositories rows on a fleet", () => {
   it("keeps the switch, and names owned files without a state", () => {
     const onToggle = vi.fn();
