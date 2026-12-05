@@ -176,6 +176,43 @@ describe("Repositories rows after excluding custom, a and baseos", () => {
   });
 });
 
+// A default repo's files are not left out: the base image already ships
+// them. Only a file the export actually drops reads as struck through.
+describe("Repositories rows strike through only files the build loses", () => {
+  const EPEL_KEY = "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9";
+  const EPEL_REPO = "/etc/yum.repos.d/epel.repo";
+  const LEFT_OUT = "inspectah-repo-bar__owned--left-out";
+  const fromBase: RepoBody = {
+    ...scanned,
+    repo_owned: scanned.repo_owned.map((e) =>
+      e.destination === EPEL_KEY
+        ? { ...e, export: { state: "base_image", package: "epel-release" } }
+        : e.destination === EPEL_REPO
+          ? { ...e, export: { state: "default_repo_file" } }
+          : e,
+    ),
+  };
+
+  it("does not strike a base image key or a default repo file", () => {
+    renderBody(fromBase);
+    const key = within(row("epel")).getByLabelText(`${EPEL_KEY}: base image`);
+    const file = within(row("epel")).getByLabelText(
+      `${EPEL_REPO}: default repo file`,
+    );
+    expect(key).not.toHaveClass(LEFT_OUT);
+    expect(file).not.toHaveClass(LEFT_OUT);
+  });
+
+  it("still strikes a file the export leaves out", () => {
+    renderBody(excluded);
+    expect(
+      within(row("custom")).getByLabelText(
+        "/etc/yum.repos.d/custom.repo: not shipped",
+      ),
+    ).toHaveClass(LEFT_OUT);
+  });
+});
+
 describe("Repositories rows on a fleet", () => {
   it("keeps the switch, and names owned files without a state", () => {
     const onToggle = vi.fn();

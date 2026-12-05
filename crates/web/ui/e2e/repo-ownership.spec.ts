@@ -116,6 +116,45 @@ test.describe("Repositories", () => {
     await expect(unlisted).toContainText("/etc/pki/rpm-gpg/token=vendor");
   });
 
+  test("strikes through a left-out file but not a default repo's files", async ({
+    page,
+  }) => {
+    // epel as a default repo: its key ships in the base image and its
+    // .repo file is a default repo file. Neither is lost from the build.
+    const view = JSON.parse(current) as {
+      repo_owned: { destination: string; export: unknown }[];
+    };
+    for (const e of view.repo_owned) {
+      if (e.destination === "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9") {
+        e.export = { state: "base_image", package: "epel-release" };
+      } else if (e.destination === "/etc/yum.repos.d/epel.repo") {
+        e.export = { state: "default_repo_file" };
+      }
+    }
+    current = JSON.stringify(view);
+    await page.reload();
+    await page
+      .getByRole("navigation", { name: "Sections" })
+      .getByRole("link", { name: /^Packages / })
+      .click();
+    const decoration = (label: string) =>
+      page
+        .getByLabel(label)
+        .locator(".inspectah-repo-bar__owned-name")
+        .evaluate((el) => getComputedStyle(el).textDecorationLine);
+    expect(
+      await decoration("/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9: base image"),
+    ).toBe("none");
+    expect(
+      await decoration("/etc/yum.repos.d/epel.repo: default repo file"),
+    ).toBe("none");
+    expect(
+      await decoration(
+        "/etc/pki/rpm-gpg/RPM-GPG-KEY-notpgp: rejected: is not a PGP public key",
+      ),
+    ).toBe("line-through");
+  });
+
   test("a carriage-only switch posts exclude and the row says what is left out", async ({
     page,
   }) => {

@@ -60,6 +60,13 @@ const tierColors: Record<string, string> = {
 
 const NO_FAILURES: ReadonlyMap<string, RepoFailure> = new Map();
 
+/** Export states whose file the built image has, shipped or not. */
+const IN_IMAGE_STATES: ReadonlySet<RepoOwnedEntry["export"]["state"]> = new Set([
+  "ships",
+  "base_image",
+  "default_repo_file",
+]);
+
 function displayName(repo: RepoGroupInfo): string {
   return repo.section_id === "@commandline"
     ? "Local / Manual installs"
@@ -90,7 +97,10 @@ function OwnsLine({
       {repo.owns.map((destination, i) => {
         const entry = owned?.get(destination);
         const word = entry ? ownedStateWord(entry) : "";
-        const ships = entry ? entry.export.state === "ships" : true;
+        // Struck through only when the build loses the file. A base image
+        // key or default repo file is not shipped either, but the image
+        // already has it, and the state word says so.
+        const leftOut = entry ? !IN_IMAGE_STATES.has(entry.export.state) : false;
         // The li names itself, so its ownership is its description.
         const ownershipId = `${idPrefix}-owned-${i}`;
         return (
@@ -101,9 +111,9 @@ function OwnsLine({
             }
             aria-describedby={entry ? ownershipId : undefined}
             className={
-              ships
-                ? "inspectah-repo-bar__owned"
-                : "inspectah-repo-bar__owned inspectah-repo-bar__owned--left-out"
+              leftOut
+                ? "inspectah-repo-bar__owned inspectah-repo-bar__owned--left-out"
+                : "inspectah-repo-bar__owned"
             }
           >
             <span className="inspectah-repo-bar__owned-name">
