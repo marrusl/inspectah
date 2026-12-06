@@ -476,8 +476,8 @@ impl PlannedPath {
     }
 
     /// Whether the ownership block writes this path's [`image_mode`]
-    /// with `chmod`: every directory, which the tarball stages at `0755`,
-    /// and a file whose mode the staged tree cannot carry, a special bit
+    /// with `chmod`: every directory, which the directory block still
+    /// writes whatever mode the tarball stages it at, and a file whose mode the staged tree cannot carry, a special bit
     /// (restored after `chown`, which clears setuid and setgid) or no
     /// owner read bit (staged with `u+r` so a rootless build can read
     /// it). The block renders a `chmod` for exactly these paths, and
@@ -992,6 +992,18 @@ impl OwnershipPlan {
             _ => None,
         });
         planned.chain(refused).collect()
+    }
+
+    /// The mode each carried directory the scan recorded is staged with,
+    /// by image path: its image mode, setgid and sticky included, with no
+    /// widening. A staged directory with no entry is `0755`, which is
+    /// what the host had for a carried directory the scan did not record.
+    pub fn staged_directory_modes(&self) -> BTreeMap<&str, Mode> {
+        self.paths
+            .iter()
+            .filter(|p| p.kind == PlannedKind::Directory)
+            .map(|p| (p.path.as_str(), p.image_mode()))
+            .collect()
     }
 
     /// The export's ownership notice, built from this plan: one

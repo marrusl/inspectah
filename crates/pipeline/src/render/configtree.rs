@@ -1635,8 +1635,98 @@ pub fn write_config_tree(
         stage_subscription_files(output_dir, sub)?;
     }
 
-    // Return the actual top-level directories materialized under config/
-    Ok(config_copy_roots(&config_dir))
+    // Return the actual top-level directories materialized under config/,
+    // read before the directory modes below can make one unsearchable.
+    let roots = config_copy_roots(&config_dir);
+
+    // Each staged directory gets its final mode once everything below it
+    // is written, so a restrictive one still receives its files (spec
+    // § 7.4). A directory `COPY` gives the image directory this mode.
+    let directory_modes = DirectoryModes::of(snap);
+    for tree in [
+        config_dir,
+        output_dir.join("drop-ins"),
+        output_dir.join(BASE_LINKS_DIR),
+    ] {
+        directory_modes.apply(&tree)?;
+    }
+    Ok(roots)
+}
+
+/// The permission and special bits a staged directory keeps through the
+/// export: setgid decides the group of what is made below it and sticky
+/// narrows, so both carry (spec § 7.4).
+pub const DIRECTORY_MODE_BITS: u32 = 0o7777;
+
+/// The mode of a staged directory the ownership plan has no entry for:
+/// what the host had for a carried directory the scan did not record.
+pub const UNRECORDED_DIRECTORY_MODE: u32 = 0o755;
+
+/// The mode each staged directory gets, by image path: the ownership
+/// plan's ([`OwnershipPlan::staged_directory_modes`]), or
+/// [`UNRECORDED_DIRECTORY_MODE`]. Every writer of a tree whose paths are
+/// image paths (`config/`, `drop-ins/`, `base-links/`, `unmanaged/`) asks
+/// this once its files are written, in both export paths, so the two stage
+/// every directory alike.
+pub struct DirectoryModes(BTreeMap<String, u32>);
+
+impl DirectoryModes {
+    /// The plan's staged directory modes for `snap`.
+    pub fn of(snap: &InspectionSnapshot) -> Self {
+        // The directory modes only, which no upload changes.
+        let plan = OwnershipPlan::from_snapshot(snap, &VerifiedUploads::new());
+        Self(
+            plan.staged_directory_modes()
+                .into_iter()
+                .map(|(path, mode)| (path.to_owned(), u32::from(mode.bits())))
+                .collect(),
+        )
+    }
+
+    /// Set every directory below `tree` to its mode, deepest first, so a
+    /// directory is changed only once nothing more is read below it.
+    /// `tree` itself is left as it is, and a missing `tree` is nothing to
+    /// do. Links are not followed: the walk reports a link as a link.
+    ///
+    /// `tree` must be a directory this export alone writes, as every
+    /// staging directory is.
+    pub fn apply(&self, tree: &Path) -> std::io::Result<()> {
+        if !tree.is_dir() {
+            return Ok(());
+        }
+        let walk = walkdir::WalkDir::new(tree)
+            .min_depth(1)
+            .follow_links(false)
+            .contents_first(true);
+        for entry in walk {
+            let entry = entry.map_err(|e| {
+                let at = e.path().unwrap_or(tree).display().to_string();
+                std::io::Error::other(format!("cannot read {at} to set its mode: {e}"))
+            })?;
+            if !entry.file_type().is_dir() {
+                continue;
+            }
+            let rel = entry
+                .path()
+                .strip_prefix(tree)
+                .expect("the walk stays below its root");
+            let image_path = format!("/{}", rel.to_string_lossy());
+            let mode = self
+                .0
+                .get(&image_path)
+                .copied()
+                .unwrap_or(UNRECORDED_DIRECTORY_MODE);
+            std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(mode)).map_err(
+                |e| {
+                    std::io::Error::new(
+                        e.kind(),
+                        format!("cannot set the mode of {}: {e}", entry.path().display()),
+                    )
+                },
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// Stage subscription files into subscription/ directory, decoding from base64.

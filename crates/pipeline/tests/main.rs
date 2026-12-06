@@ -15,6 +15,7 @@ mod build_subscription_test;
 mod comment_escape_test;
 mod configtree_single_source_test;
 mod decide_fleet_test;
+mod directory_mode_export_test;
 mod e2e;
 mod failure_policy;
 mod failure_policy_2b;

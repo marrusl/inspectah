@@ -20,6 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::render::configtree::DIRECTORY_MODE_BITS;
 use crate::render::unmanaged::PAYLOAD_MODE_BITS;
 
 /// The kinds of archive entry an extractor will write. Everything else a
@@ -368,6 +369,11 @@ impl TarballExtractor {
         let mut archive = tar::Archive::new(gz);
 
         let mut seen_paths: HashMap<String, EntryKind> = HashMap::new();
+        // Each directory member's header mode, applied once every member
+        // is written: until then a directory keeps the mode it is created
+        // with, which lets its owner write into it, so a restrictive
+        // directory still receives its children.
+        let mut directory_modes: HashMap<PathBuf, u32> = HashMap::new();
 
         for entry_result in archive.entries()? {
             let mut entry = entry_result?;
@@ -487,6 +493,10 @@ impl TarballExtractor {
             match entry_type {
                 tar::EntryType::Directory => {
                     create_confined_dir(&self.extract_dir, dest_rel).with_context(cannot)?;
+                    // A repeated directory entry's last mode stands.
+                    let key: PathBuf = dest_rel.as_path().components().collect();
+                    let mode = entry.header().mode()? & DIRECTORY_MODE_BITS;
+                    directory_modes.insert(key, mode);
                 }
                 tar::EntryType::Regular | tar::EntryType::GNUSparse => {
                     // `create_new` refuses an existing leaf, including a
@@ -533,8 +543,48 @@ impl TarballExtractor {
             }
         }
 
+        // `COPY` gives each image directory its build-context copy's
+        // mode, so every directory member gets its header's, setgid
+        // included, deepest first: a directory is narrowed only once
+        // nothing below it is still to be changed.
+        let mut directories: Vec<(PathBuf, u32)> = directory_modes.into_iter().collect();
+        directories.sort_by(|(a, _), (b, _)| {
+            b.components()
+                .count()
+                .cmp(&a.components().count())
+                .then_with(|| a.cmp(b))
+        });
+        for (rel, mode) in directories {
+            let rel_str = rel.to_string_lossy();
+            let dest_rel = confined_rel(&rel_str).map_err(|v| anyhow::anyhow!("{v}"))?;
+            set_confined_dir_mode(&self.extract_dir, dest_rel, mode)
+                .with_context(|| format!("cannot set the mode of {}", rel.display()))?;
+        }
+
         Ok(&self.extract_dir)
     }
+}
+
+/// Set the mode of the directory `root/rel`, after checking every
+/// component of the chain is still a real directory by
+/// `symlink_metadata`, as [`create_confined_dir`] checks it, so the mode
+/// never lands through a link on a path outside `root`. `root` itself is
+/// trusted, and must be a private directory this process alone writes.
+fn set_confined_dir_mode(root: &Path, rel: ConfinedRel<'_>, mode: u32) -> std::io::Result<()> {
+    let mut dir = root.to_path_buf();
+    for component in rel.as_path().components() {
+        dir.push(component);
+        if !std::fs::symlink_metadata(&dir)?.file_type().is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotADirectory,
+                format!(
+                    "{} is not a directory",
+                    dir.strip_prefix(root).unwrap_or(&dir).display()
+                ),
+            ));
+        }
+    }
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode))
 }
 
 #[cfg(test)]
@@ -1034,6 +1084,127 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o7777, *expected, "{rel}");
         }
+    }
+
+    /// Every directory member ends at its header mode, setgid included,
+    /// and a restrictive one still receives the members after it: a
+    /// directory's mode is applied once every member is written.
+    #[test]
+    fn extract_keeps_every_directory_member_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out");
+        let tarball = tmp.path().join("dirs.tar.gz");
+        build_tarball(
+            &tarball,
+            &[
+                ("prefix/", tar::EntryType::Directory, "", 0o755),
+                ("prefix/config/", tar::EntryType::Directory, "", 0o755),
+                ("prefix/config/ro/", tar::EntryType::Directory, "", 0o500),
+                (
+                    "prefix/config/ro/inner/",
+                    tar::EntryType::Directory,
+                    "",
+                    0o700,
+                ),
+                (
+                    "prefix/config/ro/inner/a.conf",
+                    tar::EntryType::Regular,
+                    "x",
+                    0o644,
+                ),
+                (
+                    "prefix/config/ro/b.conf",
+                    tar::EntryType::Regular,
+                    "y",
+                    0o644,
+                ),
+                ("prefix/config/group/", tar::EntryType::Directory, "", 0o750),
+                (
+                    "prefix/config/shared/",
+                    tar::EntryType::Directory,
+                    "",
+                    0o2775,
+                ),
+                (
+                    "prefix/config/shared/c.conf",
+                    tar::EntryType::Regular,
+                    "z",
+                    0o644,
+                ),
+            ],
+        );
+        TarballExtractor::new(out.clone())
+            .extract(&tarball)
+            .expect("a restrictive directory still receives its members");
+        let mode = |rel: &str| {
+            std::fs::symlink_metadata(out.join(rel))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        for (rel, expected) in [
+            ("config", 0o755),
+            ("config/ro", 0o500),
+            ("config/ro/inner", 0o700),
+            ("config/group", 0o750),
+            ("config/shared", 0o2775),
+        ] {
+            assert_eq!(mode(rel), expected, "{rel}");
+        }
+        for file in [
+            "config/ro/inner/a.conf",
+            "config/ro/b.conf",
+            "config/shared/c.conf",
+        ] {
+            assert!(out.join(file).is_file(), "{file} is extracted");
+        }
+        // Let the tempdir go.
+        std::fs::set_permissions(
+            out.join("config/ro"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+    }
+
+    /// A directory member named through a link is refused, and its mode
+    /// lands on nothing outside the link.
+    #[test]
+    fn a_directory_mode_never_lands_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = root_with_victim(tmp.path());
+        let tarball = tmp.path().join("alias.tar.gz");
+        build_tarball(
+            &tarball,
+            &[
+                ("prefix/alias", tar::EntryType::Symlink, ".", 0o777),
+                ("prefix/alias/config/", tar::EntryType::Directory, "", 0o000),
+            ],
+        );
+        let result = TarballExtractor::new(out.clone())
+            .extract(&tarball)
+            .map(drop);
+        assert!(
+            result.is_err(),
+            "a directory member was made through a link"
+        );
+        let config = std::fs::symlink_metadata(out.join("config"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_ne!(config & 0o7777, 0, "the mode landed through the link");
+        assert_victim_untouched(&out);
+
+        // The mode pass checks the chain again, link by link.
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("real", tmp.path().join("link")).unwrap();
+        let err = set_confined_dir_mode(tmp.path(), confined_rel("link").unwrap(), 0o700)
+            .expect_err("a link is not a directory");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotADirectory);
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o755, "the link's target keeps its mode");
     }
 
     #[test]

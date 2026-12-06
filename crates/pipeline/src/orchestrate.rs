@@ -26,8 +26,6 @@ pub enum PipelineError {
     Validation(#[from] crate::validate::ValidationError),
     #[error("render failed: {0}")]
     Render(#[from] inspectah_core::traits::renderer::RenderError),
-    #[error("tarball failed: {0}")]
-    Tarball(#[from] crate::render::tarball::TarballError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }

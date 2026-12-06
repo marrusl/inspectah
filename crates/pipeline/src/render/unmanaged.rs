@@ -20,7 +20,7 @@ use crate::redaction::engine::{
     SnapshotText, is_redacted_copy_of, record_late_findings, redact_payload, screen_link_target,
 };
 
-use super::configtree::{unmanaged_file_withheld, validate_path};
+use super::configtree::{DirectoryModes, unmanaged_file_withheld, validate_path};
 use super::language_packages::sanitize_for_comment;
 use super::ownership::OwnershipPlan;
 use super::safety::{CopyToken, has_line_break_or_control};
@@ -803,6 +803,7 @@ pub fn bundle_unmanaged_files(
     let redacting = !matches!(snap.redaction_state, Some(RedactionState::Raw));
     let twins = twins_by_key(snap);
     let modes = PayloadModes::of(snap);
+    let directory_modes = DirectoryModes::of(snap);
     let Some(section) = snap.unmanaged_files.as_mut() else {
         return Ok(());
     };
@@ -918,6 +919,8 @@ pub fn bundle_unmanaged_files(
             .and_then(|copy| item.record_shipped_payload(copy))
             .with_context(|| format!("failed to read back the copy of {}", item.path))?;
     }
+    // Each directory gets its final mode once every payload is written.
+    directory_modes.apply(&render_dir.join(UNMANAGED_DIR))?;
     record_late_findings(snap, findings);
     Ok(())
 }
@@ -983,6 +986,7 @@ pub fn stage_fleet_unmanaged(
         return Ok(());
     };
     let modes = PayloadModes::of(snapshot);
+    let directory_modes = DirectoryModes::of(snapshot);
     for item in section
         .items
         .iter()
@@ -1068,7 +1072,14 @@ pub fn stage_fleet_unmanaged(
         )
         .map_err(io_error)?;
     }
-    Ok(())
+    // Each directory gets its final mode once every payload is written,
+    // as the bundler sets it.
+    directory_modes
+        .apply(&out.join(UNMANAGED_DIR))
+        .map_err(|source| StageError::Io {
+            path: UNMANAGED_DIR.to_owned(),
+            source,
+        })
 }
 
 #[cfg(test)]

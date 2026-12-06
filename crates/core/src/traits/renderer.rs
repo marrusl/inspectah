@@ -23,4 +23,12 @@ pub enum RenderError {
     Io(#[from] std::io::Error),
     #[error("render failed: {0}")]
     Failed(String),
+    /// A path in the export the packer could not read or search. The
+    /// export stops rather than leave it out.
+    #[error(
+        "cannot read {} to pack the export: give the exporting user read and \
+         search access to it, or export as root",
+        path.display()
+    )]
+    Unreadable { path: std::path::PathBuf },
 }

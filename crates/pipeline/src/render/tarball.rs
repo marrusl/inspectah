@@ -4,13 +4,17 @@
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use inspectah_core::traits::renderer::RenderError;
 use regex::Regex;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path};
 use std::sync::LazyLock;
 use tar::Header;
 
-use super::configtree::{BASE_LINKS_DIR, QUADLET_STAGING_DIR, validate_tarball_entry};
+use super::configtree::{
+    BASE_LINKS_DIR, DIRECTORY_MODE_BITS, QUADLET_STAGING_DIR, UNRECORDED_DIRECTORY_MODE,
+    validate_tarball_entry,
+};
 use super::unmanaged::{PAYLOAD_MODE_BITS, is_unmanaged_payload};
 
 /// Regex for unsafe filename characters — replaced during hostname sanitization.
@@ -58,9 +62,10 @@ fn output_stamp_at(hostname: &str, at: time::OffsetDateTime) -> String {
 /// ([`is_unmanaged_payload`]).
 const MODE_CARRYING_ROOTS: [&str; 4] = ["config", "drop-ins", QUADLET_STAGING_DIR, BASE_LINKS_DIR];
 
-/// Whether `rel`, a path relative to the export root, is a file a writer
-/// staged with the image file's mode: an unmanaged payload, or a file
-/// below one of [`MODE_CARRYING_ROOTS`], compared by component.
+/// Whether `rel`, a path relative to the export root, is a file or
+/// directory a writer staged with the image path's mode: an unmanaged
+/// payload, or a path below one of [`MODE_CARRYING_ROOTS`], compared by
+/// component.
 fn is_staged_member(rel: &Path) -> bool {
     if is_unmanaged_payload(rel) {
         return true;
@@ -104,25 +109,27 @@ pub fn create_tarball(
     source_dir: &Path,
     tarball_path: &Path,
     prefix: &str,
-) -> Result<(), TarballError> {
+) -> Result<(), RenderError> {
     let f = std::fs::File::create(tarball_path)?;
     let gz = GzEncoder::new(f, Compression::default());
     let mut tar = tar::Builder::new(gz);
 
-    // Collect and sort paths for deterministic output
-    let mut paths: Vec<_> = walkdir::WalkDir::new(source_dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .map(|e| e.into_path())
-        .collect();
+    // Collect and sort paths for deterministic output. A path the walk
+    // cannot read stops the export, so nothing below it is left out
+    // silently (spec § 7.4).
+    let unreadable = |path: &Path| RenderError::Unreadable {
+        path: path.to_path_buf(),
+    };
+    let mut paths = Vec::new();
+    for entry in walkdir::WalkDir::new(source_dir) {
+        let entry = entry.map_err(|e| unreadable(e.path().unwrap_or(source_dir)))?;
+        paths.push(entry.into_path());
+    }
     paths.sort();
 
     for path in &paths {
         // Use symlink_metadata to detect symlinks without following them.
-        let meta = match std::fs::symlink_metadata(path) {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
+        let meta = std::fs::symlink_metadata(path).map_err(|_| unreadable(path))?;
 
         let rel = match path.strip_prefix(source_dir) {
             Ok(r) => r.to_string_lossy().to_string(),
@@ -140,13 +147,18 @@ pub fn create_tarball(
             continue;
         }
 
-        // A staged file keeps the permission bits its writer gave it: the
-        // ownership plan's staged mode, which the config tree, the bundler
-        // and refine's re-extraction all set. Everything else the render
-        // wrote ships 0644, so a restrictive umask never reaches the image.
-        let mode = if meta.is_dir() {
-            0o755
-        } else if meta.is_file() && is_staged_member(Path::new(&rel)) {
+        // A staged file or directory keeps the mode its writer gave it:
+        // the ownership plan's staged mode, which the config tree, the
+        // bundler and refine's re-extraction all set, a directory's
+        // setgid and sticky bits included. Everything else the render
+        // wrote ships 0644, or 0755 for a directory, so a restrictive
+        // umask never reaches the image.
+        let staged = is_staged_member(Path::new(&rel));
+        let mode = if meta.is_dir() && staged {
+            meta.permissions().mode() & DIRECTORY_MODE_BITS
+        } else if meta.is_dir() {
+            UNRECORDED_DIRECTORY_MODE
+        } else if meta.is_file() && staged {
             meta.permissions().mode() & PAYLOAD_MODE_BITS
         } else {
             0o644
@@ -213,13 +225,6 @@ pub fn list_tarball_entries(tarball_path: &Path) -> Vec<String> {
         }
     }
     entries
-}
-
-/// Tarball construction errors.
-#[derive(Debug, thiserror::Error)]
-pub enum TarballError {
-    #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
 }
 
 #[cfg(test)]

@@ -96,6 +96,9 @@ pub fn write_tmpfiles_conf(
     // Under `config/`, so the tarball packs this file's own mode: set it,
     // or a restrictive umask reaches the image.
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(VAR_TMPFILES_MODE))?;
+    // The directories made on the way to it are packed at their own mode
+    // too: give them the staged mode the config tree gives every other.
+    configtree::DirectoryModes::of(snap).apply(&output_dir.join("config"))?;
     Ok(())
 }
 

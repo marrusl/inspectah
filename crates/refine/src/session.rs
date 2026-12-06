@@ -5263,6 +5263,19 @@ fn extract_payload_dirs_with_budget(
             }
         }
     }
+    // Each directory made under `unmanaged/` gets the plan's mode once
+    // every payload is written, as the scan's bundler sets it. A fleet's
+    // `unmanaged/` is staged, and its modes set, by `stage_fleet_unmanaged`.
+    if !fleet {
+        inspectah_pipeline::render::configtree::DirectoryModes::of(snap)
+            .apply(&out.join(UNMANAGED_DIR))
+            .map_err(|e| {
+                RefineError::TarballError(format!(
+                    "stage {UNMANAGED_DIR}: {}",
+                    sanitize_path_for_log(&e.to_string())
+                ))
+            })?;
+    }
     Ok(())
 }
 
