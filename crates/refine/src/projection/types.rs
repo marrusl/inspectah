@@ -48,6 +48,10 @@ pub struct DecisionProjection {
     /// row is the included config entry at that path.
     pub config_withheld: Vec<ConfigWithheldView>,
     pub quadlets: Vec<RefinedQuadlet>,
+    /// The included quadlet rows whose unit the export does not copy, by
+    /// the row's own `path` (containerfile simplification spec § 7.5): a
+    /// unit under a directory the base holds as a link.
+    pub quadlet_withheld: Vec<QuadletWithheldView>,
     pub flatpaks: Vec<RefinedFlatpak>,
     pub tuned: Vec<RefinedTunedSelection>,
     pub repo_groups: Vec<RepoGroup>,
@@ -97,6 +101,14 @@ pub struct DefaultTargetView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnmanagedWithheldView {
     /// The unmanaged row's `path`, as the row records it.
+    pub path: String,
+    pub withheld: WithheldView,
+}
+
+/// A quadlet row's `withheld`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuadletWithheldView {
+    /// The quadlet row's `path`, as the row records it.
     pub path: String,
     pub withheld: WithheldView,
 }

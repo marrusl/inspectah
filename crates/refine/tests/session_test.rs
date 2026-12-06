@@ -2685,10 +2685,14 @@ fn test_carried_unit(
 // ---------------------------------------------------------------------------
 
 mod unit_rows {
+    use inspectah_core::baseline::{BasePath, BaselineData};
     use inspectah_core::snapshot::InspectionSnapshot;
     use inspectah_core::types::Disposition;
     use inspectah_core::types::advisory::CarryAdvisory;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::os::OsRelease;
     use inspectah_core::types::units::{
         AdvisoryUnit, CarriedUnit, MountUnitFinding, SystemdDropIn, UnitAction, UnitFragment,
         UnitName, UnitSection, UnitState, UnitStateChange, UnitSubject,
@@ -2997,6 +3001,78 @@ mod unit_rows {
                 .declined
                 .is_some()
         );
+    }
+
+    /// A quadlet unit under a directory the base holds as a link is
+    /// withheld (containerfile simplification spec § 7.5), and the
+    /// projection says so for its row, as the Containerfile's FIXME does.
+    /// Excluding the row through `RefineSession` lists nothing.
+    #[test]
+    fn a_quadlet_under_a_base_link_is_shown_withheld_on_its_row() {
+        const UNIT: &str = "/etc/containers/systemd/app.container";
+        let mut snap = InspectionSnapshot::new();
+        snap.containers = Some(ContainerSection {
+            quadlet_units: vec![QuadletUnit {
+                path: UNIT.into(),
+                name: "app.container".into(),
+                content: "[Container]\nImage=registry.example.com/app:1\n".into(),
+                image: "registry.example.com/app:1".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.baseline = Some(BaselineData {
+            image_digest: "sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870"
+                .into(),
+            packages: Default::default(),
+            extracted_at: "2026-12-05T00:00:00Z".into(),
+            release: OsRelease {
+                id: "rhel".into(),
+                version_id: "10.2".into(),
+                ..Default::default()
+            },
+            accounts: Default::default(),
+            paths: [(
+                Destination::new("/etc/containers/systemd").expect("a path"),
+                BasePath::DirectoryLink {
+                    target: "/usr/share/containers/systemd".into(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            installs_weak_deps: true,
+        });
+        let mut session = RefineSession::new(snap);
+        let listed: Vec<(String, WithheldView)> = session
+            .decisions()
+            .quadlet_withheld
+            .iter()
+            .map(|q| (q.path.clone(), q.withheld.clone()))
+            .collect();
+        assert_eq!(
+            listed,
+            [(
+                UNIT.to_owned(),
+                WithheldView::Withheld {
+                    why: "UnderBaseLink".into(),
+                    text: "/etc/containers/systemd is a symbolic link to \
+                           /usr/share/containers/systemd in the base image, and a COPY into it \
+                           would replace the link; the file is in the build context under \
+                           base-links/ and is not copied"
+                        .into(),
+                }
+            )]
+        );
+
+        session
+            .apply(RefinementOp::SetInclude {
+                item_id: ItemId::Quadlet { path: UNIT.into() },
+                include: false,
+                acknowledged: false,
+            })
+            .expect("the quadlet row toggles");
+        assert!(session.decisions().quadlet_withheld.is_empty());
     }
 
     /// T15's pair of config entries, a file and a file under it, are both

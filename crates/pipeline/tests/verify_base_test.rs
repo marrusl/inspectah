@@ -208,7 +208,9 @@ fn fixmes_naming(containerfile: &str, link: &str) -> Vec<String> {
 /// A quadlet unit under a directory the base holds as a link is withheld
 /// like any carried file there (§ 7.5): not in `quadlet/`, kept under
 /// `base-links/` at its recorded mode, named by the link's FIXME, with no
-/// `COPY quadlet/` and nothing of it on the script's list.
+/// `COPY quadlet/` and nothing of it on the script's list. The Container
+/// Workloads header does not count it, and the audit lists it with the
+/// reason.
 #[test]
 fn quadlet_under_base_link_withheld() {
     let snap = with_quadlet(host(
@@ -260,6 +262,26 @@ fn quadlet_under_base_link_withheld() {
         "{:?}",
         listed(&snap)
     );
+    assert!(
+        containerfile
+            .lines()
+            .any(|l| l == "# === Container Workloads (0) ==="),
+        "the header counts only staged units: {containerfile}"
+    );
+
+    let audit = std::fs::read_to_string(out.path().join("audit-report.md")).expect("the audit");
+    let listed_in_audit: Vec<&str> = audit
+        .lines()
+        .filter(|l| l.contains("/etc/containers/systemd/app.container"))
+        .collect();
+    assert_eq!(listed_in_audit.len(), 1, "{audit}");
+    for part in ["/usr/share/containers/systemd", "base-links/", "not copied"] {
+        assert!(
+            listed_in_audit[0].contains(part),
+            "{part:?} in {}",
+            listed_in_audit[0]
+        );
+    }
 }
 
 /// A link above the quadlet directory that also holds a carried

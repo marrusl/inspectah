@@ -1347,6 +1347,45 @@ fn render_services_sections(
             lines.push(String::new());
         }
     }
+
+    render_quadlets_not_copied(snap, lines);
+}
+
+/// The included quadlet rows whose unit the export does not copy, each
+/// with the stager's reason, from the [`staged_writes`] withheld list
+/// refine reads, at the image path `COPY quadlet/` would give the unit.
+///
+/// [`staged_writes`]: super::configtree::staged_writes
+fn render_quadlets_not_copied(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
+    use super::configtree::{StagedFileKind, quadlet_destination, staged_writes};
+    let staged = staged_writes(snap);
+    let rows: Vec<String> = snap
+        .containers
+        .iter()
+        .flat_map(|c| &c.quadlet_units)
+        .filter(|unit| unit.disposition.is_included())
+        .filter_map(|unit| {
+            let dest = quadlet_destination(unit)?;
+            let (_, _, why) = staged
+                .withheld
+                .iter()
+                .find(|(at, kind, _)| *kind == StagedFileKind::QuadletUnit && *at == dest)?;
+            Some(format!(
+                "- {}: {}",
+                md_code(&unit.path),
+                why.describe_with(&dest, &md_code)
+            ))
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    lines.push("### Containers".into());
+    lines.push(String::new());
+    lines.push(format!("#### Quadlet Units Not Copied ({})", rows.len()));
+    lines.push(String::new());
+    lines.extend(rows);
+    lines.push(String::new());
 }
 
 /// Render Identity section (users_groups).

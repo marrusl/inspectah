@@ -171,8 +171,14 @@ impl WithheldWhy {
 
     /// What the Containerfile's FIXME says after the path of the file
     /// withheld at `at`, and refine's text for the row that offered it.
-    /// The one place this text is written.
     pub fn describe(&self, at: &Destination) -> String {
+        self.describe_with(at, &super::advisory::no_escape)
+    }
+
+    /// [`describe`](Self::describe)'s text with each path or unit name it
+    /// substitutes passed through `escape`, as the Markdown audit writes
+    /// host values. The one place this text is written.
+    pub fn describe_with(&self, at: &Destination, escape: super::advisory::Escape<'_>) -> String {
         match self {
             Self::ZeroLengthUnitFile => "a zero-length file at a unit path is a mask; \
                  the export carries a mask only as a systemctl mask command"
@@ -183,8 +189,9 @@ impl WithheldWhy {
                     .to_owned()
             }
             Self::Conflict { other } => format!(
-                "{other} is also staged, and one of the two paths is a directory \
-                 of the other; exclude one of the two"
+                "{} is also staged, and one of the two paths is a directory \
+                 of the other; exclude one of the two",
+                escape(other.as_str())
             ),
             Self::GeneratedNameCollision {
                 unit,
@@ -192,7 +199,7 @@ impl WithheldWhy {
             } => format!(
                 "inspectah generates this file for a unit, and {} is a unit collected \
                  from the host; the generated file is not written over it",
-                unit.as_str()
+                escape(unit.as_str())
             ),
             Self::GeneratedNameCollision {
                 unit,
@@ -201,7 +208,7 @@ impl WithheldWhy {
                 "inspectah generates this file for a unit, and {} is a unit the host \
                  already has, with no row to exclude; the generated file is not written \
                  over it",
-                unit.as_str()
+                escape(unit.as_str())
             ),
             Self::UnmanagedUnitPath => UNMANAGED_UNIT_PATH.to_owned(),
             Self::MachineState {
@@ -221,9 +228,11 @@ impl WithheldWhy {
             Self::LinkTargetCredential => LINK_TARGET_CREDENTIAL.to_owned(),
             Self::PayloadNotInInputs => PAYLOAD_NOT_IN_INPUTS.to_owned(),
             Self::UnderBaseLink { link, target } => format!(
-                "{link} is a symbolic link to {target} in the base image, and a COPY into it \
+                "{} is a symbolic link to {} in the base image, and a COPY into it \
                  would replace the link; the file is in the build context under \
-                 {BASE_LINKS_DIR}/ and is not copied"
+                 {BASE_LINKS_DIR}/ and is not copied",
+                escape(link.as_str()),
+                escape(target)
             ),
         }
     }
@@ -643,16 +652,20 @@ fn included_quadlets(
     snap.containers
         .iter()
         .flat_map(|c| &c.quadlet_units)
-        .filter(|u| {
-            u.disposition.is_included()
-                && !u.content.is_empty()
-                && is_single_normal_component(&u.name)
-        })
-        .filter_map(|u| {
-            Destination::new(&format!("{QUADLET_DIR}/{}", u.name))
-                .ok()
-                .map(|dest| (dest, u))
-        })
+        .filter(|u| u.disposition.is_included())
+        .filter_map(|u| quadlet_destination(u).map(|dest| (dest, u)))
+}
+
+/// The image path `COPY quadlet/` gives `unit`, `QUADLET_DIR/<name>`, or
+/// `None` for a unit with no content or a name that is not a plain file
+/// name, which the export does not stage. A withheld quadlet's
+/// [`StagedWrites::withheld`] entry is at this path, whatever directory
+/// the row was read from.
+pub fn quadlet_destination(unit: &QuadletUnit) -> Option<Destination> {
+    if unit.content.is_empty() || !is_single_normal_component(&unit.name) {
+        return None;
+    }
+    Destination::new(&format!("{QUADLET_DIR}/{}", unit.name)).ok()
 }
 
 /// The file name a scheduled-task unit is staged under in
@@ -689,6 +702,11 @@ pub enum StagedFileKind {
     /// copies its own. It is only ever withheld, by
     /// [`unmanaged_file_withheld`] or as [`WithheldWhy::UnderBaseLink`].
     UnmanagedFile,
+    /// A quadlet unit, at the image path `COPY quadlet/` gives it
+    /// ([`quadlet_destination`]). Never staged here: the containers
+    /// section copies [`staged_quadlets`]. It is only ever withheld, as
+    /// [`WithheldWhy::UnderBaseLink`] ([`quadlets_under_base_links`]).
+    QuadletUnit,
 }
 
 impl StagedFileKind {
@@ -704,6 +722,7 @@ impl StagedFileKind {
             Self::FlatpakService => "flatpak provisioning service",
             Self::KargsFile => "kernel arguments file",
             Self::UnmanagedFile => "unmanaged file",
+            Self::QuadletUnit => "quadlet unit",
         }
     }
 
@@ -1229,6 +1248,27 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
         }
         out.writes.insert(dest, StagedWrite { source, content });
     }
+
+    // A quadlet unit under a directory the base holds as a link is kept
+    // under [`BASE_LINKS_DIR`] by [`write_config_tree`], not copied, and
+    // named here with every other withheld file, so the Containerfile,
+    // refine and the audit read one list. It is not an offer of this
+    // decision: `COPY quadlet/` writes the staged units after the
+    // configuration tree.
+    out.withheld.extend(
+        quadlets_under_base_links(snap)
+            .into_iter()
+            .map(|(dest, held)| {
+                (
+                    dest,
+                    StagedFileKind::QuadletUnit,
+                    WithheldWhy::UnderBaseLink {
+                        link: held.link,
+                        target: held.target.to_owned(),
+                    },
+                )
+            }),
+    );
     out
 }
 

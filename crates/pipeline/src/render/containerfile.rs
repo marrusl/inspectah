@@ -38,8 +38,8 @@ use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 use super::comment::escape_comment_text;
 use super::configtree::{
     BASE_LINKS_DIR, Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, StagedWrites,
-    UnstagedWhy, WithheldWhy, is_staged, quadlets_under_base_links, staged_count, staged_quadlets,
-    staged_unit_file, staged_writes, unstaged_files, validate_path,
+    UnstagedWhy, WithheldWhy, is_staged, staged_count, staged_quadlets, staged_unit_file,
+    staged_writes, unstaged_files, validate_path,
 };
 use super::fleet_notices::AccountComment;
 use super::language_packages;
@@ -2062,10 +2062,12 @@ fn config_section_lines(
 
     // Every file the config tree stager refuses or withholds, from the
     // stager's own decision. A GPG key refused by path is left to the GPG
-    // section, which names it and keeps it off its `rpm --import` line.
+    // section, which names it and keeps it off its `rpm --import` line,
+    // and a withheld quadlet unit to the containers section.
     let unstaged: Vec<_> = unstaged_files(snap)
         .into_iter()
         .filter(|u| !(u.kind == StagedFileKind::GpgKey && matches!(u.why, UnstagedWhy::Refused(_))))
+        .filter(|u| u.kind != StagedFileKind::QuadletUnit)
         .collect();
     // Files under a directory the base holds as a link are named once per
     // link, not once per file (spec § 7.5).
@@ -2279,25 +2281,29 @@ fn containers_section_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads
 
     let mut body: Vec<String> = Vec::new();
     // A unit under a directory the base holds as a link is kept under
-    // `base-links/` and named by that link's FIXME (spec § 7.5): here,
-    // unless the configuration section already names the link.
-    let named_by_config: std::collections::BTreeSet<Destination> = staged_writes(snap)
-        .withheld
-        .into_iter()
-        .filter_map(|(_, _, why)| match why {
-            WithheldWhy::UnderBaseLink { link, .. } => Some(link),
-            _ => None,
-        })
-        .collect();
-    let held_links: std::collections::BTreeMap<Destination, &str> = quadlets_under_base_links(snap)
-        .into_values()
-        .filter(|held| !named_by_config.contains(&held.link))
-        .map(|held| (held.link, held.target))
-        .collect();
+    // `base-links/` and named by that link's FIXME (spec § 7.5), from the
+    // stager's withheld list: here, unless the configuration section
+    // already names the link for a file of its own.
+    let staged = staged_writes(snap);
+    let mut named_by_config = std::collections::BTreeSet::new();
+    let mut held_links = std::collections::BTreeMap::new();
+    for (_, kind, why) in &staged.withheld {
+        if let WithheldWhy::UnderBaseLink { link, target } = why {
+            if *kind == StagedFileKind::QuadletUnit {
+                held_links.insert(link, target.as_str());
+            } else {
+                named_by_config.insert(link);
+            }
+        }
+    }
+    held_links.retain(|link, _| !named_by_config.contains(link));
     for (link, target) in &held_links {
         body.push(base_link_fixme(link, target));
     }
-    if !staged_quadlets(snap).is_empty() {
+    // The header counts the units `COPY quadlet/` writes, not the ones
+    // withheld or left out.
+    let staged_quadlet_count = staged_quadlets(snap).len();
+    if staged_quadlet_count > 0 {
         body.push("COPY quadlet/ /etc/containers/systemd/".into());
     }
     if included_flatpaks > 0 {
@@ -2305,7 +2311,7 @@ fn containers_section_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads
         // COPY and its enable sit together here, after the unit state
         // section, only when the plan enables it; a declined request is
         // named here.
-        let plan = plan_units(snap, &staged_writes(snap), uploads);
+        let plan = plan_units(snap, &staged, uploads);
         if !plan.workloads.is_empty() {
             body.push("# Flatpak applications: installed on first boot via oneshot service".into());
         }
@@ -2328,7 +2334,7 @@ fn containers_section_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads
             body.extend(systemctl_lines(None, &plan.workloads));
         }
     }
-    let total_workloads = included_quadlets + included_flatpaks;
+    let total_workloads = staged_quadlet_count + included_flatpaks;
     lines.extend(section(
         &format!("Container Workloads ({total_workloads})"),
         body,

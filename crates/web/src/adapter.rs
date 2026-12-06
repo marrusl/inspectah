@@ -217,6 +217,20 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 level: q.entry.disposition.level(SINGLE_HOST),
                 advisories: Vec::new(),
                 content,
+                // Keyed by the row's own path; only an included row
+                // offers a unit to withhold.
+                withheld: q
+                    .entry
+                    .disposition
+                    .is_included()
+                    .then(|| {
+                        decisions
+                            .quadlet_withheld
+                            .iter()
+                            .find(|w| w.path == q.entry.path)
+                            .map(|w| w.withheld.clone())
+                    })
+                    .flatten(),
             }
         })
         .collect();

@@ -22,7 +22,8 @@ use inspectah_core::types::units::{
     AdminStorageFragment, CarriedUnit, UnitAction, UnitFragment, UnitName,
 };
 use inspectah_pipeline::render::configtree::{
-    Destination, PathError, StagedFileKind, StagedWrites, WithheldWhy, staged_writes,
+    Destination, PathError, StagedFileKind, StagedWrites, WithheldWhy, quadlet_destination,
+    staged_writes,
 };
 use inspectah_pipeline::render::unit_plan::{
     DeclinedLine, DeclinedMarker, DropInRole, GeneratedSource, OmissionReason, UnitPlan,
@@ -33,8 +34,8 @@ use inspectah_pipeline::render::unit_plan::{
 use super::types::{
     AlsoView, ConfigWithheldView, DecisionProjection, DeclinedGeneratedView, DeclinedRenders,
     DeclinedView, DefaultTargetView, DropInView, FragmentView, GeneratedRowView,
-    GeneratedTimerView, ManualLinkView, MountFindingView, NotCarriedRow, RepoGroup,
-    UndeterminedInstallView, UnitStateView, UnmanagedWithheldView, WithheldView,
+    GeneratedTimerView, ManualLinkView, MountFindingView, NotCarriedRow, QuadletWithheldView,
+    RepoGroup, UndeterminedInstallView, UnitStateView, UnmanagedWithheldView, WithheldView,
 };
 use crate::types::{RefinedDropIn, RefinedServiceState};
 
@@ -68,6 +69,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
 
     // Classify containers → tuple of (quadlets, flatpaks)
     let (quadlets, flatpaks) = classify_containers(&snap);
+    let quadlet_withheld = quadlet_withheld_views(&snap, &withheld);
 
     // Classify kernel/boot
     let tuned = classify_tuned(&snap);
@@ -121,6 +123,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
         default_target,
         config_withheld,
         quadlets,
+        quadlet_withheld,
         flatpaks,
         tuned,
         repo_groups,
@@ -154,6 +157,30 @@ fn unmanaged_withheld_views(
                 .view(StagedFileKind::UnmanagedFile, &file.path)
                 .map(|withheld| UnmanagedWithheldView {
                     path: file.path.clone(),
+                    withheld,
+                })
+        })
+        .collect()
+}
+
+/// One view per included quadlet row whose unit the export withholds, by
+/// the row's own path. The stager names the unit at the image path
+/// `COPY quadlet/` would give it ([`quadlet_destination`]), whatever
+/// directory the row was read from.
+fn quadlet_withheld_views(
+    snap: &InspectionSnapshot,
+    withheld: &WithheldIndex<'_>,
+) -> Vec<QuadletWithheldView> {
+    snap.containers
+        .iter()
+        .flat_map(|containers| &containers.quadlet_units)
+        .filter(|unit| unit.disposition.is_included())
+        .filter_map(|unit| {
+            let dest = quadlet_destination(unit)?;
+            withheld
+                .view(StagedFileKind::QuadletUnit, dest.as_str())
+                .map(|withheld| QuadletWithheldView {
+                    path: unit.path.clone(),
                     withheld,
                 })
         })

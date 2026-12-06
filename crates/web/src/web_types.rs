@@ -416,6 +416,11 @@ pub struct QuadletDecisionDto {
     pub advisories: Vec<CarryAdvisory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    /// Why the export does not copy this included unit (containerfile
+    /// simplification spec § 7.5). Absent when the unit is copied or the
+    /// row is excluded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub withheld: Option<WithheldView>,
 }
 
 /// A classified flatpak app, projected for the view response.
