@@ -1042,26 +1042,25 @@ impl OwnershipPlan {
         planned.chain(refused).collect()
     }
 
-    /// The mode each carried directory the scan recorded is staged with,
-    /// by image path: a planned one's final mode ([`DirectoryPlan`]),
-    /// setgid and sticky included, with no widening, which for a
-    /// directory the base holds is the base's (§ 11.1); and a refused
-    /// one's resolved mode, which the staged copy is the only carrier of
-    /// since no `chmod` can name it. A staged directory with no entry is
-    /// `0755`, which is what the host had for a carried directory the scan
-    /// did not record.
+    /// The mode each carried directory is staged with, by image path:
+    /// a directory with a [`DirectoryPlan`] at its final mode, setgid and
+    /// sticky included, with no widening, which for a directory the base
+    /// holds is the base's (§ 11.1), whether or not the scan recorded it;
+    /// another planned one at its image mode; and a refused one at its
+    /// resolved mode, which the staged copy is the only carrier of since
+    /// no `chmod` can name it. A staged directory with no entry is `0755`,
+    /// which is what the host had for a carried directory the scan did not
+    /// record.
     pub fn staged_directory_modes(&self) -> BTreeMap<&str, Mode> {
         let planned = self
             .paths
             .iter()
             .filter(|p| p.kind == PlannedKind::Directory)
-            .map(|p| {
-                let planned = Destination::new(p.path.as_str())
-                    .ok()
-                    .and_then(|dest| self.directories.get(&dest));
-                let mode = planned.map_or(p.image_mode(), |d| d.final_metadata.mode);
-                (p.path.as_str(), mode)
-            });
+            .map(|p| (p.path.as_str(), p.image_mode()));
+        let plans = self
+            .directories
+            .iter()
+            .map(|(dest, plan)| (dest.as_str(), plan.final_metadata.mode));
         let refused = self.rows.iter().filter_map(|row| match row {
             NoticeRow::RefusedPath {
                 path,
@@ -1071,7 +1070,7 @@ impl OwnershipPlan {
             } => Some((path.as_str(), *mode)),
             _ => None,
         });
-        planned.chain(refused).collect()
+        planned.chain(plans).chain(refused).collect()
     }
 
     /// The export's ownership notice, built from this plan: one
@@ -2118,8 +2117,8 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// One [`DirectoryPlan`] per planned directory, and the commands each
-    /// needs (§ 7.4). The first writer, in build order: the base, when
+    /// One [`DirectoryPlan`] per carried directory, planned or above a
+    /// carried path with no record, and the commands each needs (§ 7.4). The first writer, in build order: the base, when
     /// `baseline.paths` holds the directory; a `COPY` before the packages
     /// that creates it ([`early_copy_makes`]); a package the build
     /// installs that ships it other than as `%ghost`; otherwise an
@@ -2174,9 +2173,15 @@ impl<'a> Resolver<'a> {
             })
         };
         // A carried directory the scan did not record was `root:root 0755`
-        // on the host. It needs making only below a setgid ancestor, where
-        // anything else that creates it would give it that ancestor's
-        // group and setgid bit.
+        // on the host: the scan leaves those out. Each still gets a plan
+        // from that metadata, so a package or the base that holds it at
+        // other metadata is found as for a recorded one, and one below a
+        // setgid ancestor is made.
+        let recorded = |dest: &Destination| {
+            snap.ownership
+                .as_ref()
+                .is_some_and(|section| section.paths.contains_key(dest))
+        };
         let carried = paths
             .iter()
             .filter_map(|p| Destination::new(p.path.as_str()).ok())
@@ -2187,21 +2192,26 @@ impl<'a> Resolver<'a> {
                 if CARRIED_ROOTS.contains(&dir.as_str()) || dir.parent().is_none() {
                     break;
                 }
-                if !finals.contains_key(&dir) && !under_base_link(&dir) && base_at(&dir).is_none() {
+                if !finals.contains_key(&dir) && !under_base_link(&dir) && !recorded(&dir) {
                     unrecorded.insert(dir);
                 }
             }
         }
         let unrecorded: Vec<(Destination, ExportPath)> = unrecorded
             .into_iter()
-            .filter(|dir| setgid_above(&finals, dir))
             .filter_map(|dir| {
                 let path = ExportPath::parse(dir.as_str()).ok()?;
                 Some((dir, path))
             })
             .collect();
         for (dir, _) in &unrecorded {
-            finals.insert(dir.clone(), root_default_metadata());
+            let metadata = match base_at(dir) {
+                Some(BasePath::Directory { mode, uid, gid }) => {
+                    base_metadata(snap, *mode, *uid, *gid)
+                }
+                _ => root_default_metadata(),
+            };
+            finals.insert(dir.clone(), metadata);
         }
         let dirs: Vec<(Destination, ExportPath, Option<&PlannedPath>)> = planned
             .into_iter()
@@ -2229,7 +2239,9 @@ impl<'a> Resolver<'a> {
             })
         };
         let compared = rpm_va_compared(snap);
-        let early = early_copies(snap);
+        // Read on first need only: building it parses the repo files, and
+        // most directories never ask.
+        let mut early: Option<EarlyCopies> = None;
 
         for (dest, path, planned) in &dirs {
             let installed = shippers
@@ -2237,12 +2249,17 @@ impl<'a> Resolver<'a> {
                 .and_then(|packages| packages.iter().find(|pkg| self.installs(pkg)))
                 .map(|pkg| pkg.to_string());
             let package_differs = installed.clone().filter(|_| metadata_differs(dest));
+            // Whether an early `COPY` makes it changes the outcome only for
+            // a directory that needs making, or one an installed package
+            // ships that the scan could not compare.
+            let early_made = (needs_making(dest) || (installed.is_some() && !compared))
+                && early_copy_makes(early.get_or_insert_with(|| early_copies(snap)), dest);
             let first_layer = if let Some(BasePath::Directory { .. }) = base_at(dest) {
-                let host = planned.and_then(host_metadata);
+                let host = planned.map_or_else(|| Some(root_default_metadata()), host_metadata);
                 FirstLayer::InBase {
                     host_differs: host.filter(|h| !h.same_as(&finals[dest])),
                 }
-            } else if early_copy_makes(&early, dest) {
+            } else if early_made {
                 match (needs_making(dest), package_differs) {
                     (true, package_differs) => FirstLayer::MakeBeforeEarlyCopy { package_differs },
                     (false, Some(package)) => FirstLayer::FixAfterInstall { package },

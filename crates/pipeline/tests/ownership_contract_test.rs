@@ -2689,3 +2689,82 @@ fn in_base_dir_staged_at_base_mode() {
         );
     }
 }
+
+/// Whether the scan recorded `path`: it leaves out a `root:root 0755`
+/// directory.
+fn is_recorded(e: &Export, path: &str) -> bool {
+    e.snap
+        .ownership
+        .as_ref()
+        .is_some_and(|s| s.paths.keys().any(|d| d.as_str() == path))
+}
+
+/// A package ships `/etc/app` at `0700` and the host has it at the
+/// `root:root 0755` the scan does not record: the install `RUN` still
+/// corrects it to `0755`.
+#[test]
+fn unrecorded_package_dir_corrected_to_default() {
+    let e = dir_export(
+        dir_host("unrecorded-differs")
+            .package("app-1.0-1.el9.x86_64", &["/etc/app"])
+            .dir("/etc/app", 0o755, ROOT, ROOT)
+            .directory_differs("/etc/app", ".M.......")
+            .file("/etc/app/app.conf", "a = 1\n", 0o644, ROOT, ROOT),
+    );
+    assert!(!is_recorded(&e, "/etc/app"), "{:?}", e.snap.ownership);
+    let run = e.install_run();
+    assert!(
+        run.ends_with("&& chown root:root /etc/app && chmod 00755 /etc/app"),
+        "{run}"
+    );
+    assert_eq!(
+        e.plan
+            .directories()
+            .get(&Destination::new("/etc/app").expect("a path"))
+            .map(|d| &d.first_layer),
+        Some(&FirstLayer::FixAfterInstall {
+            package: "app".into()
+        })
+    );
+}
+
+/// A base-held directory the host has at the unrecorded `root:root 0755`,
+/// while the base has it at `0750`: staged at the base's mode, with the
+/// host's default metadata as the difference, and no directory command.
+#[test]
+fn unrecorded_in_base_dir_staged_at_base_mode() {
+    let e = dir_export(
+        dir_host("unrecorded-in-base")
+            .base_dir("/etc/sudoers.d", 0o750, ROOT, ROOT)
+            .dir("/etc/sudoers.d", 0o755, ROOT, ROOT)
+            .file(
+                "/etc/sudoers.d/admins",
+                "%wheel ALL=(ALL) ALL\n",
+                0o440,
+                ROOT,
+                ROOT,
+            ),
+    );
+    assert!(!is_recorded(&e, "/etc/sudoers.d"), "{:?}", e.snap.ownership);
+    assert_eq!(e.staged_dir_mode("config/etc/sudoers.d"), 0o750);
+    let plan = e
+        .plan
+        .directories()
+        .get(&Destination::new("/etc/sudoers.d").expect("a path"))
+        .unwrap_or_else(|| panic!("no plan: {:?}", e.plan.directories()));
+    assert_eq!(plan.final_metadata.mode.bits(), 0o750);
+    match &plan.first_layer {
+        FirstLayer::InBase {
+            host_differs: Some(host),
+        } => assert_eq!(host.mode.bits(), 0o755),
+        other => panic!("{other:?}"),
+    }
+    for run in e.runs_outside_ownership() {
+        assert!(
+            !directory_commands(&run)
+                .iter()
+                .any(|c| c.ends_with(" /etc/sudoers.d")),
+            "{run}"
+        );
+    }
+}
