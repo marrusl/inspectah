@@ -3115,6 +3115,44 @@ fn early_copy_dir_not_compared_on_image_source() {
     );
 }
 
+/// As [`early_copy_dir_not_compared_on_image_source`], with `/opt/vendor`
+/// at `root:root 0755`, which the scan does not record: the not-compared
+/// row says the carried directory defaults to that, rather than only that
+/// nothing was recorded.
+#[test]
+fn not_compared_unrecorded_dir_names_the_default() {
+    use inspectah_core::types::os::SystemType;
+
+    let host = vendor_key_host("image-source-default", ROOT, ROOT, 0o755);
+    let mut snapshot = scan(&host);
+    snapshot.system_type = SystemType::Bootc;
+    snapshot
+        .rpm
+        .as_mut()
+        .expect("an rpm section")
+        .rpm_va
+        .clear();
+    let e = export(&Built {
+        name: "image-source-default",
+        snapshot,
+        host: Some(host),
+    });
+    let rows: Vec<&str> = e
+        .rows("/opt/vendor")
+        .into_iter()
+        .filter(|r| r.contains("no rpm -Va to compare"))
+        .collect();
+    assert_eq!(rows.len(), 1, "{}", e.audit);
+    assert!(
+        rows[0].starts_with(
+            "- `/opt/vendor` (directory): no host ownership recorded, so the carried directory \
+             defaults to `root:root 0755`;"
+        ),
+        "{}",
+        rows[0]
+    );
+}
+
 // ── The Ownership `RUN` (containerfile simplification spec § 7.4) ───
 
 /// The `sssd` group's gid in the fixtures that carry `/etc/sssd`.

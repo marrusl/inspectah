@@ -2803,7 +2803,7 @@ fn base_metadata(snap: &InspectionSnapshot, mode: Mode, uid: u32, gid: u32) -> M
 }
 
 /// `root:root 0755`, what an unrecorded carried directory had on the host.
-fn root_default_metadata() -> Metadata {
+pub(crate) fn root_default_metadata() -> Metadata {
     Metadata {
         owner: root_ref(),
         group: root_ref(),

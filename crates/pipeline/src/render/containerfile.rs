@@ -2017,10 +2017,19 @@ fn scheduled_tasks_section_lines(
             st.at_jobs.len()
         ));
         for a in &st.at_jobs {
-            body.push(format!(
-                "#   at job: {}",
-                language_packages::sanitize_for_comment(&a.command)
-            ));
+            // The collector keeps a spool entry whose command it could not
+            // read with an empty command: name the file instead, so the
+            // line does not end in a space.
+            let command = language_packages::sanitize_for_comment(&a.command);
+            let command = command.trim_end();
+            if command.is_empty() {
+                body.push(format!(
+                    "#   at job: no command recorded, file {}",
+                    language_packages::sanitize_for_comment(&a.file)
+                ));
+            } else {
+                body.push(format!("#   at job: {command}"));
+            }
         }
     }
 
@@ -8674,6 +8683,41 @@ mod tests {
                 "no FIXME for {refused}: {output}"
             );
         }
+    }
+
+    /// An at job whose command the scan could not read is named by its
+    /// spool file, so its comment line does not end in a space.
+    #[test]
+    fn at_job_without_a_command_names_its_file() {
+        use inspectah_core::types::scheduled::{AtJob, ScheduledTaskSection};
+        let mut snap = InspectionSnapshot::new();
+        snap.scheduled_tasks = Some(ScheduledTaskSection {
+            at_jobs: vec![
+                AtJob {
+                    file: "var/spool/at/spool".into(),
+                    ..Default::default()
+                },
+                AtJob {
+                    file: "var/spool/at/a0000101c8d8c1".into(),
+                    command: "touch /tmp/probe".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        let output = render_containerfile(&snap, None, None);
+        let at_lines: Vec<&str> = output
+            .lines()
+            .filter(|l| l.starts_with("#   at job"))
+            .collect();
+        assert_eq!(
+            at_lines,
+            [
+                "#   at job: no command recorded, file var/spool/at/spool",
+                "#   at job: touch /tmp/probe",
+            ],
+            "{output}"
+        );
     }
 
     /// `d {path} {mode} {owner} {group} -` has four host-sourced fields

@@ -101,7 +101,7 @@ RUN systemctl enable -- \
         cron-crontab.timer \
         cron-daily-cleanup-sh.timer
 # FIXME: 2 at job(s) found — convert to systemd timers or cron
-#   at job: 
+#   at job: no command recorded, file var/spool/at/spool
 #   at job: ${SHELL:-/bin/sh} << ''marcinDELIMITER0c863098''; touch /tmp/driftify-at-probe; marcinDELIMITER0c863098
 
 # === Configuration Files ===

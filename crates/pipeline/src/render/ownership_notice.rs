@@ -25,7 +25,7 @@ use super::ownership::{
     AccountPlan, CommandSubjects, DetectionKind, FallbackCause, FirstLayer, FirstLayerCause,
     FirstWriter, InstallStep, Metadata, Namespace, NoticeRow, NumericVia, OwnershipPlan, PathNote,
     PlannedKind, PlannedPath, SnapshotScope, SpecialBits, SpecialDrop, Subject, Uncreatable,
-    missing_tool_hosts,
+    missing_tool_hosts, root_default_metadata,
 };
 use super::safety::ExportPath;
 use super::sysusers::{SYSUSERS_DIR, sysusers_files};
@@ -1073,7 +1073,17 @@ fn first_layer_directories(plan: &OwnershipPlan) -> NoticeGroup {
         .map(|dir| {
             let planned = plan.paths.iter().find(|p| p.path.as_str() == dir);
             let mut row = vec![code(dir), text(" (directory): ")];
-            row.extend(host_spans(planned.and_then(|p| p.host.as_ref())));
+            match planned.and_then(|p| p.host.as_ref()) {
+                // The scan leaves out a carried directory at `root:root
+                // 0755`, so one it did not record had that on the host.
+                None => {
+                    row.push(text(
+                        "no host ownership recorded, so the carried directory defaults to ",
+                    ));
+                    row.push(code(metadata_text(&root_default_metadata())));
+                }
+                host => row.extend(host_spans(host)),
+            }
             if let Some(p) = planned {
                 row.push(text("; the image gets "));
                 row.push(code(format!(

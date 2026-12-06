@@ -1064,7 +1064,8 @@ fn including_an_owner_that_needs_a_disabled_repo_installs_it_as_released() {
         surfaces.containerfile
     );
     // The unit plan does not see which packages an operator included by
-    // hand, so the enable runs only if the unit file is in the image.
+    // hand, and the unit's package may still reach the image as a
+    // dependency, so the enable is written as a plain command.
     assert!(
         acts(&surfaces.containerfile, "enable", "agent.service"),
         "{}",
@@ -1490,8 +1491,8 @@ fn a_nested_condition_never_makes_an_excluded_package_certain() {
 /// image cannot install it: dnf satisfies `app` with `helper`, the only
 /// alternative a repo serves. `helper.service` was disabled against a
 /// preset that enables it. Both paths keep `helper` out of the not-carried
-/// list and its recorded `disable`, plain: which operand dnf picks is not
-/// known, so the command is never plain either.
+/// list and keep its recorded `disable` as a plain command: which operand
+/// dnf picks is not known, and `helper` may be the one it installs.
 #[test]
 fn an_or_operand_the_host_did_not_need_keeps_its_disable() {
     let host = base_host()
@@ -1880,8 +1881,9 @@ enum Competitor {
 
 /// The operator excludes `alternate`. Another installed package also
 /// provides the `transport` that `app` requires, so dnf need not install
-/// `alternate`, and it is not named on the install line: its enable runs
-/// only if the unit file is in the image. Included, it is enabled plainly.
+/// `alternate`, and it is not named on the install line. It may still
+/// reach the image as a dependency, so its enable is kept as a plain
+/// command, as it is when the package is included.
 #[test]
 fn excluding_one_of_several_providers_keeps_its_unit() {
     for competitor in [Competitor::BaseImage, Competitor::Leaf] {
@@ -2268,7 +2270,8 @@ fn including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command() {
 /// Both hosts are a [`transport_host`] whose base image also provides
 /// `transport`. The merge keeps `app` and `alternate`, leaves on both;
 /// once the operator excludes `alternate` in refine, the fleet image need
-/// not install it, so its enable runs only if the unit file is there.
+/// not install it, but may as a dependency, so its enable is kept as a
+/// plain command.
 #[test]
 fn a_fleet_keeps_the_unit_of_an_excluded_alternate_provider() {
     let host = || transport_host(Some(Competitor::BaseImage));
