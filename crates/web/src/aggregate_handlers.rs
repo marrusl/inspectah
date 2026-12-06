@@ -233,6 +233,12 @@ pub struct AggregateItem {
     /// materializes it. Absent on every other row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadowed_by: Option<inspectah_core::types::config::ConfigShadow>,
+    /// Why the export does not copy a Containers row's included quadlet
+    /// unit, as the single-host quadlet row carries it (containerfile
+    /// simplification spec § 7.5). Absent on every other row, and when the
+    /// unit is copied or the row is excluded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withheld: Option<inspectah_refine::projection::WithheldView>,
 }
 
 impl AggregateItem {
@@ -257,6 +263,7 @@ impl AggregateItem {
             section_metadata: None,
             variant_payload: None,
             shadowed_by: None,
+            withheld: None,
         }
     }
 }
@@ -1561,8 +1568,24 @@ fn build_aggregate_sections_with(
                             .collect::<Vec<_>>(),
                     )
                 });
+                // Keyed by the row's own path, as the single-host row is;
+                // only an included row offers a unit to withhold.
+                let withheld = q
+                    .entry
+                    .disposition
+                    .is_included()
+                    .then(|| {
+                        session
+                            .decisions()
+                            .quadlet_withheld
+                            .iter()
+                            .find(|w| w.path == *path)
+                            .map(|w| w.withheld.clone())
+                    })
+                    .flatten();
                 items.push(AggregateItem {
                     variants,
+                    withheld,
                     ..AggregateItem::new(
                         ItemId::Quadlet {
                             path: path.to_string(),

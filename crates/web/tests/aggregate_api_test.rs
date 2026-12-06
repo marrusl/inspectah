@@ -757,6 +757,99 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
 }
 
 /// Find an item with the given `kind` in a section (checking both zones and flat items).
+/// A fleet's quadlet row carries why the export does not copy its unit,
+/// as the single-host row does: under a directory the base holds as a
+/// link the unit is withheld, and the row says so; with no link the row
+/// carries no `withheld`.
+#[tokio::test]
+async fn aggregate_quadlet_row_carries_withheld_under_a_base_link() {
+    const UNIT: &str = "/etc/containers/systemd/app.container";
+    let fleet = |linked: bool| {
+        let mut snap = InspectionSnapshot::new();
+        snap.aggregate_meta = Some(AggregateSnapshotMeta {
+            label: "web-tier".into(),
+            host_count: 2,
+            hostnames: vec!["h1".into(), "h2".into()],
+            merged_at: "2026-12-06T00:00:00Z".into(),
+            baseline_provisional: false,
+            section_host_counts: BTreeMap::new(),
+            hosts: Vec::new(),
+        });
+        let mut paths = BTreeMap::new();
+        if linked {
+            paths.insert(
+                inspectah_core::types::destination::Destination::new("/etc/containers/systemd")
+                    .expect("a path"),
+                inspectah_core::baseline::BasePath::DirectoryLink {
+                    target: "/usr/share/containers/systemd".into(),
+                },
+            );
+        }
+        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+            image_digest: String::new(),
+            packages: std::collections::HashMap::new(),
+            extracted_at: String::new(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths,
+            installs_weak_deps: true,
+        });
+        snap.containers = Some(ContainerSection {
+            quadlet_units: vec![QuadletUnit {
+                path: UNIT.into(),
+                name: "app.container".into(),
+                content: "[Container]\nImage=quay.io/app:v1\n".into(),
+                disposition: Disposition::included(),
+                variant_selection: VariantSelection::Selected,
+                aggregate: Some(AggregatePrevalence {
+                    count: 2,
+                    total: 2,
+                    hosts: vec!["h1".into(), "h2".into()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap
+    };
+    let quadlet_row = |json: &serde_json::Value| {
+        let containers = json["sections"]
+            .as_array()
+            .expect("sections array")
+            .iter()
+            .find(|s| s["id"] == "containers")
+            .cloned()
+            .expect("containers section");
+        find_item_in_section(&containers, "Quadlet")
+            .cloned()
+            .expect("a quadlet row")
+    };
+
+    let linked = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(fleet(true)))),
+    }));
+    let (status, json) = get_json(&linked, "/api/aggregate/view").await;
+    assert_eq!(status, StatusCode::OK);
+    let row = quadlet_row(&json);
+    assert_eq!(row["item_id"]["key"]["path"], UNIT);
+    let withheld = &row["withheld"];
+    assert_eq!(withheld["outcome"], "withheld", "{row}");
+    assert_eq!(withheld["why"], "UnderBaseLink", "{row}");
+    let text = withheld["text"].as_str().expect("a reason text");
+    for part in ["/usr/share/containers/systemd", "base-links/"] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+
+    let plain = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(fleet(false)))),
+    }));
+    let (status, json) = get_json(&plain, "/api/aggregate/view").await;
+    assert_eq!(status, StatusCode::OK);
+    let row = quadlet_row(&json);
+    assert!(row.get("withheld").is_none(), "a copied unit: {row}");
+}
+
 fn find_item_in_section<'a>(
     section: &'a serde_json::Value,
     kind: &str,
