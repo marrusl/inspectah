@@ -2938,3 +2938,50 @@ fn disabled_repo_package_dir_corrected_in_its_run() {
         e.install_run()
     );
 }
+
+/// The vendor-key host scanned from an image-based source, where `rpm
+/// -Va` does not run: `/opt/vendor`, which the package the build installs
+/// ships, is still made before the early `COPY`, and the audit says its
+/// owner and mode were not compared, in the early `COPY`'s terms.
+#[test]
+fn early_copy_dir_not_compared_on_image_source() {
+    use inspectah_core::types::os::SystemType;
+
+    let host = vendor_key_host("image-source", ROOT, ROOT, 0o700);
+    let mut snapshot = scan(&host);
+    snapshot.system_type = SystemType::Bootc;
+    snapshot
+        .rpm
+        .as_mut()
+        .expect("an rpm section")
+        .rpm_va
+        .clear();
+    let e = export(&Built {
+        name: "image-source",
+        snapshot,
+        host: Some(host),
+    });
+    early_run_at(&e, "RUN install -d -o root -g root -m 00700 /opt/vendor");
+    assert!(
+        e.plan.rows.iter().any(|r| matches!(
+            r,
+            NoticeRow::FirstLayerDirectory {
+                path,
+                cause: FirstLayerCause::EarlyCopyNotCompared { package },
+            } if path.as_str() == "/opt/vendor" && package == "vendor-dirs"
+        )),
+        "{:#?}",
+        e.plan.rows
+    );
+    let rows = e.rows("/opt/vendor");
+    assert!(
+        rows.iter().any(|r| r.contains(
+            "package `vendor-dirs`, which the image installs, ships it, but a COPY ahead of the \
+             packages, or the RUN that makes the directory for it, holds it first; the scan has \
+             no rpm -Va to compare the host's owner and mode with the package's, so a deployed \
+             host keeps that first layer's owner and mode and the image may show the package's"
+        )),
+        "{rows:?}\n{}",
+        e.audit
+    );
+}

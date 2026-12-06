@@ -1040,6 +1040,16 @@ fn first_layer_spans(cause: &FirstLayerCause) -> Row {
                  package's owner and mode",
             ),
         ],
+        FirstLayerCause::EarlyCopyNotCompared { package } => vec![
+            text("package "),
+            code(package.as_str()),
+            text(
+                ", which the image installs, ships it, but a COPY ahead of the packages, or the \
+                 RUN that makes the directory for it, holds it first; the scan has no rpm -Va to \
+                 compare the host's owner and mode with the package's, so a deployed host keeps \
+                 that first layer's owner and mode and the image may show the package's",
+            ),
+        ],
     }
 }
 
@@ -1084,8 +1094,9 @@ fn first_layer_directories(plan: &OwnershipPlan) -> NoticeGroup {
         title: "Directory Owner and Mode on a Deployed Host",
         lead: Some(
             "A deployed bootc host takes a directory's owner and mode from the first image \
-             layer that holds it and drops a later layer's change. Each directory here is \
-             right in the image and may not be on a deployed host, for the reason given.",
+             layer that holds it and drops a later layer's change. Each directory here may \
+             get a different owner and mode on a deployed host than in the image, for the \
+             reason given.",
         ),
         rows,
     }

@@ -680,13 +680,21 @@ pub enum FirstLayerCause {
     /// no `rpm -Va` to compare the host's owner and mode with the
     /// package's, so they are taken to match and nothing corrects it.
     NotCompared { package: String },
+    /// As [`NotCompared`](Self::NotCompared), for a directory a `COPY`
+    /// before the packages, or the `RUN` that makes it for one, holds
+    /// first: a deployed host keeps that layer's owner and mode, and the
+    /// image may show the package's.
+    EarlyCopyNotCompared { package: String },
 }
 
 impl FirstLayerCause {
     /// Whether the cause settles that a deployed host differs from the
     /// image, rather than depending on what was not compared.
     pub fn is_certain(&self) -> bool {
-        !matches!(self, Self::NotCompared { .. })
+        !matches!(
+            self,
+            Self::NotCompared { .. } | Self::EarlyCopyNotCompared { .. }
+        )
     }
 }
 
@@ -2261,7 +2269,22 @@ impl<'a> Resolver<'a> {
             // ships that the scan could not compare.
             let early_made = (needs_making(dest) || (installed.is_some() && !compared))
                 && early_copy_makes(early.get_or_insert_with(|| early_copies(snap)), dest);
-            let first_layer = if let Some(BasePath::Directory { .. }) = base_at(dest) {
+            let in_base = matches!(base_at(dest), Some(BasePath::Directory { .. }));
+            // With no `rpm -Va`, an installed package's directory is taken
+            // to match whichever layer holds it first, and the audit says
+            // so; the base's directory is the base's.
+            if let Some(package) = installed.clone().filter(|_| !compared && !in_base) {
+                let cause = if early_made {
+                    FirstLayerCause::EarlyCopyNotCompared { package }
+                } else {
+                    FirstLayerCause::NotCompared { package }
+                };
+                self.row(NoticeRow::FirstLayerDirectory {
+                    path: path.clone(),
+                    cause,
+                });
+            }
+            let first_layer = if in_base {
                 let host = planned.map_or_else(|| Some(root_default_metadata()), host_metadata);
                 FirstLayer::InBase {
                     host_differs: host.filter(|h| !h.same_as(&finals[dest])),
@@ -2272,19 +2295,10 @@ impl<'a> Resolver<'a> {
                     (false, Some(package)) => FirstLayer::FixAfterInstall { package },
                     (false, None) => FirstLayer::AlreadyRight,
                 }
-            } else if let Some(package) = installed {
-                match package_differs {
-                    Some(package) => FirstLayer::FixAfterInstall { package },
-                    None => {
-                        if !compared {
-                            self.row(NoticeRow::FirstLayerDirectory {
-                                path: path.clone(),
-                                cause: FirstLayerCause::NotCompared { package },
-                            });
-                        }
-                        FirstLayer::AlreadyRight
-                    }
-                }
+            } else if let Some(package) = package_differs {
+                FirstLayer::FixAfterInstall { package }
+            } else if installed.is_some() {
+                FirstLayer::AlreadyRight
             } else if needs_making(dest) {
                 FirstLayer::MakeAfterInstall
             } else {
