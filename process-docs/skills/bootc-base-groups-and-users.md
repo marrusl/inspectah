@@ -219,11 +219,15 @@ install `RUN` runs `systemd-sysusers` on those files after the last package
 transaction whenever the base's rpm, read from `baseline.packages`, is
 older than 4.19 or not recorded (`base_rpm_applies_sysusers`). The call is
 a no-op for an account that already exists, which is why an unknown rpm
-version renders it rather than leaving it out. Two cases are easy to miss.
-With no package transaction the line still renders, opening the `RUN` that
-holds `verify-base.sh` and the directory commands: a package in the base
-can declare an account the base lacks. And every file name must reach the
+version renders it rather than leaving it out. Three cases are easy to
+miss. With no package transaction the line still renders, opening the `RUN`
+that holds `verify-base.sh` and the directory commands: a package in the
+base can declare an account the base lacks. Every file name must reach the
 line, quoted with `shell_word` where needed, because dropping one leaves its
 account missing; a name with a line break cannot be written in a
 Containerfile, so on these bases its account plans as one nothing creates
-(`created_elsewhere`) and gets a `sysusers/` declaration.
+(`created_elsewhere`) and gets a `sysusers/` declaration. And the `RUN`
+that makes directories before an early `COPY` runs before the line, so on
+these bases `block_account` writes `root` there for such an account even
+when its package is in the base, as it does for a package the build
+installs; package presence in the base does not mean the account exists.
