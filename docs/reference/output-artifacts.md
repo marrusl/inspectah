@@ -73,6 +73,8 @@ system did not have the relevant configuration.
 | `repoless-packages/` | Repo-less RPMs detected with cached or uploaded `.rpm` files | RPM files for packages with no repository source. Used by `dnf localinstall` in the Containerfile. |
 | `compose/` | `containers.compose_files` has included entries with captured content | Each compose file at its host path, for the Containerfile's compose note. A fleet writes the selected version of each path and keeps the others under `aggregate/variants/`. |
 | `selinux/apply-file-contexts.sh` | `selinux.fcontext_rules` has an included rule that renders as a command | Script that replays the file context rules into the image's policy store. The Containerfile's SELinux block copies it in and runs it once. |
+| `verify-base.sh` | The snapshot has a `baseline`, that is, the scan read the base image | Script that checks, once, that the base image in `FROM` still has what the Containerfile relies on: the directories it writes into are not links, and each account an id depends on has that id. A different release prints a note and the build goes on. The Containerfile copies it to `/tmp` and runs it at the end of the package install `RUN`. See [Check the base image](../how-to/build-bootc-image.md#check-the-base-image). |
+| `sysusers/` | The export declares a system account that nothing in the image creates | One `00-<name>.conf` file per account name, holding its `g` and `u` lines at the source host's ids. The Containerfile copies the directory to `/usr/lib/sysusers.d/` and runs `systemd-sysusers` on the files. An aggregate can add `01-<name>.conf` for a user that shares a group's name. A declared account gets the `systemd-sysusers` default shell, not the source host's. See [Stating an account's id](../how-to/build-bootc-image.md#stating-an-accounts-id). |
 
 ### `/var` provisioning
 
@@ -361,6 +363,8 @@ Same conditions as scan:
 | `repoless-packages/` | Repo-less RPMs detected (cached or uploaded). |
 | `compose/` | Included compose files exist. |
 | `selinux/apply-file-contexts.sh` | An included file context rule renders as a command. |
+| `verify-base.sh` | The projected snapshot has a `baseline`. |
+| `sysusers/` | The export declares a system account that nothing in the image creates, as in scan. |
 
 ### RPM-modified config files
 

@@ -38,11 +38,11 @@ shortened:
 Detecting source system...
   Red Hat Enterprise Linux 9.8 (Plow)
 Resolving target image...
-  registry.redhat.io/rhel9/rhel-bootc:9.8 (OsRelease)
-Preparing baseline image registry.redhat.io/rhel9/rhel-bootc:9.8...
-  pull: Trying to pull registry.redhat.io/rhel9/rhel-bootc:9.8...
+  registry.redhat.io/rhel9/rhel-bootc:latest (OsRelease)
+Preparing baseline image registry.redhat.io/rhel9/rhel-bootc:latest...
+  pull: Trying to pull registry.redhat.io/rhel9/rhel-bootc:latest...
   ...
-Pulled registry.redhat.io/rhel9/rhel-bootc:9.8 (sha256:173c055cc9c7)
+Pulled registry.redhat.io/rhel9/rhel-bootc:latest (sha256:173c055cc9c7)
   Baseline extracted: 457 packages
   Resolved via: os-release (auto-detected)
 Inspecting host rhel9...
@@ -161,21 +161,43 @@ line counts every installed package, baseline included.
 
 If your CI environment authenticates to the registry in a setup step, pull
 the base image there and run the scan against the same reference. Without
-`--base-image`, the scan resolves the image from the host's own release (a
-RHEL 9.8 host resolves to `rhel-bootc:9.8`), so an image pinned to another
-minor, such as `9.6`, is not the one it pulls. Pass `--base-image` so the
-staged image and the scan agree:
+`--base-image`, the scan resolves the image from the host's own major
+release: a RHEL 9.8 host resolves to `rhel9/rhel-bootc:latest`. The staged
+image has to be that reference, so stage the `:latest` tag, or pass
+`--base-image` so the staged image and the scan agree:
 
 ```bash
 # In a setup step or image build:
+sudo podman pull registry.redhat.io/rhel9/rhel-bootc:latest
+
+# Then run the scan; with no --base-image it resolves to the same reference:
+sudo inspectah scan \
+  --progress flat \
+  -o ./scan-output.tar.gz
+```
+
+## Pin a base image minor
+
+`:latest` moves to each new minor release, so two scans a month apart can
+read different bases, and a Containerfile built from either follows the
+newest. To hold a pipeline at one minor, such as `9.6`, pull that tag and
+pass the same reference with `--base-image`:
+
+```bash
 sudo podman pull registry.redhat.io/rhel9/rhel-bootc:9.6
 
-# Then run the scan against the same reference:
 sudo inspectah scan \
   --base-image registry.redhat.io/rhel9/rhel-bootc:9.6 \
   --progress flat \
   -o ./scan-output.tar.gz
 ```
+
+The generated Containerfile then has `FROM` set to the pinned tag, and the
+comment under it leaves out the sentence about `latest`. A pinned minor
+stops getting updates unless you change it: the `:latest` tag is the one that
+follows each new minor release. `verify-base.sh`
+still runs, and prints a note when the image it runs against is another
+release than the one the scan read.
 
 The scan uses an image already in local storage instead of pulling it, but
 only under the reference it resolves, so the staged image has to be that

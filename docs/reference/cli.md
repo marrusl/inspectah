@@ -51,7 +51,7 @@ Usage: inspectah scan [OPTIONS]
 |------|------|---------|-------------|
 | `--inspect-only` | bool | `false` | Write JSON snapshot only, skip tarball/artifact generation |
 | `-o, --output <OUTPUT>` | path | none | Output file path (tarball). With `--inspect-only`, the path of the JSON file; a directory path is not accepted today (see the example below) |
-| `--base-image <BASE_IMAGE>` | string | none | Target base image for cross-distro conversion (e.g., `registry.redhat.io/rhel9/rhel-bootc:9.6`) |
+| `--base-image <BASE_IMAGE>` | string | none | Target base image for cross-distro conversion (e.g., `registry.redhat.io/rhel9/rhel-bootc:9.6`). Without it, a RHEL host resolves to the `:latest` tag of its major release, such as `registry.redhat.io/rhel9/rhel-bootc:latest`, so the image follows each new minor release. Pass a minor tag to pin one; see [CI Integration](../how-to/ci-integration.md#pin-a-base-image-minor) |
 | `--preserve <ITEM>` | enum | none | Preserve sensitive data in the snapshot: `password-hashes`, `ssh-keys`, `subscription`, or `all`. Comma-separated, repeatable |
 | `--no-redaction` | bool | `false` | Skip the redaction phase; secrets remain unmasked in output (requires `--ack-sensitive`) |
 | `--ack-sensitive` | bool | `false` | Acknowledge sensitive data in the snapshot (required with `--preserve` or `--no-redaction`). Alias: `--acknowledge-sensitive` |
@@ -316,7 +316,9 @@ Usage: inspectah build [OPTIONS] --tag <TAG> <TARBALL> [-- <PODMAN_ARGS>...]
 ### Behavior
 
 1. **Extract**: extracts the tarball to a temporary directory (or a named
-   cache directory when `--keep-context` is set).
+   cache directory when `--keep-context` is set). Each directory gets the mode
+   its tarball entry records, applied after every entry is extracted, so a
+   restrictive directory still receives its files.
 2. **Validate**: confirms the tarball contains a `Containerfile` and checks
    archive safety (rejects path traversal, symlink escapes, hardlinks, and
    device nodes).

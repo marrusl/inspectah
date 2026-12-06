@@ -147,16 +147,18 @@ packages and network speed when the base image has to be pulled. On subsequent r
 the stored image is used without a pull and the scan prints `Using local
 image`.
 
-When the scan finishes, you will see output like this, captured from a
-RHEL 9.8 test host:
+On RHEL the base image is the `:latest` tag for the host's major release, so
+the image follows each new minor release. The generated Containerfile records
+the minor release and digest it was checked against. When the scan finishes,
+you will see output like this, captured from a RHEL 9.8 test host:
 
 ```
 Detecting source system...
   Red Hat Enterprise Linux 9.8 (Plow)
 Resolving target image...
-  registry.redhat.io/rhel9/rhel-bootc:9.8 (OsRelease)
-Preparing baseline image registry.redhat.io/rhel9/rhel-bootc:9.8...
-Pulled registry.redhat.io/rhel9/rhel-bootc:9.8 (sha256:173c055cc9c7)
+  registry.redhat.io/rhel9/rhel-bootc:latest (OsRelease)
+Preparing baseline image registry.redhat.io/rhel9/rhel-bootc:latest...
+Pulled registry.redhat.io/rhel9/rhel-bootc:latest (sha256:173c055cc9c7)
   Baseline extracted: 457 packages
   Resolved via: os-release (auto-detected)
 Inspecting host rhel9...
