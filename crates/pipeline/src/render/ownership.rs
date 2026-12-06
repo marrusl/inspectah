@@ -748,8 +748,11 @@ pub struct ImageUsers {
 /// [`OwnershipPlan::staged_file_modes`] has no entry for it; this keeps
 /// its mode for the `COPY` a user writes (containerfile simplification
 /// spec § 7.5).
-pub(crate) fn withheld_file_mode(snap: &InspectionSnapshot, source: &Destination) -> Mode {
-    let bits = match snap.ownership.as_ref().and_then(|s| s.paths.get(source)) {
+pub(crate) fn withheld_file_mode(snap: &InspectionSnapshot, source: &str) -> Mode {
+    let record = Destination::new(source)
+        .ok()
+        .and_then(|source| snap.ownership.as_ref()?.paths.get(&source));
+    let bits = match record {
         Some(PathRecord::File {
             host: Ownership::Recorded { mode, .. },
             clamp,

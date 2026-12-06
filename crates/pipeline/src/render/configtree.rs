@@ -600,26 +600,59 @@ impl Stager {
 
 /// The quadlet units the export stages, by the image path
 /// `COPY quadlet/` gives each: every included unit with content and a
-/// plain file name, at `QUADLET_DIR/<name>`. Two units with one name
-/// stage one file, the later one's, as the staged copy is written over.
-/// The ownership plan and the stager both read this.
+/// plain file name, at `QUADLET_DIR/<name>`, unless the base holds a
+/// directory above that path as a link ([`quadlets_under_base_links`]).
+/// Two units with one name stage one file, the later one's, as the staged
+/// copy is written over. The ownership plan, the stager, the Containerfile
+/// and `verify-base.sh` all read this.
 pub(crate) fn staged_quadlets(snap: &InspectionSnapshot) -> BTreeMap<Destination, &QuadletUnit> {
-    let mut staged = BTreeMap::new();
-    let Some(containers) = &snap.containers else {
-        return staged;
-    };
-    for u in &containers.quadlet_units {
-        if !u.disposition.is_included()
-            || u.content.is_empty()
-            || !is_single_normal_component(&u.name)
-        {
-            continue;
-        }
-        if let Ok(dest) = Destination::new(&format!("{QUADLET_DIR}/{}", u.name)) {
-            staged.insert(dest, u);
-        }
-    }
-    staged
+    included_quadlets(snap)
+        .filter(|(dest, _)| base_link_above(snap, dest).is_none())
+        .collect()
+}
+
+/// A quadlet unit withheld because the base holds a directory above its
+/// image path as a link: staged under [`BASE_LINKS_DIR`] like a
+/// configuration file there (spec § 7.5).
+pub(crate) struct QuadletUnderBaseLink<'s> {
+    pub unit: &'s QuadletUnit,
+    /// The highest directory above the unit's path the base holds as a link.
+    pub link: Destination,
+    /// The link's recorded text.
+    pub target: &'s str,
+}
+
+/// The included quadlet units [`staged_quadlets`] leaves out because the
+/// base holds a directory above their image path as a link, by that path.
+pub(crate) fn quadlets_under_base_links(
+    snap: &InspectionSnapshot,
+) -> BTreeMap<Destination, QuadletUnderBaseLink<'_>> {
+    included_quadlets(snap)
+        .filter_map(|(dest, unit)| {
+            let (link, target) = base_link_above(snap, &dest)?;
+            Some((dest, QuadletUnderBaseLink { unit, link, target }))
+        })
+        .collect()
+}
+
+/// Every included quadlet unit with content and a plain file name, with
+/// the image path `COPY quadlet/` would give it, in scan order.
+fn included_quadlets(
+    snap: &InspectionSnapshot,
+) -> impl Iterator<Item = (Destination, &QuadletUnit)> {
+    snap.containers
+        .iter()
+        .flat_map(|c| &c.quadlet_units)
+        .filter(|u| {
+            u.disposition.is_included()
+                && !u.content.is_empty()
+                && is_single_normal_component(&u.name)
+        })
+        .filter_map(|u| {
+            Destination::new(&format!("{QUADLET_DIR}/{}", u.name))
+                .ok()
+                .map(|dest| (dest, u))
+        })
 }
 
 /// The file name a scheduled-task unit is staged under in
@@ -1494,9 +1527,26 @@ pub fn write_config_tree(
     }
     // A file under a base link is staged where no COPY reads it, so the
     // Containerfile's FIXME can say where it is (spec § 7.5). The
-    // ownership plan does not carry it, so it keeps its recorded mode.
-    for (dest, write) in &staged.under_base_links {
-        let mode = u32::from(withheld_file_mode(snap, dest).bits());
+    // ownership plan does not carry it, so it keeps its recorded mode. A
+    // quadlet unit there is kept the same way, at the mode recorded for
+    // the host file it came from; where it lands on a configuration
+    // file's path it is the one kept, as its `COPY` would run later.
+    let quadlets_held = quadlets_under_base_links(snap);
+    for (dest, held) in &quadlets_held {
+        let mode = u32::from(withheld_file_mode(snap, &held.unit.path).bits());
+        stager.write(
+            &output_dir.join(BASE_LINKS_DIR),
+            Path::new(dest.relative()),
+            &held.unit.content,
+            mode,
+        )?;
+    }
+    for (dest, write) in staged
+        .under_base_links
+        .iter()
+        .filter(|(dest, _)| !quadlets_held.contains_key(*dest))
+    {
+        let mode = u32::from(withheld_file_mode(snap, dest.as_str()).bits());
         stager.write(
             &output_dir.join(BASE_LINKS_DIR),
             Path::new(dest.relative()),

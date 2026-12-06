@@ -7,16 +7,19 @@
 //! Containerfile.
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use inspectah_core::baseline::{BasePath, BaselineData};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
+use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::os::OsRelease;
-use inspectah_core::types::ownership::Mode;
+use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, OwnershipSection, PathRecord};
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::render::render_all;
@@ -155,6 +158,145 @@ fn base_link_subtree_left_out_with_fixme() {
         !listed(&snap).iter().any(|d| d.starts_with("/etc/foo")),
         "{:?}",
         listed(&snap)
+    );
+}
+
+/// `snap` with an included quadlet unit `app.container`, read from
+/// `/etc/containers/systemd/`, recorded at `0600`.
+fn with_quadlet(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    const QUADLET: &str = "/etc/containers/systemd/app.container";
+    snap.containers = Some(ContainerSection {
+        quadlet_units: vec![QuadletUnit {
+            path: QUADLET.into(),
+            name: "app.container".into(),
+            content: "[Container]\nImage=registry.example.com/app:1\n".into(),
+            image: "registry.example.com/app:1".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let root = AccountRef::Named {
+        name: AccountName::parse("root").expect("a name"),
+        id: 0,
+    };
+    let mut ownership = OwnershipSection::default();
+    ownership.paths.insert(
+        Destination::new(QUADLET).expect("a path"),
+        PathRecord::File {
+            host: Ownership::Recorded {
+                owner: root.clone(),
+                group: root,
+                mode: Mode::new(0o600).expect("a mode"),
+            },
+            clamp: None,
+        },
+    );
+    snap.ownership = Some(ownership);
+    snap
+}
+
+/// The FIXME lines that name `link`.
+fn fixmes_naming(containerfile: &str, link: &str) -> Vec<String> {
+    containerfile
+        .lines()
+        .filter(|l| l.starts_with("# FIXME:") && l.contains(&format!("{link} ")))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A quadlet unit under a directory the base holds as a link is withheld
+/// like any carried file there (§ 7.5): not in `quadlet/`, kept under
+/// `base-links/` at its recorded mode, named by the link's FIXME, with no
+/// `COPY quadlet/` and nothing of it on the script's list.
+#[test]
+fn quadlet_under_base_link_withheld() {
+    let snap = with_quadlet(host(
+        &["/etc/other.conf"],
+        &[
+            ("/etc", directory()),
+            (
+                "/etc/containers/systemd",
+                BasePath::DirectoryLink {
+                    target: "/usr/share/containers/systemd".into(),
+                },
+            ),
+        ],
+    ));
+    let out = export(&snap);
+    assert!(
+        !out.path().join("quadlet/app.container").exists(),
+        "the unit is not in the copied quadlet tree"
+    );
+    let kept = out
+        .path()
+        .join("base-links/etc/containers/systemd/app.container");
+    let mode = std::fs::metadata(&kept)
+        .expect("the unit is kept under base-links/")
+        .permissions()
+        .mode()
+        & 0o7777;
+    assert_eq!(mode, 0o600, "staged at {mode:o}");
+
+    let containerfile = containerfile(out.path());
+    assert!(
+        !containerfile
+            .lines()
+            .any(|l| l.starts_with("COPY quadlet/")),
+        "{containerfile}"
+    );
+    let fixmes = fixmes_naming(&containerfile, "/etc/containers/systemd");
+    assert_eq!(fixmes.len(), 1, "{containerfile}");
+    for part in [
+        "/usr/share/containers/systemd",
+        "base-links/etc/containers/systemd/",
+    ] {
+        assert!(fixmes[0].contains(part), "{part:?} in {}", fixmes[0]);
+    }
+    assert!(
+        !listed(&snap)
+            .iter()
+            .any(|d| d.starts_with("/etc/containers")),
+        "{:?}",
+        listed(&snap)
+    );
+}
+
+/// A link above the quadlet directory that also holds a carried
+/// configuration file is named once, and both files are kept under it.
+#[test]
+fn quadlet_and_config_under_one_base_link_named_once() {
+    let snap = with_quadlet(host(
+        &["/etc/containers/registries.conf"],
+        &[
+            ("/etc", directory()),
+            (
+                "/etc/containers",
+                BasePath::DirectoryLink {
+                    target: "/usr/share/containers".into(),
+                },
+            ),
+        ],
+    ));
+    let out = export(&snap);
+    for kept in [
+        "base-links/etc/containers/registries.conf",
+        "base-links/etc/containers/systemd/app.container",
+    ] {
+        assert!(out.path().join(kept).exists(), "{kept} is kept");
+    }
+    assert!(!out.path().join("quadlet").exists());
+    let containerfile = containerfile(out.path());
+    assert!(
+        !containerfile
+            .lines()
+            .any(|l| l.starts_with("COPY quadlet/")),
+        "{containerfile}"
+    );
+    assert_eq!(
+        fixmes_naming(&containerfile, "/etc/containers").len(),
+        1,
+        "{containerfile}"
     );
 }
 

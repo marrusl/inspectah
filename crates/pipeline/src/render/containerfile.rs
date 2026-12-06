@@ -37,8 +37,8 @@ use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 use super::comment::escape_comment_text;
 use super::configtree::{
     BASE_LINKS_DIR, Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, StagedWrites,
-    UnstagedWhy, WithheldWhy, is_staged, staged_count, staged_unit_file, staged_writes,
-    unstaged_files, validate_path,
+    UnstagedWhy, WithheldWhy, is_staged, quadlets_under_base_links, staged_count, staged_quadlets,
+    staged_unit_file, staged_writes, unstaged_files, validate_path,
 };
 use super::fleet_notices::AccountComment;
 use super::language_packages;
@@ -2177,7 +2177,26 @@ fn containers_section_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads
     }
 
     let mut body: Vec<String> = Vec::new();
-    if included_quadlets > 0 {
+    // A unit under a directory the base holds as a link is kept under
+    // `base-links/` and named by that link's FIXME (spec § 7.5): here,
+    // unless the configuration section already names the link.
+    let named_by_config: std::collections::BTreeSet<Destination> = staged_writes(snap)
+        .withheld
+        .into_iter()
+        .filter_map(|(_, _, why)| match why {
+            WithheldWhy::UnderBaseLink { link, .. } => Some(link),
+            _ => None,
+        })
+        .collect();
+    let held_links: std::collections::BTreeMap<Destination, &str> = quadlets_under_base_links(snap)
+        .into_values()
+        .filter(|held| !named_by_config.contains(&held.link))
+        .map(|held| (held.link, held.target))
+        .collect();
+    for (link, target) in &held_links {
+        body.push(base_link_fixme(link, target));
+    }
+    if !staged_quadlets(snap).is_empty() {
         body.push("COPY quadlet/ /etc/containers/systemd/".into());
     }
     if included_flatpaks > 0 {
