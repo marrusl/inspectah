@@ -13,10 +13,13 @@ use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::baseline::{BaseModule, PortLabelKey};
 use inspectah_core::baseline::{BasePath, NormalizedImageRef};
 use inspectah_core::traits::executor::{ExecResult, Executor, FileKind, FileMagic, FileMetadata};
+use inspectah_core::types::Disposition;
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::Mode;
-use inspectah_core::types::selinux::{CilDigest, SelinuxMode};
+use inspectah_core::types::selinux::{
+    CilDigest, FcontextFileType, FcontextRule, SelinuxContext, SelinuxMode,
+};
 use std::collections::BTreeMap;
 use std::io;
 use std::io::Read;
@@ -1354,20 +1357,91 @@ fn base_module_decompress_failure_leaves_no_baseline() {
 }
 
 /// A failed SELinux read fails the extraction like every other base
-/// read.
+/// read, naming what it read and not passing the tool's stderr on.
 #[test]
 fn base_selinux_read_failure_leaves_no_baseline() {
+    const STDERR: &str = "cat: /stderr-sentinel: Permission denied";
     for (step, _) in selinux_reads() {
-        let (result, exec) = extract_selinux(&[(step, fail_result("Error: exec broke"))], &[]);
+        let (result, exec) = extract_selinux(&[(step, fail_result(STDERR))], &[]);
         match result {
             Err(ExtractionError::ContainerFailed {
                 step: ContainerStep::Exec,
                 reason,
                 ..
-            }) => assert_eq!(reason, "Error: exec broke", "{step}"),
+            }) => {
+                assert!(reason.contains(step), "{step}: {reason}");
+                assert!(!reason.contains("stderr-sentinel"), "{step}: {reason}");
+            }
             other => panic!("{step}: expected an exec failure, got {other:?}"),
         }
         assert!(exec.ran("podman rm -f"), "{step}: container removed");
+    }
+}
+
+/// A store read that fails names the entry it read by its place in the
+/// store, never by the store's path, and passes no stderr on: `store-root`
+/// is configuration that runs to the end of its line, and the tools' errors
+/// name the path. A file read, the module listing and a module's CIL each
+/// fail under a `store-root` holding a sentinel; the extraction fails, the
+/// container is removed, and the sentinel is nowhere in the error.
+#[test]
+fn base_store_failures_name_no_store_path() {
+    const SENTINEL: &str = "password=sentinel-4f2a";
+    let root = format!("/var/lib/selinux # {SENTINEL}");
+    let store = format!("{root}/targeted/active");
+    let booleans = format!("{store}/booleans.local");
+    let modules = format!("{store}/modules");
+    let cil = format!("{store}/modules/400/extra_varrun/cil");
+    let cases = [
+        (
+            "file read",
+            vec![(
+                read_key(&booleans),
+                fail_result(&format!("cat: {booleans}: Permission denied")),
+            )],
+            "booleans.local in the base image's active policy store",
+        ),
+        (
+            "listing",
+            vec![(
+                exec_key(&format!("sh -c {LIST_MODULES} sh {modules}")),
+                fail_result(&format!("find: '{modules}': Permission denied")),
+            )],
+            "modules/ in the base image's active policy store",
+        ),
+        (
+            "CIL read",
+            vec![
+                (
+                    exec_key(&format!("sh -c {LIST_MODULES} sh {modules}")),
+                    ok_with_stdout("400/extra_varrun\0"),
+                ),
+                (
+                    exec_key(&format!("base64 -w0 {cil}")),
+                    fail_result(&format!("base64: {cil}: Input/output error")),
+                ),
+            ],
+            "modules/400/extra_varrun/cil in the base image's active policy store",
+        ),
+    ];
+    let conf = format!("store-root={root}\n");
+    for (case, extra, entry) in cases {
+        let (result, exec) = extract_selinux(&[("semanage.conf", ok_with_stdout(&conf))], &extra);
+        let error = match result {
+            Err(
+                error @ ExtractionError::ContainerFailed {
+                    step: ContainerStep::Exec,
+                    ..
+                },
+            ) => error,
+            other => panic!("{case}: expected an exec failure, got {other:?}"),
+        };
+        let shown = error.to_string();
+        assert!(shown.contains(entry), "{case}: {shown}");
+        assert!(!shown.contains(SENTINEL), "{case}: {shown}");
+        assert!(!shown.contains("/var/lib/selinux"), "{case}: {shown}");
+        assert!(exec.ran("podman rm -f"), "{case}: container removed");
+        assert!(!exec.ran("podman inspect"), "{case}: no digest read");
     }
 }
 
@@ -1393,7 +1467,10 @@ fn base_store_local_settings() {
         &[
             (
                 "file_contexts.local",
-                ok_with_stdout("/srv/www(/.*)? system_u:object_r:httpd_sys_content_t:s0\n"),
+                ok_with_stdout(
+                    "/srv/www(/.*)? system_u:object_r:httpd_sys_content_t:s0\n\
+                     /srv/cache -d <<none>>\n",
+                ),
             ),
             ("file_contexts.subs", ok_with_stdout("/data2 /data\n")),
             (
@@ -1404,7 +1481,38 @@ fn base_store_local_settings() {
         &[],
     );
     let selinux = result.unwrap().data.selinux;
-    assert_eq!(selinux.fcontext_rules.len(), 2);
+    assert_eq!(
+        selinux.fcontext_rules,
+        [
+            FcontextRule::Label {
+                spec: "/srv/www(/.*)?".into(),
+                file_type: FcontextFileType::All,
+                context: SelinuxContext {
+                    user: "system_u".into(),
+                    role: "object_r".into(),
+                    type_: "httpd_sys_content_t".into(),
+                    level: Some("s0".into()),
+                },
+                disposition: Disposition::included(),
+                aggregate: None,
+                values: None,
+            },
+            FcontextRule::Unlabel {
+                spec: "/srv/cache".into(),
+                file_type: FcontextFileType::Directory,
+                disposition: Disposition::included(),
+                aggregate: None,
+                values: None,
+            },
+            FcontextRule::Equivalence {
+                subject: "/data2".into(),
+                labeled_like: "/data".into(),
+                disposition: Disposition::included(),
+                aggregate: None,
+                values: None,
+            },
+        ]
+    );
     assert_eq!(
         selinux.port_labels.into_iter().collect::<Vec<_>>(),
         [PortLabelKey {

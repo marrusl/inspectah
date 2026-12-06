@@ -333,10 +333,13 @@ pub fn extract_baseline(
 
     // 5. Base facts, in the same container. Any failed read fails the
     //    extraction, so a snapshot has every base fact or no baseline.
-    let in_container = |command: &[&str]| -> Result<String, ExtractionError> {
+    let exec_in_container = |command: &[&str]| -> ExecResult {
         let mut args = vec!["podman", "exec", ctr_name.as_str()];
         args.extend_from_slice(command);
-        let result = run_nsenter(executor, &args);
+        run_nsenter(executor, &args)
+    };
+    let in_container = |command: &[&str]| -> Result<String, ExtractionError> {
+        let result = exec_in_container(command);
         if result.success() {
             Ok(result.stdout)
         } else {
@@ -361,7 +364,7 @@ pub fn extract_baseline(
         image_source: source,
         reason,
     };
-    let (selinux, mut warnings) = read_base_selinux(&in_container, &exec_failed)?;
+    let (selinux, mut warnings) = read_base_selinux(&exec_in_container, &exec_failed)?;
 
     let (users, refused_users) = parse_getent_ids(&passwd);
     let (groups, refused_groups) = parse_getent_ids(&group);
@@ -447,41 +450,73 @@ struct KargsFile {
 }
 
 /// The base's SELinux configuration and local policy store (spec § 6.2),
-/// read in the baseline container through `in_container`, with the scan
-/// warnings about lines and entries left out.
+/// read in the baseline container through `exec_in_container`, with the
+/// scan warnings about lines and entries left out.
 ///
 /// The store is `<store-root>/<policy type>/active`, `store-root` from the
 /// base's `semanage.conf` and the policy type from its config, each with
 /// the default libsemanage and the host's reading use. Every read either
-/// returns or fails the extraction; a module whose CIL does not decode
-/// fails it through `exec_failed`. The CIL is read as base64 and
-/// decompressed here, so the base needs no tool beyond coreutils and a
-/// shell.
+/// returns or fails the extraction through `exec_failed`, as does a module
+/// whose CIL does not decode. A failed read names what it read, a store
+/// entry by its place in the store, and how the command ended, never the
+/// store's path or the command's stderr: both parts of the path are
+/// configuration that runs to the end of its line, and the tools' errors
+/// name the path (`process-docs/skills/selinux-policy-store.md`). The CIL
+/// is read as base64 and decompressed here, so the base needs no tool
+/// beyond coreutils and a shell.
 fn read_base_selinux(
-    in_container: &dyn Fn(&[&str]) -> Result<String, ExtractionError>,
+    exec_in_container: &dyn Fn(&[&str]) -> ExecResult,
     exec_failed: &dyn Fn(String) -> ExtractionError,
 ) -> Result<(BaseSelinux, Vec<Warning>), ExtractionError> {
-    let read = |path: &str| in_container(&["sh", "-c", READ_IF_PRESENT, "sh", path]);
+    // `what` is the operation and its object, as the error states them.
+    let run = |command: &[&str], what: String| {
+        let result = exec_in_container(command);
+        if result.success() {
+            Ok(result.stdout)
+        } else {
+            Err(exec_failed(format!(
+                "could not {what} ({})",
+                exec_outcome(&result)
+            )))
+        }
+    };
+    let read = |path: &str, what: String| {
+        run(
+            &["sh", "-c", READ_IF_PRESENT, "sh", path],
+            format!("read {what}"),
+        )
+    };
+    let store_entry = |entry: &str| format!("{entry} in {BASE_STORE_LABEL}");
     let mut warnings = Vec::new();
 
     // An absent or incomplete config is `None` in the field it would fill;
     // the render says so, so its warnings are not repeated here.
-    let (config, _) = parse_selinux_config(&read(SELINUX_CONFIG_PATH)?);
-    let root = store_root_from_conf(&read(SEMANAGE_CONF)?)
+    let (config, _) =
+        parse_selinux_config(&read(SELINUX_CONFIG_PATH, SELINUX_CONFIG_PATH.to_string())?);
+    let root = store_root_from_conf(&read(SEMANAGE_CONF, SEMANAGE_CONF.to_string())?)
         .unwrap_or_else(|| DEFAULT_STORE_ROOT.to_string());
     let policy_type = config.policy_type.as_deref().unwrap_or(DEFAULT_POLICY_TYPE);
     let store = format!("{}/{policy_type}/active", root.trim_end_matches('/'));
     let in_store = |file: &str| format!("{store}/{file}");
+    let read_store = |file: &str| read(&in_store(file), store_entry(file));
 
-    let booleans_text = read(&in_store(BOOLEANS_LOCAL))?;
-    let local_text = read(&in_store("file_contexts.local"))?;
-    let subs_text = read(&in_store("file_contexts.subs"))?;
-    let subs_dist_text = read(&format!(
-        "/etc/selinux/{policy_type}/contexts/files/file_contexts.subs_dist"
-    ))?;
-    let ports_text = read(&in_store(PORTS_LOCAL))?;
-    let module_listing = in_container(&["sh", "-c", LIST_MODULES, "sh", &in_store("modules")])?;
-    let kargs_listing = in_container(&["sh", "-c", LIST_KARGS, "sh", KARGS_D])?;
+    let booleans_text = read_store(BOOLEANS_LOCAL)?;
+    let local_text = read_store("file_contexts.local")?;
+    let subs_text = read_store("file_contexts.subs")?;
+    // The path holds the configured policy type, so it is named without it.
+    let subs_dist_text = read(
+        &format!("/etc/selinux/{policy_type}/contexts/files/file_contexts.subs_dist"),
+        "the base image's installed file_contexts.subs_dist".to_string(),
+    )?;
+    let ports_text = read_store(PORTS_LOCAL)?;
+    let module_listing = run(
+        &["sh", "-c", LIST_MODULES, "sh", &in_store("modules")],
+        format!("list {}", store_entry("modules/")),
+    )?;
+    let kargs_listing = run(
+        &["sh", "-c", LIST_KARGS, "sh", KARGS_D],
+        format!("list {KARGS_D}"),
+    )?;
 
     let (boolean_list, boolean_faults) = parse_booleans_local(&booleans_text);
     if !boolean_faults.is_empty() {
@@ -556,11 +591,14 @@ fn read_base_selinux(
         if !is_local_priority(priority) {
             continue;
         }
-        let encoded = in_container(&[
-            "base64",
-            "-w0",
-            &in_store(&format!("modules/{priority}/{name}/cil")),
-        ])?;
+        let cil_entry = format!("modules/{priority}/{name}/cil");
+        let encoded = run(
+            &["base64", "-w0", &in_store(&cil_entry)],
+            format!(
+                "read {}",
+                store_entry(&format!("modules/{priority}/{}/cil", name.escape_debug()))
+            ),
+        )?;
         let failed = |why: String| {
             exec_failed(format!(
                 "SELinux policy module \"{}\" at priority {priority}: {why}",
@@ -595,7 +633,10 @@ fn read_base_selinux(
     kargs_files.sort_unstable();
     let mut selinux_kargs = Vec::new();
     for file in kargs_files {
-        let text = read(&format!("{KARGS_D}/{file}"))?;
+        let text = read(
+            &format!("{KARGS_D}/{file}"),
+            format!("{KARGS_D}/{}", file.escape_debug()),
+        )?;
         let Ok(parsed) = toml::from_str::<KargsFile>(&text) else {
             warnings.push(baseline_warning(format!(
                 "the base image's kargs.d file \"{}\" is not TOML inspectah can read; its \
@@ -784,6 +825,16 @@ fn parse_install_weak_deps(dnf_conf: &str) -> bool {
         }
     }
     value
+}
+
+/// How a failed command ended, for an error that leaves its stderr out:
+/// timed out, or its exit status.
+fn exec_outcome(result: &ExecResult) -> String {
+    if result.timed_out() {
+        "timed out".to_string()
+    } else {
+        format!("exit status {}", result.exit_code)
+    }
 }
 
 /// Build the error for a failed container step.
