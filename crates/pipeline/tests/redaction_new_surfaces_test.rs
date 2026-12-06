@@ -11,6 +11,7 @@ use inspectah_core::types::redaction::{FindingKind, RedactionState};
 use inspectah_core::types::storage::{CredentialRef, FstabEntry, StorageSection};
 use inspectah_core::types::units::{SystemdDropIn, UnitSection};
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
+use proptest::prelude::*;
 
 // ---------------------------------------------------------------------------
 // Test 1: Systemd drop-in with Environment= secret
@@ -603,6 +604,24 @@ fn module_is_redacted_forms() {
             "; [redacted]\n",
             false,
         ),
+        (
+            "`_` and a digit right after the prefix",
+            "; REDACTED__1\n",
+            false,
+        ),
+        ("a kind of `_`", "; REDACTED___1\n", true),
+        (
+            "run broken before the number",
+            "; REDACTED_KIND _1\n",
+            false,
+        ),
+        (
+            "prefix after a partial prefix",
+            "; REDACTEDREDACTED_K_1\n",
+            true,
+        ),
+        ("prefix after a stray first byte", "; RREDACTED_K_1\n", true),
+        ("token at the very end", "; REDACTED_K_1", true),
     ];
     for (case, cil, expected) in cases {
         assert_eq!(
@@ -612,4 +631,41 @@ fn module_is_redacted_forms() {
         );
     }
     assert!(module_is_redacted(&flagged), "the flag alone");
+}
+
+/// The pattern of configtree's `REDACTION_TOKEN_RE`, which core's
+/// dependency-free token check must match case for case.
+const REDACTION_TOKEN_PATTERN: &str = r"REDACTED_[A-Z0-9_]+_[0-9]+";
+
+proptest! {
+    // No regression file: a failure prints its minimal input instead.
+    #![proptest_config(ProptestConfig {
+        cases: 512,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// `module_is_redacted` on text with no URL mask agrees with the token
+    /// regex. The pieces put prefixes, partial prefixes, run breaks, `_`
+    /// and digits next to each other, where a hand-written scan goes wrong.
+    #[test]
+    fn module_is_redacted_matches_the_token_pattern(
+        pieces in proptest::collection::vec(
+            proptest::sample::select(vec![
+                "REDACTED_", "REDACTED", "RED", "R", "_", "1", "K", "t", " ", "\n",
+            ]),
+            0..12,
+        )
+    ) {
+        use inspectah_core::types::selinux::module_is_redacted;
+
+        let token = regex::Regex::new(REDACTION_TOKEN_PATTERN).expect("a valid pattern");
+        let cil = pieces.concat();
+        prop_assert_eq!(
+            module_is_redacted(&local_module("m", &cil)),
+            token.is_match(&cil),
+            "{:?}",
+            cil
+        );
+    }
 }

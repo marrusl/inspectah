@@ -424,23 +424,62 @@ const REDACTION_TOKEN_PREFIX: &str = "REDACTED_";
 pub fn module_is_redacted(module: &LocalModule) -> bool {
     module.redacted
         || module.cil.contains(URL_CREDENTIAL_MASK)
-        || holds_redaction_token(&module.cil)
+        || holds_redaction_token(module.cil.bytes())
 }
 
-/// Whether `text` holds a match of `REDACTED_[A-Z0-9_]+_[0-9]+`, the
-/// token the redaction engine's `token_for` builds.
-fn holds_redaction_token(text: &str) -> bool {
-    text.match_indices(REDACTION_TOKEN_PREFIX)
-        .any(|(at, prefix)| {
-            let rest = &text.as_bytes()[at + prefix.len()..];
-            let run = rest
-                .iter()
-                .take_while(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || **b == b'_')
-                .count();
-            // A kind of one or more characters, then `_` and a digit, all
-            // inside the run.
-            (1..run).any(|i| rest[i] == b'_' && rest.get(i + 1).is_some_and(u8::is_ascii_digit))
-        })
+/// Whether `bytes` hold a match of `REDACTED_[A-Z0-9_]+_[0-9]+`, the
+/// token the redaction engine's `token_for` builds and the pattern of
+/// `REDACTION_TOKEN_RE` in the pipeline's configtree render. Change both
+/// together.
+///
+/// One forward pass that reads each byte once, so the work stays linear
+/// in the text however densely hostile CIL repeats the prefix. It takes
+/// an iterator rather than `&str` so it cannot go back over the text.
+///
+/// Every byte of a match is in `[A-Z0-9_]`, the prefix's included, so a
+/// match lies inside one run of those bytes. In a run, the first prefix
+/// is the only one to test: a later prefix's kind and number lie in the
+/// first one's run too. After it, the run must hold a `_` that is not the
+/// kind's first byte, followed by a digit.
+fn holds_redaction_token(bytes: impl IntoIterator<Item = u8>) -> bool {
+    /// Where the scan stands in the current run.
+    enum Scan {
+        /// This many leading bytes of the prefix were just read.
+        Prefix(usize),
+        /// The run holds a whole prefix, followed by the kind so far.
+        Kind {
+            /// The kind has at least one byte.
+            started: bool,
+            /// The last byte read is a `_` after the kind's first byte,
+            /// so a digit now completes a token.
+            underscore: bool,
+        },
+    }
+
+    let prefix = REDACTION_TOKEN_PREFIX.as_bytes();
+    let mut scan = Scan::Prefix(0);
+    for b in bytes {
+        let in_run = b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
+        scan = match scan {
+            Scan::Prefix(read) if b == prefix[read] && read + 1 == prefix.len() => Scan::Kind {
+                started: false,
+                underscore: false,
+            },
+            Scan::Prefix(read) if b == prefix[read] => Scan::Prefix(read + 1),
+            // The prefix's first byte does not recur in it, so after a
+            // mismatch the only partial match left is a new first byte.
+            Scan::Prefix(_) => Scan::Prefix(usize::from(b == prefix[0])),
+            Scan::Kind { .. } if !in_run => Scan::Prefix(0),
+            Scan::Kind {
+                underscore: true, ..
+            } if b.is_ascii_digit() => return true,
+            Scan::Kind { started, .. } => Scan::Kind {
+                started: true,
+                underscore: started && b == b'_',
+            },
+        };
+    }
+    false
 }
 
 /// The prefix of the module `semanage permissive -a T` writes.
@@ -1015,5 +1054,54 @@ mod tests {
         for (name, expected) in cases {
             assert_eq!(is_module_name(name), *expected, "{name:?}");
         }
+    }
+
+    /// Hostile CIL at the module read cap cannot make the token check
+    /// slow: it reads each byte at most once, however densely the text
+    /// repeats the token prefix. An operation count, not a timer, so a
+    /// slow machine cannot fail it. Before the one-pass scan, the dense
+    /// case below cost about 122 billion byte inspections.
+    #[test]
+    fn holds_redaction_token_reads_each_byte_once() {
+        let dense = |suffix: &str| {
+            let fill = MAX_MODULE_CIL_BYTES - 2 - suffix.len();
+            let prefixes = REDACTION_TOKEN_PREFIX.repeat(fill / REDACTION_TOKEN_PREFIX.len());
+            format!("; {prefixes}{suffix}")
+        };
+        // (case, CIL, expected)
+        let cases = [
+            ("dense prefixes, no token", dense(""), false),
+            (
+                "dense prefixes, then a kind and number",
+                dense("KIND_1"),
+                true,
+            ),
+            (
+                "dense prefixes, run broken before the number",
+                dense(" _1"),
+                false,
+            ),
+            ("dense prefixes, then `_` and a digit", dense("_1"), true),
+            (
+                "dense prefixes each followed by a digit",
+                format!("; {}", "REDACTED_1".repeat(MAX_MODULE_CIL_BYTES / 10 - 1)),
+                true,
+            ),
+        ];
+        for (case, cil, expected) in cases {
+            assert!(cil.len() <= MAX_MODULE_CIL_BYTES, "{case}: {}", cil.len());
+            let reads = std::cell::Cell::new(0_usize);
+            let counted = cil.bytes().inspect(|_| reads.set(reads.get() + 1));
+            assert_eq!(holds_redaction_token(counted), expected, "{case}");
+            assert!(reads.get() <= cil.len(), "{case}: {} reads", reads.get());
+        }
+    }
+
+    /// The one-pass scan restarts a partial prefix match only at a new
+    /// `R`, which is right only while `R` does not recur in the prefix.
+    #[test]
+    fn redaction_token_prefix_has_no_repeated_first_byte() {
+        let (first, rest) = REDACTION_TOKEN_PREFIX.split_at(1);
+        assert!(!rest.contains(first), "{REDACTION_TOKEN_PREFIX}");
     }
 }
