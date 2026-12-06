@@ -1459,15 +1459,17 @@ fn home_rule(home: Option<&ExportPath>, var_rule: impl FnOnce(&str) -> bool) -> 
 }
 
 /// The `/var` directories the export has a creator or an active rule
-/// for: an effective backing of `Carried` or `Provision`.
+/// for: an effective backing of `Carried`, or `Provision` on a path
+/// `migrated-var.conf` does not leave to the build.
 fn var_fragment_paths(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> HashSet<String> {
     super::var_dirs::effective_var_backing(snap, uploads)
         .into_iter()
-        .filter(|o| {
-            matches!(
-                o.outcome,
-                EffectiveBacking::Carried | EffectiveBacking::Provision { .. }
-            )
+        .filter(|o| match o.outcome {
+            EffectiveBacking::Carried => true,
+            EffectiveBacking::Provision { .. } => {
+                !super::var_dirs::left_out_of_var_provisioning(&o.path)
+            }
+            EffectiveBacking::Unresolved { .. } => false,
         })
         .map(|o| o.path)
         .collect()

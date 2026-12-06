@@ -43,7 +43,9 @@ use super::containerfile::{EarlyCopies, early_copies};
 use super::safety::{AccountName, ExportPath};
 use super::unmanaged::UnmanagedDestination;
 use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
-use super::var_dirs::{EffectiveBacking, effective_var_backing, export_install_set};
+use super::var_dirs::{
+    EffectiveBacking, effective_var_backing, export_install_set, left_out_of_var_provisioning,
+};
 use crate::collect::resolve_link_target;
 use crate::export_warning::ExportWarning;
 
@@ -2558,6 +2560,9 @@ impl<'a> Resolver<'a> {
             .iter()
             .zip(effective_var_backing(snap, uploads))
         {
+            if left_out_of_var_provisioning(&dir.path) {
+                continue;
+            }
             let kind = match outcome.outcome {
                 EffectiveBacking::Provision { .. } => VarLineKind::Provision,
                 EffectiveBacking::Unresolved { .. } => VarLineKind::Advisory,

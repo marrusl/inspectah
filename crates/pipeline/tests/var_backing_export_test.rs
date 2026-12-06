@@ -327,10 +327,10 @@ fn run_fragments_are_provisioned_whatever_the_config_decision() {
     let mut snap = InspectionSnapshot::new();
     snap.storage = Some(StorageSection {
         var_directories: vec![dir_with_mode(
-            "/var/cache/runapp",
+            "/var/lib/runapp",
             tmpfiles(
                 "/run/tmpfiles.d/runapp.conf",
-                "d /var/cache/runapp 0755 root root -",
+                "d /var/lib/runapp 0755 root root -",
             ),
             "0755",
             0,
@@ -349,7 +349,7 @@ fn run_fragments_are_provisioned_whatever_the_config_decision() {
 
     let outcomes = effective_var_backing(&snap, &Default::default());
     assert_eq!(
-        outcome_for(&outcomes, "/var/cache/runapp"),
+        outcome_for(&outcomes, "/var/lib/runapp"),
         &EffectiveBacking::Provision {
             lost: Some("/run/tmpfiles.d/runapp.conf".into())
         }
@@ -357,13 +357,13 @@ fn run_fragments_are_provisioned_whatever_the_config_decision() {
     let conf = var_conf(&snap);
     assert!(
         conf.contains(
-            "# /var/cache/runapp: created on the host by /run/tmpfiles.d/runapp.conf, \
+            "# /var/lib/runapp: created on the host by /run/tmpfiles.d/runapp.conf, \
              which this export does not carry"
         ),
         "lost-creator comment missing: {conf}"
     );
     assert!(
-        conf.contains("d /var/cache/runapp 0755 root root -"),
+        conf.contains("d /var/lib/runapp 0755 root root -"),
         "active entry missing: {conf}"
     );
 }
@@ -1392,13 +1392,17 @@ fn absent_sections_follow_the_table_rather_than_panicking() {
         }
     );
 
-    // The five Unresolved directories render a commented line and no
-    // active one, so no FIXME-requiring case is silently provisioned.
+    // The Unresolved directories render a commented line and no active
+    // one, so no FIXME-requiring case is silently provisioned. The cache
+    // directory is left to the build, so the file names it not at all.
     let conf = var_conf(&snap);
+    assert!(
+        !conf.contains("/var/cache/cached"),
+        "cache directory named: {conf}"
+    );
     for path in [
         "/var/lib/usrfrag",
         "/var/lib/stated",
-        "/var/cache/cached",
         "/var/log/logged",
         "/var/lib/owned",
     ] {
@@ -1882,5 +1886,90 @@ fn a_demoted_repo_enabling_dependency_is_not_carried_by_being_pulled_in() {
         &EffectiveBacking::Provision {
             lost: Some("/usr/lib/tmpfiles.d/nginx.conf".into())
         }
+    );
+}
+
+#[test]
+fn var_conf_drops_caches_and_build_removed() {
+    // Caches, dnf state and the paths the install RUN removes are left
+    // to the build; an application directory is still provisioned.
+    let mut snap = InspectionSnapshot::new();
+    snap.storage = Some(StorageSection {
+        var_directories: vec![
+            dir_with_mode(
+                "/var/cache/man/en",
+                VarDirBacking::Unbacked,
+                "0755",
+                0,
+                "root",
+            ),
+            dir_with_mode(
+                "/var/lib/dnf/repos",
+                VarDirBacking::Unbacked,
+                "0755",
+                0,
+                "root",
+            ),
+            dir_with_mode("/var/log/rhsm", VarDirBacking::Unbacked, "0755", 0, "root"),
+            // An unowned fragment leaves this one unresolved, which would
+            // otherwise render an advisory `#d` line.
+            dir(
+                "/var/cache/appone",
+                tmpfiles(
+                    "/usr/lib/tmpfiles.d/appone-cache.conf",
+                    "d /var/cache/appone 0755 root root -",
+                ),
+            ),
+            dir_with_mode("/var/lib/myapp", VarDirBacking::Unbacked, "0750", 0, "root"),
+        ],
+        ..Default::default()
+    });
+    snap.rpm = Some(RpmSection {
+        baseline_package_names: Some(vec!["filesystem".into()]),
+        ..Default::default()
+    });
+
+    let conf = var_conf(&snap);
+    for dropped in [
+        "/var/cache/man/en",
+        "/var/lib/dnf/repos",
+        "/var/log/rhsm",
+        "/var/cache/appone",
+    ] {
+        assert!(!conf.contains(dropped), "{dropped} provisioned: {conf}");
+    }
+    assert!(
+        conf.contains("d /var/lib/myapp 0750 root root -"),
+        "application directory missing: {conf}"
+    );
+    assert!(
+        !export(&snap).containerfile.contains("/var/cache/appone"),
+        "the Storage block names a dropped directory"
+    );
+
+    // The base's own tmpfiles file for myapp is overridden by a carried
+    // /etc file of the same name that does not declare it, so the host
+    // saw the directory as unbacked. The base's line is no proof the
+    // image creates it: the line stays.
+    snap.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![config_file(
+            "/etc/tmpfiles.d/myapp.conf",
+            ConfigFileKind::Unowned,
+            true,
+        )],
+    });
+    snap.rpm = Some(RpmSection {
+        file_ownership: vec![FileOwnershipEntry {
+            package_name: "filesystem".into(),
+            paths: vec!["/usr/lib/tmpfiles.d/myapp.conf".into()],
+        }],
+        baseline_package_names: Some(vec!["filesystem".into()]),
+        ..Default::default()
+    });
+    let conf = var_conf(&snap);
+    assert!(
+        conf.contains("d /var/lib/myapp 0750 root root -"),
+        "overridden base line dropped the application directory: {conf}"
     );
 }

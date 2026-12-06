@@ -319,7 +319,7 @@ fn a_withheld_scheduled_unit_is_not_enabled() {
 // --- `/var` backing reads the staging decision --------------------------
 
 const JOB_FRAGMENT: &str = "/etc/tmpfiles.d/job.conf";
-const JOB_CACHE: &str = "/var/cache/job";
+const JOB_CACHE: &str = "/var/lib/job/cache";
 const WORKER_STATE: &str = "/var/lib/worker";
 
 /// A snapshot whose one `/var` directory, `dir`, was created on the host

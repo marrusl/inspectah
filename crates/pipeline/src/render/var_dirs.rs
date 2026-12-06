@@ -45,6 +45,61 @@ const SYSTEM_UNIT_DIRS: [&str; 2] = ["/etc/systemd/system", "/usr/lib/systemd/sy
 /// decision or a package's carriage settles it.
 const ETC_UNIT_DIR: &str = "/etc/systemd/system";
 
+/// The `/var` paths the install `RUN`'s cleanup removes, as the shell
+/// globs it passes to `rm -rf`. Only a trailing `*` is a glob. The
+/// cleanup line and [`left_out_of_var_provisioning`] both read this list,
+/// so a path the build deletes is never one `migrated-var.conf` creates.
+pub const BUILD_REMOVED_VAR_PATHS: &[&str] =
+    &["/var/log/dnf*", "/var/log/hawkey.log", "/var/log/rhsm"];
+
+/// The `/var` trees the package manager and the services that use them
+/// fill on their own: caches and dnf state. Nothing here is migrated
+/// data, so `migrated-var.conf` creates nothing in them.
+const BUILD_STATE_VAR_TREES: [&str; 2] = ["/var/cache", "/var/lib/dnf"];
+
+/// Whether `migrated-var.conf` leaves the directory at `path` out (spec
+/// § 7.9): it is in a cache or dnf state tree, or the install `RUN`
+/// removes it or a directory above it. Applied beside the creator filter
+/// ([`effective_var_backing`]), whose outcome it does not change.
+///
+/// Neither the base's `/var` nor its tmpfiles configuration is read: a
+/// carried `/etc/tmpfiles.d` file overrides a base file of the same name
+/// whole, so a path the base declares is no proof the image creates it.
+pub fn left_out_of_var_provisioning(path: &str) -> bool {
+    BUILD_STATE_VAR_TREES
+        .iter()
+        .any(|tree| is_at_or_under(path, tree))
+        || BUILD_REMOVED_VAR_PATHS
+            .iter()
+            .any(|glob| removed_by_glob(path, glob))
+}
+
+/// Whether `path` is `root` or lies under it.
+fn is_at_or_under(path: &str, root: &str) -> bool {
+    path.strip_prefix(root)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Whether `rm -rf <glob>` removes `path`: the glob's last component,
+/// with a trailing `*` matching any suffix, names `path` or a directory
+/// above it.
+fn removed_by_glob(path: &str, glob: &str) -> bool {
+    let Some((parent, last)) = glob.rsplit_once('/') else {
+        return false;
+    };
+    let Some(rest) = path
+        .strip_prefix(parent)
+        .and_then(|rest| rest.strip_prefix('/'))
+    else {
+        return false;
+    };
+    let name = rest.split('/').next().unwrap_or(rest);
+    match last.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => name == last,
+    }
+}
+
 /// What the export can say about one `/var` directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectiveBacking {
@@ -378,5 +433,36 @@ fn from_carriage(carriage: Carriage, creator: &str) -> EffectiveBacking {
             creator: creator.to_string(),
             reason: UnresolvedReason::BaseUnknown,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn left_out_of_var_provisioning_matches_trees_and_removed_globs() {
+        let cases = [
+            ("/var/cache", true),
+            ("/var/cache/man/en", true),
+            ("/var/cachefiles", false),
+            ("/var/lib/dnf", true),
+            ("/var/lib/dnf/repos", true),
+            ("/var/lib/dnfx", false),
+            ("/var/log/dnf", true),
+            ("/var/log/dnf.rpm.log", true),
+            ("/var/log/dnf/sub", true),
+            ("/var/log/hawkey.log", true),
+            ("/var/log/hawkey.logs", false),
+            ("/var/log/rhsm", true),
+            ("/var/log/rhsm/old", true),
+            ("/var/log/rhsmx", false),
+            ("/var/log", false),
+            ("/var/log/myapp", false),
+            ("/var/lib/myapp", false),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(left_out_of_var_provisioning(path), expected, "{path}");
+        }
     }
 }

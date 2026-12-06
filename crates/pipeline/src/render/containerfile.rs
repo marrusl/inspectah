@@ -60,7 +60,10 @@ use super::unit_plan::{
     manual_follow_up_line, plan_units, systemctl_lines, unit_state_lines,
 };
 use super::users::{ContainerfileUserPlan, CreationStep};
-use super::var_dirs::{EffectiveBacking, UnresolvedReason, VarDirOutcome, effective_var_backing};
+use super::var_dirs::{
+    BUILD_REMOVED_VAR_PATHS, EffectiveBacking, UnresolvedReason, VarDirOutcome,
+    effective_var_backing, left_out_of_var_provisioning,
+};
 use super::verify_base::{VERIFY_BASE_CALL, VERIFY_BASE_COPY, renders_verify_base};
 
 /// Human-readable label for a `DegradationReason`.
@@ -533,19 +536,22 @@ fn install_run_lines(commands: Vec<DnfCommand>, tail: Vec<String>) -> Vec<String
 
 /// The cleanup that follows the install `RUN`'s dnf commands, each line
 /// but the last continued.
+///
+/// The `/var/log` paths are [`BUILD_REMOVED_VAR_PATHS`], which
+/// `migrated-var.conf` also reads, so the image never provisions a path
+/// this line deletes.
 fn dnf_cleanup_lines() -> Vec<String> {
-    [
-        "    && dnf clean all \\",
-        "    && rm -rf \\",
-        "        /var/cache/dnf \\",
-        "        /var/lib/dnf/history* \\",
-        "        /var/log/dnf* \\",
-        "        /var/log/hawkey.log \\",
-        "        /var/log/rhsm",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect()
+    let mut paths = vec!["/var/cache/dnf", "/var/lib/dnf/history*"];
+    paths.extend(BUILD_REMOVED_VAR_PATHS);
+    let mut lines = vec![
+        "    && dnf clean all \\".to_string(),
+        "    && rm -rf \\".to_string(),
+    ];
+    lines.extend(paths.iter().map(|path| format!("        {path} \\")));
+    if let Some(last) = lines.last_mut() {
+        last.truncate(last.len() - " \\".len());
+    }
+    lines
 }
 
 /// Continue the `RUN` whose lines are `run` with each of `commands`, one
@@ -3036,6 +3042,7 @@ fn var_dirs_by_path<'a>(
         .iter()
         .zip(effective_var_backing(snap, uploads))
         .inspect(|(d, outcome)| debug_assert_eq!(d.path, outcome.path))
+        .filter(|(d, _)| !left_out_of_var_provisioning(&d.path))
         .collect();
     dirs.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
     dirs
@@ -8806,8 +8813,8 @@ mod tests {
                     },
                 ),
                 var_dir(
-                    "/var/cache",
-                    VarDirBacking::CacheDirectory {
+                    "/var/lib/makecache",
+                    VarDirBacking::StateDirectory {
                         declared_by: vec![
                             "/etc/systemd/system/dnf-makecache.service".into(),
                             "/usr/lib/systemd/system/dnf-makecache.service".into(),
@@ -8822,7 +8829,7 @@ mod tests {
         // Neither unit is a config entry or RPM-owned: unresolved.
         let content =
             render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
-        for path in ["/var/log", "/var/cache"] {
+        for path in ["/var/log", "/var/lib/makecache"] {
             assert!(content.contains(&format!("#d {path} :0700 :root :root -")));
             assert!(
                 !content
@@ -8832,7 +8839,7 @@ mod tests {
         }
         let output = render_containerfile(&snap, None, None);
         assert!(!output.contains("RUN mkdir -p /var/log"));
-        assert!(!output.contains("RUN mkdir -p /var/cache"));
+        assert!(!output.contains("RUN mkdir -p /var/lib/makecache"));
 
         // Both units carried as included config entries: neither
         // artifact mentions the directories at all.
@@ -8853,7 +8860,10 @@ mod tests {
         let content =
             render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         assert!(!content.contains("/var/log"), "carried dir excluded");
-        assert!(!content.contains("/var/cache"), "carried dir excluded");
+        assert!(
+            !content.contains("/var/lib/makecache"),
+            "carried dir excluded"
+        );
     }
 
     // --- Not carried block -------------------------------------------------
@@ -10439,12 +10449,12 @@ mod var_line_tests {
             .account("postgres", 26, AccountSource::LocalFiles)
             .account("appsvc", 985, AccountSource::LocalFiles)
             .var("/var/lib/pgsql/data", recorded("postgres", 26, 0o700))
-            .var("/var/cache/app", recorded("appsvc", 985, 0o750))
+            .var("/var/db/app", recorded("appsvc", 985, 0o750))
             .var("/var/lib/pgsql", recorded("postgres", 26, 0o700))
             .var("/var/lib/app", recorded("appsvc", 985, 0o750));
         assert_eq!(
             host.conf(),
-            "d /var/cache/app 0750 appsvc appsvc -\n\
+            "d /var/db/app 0750 appsvc appsvc -\n\
              d /var/lib/app 0750 appsvc appsvc -\n\
              d /var/lib/pgsql 0700 postgres postgres -\n\
              d /var/lib/pgsql/data 0700 postgres postgres -\n"

@@ -1643,13 +1643,15 @@ fn render_storage_section(
 
 /// One row per provisioned or unresolved `/var` directory, giving the
 /// source host's verdict beside what the export does about it. A
-/// `Carried` directory needs no action and gets no row.
+/// `Carried` directory needs no action and gets no row, nor does one
+/// `migrated-var.conf` leaves to the build.
 fn var_dir_outcome_rows(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
-    use super::var_dirs::{EffectiveBacking, effective_var_backing};
+    use super::var_dirs::{EffectiveBacking, effective_var_backing, left_out_of_var_provisioning};
     use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
 
     effective_var_backing(snap, uploads)
         .into_iter()
+        .filter(|o| !left_out_of_var_provisioning(&o.path))
         .filter_map(|o| {
             let verdict = match &o.source {
                 None | Some(VarDirBacking::Unbacked) => "unbacked on host".to_string(),
