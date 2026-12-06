@@ -694,8 +694,8 @@ fn t11(m: &Matrix) {
 }
 
 /// T13: values that fail to load, and a host sysusers file whose name no
-/// build instruction could hold: kept as the host has it, its package
-/// still the creator.
+/// bare shell word can hold: kept as the host has it, its package still
+/// the creator, the name quoted where the install `RUN` applies it.
 fn t13(m: &Matrix) {
     let e = m.main();
     let json: serde_json::Value =
@@ -719,7 +719,9 @@ fn t13(m: &Matrix) {
     }
 
     // `refsvc`'s file keeps its host name; its package, which the build
-    // installs, creates it, so nothing is written under any name.
+    // installs, creates it, so nothing is written under any name. The
+    // matrix base records no rpm version, so the install `RUN` applies
+    // the file, by its name quoted as one shell word.
     let section = e.snap.ownership.as_ref().expect("section");
     let refsvc = serde_json::to_value(&section.users[&name("refsvc")]).expect("json");
     assert_eq!(refsvc["declared_by"], REFUSED_SYSUSERS_NAME);
@@ -730,7 +732,20 @@ fn t13(m: &Matrix) {
             file: REFUSED_SYSUSERS_NAME.into(),
         })
     );
-    assert!(!e.containerfile.contains(REFUSED_SYSUSERS_NAME));
+    let quoted = format!("'/usr/lib/sysusers.d/{REFUSED_SYSUSERS_NAME}'");
+    assert_eq!(
+        e.containerfile.matches(REFUSED_SYSUSERS_NAME).count(),
+        1,
+        "{}",
+        e.containerfile
+    );
+    assert!(
+        e.containerfile
+            .lines()
+            .any(|l| l.starts_with("    && systemd-sysusers ") && l.contains(&quoted)),
+        "{}",
+        e.containerfile
+    );
     assert!(!e.containerfile.contains("/etc/sysusers.d/"));
     assert!(!e.creates("refsvc"), "{:?}", e.sysusers);
 }
@@ -839,7 +854,7 @@ const MAIN_DECLARED: [(&str, &str); 6] = [
 /// it; one `systemd-sysusers` call names every file, before the
 /// packages; `verify-base.sh` checks each file. The base facts hold no
 /// rpm version, so the install `RUN` applies the creating packages' own
-/// files after them, leaving out the one no shell word can hold.
+/// files after them, quoting the one a bare shell word cannot hold.
 fn t17(m: &Matrix) {
     let e = m.main();
     let files: Vec<&str> = e.sysusers.keys().map(String::as_str).collect();
@@ -875,7 +890,7 @@ fn t17(m: &Matrix) {
         e.containerfile
     );
     let packages_call = "    && systemd-sysusers /usr/lib/sysusers.d/appsvc.conf \
-                         /usr/lib/sysusers.d/named.conf \\";
+                         /usr/lib/sysusers.d/named.conf '/usr/lib/sysusers.d/x;y.conf' \\";
     assert!(
         e.at(PACKAGES_HEADER) < e.at(packages_call)
             && e.at(packages_call) < e.at("    && dnf clean all")

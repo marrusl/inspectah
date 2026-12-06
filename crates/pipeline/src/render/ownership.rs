@@ -41,7 +41,7 @@ use super::configtree::{
     StagedFileKind, StagedWrites, staged_quadlets, staged_writes, unmanaged_file_withheld,
 };
 use super::containerfile::{EarlyCopies, early_copies};
-use super::safety::{AccountName, ExportPath};
+use super::safety::{AccountName, ExportPath, has_line_break_or_control};
 use super::unmanaged::{UnmanagedDestination, unmanaged_base_link};
 use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
 use super::var_dirs::{
@@ -383,6 +383,13 @@ pub fn base_holds(snap: &InspectionSnapshot, name: &AccountName, ns: Namespace) 
 /// image and `CreatorNotInImage` if not. `None` when nothing the scan can
 /// see creates it. The resolver and the Containerfile's users block both
 /// ask this, so the users block creates no account a package creates.
+///
+/// Where the base's rpm does not apply sysusers.d at install, the install
+/// `RUN` must name the declaring file for the account to exist at build
+/// time. A file name holding a line break or control character cannot
+/// stand in a Containerfile line, so nothing the build runs creates the
+/// account of an installed or base package there: `None`, and it is
+/// planned like one nothing creates.
 pub(crate) fn created_elsewhere(
     snap: &InspectionSnapshot,
     namespace: Namespace,
@@ -395,7 +402,8 @@ pub(crate) fn created_elsewhere(
     match account_creator(snap, name, namespace) {
         AccountCreator::Unknown => None,
         AccountCreator::PackageSysusers { package, file } if reaches_image(&package) => {
-            Some(AccountPlan::PackageCreates { package, file })
+            let created = base_rpm_applies_sysusers(snap) || !has_line_break_or_control(&file);
+            created.then_some(AccountPlan::PackageCreates { package, file })
         }
         AccountCreator::PackageSysusers { package, .. } => {
             Some(AccountPlan::CreatorNotInImage { package })

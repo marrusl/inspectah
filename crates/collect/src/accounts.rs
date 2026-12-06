@@ -203,8 +203,8 @@ mod tests {
     const SYSUSERS_REFUSED_NAME: &str =
         include_str!("../../../testdata/fixtures/ownership/accounts/sysusers-refused-name.conf");
 
-    /// A host file name no build instruction could hold, kept as the host
-    /// has it.
+    /// A host file name no bare shell word can hold, kept as the host has
+    /// it.
     const REFUSED_FILE: &str = "x;y.conf";
 
     fn ok(stdout: &str) -> ExecResult {

@@ -1615,3 +1615,69 @@ fn package_sysusers_not_applied_where_rpm_does() {
         e.assert_declares_nothing(case);
     }
 }
+
+/// `appsvc` and `appgrp`, declared by the sysusers.d file `file` that
+/// `appsvc-server` ships and the build installs, on a RHEL 9 base; the
+/// directory `/etc/appsvc` is made at `appsvc:appgrp`.
+fn package_sysusers_file_named(file: &str) -> Fixture {
+    Fixture::new()
+        .rpm_version(RHEL9_RPM)
+        .appsvc()
+        .declared_by(true, "appsvc", file)
+        .declared_by(false, "appgrp", file)
+        .package(
+            APPSVC_PACKAGE,
+            &[&format!("/usr/lib/sysusers.d/{file}")],
+            Reach::Installed,
+        )
+        .dir(
+            "/etc/appsvc",
+            named("appsvc", APPSVC_UID),
+            named("appgrp", APPGRP_GID),
+        )
+        .appsvc_file()
+}
+
+/// A sysusers.d file name a bare shell word cannot hold is named quoted,
+/// so its account is still created where rpm does not apply the file.
+#[test]
+fn package_sysusers_file_name_is_quoted() {
+    let e = package_sysusers_file_named("x;y $z.conf").export();
+    assert!(
+        e.has_line("    && systemd-sysusers '/usr/lib/sysusers.d/x;y $z.conf' \\"),
+        "{}",
+        e.containerfile
+    );
+    assert!(e.sysusers.is_empty(), "{:?}", e.sysusers);
+}
+
+/// A sysusers.d file name holding a line break cannot stand in a
+/// Containerfile line. Where rpm does not apply the file, nothing the
+/// build runs creates the account, so it is declared like one nothing
+/// creates; where rpm applies it, the package still creates it.
+#[test]
+fn package_sysusers_file_name_with_a_line_break() {
+    let file = "app\nsvc.conf";
+    let e = package_sysusers_file_named(file).export();
+    assert_eq!(
+        e.sysusers.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["00-appgrp.conf", "00-appsvc.conf"],
+        "{}",
+        e.containerfile
+    );
+    assert!(
+        !e.containerfile.contains("&& systemd-sysusers"),
+        "{}",
+        e.containerfile
+    );
+    assert!(
+        !e.containerfile.contains("svc.conf'"),
+        "{}",
+        e.containerfile
+    );
+
+    let e = package_sysusers_file_named(file)
+        .rpm_version(RHEL10_RPM)
+        .export();
+    e.assert_declares_nothing("RHEL 10 base");
+}

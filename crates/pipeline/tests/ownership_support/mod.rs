@@ -717,9 +717,9 @@ pub const APPSVC_SYSUSERS: &str =
 pub const NAMED_SYSUSERS: &str =
     include_str!("../../../../testdata/fixtures/ownership/matrix/sysusers-named.conf");
 
-/// A sysusers.d file whose name no build instruction could hold (T13).
-/// Its account, `refsvc`, still plans `PackageCreates` by the package that
-/// ships it.
+/// A sysusers.d file whose name no bare shell word can hold (T13). Its
+/// account, `refsvc`, still plans `PackageCreates` by the package that
+/// ships it, and the install `RUN` names the file quoted.
 pub const REFUSED_SYSUSERS_NAME: &str = "x;y.conf";
 pub const REFUSED_SYSUSERS: &str =
     include_str!("../../../../testdata/fixtures/ownership/matrix/sysusers-refused-name.conf");

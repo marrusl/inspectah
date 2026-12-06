@@ -52,8 +52,9 @@ use super::ownership::{
 };
 use super::repoless::PackageRoute;
 use super::safety::{
-    AccountName, BareWord, CopyToken, ExportPath, double_quoted_word_refusal, is_shell_operand,
-    is_valid_tuned_profile, operand_refusal, sanitize_shell_value, shell_operand_refusal,
+    AccountName, BareWord, CopyToken, ExportPath, double_quoted_word_refusal,
+    has_line_break_or_control, is_shell_operand, is_valid_tuned_profile, operand_refusal,
+    sanitize_shell_value, shell_operand_refusal, shell_word,
 };
 use super::sysusers::{SYSUSERS_DIR, StagedSysusersFile, sysusers_files};
 use super::unit_plan::{
@@ -543,8 +544,11 @@ fn install_run_lines(commands: Vec<DnfCommand>, tail: Vec<String>) -> Vec<String
 /// and the directory commands and the ownership block that name it fail
 /// the build. On an account that exists the call changes nothing. `None`
 /// on a base whose rpm applies them, or when no package creates an
-/// account. A file name no shell word can hold is left out, as it is
-/// everywhere else.
+/// account. Each path is one [`shell_word`], quoted when it needs it. A
+/// name holding a line break cannot stand in a Containerfile line; on
+/// these bases the plan never makes its account `PackageCreates`
+/// ([`created_elsewhere`](super::ownership::created_elsewhere)), and the
+/// filter keeps the line whole regardless.
 fn package_sysusers_command(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Option<String> {
     if base_rpm_applies_sysusers(snap) {
         return None;
@@ -552,8 +556,8 @@ fn package_sysusers_command(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> 
     let files: Vec<String> = plan
         .package_sysusers_files()
         .into_iter()
-        .map(|file| format!("{PACKAGE_SYSUSERS_DIR}/{file}"))
-        .filter(|path| is_shell_operand(path))
+        .filter(|file| !has_line_break_or_control(file))
+        .map(|file| shell_word(&format!("{PACKAGE_SYSUSERS_DIR}/{file}")))
         .collect();
     (!files.is_empty()).then(|| format!("systemd-sysusers {}", files.join(" ")))
 }
