@@ -3042,6 +3042,8 @@ fn var_dirs_by_path<'a>(
         .iter()
         .zip(effective_var_backing(snap, uploads))
         .inspect(|(d, outcome)| debug_assert_eq!(d.path, outcome.path))
+        // The § 7.9 drop covers advisory `#d` lines and their FIXMEs too,
+        // not only active `d` lines.
         .filter(|(d, _)| !left_out_of_var_provisioning(&d.path))
         .collect();
     dirs.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));

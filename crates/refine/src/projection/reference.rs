@@ -11,7 +11,9 @@ use inspectah_core::types::units::{UnitName, UnitState};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::render::configtree::staged_writes;
 use inspectah_pipeline::render::unit_plan::plan_units;
-use inspectah_pipeline::render::var_dirs::effective_var_backing;
+use inspectah_pipeline::render::var_dirs::{
+    EffectiveBacking, effective_var_backing, left_out_of_var_provisioning,
+};
 
 use super::types::DECIDED_UNDER_CONFIG_FILES;
 use super::types::{
@@ -20,7 +22,7 @@ use super::types::{
     RefFirewallDirectRule, RefFirewallZone, RefFlatpakRefItem, RefFstabEntry, RefKernelBoot,
     RefLvmVolume, RefMountPoint, RefNMConnection, RefNetwork, RefOmittedService, RefProxyEnv,
     RefQuadletItem, RefRunningContainerItem, RefServiceAdvisory, RefServiceItem, RefServiceWarning,
-    RefServices, RefStaticRoute, RefStorage, RefVarDirectory, RefVersionChangeItem,
+    RefServices, RefStaticRoute, RefStorage, RefVarDirectory, RefVarOutcome, RefVersionChangeItem,
     RefVersionChanges, ReferenceProjection, ScheduledSource, TimerUnitLink,
 };
 
@@ -580,11 +582,19 @@ pub fn project_ref_storage(snap: &InspectionSnapshot, uploads: &VerifiedUploads)
         .zip(outcomes)
         .map(|(d, outcome)| {
             debug_assert_eq!(d.path, outcome.path);
+            // A carried creator still makes a left-out directory, so only
+            // the outcomes that would put a line in `migrated-var.conf`
+            // give way to the § 7.9 drop.
+            let shown = match outcome.outcome {
+                EffectiveBacking::Carried => RefVarOutcome::Export(EffectiveBacking::Carried),
+                _ if left_out_of_var_provisioning(&d.path) => RefVarOutcome::NotProvisioned,
+                backing => RefVarOutcome::Export(backing),
+            };
             RefVarDirectory {
                 path: d.path.clone(),
                 ownership: d.ownership.clone(),
                 source: outcome.source,
-                outcome: outcome.outcome,
+                outcome: shown,
             }
         })
         .collect();

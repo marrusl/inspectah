@@ -373,6 +373,7 @@ fn provisioned(tree: &tempfile::TempDir, dir: &str) -> bool {
 fn var_backing_follows_what_the_stager_writes() {
     use inspectah_core::types::storage::VarDirBacking;
     use inspectah_pipeline::render::var_dirs::EffectiveBacking;
+    use inspectah_refine::projection::RefVarOutcome;
 
     let fragment = || VarDirBacking::Tmpfiles {
         conf: JOB_FRAGMENT.into(),
@@ -432,7 +433,8 @@ fn var_backing_follows_what_the_stager_writes() {
             .iter()
             .map(|d| (d.path.as_str(), &d.outcome))
             .collect();
-        assert_eq!(view, vec![(dir, &outcome)], "{label}: reference view");
+        let shown = RefVarOutcome::Export(outcome.clone());
+        assert_eq!(view, vec![(dir, &shown)], "{label}: reference view");
         let provisions = matches!(outcome, EffectiveBacking::Provision { .. });
         for (route, tree) in [
             ("scan export", render_export(&snap)),

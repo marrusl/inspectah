@@ -29,8 +29,8 @@ use inspectah_pipeline::render::var_dirs::EffectiveBacking;
 use inspectah_refine::group_state;
 use inspectah_refine::projection::{
     GeneratedTimerView, GenericRefItem, RefContainers, RefKernelBoot, RefNetwork, RefServices,
-    RefStorage, RefVarDirectory, RefVersionChanges, ReferenceProjection, ScheduledSource,
-    config_ref_summary,
+    RefStorage, RefVarDirectory, RefVarOutcome, RefVersionChanges, ReferenceProjection,
+    ScheduledSource, config_ref_summary,
 };
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinedView};
@@ -1706,7 +1706,9 @@ const OWNERSHIP_NOT_RECORDED: &str = "ownership not recorded";
 ///
 /// The rows follow `EffectiveBacking`, not the collected verdict: a
 /// creator the export drops is not a backing, however the source host
-/// made the directory (§ 3.4).
+/// made the directory (§ 3.4). A directory `migrated-var.conf` leaves
+/// out gets no row of its own and is counted apart: the export makes no
+/// claim about it.
 fn var_directory_rows(dirs: &[RefVarDirectory]) -> Vec<ContextItem> {
     if dirs.is_empty() {
         return Vec::new();
@@ -1715,6 +1717,7 @@ fn var_directory_rows(dirs: &[RefVarDirectory]) -> Vec<ContextItem> {
     let mut advisory_rows = Vec::new();
     let mut inventory_rows = Vec::new();
     let mut attention_lines = Vec::new();
+    let mut not_provisioned_lines = Vec::new();
     let mut carried_lines = Vec::new();
     let mut provisioned = 0usize;
     let mut unconfirmed = 0usize;
@@ -1722,7 +1725,8 @@ fn var_directory_rows(dirs: &[RefVarDirectory]) -> Vec<ContextItem> {
     for vd in dirs {
         let line = summary_line(vd);
         match &vd.outcome {
-            EffectiveBacking::Carried => {
+            RefVarOutcome::NotProvisioned => not_provisioned_lines.push(line),
+            RefVarOutcome::Export(EffectiveBacking::Carried) => {
                 carried_lines.push(line);
                 if departs_from_default_ownership(vd) {
                     inventory_rows.push(ContextItem {
@@ -1738,7 +1742,7 @@ fn var_directory_rows(dirs: &[RefVarDirectory]) -> Vec<ContextItem> {
                     });
                 }
             }
-            EffectiveBacking::Provision { lost } => {
+            RefVarOutcome::Export(EffectiveBacking::Provision { lost }) => {
                 attention_lines.push(line);
                 provisioned += 1;
                 let rationale = match lost {
@@ -1755,7 +1759,7 @@ fn var_directory_rows(dirs: &[RefVarDirectory]) -> Vec<ContextItem> {
                     .then(|| CREATE_ONLY_STATE.to_string());
                 advisory_rows.push(unbacked_var_row(vd, rationale, state));
             }
-            EffectiveBacking::Unresolved { creator, reason } => {
+            RefVarOutcome::Export(EffectiveBacking::Unresolved { creator, reason }) => {
                 attention_lines.push(line);
                 unconfirmed += 1;
                 let rationale = format!(
@@ -1775,15 +1779,25 @@ fn var_directory_rows(dirs: &[RefVarDirectory]) -> Vec<ContextItem> {
     // `Provision` and `Unresolved` are counted apart. One says the
     // export makes the directory; the other says the export does not
     // know whether anything will. Calling both "unbacked" asserts of
-    // the second exactly what its own rationale says is unknown.
-    let state_text = match (provisioned, unconfirmed) {
-        (0, 0) => "all backed by tmpfiles.d, unit directives, or package ownership".to_string(),
-        (u, 0) => format!("{u} unbacked"),
-        (0, n) => format!("{n} unconfirmed"),
-        (u, n) => format!("{u} unbacked, {n} unconfirmed"),
+    // the second exactly what its own rationale says is unknown. A
+    // directory left out is neither, and not backed either.
+    let counts: Vec<String> = [
+        (provisioned, "unbacked"),
+        (unconfirmed, "unconfirmed"),
+        (not_provisioned_lines.len(), "not provisioned"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, word)| format!("{count} {word}"))
+    .collect();
+    let state_text = if counts.is_empty() {
+        "all backed by tmpfiles.d, unit directives, or package ownership".to_string()
+    } else {
+        counts.join(", ")
     };
     // The directories needing attention list first: they are what the
     // reader opened the summary for (§ 6.6).
+    attention_lines.extend(not_provisioned_lines);
     attention_lines.extend(carried_lines);
 
     let mut rows = vec![ContextItem {
@@ -1844,15 +1858,23 @@ fn host_creator(vd: &RefVarDirectory) -> String {
 ///
 /// Each value leads with the word the summary counts it under, so the
 /// reader can match a row to the count above it: `backed`, `unbacked`,
-/// or `unconfirmed`. Leading with the consequence instead left the
-/// `Provision` row reading reassuringly ("provisioned by this export")
-/// under a count that reads as a problem ("1 unbacked"), with no shared
-/// token to connect them.
+/// `unconfirmed`, or `not provisioned`. Leading with the consequence
+/// instead left the `Provision` row reading reassuringly ("provisioned
+/// by this export") under a count that reads as a problem ("1
+/// unbacked"), with no shared token to connect them.
 fn export_outcome(vd: &RefVarDirectory) -> &'static str {
     match &vd.outcome {
-        EffectiveBacking::Carried => "backed: creator carried by this export",
-        EffectiveBacking::Provision { .. } => "unbacked: provisioned by this export",
-        EffectiveBacking::Unresolved { .. } => "backing unconfirmed",
+        RefVarOutcome::Export(EffectiveBacking::Carried) => {
+            "backed: creator carried by this export"
+        }
+        RefVarOutcome::Export(EffectiveBacking::Provision { .. }) => {
+            "unbacked: provisioned by this export"
+        }
+        RefVarOutcome::Export(EffectiveBacking::Unresolved { .. }) => "backing unconfirmed",
+        RefVarOutcome::NotProvisioned => {
+            "not provisioned: this export writes no rule for caches, dnf state, \
+             or paths the build deletes"
+        }
     }
 }
 
@@ -2099,7 +2121,7 @@ mod tests {
                 source: Some(VarDirBacking::RpmOwned {
                     package: "appone".into(),
                 }),
-                outcome: EffectiveBacking::Carried,
+                outcome: RefVarOutcome::Export(EffectiveBacking::Carried),
             }
         }
 

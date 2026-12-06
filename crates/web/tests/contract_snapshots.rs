@@ -800,6 +800,74 @@ fn the_summary_counts_provisioned_and_unconfirmed_apart() {
     );
 }
 
+/// `migrated-var.conf` writes no rule for a cache directory (spec
+/// § 7.9), so the view must not count one as provisioned or label it
+/// "provisioned by this export". An unbacked and an unconfirmed cache
+/// directory sit beside an unbacked application directory, which the
+/// export still provisions.
+#[test]
+fn a_cache_directory_is_not_provisioned_beside_a_retained_one() {
+    let mut snap = InspectionSnapshot::new();
+    snap.storage = Some(StorageSection {
+        var_directories: vec![
+            VarDirectory {
+                path: "/var/cache/app".into(),
+                ownership: stat_ownership(0o755, 0, "root"),
+                backing: Some(VarDirBacking::Unbacked),
+            },
+            VarDirectory {
+                path: "/var/cache/vendor".into(),
+                ownership: stat_ownership(0o755, 0, "root"),
+                backing: Some(VarDirBacking::Tmpfiles {
+                    conf: "/usr/lib/tmpfiles.d/vendor.conf".into(),
+                    line: "d /var/cache/vendor 0755 root root -".into(),
+                }),
+            },
+            VarDirectory {
+                path: "/var/lib/app".into(),
+                ownership: stat_ownership(0o755, 0, "root"),
+                backing: Some(VarDirBacking::Unbacked),
+            },
+        ],
+        ..Default::default()
+    });
+    snap.rpm = Some(RpmSection {
+        baseline_package_names: Some(vec!["filesystem".into()]),
+        ..Default::default()
+    });
+
+    let items = storage_items(&snap);
+    assert_eq!(summary_state(&items), "1 unbacked, 2 not provisioned");
+    assert_eq!(
+        summary_detail(&items),
+        "/var/lib/app  0755 root:root  nothing declares it  \
+         unbacked: provisioned by this export\n\
+         /var/cache/app  0755 root:root  nothing declares it  \
+         not provisioned: this export writes no rule for caches, dnf state, \
+         or paths the build deletes\n\
+         /var/cache/vendor  0755 root:root  tmpfiles.d (/usr/lib/tmpfiles.d/vendor.conf)  \
+         not provisioned: this export writes no rule for caches, dnf state, \
+         or paths the build deletes"
+    );
+    let advisory_of = |path: &str| {
+        items
+            .iter()
+            .find(|i| i.id == path)
+            .and_then(|i| i.advisory.as_ref())
+            .map(|a| a.advisory_type.clone())
+    };
+    assert_eq!(
+        advisory_of("/var/lib/app"),
+        Some(AdvisoryType::UnbackedVarDir)
+    );
+    for path in ["/var/cache/app", "/var/cache/vendor"] {
+        assert!(
+            items.iter().all(|i| i.id != path),
+            "{path} gets no advisory row: the export makes no claim about it"
+        );
+    }
+}
+
 /// The state text of the collapsed `/var` summary row (§ 6.6).
 fn summary_state(items: &[ContextItem]) -> String {
     items
