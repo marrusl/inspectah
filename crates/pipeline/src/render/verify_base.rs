@@ -555,14 +555,11 @@ fn written_directories(snap: &InspectionSnapshot) -> BTreeSet<String> {
     dirs
 }
 
-/// Every operand of a directory command in a package `RUN`, with each
-/// directory above it ([`link_checked`]): an `install -d`, `chown` or
-/// `chmod` acts through a link a package made at or above its operand.
-/// The main install `RUN`'s commands run after the script; a correction in
-/// an earlier package `RUN` runs before it, and the script still checks
-/// its operand after every package is in. The commands before an early
-/// `COPY` run before the install and get no check of their own (spec
-/// § 7.2 check 1).
+/// Every operand of a directory command in the install `RUN`, which runs
+/// after the script, with each directory above it ([`link_checked`]): an
+/// `install -d`, `chown` or `chmod` acts through a link a package made at
+/// or above its operand. The commands before an early `COPY` run before
+/// the install and get no check of their own (spec § 7.2 check 1).
 fn install_operands(plan: &OwnershipPlan) -> BTreeSet<String> {
     plan.directory_commands()
         .values()

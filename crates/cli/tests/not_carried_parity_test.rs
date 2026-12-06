@@ -464,13 +464,15 @@ impl Surfaces {
             .collect()
     }
 
-    /// Every name on every `RUN dnf install` line, in order, without the
+    /// Every name on every `dnf install` list, in order, without the
     /// out-of-class packages.
     pub(crate) fn install_names(&self) -> Vec<String> {
         let mut names = Vec::new();
         let mut in_install = false;
         for line in self.containerfile.lines() {
-            if line.starts_with("RUN dnf install") {
+            // A `dnf install` list opens the install `RUN`, or follows an
+            // earlier dnf command in it.
+            if line.starts_with("RUN dnf install") || line.trim().starts_with("&& dnf install") {
                 in_install = true;
                 continue;
             }

@@ -195,8 +195,8 @@ impl Export {
     }
 
     /// Package names from `dnf install -y` lists only, whether one opens
-    /// its `RUN` or follows a group install in it, never from `dnf group
-    /// install`.
+    /// the install `RUN` or follows an earlier dnf command in it, never
+    /// from `dnf group install`.
     fn active_install_list(&self) -> Vec<String> {
         let mut names = Vec::new();
         let mut in_block = false;

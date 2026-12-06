@@ -196,12 +196,13 @@ fn render_containerfile_inner(
         &super::fleet_notices::account_comments(snap),
     ));
     let verify_base = renders_verify_base(snap);
-    let (mut package_lines, base_check) = packages_section_lines(
+    let directory_commands = install_directory_commands(&ownership);
+    let (mut package_lines, installs) = packages_section_lines(
         snap,
         original_includes,
         render_ctx,
         verify_base,
-        install_directory_commands(&ownership),
+        &directory_commands,
     );
     // The directories an early `COPY` would create first are made just
     // before the first of those COPY lines (spec § 7.4).
@@ -213,10 +214,10 @@ fn render_containerfile_inner(
         package_lines.insert(at, run);
     }
     lines.extend(package_lines);
-    // With no main install `RUN`, `verify-base.sh` and the directory
-    // commands no package `RUN` took run in one `RUN` where the install
-    // would be, before any later COPY (spec § 7.2, § 7.4).
-    if let Some(directory_commands) = base_check {
+    // With no install line, `verify-base.sh` and the directory commands
+    // run in one `RUN` where the install would be, before any later COPY
+    // (spec § 7.2, § 7.4).
+    if !installs {
         lines.extend(base_check_lines(verify_base, directory_commands));
     }
 
@@ -469,20 +470,18 @@ impl CrbFlags {
     }
 }
 
-/// A `RUN dnf install -y` transaction over `names`, with the cleanup tail
-/// every install block in this file carries.
-fn dnf_install_lines(names: &[&str], crb: &CrbFlags) -> Vec<String> {
-    dnf_install_with_local_lines(names, &[], crb)
-}
+/// One dnf command of the install `RUN`: its lines, each continued, the
+/// first without the `RUN` or `&&` that opens it.
+type DnfCommand = Vec<String>;
 
-/// [`dnf_install_lines`] that also installs RPM files the build copied to
-/// `/tmp/`, in the same transaction, and removes them after.
-fn dnf_install_with_local_lines(
+/// `dnf install -y` of `names` and of the RPM files the build copied to
+/// `/tmp/`, in one transaction, then the removal of those files.
+fn dnf_install_command(
     names: &[&str],
     local: &[&inspectah_core::rpm_filename::StagedName],
     crb: &CrbFlags,
-) -> Vec<String> {
-    let mut body = vec![format!("RUN dnf install -y{} \\", crb.flags)];
+) -> DnfCommand {
+    let mut body = vec![format!("dnf install -y{} \\", crb.flags)];
     for name in names {
         body.push(format!("    {} \\", name));
     }
@@ -496,30 +495,38 @@ fn dnf_install_with_local_lines(
             .collect();
         body.push(format!("    && rm {} \\", paths.join(" ")));
     }
-    body.extend(dnf_cleanup_lines());
     body
 }
 
-/// The main install `RUN`: `dnf group install` of `groups`, then `dnf
-/// install` of `names`, either of them absent when empty, then the one
-/// cleanup tail.
-fn main_install_lines(groups: &[&str], names: &[&str], crb: &CrbFlags) -> Vec<String> {
-    let mut body = Vec::new();
-    if !groups.is_empty() {
-        body.push(format!("RUN dnf group install -y{} \\", crb.flags));
-        body.extend(groups.iter().map(|g| format!("    \"{g}\" \\")));
-    }
-    if !names.is_empty() {
-        let opener = if body.is_empty() { "RUN" } else { "    &&" };
-        body.push(format!("{opener} dnf install -y{} \\", crb.flags));
-        body.extend(names.iter().map(|n| format!("    {n} \\")));
-    }
-    body.extend(dnf_cleanup_lines());
+/// `dnf group install -y` of `groups`.
+fn dnf_group_install_command(groups: &[&str], crb: &CrbFlags) -> DnfCommand {
+    let mut body = vec![format!("dnf group install -y{} \\", crb.flags)];
+    body.extend(groups.iter().map(|g| format!("    \"{g}\" \\")));
     body
 }
 
-/// The cleanup every install `RUN` in this file ends its transactions
-/// with, each line but the last continued.
+/// The one install `RUN` (spec § 7.2, § 7.4): `commands` chained in
+/// order, then one cleanup, then each of `tail`, the `verify-base.sh`
+/// call and the directory commands. Every package is in before the check
+/// runs and before any directory command names an account a package
+/// creates.
+fn install_run_lines(commands: Vec<DnfCommand>, tail: Vec<String>) -> Vec<String> {
+    let mut run = Vec::new();
+    for command in commands {
+        let opener = if run.is_empty() { "RUN" } else { "    &&" };
+        let mut lines = command.into_iter();
+        if let Some(first) = lines.next() {
+            run.push(format!("{opener} {first}"));
+        }
+        run.extend(lines);
+    }
+    run.extend(dnf_cleanup_lines());
+    continue_run(&mut run, tail);
+    run
+}
+
+/// The cleanup that follows the install `RUN`'s dnf commands, each line
+/// but the last continued.
 fn dnf_cleanup_lines() -> Vec<String> {
     [
         "    && dnf clean all \\",
@@ -959,27 +966,22 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     copies
 }
 
-/// The packages sections, and the directory commands left for a `RUN`
-/// of their own: `None` when the main install `RUN` (the group and
-/// package install) renders. That `RUN` ends with the `verify-base.sh`
-/// call when `verify_base` is set, then every directory command an
-/// earlier package `RUN` did not take: a correction goes in the `RUN`
-/// whose transaction installs its package (spec § 7.2, § 7.4).
+/// The packages sections, and whether there is a package install `RUN`.
+/// That one `RUN` holds every package transaction, then one cleanup, the
+/// `verify-base.sh` call when `verify_base` is set, and
+/// `directory_commands` (spec § 7.2, § 7.4).
 fn packages_section_lines(
     snap: &InspectionSnapshot,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
     verify_base: bool,
-    mut directory_commands: Vec<InstallDirectoryCommand>,
-) -> (Vec<String>, Option<Vec<String>>) {
+    directory_commands: &[String],
+) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
 
     let rpm = match &snap.rpm {
         Some(rpm) => rpm,
-        None => {
-            let rest = directory_commands.into_iter().map(|c| c.command).collect();
-            return (lines, Some(rest));
-        }
+        None => return (lines, false),
     };
 
     // Partial leaf authority indicator for aggregate snapshots
@@ -1151,9 +1153,9 @@ fn packages_section_lines(
 
     // Package Groups: the renderable groups and their member names, so the
     // members can be suppressed from the individual packages section. The
-    // `dnf group install` itself is emitted further down, as the first
-    // command of the main install `RUN`, after the repo-enabling block and
-    // the combined local and disabled-repo install.
+    // `dnf group install` itself is a command of the install `RUN` further
+    // down, after the repo-enabling and the combined local and
+    // disabled-repo installs.
     let mut refused_groups: Vec<String> = Vec::new();
     let (renderable_groups, group_member_suppressed): (
         Vec<&inspectah_core::types::rpm::InstalledGroup>,
@@ -1208,7 +1210,7 @@ fn packages_section_lines(
     // individual packages section (per design: ungrouping = treat as leaf).
     // Degraded groups get an explanatory comment. Optional spillover is
     // always noted regardless of group state. Emitted just before the
-    // main install `RUN`, whose individual packages they explain.
+    // group and package section, whose individual packages they explain.
     let mut provenance_lines: Vec<String> = Vec::new();
     if let Some(ctx) = render_ctx
         && let Some(groups) = &rpm.installed_groups
@@ -1346,10 +1348,6 @@ fn packages_section_lines(
     // transaction enabling only one of them.
     let mut disabled_repo_installs: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
-    // The package names that transaction installs, which decide the
-    // directory corrections its `RUN` ends with.
-    let mut disabled_repo_packages: std::collections::BTreeSet<&str> =
-        std::collections::BTreeSet::new();
 
     for pkg in &installable_packages {
         let route = super::repoless::route_for(rpm, &install_repos, pkg);
@@ -1376,13 +1374,10 @@ fn packages_section_lines(
         match super::repo_enabling::repo_enabling_export(rpm, &install_repos, pkg) {
             super::repo_enabling::RepoEnablingExport::NotEnabling => match route {
                 PackageRoute::ByName => install_names.push(install_name),
-                PackageRoute::DisabledRepo(id) => {
-                    disabled_repo_packages.insert(pkg.name.as_str());
-                    disabled_repo_installs
-                        .entry(id.as_str().to_owned())
-                        .or_default()
-                        .push(install_name)
-                }
+                PackageRoute::DisabledRepo(id) => disabled_repo_installs
+                    .entry(id.as_str().to_owned())
+                    .or_default()
+                    .push(install_name),
                 // Installing it by name would need a repo the export no
                 // longer carries; it gets the demotion FIXME instead.
                 PackageRoute::LostRepo(id) => lost_routes.push((pkg, id)),
@@ -1408,6 +1403,16 @@ fn packages_section_lines(
         }
     }
 
+    // Every package transaction is a dnf command of the one install `RUN`,
+    // in this order: repo-enabling, then disabled-repo and repo-less, then
+    // the group install, then the plain list. One `RUN`, so the base check
+    // and the directory commands follow every package: a directory any of
+    // them first makes is corrected in the layer that makes it, after the
+    // check, and an account a later command's package creates exists by
+    // then (spec § 7.2, § 7.4). The sections before the group and plain
+    // one hold the earlier commands' narration, notes and `COPY` lines.
+    let mut dnf_commands: Vec<DnfCommand> = Vec::new();
+    let mut repo_section: Option<(String, Vec<String>)> = None;
     if !repo_enabling.is_empty() || !demoted.is_empty() {
         let mut repo_body: Vec<String> = Vec::new();
         for (pkg, _) in &repo_enabling {
@@ -1419,19 +1424,10 @@ fn packages_section_lines(
         if !repo_enabling.is_empty() {
             let mut names: Vec<&str> = repo_enabling.iter().map(|(_, n)| n.as_str()).collect();
             names.sort();
-            if let Some(banner) = crb.banner() {
-                repo_body.push(banner);
-            }
-            let packages = repo_enabling.iter().map(|(pkg, _)| pkg.name.as_str());
-            let mut install = dnf_install_lines(&names, &crb);
-            continue_run(
-                &mut install,
-                take_corrections(&mut directory_commands, &packages.collect()),
-            );
-            repo_body.extend(install);
+            dnf_commands.push(dnf_install_command(&names, &[], &crb));
         }
-        lines.extend(section(
-            &format!(
+        repo_section = Some((
+            format!(
                 "Repo-enabling packages ({})",
                 repo_enabling.len() + demoted.len()
             ),
@@ -1448,11 +1444,10 @@ fn packages_section_lines(
     // guess wrong in either direction. Only these packages are named, and
     // no other transaction carries the disabled-repo flags, so enabling
     // those repos cannot change what a group or a plain-list package
-    // resolves to. It runs after the repo-enabling block, whose repos it
-    // may resolve against, and before the main install `RUN` (the group
-    // and package install) and every service action, any of which can
-    // need it. Installing a package early is harmless when nothing needs
-    // it.
+    // resolves to. Its command follows the repo-enabling one, whose repos
+    // it may resolve against, and comes before the group and plain
+    // installs and every service action, any of which can need it.
+    // Installing a package early is harmless when nothing needs it.
     // A demoted package's FIXME above is its advice; a MANUAL block for it
     // would say the opposite.
     let advised: std::collections::BTreeSet<(&str, &str)> = demoted
@@ -1467,14 +1462,12 @@ fn packages_section_lines(
         .collect();
     names.sort();
     names.dedup();
+    let mut local_section: Option<(String, Vec<String>)> = None;
     if !names.is_empty() || !repoless.local.is_empty() {
         let mut body: Vec<String> = Vec::new();
-        if let Some(banner) = crb.banner() {
-            body.push(banner);
-        }
         for id in disabled_repo_installs.keys() {
             body.push(format!(
-                "# '{id}' is disabled on the source host (enabled=0); enabled for this install only."
+                "# '{id}' is disabled on the source host (enabled=0); the install RUN enables it for these packages only."
             ));
         }
         for rpm in &repoless.local {
@@ -1486,20 +1479,11 @@ fn packages_section_lines(
         }
         let local: Vec<&inspectah_core::rpm_filename::StagedName> =
             repoless.local.iter().map(|rpm| &rpm.name).collect();
-        let mut install = dnf_install_with_local_lines(
+        dnf_commands.push(dnf_install_command(
             &names,
             &local,
             &crb.with_repos(disabled_repo_installs.keys().map(String::as_str)),
-        );
-        let packages = disabled_repo_packages
-            .iter()
-            .copied()
-            .chain(repoless.local.iter().map(|rpm| rpm.package.0.as_str()));
-        continue_run(
-            &mut install,
-            take_corrections(&mut directory_commands, &packages.collect()),
-        );
-        body.extend(install);
+        ));
         let header = match (names.len(), local.len()) {
             (n, 0) => format!("Packages from repos disabled on the source host ({n})"),
             (0, k) => format!("Repo-less RPM installs ({k})"),
@@ -1508,6 +1492,55 @@ fn packages_section_lines(
                 n + k
             ),
         };
+        local_section = Some((header, body));
+    }
+
+    install_names.sort();
+    let names: Vec<&str> = install_names.iter().map(|n| n.as_str()).collect();
+    let groups: Vec<&str> = renderable_groups.iter().map(|g| g.name.as_str()).collect();
+    if !groups.is_empty() {
+        dnf_commands.push(dnf_group_install_command(&groups, &crb));
+    }
+    if !names.is_empty() {
+        dnf_commands.push(dnf_install_command(&names, &[], &crb));
+    }
+    let mut main_section = match (groups.len(), names.len()) {
+        (0, 0) => None,
+        (g, 0) => Some((format!("Package Groups ({g})"), Vec::new())),
+        (0, n) => Some((format!("Packages ({n})"), Vec::new())),
+        (g, n) => Some((
+            format!("Package Groups ({g}) and Packages ({n})"),
+            Vec::new(),
+        )),
+    };
+    let installs = !dnf_commands.is_empty();
+    if installs {
+        let mut run_body: Vec<String> = Vec::new();
+        if let Some(banner) = crb.banner() {
+            run_body.push(banner);
+        }
+        // The check runs after the packages and their cleanup, so it sees
+        // what they added, and before the directory commands, so a link a
+        // package made stops the build before one acts through it (spec
+        // § 7.2). The directory commands stay in the packages' layer
+        // (§ 7.4).
+        let mut tail: Vec<String> = Vec::new();
+        if verify_base {
+            run_body.push(VERIFY_BASE_COPY.to_string());
+            tail.push(VERIFY_BASE_CALL.to_string());
+        }
+        tail.extend(directory_commands.iter().cloned());
+        run_body.extend(install_run_lines(dnf_commands, tail));
+        // The `RUN` ends the group and plain section, or with neither,
+        // the last earlier section, every `COPY` it needs above it.
+        let (_, body) = main_section
+            .as_mut()
+            .or(local_section.as_mut())
+            .or(repo_section.as_mut())
+            .expect("a dnf command comes from one of the package sections");
+        body.extend(run_body);
+    }
+    for (header, body) in repo_section.into_iter().chain(local_section) {
         lines.extend(section(&header, body));
     }
 
@@ -1550,41 +1583,8 @@ fn packages_section_lines(
         lines.push(String::new());
     }
 
-    // The main install `RUN`: the group install, then the plain package
-    // install, then one cleanup. One `RUN`, so a directory a group member
-    // or a plain package first makes is corrected in the layer that makes
-    // it (spec § 7.4).
-    let mut base_check = None;
-    if !renderable_groups.is_empty() || !install_names.is_empty() {
-        install_names.sort();
-        let names: Vec<&str> = install_names.iter().map(|n| n.as_str()).collect();
-        let groups: Vec<&str> = renderable_groups.iter().map(|g| g.name.as_str()).collect();
-        let mut pkg_body: Vec<String> = Vec::new();
-        if let Some(banner) = crb.banner() {
-            pkg_body.push(banner);
-        }
-        // After the packages and their cleanup, so the check sees what
-        // they added, and before the directory commands, so a link a
-        // package made stops the build before one acts through it (spec
-        // § 7.2). The directory commands stay in the packages' layer
-        // (§ 7.4).
-        let mut tail: Vec<String> = Vec::new();
-        if verify_base {
-            pkg_body.push(VERIFY_BASE_COPY.to_string());
-            tail.push(VERIFY_BASE_CALL.to_string());
-        }
-        tail.extend(directory_commands.into_iter().map(|c| c.command));
-        let mut install = main_install_lines(&groups, &names, &crb);
-        continue_run(&mut install, tail);
-        pkg_body.extend(install);
-        let header = match (groups.len(), names.len()) {
-            (g, 0) => format!("Package Groups ({g})"),
-            (0, n) => format!("Packages ({n})"),
-            (g, n) => format!("Package Groups ({g}) and Packages ({n})"),
-        };
-        lines.extend(section(&header, pkg_body));
-    } else {
-        base_check = Some(directory_commands.into_iter().map(|c| c.command).collect());
+    if let Some((header, body)) = main_section {
+        lines.extend(section(&header, body));
     }
 
     lines.extend(not_carried_lines(snap, verified));
@@ -1646,7 +1646,7 @@ fn packages_section_lines(
         }
     }
 
-    (lines, base_check)
+    (lines, installs)
 }
 
 /// The `# Not carried:` block: a header with the reason and count, then
@@ -3360,52 +3360,25 @@ fn early_directory_run(plan: &OwnershipPlan) -> Option<String> {
     (!commands.is_empty()).then(|| format!("RUN {}", commands.join(" && ")))
 }
 
-/// One directory command of a package `RUN`, without its `&&`.
-struct InstallDirectoryCommand {
-    /// The package whose transaction first makes the directory, for a
-    /// correction; `None` for an `install -d`, which the main install
-    /// `RUN` runs.
-    package: Option<String>,
-    command: String,
-}
-
-/// The directory commands that end the package `RUN`s, parents first
-/// (spec § 7.4): `install -d` for a directory nothing in the image
-/// creates, and `chown` then a five-digit `chmod` for one an installed
-/// package creates at other metadata.
-fn install_directory_commands(plan: &OwnershipPlan) -> Vec<InstallDirectoryCommand> {
+/// The directory commands that end the install `RUN`, after
+/// `verify-base.sh`, parents first (spec § 7.4): `install -d` for a
+/// directory nothing in the image creates, and `chown` then a five-digit
+/// `chmod` for one an installed package creates at other metadata. Each
+/// is one line, without its `&&`.
+fn install_directory_commands(plan: &OwnershipPlan) -> Vec<String> {
     plan.directory_commands()
         .values()
         .filter_map(|dir| match dir.in_install.as_ref()? {
-            InstallStep::Make(subjects) => Some(InstallDirectoryCommand {
-                package: None,
-                command: make_directory_command(dir, subjects),
-            }),
-            InstallStep::Fix { subjects, package } => {
+            InstallStep::Make(subjects) => Some(make_directory_command(dir, subjects)),
+            InstallStep::Fix(subjects) => {
                 let p = dir.path.as_str();
-                Some(InstallDirectoryCommand {
-                    package: Some(package.clone()),
-                    command: format!(
-                        "chown {}:{} {p} && chmod {DIRECTORY_MODE_PREFIX}{} {p}",
-                        subjects.owner, subjects.group, dir.mode
-                    ),
-                })
+                Some(format!(
+                    "chown {}:{} {p} && chmod {DIRECTORY_MODE_PREFIX}{} {p}",
+                    subjects.owner, subjects.group, dir.mode
+                ))
             }
         })
         .collect()
-}
-
-/// Take from `commands`, in order, each correction of a directory one of
-/// `packages` ships, for the `RUN` whose transaction installs them.
-fn take_corrections(
-    commands: &mut Vec<InstallDirectoryCommand>,
-    packages: &std::collections::BTreeSet<&str>,
-) -> Vec<String> {
-    let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(commands)
-        .into_iter()
-        .partition(|c| c.package.as_deref().is_some_and(|p| packages.contains(p)));
-    *commands = kept;
-    taken.into_iter().map(|c| c.command).collect()
 }
 
 /// The ownership block, after the users block: one `RUN` of guards for
@@ -4654,11 +4627,11 @@ mod tests {
         }
     }
 
-    /// The package transactions run repo-enabling first, then the combined
-    /// install of the disabled-repo packages and local RPMs, then the main
-    /// install `RUN`: the group install, then the plain list. A group
-    /// member or plain package may depend on a disabled-repo package, and
-    /// neither of those transactions enables its repo.
+    /// The package transactions run, in the one install `RUN`,
+    /// repo-enabling first, then the combined install of the disabled-repo
+    /// packages and local RPMs, then the group install, then the plain
+    /// list. A group member or plain package may depend on a disabled-repo
+    /// package, and neither of those transactions enables its repo.
     #[test]
     fn disabled_repo_transactions_run_before_the_group_and_plain_ones() {
         const GROUP: &str = "Multimedia";
@@ -4692,17 +4665,24 @@ mod tests {
             at("# === Repo-enabling packages (1) ==="),
             at("# === Packages from repos disabled on the source host (1) ==="),
             at("# === Package Groups (1) and Packages (1) ==="),
-            at("RUN dnf group install -y"),
-            at("    && dnf install -y"),
+            at("RUN dnf install -y \\\n    epel-release \\\n"),
+            at("    && dnf install -y --enablerepo="),
+            at("    && dnf group install -y \\\n    \"Multimedia\""),
+            at("    && dnf install -y \\\n    htop \\\n"),
         ];
         assert!(
             order.windows(2).all(|w| w[0] < w[1]),
             "transaction order {order:?}:\n{output}"
         );
         assert_eq!(
+            output.lines().filter(|l| l.starts_with("RUN dnf ")).count(),
+            1,
+            "one install RUN:\n{output}"
+        );
+        assert_eq!(
             output
                 .lines()
-                .filter(|l| l.starts_with("RUN dnf install") && l.contains("--enablerepo="))
+                .filter(|l| l.contains("dnf install") && l.contains("--enablerepo="))
                 .count(),
             1,
             "one transaction for the disabled repos:\n{output}"
@@ -4818,13 +4798,15 @@ mod tests {
             let runs: Vec<&str> = output
                 .lines()
                 .filter(|l| {
-                    l.starts_with("RUN dnf install") || l.starts_with("RUN dnf localinstall")
+                    l.starts_with("RUN dnf install")
+                        || l.starts_with("    && dnf install")
+                        || l.contains("dnf localinstall")
                 })
                 .collect();
             let expected_run = format!("RUN dnf install -y --enablerepo={} \\", case.repo);
             assert_eq!(
                 runs,
-                vec![expected_run.as_str(), "RUN dnf install -y \\"],
+                vec![expected_run.as_str(), "    && dnf install -y \\"],
                 "{}: one combined transaction, then the plain list:\n{output}",
                 case.uploaded
             );
@@ -5079,12 +5061,13 @@ mod tests {
 # COPY may leave a cosmetic epel.repo.rpmnew. Alternative, when
 # dl.fedoraproject.org is reachable:
 # RUN dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm
-RUN dnf install -y \
-    epel-release \";
+";
         assert!(
             output.contains(expected),
             "§ 5.2 block text:\nexpected:\n{expected}\ngot:\n{output}"
         );
+        // The active install is the first command of the install `RUN`.
+        const ACTIVE_INSTALL: &str = "RUN dnf install -y \\\n    epel-release \\\n";
 
         // § 8.3's active lines, in order.
         let repos_at = output
@@ -5093,9 +5076,12 @@ RUN dnf install -y \
         let keys_at = output
             .find("COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/")
             .expect("the GPG keys are copied");
-        let install_at = output.find(expected).expect("checked above");
+        let narration_at = output.find(expected).expect("checked above");
+        let install_at = output
+            .find(ACTIVE_INSTALL)
+            .unwrap_or_else(|| panic!("the active install:\n{output}"));
         assert!(
-            repos_at < keys_at && keys_at < install_at,
+            repos_at < keys_at && keys_at < narration_at && narration_at < install_at,
             "the COPYs must precede the install:\n{output}"
         );
 
@@ -5492,12 +5478,14 @@ RUN dnf install -y \
         // equal to the const, which would take an equality-based filter
         // or guard out of the picture exactly when it should fire.
         const PRECONDITION_PACKAGE: &str = "policycoreutils-python-utils";
-        // The package install follows the group install in one `RUN`, as
-        // its second command.
+        // The group and package installs follow the repo-enabling one in
+        // the install `RUN`.
         let transactions: Vec<&str> = output
             .lines()
             .filter(|l| {
-                (l.starts_with("RUN dnf ") || l.starts_with("    && dnf install "))
+                (l.starts_with("RUN dnf ")
+                    || l.starts_with("    && dnf install ")
+                    || l.starts_with("    && dnf group install "))
                     && !l.contains(PRECONDITION_PACKAGE)
             })
             .collect();
@@ -5610,7 +5598,7 @@ RUN dnf install -y \
             let output = render_containerfile(&snap, None, None);
             let transactions: Vec<&str> = output
                 .lines()
-                .filter(|l| l.starts_with("RUN dnf "))
+                .filter(|l| l.starts_with("RUN dnf ") || l.starts_with("    && dnf install "))
                 .collect();
             assert_eq!(
                 transactions.len(),
@@ -7232,7 +7220,9 @@ RUN dnf install -y \
         make_epel_repo_enabling(&mut snap, "epel-release");
         let output = render_containerfile(&snap, None, None);
 
-        // epel-release must appear in its own install step before the other packages
+        // epel-release has its own section, and installs in its own dnf
+        // transaction, the first command of the install `RUN`, before the
+        // other packages'.
         let repo_pos = output
             .find("Repo-enabling packages")
             .expect("must have a repo-enabling section");
@@ -7243,22 +7233,12 @@ RUN dnf install -y \
             repo_pos < pkg_pos,
             "repo-enabling section must come before regular packages section"
         );
-
-        // The repo-enabling section should contain epel-release
-        let repo_section = &output[repo_pos..pkg_pos];
         assert!(
-            repo_section.contains("epel-release"),
-            "repo-enabling section must contain epel-release"
+            output.contains(
+                "RUN dnf install -y \\\n    epel-release \\\n    && dnf install -y \\\n    bat \\\n    htop \\\n"
+            ),
+            "epel-release in the first transaction, the rest in the next:\n{output}"
         );
-
-        // The regular packages section should NOT contain epel-release
-        let pkg_section = &output[pkg_pos..];
-        assert!(
-            !pkg_section.contains("epel-release"),
-            "regular packages section must not contain epel-release"
-        );
-        assert!(pkg_section.contains("bat"), "must contain bat");
-        assert!(pkg_section.contains("htop"), "must contain htop");
     }
 
     #[test]

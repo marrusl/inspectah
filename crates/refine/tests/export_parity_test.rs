@@ -624,9 +624,9 @@ mod manifest_parity {
     }
 
     /// The operands of every `<verb> -y` command in `containerfile` that
-    /// opens a `RUN` or follows an `&&` (the plain install after a group
-    /// install), one per line up to the `&&` that ends the list, quotes
-    /// removed.
+    /// opens a `RUN` or follows an `&&` (a later dnf command of the
+    /// install `RUN`), one per line up to the `&&` that ends the list,
+    /// quotes removed.
     fn install_operands(containerfile: &str, verb: &str) -> Vec<String> {
         let heads = [format!("RUN {verb} -y"), format!("&& {verb} -y")];
         let lines: Vec<&str> = containerfile.lines().collect();
