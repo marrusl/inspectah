@@ -5158,7 +5158,7 @@ fn assert_kernel_section_writes_the_profile_only(containerfile: &str, label: &st
     let kernel = kernel_lines(containerfile);
     assert!(
         kernel.contains(&format!(
-            "RUN echo \"{TUNED_PROFILE}\" > /etc/tuned/active_profile"
+            "RUN echo \"{TUNED_PROFILE}\" > /etc/tuned/active_profile \\"
         )),
         "{label}: the profile is written:\n{containerfile}"
     );

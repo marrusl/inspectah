@@ -542,16 +542,6 @@ const AFTER_TEXT: &str = r#"# SELinux file contexts (1 custom rule). Labels for 
 # it could not be one. Data you restore into /var (/var/srv included) keeps the
 # labels it arrived with; run restorecon -R on it before starting the services
 # that use it.
-# The file context and port rules below need semanage, which this base does not
-# carry; policycoreutils-python-utils provides it.
-RUN dnf install -y policycoreutils-python-utils \
-    && dnf clean all \
-    && rm -rf \
-        /var/cache/dnf \
-        /var/lib/dnf/history* \
-        /var/log/dnf* \
-        /var/log/hawkey.log \
-        /var/log/rhsm
 # selinux/apply-file-contexts.sh replays these rules; read it for what each step does.
 COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh
 RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh
@@ -642,13 +632,6 @@ fn rendered_runs(snap: &inspectah_core::snapshot::InspectionSnapshot) -> Vec<Str
         .collect()
 }
 
-/// The `RUN` of the install precondition, which leads every block that renders
-/// a rule or a port label. Its two comment lines are not part of the `RUN`;
-/// everything from index 2 on is, continuations included.
-fn install_run() -> String {
-    sel::INSTALL_PRECONDITION[2..].join("\n")
-}
-
 #[test]
 fn selinux_block_renders_the_spec_after_text() {
     assert_eq!(containerfile_block_text(&host_snapshot()), AFTER_TEXT);
@@ -695,7 +678,6 @@ fn selinux_two_rules_render_two_guarded_forms_in_collected_order() {
     assert_eq!(
         rendered_runs(&snap),
         vec![
-            install_run(),
             sel::rule1_rendered("/opt/alpha(/.*)?", "", HTTPD_ARGS),
             sel::rule1_rendered("/opt/beta(/.*)?", "", HTTPD_ARGS),
         ]
@@ -713,7 +695,7 @@ fn selinux_directory_rule_carries_f_d_on_all_three_commands() {
     // The three commands are the `-d`, the `-a`, and the `-m`; the whole-body
     // comparison below pins each, and this count says so in one line.
     assert_eq!(expected.matches("-f d").count(), 3);
-    assert_eq!(rendered_runs(&snap), vec![install_run(), expected]);
+    assert_eq!(rendered_runs(&snap), vec![expected]);
 }
 
 #[test]
@@ -721,10 +703,7 @@ fn selinux_unlabel_renders_none_inside_the_same_guard() {
     let snap = sel::snapshot_rules(vec![sel::unlabel("/opt/none(/.*)?", FcontextFileType::All)]);
     assert_eq!(
         rendered_runs(&snap),
-        vec![
-            install_run(),
-            sel::rule1_rendered("/opt/none(/.*)?", "", "-t '<<none>>'"),
-        ]
+        vec![sel::rule1_rendered("/opt/none(/.*)?", "", "-t '<<none>>'"),]
     );
 }
 
@@ -737,10 +716,7 @@ fn selinux_unlabel_with_a_file_type_carries_both_flags() {
     let snap = sel::snapshot_rules(vec![sel::unlabel(spec, FcontextFileType::Directory)]);
     assert_eq!(
         rendered_runs(&snap),
-        vec![
-            install_run(),
-            sel::rule1_rendered(spec, " -f d", "-f d -t '<<none>>'"),
-        ]
+        vec![sel::rule1_rendered(spec, " -f d", "-f d -t '<<none>>'"),]
     );
 }
 
@@ -774,7 +750,7 @@ fn selinux_level_none_suppresses_the_range_flag() {
         )]);
         assert_eq!(
             rendered_runs(&snap),
-            vec![install_run(), sel::rule1_rendered(spec, "", am_args)],
+            vec![sel::rule1_rendered(spec, "", am_args)],
             "{case}"
         );
     }
@@ -827,7 +803,7 @@ fn selinux_optional_context_flags_render_in_canonical_order() {
         )]);
         assert_eq!(
             rendered_runs(&snap),
-            vec![install_run(), sel::rule1_rendered(spec, d_args, am_args)],
+            vec![sel::rule1_rendered(spec, d_args, am_args)],
             "{case}"
         );
     }
@@ -926,7 +902,6 @@ fn selinux_equivalence_run_appears_once_for_two_srv_rules_and_never_for_opt() {
     assert_eq!(
         rendered_runs(&srv),
         vec![
-            install_run(),
             sel::rule2_rendered("/var/srv", "/srv"),
             sel::rule1_rendered("/srv/alpha(/.*)?", "", HTTPD_ARGS),
             sel::rule1_rendered("/srv/beta(/.*)?", "", HTTPD_ARGS),
@@ -940,10 +915,7 @@ fn selinux_equivalence_run_appears_once_for_two_srv_rules_and_never_for_opt() {
     )]);
     assert_eq!(
         rendered_runs(&opt),
-        vec![
-            install_run(),
-            sel::rule1_rendered("/opt/alpha(/.*)?", "", HTTPD_ARGS),
-        ]
+        vec![sel::rule1_rendered("/opt/alpha(/.*)?", "", HTTPD_ARGS),]
     );
 }
 
@@ -1232,36 +1204,41 @@ fn selinux_whole_body_comparison_rejects_the_round_2_echo_diagnostic() {
     assert_ne!(rendered, round2);
 }
 
-// --- The install precondition, four cases -----------------------------------
+// --- semanage on the main install line ------------------------------------
+//
+// None of these fixtures has a baseline, so the base may lack
+// `policycoreutils-python-utils` and the main install `RUN` names it whenever
+// the block emits a `semanage` command. `selinux_install_line_test.rs` covers
+// a base that has it and one that lacks it.
 
 #[test]
-fn selinux_install_precondition_renders_for_an_fcontext_rule_alone() {
+fn selinux_semanage_installed_for_an_fcontext_rule_alone() {
     let snap = sel::snapshot_rules(vec![sel::label(
         "/opt/a(/.*)?",
         FcontextFileType::All,
         HTTPD_TYPE,
     )]);
-    assert_precondition_present(&snap, "spec=");
+    assert_semanage_installed(&snap, "RUN bash /tmp/apply-file-contexts.sh");
 }
 
 #[test]
-fn selinux_install_precondition_renders_for_a_port_label_alone() {
+fn selinux_semanage_installed_for_a_port_label_alone() {
     // `RUN semanage port -a` shipped at 6e8a52b1 with the identical defect,
-    // so a snapshot with no fcontext rule at all still needs the line.
+    // so a snapshot with no fcontext rule at all still needs the package.
     let snap = sel::snapshot(
         Vec::new(),
         FcontextSource::PolicyStore,
         vec![sel::port_label("ssh_port_t", "tcp", "2222")],
     );
-    assert_precondition_present(&snap, "RUN semanage port -a");
+    assert_semanage_installed(&snap, "RUN semanage port -a");
 }
 
 /// A port label excluded in refine renders neither its `semanage port` line
-/// nor the precondition that installs `semanage` for it. The included case
-/// is the paired positive, and the mixed case keeps the install for the label
-/// that still renders.
+/// nor the install of `semanage` for it. The included case is the paired
+/// positive, and the mixed case keeps the install for the label that still
+/// renders.
 #[test]
-fn selinux_port_label_disposition_gates_the_line_and_the_precondition() {
+fn selinux_port_label_disposition_gates_the_line_and_the_install() {
     let excluded_label = || {
         let mut pl = sel::port_label("http_port_t", "tcp", "8443");
         pl.disposition = Disposition::excluded();
@@ -1277,12 +1254,12 @@ fn selinux_port_label_disposition_gates_the_line_and_the_precondition() {
     const EXCLUDED_LINE: &str = "RUN semanage port -a -t http_port_t -p tcp 8443";
     const INCLUDED_LINE: &str = "RUN semanage port -a -t ssh_port_t -p tcp 2222";
 
-    // Included: the line and the precondition both render.
+    // Included: the line and the install both render.
     let included = render(vec![sel::port_label("ssh_port_t", "tcp", "2222")]);
     assert!(included.contains(INCLUDED_LINE), "{included}");
     assert!(included.contains(sel::SEMANAGE_PACKAGE), "{included}");
 
-    // Excluded alone: no port line, no precondition, no port-label count.
+    // Excluded alone: no port line, no install, no port-label count.
     let excluded = render(vec![excluded_label()]);
     assert!(
         !excluded.contains("semanage port"),
@@ -1290,15 +1267,15 @@ fn selinux_port_label_disposition_gates_the_line_and_the_precondition() {
     );
     assert!(
         !excluded.contains(sel::SEMANAGE_PACKAGE),
-        "an excluded port label pulled in the precondition:\n{excluded}"
+        "an excluded port label pulled in the install:\n{excluded}"
     );
     assert!(
         !excluded.contains("port label(s) detected"),
         "an excluded port label was counted:\n{excluded}"
     );
 
-    // Mixed: the included label renders with its precondition; the excluded
-    // one does not, and the count names only what the block carries.
+    // Mixed: the included label renders with its install; the excluded one
+    // does not, and the count names only what the block carries.
     let mixed = render(vec![
         sel::port_label("ssh_port_t", "tcp", "2222"),
         excluded_label(),
@@ -1308,7 +1285,7 @@ fn selinux_port_label_disposition_gates_the_line_and_the_precondition() {
         !mixed.contains(EXCLUDED_LINE),
         "the excluded label rendered beside the included one:\n{mixed}"
     );
-    assert_precondition_present(
+    assert_semanage_installed(
         &sel::snapshot(
             Vec::new(),
             FcontextSource::PolicyStore,
@@ -1388,9 +1365,9 @@ fn selinux_port_label_operands_are_validated_before_rendering() {
 
 /// A rejected label beside a valid one, in either order and with no
 /// fcontext rule: the valid label renders its command after exactly one
-/// install, the rejected one renders its FIXME and no command. A
-/// precondition that looked only at the first label would install nothing
-/// for `[rejected, valid]`.
+/// install, the rejected one renders its FIXME and no command. A check
+/// that looked only at the first label would install nothing for
+/// `[rejected, valid]`.
 #[test]
 fn selinux_mixed_valid_and_rejected_port_labels_render_each_on_its_own_path() {
     const VALID: &str = "RUN semanage port -a -t ssh_port_t -p tcp 2222";
@@ -1417,12 +1394,12 @@ fn selinux_mixed_valid_and_rejected_port_labels_render_each_on_its_own_path() {
                 .any(|l| !l.starts_with('#') && l.contains("http_port_t")),
             "{what}: no command for the rejected label:\n{out}"
         );
-        assert_precondition_present(&snap, VALID);
+        assert_semanage_installed(&snap, VALID);
     }
 }
 
 #[test]
-fn selinux_install_precondition_absent_without_rules_or_port_labels() {
+fn selinux_semanage_not_installed_without_rules_or_port_labels() {
     // The fixture `containerfile.rs`'s section-ordering test uses: a block
     // that renders for FIPS alone, with no rule and no port label.
     let mut snap = inspectah_core::snapshot::InspectionSnapshot::new();
@@ -1430,34 +1407,28 @@ fn selinux_install_precondition_absent_without_rules_or_port_labels() {
         fips_mode: true,
         ..Default::default()
     });
-    let block = render_block_text(&snap);
+    let output = containerfile::render_containerfile(&snap, None, None);
 
-    // Paired positive: the same three lines, from the same renderer, on a
-    // fixture that does carry a rule. Without it this test would hold against
-    // a renderer that never emits the precondition at all.
-    let with_rule = render_block_text(&sel::snapshot_rules(vec![sel::label(
+    // Paired positive: the same renderer, on a fixture that does carry a
+    // rule. Without it this test would hold against a renderer that never
+    // installs the package at all.
+    let with_rule = sel::snapshot_rules(vec![sel::label(
         "/opt/a(/.*)?",
         FcontextFileType::All,
         HTTPD_TYPE,
-    )]));
-    for line in sel::INSTALL_PRECONDITION {
-        assert!(
-            with_rule.contains(line),
-            "the precondition line {line:?} never renders at all:\n{with_rule}"
-        );
-        assert!(
-            !block.contains(line),
-            "a block with neither a rule nor a port label emitted {line:?}:\n{block}"
-        );
-    }
+    )]);
+    assert_semanage_installed(&with_rule, "RUN bash /tmp/apply-file-contexts.sh");
+    assert!(
+        !output.contains(sel::SEMANAGE_PACKAGE),
+        "a block with neither a rule nor a port label installed semanage:\n{output}"
+    );
 }
 
-/// The precondition installs the tool the emitted commands need, and sits
-/// immediately before the first of them. A block whose every rule failed
-/// validation emits comments and no command, so there is nothing to install
-/// for and nothing to sit before.
+/// The package is installed for the commands that need it. A block whose
+/// every rule failed validation emits comments and no command, so there is
+/// nothing to install for.
 #[test]
-fn selinux_install_precondition_absent_when_every_rule_is_unrenderable() {
+fn selinux_semanage_not_installed_when_every_rule_is_unrenderable() {
     let unrenderable = sel::snapshot_rules(vec![
         sel::label("/tmp/it's", FcontextFileType::All, HTTPD_TYPE),
         sel::equivalence("/srv;rm -rf /", "/srv"),
@@ -1474,105 +1445,61 @@ fn selinux_install_precondition_absent_when_every_rule_is_unrenderable() {
             run.rendered
         );
     }
-    for line in sel::INSTALL_PRECONDITION {
-        assert!(
-            !block.contains(line),
-            "a block with no emitted semanage command carries {line:?}:\n{block}"
-        );
-    }
+    let output = containerfile::render_containerfile(&unrenderable, None, None);
+    assert!(
+        !output.contains(sel::SEMANAGE_PACKAGE),
+        "a block with no emitted semanage command installed semanage:\n{output}"
+    );
 
     // Paired positive: one of the same rules made renderable, same renderer.
-    let renderable = render_block_text(&sel::snapshot_rules(vec![sel::label(
+    let renderable = sel::snapshot_rules(vec![sel::label(
         "/tmp/ok",
         FcontextFileType::All,
         HTTPD_TYPE,
-    )]));
-    for line in sel::INSTALL_PRECONDITION {
-        assert!(
-            renderable.contains(line),
-            "the precondition line {line:?} never renders at all:\n{renderable}"
-        );
-    }
-}
-
-#[test]
-fn selinux_install_precondition_is_never_folded_into_the_package_list() {
-    use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
-
-    let mut snap = sel::snapshot_rules(vec![sel::label(
-        "/opt/a(/.*)?",
-        FcontextFileType::All,
-        HTTPD_TYPE,
     )]);
-    snap.rpm = Some(RpmSection {
-        packages_added: vec![PackageEntry {
-            name: "httpd".into(),
-            arch: "x86_64".into(),
-            state: PackageState::Added,
-            source_repo: "appstream".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        leaf_packages: Some(vec!["httpd.x86_64".into()]),
-        ..Default::default()
-    });
-
-    let output = containerfile::render_containerfile(&snap, None, None);
-    let active: Vec<&str> = output
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter(|l| l.contains(sel::SEMANAGE_PACKAGE))
-        .collect();
-    assert_eq!(
-        active,
-        vec![sel::INSTALL_PRECONDITION[2]],
-        "semanage's package belongs to exactly one active line, its own RUN, and \
-         never to the package set the refine UI presented for decision"
-    );
-    assert!(
-        output.contains("RUN dnf install -y \\"),
-        "the fixture must render a package install block, or the check above is vacuous"
-    );
+    assert_semanage_installed(&renderable, "RUN bash /tmp/apply-file-contexts.sh");
 }
 
-/// The three precondition lines render once, in order, ahead of the block's
-/// first `semanage` command, and carry no `--enablerepo`.
-fn assert_precondition_present(
+/// The package is named once, in the main install `RUN`, and that `RUN`
+/// comes before the block's first command that needs `semanage`. The block
+/// itself installs nothing.
+fn assert_semanage_installed(
     snap: &inspectah_core::snapshot::InspectionSnapshot,
     first_semanage_prefix: &str,
 ) {
-    let block = render_block_text(snap);
-    let joined = sel::INSTALL_PRECONDITION.join("\n");
-    assert!(
-        block.contains(&joined),
-        "the precondition's three lines are missing or out of order.\nexpected:\n{joined}\ngot:\n{block}"
-    );
-    assert_eq!(
-        block.matches(sel::INSTALL_PRECONDITION[2]).count(),
-        1,
-        "the install RUN renders exactly once:\n{block}"
-    );
-
-    let lines: Vec<&str> = block.lines().collect();
-    let install_at = lines
+    let output = containerfile::render_containerfile(snap, None, None);
+    let lines: Vec<&str> = output.lines().collect();
+    let named: Vec<usize> = lines
         .iter()
-        .position(|l| *l == sel::INSTALL_PRECONDITION[2])
-        .expect("the install RUN is present");
+        .enumerate()
+        .filter(|(_, l)| **l == sel::SEMANAGE_NAME_LINE)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        named.len(),
+        1,
+        "the package is on the install line exactly once:\n{output}"
+    );
+    let install_at = lines[..named[0]]
+        .iter()
+        .rposition(|l| l.starts_with("RUN "))
+        .expect("the name line belongs to a RUN");
+    assert!(
+        lines[install_at].starts_with("RUN dnf install -y"),
+        "the package is named in the install RUN:\n{output}"
+    );
     let first_semanage_at = lines
         .iter()
         .position(|l| l.starts_with(first_semanage_prefix))
-        .unwrap_or_else(|| panic!("no line starting {first_semanage_prefix:?} in:\n{block}"));
+        .unwrap_or_else(|| panic!("no line starting {first_semanage_prefix:?} in:\n{output}"));
     assert!(
         install_at < first_semanage_at,
-        "the precondition must precede the first semanage command:\n{block}"
+        "the install must precede the first semanage command:\n{output}"
     );
-
-    // `policycoreutils-python-utils` is in AppStream; Task 17's CRB rule puts
-    // `--enablerepo` on every other `dnf ... install -y` and must not reach it.
+    let block = render_block_text(snap);
     assert!(
-        !lines[install_at].contains("--enablerepo"),
-        "the precondition carries --enablerepo: {}",
-        lines[install_at]
+        !block.contains("dnf install"),
+        "the SELinux block installs nothing itself:\n{block}"
     );
 }
 
@@ -1627,10 +1554,11 @@ fn selinux_hostile_context_tokens_reject_the_rule() {
     )]);
     assert_eq!(
         rendered_runs(&ok),
-        vec![
-            install_run(),
-            sel::rule1_rendered(SPEC, "", "-r s0-s0:c0 -s user_u -t httpd_sys_content_t"),
-        ]
+        vec![sel::rule1_rendered(
+            SPEC,
+            "",
+            "-r s0-s0:c0 -s user_u -t httpd_sys_content_t"
+        ),]
     );
 }
 
@@ -1658,7 +1586,7 @@ fn selinux_excluded_rules_render_nothing_anywhere() {
     ]);
     assert_eq!(
         rendered_runs(&mixed),
-        vec![install_run(), sel::rule1_rendered(INCLUDED, "", HTTPD_ARGS),],
+        vec![sel::rule1_rendered(INCLUDED, "", HTTPD_ARGS),],
         "an excluded rule renders no command"
     );
     let block = render_block_text(&mixed);
@@ -1671,24 +1599,22 @@ fn selinux_excluded_rules_render_nothing_anywhere() {
         "the count must exclude it too:\n{block}"
     );
 
-    // Excluded-only: the section carries no fcontext content at all, so the
-    // install precondition has nothing to install for.
+    // Excluded-only: the section carries no fcontext content at all, so
+    // there is nothing to install semanage for.
     let only_excluded = sel::snapshot_rules(vec![excluded_rule(EXCLUDED)]);
     let output = containerfile::render_containerfile(&only_excluded, None, None);
     assert!(!output.contains(EXCLUDED), "excluded-only:\n{output}");
-    for line in sel::INSTALL_PRECONDITION {
-        assert!(
-            !output.contains(line),
-            "excluded-only emitted {line:?}:\n{output}"
-        );
-    }
+    assert!(
+        !output.contains(sel::SEMANAGE_PACKAGE),
+        "excluded-only installed semanage:\n{output}"
+    );
 }
 
 /// The synthesis fires on a top-level boundary, not a string prefix: `/srv`
 /// itself and `/srv(/.*)?` need the equivalence, `/srvbackup` does not. Every
 /// fixture in the first suite used `/srv/...`, so `starts_with` would have
 /// passed all of them while giving a `/srvbackup` host a spurious
-/// equivalence and the install precondition that comes with it.
+/// equivalence and the semanage install that comes with it.
 #[test]
 fn selinux_synthesis_fires_on_a_top_level_boundary_only() {
     let cases: &[(&str, bool)] = &[
@@ -1736,7 +1662,7 @@ fn selinux_regex_bytes_reject_an_equivalence_operand_and_render_in_a_spec() {
         )]);
         assert_eq!(
             rendered_runs(&as_spec),
-            vec![install_run(), sel::rule1_rendered(&operand, "", HTTPD_ARGS)],
+            vec![sel::rule1_rendered(&operand, "", HTTPD_ARGS)],
             "a label spec keeps its {name}"
         );
     }
@@ -1786,7 +1712,7 @@ fn selinux_two_collected_rows_with_one_subject_dedup_or_conflict() {
     ]);
     assert_eq!(
         rendered_runs(&identical),
-        vec![install_run(), sel::rule2_rendered("/a", "/b")],
+        vec![sel::rule2_rendered("/a", "/b")],
         "two identical rows are one equivalence"
     );
 
@@ -1902,7 +1828,7 @@ fn selinux_rule_under_an_emitted_equivalence_subject_is_refused() {
     let alone = sel::snapshot_rules(vec![sel::label(UNDER, FcontextFileType::All, HTTPD_TYPE)]);
     assert_eq!(
         rendered_runs(&alone),
-        vec![install_run(), sel::rule1_rendered(UNDER, "", HTTPD_ARGS)],
+        vec![sel::rule1_rendered(UNDER, "", HTTPD_ARGS)],
     );
 }
 

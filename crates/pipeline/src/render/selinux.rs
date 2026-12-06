@@ -79,29 +79,38 @@ const FCONTEXT_SCRIPT_HEADER: &[&str] = &[
     "set -euo pipefail",
 ];
 
-/// § 3.1's install precondition: `semanage` is not in the bootc base, and
-/// every command this block emits needs it.
-///
-/// The cleanup is the form every other `dnf install` in `containerfile.rs`
-/// uses, and it is not optional here: measured on `rhel9/rhel-bootc:9.8`, the
-/// uncleaned layer is 617 MB for a 10.9 MB payload, 533 MB of it
-/// `/var/cache/dnf`, which `bootc install` then writes to the machine's
-/// persistent `/var`. This block renders after the package install block, so
-/// without this it also re-fills the cache that block just cleared. The
-/// package name stays on the `RUN` line rather than on a continuation, unlike
-/// the package block's, so the two are never mistaken for each other.
-pub const INSTALL_PRECONDITION: &[&str] = &[
-    "# The file context and port rules below need semanage, which this base does not",
-    "# carry; policycoreutils-python-utils provides it.",
-    "RUN dnf install -y policycoreutils-python-utils \\",
-    "    && dnf clean all \\",
-    "    && rm -rf \\",
-    "        /var/cache/dnf \\",
-    "        /var/lib/dnf/history* \\",
-    "        /var/log/dnf* \\",
-    "        /var/log/hawkey.log \\",
-    "        /var/log/rhsm",
-];
+/// The package `semanage` comes from. The main install `RUN` names it when
+/// the SELinux settings need `semanage` and the base lacks it (containerfile
+/// simplification spec § 7.7): the RHEL 10 bootc base carries it, the RHEL 9
+/// base does not.
+pub const SEMANAGE_PACKAGE: &str = "policycoreutils-python-utils";
+
+/// The one-line comment above the install `RUN` that names
+/// [`SEMANAGE_PACKAGE`]. It says what the package is for and nothing about
+/// the base, which may be unknown.
+pub const SEMANAGE_PACKAGE_COMMENT: &str =
+    "# policycoreutils-python-utils provides semanage, which the SELinux settings below need.";
+
+/// Whether the SELinux section renders a command that needs `semanage`: a
+/// file context rule that renders as a command, or an included port label
+/// that renders.
+pub fn selinux_needs_semanage(snap: &InspectionSnapshot) -> bool {
+    let ports_need_semanage = snap.selinux.as_ref().is_some_and(|sel| {
+        sel.port_labels
+            .iter()
+            .filter(|pl| pl.disposition.is_included())
+            .any(super::containerfile::port_label_renders)
+    });
+    ports_need_semanage || render_fcontext_rules(snap).emits_command
+}
+
+/// Whether the base image may lack the package `name`: true when the scan
+/// read no baseline, or the baseline's packages do not include `name`.
+pub fn base_lacks_package(snap: &InspectionSnapshot, name: &str) -> bool {
+    snap.baseline
+        .as_ref()
+        .is_none_or(|base| !base.packages.values().any(|p| p.name == name))
+}
 
 /// The SELinux user `-s` is suppressed for (§ 5.1).
 const DEFAULT_USER: &str = "system_u";
@@ -204,7 +213,7 @@ pub enum EquivalenceOrigin {
 /// rules.
 pub struct FcontextRendering {
     /// Lines that introduce the rules: the order caveat for a sorted source
-    /// and the count paragraph. They precede the install precondition.
+    /// and the count paragraph. They precede `rules`.
     pub preamble: Vec<String>,
     /// The Containerfile lines for the rules: the comment, `COPY` and `RUN`
     /// that run [`FCONTEXT_SCRIPT`] when it holds a command, then the FIXME
@@ -214,9 +223,9 @@ pub struct FcontextRendering {
     /// commands and the comments that explain them. Empty when no rule
     /// renders as a command.
     pub script: Vec<String>,
-    /// Whether `script` holds at least one `semanage` command. The install
-    /// precondition installs the tool those commands need, so a block that
-    /// emits none does not carry it, and no script is staged.
+    /// Whether `script` holds at least one `semanage` command. A block that
+    /// emits none needs no `semanage` ([`selinux_needs_semanage`]), and no
+    /// script is staged.
     pub emits_command: bool,
 }
 

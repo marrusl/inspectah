@@ -346,7 +346,7 @@ fn assert_outcome(
 // Command selection, with the inventory asserted
 // ---------------------------------------------------------------------------
 
-/// The block's `RUN` commands with the install precondition's own dropped.
+/// The block's `RUN` commands.
 ///
 /// Panics when none is left: a case whose rule the renderer refused has
 /// nothing to execute, and every absence assertion it makes would hold for the
@@ -355,9 +355,6 @@ fn rule_commands(snap: &InspectionSnapshot) -> Vec<String> {
     let commands: Vec<String> = sel::block_runs(snap)
         .into_iter()
         .map(|r| r.command)
-        // The precondition's own `RUN`, whose folded command carries the
-        // package install and its cleanup.
-        .filter(|c| !c.starts_with("dnf install -y policycoreutils-python-utils"))
         .collect();
     assert!(
         !commands.is_empty(),

@@ -636,7 +636,7 @@ fn cases() -> Vec<Case> {
                 );
                 assert!(
                     e.containerfile()
-                        .contains("RUN echo \"manual\" > /etc/tuned/profile_mode"),
+                        .contains("    && echo \"manual\" > /etc/tuned/profile_mode"),
                     "the whole tuned block renders, not only the echo line"
                 );
             },

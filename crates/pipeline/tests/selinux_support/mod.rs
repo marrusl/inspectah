@@ -456,29 +456,13 @@ pub fn rule2_rendered_round2_echo(subject: &str, labeled_like: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// The install precondition and the unrenderable form
+// The semanage package and the unrenderable form
 // ---------------------------------------------------------------------------
 
-/// § 3.1's install precondition: two comment lines and one `RUN`.
-///
-/// The `RUN` carries the cleanup every other `dnf install` in
-/// `containerfile.rs` carries. Measured on rhel9/rhel-bootc:9.8 (2026-10-28):
-/// without it the layer is 617 MB for a 10.9 MB payload, 533 MB of it
-/// `/var/cache/dnf`, which `bootc install` writes to the machine's persistent
-/// `/var`. Index 2 is the `RUN` line that names the package, which is what
-/// the positional assertions look for.
-pub const INSTALL_PRECONDITION: &[&str] = &[
-    "# The file context and port rules below need semanage, which this base does not",
-    "# carry; policycoreutils-python-utils provides it.",
-    "RUN dnf install -y policycoreutils-python-utils \\",
-    "    && dnf clean all \\",
-    "    && rm -rf \\",
-    "        /var/cache/dnf \\",
-    "        /var/lib/dnf/history* \\",
-    "        /var/log/dnf* \\",
-    "        /var/log/hawkey.log \\",
-    "        /var/log/rhsm",
-];
+/// The line the package carries in the main install `RUN`'s name list
+/// when the SELinux settings need `semanage` and the base may lack it
+/// (containerfile simplification spec § 7.7).
+pub const SEMANAGE_NAME_LINE: &str = "    policycoreutils-python-utils \\";
 
 /// The package `semanage` comes from. Named because three separate rules are
 /// about where this string may and may not appear.

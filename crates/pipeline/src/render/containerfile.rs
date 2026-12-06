@@ -985,8 +985,15 @@ fn packages_section_lines(
 ) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
 
+    // `semanage` joins the plain list when the SELinux settings need it and
+    // the base may lack it (spec § 7.7). With no rpm section it is still
+    // installed, from an empty one.
+    let semanage_install = super::selinux::selinux_needs_semanage(snap)
+        && super::selinux::base_lacks_package(snap, super::selinux::SEMANAGE_PACKAGE);
+    let no_rpm = RpmSection::default();
     let rpm = match &snap.rpm {
         Some(rpm) => rpm,
+        None if semanage_install => &no_rpm,
         None => return (lines, false),
     };
 
@@ -1501,6 +1508,13 @@ fn packages_section_lines(
         local_section = Some((header, body));
     }
 
+    let semanage_named = semanage_install
+        && !install_names
+            .iter()
+            .any(|n| n == super::selinux::SEMANAGE_PACKAGE);
+    if semanage_named {
+        install_names.push(super::selinux::SEMANAGE_PACKAGE.to_string());
+    }
     install_names.sort();
     let names: Vec<&str> = install_names.iter().map(|n| n.as_str()).collect();
     let groups: Vec<&str> = renderable_groups.iter().map(|g| g.name.as_str()).collect();
@@ -1522,6 +1536,9 @@ fn packages_section_lines(
     let installs = !dnf_commands.is_empty();
     if installs {
         let mut run_body: Vec<String> = Vec::new();
+        if semanage_named {
+            run_body.push(super::selinux::SEMANAGE_PACKAGE_COMMENT.to_string());
+        }
         if let Some(banner) = crb.banner() {
             run_body.push(banner);
         }
@@ -2554,11 +2571,15 @@ fn kernel_boot_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
             });
         } else {
             body.push(format!("# Tuned profile: {}", kb.tuned_active));
-            body.push(format!(
+            let mut run = vec![format!(
                 "RUN echo \"{}\" > /etc/tuned/active_profile",
                 kb.tuned_active
-            ));
-            body.push("RUN echo \"manual\" > /etc/tuned/profile_mode".into());
+            )];
+            continue_run(
+                &mut run,
+                vec!["echo \"manual\" > /etc/tuned/profile_mode".into()],
+            );
+            body.extend(run);
         }
     }
 
@@ -2591,13 +2612,14 @@ fn port_operand_ok(port: &str) -> bool {
 }
 
 /// Whether a port label renders as a `semanage port` command rather than a
-/// FIXME. The install precondition and the port loop read the same answer, so
-/// the block never installs `semanage` for a command it will not emit.
+/// FIXME. [`super::selinux::selinux_needs_semanage`] and the port loop read
+/// the same answer, so the build never installs `semanage` for a command it
+/// will not emit.
 ///
 /// The three operands are written unquoted, so each is held to the values
 /// semanage takes rather than to the shell-safety check alone, which admits
 /// glob characters and words semanage refuses.
-fn port_label_renders(pl: &inspectah_core::types::selinux::SelinuxPortLabel) -> bool {
+pub(crate) fn port_label_renders(pl: &inspectah_core::types::selinux::SelinuxPortLabel) -> bool {
     PORT_LABEL_PROTOCOLS.contains(&pl.protocol.as_str())
         && port_operand_ok(&pl.port)
         && is_shell_operand(&pl.label_type)
@@ -2743,27 +2765,18 @@ fn selinux_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         }
     }
 
-    // The fcontext rules, and the precondition that installs the tool their
-    // commands need. The precondition sits here rather than beside the port
-    // labels because it has to precede whichever `semanage` command the block
-    // emits first (spec § 3.1).
+    // The fcontext rules. The main install `RUN` installs the `semanage`
+    // these and the port label commands need when the base may lack it
+    // (`packages_section_lines`, containerfile simplification spec § 7.7).
     let fcontext = super::selinux::render_fcontext_rules(snap);
     // Only the port labels the operator kept in refine: an excluded label
-    // renders no command, so it must not pull in the install either.
+    // renders no command.
     let port_labels: Vec<_> = sel
         .port_labels
         .iter()
         .filter(|pl| pl.disposition.is_included())
         .collect();
-    let ports_need_semanage = port_labels.iter().any(|pl| port_label_renders(pl));
     body.extend(fcontext.preamble);
-    if fcontext.emits_command || ports_need_semanage {
-        body.extend(
-            super::selinux::INSTALL_PRECONDITION
-                .iter()
-                .map(|l| (*l).to_string()),
-        );
-    }
     body.extend(fcontext.rules);
 
     if !port_labels.is_empty() {
@@ -5468,8 +5481,8 @@ mod tests {
                 ..Default::default()
             }]);
         }
-        // An SELinux block, so § 3.1's precondition is in the output and
-        // the exclusion below is reachable rather than vacuous.
+        // An SELinux block, so `policycoreutils-python-utils` joins the
+        // plain list and its transaction carries the CRB flags too.
         snap.selinux = Some(SelinuxSection {
             port_labels: vec![SelinuxPortLabel {
                 protocol: "tcp".into(),
@@ -5485,20 +5498,14 @@ mod tests {
             .insert("Development Tools".into(), GroupRenderState::Renderable);
         let output = render_containerfile(&snap, None, Some(&ctx));
 
-        // Identify the precondition by the package it installs, not by
-        // equality with the const: a line that gained a flag stops being
-        // equal to the const, which would take an equality-based filter
-        // or guard out of the picture exactly when it should fire.
-        const PRECONDITION_PACKAGE: &str = "policycoreutils-python-utils";
         // The group and package installs follow the repo-enabling one in
         // the install `RUN`.
         let transactions: Vec<&str> = output
             .lines()
             .filter(|l| {
-                (l.starts_with("RUN dnf ")
+                l.starts_with("RUN dnf ")
                     || l.starts_with("    && dnf install ")
-                    || l.starts_with("    && dnf group install "))
-                    && !l.contains(PRECONDITION_PACKAGE)
+                    || l.starts_with("    && dnf group install ")
             })
             .collect();
         assert_eq!(
@@ -5520,20 +5527,11 @@ mod tests {
             1,
             "the comment appears once:\n{output}"
         );
-        // § 3.1's exclusion, in one assertion: the precondition renders,
-        // and it renders verbatim -- so any flag it acquired shows up as
-        // the difference rather than as an unsatisfiable predicate that
-        // passes.
-        let precondition_line = output
-            .lines()
-            .find(|l| l.starts_with("RUN dnf ") && l.contains(PRECONDITION_PACKAGE))
-            .unwrap_or_else(|| {
-                panic!("the precondition must render, or the exclusion is vacuous:\n{output}")
-            });
-        assert_eq!(
-            precondition_line,
-            super::super::selinux::INSTALL_PRECONDITION[2],
-            "§ 3.1's precondition must carry no --enablerepo"
+        // The package is a name in the plain list, not a transaction of
+        // its own.
+        assert!(
+            output.contains("\n    policycoreutils-python-utils \\\n"),
+            "policycoreutils-python-utils is in the plain list:\n{output}"
         );
         assert!(
             !output.contains("crb-mirror-rhel9"),
@@ -6752,7 +6750,7 @@ mod tests {
             "included tuned must produce tuned output"
         );
         assert!(
-            output.contains("RUN echo \"manual\" > /etc/tuned/profile_mode"),
+            output.contains("    && echo \"manual\" > /etc/tuned/profile_mode"),
             "included tuned must set the profile mode"
         );
         // Whether tuned.service is enabled is its unit row's (§ 10.2).
