@@ -7,10 +7,13 @@
 //! - Version floor constants for RHEL and Fedora bootc support
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use crate::types::account_name::AccountName;
+use crate::types::destination::Destination;
 use crate::types::os::OsRelease;
+use crate::types::ownership::Mode;
 use crate::types::units::{UnitAction, UnitState};
 
 /// Strategy used to resolve the base image reference.
@@ -80,15 +83,65 @@ pub struct BaselinePackageEntry {
     pub arch: String,
 }
 
-/// Baseline package data extracted from the base image.
+/// What the scan read from the base image's container.
 ///
-/// Contains the package inventory snapshot and extraction metadata.
-/// Does NOT store the image ref — that lives in `TargetImageIdentity`.
+/// Every field is read in the same container run as `packages`; a failed
+/// read fails the whole extraction, so a snapshot has all of these or no
+/// `baseline`. The base facts are required on the wire for the same
+/// reason. Does NOT store the image ref — that lives in
+/// `TargetImageIdentity`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BaselineData {
     pub image_digest: String,
     pub packages: HashMap<String, BaselinePackageEntry>,
     pub extracted_at: String,
+    /// The base's `/etc/os-release`, parsed as the host's is.
+    pub release: OsRelease,
+    /// Every account `getent passwd` and `getent group` list in the base.
+    pub accounts: BaseAccounts,
+    /// Directories and directory links under `/etc`, `/opt` and
+    /// `/usr/local`, and the directory links at the top of the filesystem
+    /// (`/srv`, `/root`, ...), as the container shows them: the last
+    /// layer's metadata.
+    pub paths: BTreeMap<Destination, BasePath>,
+    /// `install_weak_deps` from the base's `/etc/dnf/dnf.conf`; `true`
+    /// when the key is absent, dnf 4's default.
+    pub installs_weak_deps: bool,
+}
+
+impl BaselineData {
+    /// The base's release for the `FROM` comment: `"RHEL 10.2"` when `ID`
+    /// is `rhel`, otherwise `"<NAME> <VERSION_ID>"`.
+    pub fn release_label(&self) -> String {
+        let release = &self.release;
+        if release.id == "rhel" {
+            format!("RHEL {}", release.version_id)
+        } else {
+            format!("{} {}", release.name, release.version_id)
+        }
+    }
+}
+
+/// The accounts the base image lists, each with its numeric id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaseAccounts {
+    /// `getent passwd`: user name to uid.
+    pub users: BTreeMap<AccountName, u32>,
+    /// `getent group`: group name to gid.
+    pub groups: BTreeMap<AccountName, u32>,
+}
+
+/// One path in the base. A path is a real directory or a link to one,
+/// never both, so the map holds one enum rather than two sets that could
+/// overlap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BasePath {
+    /// A real directory, with its mode and numeric owner and group.
+    Directory { mode: Mode, uid: u32, gid: u32 },
+    /// A symbolic link that resolves to a directory, with the link's text
+    /// as `find -printf %l` prints it (`var/srv`, not resolved).
+    DirectoryLink { target: String },
 }
 
 /// Canonical target image identity for the entire system.
@@ -553,6 +606,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn release_label_names_rhel_short_and_others_by_name() {
+        let label = |id: &str, name: &str, version_id: &str| {
+            BaselineData {
+                image_digest: String::new(),
+                packages: HashMap::new(),
+                extracted_at: String::new(),
+                release: OsRelease {
+                    id: id.into(),
+                    name: name.into(),
+                    version_id: version_id.into(),
+                    ..Default::default()
+                },
+                accounts: BaseAccounts::default(),
+                paths: BTreeMap::new(),
+                installs_weak_deps: true,
+            }
+            .release_label()
+        };
+        assert_eq!(
+            label("rhel", "Red Hat Enterprise Linux", "10.2"),
+            "RHEL 10.2"
+        );
+        assert_eq!(label("centos", "CentOS Stream", "10"), "CentOS Stream 10");
+        assert_eq!(label("fedora", "Fedora Linux", "43"), "Fedora Linux 43");
+    }
+
+    #[test]
+    fn base_path_wire_form() {
+        let directory = BasePath::Directory {
+            mode: Mode::new(0o2775).unwrap(),
+            uid: 0,
+            gid: 993,
+        };
+        assert_eq!(
+            serde_json::to_value(&directory).unwrap(),
+            serde_json::json!({"kind": "directory", "mode": "2775", "uid": 0, "gid": 993})
+        );
+        let link = BasePath::DirectoryLink {
+            target: "var/roothome".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&link).unwrap(),
+            serde_json::json!({"kind": "directory_link", "target": "var/roothome"})
+        );
+    }
+
+    #[test]
     fn baseline_data_serde_roundtrip() {
         let mut packages = HashMap::new();
         packages.insert(
@@ -580,6 +680,10 @@ mod tests {
             image_digest: "sha256:abc123".to_string(),
             packages,
             extracted_at: "2026-05-16T12:00:00Z".to_string(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         };
 
         let json = serde_json::to_string(&baseline).unwrap();

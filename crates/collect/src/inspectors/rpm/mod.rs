@@ -11,6 +11,7 @@ pub mod source_repos;
 
 use dnf_metadata::{LocalDnf, Refresh};
 
+use crate::inspectors::config::ghost;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -48,6 +49,18 @@ const RPM_QA_FORMAT: &str = "%{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}";
 /// /etc/profile
 /// ```
 const RPM_FILE_OWNERSHIP_FORMAT: &str = "@@%{NAME}\\n[%{FILENAMES}\\n]";
+
+/// Where `rpm.ghost_paths` keeps `%ghost` paths from (spec § 6.2): the
+/// trees the export carries directories into.
+const GHOST_PATH_PREFIXES: &[&str] = &["/etc/", "/opt/", "/usr/local/"];
+
+/// The degraded reason when the file-flags query fails.
+const GHOST_PATHS_QUERY_FAILED: &str = "rpm file-flags query failed, so %ghost paths under /etc, /opt and /usr/local were not recorded";
+
+/// The degraded reason when the file-flags query's output is not its
+/// record format.
+const GHOST_PATHS_QUERY_UNREADABLE: &str = "rpm file-flags query output could not be read, so \
+     %ghost paths under /etc, /opt and /usr/local were not recorded";
 
 /// The exit code `rpm -Va` gives when it reports at least one file that
 /// does not verify.
@@ -171,6 +184,21 @@ impl RpmInspector {
                 (key, pkg)
             })
             .collect()
+    }
+
+    /// The `%ghost` paths under [`GHOST_PATH_PREFIXES`], from one run of
+    /// the file-flags query the config inspector also runs. A failed or
+    /// unreadable answer gives an empty set and the degraded reason.
+    fn query_ghost_paths(&self, exec: &dyn Executor) -> Result<BTreeSet<String>, String> {
+        let result = exec.run(
+            "rpm",
+            &["-qa", "--queryformat", ghost::RPM_FILE_FLAGS_FORMAT],
+        );
+        if !result.success() {
+            return Err(GHOST_PATHS_QUERY_FAILED.to_string());
+        }
+        ghost::ghost_paths_under(&result.stdout, GHOST_PATH_PREFIXES)
+            .map_err(|error| format!("{GHOST_PATHS_QUERY_UNREADABLE} ({error})"))
     }
 
     /// Query file ownership for all installed packages.
@@ -446,6 +474,7 @@ impl Inspector for RpmInspector {
             step: StepId::MappingFileOwnership,
         });
         let file_ownership = self.query_file_ownership(exec);
+        let ghost_paths = self.query_ghost_paths(exec);
         progress.emit(ProgressEvent::StepFinished {
             inspector: inspector_id,
             step: StepId::MappingFileOwnership,
@@ -604,7 +633,11 @@ impl Inspector for RpmInspector {
         warnings.extend(source_repo_warning);
         warnings.extend(refresh_warning);
         warnings.extend(group_warnings);
-        let left_out = supp.left_out;
+        let mut left_out = supp.left_out;
+        let ghost_paths = ghost_paths.unwrap_or_else(|reason| {
+            left_out.insert(reason);
+            BTreeSet::new()
+        });
 
         // 9a. Normalize source_repo short names to full repo IDs so
         //     package tables and config trees use the same identifier.
@@ -632,6 +665,7 @@ impl Inspector for RpmInspector {
             baseline_suppressed,
             installed_groups,
             metadata_refresh: refresh,
+            ghost_paths,
             ..Default::default()
         };
 
@@ -1846,7 +1880,7 @@ mod tests {
 @@tzdata
 /usr/share/zoneinfo/UTC
 ";
-        MockExecutor::new()
+        with_no_ghost_paths(MockExecutor::new())
             .with_command(
                 &format!("rpm -qa --queryformat {}\n", RPM_QA_FORMAT),
                 ExecResult {
@@ -1890,6 +1924,11 @@ mod tests {
                     ..Default::default()
                 },
             )
+    }
+
+    /// `mock` with the file-flags query answering no `%ghost` path.
+    fn with_no_ghost_paths(mock: MockExecutor) -> MockExecutor {
+        mock.with_command(&flags_query_key(), ExecResult::default())
     }
 
     #[test]
@@ -1979,7 +2018,7 @@ mod tests {
     #[test]
     fn test_rpm_inspector_bootc_skips_rpm_va() {
         let rpm_qa_output = "0:bash-5.2.26-3.el9.x86_64\n";
-        let exec = MockExecutor::new().with_command(
+        let exec = with_no_ghost_paths(MockExecutor::new()).with_command(
             &format!("rpm -qa --queryformat {}\n", RPM_QA_FORMAT),
             ExecResult {
                 stdout: rpm_qa_output.into(),
@@ -2080,6 +2119,10 @@ mod tests {
             image_digest: "sha256:abc123".to_string(),
             packages,
             extracted_at: "2026-05-17T00:00:00Z".to_string(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         };
 
         let inspector = RpmInspector::new();
@@ -2139,6 +2182,10 @@ mod tests {
             image_digest: "sha256:abc123".to_string(),
             packages,
             extracted_at: "2026-05-17T00:00:00Z".to_string(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         };
 
         let exec = build_rpm_mock_executor();
@@ -2259,13 +2306,17 @@ mod tests {
             image_digest: "sha256:regression-test".to_string(),
             packages,
             extracted_at: "2026-05-29T00:00:00Z".to_string(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         };
 
         // Build executor with stubs for ONLY the 3 delta packages' dep queries.
         // If the baseline filter is reverted, classify_deps_dnf will probe
         // "bash.x86_64" first (alphabetical sort), find no stub (exit 127),
         // and return None — making leaf_packages None (Degraded).
-        let exec = MockExecutor::new()
+        let exec = with_no_ghost_paths(MockExecutor::new())
             .with_command(
                 &format!("rpm -qa --queryformat {}\n", RPM_QA_FORMAT),
                 ExecResult {
@@ -3048,6 +3099,10 @@ mod tests {
             image_digest: "sha256:abc123".into(),
             packages: baseline_packages,
             extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         };
 
         let source = SourceSystem::PackageBased {
@@ -3136,6 +3191,10 @@ mod tests {
             image_digest: "sha256:abc123".into(),
             packages: baseline_packages,
             extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         };
 
         let source = SourceSystem::PackageBased {
@@ -3308,6 +3367,10 @@ mod tests {
             image_digest: "sha256:test".into(),
             packages: baseline_packages,
             extracted_at: "2026-05-19T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         };
 
         let exec = build_rpm_mock_executor();
@@ -5149,7 +5212,7 @@ Group: Development Tools
    gdb
    strace
 ";
-        let exec = MockExecutor::new()
+        let exec = with_no_ghost_paths(MockExecutor::new())
             .with_command(
                 &format!("rpm -qa --queryformat {}\n", RPM_QA_FORMAT),
                 ExecResult {
@@ -5633,6 +5696,10 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
                 .map(|n| (format!("{n}.{arch}"), entry(n)))
                 .collect(),
             extracted_at: "2026-11-11T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         }
     }
 
@@ -6577,6 +6644,95 @@ Group: Container Management
                 assert_eq!(coded(&warnings, "dnf_query_failed").len(), 1, "{case}");
                 assert!(coded(&warnings, "dnf_metadata_stale").is_empty(), "{case}");
             }
+        }
+    }
+
+    /// The file-flags query's key in the mock.
+    fn flags_query_key() -> String {
+        format!("rpm -qa --queryformat {}", ghost::RPM_FILE_FLAGS_FORMAT)
+    }
+
+    /// The RPM section and degraded reason (if any) for one inspect run
+    /// with the file-flags query answering `answer`.
+    fn inspect_with_flags_answer(answer: ExecResult) -> (RpmSection, Option<String>) {
+        let exec = build_rpm_mock_executor().with_command(&flags_query_key(), answer);
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            rpm_state: None,
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let (output, reason) = match RpmInspector::new().inspect(&ctx, &NullProgress) {
+            Ok(output) => (output, None),
+            Err(InspectorError::Degraded { partial, reason }) => (*partial, Some(reason)),
+            Err(other) => panic!("unexpected inspector error: {other:?}"),
+        };
+        let SectionData::Rpm(rpm) = output.section else {
+            panic!("expected SectionData::Rpm");
+        };
+        (rpm, reason)
+    }
+
+    #[test]
+    fn ghost_paths_from_flags_query() {
+        let records = "\
+sssd-common  '/etc/sssd'
+sssd-common cng '/etc/sssd/sssd.conf'
+app g '/opt/app/state'
+app g '/opt/app/cache'
+app  '/opt/app/bin'
+local g '/usr/local/share/app'
+rpm g '/var/lib/rpm/rpmdb.sqlite'
+authselect g '/etc/authselect'
+";
+        let (rpm, reason) = inspect_with_flags_answer(ExecResult {
+            exit_code: 0,
+            stdout: records.into(),
+            stderr: String::new(),
+        });
+        assert_eq!(reason, None);
+        assert_eq!(
+            rpm.ghost_paths,
+            BTreeSet::from(
+                [
+                    "/etc/authselect",
+                    "/etc/sssd/sssd.conf",
+                    "/opt/app/cache",
+                    "/opt/app/state",
+                    "/usr/local/share/app",
+                ]
+                .map(String::from)
+            )
+        );
+
+        for (answer, expected) in [
+            (
+                ExecResult {
+                    exit_code: 1,
+                    stdout: String::new(),
+                    stderr: "error: rpmdb open failed".into(),
+                },
+                GHOST_PATHS_QUERY_FAILED,
+            ),
+            (
+                ExecResult {
+                    exit_code: 0,
+                    stdout: "pkg g /etc/unquoted\n".into(),
+                    stderr: String::new(),
+                },
+                GHOST_PATHS_QUERY_UNREADABLE,
+            ),
+        ] {
+            let (rpm, reason) = inspect_with_flags_answer(answer);
+            assert!(rpm.ghost_paths.is_empty());
+            let reason = reason.expect("the section is degraded");
+            assert!(reason.starts_with(expected), "{reason}");
+            assert_eq!(reason.matches("file-flags").count(), 1, "{reason}");
         }
     }
 }

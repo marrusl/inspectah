@@ -1,0 +1,20 @@
+{
+  "schema_version": 36,
+  "target_image": {
+    "image_ref": "registry.redhat.io/rhel10/rhel-bootc:10.2",
+    "strategy": "os-release"
+  },
+  "baseline": {
+    "image_digest": "sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870",
+    "packages": {
+      "bash.x86_64": {
+        "name": "bash",
+        "epoch": "0",
+        "version": "5.2.26",
+        "release": "6.el10",
+        "arch": "x86_64"
+      }
+    },
+    "extracted_at": "2026-12-01T00:00:00Z"
+  }
+}

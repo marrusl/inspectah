@@ -1,11 +1,19 @@
 //! Baseline extraction: pulls a container image (or uses the copy already
-//! in local storage) and extracts the installed RPM package list via
-//! nsenter + podman.
+//! in local storage) and reads, via nsenter + podman, the installed RPM
+//! package list and the base facts: release, accounts, directories and
+//! the weak-dependency setting.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use inspectah_core::baseline::{BaselineData, BaselinePackageEntry, NormalizedImageRef};
+use inspectah_core::baseline::{
+    BaseAccounts, BasePath, BaselineData, BaselinePackageEntry, NormalizedImageRef,
+};
 use inspectah_core::traits::executor::{ExecResult, Executor};
+use inspectah_core::types::account_name::AccountName;
+use inspectah_core::types::destination::Destination;
+use inspectah_core::types::os::OsRelease;
+use inspectah_core::types::ownership::Mode;
+use inspectah_core::types::warnings::Warning;
 
 /// Errors that can occur during baseline extraction.
 #[derive(Debug, thiserror::Error)]
@@ -37,7 +45,8 @@ pub enum ContainerStep {
     Create,
     /// `podman start` of the baseline container.
     Start,
-    /// `podman exec` of `rpm -qa` in the baseline container.
+    /// A `podman exec` in the baseline container: `rpm -qa` or one of the
+    /// base-fact reads after it.
     Exec,
 }
 
@@ -82,7 +91,63 @@ pub struct ExtractedBaseline {
     pub data: BaselineData,
     /// Whether the image was used from local storage or pulled.
     pub source: ImageSource,
+    /// Scan warnings about the base facts: base entries left out because
+    /// inspectah cannot hold them, by count.
+    pub warnings: Vec<Warning>,
 }
+
+/// `find -printf` format for a base path row: type, octal mode, numeric
+/// uid and gid, link target (empty for a directory) and the path, tab
+/// separated. `find` expands the `\t` and `\n` escapes itself.
+const PATH_ROW_FORMAT: &str = "%y\\t%m\\t%U\\t%G\\t%l\\t%p\\n";
+
+/// Directories and directory links under `/etc`, `/opt` and `/usr/local`,
+/// one file system each (spec § 6.2 row 3).
+const FIND_BASE_DIRECTORIES: &[&str] = &[
+    "find",
+    "/etc",
+    "/opt",
+    "/usr/local",
+    "-xdev",
+    "(",
+    "-type",
+    "d",
+    "-o",
+    "(",
+    "-type",
+    "l",
+    "-xtype",
+    "d",
+    ")",
+    ")",
+    "-printf",
+    PATH_ROW_FORMAT,
+];
+
+/// The directory links directly under `/`.
+const FIND_TOP_LEVEL_LINKS: &[&str] = &[
+    "find",
+    "/",
+    "-mindepth",
+    "1",
+    "-maxdepth",
+    "1",
+    "-type",
+    "l",
+    "-xtype",
+    "d",
+    "-printf",
+    PATH_ROW_FORMAT,
+];
+
+/// The dnf configuration whose `[main]` section holds `install_weak_deps`.
+const DNF_CONF: &str = "/etc/dnf/dnf.conf";
+
+/// dnf 4's `install_weak_deps` when `dnf.conf` does not set it.
+const DNF_WEAK_DEPS_DEFAULT: bool = true;
+
+/// The `inspector` field of a base-fact scan warning.
+const BASELINE_WARNING_SOURCE: &str = "baseline";
 
 /// The nsenter prefix used to enter the host mount/UTS/IPC/net namespaces.
 const NSENTER_PREFIX: &[&str] = &["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--"];
@@ -244,14 +309,58 @@ pub fn extract_baseline(
 
     let packages = parse_nevra_output(&exec_result.stdout);
 
-    // 5. Explicit cleanup — disarm guard after successful rm.
+    // 5. Base facts, in the same container. Any failed read fails the
+    //    extraction, so a snapshot has every base fact or no baseline.
+    let in_container = |command: &[&str]| -> Result<String, ExtractionError> {
+        let mut args = vec!["podman", "exec", ctr_name.as_str()];
+        args.extend_from_slice(command);
+        let result = run_nsenter(executor, &args);
+        if result.success() {
+            Ok(result.stdout)
+        } else {
+            // Guard will rm on drop.
+            Err(container_failed(
+                ContainerStep::Exec,
+                image_ref,
+                source,
+                &result,
+            ))
+        }
+    };
+    let release = OsRelease::parse(&in_container(&["cat", "/etc/os-release"])?);
+    let passwd = in_container(&["getent", "passwd"])?;
+    let group = in_container(&["getent", "group"])?;
+    let directories = in_container(FIND_BASE_DIRECTORIES)?;
+    let top_level = in_container(FIND_TOP_LEVEL_LINKS)?;
+    let dnf_conf = in_container(&["cat", DNF_CONF])?;
+
+    let mut warnings = Vec::new();
+    let (users, refused_users) = parse_getent_ids(&passwd);
+    let (groups, refused_groups) = parse_getent_ids(&group);
+    let refused_accounts = refused_users + refused_groups;
+    if refused_accounts > 0 {
+        warnings.push(baseline_warning(format!(
+            "{refused_accounts} account entries in the base image were left out of its \
+             recorded accounts: inspectah cannot use their names"
+        )));
+    }
+    let (paths, refused_paths) = parse_path_rows(&[&directories, &top_level]);
+    if refused_paths > 0 {
+        warnings.push(baseline_warning(format!(
+            "{refused_paths} path entries in the base image were left out of its recorded \
+             directories: inspectah cannot read them"
+        )));
+    }
+    let installs_weak_deps = parse_install_weak_deps(&dnf_conf);
+
+    // 6. Explicit cleanup — disarm guard after successful rm.
     let rm_result = run_nsenter(executor, &["podman", "rm", "-f", &ctr_name]);
     if rm_result.success() {
         guard.disarm();
     }
     // If rm failed, guard will try again in drop — belt and suspenders.
 
-    // 6. Inspect image for digest (on the IMAGE, not container).
+    // 7. Inspect image for digest (on the IMAGE, not container).
     let digest = capture_image_digest(executor, image_ref)?;
 
     let extracted_at = chrono_now_utc();
@@ -261,9 +370,124 @@ pub fn extract_baseline(
             image_digest: digest,
             packages,
             extracted_at,
+            release,
+            accounts: BaseAccounts { users, groups },
+            paths,
+            installs_weak_deps,
         },
         source,
+        warnings,
     })
+}
+
+/// A scan warning about the base facts.
+fn baseline_warning(message: String) -> Warning {
+    Warning {
+        inspector: BASELINE_WARNING_SOURCE.into(),
+        message,
+        ..Default::default()
+    }
+}
+
+/// Names and ids from `getent passwd` or `getent group` output: field 1
+/// and field 3 of each `:`-separated line, the first line for a name
+/// listed twice. Returns the accounts and the
+/// count of lines left out, a name [`AccountName`] refuses or a line that
+/// is not an entry. The names left out are never returned.
+fn parse_getent_ids(output: &str) -> (BTreeMap<AccountName, u32>, usize) {
+    let mut ids = BTreeMap::new();
+    let mut refused = 0;
+    for line in output.lines().filter(|l| !l.is_empty()) {
+        let mut fields = line.split(':');
+        let entry = match (fields.next(), fields.nth(1)) {
+            (Some(name), Some(id)) => AccountName::parse(name).ok().zip(id.parse::<u32>().ok()),
+            _ => None,
+        };
+        match entry {
+            // `getent` lists an account once per database that holds it
+            // (`/etc/group` and the image's `/usr/lib/group`); a lookup
+            // by name answers the first, so the first is kept.
+            Some((name, id)) => {
+                ids.entry(name).or_insert(id);
+            }
+            None => refused += 1,
+        }
+    }
+    (ids, refused)
+}
+
+/// Base paths from [`PATH_ROW_FORMAT`] rows. A `d` row is a directory and
+/// an `l` row a link to one (`find -xtype d` kept only those). Returns the
+/// paths and the count of rows left out: a path [`Destination`] refuses or
+/// a row that does not parse, such as the second line of a name holding a
+/// newline.
+fn parse_path_rows(outputs: &[&str]) -> (BTreeMap<Destination, BasePath>, usize) {
+    let mut paths = BTreeMap::new();
+    let mut refused = 0;
+    for line in outputs
+        .iter()
+        .flat_map(|o| o.lines())
+        .filter(|l| !l.is_empty())
+    {
+        match parse_path_row(line) {
+            Some((path, base_path)) => {
+                paths.insert(path, base_path);
+            }
+            None => refused += 1,
+        }
+    }
+    (paths, refused)
+}
+
+/// One [`PATH_ROW_FORMAT`] row, or `None` when it does not parse.
+fn parse_path_row(line: &str) -> Option<(Destination, BasePath)> {
+    // The path is last, so a tab inside it stays part of it.
+    let fields: Vec<&str> = line.splitn(6, '\t').collect();
+    let [kind, mode, uid, gid, target, path] = fields[..] else {
+        return None;
+    };
+    let base_path = match kind {
+        "d" => BasePath::Directory {
+            mode: Mode::new(u16::from_str_radix(mode, 8).ok()?).ok()?,
+            uid: uid.parse().ok()?,
+            gid: gid.parse().ok()?,
+        },
+        "l" => BasePath::DirectoryLink {
+            target: target.to_string(),
+        },
+        _ => return None,
+    };
+    Some((Destination::new(path).ok()?, base_path))
+}
+
+/// `install_weak_deps` from `dnf.conf`'s `[main]` section, read as dnf 4
+/// reads a boolean (`1`, `yes`, `true`, `on` or their opposites, any
+/// case); [`DNF_WEAK_DEPS_DEFAULT`] when the key is absent or its value is
+/// none of those.
+fn parse_install_weak_deps(dnf_conf: &str) -> bool {
+    let mut in_main = false;
+    let mut value = DNF_WEAK_DEPS_DEFAULT;
+    for line in dnf_conf.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_main = line == "[main]";
+            continue;
+        }
+        if !in_main || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "install_weak_deps" {
+            continue;
+        }
+        match val.trim().to_ascii_lowercase().as_str() {
+            "1" | "yes" | "true" | "on" => value = true,
+            "0" | "no" | "false" | "off" => value = false,
+            _ => {}
+        }
+    }
+    value
 }
 
 /// Build the error for a failed container step.

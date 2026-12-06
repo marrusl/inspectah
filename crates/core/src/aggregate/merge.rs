@@ -2069,6 +2069,13 @@ pub fn merge_rpm_sections(
         result
     };
 
+    // ghost_paths: a path any host's packages list as `%ghost`.
+    let ghost_paths = sections
+        .iter()
+        .flatten()
+        .flat_map(|s| s.ghost_paths.iter().cloned())
+        .collect();
+
     // Closures for every package, from every host with leaf data that has
     // it. A package the fleet includes installs its dependencies, so
     // without its closure the fleet would read a dependency it excludes
@@ -2240,6 +2247,7 @@ pub fn merge_rpm_sections(
             baseline_suppressed,
             file_ownership,
             installed_groups: None,
+            ghost_paths,
         },
         repo_conflicts,
     ))

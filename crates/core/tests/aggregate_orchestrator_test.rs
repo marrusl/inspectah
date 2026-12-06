@@ -185,6 +185,10 @@ fn test_merge_selects_baseline_from_matching_host() {
         image_digest: "sha256:abc".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
     let s2 = make_snap_with_target("host-b", "quay.io/rhel:9.4");
 

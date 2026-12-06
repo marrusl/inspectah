@@ -996,6 +996,10 @@ fn leaf_snapshot(
         image_digest: "sha256:0".into(),
         packages: Default::default(),
         extracted_at: "2026-11-30T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
     snap.rpm = Some(RpmSection {
         baseline_package_names: Some(vec!["bash".into()]),

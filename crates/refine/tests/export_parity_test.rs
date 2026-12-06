@@ -1815,6 +1815,10 @@ fn containerfile_unmanaged_copy_paths_match_export_layout() {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
 
     // Create a source tarball with those files under unmanaged/.
@@ -1920,6 +1924,10 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
 
     // Create a source tarball with the RPM under repoless-packages/.
@@ -2036,6 +2044,10 @@ fn excluded_items_have_no_copy_and_only_the_cached_rpm_is_carried() {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
 
     // Create a source tarball with these items (even though they're excluded).

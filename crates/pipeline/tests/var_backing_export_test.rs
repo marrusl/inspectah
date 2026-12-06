@@ -1641,6 +1641,10 @@ fn scan_path(mut snap: InspectionSnapshot) -> InspectionSnapshot {
         image_digest: "sha256:0".into(),
         packages: Default::default(),
         extracted_at: "2026-11-30T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
     inspectah_pipeline::defaults::decide_host(&mut snap);
     snap

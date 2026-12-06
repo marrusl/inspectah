@@ -99,12 +99,15 @@ pub(crate) struct GhostQueryError {
 }
 
 /// Read the output of an `rpm -qa` run with [`RPM_FILE_FLAGS_FORMAT`]:
-/// `<package> <flags> '<path>'` and a line break, record after record.
+/// `<package> <flags> '<path>'` and a line break, record after record,
+/// handing each record's package, flags and decoded path to `visit`.
 /// Every record must parse. The package field holds no line break or
 /// quote, and the flags field only lowercase letters (none for a file
 /// with no flag, which leaves two spaces).
-pub(crate) fn parse_ghost_files(stdout: &str) -> Result<GhostQuery, GhostQueryError> {
-    let mut query = GhostQuery::default();
+fn read_records(
+    stdout: &str,
+    mut visit: impl FnMut(&str, &str, String),
+) -> Result<(), GhostQueryError> {
     let mut rest = stdout;
     let mut record = 0;
     while !rest.is_empty() {
@@ -123,22 +126,33 @@ pub(crate) fn parse_ghost_files(stdout: &str) -> Result<GhostQuery, GhostQueryEr
         rest = after
             .strip_prefix('\n')
             .ok_or(fail("the record does not end after its path"))?;
+        visit(package, flags, path);
+    }
+    Ok(())
+}
+
+/// The ghost files under `/etc`, and the packaged unit paths, in the
+/// output of an `rpm -qa` run with [`RPM_FILE_FLAGS_FORMAT`]
+/// ([`read_records`]).
+pub(crate) fn parse_ghost_files(stdout: &str) -> Result<GhostQuery, GhostQueryError> {
+    let mut query = GhostQuery::default();
+    read_records(stdout, |package, flags, path| {
         if path.starts_with(PACKAGED_UNIT_PREFIX) {
             query.packaged_units.insert(path);
-            continue;
+            return;
         }
         if !flags.contains(GHOST_FLAG) || !path.starts_with(ETC_PREFIX) {
-            continue;
+            return;
         }
         if path.chars().any(char::is_control) {
             query.refused.push(path);
-            continue;
+            return;
         }
         query.files.push(GhostFile {
             path,
             package: package.to_string(),
         });
-    }
+    })?;
     query
         .files
         .sort_by(|a, b| a.path.cmp(&b.path).then(a.package.cmp(&b.package)));
@@ -146,6 +160,26 @@ pub(crate) fn parse_ghost_files(stdout: &str) -> Result<GhostQuery, GhostQueryEr
     query.refused.sort();
     query.refused.dedup();
     Ok(query)
+}
+
+/// Every `%ghost` path under one of `prefixes` (each with its trailing
+/// slash) in the output of an `rpm -qa` run with [`RPM_FILE_FLAGS_FORMAT`],
+/// files and directories alike. A path holding a control character is
+/// left out: no export can stage it.
+pub(crate) fn ghost_paths_under(
+    stdout: &str,
+    prefixes: &[&str],
+) -> Result<BTreeSet<String>, GhostQueryError> {
+    let mut paths = BTreeSet::new();
+    read_records(stdout, |_, flags, path| {
+        if flags.contains(GHOST_FLAG)
+            && prefixes.iter().any(|p| path.starts_with(p))
+            && !path.chars().any(char::is_control)
+        {
+            paths.insert(path);
+        }
+    })?;
+    Ok(paths)
 }
 
 /// The string `shescape` quoted at the start of `text`, decoded, and what

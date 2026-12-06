@@ -104,6 +104,10 @@ pub fn single_host() -> InspectionSnapshot {
             baseline_package("openssl", "3.0.6", "1.el9"),
         ]),
         extracted_at: "2026-05-17T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
     snap.rpm = Some(RpmSection {
         packages_added: vec![
@@ -263,6 +267,10 @@ pub fn vendor_repo(included: bool) -> InspectionSnapshot {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
     let member = |name: &str| PackageEntry {
         disposition: Disposition::from_bool(included),

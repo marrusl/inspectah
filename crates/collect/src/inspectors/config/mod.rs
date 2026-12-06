@@ -4,7 +4,7 @@ pub(crate) mod admit;
 mod audit_rules;
 pub mod classify;
 mod collector;
-mod ghost;
+pub(crate) mod ghost;
 pub mod rpmva;
 pub mod walk;
 

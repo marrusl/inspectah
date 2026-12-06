@@ -96,6 +96,10 @@ fn baseline(names: &[&str]) -> BaselineData {
             })
             .collect(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     }
 }
 

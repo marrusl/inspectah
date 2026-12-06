@@ -59,14 +59,20 @@ fn package_based_source() -> SourceSystem {
 }
 
 fn minimal_mock() -> MockExecutor {
-    MockExecutor::new().with_command(
-        "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
-        ExecResult {
-            stdout: "0:bash-5.2.26-3.el9.x86_64\n".into(),
-            exit_code: 0,
-            ..Default::default()
-        },
-    )
+    MockExecutor::new()
+        .with_command(
+            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+            ExecResult {
+                stdout: "0:bash-5.2.26-3.el9.x86_64\n".into(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        )
+        // The file-flags query: no %ghost path.
+        .with_command(
+            "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]",
+            ExecResult::default(),
+        )
 }
 
 /// Build a snapshot with services Degraded — partial data present.
@@ -735,6 +741,11 @@ fn wave2_rpm_mock(exec: MockExecutor) -> MockExecutor {
             exit_code: 0,
             ..Default::default()
         },
+    )
+    // The file-flags query: no %ghost path.
+    .with_command(
+        "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]",
+        ExecResult::default(),
     )
 }
 

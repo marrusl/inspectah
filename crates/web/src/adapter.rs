@@ -2699,6 +2699,10 @@ mod tests {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         });
         snap.rpm = Some(RpmSection {
             packages_added: vec![
@@ -3257,6 +3261,10 @@ mod tests {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         });
         snap.rpm = Some(RpmSection {
             packages_added: vec![
@@ -3330,6 +3338,10 @@ mod tests {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         });
         snap.rpm = Some(RpmSection {
             packages_added: vec![

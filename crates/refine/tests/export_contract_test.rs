@@ -90,6 +90,10 @@ fn test_snapshot() -> InspectionSnapshot {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
     snap
 }
@@ -474,6 +478,10 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
 
     let mut session = RefineSession::new(snap);
@@ -780,6 +788,10 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
 
     let mut session = RefineSession::new(snap);

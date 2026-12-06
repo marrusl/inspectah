@@ -2330,6 +2330,10 @@ mod tests {
             image_digest: "sha256:abc123".into(),
             packages: Default::default(),
             extracted_at: "2026-06-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         });
         let html = render_report(&snap, &RenderContext { target: None });
         assert!(

@@ -21,7 +21,7 @@ expression: value
     "os_id": "rhel",
     "os_name": "Red Hat Enterprise Linux 9.4 (Plow)",
     "os_version": "",
-    "schema_version": 36,
+    "schema_version": 37,
     "system_type": "unknown"
   },
   "policy": {

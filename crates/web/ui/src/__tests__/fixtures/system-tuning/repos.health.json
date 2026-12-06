@@ -1,12 +1,12 @@
 {
   "aggregate": null,
-  "completeness": "partial",
+  "completeness": "complete",
   "host": {
     "hostname": "",
     "os_id": "rhel",
     "os_name": "Red Hat Enterprise Linux",
     "os_version": "9.4",
-    "schema_version": 36,
+    "schema_version": 37,
     "system_type": "package-mode"
   },
   "policy": {

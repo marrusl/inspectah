@@ -204,6 +204,10 @@ mod tests {
             image_digest: "sha256:abc123".to_string(),
             packages: baseline_packages.clone(),
             extracted_at: "2026-05-17T00:00:00Z".to_string(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         };
 
         // Convert BaselinePackageEntry -> classifier's HashMap<String, PackageEntry>

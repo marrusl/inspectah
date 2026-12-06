@@ -1004,14 +1004,20 @@ mod tests {
 0:bash-5.2.26-3.el9.x86_64
 0:httpd-2.4.57-5.el9.x86_64
 ";
-        MockExecutor::new().with_command(
-            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
-            ExecResult {
-                stdout: rpm_qa_output.into(),
-                exit_code: 0,
-                ..Default::default()
-            },
-        )
+        MockExecutor::new()
+            .with_command(
+                "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+                ExecResult {
+                    stdout: rpm_qa_output.into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            )
+            // The file-flags query: no %ghost path.
+            .with_command(
+                "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]",
+                ExecResult::default(),
+            )
     }
 
     #[test]

@@ -448,6 +448,10 @@ mod tests {
             image_digest: "sha256:abc123def456".into(),
             packages: HashMap::new(),
             extracted_at: "2026-05-18T14:32:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         }
     }
 

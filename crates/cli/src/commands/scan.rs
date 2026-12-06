@@ -184,32 +184,10 @@ fn detect_source_system(
     let os_release_content = executor
         .read_file(std::path::Path::new("/etc/os-release"))
         .context("failed to read /etc/os-release")?;
-    let os_release = parse_os_release(&os_release_content);
+    let os_release = OsRelease::parse(&os_release_content);
 
     // Phase 1: only package-based systems. bootc/rpm-ostree detection is Phase 2.
     Ok(SourceSystem::PackageBased { os_release })
-}
-
-/// Parse os-release key=value format.
-fn parse_os_release(content: &str) -> OsRelease {
-    let mut os = OsRelease::default();
-    for line in content.lines() {
-        let line = line.trim();
-        if let Some((key, val)) = line.split_once('=') {
-            let val = val.trim_matches('"');
-            match key {
-                "NAME" => os.name = val.to_string(),
-                "VERSION_ID" => os.version_id = val.to_string(),
-                "VERSION" => os.version = val.to_string(),
-                "ID" => os.id = val.to_string(),
-                "ID_LIKE" => os.id_like = val.to_string(),
-                "PRETTY_NAME" => os.pretty_name = val.to_string(),
-                "VARIANT_ID" => os.variant_id = val.to_string(),
-                _ => {}
-            }
-        }
-    }
-    os
 }
 
 /// Get hostname for tarball naming.
@@ -515,6 +493,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     let mode = detect_mode(args.progress.as_ref());
 
     // Step 3: Extract baseline
+    let mut baseline_warnings = Vec::new();
     let baseline_data = match &normalized_ref {
         Some(norm) => {
             eprintln!("Preparing baseline image {}...", norm.as_str());
@@ -624,6 +603,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             // Summary line: says whether the image was pulled or used from
             // local storage, so a stored copy is not reported as a pull.
             let data = extracted.data;
+            baseline_warnings = extracted.warnings;
             let blob_count = pull_progress::count_completed_blobs(&collected_lines);
             eprintln!(
                 "{}",
@@ -763,6 +743,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     // Set Phase 6 fields on snapshot
     snapshot.target_image = target_image;
     snapshot.baseline = baseline_data;
+    snapshot.warnings.extend(baseline_warnings);
     // Set sensitivity metadata from CLI flags
     snapshot.sensitive_snapshot =
         has_password_hashes || has_ssh_keys || has_subscription || args.no_redaction;
@@ -1309,7 +1290,7 @@ PRETTY_NAME="Red Hat Enterprise Linux 9.4 (Plow)"
 VERSION="9.4 (Plow)"
 VARIANT_ID="workstation"
 "#;
-        let os = parse_os_release(content);
+        let os = OsRelease::parse(content);
         assert_eq!(os.name, "Red Hat Enterprise Linux");
         assert_eq!(os.version_id, "9.4");
         assert_eq!(os.id, "rhel");
@@ -1321,7 +1302,7 @@ VARIANT_ID="workstation"
     #[test]
     fn test_parse_os_release_minimal() {
         let content = "ID=fedora\nVERSION_ID=40\n";
-        let os = parse_os_release(content);
+        let os = OsRelease::parse(content);
         assert_eq!(os.id, "fedora");
         assert_eq!(os.version_id, "40");
         assert_eq!(os.name, "");

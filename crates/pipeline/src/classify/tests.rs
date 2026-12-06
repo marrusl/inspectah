@@ -371,6 +371,10 @@ mod package_classification {
                 image_digest: "sha256:test".to_string(),
                 packages: pkgs,
                 extracted_at: "2026-01-01T00:00:00Z".to_string(),
+                release: Default::default(),
+                accounts: Default::default(),
+                paths: Default::default(),
+                installs_weak_deps: true,
             }
         });
         InspectionSnapshot {
@@ -569,6 +573,10 @@ mod package_classification {
                 image_digest: "sha256:abc".to_string(),
                 packages: pkgs,
                 extracted_at: "2026-01-01T00:00:00Z".to_string(),
+                release: Default::default(),
+                accounts: Default::default(),
+                paths: Default::default(),
+                installs_weak_deps: true,
             }),
             ..Default::default()
         };
@@ -1053,6 +1061,10 @@ mod package_classification {
                 image_digest: "sha256:test".into(),
                 packages: std::collections::HashMap::new(),
                 extracted_at: "2026-01-01T00:00:00Z".into(),
+                release: Default::default(),
+                accounts: Default::default(),
+                paths: Default::default(),
+                installs_weak_deps: true,
             }),
             ..Default::default()
         };
@@ -1159,6 +1171,10 @@ mod anaconda_classification {
                 image_digest: "sha256:test".to_string(),
                 packages: pkgs,
                 extracted_at: "2026-01-01T00:00:00Z".to_string(),
+                release: Default::default(),
+                accounts: Default::default(),
+                paths: Default::default(),
+                installs_weak_deps: true,
             }
         });
         InspectionSnapshot {

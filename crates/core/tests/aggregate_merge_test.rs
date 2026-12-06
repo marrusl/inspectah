@@ -6131,3 +6131,31 @@ mod machine_state_carve_out {
         assert_eq!(p.unread_hosts, names(&["charlie"]));
     }
 }
+
+/// A fleet's `ghost_paths` is the union of its hosts': a package on any
+/// host that lists a directory only as `%ghost` does not create it.
+#[test]
+fn merge_rpm_ghost_paths_union() {
+    let host = |paths: &[&str]| RpmSection {
+        ghost_paths: paths.iter().map(|p| p.to_string()).collect(),
+        ..Default::default()
+    };
+    let hostnames: Vec<String> = vec!["h1".into(), "h2".into(), "h3".into()];
+    let (result, _) = merge_rpm_sections(
+        vec![
+            Some(host(&["/etc/sssd", "/opt/app/state"])),
+            Some(host(&["/etc/sssd", "/usr/local/share/app"])),
+            None,
+        ],
+        3,
+        &hostnames,
+        Some(0),
+        &inspectah_core::aggregate::merge::ClassPaths::default(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        result.ghost_paths.into_iter().collect::<Vec<_>>(),
+        ["/etc/sssd", "/opt/app/state", "/usr/local/share/app"]
+    );
+}

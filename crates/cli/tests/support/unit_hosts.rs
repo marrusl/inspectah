@@ -55,6 +55,10 @@ const RPM_QA: &str = "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEAS
 /// The `rpm -qa` query the RPM inspector lists owned paths with: a
 /// `@@<package>` line, then one owned path per line.
 const RPM_FILE_OWNERSHIP: &str = "rpm -qa --queryformat @@%{NAME}\\n[%{FILENAMES}\\n]";
+/// The `rpm -qa` query the RPM and config inspectors list `%ghost` paths
+/// with; this host has none.
+const RPM_FILE_FLAGS: &str =
+    "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]";
 /// The query the units inspector asks a vendor unit file's owner with,
 /// before the path.
 const RPM_QF: &str = "rpm -qf --queryformat %{NAME}\n";
@@ -393,6 +397,10 @@ impl UnitHost {
                 })
                 .collect(),
             extracted_at: "2026-11-14T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         })
     }
 
@@ -587,6 +595,7 @@ impl UnitHost {
             .with_command(RPM_QA, ok(&installed))
             .with_command("rpm -Va", rpm_va)
             .with_command(RPM_FILE_OWNERSHIP, ok(&ownership))
+            .with_command(RPM_FILE_FLAGS, ok(""))
             .with_command(LIST_UNIT_FILES, ok(&listing))
             .with_command_prefix(DNF_SOURCE_REPO, ok(&source_repos))
             // The refresh finishes, so the repo-less pass runs its

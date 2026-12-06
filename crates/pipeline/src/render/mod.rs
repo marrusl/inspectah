@@ -857,6 +857,7 @@ mod tests {
             leaf_total_hosts: _,           // a count
             file_ownership: _,             // package names and paths
             installed_groups: _,           // group and package names
+            ghost_paths: _,                // packaged paths
         } = RpmSection::default();
         let ConfigSection {
             files: _,    // classified above

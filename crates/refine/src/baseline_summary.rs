@@ -107,6 +107,10 @@ mod tests {
             image_digest: "sha256:abc123".into(),
             packages: pkgs,
             extracted_at: "2026-05-17T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         });
         snap.rpm = Some(RpmSection {
             baseline_package_names: Some(vec!["bash".into()]),

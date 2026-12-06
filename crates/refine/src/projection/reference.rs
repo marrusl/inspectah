@@ -1096,6 +1096,10 @@ mod tests {
                 image_digest: "sha256:test".to_string(),
                 packages: HashMap::new(),
                 extracted_at: "2024-01-01T00:00:00Z".to_string(),
+                release: Default::default(),
+                accounts: Default::default(),
+                paths: Default::default(),
+                installs_weak_deps: true,
             }),
             ..Default::default()
         };
@@ -1146,6 +1150,10 @@ mod tests {
                 image_digest: "sha256:test".to_string(),
                 packages: HashMap::new(),
                 extracted_at: "2024-01-01T00:00:00Z".to_string(),
+                release: Default::default(),
+                accounts: Default::default(),
+                paths: Default::default(),
+                installs_weak_deps: true,
             }),
             ..Default::default()
         };

@@ -227,6 +227,10 @@ fn baseline() -> BaselineData {
         image_digest: "sha256:0000".into(),
         packages,
         extracted_at: "2026-11-09T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     }
 }
 

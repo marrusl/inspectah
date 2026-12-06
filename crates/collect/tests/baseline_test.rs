@@ -4,10 +4,18 @@
 //! including happy path, command ordering, cleanup behavior,
 //! digest capture, and mixed-arch keying.
 
-use inspectah_collect::baseline::{ContainerStep, ExtractionError, ImageSource, extract_baseline};
+use inspectah_collect::baseline::{
+    ContainerStep, ExtractedBaseline, ExtractionError, ImageSource, extract_baseline,
+};
 use inspectah_collect::executor::mock::MockExecutor;
-use inspectah_core::baseline::NormalizedImageRef;
-use inspectah_core::traits::executor::ExecResult;
+use inspectah_core::baseline::{BasePath, NormalizedImageRef};
+use inspectah_core::traits::executor::{ExecResult, Executor, FileKind, FileMagic, FileMetadata};
+use inspectah_core::types::account_name::AccountName;
+use inspectah_core::types::destination::Destination;
+use inspectah_core::types::ownership::Mode;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const TEST_IMAGE: &str = "registry.redhat.io/rhel9/rhel-bootc:9.4";
 
@@ -120,14 +128,20 @@ fn baseline_command_ordering() {
     assert!(result.is_ok());
 
     let log = mock.command_log();
-    // Verify ordering: which, image exists, pull, create, start, exec, rm,
-    // inspect.
+    // Verify ordering: which, image exists, pull, create, start, exec of
+    // rpm and the six base reads, rm, inspect.
     let expected = [
         "which podman",
         "podman image exists",
         "podman pull",
         "podman create",
         "podman start",
+        "podman exec",
+        "podman exec",
+        "podman exec",
+        "podman exec",
+        "podman exec",
+        "podman exec",
         "podman exec",
         "podman rm -f",
         "podman inspect",
@@ -152,9 +166,9 @@ fn baseline_command_ordering() {
     );
     // The inspect is on the IMAGE ref, not the container name.
     assert!(
-        log[7].contains(TEST_IMAGE),
+        log[13].contains(TEST_IMAGE),
         "inspect should target the image, got: {}",
-        log[7]
+        log[13]
     );
 }
 
@@ -596,5 +610,340 @@ fn baseline_container_step_failure_names_the_step_and_image_source() {
                 ),
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Base facts: release, accounts, directories, weak dependencies
+// ---------------------------------------------------------------------------
+
+/// The container name every command reaches the mock with: extraction
+/// names the container `inspectah-baseline-<seconds>`, and
+/// [`NamedContainerExecutor`] rewrites the suffix so each base read has
+/// one exact key.
+const CONTAINER: &str = "inspectah-baseline-ctr";
+
+/// Each base read after `rpm -qa`, by the step name the failure test
+/// uses, with the command it runs in the container and the fixture file
+/// that holds its recorded output.
+const BASE_READS: &[(&str, &str, &str)] = &[
+    ("os-release", "cat /etc/os-release", "os-release"),
+    ("getent passwd", "getent passwd", "passwd"),
+    ("getent group", "getent group", "group"),
+    (
+        "find /etc",
+        "find /etc /opt /usr/local -xdev ( -type d -o ( -type l -xtype d ) ) \
+         -printf %y\\t%m\\t%U\\t%G\\t%l\\t%p\\n",
+        "paths.tsv",
+    ),
+    (
+        "find /",
+        "find / -mindepth 1 -maxdepth 1 -type l -xtype d -printf %y\\t%m\\t%U\\t%G\\t%l\\t%p\\n",
+        "toplevel.tsv",
+    ),
+    ("dnf.conf", "cat /etc/dnf/dnf.conf", "dnf.conf"),
+];
+
+/// Wraps the mock executor so the timestamped container name reaches it
+/// as [`CONTAINER`]. Everything else is passed through unchanged.
+struct NamedContainerExecutor(MockExecutor);
+
+impl NamedContainerExecutor {
+    /// Whether some command the extraction ran contains `needle`.
+    fn ran(&self, needle: &str) -> bool {
+        self.0.command_log().iter().any(|c| c.contains(needle))
+    }
+}
+
+fn rename_container(args: &[&str]) -> Vec<String> {
+    args.iter()
+        .map(|a| {
+            if a.starts_with("inspectah-baseline-") {
+                CONTAINER.to_string()
+            } else {
+                a.to_string()
+            }
+        })
+        .collect()
+}
+
+impl Executor for NamedContainerExecutor {
+    fn run(&self, cmd: &str, args: &[&str]) -> ExecResult {
+        let args = rename_container(args);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.0.run(cmd, &args)
+    }
+    fn run_with_timeout(&self, cmd: &str, args: &[&str], timeout: Duration) -> ExecResult {
+        let args = rename_container(args);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.0.run_with_timeout(cmd, &args, timeout)
+    }
+    fn run_with_line_callback(
+        &self,
+        cmd: &str,
+        args: &[&str],
+        on_stderr_line: &mut dyn FnMut(&str),
+    ) -> ExecResult {
+        let args = rename_container(args);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.0.run_with_line_callback(cmd, &args, on_stderr_line)
+    }
+    fn read_file(&self, path: &Path) -> io::Result<String> {
+        self.0.read_file(path)
+    }
+    fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
+        self.0.file_magic(path)
+    }
+    fn file_exists(&self, path: &Path) -> bool {
+        self.0.file_exists(path)
+    }
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
+        self.0.read_dir(path)
+    }
+    fn read_dir_strict(&self, path: &Path) -> io::Result<Vec<String>> {
+        self.0.read_dir_strict(path)
+    }
+    fn read_link(&self, path: &Path) -> io::Result<String> {
+        self.0.read_link(path)
+    }
+    fn file_kind(&self, path: &Path) -> io::Result<FileKind> {
+        self.0.file_kind(path)
+    }
+    fn host_root(&self) -> &Path {
+        self.0.host_root()
+    }
+    fn resolve_final_target(&self, path: &Path) -> io::Result<PathBuf> {
+        self.0.resolve_final_target(path)
+    }
+    fn file_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        self.0.file_metadata(path)
+    }
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        self.0.symlink_metadata(path)
+    }
+}
+
+/// The key the mock answers for `command` run in the baseline container.
+fn exec_key(command: &str) -> String {
+    format!("nsenter -t 1 -m -u -i -n -- podman exec {CONTAINER} {command}")
+}
+
+/// One recorded base read from the repository's baseline fixtures.
+// Reads the repository's recorded fixtures, not host files.
+#[allow(clippy::disallowed_methods)]
+fn fixture(release: &str, file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/fixtures/baseline")
+        .join(release)
+        .join(file);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The happy mock with every base read answered: from `release`'s
+/// fixtures, except the steps `answers` overrides.
+fn base_facts_mock(release: &str, answers: &[(&str, ExecResult)]) -> NamedContainerExecutor {
+    let mut mock = happy_mock().with_command(
+        &exec_key(
+            "rpm -qa --queryformat %{NAME}\\t%{EPOCH}\\t%{VERSION}\\t%{RELEASE}\\t%{ARCH}\\n",
+        ),
+        ok_with_stdout(NEVRA_OUTPUT),
+    );
+    for (step, command, file) in BASE_READS {
+        let result = answers
+            .iter()
+            .find(|(s, _)| s == step)
+            .map(|(_, r)| r.clone())
+            .unwrap_or_else(|| ok_with_stdout(&fixture(release, file)));
+        mock = mock.with_command(&exec_key(command), result);
+    }
+    NamedContainerExecutor(mock)
+}
+
+/// Extraction against `release`'s recorded base reads.
+fn extract_with_fixture(release: &str) -> Result<ExtractedBaseline, ExtractionError> {
+    let exec = base_facts_mock(release, &[]);
+    let normalized = NormalizedImageRef::from_validated(TEST_IMAGE.to_string());
+    extract_baseline(&exec, &normalized, &mut |_| {})
+}
+
+/// Extraction where the base read `step` fails, with the executor that
+/// ran it.
+fn extract_failing_at(
+    step: &str,
+) -> (
+    Result<ExtractedBaseline, ExtractionError>,
+    NamedContainerExecutor,
+) {
+    assert!(
+        BASE_READS.iter().any(|(s, _, _)| *s == step),
+        "no base read named {step}"
+    );
+    let exec = base_facts_mock("rhel-10.2", &[(step, fail_result("Error: exec broke"))]);
+    let normalized = NormalizedImageRef::from_validated(TEST_IMAGE.to_string());
+    let result = extract_baseline(&exec, &normalized, &mut |_| {});
+    (result, exec)
+}
+
+fn name(account: &str) -> AccountName {
+    AccountName::parse(account).unwrap()
+}
+
+fn dest(path: &str) -> Destination {
+    Destination::new(path).unwrap()
+}
+
+#[test]
+fn extraction_reads_base_facts_rhel10() {
+    let data = extract_with_fixture("rhel-10.2").unwrap().data;
+    assert_eq!(data.release.version_id, "10.2");
+    assert_eq!(data.release.id, "rhel");
+    assert_eq!(data.release_label(), "RHEL 10.2");
+    assert!(data.accounts.groups.contains_key(&name("sssd")));
+    assert_eq!(data.accounts.users[&name("nfsnobody")], 65534);
+    assert_eq!(data.accounts.users[&name("root")], 0);
+    assert_eq!(data.accounts.users.len(), 38);
+    // 67 lines, five of them (`adm`, `wheel`, ...) listed again from the
+    // image's `/usr/lib/group` with the same id.
+    assert_eq!(data.accounts.groups.len(), 62);
+    assert_eq!(
+        data.paths[&dest("/etc/sssd")],
+        BasePath::Directory {
+            mode: Mode::new(0o750).unwrap(),
+            uid: 0,
+            gid: 993
+        }
+    );
+    assert!(data.installs_weak_deps);
+    // Every row of both finds, none dropped.
+    assert_eq!(data.paths.len(), 658 + 6);
+}
+
+#[test]
+fn extraction_reads_base_facts_rhel9() {
+    let extracted = extract_with_fixture("rhel-9.8").unwrap();
+    assert!(extracted.warnings.is_empty(), "{:?}", extracted.warnings);
+    let data = extracted.data;
+    assert_eq!(data.release_label(), "RHEL 9.8");
+    assert_eq!(
+        data.paths[&dest("/etc/sssd")],
+        BasePath::Directory {
+            mode: Mode::new(0o700).unwrap(),
+            uid: 995,
+            gid: 993
+        }
+    );
+    assert_eq!(
+        data.paths[&dest("/etc/ssl/certs")],
+        BasePath::DirectoryLink {
+            target: "/etc/pki/tls/certs".into()
+        }
+    );
+    assert_eq!(data.paths.len(), 721 + 6);
+}
+
+/// The fixtures' top-level links are `/sbin`, `/lib64`, `/lib`, `/bin`,
+/// `/root` and `/ostree` on both bases. `/srv` and `/home` point into
+/// `/var` directories the image does not ship, so `-xtype d` leaves them
+/// out of the recorded output.
+#[test]
+fn extraction_records_top_level_links() {
+    for release in ["rhel-9.8", "rhel-10.2"] {
+        let data = extract_with_fixture(release).unwrap().data;
+        assert!(
+            matches!(&data.paths[&dest("/root")],
+                BasePath::DirectoryLink { target } if target == "var/roothome"),
+            "{release}"
+        );
+        assert!(
+            matches!(&data.paths[&dest("/bin")],
+                BasePath::DirectoryLink { target } if target == "usr/bin"),
+            "{release}"
+        );
+    }
+}
+
+#[test]
+fn extraction_step_failure_leaves_no_baseline() {
+    for step in [
+        "os-release",
+        "getent passwd",
+        "getent group",
+        "find /etc",
+        "find /",
+        "dnf.conf",
+    ] {
+        let (result, exec) = extract_failing_at(step);
+        match result {
+            Err(ExtractionError::ContainerFailed {
+                step: ContainerStep::Exec,
+                reason,
+                ..
+            }) => assert_eq!(reason, "Error: exec broke", "{step}"),
+            other => panic!("{step}: expected an exec failure, got {other:?}"),
+        }
+        assert!(exec.ran("podman rm -f"), "{step}: container removed");
+        assert!(!exec.ran("podman inspect"), "{step}: no digest read");
+    }
+}
+
+#[test]
+fn weak_dependencies_follow_dnf_conf() {
+    for (conf, expected) in [
+        ("[main]\ngpgcheck=1\n", true),
+        ("[main]\ninstall_weak_deps=False\n", false),
+        ("[main]\ninstall_weak_deps = 0\n", false),
+        ("[main]\ninstall_weak_deps=no\n", false),
+        ("[main]\ninstall_weak_deps=True\n", true),
+        ("[main]\ninstall_weak_deps=1\n", true),
+        // Only `[main]` sets dnf's own options.
+        ("[main]\n[other]\ninstall_weak_deps=False\n", true),
+        ("[main]\n# install_weak_deps=False\n", true),
+    ] {
+        let exec = base_facts_mock("rhel-10.2", &[("dnf.conf", ok_with_stdout(conf))]);
+        let normalized = NormalizedImageRef::from_validated(TEST_IMAGE.to_string());
+        let data = extract_baseline(&exec, &normalized, &mut |_| {})
+            .unwrap()
+            .data;
+        assert_eq!(data.installs_weak_deps, expected, "{conf:?}");
+    }
+}
+
+/// A name `AccountName` refuses is left out, and the warning gives the
+/// count, never the name.
+#[test]
+fn refused_account_names_are_counted_not_named() {
+    let passwd = "root:x:0:0:root:/root:/bin/bash\nbad name:x:5000:5000::/:/sbin/nologin\n-dash:x:5001:5001::/:/sbin/nologin\n";
+    let exec = base_facts_mock("rhel-10.2", &[("getent passwd", ok_with_stdout(passwd))]);
+    let normalized = NormalizedImageRef::from_validated(TEST_IMAGE.to_string());
+    let extracted = extract_baseline(&exec, &normalized, &mut |_| {}).unwrap();
+    assert_eq!(
+        extracted.data.accounts.users.keys().collect::<Vec<_>>(),
+        [&name("root")]
+    );
+    assert_eq!(extracted.warnings.len(), 1, "{:?}", extracted.warnings);
+    let message = &extracted.warnings[0].message;
+    assert!(message.contains('2'), "{message}");
+    assert!(
+        !message.contains("bad name") && !message.contains("-dash"),
+        "{message}"
+    );
+}
+
+#[test]
+fn base_reads_run_between_rpm_and_rm() {
+    let exec = base_facts_mock("rhel-10.2", &[]);
+    let normalized = NormalizedImageRef::from_validated(TEST_IMAGE.to_string());
+    extract_baseline(&exec, &normalized, &mut |_| {}).unwrap();
+    let log = exec.0.command_log();
+    let pos = |needle: &str| {
+        log.iter()
+            .position(|c| c.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} not run: {log:?}"))
+    };
+    let rpm = pos("rpm -qa");
+    let rm = pos("podman rm -f");
+    for (_, command, _) in BASE_READS {
+        let at = pos(&exec_key(command));
+        assert!(rpm < at && at < rm, "{command}: {log:?}");
     }
 }

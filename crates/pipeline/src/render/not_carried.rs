@@ -1134,6 +1134,10 @@ mod tests {
                 .into_iter()
                 .collect(),
                 extracted_at: "2026-11-30T00:00:00Z".into(),
+                release: Default::default(),
+                accounts: Default::default(),
+                paths: Default::default(),
+                installs_weak_deps: true,
             });
             let rpm = snap.rpm.as_mut().expect("rpm section");
             let pkg = rpm

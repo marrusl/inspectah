@@ -50,6 +50,10 @@ fn host(hostname: &str, extra_leaf: &str) -> InspectionSnapshot {
             image_digest: "sha256:0".into(),
             packages: Default::default(),
             extracted_at: "2026-11-30T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         }),
         ..Default::default()
     };

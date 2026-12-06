@@ -129,6 +129,32 @@ fn a_ghost_sssd_conf_is_carried_with_its_mode_on_both_export_paths() {
     }
 }
 
+/// A package listing `/etc/sssd` itself as `%ghost` does not create the
+/// directory. The RPM section records it in `rpm.ghost_paths` from its own
+/// run of the file-flags query, beside the `%ghost` files; the config
+/// branch still carries the ghost `sssd.conf` as before.
+#[test]
+fn a_ghost_directory_reaches_rpm_ghost_paths_and_config_still_carries_ghost_files() {
+    let snap = scan(sssd_host().ghost("sssd-common", "g", "/etc/sssd"));
+
+    let rpm = snap.rpm.as_ref().expect("the rpm section is present");
+    assert!(
+        rpm.ghost_paths.contains("/etc/sssd"),
+        "{:?}",
+        rpm.ghost_paths
+    );
+    assert!(rpm.ghost_paths.contains("/etc/sssd/sssd.conf"));
+    assert!(rpm.ghost_paths.contains("/etc/machine-id"));
+    assert!(
+        entry(&snap, "/etc/sssd/sssd.conf").is_some(),
+        "the ghost sssd.conf is still collected"
+    );
+    assert!(
+        entry(&snap, "/etc/sssd").is_none(),
+        "a ghost directory is not a config file"
+    );
+}
+
 /// With `sssd.conf` excluded in refine, the export neither copies it nor
 /// changes its mode.
 #[test]

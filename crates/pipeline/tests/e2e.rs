@@ -47,14 +47,20 @@ fn build_full_rpm_mock_executor() -> MockExecutor {
 0:curl-8.2.1-1.el9.x86_64
 0:openssl-3.0.7-18.el9.x86_64
 ";
-    MockExecutor::new().with_command(
-        "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
-        ExecResult {
-            stdout: rpm_qa_output.into(),
-            exit_code: 0,
-            ..Default::default()
-        },
-    )
+    MockExecutor::new()
+        // The file-flags query: no %ghost path.
+        .with_command(
+            "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]",
+            ExecResult::default(),
+        )
+        .with_command(
+            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+            ExecResult {
+                stdout: rpm_qa_output.into(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        )
 }
 
 /// Build source as owned local; callers pass source + executor separately.

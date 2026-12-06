@@ -47,14 +47,20 @@ fn bootc_source() -> SourceSystem {
 }
 
 fn minimal_mock() -> MockExecutor {
-    MockExecutor::new().with_command(
-        "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
-        ExecResult {
-            stdout: "0:bash-5.2.26-3.el9.x86_64\n".into(),
-            exit_code: 0,
-            ..Default::default()
-        },
-    )
+    MockExecutor::new()
+        .with_command(
+            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+            ExecResult {
+                stdout: "0:bash-5.2.26-3.el9.x86_64\n".into(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        )
+        // The file-flags query: no %ghost path.
+        .with_command(
+            "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]",
+            ExecResult::default(),
+        )
 }
 
 // ---------------------------------------------------------------------------
@@ -473,14 +479,20 @@ fn three_wave_model_rpm_runs_in_wave1() {
 0:bash-5.2.26-3.el9.x86_64
 0:httpd-2.4.57-5.el9.x86_64
 ";
-    let exec = MockExecutor::new().with_command(
-        "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
-        ExecResult {
-            stdout: rpm_qa_output.into(),
-            exit_code: 0,
-            ..Default::default()
-        },
-    );
+    let exec = MockExecutor::new()
+        .with_command(
+            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+            ExecResult {
+                stdout: rpm_qa_output.into(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        )
+        // The file-flags query: no %ghost path.
+        .with_command(
+            "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]",
+            ExecResult::default(),
+        );
 
     let source = package_based_source();
     let inspectors: Vec<Box<dyn Inspector>> = vec![Box::new(RpmInspector::new())];

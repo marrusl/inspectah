@@ -41,6 +41,10 @@ fn test_source_repo_proof_rust_collector_path() {
         image_digest: "sha256:test".into(),
         packages: std::collections::HashMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
 
     let session = RefineSession::new(snap);

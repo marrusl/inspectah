@@ -55,6 +55,10 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
         image_digest: "sha256:deadbeef1234".to_string(),
         packages,
         extracted_at: "2026-05-17T00:00:00Z".to_string(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
     snap.rpm = Some(RpmSection {
         baseline_package_names: Some(vec!["bash".into(), "systemd".into()]),

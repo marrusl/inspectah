@@ -705,6 +705,13 @@ pub struct RpmSection {
     pub file_ownership: Vec<FileOwnershipEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_groups: Option<Vec<InstalledGroup>>,
+    /// The paths under `/etc`, `/opt` and `/usr/local` some package lists
+    /// as `%ghost`, from the file-flags query. A package that lists a
+    /// directory only as `%ghost` does not create it. Empty when the query
+    /// failed, which the section's degraded reason says; a fleet holds the
+    /// union of its hosts' sets.
+    #[serde(default)]
+    pub ghost_paths: BTreeSet<String>,
 }
 
 impl RpmSection {

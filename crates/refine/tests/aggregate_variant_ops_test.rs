@@ -1819,6 +1819,10 @@ fn repo_toggles_follow_the_selected_repo_file_version() {
         image_digest: "sha256:test".into(),
         packages: Default::default(),
         extracted_at: "2026-11-30T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
 
     let mut session = RefineSession::new(snap);

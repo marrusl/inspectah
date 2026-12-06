@@ -18,6 +18,33 @@ pub struct OsRelease {
     pub variant_id: String,
 }
 
+impl OsRelease {
+    /// Parse an os-release file's `KEY=value` lines. Unknown keys are
+    /// ignored and surrounding double quotes are stripped. The host's
+    /// `/etc/os-release` and the base image's are read with this one
+    /// parser.
+    pub fn parse(content: &str) -> Self {
+        let mut os = Self::default();
+        for line in content.lines() {
+            let line = line.trim();
+            if let Some((key, val)) = line.split_once('=') {
+                let val = val.trim_matches('"');
+                match key {
+                    "NAME" => os.name = val.to_string(),
+                    "VERSION_ID" => os.version_id = val.to_string(),
+                    "VERSION" => os.version = val.to_string(),
+                    "ID" => os.id = val.to_string(),
+                    "ID_LIKE" => os.id_like = val.to_string(),
+                    "PRETTY_NAME" => os.pretty_name = val.to_string(),
+                    "VARIANT_ID" => os.variant_id = val.to_string(),
+                    _ => {}
+                }
+            }
+        }
+        os
+    }
+}
+
 /// System type as stored in the snapshot JSON.
 /// Uses explicit renames because JSON values contain hyphens.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

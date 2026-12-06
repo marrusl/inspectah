@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 36;
+pub const SCHEMA_VERSION: u32 = 37;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -197,7 +197,14 @@ impl InspectionSnapshot {
     /// keeps, in `ownership.fleet.variants`, each variant's own owner,
     /// group and mode for a fleet path with more than one variant, so the
     /// selected variant's ship; `ownership.paths` holds the selected one's.
-    const MIN_SCHEMA: u32 = 36;
+    ///
+    /// Schema 37 records the base image's release, accounts, directories
+    /// and weak-dependency setting on `baseline`, all required when it is
+    /// present, and the host's `%ghost` paths in `rpm.ghost_paths`. An
+    /// older baseline holds packages only, so a schema-36 payload does not
+    /// deserialize at this version; the facts were read in the base's
+    /// container at scan time, and only a re-scan records them.
+    const MIN_SCHEMA: u32 = 37;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -371,7 +378,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 37, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 38, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),
@@ -403,6 +410,10 @@ mod tests {
             image_digest: "sha256:abc123def456".to_string(),
             packages,
             extracted_at: "2026-05-16T12:00:00Z".to_string(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
         });
 
         let json = serde_json::to_string(&snap).unwrap();

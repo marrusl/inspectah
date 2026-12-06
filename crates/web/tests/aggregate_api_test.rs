@@ -868,6 +868,10 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
         image_digest: String::new(),
         packages: std::collections::HashMap::new(),
         extracted_at: String::new(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
 
     Arc::new(AppState {

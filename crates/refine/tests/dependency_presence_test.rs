@@ -79,6 +79,10 @@ fn snapshot() -> InspectionSnapshot {
         image_digest: "sha256:test".into(),
         packages,
         extracted_at: "2026-11-08T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
     });
     snap.units = Some(UnitSection {
         state_changes: vec![

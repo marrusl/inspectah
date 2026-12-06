@@ -276,6 +276,118 @@ fn schema_35_refused() {
     );
 }
 
+/// A schema-36 snapshot: its baseline holds the base image's packages and
+/// nothing else the scan read in the base's container. The other
+/// production loaders' refusal tests read the same fixture file with
+/// `include_str!`.
+const SCHEMA_36_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-36-baseline-packages-only.json");
+
+/// Schema 36 is the last version whose baseline records packages only.
+/// The version gate refuses it before any field is read; at the current
+/// version the same payload is a field error, since the base facts are
+/// required whenever `baseline` is present.
+#[test]
+fn schema_36_refused() {
+    match InspectionSnapshot::load(SCHEMA_36_SNAPSHOT) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 36),
+        other => panic!("expected UnsupportedVersion(36), got {other:?}"),
+    }
+    let message = InspectionSnapshot::load(SCHEMA_36_SNAPSHOT)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("unsupported schema version: 36"),
+        "{message}"
+    );
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_36_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    match InspectionSnapshot::load(&current.to_string()) {
+        Err(SnapshotError::Json(e)) => assert!(e.to_string().contains("missing field"), "{e}"),
+        other => panic!("expected a field error at the current version, got {other:?}"),
+    }
+}
+
+/// The schema-36 baseline with all four base facts, at the current version.
+fn schema_37_baseline() -> serde_json::Value {
+    let mut snap: serde_json::Value = serde_json::from_str(SCHEMA_36_SNAPSHOT).unwrap();
+    snap["schema_version"] = SCHEMA_VERSION.into();
+    let baseline = &mut snap["baseline"];
+    baseline["release"] = serde_json::json!({
+        "name": "Red Hat Enterprise Linux",
+        "version_id": "10.2",
+        "id": "rhel",
+    });
+    baseline["accounts"] = serde_json::json!({
+        "users": {"root": 0, "nfsnobody": 65534},
+        "groups": {"root": 0, "sssd": 993},
+    });
+    baseline["paths"] = serde_json::json!({
+        "/etc/sssd": {"kind": "directory", "mode": "0750", "uid": 0, "gid": 993},
+        "/root": {"kind": "directory_link", "target": "var/roothome"},
+    });
+    baseline["installs_weak_deps"] = true.into();
+    snap
+}
+
+/// A version 37 baseline with every base fact loads and round-trips; one
+/// lacking any of them is refused, so a snapshot has every base fact or
+/// no baseline.
+#[test]
+fn schema_37_baseline_without_a_base_fact_refused() {
+    let full = schema_37_baseline();
+    let loaded = InspectionSnapshot::load(&full.to_string()).expect("the full baseline loads");
+    let baseline = loaded.baseline.as_ref().expect("baseline");
+    assert_eq!(baseline.release_label(), "RHEL 10.2");
+    assert!(baseline.installs_weak_deps);
+    let again = InspectionSnapshot::load(&serde_json::to_string(&loaded).unwrap()).unwrap();
+    assert_eq!(again, loaded);
+
+    for fact in ["release", "accounts", "paths", "installs_weak_deps"] {
+        let mut lacking = full.clone();
+        lacking["baseline"].as_object_mut().unwrap().remove(fact);
+        match InspectionSnapshot::load(&lacking.to_string()) {
+            Err(SnapshotError::Json(e)) => assert!(
+                e.to_string().contains(&format!("missing field `{fact}`")),
+                "{fact}: {e}"
+            ),
+            other => panic!("{fact}: expected a missing-field error, got {other:?}"),
+        }
+    }
+}
+
+/// A base path's mode loads only in its four-digit wire form.
+#[test]
+fn base_path_mode_is_four_octal_digits() {
+    let mut snap = schema_37_baseline();
+    snap["baseline"]["paths"]["/etc/sssd"]["mode"] = "750".into();
+    assert!(matches!(
+        InspectionSnapshot::load(&snap.to_string()),
+        Err(SnapshotError::Json(_))
+    ));
+}
+
+/// `rpm.ghost_paths` round-trips as a sorted list of paths.
+#[test]
+fn rpm_ghost_paths_round_trip() {
+    let snap = InspectionSnapshot {
+        schema_version: SCHEMA_VERSION,
+        rpm: Some(RpmSection {
+            ghost_paths: BTreeSet::from(["/opt/app/state".to_string(), "/etc/sssd".to_string()]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let json = serde_json::to_value(&snap).unwrap();
+    assert_eq!(
+        json["rpm"]["ghost_paths"],
+        serde_json::json!(["/etc/sssd", "/opt/app/state"])
+    );
+    let loaded = InspectionSnapshot::load(&json.to_string()).expect("the snapshot loads");
+    assert_eq!(loaded, snap);
+}
+
 /// A persistent boolean is `{"name", "value"}` on the wire, `value` a bool.
 #[test]
 fn selinux_boolean_wire_form() {
@@ -1003,6 +1115,7 @@ const RPM_SECTION_KEYS: &[&str] = &[
     "dnf_history_removed",
     "duplicate_packages",
     "file_ownership",
+    "ghost_paths",
     "gpg_keys",
     "installed_groups",
     "leaf_authority_hosts",
@@ -1048,15 +1161,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 36 and the key sets of the package
+/// The snapshot format guard: schema 37 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_36_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 36);
+fn schema_37_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 37);
 
     let package = PackageEntry {
         acknowledged: true,
