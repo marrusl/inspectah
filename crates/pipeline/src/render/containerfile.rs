@@ -47,7 +47,8 @@ use super::not_carried::{NOT_CARRIED_REASON, named_unit_owners, not_carried_pack
 use super::ownership::{
     AccountPlan, CommandSubjects, DirectoryCommands, FallbackCause, FirstLayer, InstallStep,
     Metadata, Namespace, NoticeRow, OwnershipPlan, PACKAGE_SYSUSERS_DIR, PlannedKind, PlannedPath,
-    SnapshotScope, Subject, Uncreatable, VarLine, VarLineKind, same_account,
+    SnapshotScope, Subject, Uncreatable, VarLine, VarLineKind, base_rpm_applies_sysusers,
+    same_account,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -206,6 +207,7 @@ fn render_containerfile_inner(
         original_includes,
         render_ctx,
         verify_base,
+        package_sysusers_command(snap, &ownership),
         &directory_commands,
     );
     // The directories an early `COPY` would create first are made just
@@ -514,8 +516,9 @@ fn dnf_group_install_command(groups: &[&str], crb: &CrbFlags) -> DnfCommand {
     body
 }
 
-/// The one install `RUN` (spec § 7.2, § 7.4): `commands` chained in
-/// order, then one cleanup, then each of `tail`, the `verify-base.sh`
+/// The one install `RUN` (spec § 7.2, § 7.4): `commands`, the dnf
+/// commands and any [`package_sysusers_command`], chained in order, then
+/// one cleanup, then each of `tail`, the `verify-base.sh`
 /// call and the directory commands. Every package is in before the check
 /// runs and before any directory command names an account a package
 /// creates.
@@ -532,6 +535,27 @@ fn install_run_lines(commands: Vec<DnfCommand>, tail: Vec<String>) -> Vec<String
     run.extend(dnf_cleanup_lines());
     continue_run(&mut run, tail);
     run
+}
+
+/// `systemd-sysusers` on the sysusers.d file of each account a package
+/// creates (spec § 7.3, § 7.4), when the base's rpm does not apply those
+/// files at install: without it the account does not exist until boot,
+/// and the directory commands and the ownership block that name it fail
+/// the build. On an account that exists the call changes nothing. `None`
+/// on a base whose rpm applies them, or when no package creates an
+/// account. A file name no shell word can hold is left out, as it is
+/// everywhere else.
+fn package_sysusers_command(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Option<String> {
+    if base_rpm_applies_sysusers(snap) {
+        return None;
+    }
+    let files: Vec<String> = plan
+        .package_sysusers_files()
+        .into_iter()
+        .map(|file| format!("{PACKAGE_SYSUSERS_DIR}/{file}"))
+        .filter(|path| is_shell_operand(path))
+        .collect();
+    (!files.is_empty()).then(|| format!("systemd-sysusers {}", files.join(" ")))
 }
 
 /// The cleanup that follows the install `RUN`'s dnf commands, each line
@@ -987,6 +1011,7 @@ fn packages_section_lines(
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
     verify_base: bool,
+    package_sysusers: Option<String>,
     directory_commands: &[String],
 ) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
@@ -1568,7 +1593,9 @@ fn packages_section_lines(
             run_body.push(WEAK_DEPS_COMMENT.to_string());
         }
         tail.extend(directory_commands.iter().cloned());
-        run_body.extend(install_run_lines(dnf_commands, tail));
+        let mut commands = dnf_commands;
+        commands.extend(package_sysusers.map(|command| vec![format!("{command} \\")]));
+        run_body.extend(install_run_lines(commands, tail));
         // The `RUN` ends the group and plain section, or with neither,
         // the last earlier section, every `COPY` it needs above it.
         let (_, body) = main_section

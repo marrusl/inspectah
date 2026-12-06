@@ -406,7 +406,8 @@ fn t1(m: &Matrix) {
     assert_eq!(
         e.account(Namespace::Group, "named"),
         Some(&AccountPlan::PackageCreates {
-            package: "bind".into()
+            package: "bind".into(),
+            file: "named.conf".into(),
         })
     );
     assert!(!e.creates("named"), "{:?}\n{}", e.sysusers, e.containerfile);
@@ -725,7 +726,8 @@ fn t13(m: &Matrix) {
     assert_eq!(
         e.account(Namespace::User, "refsvc"),
         Some(&AccountPlan::PackageCreates {
-            package: "refsvc".into()
+            package: "refsvc".into(),
+            file: REFUSED_SYSUSERS_NAME.into(),
         })
     );
     assert!(!e.containerfile.contains(REFUSED_SYSUSERS_NAME));
@@ -835,7 +837,9 @@ const MAIN_DECLARED: [(&str, &str); 6] = [
 /// T17: `sysusers/` declares exactly the accounts nothing creates, one
 /// file per name; the accounts a carried package declares are left to
 /// it; one `systemd-sysusers` call names every file, before the
-/// packages; `verify-base.sh` checks each file.
+/// packages; `verify-base.sh` checks each file. The base facts hold no
+/// rpm version, so the install `RUN` applies the creating packages' own
+/// files after them, leaving out the one no shell word can hold.
 fn t17(m: &Matrix) {
     let e = m.main();
     let files: Vec<&str> = e.sysusers.keys().map(String::as_str).collect();
@@ -864,9 +868,18 @@ fn t17(m: &Matrix) {
     assert_eq!(
         e.containerfile
             .lines()
-            .filter(|l| l.contains("systemd-sysusers"))
+            .filter(|l| l.starts_with("RUN systemd-sysusers"))
             .count(),
         1,
+        "{}",
+        e.containerfile
+    );
+    let packages_call = "    && systemd-sysusers /usr/lib/sysusers.d/appsvc.conf \
+                         /usr/lib/sysusers.d/named.conf \\";
+    assert!(
+        e.at(PACKAGES_HEADER) < e.at(packages_call)
+            && e.at(packages_call) < e.at("    && dnf clean all")
+            && e.at(packages_call) < e.at("install -d -o appsvc"),
         "{}",
         e.containerfile
     );
@@ -887,6 +900,7 @@ fn t17a(m: &Matrix) {
     let e = m.main();
     let package = AccountPlan::PackageCreates {
         package: "appsvc".into(),
+        file: "appsvc.conf".into(),
     };
     for (namespace, account) in [
         (Namespace::User, "appsvc"),

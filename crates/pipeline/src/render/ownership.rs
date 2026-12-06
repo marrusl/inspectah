@@ -18,6 +18,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use inspectah_collect::inspectors::rpm::parser::rpmvercmp;
 use inspectah_core::baseline::BasePath;
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -272,8 +273,9 @@ pub enum Uncreatable {
 /// tell (containerfile simplification spec § 6.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountCreator {
-    /// A sysusers.d file this package ships declares it.
-    PackageSysusers { package: String },
+    /// `file`, a sysusers.d file this package ships in
+    /// [`PACKAGE_SYSUSERS_DIR`], declares it.
+    PackageSysusers { package: String, file: String },
     /// Nothing the scan can see creates it.
     Unknown,
 }
@@ -285,9 +287,12 @@ pub enum AccountPlan {
     /// The base image holds it. Nothing is written; files are chowned by
     /// name.
     InBase,
-    /// A package in the base or the install set creates it (decision 7).
-    /// Nothing is written; files are chowned by name.
-    PackageCreates { package: String },
+    /// A package in the base or the install set creates it (decision 7),
+    /// by `file`, its sysusers.d file in [`PACKAGE_SYSUSERS_DIR`].
+    /// Nothing is written; files are chowned by name. Where the base's rpm
+    /// does not apply sysusers.d at install, the install `RUN` applies
+    /// `file` ([`base_rpm_applies_sysusers`]).
+    PackageCreates { package: String, file: String },
     /// The package that creates it on the source host does not reach the
     /// image (decision 14). Nothing is declared; paths it owns are copied
     /// root:root with a one-line comment.
@@ -389,13 +394,34 @@ pub(crate) fn created_elsewhere(
     }
     match account_creator(snap, name, namespace) {
         AccountCreator::Unknown => None,
-        AccountCreator::PackageSysusers { package } if reaches_image(&package) => {
-            Some(AccountPlan::PackageCreates { package })
+        AccountCreator::PackageSysusers { package, file } if reaches_image(&package) => {
+            Some(AccountPlan::PackageCreates { package, file })
         }
-        AccountCreator::PackageSysusers { package } => {
+        AccountCreator::PackageSysusers { package, .. } => {
             Some(AccountPlan::CreatorNotInImage { package })
         }
     }
+}
+
+/// The rpm version from which rpm applies a package's sysusers.d files
+/// when it installs the package, so the accounts exist once the package
+/// is in. Older rpm (RHEL 9 ships 4.16) leaves them to `systemd-sysusers`
+/// at boot, after the build that names them.
+const RPM_APPLIES_SYSUSERS_FROM: &str = "4.19";
+/// The package whose version [`base_rpm_applies_sysusers`] reads.
+const RPM_PACKAGE: &str = "rpm";
+
+/// Whether the base's rpm creates the accounts a package's sysusers.d
+/// files declare when it installs the package: rpm
+/// [`RPM_APPLIES_SYSUSERS_FROM`] or later. `false` when the base facts
+/// hold no version for rpm, or there are none.
+pub(crate) fn base_rpm_applies_sysusers(snap: &InspectionSnapshot) -> bool {
+    snap.baseline.as_ref().is_some_and(|base| {
+        base.packages.values().any(|p| {
+            p.name == RPM_PACKAGE
+                && rpmvercmp(&p.version, RPM_APPLIES_SYSUSERS_FROM) != std::cmp::Ordering::Less
+        })
+    })
 }
 
 /// Whether the scanned base image holds `package`.
@@ -435,6 +461,7 @@ pub fn account_creator(
         .map_or(AccountCreator::Unknown, |entry| {
             AccountCreator::PackageSysusers {
                 package: entry.package_name.clone(),
+                file: file.to_owned(),
             }
         })
 }
@@ -1112,6 +1139,18 @@ impl OwnershipPlan {
     /// carried tmpfiles.d line names, `root` aside, by namespace and name.
     pub fn accounts(&self) -> &BTreeMap<(Namespace, AccountName), AccountPlan> {
         &self.accounts
+    }
+
+    /// The sysusers.d files, in [`PACKAGE_SYSUSERS_DIR`], that declare an
+    /// account [`AccountPlan::PackageCreates`] plans, sorted, each once.
+    pub fn package_sysusers_files(&self) -> BTreeSet<&str> {
+        self.accounts
+            .values()
+            .filter_map(|account| match account {
+                AccountPlan::PackageCreates { file, .. } => Some(file.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Every carried directory's plan, by image path.
@@ -2172,7 +2211,7 @@ impl<'a> Resolver<'a> {
             }
         };
         match group_plan {
-            AccountPlan::PackageCreates { package } => {
+            AccountPlan::PackageCreates { package, .. } => {
                 return Err(Uncreatable::PrimaryGroupFromPackage {
                     group: primary.clone(),
                     package,
@@ -2572,7 +2611,7 @@ impl<'a> Resolver<'a> {
                         }
                     }
                 }
-                Some(AccountPlan::PackageCreates { package })
+                Some(AccountPlan::PackageCreates { package, .. })
                     if stage == CommandStage::BeforeEarlyCopy && !self.in_base(package) =>
                 {
                     let package = package.clone();

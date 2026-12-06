@@ -77,12 +77,29 @@ fn package_entry(pkg: &str, disposition: Disposition) -> PackageEntry {
     }
 }
 
-/// A RHEL 10.2 base with no accounts and no packages.
+/// The rpm RHEL 10.2 ships, which applies a package's sysusers.d files
+/// at install.
+const RHEL10_RPM: &str = "4.19.1.1";
+/// The rpm RHEL 9.9 ships, which does not.
+const RHEL9_RPM: &str = "4.16.1.3";
+
+/// The base's `rpm` package at `version`.
+fn base_rpm(version: &str) -> BaselinePackageEntry {
+    BaselinePackageEntry {
+        name: "rpm".into(),
+        epoch: None,
+        version: version.into(),
+        release: "1.el10".into(),
+        arch: "x86_64".into(),
+    }
+}
+
+/// A RHEL 10.2 base with no accounts, and no packages but its rpm.
 fn baseline() -> BaselineData {
     BaselineData {
         image_digest: "sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870"
             .into(),
-        packages: Default::default(),
+        packages: [("rpm.x86_64".to_string(), base_rpm(RHEL10_RPM))].into(),
         extracted_at: "2026-12-05T00:00:00Z".into(),
         release: OsRelease {
             name: "Red Hat Enterprise Linux".into(),
@@ -356,6 +373,20 @@ impl Fixture {
             backing,
             ownership: recorded(owner, group, 0o750),
         });
+        self
+    }
+
+    /// The base's rpm is at `version`.
+    fn rpm_version(mut self, version: &str) -> Self {
+        self.base()
+            .packages
+            .insert("rpm.x86_64".into(), base_rpm(version));
+        self
+    }
+
+    /// The base facts hold no version for rpm.
+    fn no_base_rpm(mut self) -> Self {
+        self.base().packages.remove("rpm.x86_64");
         self
     }
 
@@ -1487,4 +1518,100 @@ fn fleet_declarations_comment() {
         "{text}"
     );
     assert!(text.contains("The ids are the source host's"), "{text}");
+}
+
+// ── Package sysusers.d files on a base whose rpm does not apply them ─
+
+/// The install `RUN`'s line that applies the creating packages'
+/// sysusers.d files.
+const PACKAGE_SYSUSERS_LINE: &str =
+    "    && systemd-sysusers /usr/lib/sysusers.d/appsvc.conf /usr/lib/sysusers.d/batch.conf \\";
+
+/// `appsvc` and `appgrp` from `appsvc-server`'s `appsvc.conf`, and
+/// `batchsvc` from `batch-server`'s `batch.conf`, both installed; the
+/// directory `/etc/appsvc` is made at `appsvc:appgrp`.
+fn package_sysusers_fixture() -> Fixture {
+    Fixture::new()
+        .appsvc()
+        .appsvc_from_package(Reach::Installed)
+        .declared_by(false, "appgrp", "appsvc.conf")
+        .dir(
+            "/etc/appsvc",
+            named("appsvc", APPSVC_UID),
+            named("appgrp", APPGRP_GID),
+        )
+        .appsvc_file()
+        .system_user("batchsvc", 976, "batchsvc", 976)
+        .declared_by(true, "batchsvc", "batch.conf")
+        .declared_by(false, "batchsvc", "batch.conf")
+        .package(
+            "batch-server",
+            &["/usr/lib/sysusers.d/batch.conf"],
+            Reach::Installed,
+        )
+        .file(
+            "/etc/batch.conf",
+            named("batchsvc", 976),
+            named("batchsvc", 976),
+        )
+}
+
+/// Where rpm does not apply sysusers.d at install (rpm before 4.19, as on
+/// RHEL 9), or the scan cannot tell, the install `RUN` runs
+/// `systemd-sysusers` on the creating packages' files, once each and
+/// sorted: after the last package transaction, before the cleanup and
+/// before any directory command that names the account. On a fleet as on
+/// a single host.
+#[test]
+fn package_sysusers_applied_where_rpm_does_not() {
+    let cases: [(&str, Step); 4] = [
+        ("RHEL 9 base", |f| f.rpm_version(RHEL9_RPM)),
+        ("no rpm version in the base facts", Fixture::no_base_rpm),
+        ("no baseline", Fixture::no_baseline),
+        ("fleet on a RHEL 9 base", |f| {
+            f.rpm_version(RHEL9_RPM).fleet()
+        }),
+    ];
+    for (case, base) in cases {
+        let e = base(package_sysusers_fixture()).export();
+        let lines: Vec<&str> = e.containerfile.lines().collect();
+        let at = |pred: &dyn Fn(&str) -> bool, what: &str| {
+            lines
+                .iter()
+                .position(|l| pred(l))
+                .unwrap_or_else(|| panic!("{case}: no {what}:\n{}", e.containerfile))
+        };
+        let sysusers = at(&|l| l == PACKAGE_SYSUSERS_LINE, "package sysusers line");
+        let install = at(&|l| l.contains("dnf install -y"), "dnf install");
+        let cleanup = at(&|l| l == "    && dnf clean all \\", "cleanup");
+        let directory = at(
+            &|l| l.contains("install -d -o appsvc") && l.contains("/etc/appsvc"),
+            "install -d of /etc/appsvc",
+        );
+        assert!(
+            install < sysusers && sysusers < cleanup && sysusers < directory,
+            "{case}:\n{}",
+            e.containerfile
+        );
+        assert_eq!(
+            e.containerfile.matches("appsvc.conf").count(),
+            1,
+            "{case}: appsvc.conf named once:\n{}",
+            e.containerfile
+        );
+        assert!(e.sysusers.is_empty(), "{case}: {:?}", e.sysusers);
+    }
+}
+
+/// On a base whose rpm applies sysusers.d at install (4.19, RHEL 10),
+/// the install `RUN` names no sysusers.d file.
+#[test]
+fn package_sysusers_not_applied_where_rpm_does() {
+    for (case, base) in [
+        ("RHEL 10 base", (|f| f) as Step),
+        ("fleet on a RHEL 10 base", Fixture::fleet),
+    ] {
+        let e = base(package_sysusers_fixture()).export();
+        e.assert_declares_nothing(case);
+    }
 }
