@@ -1016,10 +1016,7 @@ fn first_layer_spans(cause: &FirstLayerCause) -> Row {
                 Some(package) => vec![
                     text("package "),
                     code(package.as_str()),
-                    text(format!(
-                        ", which the image installs, creates {} ",
-                        namespace_word(*namespace)
-                    )),
+                    text(format!(" creates {} ", namespace_word(*namespace))),
                 ],
             };
             row.push(code(name.as_str()));

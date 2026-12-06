@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use inspectah_core::baseline::BaselinePackageEntry;
 use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
@@ -2581,6 +2582,144 @@ fn package_account_before_early_copy_is_root() {
         )),
         "{rows:?}\n{}",
         e.audit
+    );
+}
+
+/// The rpm RHEL 9 ships, which does not apply a package's sysusers.d
+/// files at install.
+const RHEL9_RPM: &str = "4.16.1.3";
+/// The rpm RHEL 10 ships, which does.
+const RHEL10_RPM: &str = "4.19.1.1";
+
+/// [`package_account_before_early_copy_is_root`]'s host with `appsvc`'s
+/// package in the base rather than installed, the base holding no
+/// `appsvc` account, and the base's rpm at `rpm`, or no rpm version in
+/// the base facts.
+fn base_package_account_early_export(rpm: Option<&str>) -> Export {
+    let host = vendor_key_host("base-pkg-account-early", APPSVC, APPSVC, 0o750)
+        .package(
+            "appsvc-1.0-1.el9.x86_64",
+            &["/usr/lib/sysusers.d/appsvc.conf"],
+        )
+        .file(
+            "/usr/lib/sysusers.d/appsvc.conf",
+            APPSVC_SYSUSERS,
+            0o644,
+            ROOT,
+            ROOT,
+        );
+    let mut snapshot = scan(&host);
+    snapshot
+        .rpm
+        .as_mut()
+        .expect("an rpm section")
+        .packages_added
+        .retain(|p| p.name != "appsvc");
+    let base = snapshot.baseline.as_mut().expect("a baseline");
+    let mut in_base = vec![("appsvc", "1.0")];
+    in_base.extend(rpm.map(|version| ("rpm", version)));
+    for (package, version) in in_base {
+        base.packages.insert(
+            format!("{package}.x86_64"),
+            BaselinePackageEntry {
+                name: package.into(),
+                epoch: None,
+                version: version.into(),
+                release: "1.el9".into(),
+                arch: "x86_64".into(),
+            },
+        );
+    }
+    export(&Built {
+        name: "base-pkg-account-early",
+        snapshot,
+        host: Some(host),
+    })
+}
+
+/// An account a package already in the base creates, where the base's
+/// rpm did not apply that package's sysusers.d file (rpm before 4.19, or
+/// no rpm version in the base facts), does not exist until the
+/// `systemd-sysusers` line after the packages: a directory command
+/// before an early `COPY` writes `root` for it, with the late-account
+/// row, and the ownership block after the sysusers line restores it.
+/// On an rpm 4.19 base the package created it when the base was built,
+/// so the early `RUN` names it.
+#[test]
+fn base_package_account_before_early_copy() {
+    for (case, rpm) in [("RHEL 9 base", Some(RHEL9_RPM)), ("no rpm version", None)] {
+        let e = base_package_account_early_export(rpm);
+        assert!(
+            matches!(
+                e.account(Namespace::User, "appsvc"),
+                Some(AccountPlan::PackageCreates { package, .. }) if package == "appsvc"
+            ),
+            "{case}: {:?}",
+            e.plan.accounts()
+        );
+        let early = early_run_at(&e, "RUN install -d -o root -g root -m 00750 /opt/vendor");
+        assert!(
+            e.plan.rows.iter().any(|r| matches!(
+                r,
+                NoticeRow::FirstLayerDirectory {
+                    path,
+                    cause: FirstLayerCause::LateAccount { name: n, package: Some(p), .. },
+                } if path.as_str() == "/opt/vendor" && n.as_str() == "appsvc" && p == "appsvc"
+            )),
+            "{case}: {:?}",
+            e.plan.rows
+        );
+        let lines: Vec<&str> = e.containerfile.lines().collect();
+        let sysusers = lines
+            .iter()
+            .position(|l| l.contains("systemd-sysusers /usr/lib/sysusers.d/appsvc.conf"))
+            .unwrap_or_else(|| panic!("{case}: no package sysusers line:\n{}", e.containerfile));
+        let chown = lines
+            .iter()
+            .position(|l| l.contains("chown appsvc:appsvc /opt/vendor"))
+            .unwrap_or_else(|| panic!("{case}: no chown of /opt/vendor:\n{}", e.containerfile));
+        assert!(
+            early < sysusers && sysusers < chown,
+            "{case}:\n{}",
+            e.containerfile
+        );
+        let rows = e.rows("/opt/vendor");
+        assert!(
+            rows.iter().any(|r| r.contains(
+                "package `appsvc` creates user `appsvc` after the directory is made before a \
+                 COPY ahead of the packages, so a deployed host has root for its owner"
+            )),
+            "{case}: {rows:?}"
+        );
+        assert_eq!(
+            e.chown("/opt/vendor").as_deref(),
+            Some("appsvc:appsvc"),
+            "{case}:\n{}",
+            e.containerfile
+        );
+    }
+
+    let e = base_package_account_early_export(Some(RHEL10_RPM));
+    early_run_at(
+        &e,
+        "RUN install -d -o appsvc -g appsvc -m 00750 /opt/vendor",
+    );
+    assert!(
+        !e.plan.rows.iter().any(|r| matches!(
+            r,
+            NoticeRow::FirstLayerDirectory {
+                cause: FirstLayerCause::LateAccount { .. },
+                ..
+            }
+        )),
+        "RHEL 10 base: {:?}",
+        e.plan.rows
+    );
+    assert!(
+        !e.containerfile
+            .contains("systemd-sysusers /usr/lib/sysusers.d/appsvc.conf"),
+        "RHEL 10 base:\n{}",
+        e.containerfile
     );
 }
 

@@ -764,8 +764,10 @@ pub enum FirstLayerCause {
     /// account exists, so it writes `root` for the subject: the users block
     /// creates this local account after the packages with no fixed id
     /// (`package` is `None`; never in a fleet's accounts phase, which
-    /// creates it first), or a package the build installs creates it and
-    /// the command runs before an early `COPY` (§ 7.11).
+    /// creates it first), or the command runs before an early `COPY` and
+    /// `package` creates it later: the build installs that package, or
+    /// the base's rpm does not apply sysusers.d and the build applies the
+    /// package's file after the packages (§ 7.11).
     LateAccount {
         namespace: Namespace,
         name: AccountName,
@@ -2574,8 +2576,11 @@ impl<'a> Resolver<'a> {
     /// stays `root` there, with a row. A fleet's accounts phase
     /// ([`ContainerfileUserPlan::creates_before_packages`]) creates it
     /// before any directory command, so there it is written by name. Before
-    /// an early `COPY`, an account a package the build installs creates
-    /// does not exist yet either: `root`, with a row (§ 7.11).
+    /// an early `COPY`, an account a package creates does not exist yet
+    /// either when the build installs that package, or when the base's rpm
+    /// does not apply sysusers.d and the `systemd-sysusers` line after the
+    /// packages creates it ([`base_rpm_applies_sysusers`]): `root`, with a
+    /// row (§ 7.11).
     fn block_account(
         &mut self,
         namespace: Namespace,
@@ -2620,7 +2625,8 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 Some(AccountPlan::PackageCreates { package, .. })
-                    if stage == CommandStage::BeforeEarlyCopy && !self.in_base(package) =>
+                    if stage == CommandStage::BeforeEarlyCopy
+                        && (!self.in_base(package) || !base_rpm_applies_sysusers(self.snap)) =>
                 {
                     let package = package.clone();
                     self.row(late(name, Some(package)));
