@@ -1448,8 +1448,9 @@ fn an_included_alternatives_disable_is_kept() {
 /// `app` requires `(alternate if (missing-cap if switch))` and nothing
 /// provides `missing-cap`. With `switch` installed the inner condition
 /// fails, so `app` needs no `alternate`; with `switch` left out it holds.
-/// The operator keeps `app` and `switch` and excludes `alternate`: nothing
-/// certainly installs it, so its enable is never a plain command.
+/// The operator keeps `app` and `switch` and excludes `alternate`. A
+/// nested condition is never read as certain, and with `switch` left out
+/// dnf would install `alternate`, so its enable stays a plain command.
 #[test]
 fn a_nested_condition_never_makes_an_excluded_package_certain() {
     let host = base_host()

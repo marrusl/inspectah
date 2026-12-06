@@ -276,8 +276,9 @@ pub(crate) fn spec_host() -> MockExecutor {
 }
 
 /// A snapshot of the named users of `users`, delivered to the image as
-/// the refine switch does. `Image` creates every local user, so a case
-/// that wants some of the host's users keeps only those.
+/// the refine switch does. `Image` creates each local user the base image
+/// lacks, unless a package in the image creates it, so a case that wants
+/// some of the host's users keeps only those.
 pub(crate) fn useradd(users: UserGroupSection, names: &[&str]) -> InspectionSnapshot {
     let mut users = users;
     users

@@ -177,7 +177,8 @@ pub enum RefinementOp {
     },
 
     /// Set the users section's one delivery switch: whether the
-    /// Containerfile also creates every local user.
+    /// Containerfile also creates each local user the base image lacks,
+    /// unless a package in the image creates it.
     SetLocalUserDelivery {
         delivery: LocalUserDelivery,
     },
