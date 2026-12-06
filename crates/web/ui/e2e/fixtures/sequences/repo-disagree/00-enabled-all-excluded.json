@@ -1,7 +1,7 @@
 {
   "can_redo": false,
   "can_undo": false,
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Checked against (digest sha256:test). verify-base.sh, after the packages,\n# stops the build if the base no longer has what this file relies on, and\n# notes a different release.\n\n# === Custom Repositories (1) ===\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n\n# === Base Image Check ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Configuration Files ===\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 1 path falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Checked against RHEL 9.4 (digest sha256:test). verify-base.sh, after the\n# packages, stops the build if the base no longer has what this file relies\n# on, and notes a different release.\n\n# === Custom Repositories (1) ===\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n\n# === Base Image Check ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Configuration Files ===\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 1 path falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [],
   "generation": 0,
   "kernel_arguments": [],

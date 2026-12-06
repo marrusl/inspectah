@@ -74,6 +74,19 @@ fn named(name: &str) -> UnitName {
     name.to_owned().try_into().expect("a unit name")
 }
 
+/// The release the presets' base image reports, as the scan reads its
+/// `/etc/os-release`: RHEL 9.4, the minor the single host targets.
+fn base_release() -> OsRelease {
+    OsRelease {
+        name: "Red Hat Enterprise Linux".into(),
+        version: "9.4 (Plow)".into(),
+        version_id: "9.4".into(),
+        id: "rhel".into(),
+        pretty_name: "Red Hat Enterprise Linux 9.4 (Plow)".into(),
+        ..Default::default()
+    }
+}
+
 /// The `single-host` preset: a RHEL 9.4 host with a base image to compare
 /// against, four leaf packages (one a version change, one a local
 /// install), three configuration files (two modified package files,
@@ -104,7 +117,7 @@ pub fn single_host() -> InspectionSnapshot {
             baseline_package("openssl", "3.0.6", "1.el9"),
         ]),
         extracted_at: "2026-05-17T00:00:00Z".into(),
-        release: Default::default(),
+        release: base_release(),
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
@@ -267,7 +280,7 @@ pub fn vendor_repo(included: bool) -> InspectionSnapshot {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
-        release: Default::default(),
+        release: base_release(),
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
