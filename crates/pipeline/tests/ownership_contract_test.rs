@@ -2414,6 +2414,18 @@ fn image_delivered_single_host_install_d() {
         "{:?}",
         e.plan.rows
     );
+    let rows = e.rows("/opt/ua");
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("; the install RUN makes it `root:")
+                && r.contains(
+                    " 0700`, with root for an account that does not exist yet, so the first layer \
+                 holds root and the chown after the last COPY restores the image's \
+                 `appuser:appuser`"
+                )),
+        "{rows:?}\n{}",
+        e.audit
+    );
 
     let other = Host::new("image-user-b")
         .file("/etc/passwd", PASSWD, 0o644, ROOT, ROOT)
@@ -2446,6 +2458,49 @@ fn image_delivered_single_host_install_d() {
             .any(|r| r.contains("install -d -o appuser -g appuser -m 00700 /opt/ua")),
         "{}",
         e.containerfile
+    );
+}
+
+/// An installed package ships a directory an image-delivered local user
+/// with no fixed uid owns, at another owner and mode: the install `RUN`'s
+/// correction writes `root` for the user, and the first-writer row says
+/// so rather than claiming the image's owner.
+#[test]
+fn image_delivered_late_account_package_dir_fixed() {
+    use inspectah_core::types::users::LocalUserDelivery;
+
+    let host = || {
+        dir_host("image-user-fix")
+            .package("nginx-1.20-1.el9.x86_64", &["/usr/sbin/nginx", "/opt/ua"])
+            .dir("/opt/ua", 0o700, APPUSER, APPUSER)
+            .directory_differs("/opt/ua", ".M...UG..")
+            .unmanaged("/opt/ua/f", 0o600, APPUSER, APPUSER)
+    };
+    let mut snap = scan(&host());
+    set_delivery(&mut snap, LocalUserDelivery::Image);
+    set_user(&mut snap, "appuser", "uid", serde_json::json!(0));
+    let e = export(&Built {
+        name: "image-user-fix",
+        snapshot: snap,
+        host: Some(host()),
+    });
+    let run = e.install_run();
+    assert!(
+        run.contains("chown root:") && run.contains(" /opt/ua && chmod 00700 /opt/ua"),
+        "{run}"
+    );
+    let rows = e.rows("/opt/ua");
+    assert!(
+        rows.iter().any(|r| r.contains(
+            "first written by package `nginx`, which the image installs; the package ships it \
+             with another owner or mode, and the install RUN sets it to `root:"
+        ) && r.contains(
+            " 0700`, with root for an account that does not exist yet, so the first layer \
+             holds root and the chown after the last COPY restores the image's \
+             `appuser:appuser`"
+        )),
+        "{rows:?}\n{}",
+        e.audit
     );
 }
 
@@ -2486,6 +2541,17 @@ fn package_account_before_early_copy_is_root() {
         )),
         "{:?}",
         e.plan.rows
+    );
+    let rows = e.rows("/opt/vendor");
+    assert!(
+        rows.iter().any(|r| r.contains(
+            "first written by a COPY ahead of the packages; a RUN before that COPY makes it \
+             `root:root 0750`, with root for an account that does not exist yet, so the first \
+             layer holds root and the chown after the last COPY restores the image's \
+             `appsvc:appsvc`"
+        )),
+        "{rows:?}\n{}",
+        e.audit
     );
 }
 

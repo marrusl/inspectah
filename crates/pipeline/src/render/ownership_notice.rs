@@ -22,10 +22,12 @@ use serde::Serialize;
 
 use super::md_literal::{literal_text, md_code};
 use super::ownership::{
-    AccountPlan, DetectionKind, FallbackCause, FirstLayer, FirstLayerCause, FirstWriter, Metadata,
-    Namespace, NoticeRow, NumericVia, OwnershipPlan, PathNote, PlannedKind, PlannedPath,
-    SnapshotScope, SpecialBits, SpecialDrop, Subject, Uncreatable, missing_tool_hosts,
+    AccountPlan, CommandSubjects, DetectionKind, FallbackCause, FirstLayer, FirstLayerCause,
+    FirstWriter, InstallStep, Metadata, Namespace, NoticeRow, NumericVia, OwnershipPlan, PathNote,
+    PlannedKind, PlannedPath, SnapshotScope, SpecialBits, SpecialDrop, Subject, Uncreatable,
+    missing_tool_hosts,
 };
+use super::safety::ExportPath;
 use super::sysusers::{SYSUSERS_DIR, sysusers_files};
 use super::users::DeliveryGap;
 use crate::export_warning::ExportWarning;
@@ -1109,9 +1111,70 @@ fn metadata_text(m: &Metadata) -> String {
     format!("{}:{} {}", scan_name(&m.owner), scan_name(&m.group), m.mode)
 }
 
+/// What the first layer's directory command writes when an account it
+/// names does not exist yet where it runs (§ 7.11): that command's
+/// `owner:group mode`, and what the `chown` after the last `COPY` gives
+/// the image.
+struct LateSubjects {
+    written: String,
+    restored: Option<String>,
+}
+
+/// `owner:group`, as a directory command writes them.
+fn subjects_text(s: &CommandSubjects) -> String {
+    format!("{}:{}", s.owner, s.group)
+}
+
+/// The plan's record of a first-layer command that writes `root` for an
+/// account that does not exist yet: the late-account row for `path`, and
+/// the subjects the plan's directory command and restoring `chown` write.
+fn late_subjects(
+    plan: &OwnershipPlan,
+    chowns: &[(ExportPath, CommandSubjects)],
+    path: &ExportPath,
+    dest: &Destination,
+) -> Option<LateSubjects> {
+    let late = plan.rows.iter().any(|r| {
+        matches!(
+            r,
+            NoticeRow::FirstLayerDirectory {
+                path: p,
+                cause: FirstLayerCause::LateAccount { .. },
+            } if p == path
+        )
+    });
+    if !late {
+        return None;
+    }
+    let commands = plan.directory_commands().get(dest)?;
+    let subjects = match plan.directories().get(dest).map(|d| &d.first_layer)? {
+        FirstLayer::MakeBeforeEarlyCopy { .. } => commands.before_early_copy.as_ref(),
+        FirstLayer::FixAfterInstall { .. } | FirstLayer::MakeAfterInstall => {
+            match &commands.in_install {
+                Some(InstallStep::Make(s) | InstallStep::Fix(s)) => Some(s),
+                None => None,
+            }
+        }
+        FirstLayer::AlreadyRight | FirstLayer::InBase { .. } => None,
+    }?;
+    Some(LateSubjects {
+        written: format!("{} {}", subjects_text(subjects), commands.mode),
+        restored: chowns
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, s)| subjects_text(s)),
+    })
+}
+
 /// The instruction that writes a directory first, and what the
-/// Containerfile does for it in that layer (§ 7.4).
-fn first_writer_spans(writer: &FirstWriter, layer: Option<&FirstLayer>) -> Row {
+/// Containerfile does for it in that layer (§ 7.4). With `late`, that
+/// layer holds `root` for an account that does not exist yet, and the
+/// row says what the command writes instead of the image's metadata.
+fn first_writer_spans(
+    writer: &FirstWriter,
+    layer: Option<&FirstLayer>,
+    late: Option<&LateSubjects>,
+) -> Row {
     let mut row = match writer {
         FirstWriter::Base => vec![text("the base image")],
         FirstWriter::EarlyCopy => vec![text("a COPY ahead of the packages")],
@@ -1124,6 +1187,28 @@ fn first_writer_spans(writer: &FirstWriter, layer: Option<&FirstLayer>) -> Row {
             "the build: nothing in the base or the packages creates it",
         )],
     };
+    let made = match layer {
+        Some(FirstLayer::MakeBeforeEarlyCopy { .. }) => Some("; a RUN before that COPY makes it "),
+        Some(FirstLayer::FixAfterInstall { .. }) => Some(
+            "; the package ships it with another owner or mode, and the install RUN sets it to ",
+        ),
+        Some(FirstLayer::MakeAfterInstall) => Some("; the install RUN makes it "),
+        _ => None,
+    };
+    if let (Some(made), Some(late)) = (made, late) {
+        row.push(text(made));
+        row.push(code(late.written.as_str()));
+        row.push(text(
+            ", with root for an account that does not exist yet, so the first layer holds root",
+        ));
+        if let Some(restored) = &late.restored {
+            row.push(text(
+                " and the chown after the last COPY restores the image's ",
+            ));
+            row.push(code(restored.as_str()));
+        }
+        return row;
+    }
     row.push(text(match layer {
         Some(FirstLayer::InBase {
             host_differs: Some(_),
@@ -1155,6 +1240,7 @@ fn first_writer_spans(writer: &FirstWriter, layer: Option<&FirstLayer>) -> Row {
 /// source host had at other metadata, with the instruction that writes it
 /// first (§ 7.4), one row per directory.
 fn first_writers(plan: &OwnershipPlan) -> NoticeGroup {
+    let chowns = plan.directory_chowns();
     let rows = plan
         .rows
         .iter()
@@ -1164,7 +1250,7 @@ fn first_writers(plan: &OwnershipPlan) -> NoticeGroup {
         })
         .map(|(path, writer)| {
             let dest = Destination::new(path.as_str()).ok();
-            let dir = dest.and_then(|d| plan.directories().get(&d));
+            let dir = dest.as_ref().and_then(|d| plan.directories().get(d));
             let planned = plan.paths.iter().find(|p| p.path == *path);
             let mut row = vec![code(path.as_str()), text(" (directory): ")];
             match (planned, dir.map(|d| &d.first_layer)) {
@@ -1185,7 +1271,14 @@ fn first_writers(plan: &OwnershipPlan) -> NoticeGroup {
                 row.push(code(metadata_text(&dir.final_metadata)));
             }
             row.push(text("; first written by "));
-            row.extend(first_writer_spans(writer, dir.map(|d| &d.first_layer)));
+            let late = dest
+                .as_ref()
+                .and_then(|d| late_subjects(plan, &chowns, path, d));
+            row.extend(first_writer_spans(
+                writer,
+                dir.map(|d| &d.first_layer),
+                late.as_ref(),
+            ));
             row
         })
         .collect();
