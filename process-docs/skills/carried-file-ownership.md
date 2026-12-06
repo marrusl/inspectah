@@ -573,6 +573,14 @@ that plants each case is `testdata/real-host/ownership/apply.sh`.
 - **GNU `chmod` keeps a directory's setgid under four digits.** On a
   `2770` directory, `chmod 0700` gives `2700` and `chmod 00700` gives
   `700`, with coreutils 8.32 (9.8) and 9.5 (10.2).
+- **`install -d` on a directory that exists resets its owner, group
+  and mode** (measured 2026-12-05 in `rhel-bootc:9.8` and `:10.2`, as
+  root, coreutils 8.32 and 9.5). On a `2770 65534:65534` directory,
+  `install -d -o root -g root -m 00750` leaves `750 root:root`, setgid
+  cleared, so it needs no `chown` or `chmod` after it. A single-file
+  `COPY f /opt/s/a/f` under a `2775 root:65534` `/opt/s` makes the
+  missing `/opt/s/a` at `755 root:root` (podman 5.8.2): unlike `mkdir`,
+  the `COPY` does not inherit the parent's group or setgid bit.
 - **`chown` by root clears setuid.** `chmod 4750` then `chown` leaves
   `750`; `chown` then `chmod 4750` leaves `4750`.
 - **`COPY --chown=root:cdrom` fails** on both bases, where `cdrom` is
