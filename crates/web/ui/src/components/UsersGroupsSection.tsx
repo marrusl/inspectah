@@ -229,7 +229,7 @@ export function UsersGroupsSection({
           id="local-user-delivery-provisioning"
           name="local-user-delivery"
           label="Provisioning"
-          description="The kickstart and blueprint create every local user. The Containerfile creates none."
+          description="The kickstart and blueprint create each local user the base image lacks. The Containerfile creates none."
           isChecked={!image}
           isDisabled={deliveryIsPending}
           onChange={() => handleDeliveryChange("provisioning")}
@@ -238,7 +238,7 @@ export function UsersGroupsSection({
           id="local-user-delivery-image"
           name="local-user-delivery"
           label="Image"
-          description="The Containerfile also creates every local user, for testing. Not recommended for production."
+          description="The Containerfile also creates each local user the base image lacks, unless a package in the image creates it. Not recommended for production."
           isChecked={image}
           isDisabled={deliveryIsPending}
           onChange={() => handleDeliveryChange("image")}

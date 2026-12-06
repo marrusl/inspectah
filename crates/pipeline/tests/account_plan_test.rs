@@ -988,13 +988,14 @@ fn local_account_in_base_is_not_created() {
             "{case}: {}",
             e.blueprint
         );
-        // The Containerfile promises only the users the base lacks. (This
+        // The Containerfile promises only the users the base lacks and no
+        // package in the image creates. (This
         // fixture's users carry no audit-table fields, so the audit's own
         // sentence is covered in `render::audit`'s delivery test.)
         assert_eq!(
             e.containerfile.contains(
-                "# Local user delivery is set to Image: each local user the base image does\n\
-                 # not already have is created here too."
+                "# Local user delivery is set to Image: each local user the base image lacks\n\
+                 # is created here too, unless a package in the image creates it."
             ),
             image,
             "{case}: {}",

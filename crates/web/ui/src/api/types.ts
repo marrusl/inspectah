@@ -1291,8 +1291,9 @@ export interface ViewResponse extends RefinedView {
   users_groups_decisions: UserDecision[];
   /**
    * The users section's delivery switch: the kickstart and blueprint
-   * always create every local user; `image` also creates them in the
-   * Containerfile, for testing.
+   * always create each local user the base image lacks; `image` also
+   * creates them in the Containerfile, for testing, except one a package
+   * in the image creates.
    */
   local_user_delivery: LocalUserDelivery;
   /**

@@ -1,8 +1,8 @@
 # === Users and Groups ===
-# Local user delivery is set to Image: each local user the base image does
-# not already have is created here too. This is for testing,
-# not recommended for production. The kickstart and blueprint fragments
-# create those users at provisioning either way.
+# Local user delivery is set to Image: each local user the base image lacks
+# is created here too, unless a package in the image creates it. This is
+# for testing, not recommended for production. The kickstart and blueprint
+# fragments create those users at provisioning either way.
 # Users and groups are written to /etc/passwd and /etc/group at build time.
 # A host that changed either file locally keeps its own copy on update, so
 # a user, group or membership added or changed in a later image does not

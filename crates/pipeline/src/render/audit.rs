@@ -1441,9 +1441,10 @@ fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
                 }
                 LocalUserDelivery::Image => {
                     "Local user delivery: Image. The kickstart and blueprint fragments \
-                     create every local user the base image does not already have, and \
-                     the Containerfile creates them too: for testing, not recommended for \
-                     production."
+                     create every local user the base image does not already have. The \
+                     Containerfile also creates each local user the base image lacks, \
+                     unless a package in the image creates it. This is for testing, not \
+                     recommended for production."
                         .into()
                 }
             });
@@ -2375,8 +2376,9 @@ mod tests {
             (
                 LocalUserDelivery::Image,
                 "Local user delivery: Image. The kickstart and blueprint fragments create \
-                 every local user the base image does not already have, and the \
-                 Containerfile creates them too",
+                 every local user the base image does not already have. The Containerfile \
+                 also creates each local user the base image lacks, unless a package in \
+                 the image creates it.",
             ),
         ] {
             let mut snap = InspectionSnapshot::new();

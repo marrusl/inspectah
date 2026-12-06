@@ -81,6 +81,24 @@ describe("UsersGroupsSection local user delivery", () => {
     expect(screen.queryByRole("alert", { name: PRODUCTION_WARNING })).toBeNull();
   });
 
+  // The Containerfile users block skips an account the base image holds and
+  // one a package in the image creates, so neither choice may promise
+  // every local user.
+  it("the delivery descriptions say which local users each one creates", () => {
+    render(<MainContent {...props(view("provisioning"))} />);
+    expect(
+      screen.getByText(
+        "The kickstart and blueprint create each local user the base image lacks. The Containerfile creates none.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The Containerfile also creates each local user the base image lacks, unless a package in the image creates it. Not recommended for production.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/every local user/)).toBeNull();
+  });
+
   it("choosing Image sends the switch and the view shows the warning", async () => {
     const imageView = view("image");
     vi.mocked(client.setLocalUserDelivery).mockResolvedValue(imageView);
