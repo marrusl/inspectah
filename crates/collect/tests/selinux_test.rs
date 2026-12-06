@@ -1187,6 +1187,36 @@ fn permissive_recognition() {
             &[],
             false,
         ),
+        // libsepol reads a quoted atom without its quotes. A reworded
+        // `permissive_x` is not the module `semanage permissive -a` writes,
+        // but it still makes `x` permissive.
+        (
+            "permissive_x",
+            "(\"typepermissive\" x)",
+            None,
+            &["x"],
+            false,
+        ),
+        ("myapp", "(typepermissive \"x\")", None, &["x"], false),
+        ("myapp", "(block b (\"typepermissive\" x))", None, &[], true),
+        // A carriage return ends a comment as a line feed does.
+        (
+            "myapp",
+            "; comment\r(typepermissive x)",
+            None,
+            &["x"],
+            false,
+        ),
+        // A comment is lexed to its end: a quoted string in it may hold a
+        // carriage return, and a lone quote does not run past the line.
+        (
+            "myapp",
+            "; \"a\r(typepermissive x)\"\n(type a_t)",
+            None,
+            &[],
+            false,
+        ),
+        ("myapp", "; \"a\n(typepermissive x)", None, &["x"], false),
     ];
     for &(name, cil, permissive, types, unresolved) in cases {
         let module = local_module(name, cil);

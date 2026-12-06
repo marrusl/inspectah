@@ -456,11 +456,9 @@ pub struct PermissiveEffects<'a> {
     pub unresolved: bool,
 }
 
-/// One token of CIL text, split after libsepol's lexer
-/// (`libsepol/cil/src/cil_lexer.l`): parentheses, quoted strings, and
-/// symbols, taken here as running to whitespace, a parenthesis, a `"` or
-/// a `;`. Comments, from `;` to the end of the line, are dropped, so a
-/// statement in a comment is not read as one.
+/// One token of CIL text as libsepol's parser sees it: parentheses and
+/// atoms, with comments dropped, so a statement in a comment is not read
+/// as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CilToken<'a> {
     Open,
@@ -468,33 +466,80 @@ enum CilToken<'a> {
     Atom(&'a str),
 }
 
+/// One lexeme of CIL text, split after libsepol's lexer
+/// (`libsepol/cil/src/cil_lexer.l`; this file and `cil_parser.c` read at
+/// SELinuxProject/selinux commit `c8a3d306`, 2026-12-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CilLexeme<'a> {
+    Open,
+    Close,
+    /// A symbol, or a quoted string without its quotes.
+    Atom(&'a str),
+    /// `\n` or `\r`: the lexer's `newline` is `[\n\r]` (`cil_lexer.l`,
+    /// line 51).
+    Newline,
+    /// `;`, which starts a comment (`cil_lexer.l`, line 54).
+    Comment,
+    /// A blank, or a character the lexer has no rule for.
+    Skip,
+}
+
+/// The first lexeme of `text` and the text after it, `None` at the end.
+///
+/// - A quoted string is `\"[^"\n\0]*\"` (`cil_lexer.l`, line 52): it may
+///   hold a `\r`, and a `"` with no closing quote before a line feed is a
+///   lone character, not the start of a string. The parser drops the
+///   quotes (`cil_parser.c`, lines 287 to 289), so `"typepermissive"` is
+///   the keyword.
+/// - A symbol is taken as running to whitespace, a parenthesis, a `"` or a
+///   `;`. The lexer's `symbol` class (`cil_lexer.l`, line 49) is narrower,
+///   but any other character outside a comment is a parse error
+///   (`cil_parser.c`, lines 334 to 338), so the two agree on CIL libsepol
+///   accepts.
+fn cil_lexeme(text: &str) -> Option<(CilLexeme<'_>, &str)> {
+    let c = text.chars().next()?;
+    let one = |lexeme| Some((lexeme, &text[c.len_utf8()..]));
+    match c {
+        '(' => one(CilLexeme::Open),
+        ')' => one(CilLexeme::Close),
+        '\n' | '\r' => one(CilLexeme::Newline),
+        ';' => one(CilLexeme::Comment),
+        '"' => match text[1..].find(['"', '\n', '\0']) {
+            Some(end) if text.as_bytes()[end + 1] == b'"' => {
+                Some((CilLexeme::Atom(&text[1..=end]), &text[end + 2..]))
+            }
+            _ => one(CilLexeme::Skip),
+        },
+        c if c.is_whitespace() => one(CilLexeme::Skip),
+        _ => {
+            let end = text
+                .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '"' | ';'))
+                .unwrap_or(text.len());
+            Some((CilLexeme::Atom(&text[..end]), &text[end..]))
+        }
+    }
+}
+
+/// The tokens of `cil`. A comment runs from `;` to the next newline
+/// lexeme, as the parser reads lexemes until `NEWLINE` or the end
+/// (`cil_parser.c`, lines 308 to 311), so a `\r` ends it and a quoted
+/// string inside it is lexed whole. A high-level line mark (`;;*`,
+/// `cil_lexer.l` line 53) also ends at a newline and is skipped the same
+/// way.
 fn cil_tokens(cil: &str) -> Vec<CilToken<'_>> {
     let mut tokens = Vec::new();
+    let mut in_comment = false;
     let mut rest = cil;
-    while let Some(c) = rest.chars().next() {
-        match c {
-            '(' => {
-                tokens.push(CilToken::Open);
-                rest = &rest[1..];
-            }
-            ')' => {
-                tokens.push(CilToken::Close);
-                rest = &rest[1..];
-            }
-            ';' => rest = rest.find('\n').map_or("", |end| &rest[end..]),
-            '"' => {
-                let end = rest[1..].find('"').map_or(rest.len(), |i| i + 2);
-                tokens.push(CilToken::Atom(&rest[..end]));
-                rest = &rest[end..];
-            }
-            c if c.is_whitespace() => rest = &rest[c.len_utf8()..],
-            _ => {
-                let end = rest
-                    .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '"' | ';'))
-                    .unwrap_or(rest.len());
-                tokens.push(CilToken::Atom(&rest[..end]));
-                rest = &rest[end..];
-            }
+    while let Some((lexeme, after)) = cil_lexeme(rest) {
+        rest = after;
+        match (in_comment, lexeme) {
+            (_, CilLexeme::Newline) => in_comment = false,
+            (true, _) => {}
+            (false, CilLexeme::Comment) => in_comment = true,
+            (false, CilLexeme::Open) => tokens.push(CilToken::Open),
+            (false, CilLexeme::Close) => tokens.push(CilToken::Close),
+            (false, CilLexeme::Atom(atom)) => tokens.push(CilToken::Atom(atom)),
+            (false, CilLexeme::Skip) => {}
         }
     }
     tokens
