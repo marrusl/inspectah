@@ -749,7 +749,7 @@ impl std::fmt::Display for BlockAccount {
     }
 }
 
-/// A directory's owner, group and mode. Owner and group compare by id.
+/// A directory's owner, group and mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Metadata {
     pub owner: AccountRef,
@@ -765,11 +765,24 @@ impl Metadata {
         self.owner.id() == 0 && self.group.id() == 0 && self.mode.bits() == ROOT_DIRECTORY_MODE
     }
 
-    /// Whether `other` has the same owner id, group id and mode.
+    /// Whether `other`, the base's metadata as the container shows it,
+    /// has the same owner, group and mode as this, the source host's.
+    /// Owner and group compare by name, as § 7.4 resolves an `InBase`
+    /// directory's subjects ([`same_account`]).
     fn same_as(&self, other: &Metadata) -> bool {
-        self.owner.id() == other.owner.id()
-            && self.group.id() == other.group.id()
+        same_account(&self.owner, &other.owner)
+            && same_account(&self.group, &other.group)
             && self.mode == other.mode
+    }
+}
+
+/// Whether a source host's account and a base's are the same account: by
+/// name when both sides have one, so the same `sssd` group at another gid
+/// matches, and by number when either side has no name.
+pub(crate) fn same_account(host: &AccountRef, base: &AccountRef) -> bool {
+    match (host.host_name(), base.host_name()) {
+        (Some(host), Some(base)) => host == base,
+        _ => host.id() == base.id(),
     }
 }
 

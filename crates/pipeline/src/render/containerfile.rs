@@ -47,7 +47,7 @@ use super::not_carried::{NOT_CARRIED_REASON, named_unit_owners, not_carried_pack
 use super::ownership::{
     AccountPlan, CommandSubjects, DirectoryCommands, FallbackCause, FirstLayer, InstallStep,
     Metadata, Namespace, NoticeRow, OwnershipPlan, PACKAGE_SYSUSERS_DIR, PlannedKind, PlannedPath,
-    SnapshotScope, Subject, Uncreatable, VarLine, VarLineKind,
+    SnapshotScope, Subject, Uncreatable, VarLine, VarLineKind, same_account,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -3484,7 +3484,8 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
 /// a deployed host, so the image keeps the base's. Both modes, and both
 /// owners when they differ.
 fn in_base_comment(path: &str, host: &Metadata, base: &Metadata) -> String {
-    let same_owners = host.owner.id() == base.owner.id() && host.group.id() == base.group.id();
+    let same_owners =
+        same_account(&host.owner, &base.owner) && same_account(&host.group, &base.group);
     let describe = |m: &Metadata| {
         if same_owners {
             return m.mode.to_string();

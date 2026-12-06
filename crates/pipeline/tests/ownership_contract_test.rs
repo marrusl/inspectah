@@ -3244,6 +3244,129 @@ fn owned_dir_chowned_after_copy() {
     );
 }
 
+/// The `sssd` group's gid in a base whose `sssd` is not the host's
+/// [`SSSD`].
+const BASE_SSSD: u32 = 993;
+
+/// The § 7.4 comment for a base-held directory the source host had at
+/// other metadata, after the path.
+const IN_BASE_COMMENT_TAIL: &str =
+    "in the base. A deployed host keeps the base's first layer, which no later layer can change.";
+
+/// The audit's first-writer tail for a base-held directory the host had
+/// at the base's metadata.
+const IN_BASE_MATCHES: &str = "the base's owner and mode match the source host's";
+
+/// `host` scanned against a base that names `groups`, and exported.
+fn base_named_export(host: Host, groups: &[(&str, u32)]) -> Export {
+    let mut snapshot = scan(&host);
+    let base = snapshot.baseline.as_mut().expect("a baseline");
+    for (group, gid) in groups {
+        base.accounts.groups.insert(name(group), *gid);
+    }
+    export(&Built {
+        name: "in-base-by-name",
+        snapshot,
+        host: Some(host),
+    })
+}
+
+/// A base-held directory compares with the source host's by account name
+/// and mode, and by number only where the base names no account (§ 7.4):
+/// the same `sssd` group at another gid is no difference, a mode is, and
+/// an unnamed base gid is compared by number. Each case: the base's
+/// directory, the groups the base names, and the expected comment, if
+/// any.
+#[test]
+fn in_base_dir_compared_by_name() {
+    struct Case {
+        what: &'static str,
+        host: Host,
+        base_groups: &'static [(&'static str, u32)],
+        path: &'static str,
+        comment: Option<&'static str>,
+    }
+    let sshd = |host: Host| {
+        host.dir("/etc/ssh/sshd_config.d", 0o700, ROOT, ROOT).file(
+            "/etc/ssh/sshd_config.d/50-site.conf",
+            "PermitRootLogin no\n",
+            0o600,
+            ROOT,
+            ROOT,
+        )
+    };
+    let cases = [
+        Case {
+            what: "same name, other gid, same mode",
+            host: sssd_host("sssd-base-same").base_dir("/etc/sssd", 0o750, ROOT, BASE_SSSD),
+            base_groups: &[("sssd", BASE_SSSD)],
+            path: "/etc/sssd",
+            comment: None,
+        },
+        Case {
+            what: "same name, other gid, other mode",
+            host: sssd_host("sssd-base-mode").base_dir("/etc/sssd", 0o755, ROOT, BASE_SSSD),
+            base_groups: &[("sssd", BASE_SSSD)],
+            path: "/etc/sssd",
+            comment: Some("# /etc/sssd is 0750 on the source host and 0755"),
+        },
+        Case {
+            what: "base names no group for its gid",
+            host: sssd_host("sssd-base-unnamed").base_dir("/etc/sssd", 0o750, ROOT, BASE_SSSD),
+            base_groups: &[],
+            path: "/etc/sssd",
+            comment: Some("# /etc/sssd is root:sssd 0750 on the source host and root:993 0750"),
+        },
+        Case {
+            what: "root on both sides, other mode",
+            host: sshd(clean_detections(dir_host("sshd-base-mode"))).base_dir(
+                "/etc/ssh/sshd_config.d",
+                0o755,
+                ROOT,
+                ROOT,
+            ),
+            base_groups: &[],
+            path: "/etc/ssh/sshd_config.d",
+            comment: Some("# /etc/ssh/sshd_config.d is 0700 on the source host and 0755"),
+        },
+    ];
+    for case in cases {
+        let e = base_named_export(case.host, case.base_groups);
+        let comments: Vec<&str> = e
+            .ownership_lines()
+            .into_iter()
+            .filter(|l| l.starts_with(&format!("# {} is ", case.path)))
+            .collect();
+        let expected: Vec<String> = case
+            .comment
+            .map(|c| format!("{c} {IN_BASE_COMMENT_TAIL}"))
+            .into_iter()
+            .collect();
+        assert_eq!(comments, expected, "{}:\n{}", case.what, e.containerfile);
+        let layer = e
+            .plan
+            .directories()
+            .get(&Destination::new(case.path).expect("a path"))
+            .map(|d| d.first_layer.clone());
+        assert!(
+            matches!(
+                layer,
+                Some(FirstLayer::InBase { ref host_differs }) if host_differs.is_some() == case.comment.is_some()
+            ),
+            "{}: {layer:?}",
+            case.what
+        );
+        let rows = e.rows(case.path);
+        assert_eq!(
+            rows.iter().any(|r| r.ends_with(IN_BASE_MATCHES)),
+            case.comment.is_none(),
+            "{}: {rows:?}\n{}",
+            case.what,
+            e.audit
+        );
+    }
+}
+
 /// A host with one carried file per file row of the § 11.1 Ownership
 /// table, under directories nothing records.
 fn file_rows_host() -> Host {
