@@ -238,6 +238,18 @@ payloads, a group fallback and an unrecorded file included; the guard fixture's 
 (`copy_source_exists_test.rs`) checks the config tree on both paths and
 through `inspectah build`'s extraction.
 
+**A staging tree is a `StagingDir`.** A staged directory can keep a
+mode without the owner write bit (`0555`, `0500`), and
+`tempfile::TempDir`'s drop then cannot empty it, says nothing, and
+leaves the tree in `$TMPDIR`. Every temporary directory a tree is staged
+or extracted into (the scan and aggregate render, refine's export and
+its load of a scan, `inspectah build`'s extraction) is an
+`inspectah_pipeline::staging::StagingDir`, whose removal first adds
+`u+rwx` to each directory, walking without following links, and warns
+on stderr when it still fails. `crates/cli/tests/staging_cleanup_test.rs`
+checks that refine's export and `inspectah aggregate` leave their
+`TMPDIR` empty.
+
 Ownership crosses none of the four hops: every member packs as uid 0,
 and no `COPY` has `--chown`, so a `COPY` lands every payload `root:root`.
 Owner, group and special bits reach the image afterwards, through the

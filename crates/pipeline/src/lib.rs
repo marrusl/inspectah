@@ -9,4 +9,5 @@ pub mod orchestrate;
 pub mod redaction;
 pub mod render;
 pub mod section_group;
+pub mod staging;
 pub mod validate;

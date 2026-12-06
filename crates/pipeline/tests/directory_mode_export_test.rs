@@ -30,6 +30,7 @@ use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::render::render_all;
 use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
+use inspectah_pipeline::staging::StagingDir;
 
 /// The tarball's top-level directory.
 const PREFIX: &str = "export";
@@ -142,15 +143,16 @@ fn snapshot(config: &[(&str, u16)], unmanaged: &[(&str, u16)]) -> InspectionSnap
 
 /// Stage `snap` as the scan does, with each unmanaged payload read from
 /// a host root, and pack it. The export tree, the tarball, and the
-/// tempdir holding both.
+/// staging directory holding both, which removes them whatever their
+/// modes.
 fn scan_export(
     snap: &InspectionSnapshot,
 ) -> (
     std::path::PathBuf,
     Result<std::path::PathBuf, RenderError>,
-    tempfile::TempDir,
+    StagingDir,
 ) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = StagingDir::new().expect("a staging directory");
     let host_root = dir.path().join("host");
     let mut host = MockExecutor::new();
     for item in snap.unmanaged_files.iter().flat_map(|s| &s.items) {
@@ -238,6 +240,7 @@ fn directory_modes_survive_export_and_build() {
     for rel in ["config/etc", "unmanaged/opt"] {
         assert_eq!(members.get(rel).copied(), Some(0o755), "{rel}");
     }
+    dir.close().expect("the staging directory is removed");
 }
 
 /// Whether this process reads a directory whatever its mode, as root
@@ -259,11 +262,9 @@ fn unsearchable_directory_stops_export() {
         return;
     }
     let snap = snapshot(&[("/etc/dm-sealed", 0o000)], &[]);
-    let (out, packed, _dir) = scan_export(&snap);
+    let (out, packed, dir) = scan_export(&snap);
     let sealed = out.join("config/etc/dm-sealed");
     let err = packed.expect_err("an unsearchable staged directory stops the export");
-    // Put the mode back so the tempdir can be removed.
-    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).expect("chmod");
     match &err {
         RenderError::Unreadable { path } => assert_eq!(path, &sealed, "{err}"),
         other => panic!("expected Unreadable, got {other:?}"),
@@ -272,6 +273,7 @@ fn unsearchable_directory_stops_export() {
         err.to_string().contains(&sealed.display().to_string()),
         "the message names the path: {err}"
     );
+    dir.close().expect("the staging directory is removed");
 }
 
 /// Whether this process writes into a directory it has no write bit on,
@@ -322,7 +324,7 @@ fn read_only_directory_takes_a_generated_file() {
         return;
     }
     let snap = read_only_usr_snapshot();
-    let (out, packed, dir) = scan_export(&snap);
+    let (_, packed, dir) = scan_export(&snap);
     let tarball = packed.expect("the export packs");
     let members = directory_members(&tarball);
     let context = dir.path().join("context");
@@ -330,15 +332,6 @@ fn read_only_directory_takes_a_generated_file() {
         .extract(&tarball)
         .expect("the build extraction");
     let fragment = "config/usr/lib/tmpfiles.d/migrated-var.conf";
-    let present = context.join(fragment).is_file();
-    // Put the modes back so the tempdir can be removed.
-    for tree in [&out, &context] {
-        std::fs::set_permissions(
-            tree.join("config/usr"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod");
-    }
     assert_eq!(
         members.get("config/usr").copied(),
         Some(0o555),
@@ -349,5 +342,6 @@ fn read_only_directory_takes_a_generated_file() {
         Some(0o755),
         "{members:?}"
     );
-    assert!(present, "{fragment} is extracted");
+    assert!(context.join(fragment).is_file(), "{fragment} is extracted");
+    dir.close().expect("the staging directory is removed");
 }

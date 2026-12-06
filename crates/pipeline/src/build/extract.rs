@@ -1091,7 +1091,7 @@ mod tests {
     /// directory's mode is applied once every member is written.
     #[test]
     fn extract_keeps_every_directory_member_mode() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::staging::StagingDir::new().unwrap();
         let out = tmp.path().join("out");
         let tarball = tmp.path().join("dirs.tar.gz");
         build_tarball(
@@ -1159,12 +1159,7 @@ mod tests {
         ] {
             assert!(out.join(file).is_file(), "{file} is extracted");
         }
-        // Let the tempdir go.
-        std::fs::set_permissions(
-            out.join("config/ro"),
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        tmp.close().expect("the staging directory is removed");
     }
 
     /// A directory member named through a link is refused, and its mode

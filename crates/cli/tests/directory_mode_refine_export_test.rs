@@ -27,6 +27,7 @@ use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
+use inspectah_pipeline::staging::StagingDir;
 
 /// The scan tarball's top-level directory.
 const SCAN_PREFIX: &str = "scan";
@@ -165,7 +166,7 @@ fn directory_members(tarball: &Path, prefix: &str) -> BTreeMap<String, u32> {
 
 #[test]
 fn refine_download_keeps_directory_modes() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = StagingDir::new().expect("a staging directory");
     let scan = scan_tarball(&snapshot(), dir.path());
     // Opened as `inspectah refine` opens it, which names the source
     // tarball the export re-extracts the payloads from.
@@ -208,6 +209,7 @@ fn refine_download_keeps_directory_modes() {
             "{rel}/{file} is extracted"
         );
     }
+    dir.close().expect("the staging directory is removed");
 }
 
 /// Whether this process writes into a directory it has no write bit on,
@@ -274,7 +276,7 @@ fn refine_read_only_directory_takes_a_generated_file() {
         ownership: Some(ownership),
         ..InspectionSnapshot::new()
     };
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = StagingDir::new().expect("a staging directory");
     let download = dir.path().join(format!("{EXPORT_PREFIX}.tar.gz"));
     inspectah_refine::session::render_refine_export(&snap, &download, None, None, None, None)
         .expect("the export writes");
@@ -300,4 +302,5 @@ fn refine_read_only_directory_takes_a_generated_file() {
         .map(|e| e.expect("an entry"))
         .any(|e| e.path().expect("a path").display().to_string() == fragment);
     assert!(packed, "{fragment} is packed");
+    dir.close().expect("the staging directory is removed");
 }

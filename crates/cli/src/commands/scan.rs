@@ -872,8 +872,10 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
         return Ok(outcome);
     }
 
-    // Step 7: Render all artifacts to a temp directory
-    let render_dir = tempfile::tempdir().context("failed to create temp directory")?;
+    // Step 7: Render all artifacts to a temp directory, removed even when
+    // it stages directories without the owner write bit.
+    let render_dir = inspectah_pipeline::staging::StagingDir::new()
+        .context("failed to create temp directory")?;
 
     // Bundle unmanaged files first: the bundler redacts what it copies and
     // records that in the snapshot, which the render then describes.

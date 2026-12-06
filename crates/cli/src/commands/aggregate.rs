@@ -237,7 +237,9 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     }
 
     // --- Step 6: Render all artifacts to temp dir ---
-    let render_dir = tempfile::tempdir().context("failed to create temp directory")?;
+    // Removed even when it stages directories without the owner write bit.
+    let render_dir = inspectah_pipeline::staging::StagingDir::new()
+        .context("failed to create temp directory")?;
 
     let render_context = RenderContext { target: None };
     // The tree is `render_all`'s plus the fleet's payloads, which refine's

@@ -34,6 +34,7 @@ mod repo_ownership_test;
 mod secrets_review_test;
 mod selinux_scan_test;
 mod staged_writes_parity_test;
+mod staging_cleanup_test;
 mod sysctl_scan_test;
 mod tmpfiles_owner_notice_test;
 mod unit_owner_evidence_test;

@@ -99,10 +99,12 @@ pub fn plan_and_execute(config: &BuildConfig) -> Result<(BuildOutcome, Vec<Build
     };
 
     // Extract tarball with full safety validation.
-    // Use tempfile::TempDir for automatic cleanup on all exit paths
-    // (success, error, panic). Only --keep-context persists material.
-    let temp_dir =
-        tempfile::tempdir().context("failed to create temporary extraction directory")?;
+    // A StagingDir for automatic cleanup on all exit paths (success,
+    // error, panic), which removes the extracted tree even when it holds
+    // directories without the owner write bit. Only --keep-context
+    // persists material.
+    let temp_dir = crate::staging::StagingDir::new()
+        .context("failed to create temporary extraction directory")?;
 
     let extract_dir = if config.keep_context {
         // Move to named location so user can find it after build.
@@ -137,7 +139,7 @@ pub fn plan_and_execute(config: &BuildConfig) -> Result<(BuildOutcome, Vec<Build
 
         named_dir
     } else {
-        // TempDir owns the path -- Drop cleans it up automatically.
+        // StagingDir owns the path -- Drop cleans it up automatically.
         temp_dir.path().to_path_buf()
     };
 

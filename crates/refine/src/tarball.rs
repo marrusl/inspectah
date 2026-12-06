@@ -44,7 +44,10 @@ pub(crate) fn stream_error(
 }
 
 pub fn from_tarball(path: &Path) -> Result<RefineSession, RefineError> {
-    let tempdir = tempfile::tempdir().map_err(|e| RefineError::TarballError(e.to_string()))?;
+    // Removed even when the scan holds directories without the owner
+    // write bit.
+    let tempdir = inspectah_pipeline::staging::StagingDir::new()
+        .map_err(|e| RefineError::TarballError(e.to_string()))?;
 
     // Extract with safety checks
     extract_safe(path, tempdir.path())?;

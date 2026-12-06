@@ -5659,7 +5659,9 @@ pub fn render_refine_export(
     let snap_json = snap
         .to_validated_json()
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
-    let tempdir = tempfile::tempdir().map_err(|e| RefineError::TarballError(e.to_string()))?;
+    // Removed even when it stages directories without the owner write bit.
+    let tempdir = inspectah_pipeline::staging::StagingDir::new()
+        .map_err(|e| RefineError::TarballError(e.to_string()))?;
     let out = tempdir.path();
 
     // Prove the staged uploads before anything is written, so every
