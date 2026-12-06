@@ -219,4 +219,11 @@ install `RUN` runs `systemd-sysusers` on those files after the last package
 transaction whenever the base's rpm, read from `baseline.packages`, is
 older than 4.19 or not recorded (`base_rpm_applies_sysusers`). The call is
 a no-op for an account that already exists, which is why an unknown rpm
-version renders it rather than leaving it out.
+version renders it rather than leaving it out. Two cases are easy to miss.
+With no package transaction the line still renders, opening the `RUN` that
+holds `verify-base.sh` and the directory commands: a package in the base
+can declare an account the base lacks. And every file name must reach the
+line, quoted with `shell_word` where needed, because dropping one leaves its
+account missing; a name with a line break cannot be written in a
+Containerfile, so on these bases its account plans as one nothing creates
+(`created_elsewhere`) and gets a `sysusers/` declaration.
