@@ -1343,6 +1343,103 @@ mod manifest_parity {
         assert_parity("single host with a declared account", &scan, &export);
     }
 
+    /// The gate B RHEL 10.2 single-host snapshot (`testdata/fixtures/gate-b`).
+    const GATE_B: &str = include_str!("../../../testdata/fixtures/gate-b/rhel10-single.json");
+
+    /// Containerfile simplification spec § 11.1 "Both export paths": the
+    /// gate B fixture's scan tarball and its untouched refine export
+    /// render the same Containerfile, `verify-base.sh`, `sysusers/` and
+    /// `selinux/` files, and § 12.2's whole manifest holds. The fixture
+    /// holds no payload bytes, so the host root holds a placeholder for
+    /// each included regular unmanaged file and the cached repo-less RPM:
+    /// the parity checked is the rendered files, not the payloads.
+    #[test]
+    fn gate_b_fixture_in_both_exports() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut snap = InspectionSnapshot::load(GATE_B).expect("the gate B fixture loads");
+        let host_root = tempfile::tempdir().expect("host root");
+        let payloads: Vec<String> = snap
+            .unmanaged_files
+            .as_ref()
+            .expect("gate B carries unmanaged files")
+            .items
+            .iter()
+            .filter(|f| f.disposition.is_included() && f.file_type != FileType::Symlink)
+            .map(|f| f.path.clone())
+            .collect();
+        assert!(!payloads.is_empty(), "gate B has no unmanaged payload");
+        // A payload the snapshot also holds as text (a compose file) must
+        // match that text, or the bundle leaves it out as changed since
+        // the scan.
+        let twins: BTreeMap<String, String> = snap
+            .containers
+            .iter()
+            .flat_map(|c| &c.compose_files)
+            .filter_map(|c| {
+                let path = format!("/{}", c.path.trim_start_matches('/'));
+                Some((path, c.raw_content.clone()?))
+            })
+            .collect();
+        // The bundle screens each payload through the executor, then
+        // copies it from the host root: both hold the same placeholder.
+        let mut exec = inspectah_collect::executor::mock::MockExecutor::new();
+        for path in &payloads {
+            let placeholder = twins
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| format!("placeholder test payload for {path}\n"));
+            let on_disk = host_root.path().join(path.trim_start_matches('/'));
+            std::fs::create_dir_all(on_disk.parent().expect("a parent")).expect("the parent");
+            std::fs::write(&on_disk, &placeholder).expect("the placeholder");
+            exec = exec.with_file(path, &placeholder);
+        }
+        // The cached repo-less RPM is read from the machine running the
+        // scan: point each at a placeholder under the host root.
+        for pkg in &mut snap.rpm.as_mut().expect("an rpm section").packages_added {
+            let Some(cache_path) = pkg.cache_path.as_mut() else {
+                continue;
+            };
+            let placeholder = host_root.path().join(cache_path.trim_start_matches('/'));
+            std::fs::create_dir_all(placeholder.parent().expect("a parent")).expect("the parent");
+            std::fs::write(&placeholder, b"placeholder test RPM\n").expect("the placeholder");
+            *cache_path = placeholder.display().to_string();
+        }
+        let scan = scan_tarball(&mut snap, host_root.path(), &exec, dir.path());
+        let export = export_untouched(&open(&scan), dir.path());
+        let (scan_members, export_members) = (members(&scan), members(&export));
+        let compared = |members: &BTreeMap<String, Member>| -> Vec<(String, Member)> {
+            members
+                .iter()
+                .filter(|(path, _)| {
+                    *path == "Containerfile"
+                        || *path == render::verify_base::VERIFY_BASE
+                        || path.starts_with(&format!("{}/", render::sysusers::SYSUSERS_DIR))
+                        || path.starts_with("selinux/")
+                })
+                .map(|(path, member)| (path.clone(), member.clone()))
+                .collect()
+        };
+        let scan_files = compared(&scan_members);
+        for name in ["Containerfile", render::verify_base::VERIFY_BASE] {
+            assert!(
+                scan_files.iter().any(|(path, _)| path == name),
+                "{name} is not in the scan tarball"
+            );
+        }
+        assert!(
+            scan_files
+                .iter()
+                .any(|(path, _)| path.starts_with("selinux/")),
+            "gate B stages selinux/ files"
+        );
+        assert_eq!(
+            scan_files,
+            compared(&export_members),
+            "the scan tarball and the untouched export render gate B differently"
+        );
+        assert_parity("gate B", &scan, &export);
+    }
+
     /// Opening a fleet changes no disposition: every row of the session's
     /// snapshot reads as the fleet pass wrote it, over a fleet whose
     /// defaults include every rule refine's fleet passes used to rewrite
