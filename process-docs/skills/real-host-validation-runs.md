@@ -1314,12 +1314,11 @@ follows `COPY config/etc/ /etc/`, opens with the `tmp.mount` FIXME, and
 puts the socket after the services in its verb's list. RHEL 9:
 
 ```
-RUN systemctl set-default -- multi-user.target \
- && systemctl enable -- \
-        ...
-        nginx.service \
-        cockpit.socket \
-        multipathd.socket
+RUN systemctl enable -- \
+    ...
+    'nginx.service' \
+    'cockpit.socket' \
+    'multipathd.socket'
 ```
 
 The build printed `Created symlink
@@ -1327,13 +1326,29 @@ The build printed `Created symlink
 /usr/lib/systemd/system/cockpit.socket.` for that step. RHEL 10:
 
 ```
-RUN systemctl set-default -- multi-user.target \
- && systemctl disable -- cockpit.socket
+RUN systemctl disable -- \
+    'cockpit.socket'
 ```
 
 The build printed `Removed
 '/etc/systemd/system/sockets.target.wants/cockpit.socket'.`, the link the
 package install had made earlier in the same build.
+
+The two excerpts above are what those runs recorded. The current
+Containerfile writes the unit state commands in the plain layout below,
+which is an illustration of that layout, not output from either run: an
+optional `systemctl set-default --` first, then one `systemctl <verb> --`
+per verb, joined by `&&`, names bare, a verb with one unit on the
+command's line and a verb with several listing each on its own
+continuation line.
+
+```
+RUN systemctl set-default -- multi-user.target \
+ && systemctl enable -- \
+        nginx.service \
+        cockpit.socket \
+ && systemctl disable -- example.service
+```
 
 **What else the scans showed.**
 

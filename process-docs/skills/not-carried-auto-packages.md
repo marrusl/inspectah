@@ -59,29 +59,38 @@ dependencies of the packages it is about to exclude, and the class would
 change when they were.
 
 Everything that asks whether a package is in the image asks
-`unit_plan::export_installs`, which keeps two sets (Mark Russell,
-2026-11-21):
+`unit_plan::export_installs`, which keeps one set, `possible` (Mark
+Russell, 2026-12-05, decision 9 of the Containerfile simplification
+spec):
 
-- **certain**: every package the Containerfile names on an install line
+- **possible**: every package the Containerfile names on an install line
   (a leaf, a carried owner no installed leaf brings, a locked or
   anaconda package, one installed from its carried RPM, and a dependency
-  the disabled-repo transaction names), and nothing else. A package
-  present only as another's dependency is not certain, however sure the
-  source host's graph is: the target base image may provide what it is
-  needed for through a package the host never had, and dnf then leaves
-  it out (Mark Russell, 2026-11-21);
-- **possible**: that, every included package, and everything an included
-  package may pull in: every operand of an `or`, both branches of every
-  conditional, and every weak dependency, whatever held on the source
-  host (`DepExpr::possible`). A Recommends or Supplements is never
-  certain, since dnf skips one it cannot install.
+  the disabled-repo transaction names), every included package, and
+  everything an included package may pull in: every operand of an `or`,
+  both branches of every conditional, and every weak dependency,
+  whatever held on the source host (`DepExpr::possible`). A package
+  present only as another's dependency is possible, not named: the
+  target base image may provide what it is needed for through a package
+  the host never had, and dnf then leaves it out (Mark Russell,
+  2026-11-21).
 
-The unit plan writes a package's commands plain when it is certain or
-only possible, and omits them only when it is outside both. The not-carried list names a class member only
+There is no certain set. The unit plan writes a package's unit-state
+commands plain, with no guard, when the package is possible, and omits
+them only when it is outside `possible`, which means the export
+certainly leaves it out. The not-carried list names a class member only
 when nothing included may pull it in (`possibly_pulled_in_by_included`):
 **a package is listed as not carried only when the export certainly
 leaves it out**. One dnf may install is neither listed nor called
-carried; its commands wait for its unit file.
+carried, and its commands are written plain.
+
+A plain command is a bet that dnf installs the package. When it does
+not, the build fails at `systemctl`: an enable command for a provider
+dnf did not install (one of several packages that provide a capability,
+an `or` operand dnf skipped, a weak dependency it could not install)
+fails the build with a missing unit file. The plan accepts that over
+omitting a command for a package the image does install, which would
+silently lose the unit's state.
 
 **Package installs and the disabled-repo transaction are the released
 ones** (Mark Russell, 2026-11-21). The Containerfile names the packages
@@ -120,9 +129,9 @@ resolve it.
   what they bring.
 
 A root's closure is `unit_plan::closure_of`, at a `Reach`: `Certain`
-reads the `dep_closures` entry, `Possible` both. `export_installs` puts
-no closure in its certain set; the `/var` evidence
-(`pulled_in_by_included`) is what still reads `Reach::Certain`.
+reads the `dep_closures` entry, `Possible` both. `export_installs` reads
+only `Possible`; the `/var` evidence (`pulled_in_by_included`) is what
+still reads `Reach::Certain`.
 `leaf_dep_tree`
 is what the leaf pulled in on the host (`RpmDepGraph::held`: each `or`
 by its first operand present, each conditional evaluated there), auto
@@ -457,7 +466,7 @@ base-image owner such as `openssh-server` would read as absent) and a
 a proved upload is one of those, its closure included
 (`an_aggregate_counts_a_proved_upload_among_what_it_installs`). An owner
 with rows follows the excluded-and-impossible rule, `NotCarried` when the
-list names it; one neither certain nor absent is plain.
+list names it; one that is possible is plain.
 
 ## Surfaces
 
@@ -527,7 +536,9 @@ than one arch of that name. All reason wording comes from the constant
   include it.
 - A closure is the source host's dependency graph, not the target's: the
   image's dnf resolves against the target repos, which may offer a
-  provider the host lacked. That is why only a named package is certain.
+  provider the host lacked. That is why a package is called absent only
+  when nothing included may pull it in, and why a package present only
+  as a dependency is possible, not named.
 - Without leaf data, a dependency cycle no root reaches is auto, as in
   beta.6: with an unrelated leaf beside it, its members are not carried
   and their recorded unit commands are omitted.
@@ -552,13 +563,15 @@ than one arch of that name. All reason wording comes from the constant
   rpm accepts, makes the package possibly need every other added
   package.
 - When several added packages provide a capability and the export
-  installs none of them itself, dnf installs one: each one's commands
-  are plain, so whichever dnf picks keeps its own. The class counts
+  installs none of them itself, dnf installs one, and every provider's
+  commands are written plain, since each is possible. The one dnf picks
+  keeps its commands; an enable command for a provider dnf did not
+  install fails the build with a missing unit file. The class counts
   every provider, so an auto package that is only one choice is
   `PulledIn`, never listed.
 - Providers of a capability are matched by name, as `--whatprovides`
   matches a plain requirement: two arches of one package both count, so
-  neither is certain.
+  both are possible.
 - The units shown are for display and ordering. Whether a unit is emitted
   is the presence rules' decision, not this list's.
 - Both owners of a unit (a `state_changes` `owning_package` and the vendor

@@ -227,12 +227,16 @@ Fourteen bumps, two different arguments, all landing on "reject":
   **Removed:** `SysusersDeclaration.id` and its type `SysusersId`,
   `SysusersFile` with `SysusersFileName` and its error (a declaration is
   now the declaring file's name, `declared_by: Option<String>`), and
-  `HostUser.shell`. A schema-36 payload parses, but its `baseline` lacks
-  the new facts the render now decides from, so the Containerfile would
-  lose every base check without saying so. **Semantic staleness.** The
+  `HostUser.shell`. A schema-36 payload does not parse at the current
+  version: its `baseline` lacks the new facts, which are required, so
+  deserialization fails with a missing-field error. The version gate
+  refuses the file first, with `unsupported schema version: 36`, before
+  that error can surface. **Structural incompatibility.** The
   refusal tests (`schema_36_refused` in all three loaders) read
   `testdata/fixtures/snapshot/schema-36-baseline-packages-only.json`, a
-  `baseline` holding packages alone.
+  `baseline` holding packages alone; the core test also changes that
+  fixture's version to 37 and asserts the missing-field error, so the
+  structural failure is covered apart from the gate.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale
