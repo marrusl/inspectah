@@ -397,7 +397,7 @@ impl UnitHost {
                 })
                 .collect(),
             extracted_at: "2026-11-14T00:00:00Z".into(),
-            release: Default::default(),
+            release: base_release(),
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
@@ -953,6 +953,19 @@ fn ok(stdout: &str) -> ExecResult {
     ExecResult {
         stdout: stdout.into(),
         exit_code: 0,
+        ..Default::default()
+    }
+}
+
+/// The release the base image reports, as the scan reads its
+/// `/etc/os-release`: RHEL 9.4, the release a unit host runs by default.
+fn base_release() -> OsRelease {
+    OsRelease {
+        name: "Red Hat Enterprise Linux".into(),
+        version: "9.4 (Plow)".into(),
+        version_id: "9.4".into(),
+        id: "rhel".into(),
+        pretty_name: "Red Hat Enterprise Linux 9.4 (Plow)".into(),
         ..Default::default()
     }
 }
