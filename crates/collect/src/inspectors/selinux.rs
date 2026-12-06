@@ -1,3 +1,5 @@
+use inspectah_core::cmdline::last_kernel_switch;
+use inspectah_core::selinux_config::{SelinuxConfig, parse_selinux_config};
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -6,17 +8,27 @@ use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::selinux::{
-    DisabledModule, FcontextFileType, FcontextRule, FcontextSource, ModuleOrigin, SelinuxBoolean,
-    SelinuxContext, SelinuxPortLabel, SelinuxSection, is_boolean_name,
+    DisabledModule, FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, ModuleOrigin,
+    SelinuxBoolean, SelinuxContext, SelinuxMode, SelinuxModes, SelinuxPortLabel, SelinuxSection,
+    is_boolean_name,
 };
 use inspectah_core::types::warnings::Warning;
 use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// The SELinux configuration file this inspector reads the policy type
-/// from. The config inspector's `%ghost` branch leaves it to this section.
+/// The SELinux configuration file this inspector reads the configured
+/// mode and the policy type from. The config inspector's `%ghost` branch
+/// leaves it to this section.
 pub(crate) const SELINUX_CONFIG_PATH: &str = "/etc/selinux/config";
+
+/// The kernel command line, whose `selinux=` and `enforcing=` override the
+/// configured mode at boot.
+const PROC_CMDLINE_PATH: &str = "/proc/cmdline";
+
+/// The policy type the store and file contexts are read under when the
+/// config names none it can use: the one every RHEL and Fedora host runs.
+const DEFAULT_POLICY_TYPE: &str = "targeted";
 
 /// Regex for parsing `semanage boolean -l -C` output lines:
 ///   name  (running , persistent)  description
@@ -78,8 +90,13 @@ impl Inspector for SelinuxInspector {
 
         let mut section = SelinuxSection::default();
 
-        collect_selinux_mode(exec, &mut section, &mut degraded_reasons);
-        let policy_type = read_policy_type(exec);
+        let config = read_selinux_config(exec, &mut warnings);
+        let policy_type = config
+            .policy_type
+            .clone()
+            .unwrap_or_else(|| DEFAULT_POLICY_TYPE.to_string());
+        section.mode =
+            SelinuxModes::Host(collect_selinux_mode(exec, config, &mut degraded_reasons));
         let store = PolicyStore::active(exec, &policy_type);
         collect_custom_modules(exec, &mut section, &mut warnings, &store);
         collect_boolean_overrides(
@@ -117,63 +134,70 @@ impl Inspector for SelinuxInspector {
 // SELinux mode
 // ---------------------------------------------------------------------------
 
-/// Reads the SELinux mode via `getenforce` command, falling back to
-/// `/sys/fs/selinux/enforce` sysfs file.
+/// What decides the mode the host boots with: the configured mode and
+/// policy type from `config`, the last `selinux=` and `enforcing=` on
+/// `/proc/cmdline`, and the running mode from `getenforce`, falling back to
+/// `/sys/fs/selinux/enforce`.
 fn collect_selinux_mode(
     exec: &dyn Executor,
-    section: &mut SelinuxSection,
+    config: SelinuxConfig,
     degraded_reasons: &mut Vec<String>,
-) {
-    // Try getenforce command first
-    let res = exec.run("getenforce", &[]);
-    if res.success() {
-        let mode = res.stdout.trim().to_string();
-        if !mode.is_empty() {
-            section.mode = mode;
-            return;
-        }
+) -> HostSelinuxMode {
+    let cmdline = exec.read_file(Path::new(PROC_CMDLINE_PATH)).ok();
+    let kernel_switch = |name| last_kernel_switch(cmdline.as_deref()?, name);
+    let running = running_mode(exec);
+    if running.is_none() {
+        degraded_reasons.push(
+            "SELinux running mode not read: getenforce failed and sysfs not accessible".into(),
+        );
     }
+    HostSelinuxMode {
+        configured: config.mode,
+        policy_type: config.policy_type,
+        kernel_selinux: kernel_switch("selinux"),
+        kernel_enforcing: kernel_switch("enforcing"),
+        running,
+    }
+}
 
-    // Fallback to sysfs
-    match exec.read_file(Path::new("/sys/fs/selinux/enforce")) {
-        Ok(content) => {
-            section.mode = match content.trim() {
-                "1" => "Enforcing".to_string(),
-                "0" => "Permissive".to_string(),
-                _ => content.trim().to_string(),
-            };
-        }
-        Err(_) => {
-            // Both methods failed
-            degraded_reasons.push(
-                "SELinux mode detection unavailable — getenforce failed and sysfs not accessible"
-                    .into(),
-            );
-        }
+/// The mode SELinux runs in now: `getenforce`'s word, or `1` or `0` in
+/// `/sys/fs/selinux/enforce` when `getenforce` names none.
+fn running_mode(exec: &dyn Executor) -> Option<SelinuxMode> {
+    let res = exec.run("getenforce", &[]);
+    if res.success()
+        && let Some(mode) = SelinuxMode::from_word(res.stdout.trim())
+    {
+        return Some(mode);
+    }
+    match exec
+        .read_file(Path::new("/sys/fs/selinux/enforce"))
+        .ok()?
+        .trim()
+    {
+        "1" => Some(SelinuxMode::Enforcing),
+        "0" => Some(SelinuxMode::Permissive),
+        _ => None,
     }
 }
 
 // ---------------------------------------------------------------------------
-// Policy type
+// SELinux config
 // ---------------------------------------------------------------------------
 
-/// Reads SELINUXTYPE from `/etc/selinux/config`, defaulting to "targeted".
-fn read_policy_type(exec: &dyn Executor) -> String {
-    let content = match exec.read_file(Path::new(SELINUX_CONFIG_PATH)) {
-        Ok(c) => c,
-        Err(_) => return "targeted".to_string(),
+/// `/etc/selinux/config`, read by the parser the base image's copy is read
+/// with. A file that is not there sets nothing and warns of nothing; each
+/// thing the parser cannot use is a warning that names the key.
+fn read_selinux_config(exec: &dyn Executor, warnings: &mut Vec<Warning>) -> SelinuxConfig {
+    let Ok(text) = exec.read_file(Path::new(SELINUX_CONFIG_PATH)) else {
+        return SelinuxConfig::default();
     };
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if let Some(val) = trimmed.strip_prefix("SELINUXTYPE=")
-            && !val.is_empty()
-        {
-            return val.to_string();
-        }
-    }
-
-    "targeted".to_string()
+    let (config, config_warnings) = parse_selinux_config(&text);
+    warnings.extend(
+        config_warnings
+            .iter()
+            .map(|w| selinux_warning(w.to_string())),
+    );
+    config
 }
 
 // ---------------------------------------------------------------------------
@@ -863,6 +887,7 @@ fn collect_fips_mode(exec: &dyn Executor, section: &mut SelinuxSection) {
 mod tests {
     use super::*;
     use crate::executor::mock::MockExecutor;
+    use inspectah_core::selinux_config::ConfigWarning;
     use inspectah_core::traits::executor::ExecResult;
     use inspectah_core::traits::inspector::RpmState;
     use inspectah_core::traits::progress::NullProgress;
@@ -912,7 +937,7 @@ mod tests {
         let result = inspector.inspect(&ctx, &NullProgress);
         // May be Ok or Degraded (due to semanage unavailable)
         let section = extract_section(&result);
-        assert_eq!(section.mode, "Enforcing");
+        assert_eq!(host_mode(section).running, Some(SelinuxMode::Enforcing));
     }
 
     // ---- Test 2: test_selinux_mode_permissive ----
@@ -942,7 +967,7 @@ mod tests {
 
         let result = inspector.inspect(&ctx, &NullProgress);
         let section = extract_section(&result);
-        assert_eq!(section.mode, "Permissive");
+        assert_eq!(host_mode(section).running, Some(SelinuxMode::Permissive));
     }
 
     // ---- Test 3: test_selinux_mode_disabled ----
@@ -972,7 +997,7 @@ mod tests {
 
         let result = inspector.inspect(&ctx, &NullProgress);
         let section = extract_section(&result);
-        assert_eq!(section.mode, "Disabled");
+        assert_eq!(host_mode(section).running, Some(SelinuxMode::Disabled));
     }
 
     // ---- Test 4: test_selinux_mode_fallback_sysfs ----
@@ -996,7 +1021,7 @@ mod tests {
 
         let result = inspector.inspect(&ctx, &NullProgress);
         let section = extract_section(&result);
-        assert_eq!(section.mode, "Enforcing");
+        assert_eq!(host_mode(section).running, Some(SelinuxMode::Enforcing));
     }
 
     // ---- Test 5: test_policy_type_targeted ----
@@ -1018,8 +1043,19 @@ mod tests {
                 },
             );
 
-        let policy_type = read_policy_type(&exec);
-        assert_eq!(policy_type, "targeted");
+        let (section, warnings) = inspect_with(&exec);
+        assert_eq!(host_mode(&section).policy_type.as_deref(), Some("targeted"));
+        assert_eq!(host_mode(&section).configured, Some(SelinuxMode::Enforcing));
+        for refused in [
+            ConfigWarning::NoModeLine,
+            ConfigWarning::PolicyTypeNotCilName,
+        ] {
+            let refused = refused.to_string();
+            assert!(
+                !warnings.iter().any(|w| w.message == refused),
+                "{warnings:?}"
+            );
+        }
     }
 
     // ---- Test 6: custom modules come from the active policy store ----
@@ -1343,30 +1379,32 @@ mod tests {
 
     /// The store's path comes from `semanage.conf` and `/etc/selinux/config`,
     /// and a value in either runs to the end of its line, so an operator's
-    /// note after it is part of the path. Every warning about the store
-    /// names it by [`PolicyStore::LABEL`] and an error by its kind, never by
-    /// the path, which an I/O error's text also carries: warnings are not
-    /// redacted.
+    /// note after it is part of the value. A policy type with a note is no
+    /// CIL name, so the config parser refuses it with a warning that names
+    /// only the key, and the store is read under the default type; a
+    /// `store-root` with a note is part of the path. Every warning about the
+    /// store names it by [`PolicyStore::LABEL`] and an error by its kind,
+    /// never by the path, which an I/O error's text also carries: warnings
+    /// are not redacted.
     #[test]
     fn store_warnings_never_carry_the_configured_path() {
         const ROOT_SENTINEL: &str = "inspectah-sentinel-credential-1e5a";
         const TYPE_SENTINEL: &str = "inspectah-sentinel-credential-6d0c";
-        let policy_type = format!("targeted # {TYPE_SENTINEL}");
+        let config = format!("SELINUX=enforcing\nSELINUXTYPE=targeted # {TYPE_SENTINEL}\n");
         let root = format!("/var/lib/selinux # password={ROOT_SENTINEL}");
         let conf = format!("store-root = {root}\n");
-        let store = format!("{root}/{policy_type}/active");
+        let store = format!("{root}/targeted/active");
         let label = PolicyStore::LABEL;
+        let type_refused = ConfigWarning::PolicyTypeNotCilName.to_string();
 
         // A store that is not there: the modules and booleans.local.
         let missing = MockExecutor::new()
-            .with_file(
-                "/etc/selinux/config",
-                &format!("SELINUX=enforcing\nSELINUXTYPE={policy_type}\n"),
-            )
+            .with_file("/etc/selinux/config", &config)
             .with_file("/etc/selinux/semanage.conf", &conf);
         // One that is there, with a priority directory, disabled/ and a
         // booleans.local line that do not read.
-        let unreadable = module_host(&policy_type, Some(&conf), &[(&root, "400", &["myapp"])])
+        let unreadable = module_host("targeted", Some(&conf), &[(&root, "400", &["myapp"])])
+            .with_file("/etc/selinux/config", &config)
             .with_dir(&store, vec!["modules", "booleans.local"])
             .with_file(&format!("{store}/booleans.local"), "virt_use_nfs=maybe\n")
             .with_dir_iteration_error(
@@ -1382,6 +1420,7 @@ mod tests {
                 "missing",
                 missing,
                 vec![
+                    type_refused.clone(),
                     format!(
                         "SELinux custom policy modules not read: modules/ in {label}: \
                          entity not found"
@@ -1396,6 +1435,7 @@ mod tests {
                 "unreadable",
                 unreadable,
                 vec![
+                    type_refused.clone(),
                     format!(
                         "SELinux custom policy modules not read: the priority 400 modules in \
                          {label}: permission denied"
@@ -1847,7 +1887,7 @@ redis_port_t                    tcp      6380\n";
         // Should be degraded since getenforce fails and sysfs unavailable,
         // plus semanage unavailable
         let section = extract_section(&result);
-        assert!(section.mode.is_empty());
+        assert_eq!(section.mode, SelinuxModes::default());
         assert!(section.custom_modules.is_empty());
         assert!(section.boolean_overrides.is_empty());
         assert!(section.fcontext_rules.is_empty());
@@ -1884,6 +1924,14 @@ redis_port_t                    tcp      6380\n";
     }
 
     // ---- Helper: extract section from Ok or Degraded ----
+
+    /// The single host's mode facts.
+    fn host_mode(section: &SelinuxSection) -> &HostSelinuxMode {
+        match &section.mode {
+            SelinuxModes::Host(host) => host,
+            other => panic!("expected one host's mode facts, got {other:?}"),
+        }
+    }
 
     fn extract_section(result: &Result<InspectorOutput, InspectorError>) -> &SelinuxSection {
         match result {

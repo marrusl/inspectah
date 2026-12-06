@@ -7,11 +7,12 @@
 
 use inspectah_core::catalog;
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
-use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION};
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::machine_state::CarriableMember;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::selinux::{HostSelinuxMode, SelinuxMode, SelinuxModes, SelinuxSection};
 use inspectah_core::types::storage::{StorageSection, UnbackedVarAdvisory};
 use inspectah_core::types::units::{
     CarriedUnit, PresetDefault, SystemdDropIn, UnitFragment, UnitName, UnitSection, UnitState,
@@ -19,7 +20,7 @@ use inspectah_core::types::units::{
 };
 use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory, ShadowType};
 use inspectah_pipeline::render::md_literal::{md_code, md_code_cell};
-use inspectah_pipeline::render::{audit, report};
+use inspectah_pipeline::render::{audit, readme, report};
 
 const SHADOW_PATH: &str = "/etc/systemd/system/sshd.service";
 
@@ -603,4 +604,109 @@ fn audit_reason_values_are_literal_markdown() {
     let html = html_of(&snap);
     assert!(!html.contains(EVIL_PARENT), "raw markup in the HTML report");
     assert!(html.contains(&escaped(EVIL_PARENT)), "{html}");
+}
+
+/// Every snapshot fixture at the current schema, by path under
+/// `testdata/fixtures`. Older-schema fixtures exist to be refused, and
+/// JSON files that are not snapshots have no `schema_version`.
+// Reads the repository's recorded fixtures, not host files.
+#[allow(clippy::disallowed_methods)]
+fn current_fixtures() -> Vec<(String, InspectionSnapshot)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/fixtures");
+    let mut pending = vec![root.clone()];
+    let mut found = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).expect("a fixture directory") {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let json = std::fs::read_to_string(&path).expect("a fixture");
+            let version = serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .and_then(|v| v.get("schema_version").and_then(|v| v.as_u64()));
+            if version != Some(u64::from(SCHEMA_VERSION)) {
+                continue;
+            }
+            let name = path
+                .strip_prefix(&root)
+                .expect("under fixtures")
+                .display()
+                .to_string();
+            let snap = InspectionSnapshot::load(&json).unwrap_or_else(|e| {
+                panic!("{name} is at the current schema but does not load: {e}")
+            });
+            found.push((name, snap));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// A single host's snapshot with these mode facts.
+fn mode_snapshot(host: HostSelinuxMode) -> InspectionSnapshot {
+    InspectionSnapshot {
+        selinux: Some(SelinuxSection {
+            mode: SelinuxModes::Host(host),
+            ..Default::default()
+        }),
+        ..InspectionSnapshot::new()
+    }
+}
+
+/// The README never recommends `--enforce-container-sigpolicy` on the
+/// strength of SELinux (spec decision 25): not for any fixture, and not
+/// for a host enforcing in every fact the scan records.
+#[test]
+fn readme_has_no_sigpolicy_flag() {
+    let fixtures = current_fixtures();
+    assert!(!fixtures.is_empty(), "no fixture at the current schema");
+    let enforcing = mode_snapshot(HostSelinuxMode {
+        configured: Some(SelinuxMode::Enforcing),
+        policy_type: Some("targeted".into()),
+        kernel_selinux: Some(true),
+        kernel_enforcing: Some(true),
+        running: Some(SelinuxMode::Enforcing),
+    });
+    for (name, snap) in fixtures
+        .iter()
+        .map(|(name, snap)| (name.as_str(), snap))
+        .chain([("an enforcing host", &enforcing)])
+    {
+        let md = readme::render_readme(snap);
+        assert!(
+            !md.contains("--enforce-container-sigpolicy"),
+            "{name}: {md}"
+        );
+    }
+}
+
+/// The audit report and the HTML report name the mode the host boots
+/// with, not the one `getenforce` reported at scan time.
+#[test]
+fn mode_label_is_the_boot_mode() {
+    let snap = mode_snapshot(HostSelinuxMode {
+        configured: Some(SelinuxMode::Permissive),
+        running: Some(SelinuxMode::Enforcing),
+        ..Default::default()
+    });
+    assert!(
+        audit_of(&snap).contains("- **Mode:** permissive"),
+        "{}",
+        audit_of(&snap)
+    );
+    let security = html_section(&html_of(&snap), "security").to_string();
+    assert!(security.contains("<dd>permissive</dd>"), "{security}");
+    assert!(!security.contains("nforcing"), "{security}");
+
+    let unread = mode_snapshot(HostSelinuxMode::default());
+    assert!(
+        !audit_of(&unread).contains("- **Mode:**"),
+        "{}",
+        audit_of(&unread)
+    );
 }

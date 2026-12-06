@@ -870,11 +870,11 @@ fn project_ref_selinux(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
     let mut items = Vec::new();
 
     // Mode
-    if !se.mode.is_empty() {
+    if se.mode.any_read() {
         items.push(GenericRefItem {
             id: "selinux_mode".into(),
             key: "SELinux mode".into(),
-            summary: Some(se.mode.clone()),
+            summary: Some(se.mode.booted_summary()),
             content: None,
             tags: vec!["mode".into()],
             unit_link: None,
@@ -2854,7 +2854,12 @@ mod tests {
     fn test_selinux_mode_and_fips() {
         let snap = InspectionSnapshot {
             selinux: Some(SelinuxSection {
-                mode: "enforcing".into(),
+                mode: inspectah_core::types::selinux::SelinuxModes::Host(
+                    inspectah_core::types::selinux::HostSelinuxMode {
+                        configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                        ..Default::default()
+                    },
+                ),
                 fips_mode: true,
                 ..Default::default()
             }),
@@ -2876,7 +2881,12 @@ mod tests {
     fn test_selinux_fips_disabled() {
         let snap = InspectionSnapshot {
             selinux: Some(SelinuxSection {
-                mode: "permissive".into(),
+                mode: inspectah_core::types::selinux::SelinuxModes::Host(
+                    inspectah_core::types::selinux::HostSelinuxMode {
+                        configured: Some(inspectah_core::types::selinux::SelinuxMode::Permissive),
+                        ..Default::default()
+                    },
+                ),
                 fips_mode: false,
                 ..Default::default()
             }),
@@ -3191,7 +3201,12 @@ mod tests {
                 ..Default::default()
             }),
             selinux: Some(SelinuxSection {
-                mode: "enforcing".into(),
+                mode: inspectah_core::types::selinux::SelinuxModes::Host(
+                    inspectah_core::types::selinux::HostSelinuxMode {
+                        configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                        ..Default::default()
+                    },
+                ),
                 ..Default::default()
             }),
             ..Default::default()

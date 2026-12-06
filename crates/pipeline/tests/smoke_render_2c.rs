@@ -123,7 +123,12 @@ fn snapshot_with_config_files() -> InspectionSnapshot {
 fn snapshot_with_selinux() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.selinux = Some(SelinuxSection {
-        mode: "enforcing".into(),
+        mode: inspectah_core::types::selinux::SelinuxModes::Host(
+            inspectah_core::types::selinux::HostSelinuxMode {
+                configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                ..Default::default()
+            },
+        ),
         custom_modules: vec!["myapp".into(), "webapp".into()],
         boolean_overrides: vec![
             inspectah_core::types::selinux::SelinuxBoolean {

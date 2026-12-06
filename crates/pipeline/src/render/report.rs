@@ -919,7 +919,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let selinux_mode = snap
         .selinux
         .as_ref()
-        .map(|s| s.mode.clone())
+        .map(|s| s.mode.booted_summary())
         .unwrap_or_default();
     let fips_enabled = snap.selinux.as_ref().map(|s| s.fips_mode).unwrap_or(false);
     let selinux_modules: Vec<Value> = snap
@@ -991,7 +991,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let security_extra_badge = snap
         .selinux
         .as_ref()
-        .map(|s| s.mode.clone())
+        .map(|s| s.mode.booted_summary())
         .unwrap_or_default();
 
     // ── Scheduled Tasks section data (conditional) ──────────────
@@ -2865,7 +2865,12 @@ mod tests {
     fn test_report_contains_security_section() {
         let mut snap = test_snapshot();
         snap.selinux = Some(inspectah_core::types::selinux::SelinuxSection {
-            mode: "enforcing".into(),
+            mode: inspectah_core::types::selinux::SelinuxModes::Host(
+                inspectah_core::types::selinux::HostSelinuxMode {
+                    configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                    ..Default::default()
+                },
+            ),
             custom_modules: vec!["myapp".into()],
             boolean_overrides: vec![inspectah_core::types::selinux::SelinuxBoolean {
                 name: "httpd_can_network_connect".into(),
@@ -2916,7 +2921,12 @@ mod tests {
         };
         let mut snap = test_snapshot();
         snap.selinux = Some(SelinuxSection {
-            mode: "enforcing".into(),
+            mode: inspectah_core::types::selinux::SelinuxModes::Host(
+                inspectah_core::types::selinux::HostSelinuxMode {
+                    configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                    ..Default::default()
+                },
+            ),
             disabled_modules: vec![DisabledModule {
                 name: "oldapp".into(),
                 origin: ModuleOrigin::Local,
@@ -2942,7 +2952,12 @@ mod tests {
     fn test_report_security_fips_enabled() {
         let mut snap = test_snapshot();
         snap.selinux = Some(inspectah_core::types::selinux::SelinuxSection {
-            mode: "enforcing".into(),
+            mode: inspectah_core::types::selinux::SelinuxModes::Host(
+                inspectah_core::types::selinux::HostSelinuxMode {
+                    configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                    ..Default::default()
+                },
+            ),
             fips_mode: true,
             ..Default::default()
         });
@@ -2968,7 +2983,12 @@ mod tests {
     fn test_report_security_extra_badge_shows_mode() {
         let mut snap = test_snapshot();
         snap.selinux = Some(inspectah_core::types::selinux::SelinuxSection {
-            mode: "permissive".into(),
+            mode: inspectah_core::types::selinux::SelinuxModes::Host(
+                inspectah_core::types::selinux::HostSelinuxMode {
+                    configured: Some(inspectah_core::types::selinux::SelinuxMode::Permissive),
+                    ..Default::default()
+                },
+            ),
             ..Default::default()
         });
         let html = render_report(&snap, &RenderContext { target: None });
@@ -3729,7 +3749,12 @@ mod tests {
         snap.kernel_boot = Some(KernelBootSection::default());
 
         snap.selinux = Some(SelinuxSection {
-            mode: "enforcing".into(),
+            mode: inspectah_core::types::selinux::SelinuxModes::Host(
+                inspectah_core::types::selinux::HostSelinuxMode {
+                    configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                    ..Default::default()
+                },
+            ),
             ..Default::default()
         });
 

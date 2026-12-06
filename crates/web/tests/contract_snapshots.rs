@@ -183,7 +183,12 @@ fn contract_snapshot() -> InspectionSnapshot {
     });
 
     snap.selinux = Some(SelinuxSection {
-        mode: "enforcing".into(),
+        mode: inspectah_core::types::selinux::SelinuxModes::Host(
+            inspectah_core::types::selinux::HostSelinuxMode {
+                configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                ..Default::default()
+            },
+        ),
         fips_mode: false,
         boolean_overrides: vec![inspectah_core::types::selinux::SelinuxBoolean {
             name: "httpd_can_network_connect".into(),

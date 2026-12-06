@@ -1,10 +1,11 @@
 //! Shell and HTML safety functions for renderer output.
 
 use regex::Regex;
-use std::ops::Range;
 use std::sync::LazyLock;
 
 use super::comment::LINE_TERMINATORS;
+
+pub use inspectah_core::cmdline::{KernelArg, kernel_args, kernel_name_eq};
 
 /// Regex matching characters that would change shell semantics if injected
 /// into a RUN command. The data comes from RPM databases / systemd on an
@@ -512,137 +513,6 @@ const KARGS_BOOTLOADER_NAMES: &[&str] = &[
     "crashkernel",
 ];
 
-/// One argument of a kernel command line, read the way the kernel's
-/// parameter parser reads it (`next_arg` in the kernel's
-/// `lib/cmdline.c`).
-///
-/// An argument ends at whitespace outside double quotes. A double quote
-/// opening the whole argument (`"name=a b"`) and one opening the value
-/// (`name="a b"`) are both quoting: neither is part of the name or the
-/// value, and one closing quote at the argument's end is dropped with
-/// them. The name runs to the first `=`; the value is everything after
-/// it. Every span points into the command line the argument was parsed
-/// from, so a caller can replace exactly the value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KernelArg<'a> {
-    cmdline: &'a str,
-    raw: Range<usize>,
-    name: Range<usize>,
-    value: Option<Range<usize>>,
-}
-
-impl<'a> KernelArg<'a> {
-    /// The argument as written, quotes included.
-    pub fn raw(&self) -> &'a str {
-        &self.cmdline[self.raw.clone()]
-    }
-
-    /// Where [`Self::raw`] sits in the command line.
-    pub fn raw_span(&self) -> Range<usize> {
-        self.raw.clone()
-    }
-
-    /// The parameter name the kernel reads.
-    pub fn name(&self) -> &'a str {
-        &self.cmdline[self.name.clone()]
-    }
-
-    /// Where [`Self::name`] sits in the command line.
-    pub fn name_span(&self) -> Range<usize> {
-        self.name.clone()
-    }
-
-    /// The value the kernel reads, or `None` for an argument with no `=`.
-    pub fn value(&self) -> Option<&'a str> {
-        self.value.clone().map(|v| &self.cmdline[v])
-    }
-
-    /// Where [`Self::value`] sits in the command line.
-    pub fn value_span(&self) -> Option<Range<usize>> {
-        self.value.clone()
-    }
-}
-
-/// The ASCII whitespace the kernel's `isspace` counts, which ends an
-/// unquoted argument. Unlike `u8::is_ascii_whitespace` it includes the
-/// vertical tab. The kernel also counts one non-ASCII byte
-/// ([`KERNEL_LATIN1_SPACE`]), which [`operator_kargs`] refuses instead.
-fn is_kernel_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
-}
-
-/// The kernel's parameter name comparison (`parameq`): `-` and `_` are
-/// the same character.
-pub(crate) fn kernel_name_eq(a: &str, b: &str) -> bool {
-    let norm = |c: u8| if c == b'-' { b'_' } else { c };
-    a.len() == b.len() && a.bytes().zip(b.bytes()).all(|(x, y)| norm(x) == norm(y))
-}
-
-/// Splits a kernel command line into its arguments the way the kernel's
-/// `next_arg` does. Quotes and whitespace are ASCII, so every span is on
-/// a character boundary.
-pub fn kernel_args(cmdline: &str) -> Vec<KernelArg<'_>> {
-    let bytes = cmdline.as_bytes();
-    let mut args = Vec::new();
-    let mut pos = 0;
-    loop {
-        while pos < bytes.len() && is_kernel_space(bytes[pos]) {
-            pos += 1;
-        }
-        if pos == bytes.len() {
-            return args;
-        }
-        let start = pos;
-        let quoted = bytes[pos] == b'"';
-        let body = if quoted { pos + 1 } else { pos };
-        let mut in_quote = quoted;
-        // The kernel takes the first `=` past the argument's first
-        // character, quoted or not.
-        let mut equals = None;
-        let mut end = body;
-        while end < bytes.len() && (in_quote || !is_kernel_space(bytes[end])) {
-            if equals.is_none() && end != body && bytes[end] == b'=' {
-                equals = Some(end);
-            }
-            if bytes[end] == b'"' {
-                in_quote = !in_quote;
-            }
-            end += 1;
-        }
-        let closing_quote = end > body && bytes[end - 1] == b'"';
-        let (name, value) = match equals {
-            None => {
-                let name_end = if quoted && closing_quote {
-                    end - 1
-                } else {
-                    end
-                };
-                (body..name_end, None)
-            }
-            Some(eq) => {
-                let mut value_start = eq + 1;
-                let value_quoted = value_start < end && bytes[value_start] == b'"';
-                if value_quoted {
-                    value_start += 1;
-                }
-                let value_end = if (value_quoted || quoted) && closing_quote {
-                    (end - 1).max(value_start)
-                } else {
-                    end
-                };
-                (body..eq, Some(value_start..value_end))
-            }
-        };
-        args.push(KernelArg {
-            cmdline,
-            raw: start..end,
-            name,
-            value,
-        });
-        pos = end;
-    }
-}
-
 /// An argument that ends a line for [`reads_back_as`]: any plain word.
 const NEXT_ARG_PROBE: &str = "next";
 
@@ -1010,61 +880,6 @@ mod tests {
         ];
         for (cmdline, want) in cases {
             assert_eq!(operator_raws(cmdline), *want, "{cmdline:?}");
-        }
-    }
-
-    /// Each argument's raw text, name and value, as the kernel's
-    /// `next_arg` reads them.
-    #[test]
-    fn kernel_args_read_name_and_value_like_next_arg() {
-        type Case<'a> = (&'a str, &'a [(&'a str, &'a str, Option<&'a str>)]);
-        let cases: &[Case] = &[
-            ("nosmt", &[("nosmt", "nosmt", None)]),
-            ("a=b=c", &[("a=b=c", "a", Some("b=c"))]),
-            ("a=", &[("a=", "a", Some(""))]),
-            ("=a=b", &[("=a=b", "=a", Some("b"))]),
-            ("\"quiet\"", &[("\"quiet\"", "quiet", None)]),
-            ("\"quiet", &[("\"quiet", "quiet", None)]),
-            ("\"", &[("\"", "", None)]),
-            (
-                "ro \"root=UUID=old-host\" nosmt=force",
-                &[
-                    ("ro", "ro", None),
-                    ("\"root=UUID=old-host\"", "root", Some("UUID=old-host")),
-                    ("nosmt=force", "nosmt", Some("force")),
-                ],
-            ),
-            (
-                "\"rd.iscsi.password=alpha bravo\"",
-                &[(
-                    "\"rd.iscsi.password=alpha bravo\"",
-                    "rd.iscsi.password",
-                    Some("alpha bravo"),
-                )],
-            ),
-            (
-                "rd.iscsi.password=\"alpha bravo\"",
-                &[(
-                    "rd.iscsi.password=\"alpha bravo\"",
-                    "rd.iscsi.password",
-                    Some("alpha bravo"),
-                )],
-            ),
-            ("x=\"", &[("x=\"", "x", Some(""))]),
-            ("\"x=\"", &[("\"x=\"", "x", Some(""))]),
-            ("\"a=\"b\"\"", &[("\"a=\"b\"\"", "a", Some("b\""))]),
-            ("\"a b\"=c", &[("\"a b\"=c", "a b\"", Some("c"))]),
-            (
-                "x=\"a b\"c d",
-                &[("x=\"a b\"c", "x", Some("a b\"c")), ("d", "d", None)],
-            ),
-        ];
-        for (cmdline, want) in cases {
-            let got: Vec<(&str, &str, Option<&str>)> = kernel_args(cmdline)
-                .iter()
-                .map(|a| (a.raw(), a.name(), a.value()))
-                .collect();
-            assert_eq!(got, *want, "{cmdline:?}");
         }
     }
 

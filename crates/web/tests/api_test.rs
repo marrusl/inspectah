@@ -2271,7 +2271,12 @@ fn rich_snapshot() -> InspectionSnapshot {
     });
 
     snap.selinux = Some(SelinuxSection {
-        mode: "enforcing".into(),
+        mode: inspectah_core::types::selinux::SelinuxModes::Host(
+            inspectah_core::types::selinux::HostSelinuxMode {
+                configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                ..Default::default()
+            },
+        ),
         fips_mode: true,
         custom_modules: vec!["my_policy".into()],
         fcontext_rules: vec![FcontextRule::Label {

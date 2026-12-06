@@ -249,11 +249,6 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
     if is_centos {
         install_flags.push("--target-no-signature-verification");
     }
-    if let Some(sel) = &snap.selinux
-        && sel.mode == "enforcing"
-    {
-        install_flags.push("--enforce-container-sigpolicy");
-    }
     if install_flags.is_empty() {
         lines.push("bootc install to-disk /dev/sdX".into());
     } else {

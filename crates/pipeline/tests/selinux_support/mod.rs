@@ -119,7 +119,12 @@ pub fn snapshot(
 ) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.selinux = Some(SelinuxSection {
-        mode: "enforcing".into(),
+        mode: inspectah_core::types::selinux::SelinuxModes::Host(
+            inspectah_core::types::selinux::HostSelinuxMode {
+                configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+                ..Default::default()
+            },
+        ),
         fcontext_rules: rules,
         fcontext_source: source,
         port_labels: ports,

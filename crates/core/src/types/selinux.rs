@@ -1,6 +1,7 @@
 use super::aggregate::{AggregatePrevalence, ValueEntry};
 use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The `-f` flag of `semanage fcontext`; `All` emits no flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -244,16 +245,17 @@ impl SelinuxBoolean {
     }
 }
 
-/// Whether `name` can be an SELinux boolean's name: a letter, then
-/// letters, digits, `_` and `-`, with single `.`s between them for a name
-/// declared inside a CIL block.
+/// Whether `name` is a CIL name: a letter, then letters, digits, `_` and
+/// `-`, with single `.`s between them for a name declared inside a CIL
+/// block.
 ///
 /// This is libsepol's CIL name rule (`cil_verify_name` in
 /// `libsepol/cil/src/cil_verify.c`: a letter first, then alphanumerics, `_`
 /// and `-`, and `.` where names are qualified), which also matches
-/// checkpolicy's identifier token. A name that fails it is no boolean any
-/// policy defines, and it is never a shell glob or an option word.
-pub fn is_boolean_name(name: &str) -> bool {
+/// checkpolicy's identifier token. A name that passes is never a shell
+/// glob, an option word or a path. Boolean names and the policy type in
+/// `/etc/selinux/config` are both checked against it.
+pub fn is_cil_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -262,6 +264,12 @@ pub fn is_boolean_name(name: &str) -> bool {
         && !name.ends_with('.')
         && !name.contains("..")
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Whether `name` can be an SELinux boolean's name: [`is_cil_name`]. A
+/// name that fails it is no boolean any policy defines.
+pub fn is_boolean_name(name: &str) -> bool {
+    is_cil_name(name)
 }
 
 /// Whether libsemanage accepts `name` as a policy module's name: a letter,
@@ -327,6 +335,153 @@ pub struct DisabledModule {
     pub origin: ModuleOrigin,
 }
 
+/// An SELinux mode, as `/etc/selinux/config` and `getenforce` name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelinuxMode {
+    Enforcing,
+    Permissive,
+    Disabled,
+}
+
+impl SelinuxMode {
+    /// The mode as `SELINUX=` writes it: `enforcing`, `permissive` or
+    /// `disabled`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Enforcing => "enforcing",
+            Self::Permissive => "permissive",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    /// The mode a word names, in any case, as `getenforce` prints it and
+    /// `SELINUX=` sets it; `None` for any other word.
+    pub fn from_word(word: &str) -> Option<Self> {
+        [Self::Enforcing, Self::Permissive, Self::Disabled]
+            .into_iter()
+            .find(|mode| word.eq_ignore_ascii_case(mode.word()))
+    }
+}
+
+/// What decides the mode one host boots with, and the mode it ran at scan
+/// time. Read by the SELinux inspector.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostSelinuxMode {
+    /// `SELINUX=` in /etc/selinux/config, read as libselinux reads it.
+    /// `None`: no file, or no line naming a mode.
+    pub configured: Option<SelinuxMode>,
+    /// `SELINUXTYPE=` in the same file. `None` when absent, or when its
+    /// value is not a CIL name.
+    pub policy_type: Option<String>,
+    /// The last `selinux=` on /proc/cmdline: `Some(false)` for `selinux=0`.
+    pub kernel_selinux: Option<bool>,
+    /// The last `enforcing=` on /proc/cmdline.
+    pub kernel_enforcing: Option<bool>,
+    /// `getenforce`, or /sys/fs/selinux/enforce, at scan time. `None` when
+    /// neither could be read.
+    pub running: Option<SelinuxMode>,
+}
+
+impl HostSelinuxMode {
+    /// The mode the host comes up in at its next boot; `None` when nothing
+    /// was read.
+    ///
+    /// `selinux=0` disables SELinux whatever the config says; a config
+    /// set to disabled stays disabled; otherwise `enforcing=` overrides
+    /// the configured mode. With no configured mode the running one is
+    /// the best evidence there is.
+    pub fn booted(&self) -> Option<SelinuxMode> {
+        if self.kernel_selinux == Some(false) {
+            return Some(SelinuxMode::Disabled);
+        }
+        match self.configured {
+            Some(SelinuxMode::Disabled) => Some(SelinuxMode::Disabled),
+            Some(configured) => Some(match self.kernel_enforcing {
+                Some(true) => SelinuxMode::Enforcing,
+                Some(false) => SelinuxMode::Permissive,
+                None => configured,
+            }),
+            None => self.running,
+        }
+    }
+}
+
+/// The mode facts of the hosts a snapshot covers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SelinuxModes {
+    Host(HostSelinuxMode),
+    /// An aggregate: each input host's facts, by host name. An aggregate
+    /// merged again keeps every host.
+    Fleet {
+        hosts: BTreeMap<String, HostSelinuxMode>,
+    },
+}
+
+impl Default for SelinuxModes {
+    /// One host with nothing read.
+    fn default() -> Self {
+        Self::Host(HostSelinuxMode::default())
+    }
+}
+
+impl SelinuxModes {
+    /// Each host's facts: one entry with no name for a single host, and
+    /// one per host, by name, for a fleet.
+    pub fn hosts(&self) -> Vec<(Option<&str>, &HostSelinuxMode)> {
+        match self {
+            Self::Host(host) => vec![(None, host)],
+            Self::Fleet { hosts } => hosts
+                .iter()
+                .map(|(name, host)| (Some(name.as_str()), host))
+                .collect(),
+        }
+    }
+
+    /// The mode the hosts boot with, for a summary line: the mode word for
+    /// one host, `not read` when nothing decided it, and for a fleet each
+    /// mode with its host count, in enforcing, permissive, disabled, not
+    /// read order.
+    pub fn booted_summary(&self) -> String {
+        let hosts = self.hosts();
+        if let [(None, host)] = hosts.as_slice() {
+            return host
+                .booted()
+                .map_or(MODE_NOT_READ, SelinuxMode::word)
+                .into();
+        }
+        let mut counts: BTreeMap<Option<SelinuxMode>, usize> = BTreeMap::new();
+        for (_, host) in &hosts {
+            *counts.entry(host.booted()).or_default() += 1;
+        }
+        let read = [
+            SelinuxMode::Enforcing,
+            SelinuxMode::Permissive,
+            SelinuxMode::Disabled,
+        ]
+        .map(Some);
+        read.iter()
+            .chain(std::iter::once(&None))
+            .filter_map(|mode| {
+                let n = *counts.get(mode)?;
+                let word = mode.map_or(MODE_NOT_READ, SelinuxMode::word);
+                let noun = if n == 1 { "host" } else { "hosts" };
+                Some(format!("{word} on {n} {noun}"))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// Whether any host's boot mode was read.
+    pub fn any_read(&self) -> bool {
+        self.hosts().iter().any(|(_, host)| host.booted().is_some())
+    }
+}
+
+/// How a summary names a mode nothing decided.
+const MODE_NOT_READ: &str = "not read";
+
 /// Security & access control section (SELinux and FIPS).
 ///
 /// PAM configs and audit rules are not here: they are `config.files`
@@ -337,8 +492,8 @@ pub struct DisabledModule {
 /// because that is what the collectors emit.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SelinuxSection {
-    #[serde(default)]
-    pub mode: String,
+    /// What decides the mode each host boots with.
+    pub mode: SelinuxModes,
     /// The modules installed at a local priority and not disabled.
     #[serde(default)]
     pub custom_modules: Vec<String>,
@@ -408,7 +563,13 @@ mod tests {
     #[test]
     fn test_selinux_section_roundtrip() {
         let section = SelinuxSection {
-            mode: "enforcing".to_string(),
+            mode: SelinuxModes::Host(HostSelinuxMode {
+                configured: Some(SelinuxMode::Enforcing),
+                policy_type: Some("targeted".to_string()),
+                kernel_selinux: None,
+                kernel_enforcing: Some(false),
+                running: Some(SelinuxMode::Permissive),
+            }),
             custom_modules: vec!["myapp".to_string()],
             disabled_modules: vec![DisabledModule {
                 name: "apache".to_string(),
@@ -450,6 +611,31 @@ mod tests {
         let json = serde_json::to_string(&section).unwrap();
         let parsed: SelinuxSection = serde_json::from_str(&json).unwrap();
         assert_eq!(section, parsed);
+    }
+
+    /// A fleet's mode facts round-trip by host name, tagged `fleet`, and
+    /// a single host's tagged `host`.
+    #[test]
+    fn selinux_modes_round_trip_in_both_variants() {
+        let host = HostSelinuxMode {
+            configured: Some(SelinuxMode::Permissive),
+            policy_type: Some("targeted".to_string()),
+            kernel_selinux: Some(true),
+            kernel_enforcing: None,
+            running: Some(SelinuxMode::Enforcing),
+        };
+        let fleet = SelinuxModes::Fleet {
+            hosts: BTreeMap::from([
+                ("web-1".to_string(), host.clone()),
+                ("web-2".to_string(), HostSelinuxMode::default()),
+            ]),
+        };
+        for (modes, kind) in [(SelinuxModes::Host(host), "host"), (fleet, "fleet")] {
+            let json = serde_json::to_value(&modes).unwrap();
+            assert_eq!(json["kind"], kind);
+            let parsed: SelinuxModes = serde_json::from_value(json).unwrap();
+            assert_eq!(parsed, modes);
+        }
     }
 
     /// The boolean name grammar: libsepol's CIL name rule.

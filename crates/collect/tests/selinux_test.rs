@@ -8,6 +8,7 @@ use inspectah_collect::inspectors::selinux::{
     SelinuxInspector, parse_file_contexts_local_line, parse_file_contexts_subs_line,
     parse_semanage_line,
 };
+use inspectah_core::selinux_config::ConfigWarning;
 use inspectah_core::traits::executor::ExecResult;
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
@@ -15,9 +16,11 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::selinux::{
-    FcontextFileType, FcontextRule, FcontextSource, SelinuxContext, SelinuxSection,
+    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, SelinuxContext, SelinuxMode,
+    SelinuxModes, SelinuxSection,
 };
 use inspectah_core::types::system::SourceSystem;
+use inspectah_core::types::warnings::Warning;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -129,7 +132,140 @@ fn full_mock() -> MockExecutor {
         .with_file("/etc/pam.d/custom-sshd", PAM_CUSTOM_SSHD)
 }
 
+/// The single host's mode facts.
+fn host_mode(section: &SelinuxSection) -> &HostSelinuxMode {
+    match &section.mode {
+        SelinuxModes::Host(host) => host,
+        other => panic!("expected one host's mode facts, got {other:?}"),
+    }
+}
+
+/// The section and warnings the inspector collects from `exec`, whether
+/// or not the section degraded.
+fn inspect(exec: &MockExecutor) -> (SelinuxSection, Vec<Warning>) {
+    let source = pkg_source();
+    let rpm_state = mock_rpm_state();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+        rpm_state: Some(&rpm_state),
+        baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+    let output = match SelinuxInspector::new().inspect(&ctx, &NullProgress) {
+        Ok(output) => output,
+        Err(InspectorError::Degraded { partial, .. }) => *partial,
+        Err(other) => panic!("unexpected error: {other}"),
+    };
+    match output.section {
+        SectionData::Selinux(section) => (section, output.warnings),
+        other => panic!("expected SectionData::Selinux, got {other:?}"),
+    }
+}
+
+/// A host whose `getenforce` prints `getenforce`, with `config` as its
+/// `/etc/selinux/config` and `cmdline` as its `/proc/cmdline`.
+fn mode_host(getenforce: &str, config: Option<&str>, cmdline: Option<&str>) -> MockExecutor {
+    let mut exec = MockExecutor::new().with_command(
+        "getenforce",
+        ExecResult {
+            stdout: format!("{getenforce}\n"),
+            exit_code: 0,
+            ..Default::default()
+        },
+    );
+    if let Some(config) = config {
+        exec = exec.with_file("/etc/selinux/config", config);
+    }
+    if let Some(cmdline) = cmdline {
+        exec = exec.with_file("/proc/cmdline", cmdline);
+    }
+    exec
+}
+
 // ── Tests ───────────────────────────────────────────────────────────
+
+/// The host's `/etc/selinux/config` is read as libselinux reads it (spec
+/// § 3, "Config parsing"), and the mode it sets, not `getenforce`'s, is
+/// the one the host boots with.
+#[test]
+fn config_parser_matches_libselinux() {
+    for config in [
+        "SELINUX=permissive # for now\nSELINUXTYPE=targeted\n",
+        "SELINUX=Permissive\nSELINUXTYPE=targeted\n",
+        "SELINUX= permissive\nSELINUXTYPE=targeted\n",
+        "SELINUX=bogus\nSELINUX=permissive\nSELINUXTYPE=targeted\n",
+    ] {
+        let (section, warnings) = inspect(&mode_host("Enforcing", Some(config), None));
+        let mode = host_mode(&section);
+        assert_eq!(mode.configured, Some(SelinuxMode::Permissive), "{config:?}");
+        assert_eq!(mode.running, Some(SelinuxMode::Enforcing), "{config:?}");
+        assert_eq!(mode.booted(), Some(SelinuxMode::Permissive), "{config:?}");
+        let no_mode = ConfigWarning::NoModeLine.to_string();
+        assert!(!warnings.iter().any(|w| w.message == no_mode), "{config:?}");
+    }
+
+    // A leading blank, or no SELINUX= line at all: no configured mode, and
+    // a warning that names the key.
+    for config in [
+        " SELINUX=permissive\nSELINUXTYPE=targeted\n",
+        "SELINUXTYPE=targeted\n",
+    ] {
+        let (section, warnings) = inspect(&mode_host("Enforcing", Some(config), None));
+        assert_eq!(host_mode(&section).configured, None, "{config:?}");
+        let messages: Vec<&str> = warnings.iter().map(|w| w.message.as_str()).collect();
+        assert!(
+            messages.contains(&ConfigWarning::NoModeLine.to_string().as_str()),
+            "{config:?}: {messages:?}"
+        );
+    }
+
+    // A SELINUXTYPE= value that is no CIL name is not recorded, and the
+    // warning names the key, never the value.
+    const SENTINEL: &str = "inspectah-sentinel-credential-7b21";
+    let config = format!("SELINUX=enforcing\nSELINUXTYPE=targeted # password={SENTINEL}\n");
+    let (section, warnings) = inspect(&mode_host("Enforcing", Some(&config), None));
+    assert_eq!(host_mode(&section).policy_type, None);
+    let refused = ConfigWarning::PolicyTypeNotCilName.to_string();
+    assert!(refused.contains("SELINUXTYPE"), "{refused}");
+    assert!(
+        warnings.iter().any(|w| w.message == refused),
+        "{warnings:?}"
+    );
+    let json = serde_json::to_string(&(&section, &warnings)).expect("serializes");
+    assert!(!json.contains(SENTINEL), "{json}");
+}
+
+/// The last `enforcing=` and `selinux=` on /proc/cmdline are recorded, and
+/// override the configured mode at boot.
+#[test]
+fn kernel_arguments_decide_the_boot_mode() {
+    const CONFIG: &str = "SELINUX=enforcing\nSELINUXTYPE=targeted\n";
+    let cases: &[(&str, Option<bool>, Option<bool>, SelinuxMode)] = &[
+        (
+            "ro enforcing=0 enforcing=1",
+            None,
+            Some(true),
+            SelinuxMode::Enforcing,
+        ),
+        (
+            "ro enforcing=1 enforcing=0",
+            None,
+            Some(false),
+            SelinuxMode::Permissive,
+        ),
+        ("ro selinux=0", Some(false), None, SelinuxMode::Disabled),
+        ("ro quiet", None, None, SelinuxMode::Enforcing),
+    ];
+    for &(cmdline, kernel_selinux, kernel_enforcing, booted) in cases {
+        let (section, _) = inspect(&mode_host("Enforcing", Some(CONFIG), Some(cmdline)));
+        let mode = host_mode(&section);
+        assert_eq!(mode.kernel_selinux, kernel_selinux, "{cmdline:?}");
+        assert_eq!(mode.kernel_enforcing, kernel_enforcing, "{cmdline:?}");
+        assert_eq!(mode.booted(), Some(booted), "{cmdline:?}");
+    }
+}
 
 /// Happy path: full data collection.
 #[test]
@@ -155,11 +291,12 @@ fn test_selinux_inspector_happy_path() {
         other => panic!("expected SectionData::Selinux, got {:?}", other),
     };
 
-    // Mode detection
-    assert_eq!(
-        section.mode, "Enforcing",
-        "mode should be Enforcing from getenforce"
-    );
+    // Mode detection: the config and getenforce both say enforcing
+    let mode = host_mode(section);
+    assert_eq!(mode.configured, Some(SelinuxMode::Enforcing));
+    assert_eq!(mode.policy_type.as_deref(), Some("targeted"));
+    assert_eq!(mode.running, Some(SelinuxMode::Enforcing));
+    assert_eq!(mode.booted(), Some(SelinuxMode::Enforcing));
 
     // Custom modules
     assert!(
@@ -246,7 +383,11 @@ fn test_selinux_inspector_disabled() {
         Err(other) => panic!("unexpected error: {other}"),
     };
 
-    assert_eq!(section.mode, "Disabled", "mode should be Disabled");
+    assert_eq!(
+        host_mode(section).running,
+        Some(SelinuxMode::Disabled),
+        "getenforce said Disabled"
+    );
     assert!(!section.fips_mode, "FIPS should be disabled");
 }
 
@@ -301,7 +442,7 @@ fn test_selinux_inspector_degraded_no_semanage() {
         other => panic!("expected a degraded section, got {other:?}"),
     };
 
-    assert_eq!(section.mode, "Enforcing");
+    assert_eq!(host_mode(section).running, Some(SelinuxMode::Enforcing));
     assert!(
         section.boolean_overrides.is_empty(),
         "sysfs holds runtime values, not persistent ones: {:?}",

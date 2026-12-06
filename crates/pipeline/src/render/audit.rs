@@ -833,7 +833,7 @@ fn render_system_config_sections(
 
     // SELinux
     if let Some(sel) = &snap.selinux {
-        let has_content = !sel.mode.is_empty()
+        let has_content = sel.mode.any_read()
             || !sel.custom_modules.is_empty()
             || !sel.disabled_modules.is_empty()
             || !sel.boolean_overrides.is_empty()
@@ -843,7 +843,7 @@ fn render_system_config_sections(
         if has_content {
             lines.push("### Security & Access Control".into());
             lines.push(String::new());
-            lines.push(format!("- **Mode:** {}", sel.mode));
+            lines.push(format!("- **Mode:** {}", sel.mode.booted_summary()));
             if !sel.custom_modules.is_empty() {
                 lines.push(format!(
                     "- **Custom modules:** {}",

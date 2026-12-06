@@ -21,8 +21,8 @@ use inspectah_core::types::scheduled::{
     AtJob, CronJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
 };
 use inspectah_core::types::selinux::{
-    FcontextFileType, FcontextRule, FcontextSource, SelinuxContext, SelinuxPortLabel,
-    SelinuxSection,
+    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, SelinuxContext, SelinuxMode,
+    SelinuxModes, SelinuxPortLabel, SelinuxSection,
 };
 use inspectah_core::types::storage::{FstabEntry, MountPoint, StorageSection};
 use inspectah_core::types::units::{
@@ -1944,7 +1944,7 @@ fn test_merge_selinux_sections_all_none() {
 #[test]
 fn test_merge_selinux_sections_dedup_and_merge() {
     let s1 = SelinuxSection {
-        mode: "enforcing".into(),
+        mode: booted_as(SelinuxMode::Enforcing),
         port_labels: vec![SelinuxPortLabel {
             protocol: "tcp".into(),
             port: "8080".into(),
@@ -1961,7 +1961,7 @@ fn test_merge_selinux_sections_dedup_and_merge() {
         ..Default::default()
     };
     let s2 = SelinuxSection {
-        mode: "enforcing".into(),
+        mode: booted_as(SelinuxMode::Enforcing),
         port_labels: vec![SelinuxPortLabel {
             protocol: "tcp".into(),
             port: "8080".into(),
@@ -2020,8 +2020,20 @@ fn test_merge_selinux_sections_dedup_and_merge() {
     // Equal booleans deduped
     assert_eq!(result.boolean_overrides.len(), 1);
 
-    // Most-prevalent scalar (both hosts agree here)
-    assert_eq!(result.mode, "enforcing");
+    // Each host's mode facts, by name
+    let modes: Vec<(Option<&str>, Option<SelinuxMode>)> = result
+        .mode
+        .hosts()
+        .into_iter()
+        .map(|(name, host)| (name, host.booted()))
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            (Some("h1"), Some(SelinuxMode::Enforcing)),
+            (Some("h2"), Some(SelinuxMode::Enforcing)),
+        ]
+    );
 }
 
 /// A boolean the hosts set to different values is a conflict naming the
@@ -2317,20 +2329,40 @@ fn test_merge_selinux_fcontext_label_and_unlabel_share_a_key() {
     }
 }
 
+/// A single host whose config sets `mode`.
+fn booted_as(mode: SelinuxMode) -> SelinuxModes {
+    SelinuxModes::Host(HostSelinuxMode {
+        configured: Some(mode),
+        ..Default::default()
+    })
+}
+
+/// Each host of a fleet's mode facts, by name, with the mode it boots in.
+fn fleet_modes(modes: &SelinuxModes) -> Vec<(String, Option<SelinuxMode>)> {
+    match modes {
+        SelinuxModes::Fleet { hosts } => hosts
+            .iter()
+            .map(|(name, host)| (name.clone(), host.booted()))
+            .collect(),
+        other => panic!("expected a fleet's mode facts, got {other:?}"),
+    }
+}
+
+/// A fleet keeps each host's mode facts, by name, whatever most hosts do:
+/// one permissive host among enforcing ones is not outvoted.
 #[test]
-fn test_merge_selinux_most_prevalent_mode() {
-    // 3 hosts: 2 enforcing, 1 permissive — enforcing wins by prevalence
-    let make = |mode: &str, fips: bool| SelinuxSection {
-        mode: mode.into(),
+fn test_merge_selinux_keeps_every_host_mode() {
+    let make = |mode: SelinuxMode, fips: bool| SelinuxSection {
+        mode: booted_as(mode),
         fips_mode: fips,
         ..Default::default()
     };
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into(), "h3".into()];
     let result = merge_selinux_sections(
         vec![
-            Some(make("permissive", true)),
-            Some(make("enforcing", false)),
-            Some(make("enforcing", false)),
+            Some(make(SelinuxMode::Permissive, true)),
+            Some(make(SelinuxMode::Enforcing, false)),
+            None,
         ],
         3,
         &hostnames,
@@ -2338,38 +2370,66 @@ fn test_merge_selinux_most_prevalent_mode() {
     )
     .unwrap();
 
-    // enforcing is most prevalent (2 of 3)
-    assert_eq!(result.mode, "enforcing");
-    // false is most prevalent for fips_mode (2 of 3)
-    assert!(!result.fips_mode);
+    assert_eq!(
+        fleet_modes(&result.mode),
+        [
+            ("h1".to_string(), Some(SelinuxMode::Permissive)),
+            ("h2".to_string(), Some(SelinuxMode::Enforcing)),
+        ]
+    );
 }
 
+/// An aggregate merged again keeps every host's mode facts: three hosts
+/// merged as `merge(merge(a, b), c)` give what merging them directly
+/// gives.
 #[test]
-fn test_merge_selinux_most_prevalent_tie_break() {
-    // 2 hosts with different modes — tie broken by first-seen (first in sorted order)
-    let make = |mode: &str| SelinuxSection {
-        mode: mode.into(),
+fn fleet_mode_survives_remerge() {
+    let class = inspectah_core::aggregate::merge::ClassPaths::default();
+    let section = |mode| SelinuxSection {
+        mode: booted_as(mode),
         ..Default::default()
     };
-    let hostnames: Vec<String> = vec!["h1".into(), "h2".into()];
-    let result = merge_selinux_sections(
-        vec![Some(make("permissive")), Some(make("enforcing"))],
+    let (a, b, c) = (
+        section(SelinuxMode::Enforcing),
+        section(SelinuxMode::Permissive),
+        section(SelinuxMode::Disabled),
+    );
+    let ab = merge_selinux_sections(
+        vec![Some(a.clone()), Some(b.clone())],
         2,
-        &hostnames,
-        &inspectah_core::aggregate::merge::ClassPaths::default(),
+        &["a".into(), "b".into()],
+        &class,
+    )
+    .unwrap();
+    let remerged = merge_selinux_sections(
+        vec![Some(ab), Some(c.clone())],
+        2,
+        &["fleet-ab".into(), "c".into()],
+        &class,
+    )
+    .unwrap();
+    let direct = merge_selinux_sections(
+        vec![Some(a), Some(b), Some(c)],
+        3,
+        &["a".into(), "b".into(), "c".into()],
+        &class,
     )
     .unwrap();
 
-    // Tie: first-seen wins. Sections are pre-sorted by hostname, so h1's
-    // value ("permissive") is first-seen.
-    assert_eq!(result.mode, "permissive");
+    let expected = [
+        ("a".to_string(), Some(SelinuxMode::Enforcing)),
+        ("b".to_string(), Some(SelinuxMode::Permissive)),
+        ("c".to_string(), Some(SelinuxMode::Disabled)),
+    ];
+    assert_eq!(fleet_modes(&remerged.mode), expected);
+    assert_eq!(remerged.mode, direct.mode);
 }
 
 #[test]
 fn test_merge_selinux_fips_mode_most_prevalent_true() {
     // 3 hosts: 2 true, 1 false — true wins
     let make = |fips: bool| SelinuxSection {
-        mode: "enforcing".into(),
+        mode: booted_as(SelinuxMode::Enforcing),
         fips_mode: fips,
         ..Default::default()
     };

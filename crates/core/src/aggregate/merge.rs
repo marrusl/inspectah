@@ -1758,7 +1758,7 @@ use crate::types::rpm::RpmSection;
 use crate::types::scheduled::ScheduledTaskSection;
 use crate::types::selinux::{
     DisabledModule, FcontextRule, FcontextSource, ModuleOrigin, SelinuxBoolean,
-    SelinuxBooleanConflict, SelinuxSection,
+    SelinuxBooleanConflict, SelinuxModes, SelinuxSection,
 };
 use crate::types::storage::StorageSection;
 use crate::types::units::{
@@ -3219,8 +3219,8 @@ pub fn merge_selinux_sections(
     let disabled_modules = merge_disabled_modules(&sections);
     let (boolean_overrides, boolean_conflicts) = merge_selinux_booleans(&sections, hostnames);
 
+    let mode = merge_selinux_modes(&sections, hostnames);
     // Most-prevalent scalar fields
-    let mode = most_prevalent_scalar(&sections, |s| &s.mode);
     let fips_mode = most_prevalent_bool(&sections, |s| s.fips_mode);
 
     Some(SelinuxSection {
@@ -3234,6 +3234,30 @@ pub fn merge_selinux_sections(
         fips_mode,
         port_labels,
     })
+}
+
+/// Every input host's mode facts, by host name. A single host's facts are
+/// filed under its name; an aggregate's already name their hosts, so they
+/// are kept as they are, and an aggregate merged again keeps every host.
+fn merge_selinux_modes(sections: &[Option<SelinuxSection>], hostnames: &[String]) -> SelinuxModes {
+    let mut hosts = BTreeMap::new();
+    for (idx, section) in sections.iter().enumerate() {
+        let Some(section) = section else { continue };
+        match &section.mode {
+            SelinuxModes::Host(host) => {
+                let name = hostnames.get(idx).cloned().unwrap_or_default();
+                hosts.insert(name, host.clone());
+            }
+            SelinuxModes::Fleet { hosts: fleet } => {
+                hosts.extend(
+                    fleet
+                        .iter()
+                        .map(|(name, host)| (name.clone(), host.clone())),
+                );
+            }
+        }
+    }
+    SelinuxModes::Fleet { hosts }
 }
 
 /// The modules any host turned off with `semodule -d`, once per name and

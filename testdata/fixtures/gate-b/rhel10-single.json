@@ -3538,7 +3538,7 @@
   "alternatives": []
  },
  "selinux": {
-  "mode": "Enforcing",
+  "mode": {"kind": "host", "configured": null, "policy_type": null, "kernel_selinux": null, "kernel_enforcing": null, "running": "enforcing"},
   "custom_modules": ["permissive_rhcd_t"],
   "disabled_modules": [],
   "boolean_overrides": [{"name": "virt_use_nfs", "value": true}, {"name": "virt_sandbox_use_all_caps", "value": true}, {"name": "httpd_can_network_connect", "value": true}, {"name": "httpd_can_network_relay", "value": true}],
