@@ -1551,7 +1551,9 @@ fn active_install_list(containerfile: &str) -> Vec<String> {
     let mut in_block = false;
     for line in containerfile.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("RUN dnf install -y") {
+        // The plain install opens its own `RUN`, or follows a group
+        // install in the same one.
+        if trimmed.starts_with("RUN dnf install -y") || trimmed.starts_with("&& dnf install -y") {
             in_block = true;
             continue;
         }

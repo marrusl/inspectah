@@ -194,14 +194,16 @@ impl Export {
         self.files.get(path).map(String::as_str).unwrap_or("")
     }
 
-    /// Package names from `RUN dnf install -y` blocks only, never from
-    /// `dnf group install`.
+    /// Package names from `dnf install -y` lists only, whether one opens
+    /// its `RUN` or follows a group install in it, never from `dnf group
+    /// install`.
     fn active_install_list(&self) -> Vec<String> {
         let mut names = Vec::new();
         let mut in_block = false;
         for line in self.containerfile().lines() {
             let trimmed = line.trim();
-            if trimmed.starts_with("RUN dnf install -y") {
+            if trimmed.starts_with("RUN dnf install -y") || trimmed.starts_with("&& dnf install -y")
+            {
                 in_block = true;
                 continue;
             }

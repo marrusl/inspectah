@@ -62,6 +62,9 @@ const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
 const TARBALL_PREFIX: &str = "export";
 /// The Containerfile header of the package install.
 const PACKAGES_HEADER: &str = "# === Packages (";
+/// The Containerfile header of the package install when it opens with a
+/// group install.
+const GROUPS_HEADER: &str = "# === Package Groups (";
 /// The Containerfile header of the users block.
 const USERS_HEADER: &str = "# === Users and Groups ===";
 /// The audit report's notice that a preserved hash is in an image layer.
@@ -1966,15 +1969,16 @@ impl Export {
             .collect()
     }
 
-    /// The package install `RUN`, joined into one line.
+    /// The main install `RUN` (the group and package install), joined
+    /// into one line.
     fn install_run(&self) -> String {
         let lines: Vec<&str> = self.containerfile.lines().collect();
         let header = lines
             .iter()
-            .position(|l| l.starts_with(PACKAGES_HEADER))
+            .position(|l| l.starts_with(PACKAGES_HEADER) || l.starts_with(GROUPS_HEADER))
             .unwrap_or_else(|| panic!("no Packages section:\n{}", self.containerfile));
         let run = (header..lines.len())
-            .find(|&i| lines[i].starts_with("RUN dnf install -y"))
+            .find(|&i| lines[i].starts_with("RUN dnf "))
             .expect("the install RUN");
         joined_run(&lines, run)
     }
@@ -2767,4 +2771,170 @@ fn unrecorded_in_base_dir_staged_at_base_mode() {
             "{run}"
         );
     }
+}
+
+/// `snap` with one renderable group, `name`, whose members are
+/// `members`.
+fn with_group(mut snap: InspectionSnapshot, name: &str, members: &[&str]) -> InspectionSnapshot {
+    use inspectah_core::types::rpm::{GroupMembership, InstalledGroup};
+    snap.rpm.as_mut().expect("an rpm section").installed_groups = Some(vec![InstalledGroup {
+        name: name.into(),
+        members: members.iter().map(|m| m.to_string()).collect(),
+        optional_installed: vec![],
+        membership: GroupMembership::Verified { missing: vec![] },
+    }]);
+    snap
+}
+
+/// A host whose `app` package ships `/etc/app` at other metadata than the
+/// host's `0700`.
+fn group_dir_host(name: &str) -> Host {
+    dir_host(name)
+        .package("app-1.0-1.el9.x86_64", &["/etc/app"])
+        .dir("/etc/app", 0o700, ROOT, ROOT)
+        .directory_differs("/etc/app", ".M.......")
+        .file("/etc/app/app.conf", "a = 1\n", 0o644, ROOT, ROOT)
+}
+
+/// `host` scanned with `members` the members of a renderable group, and
+/// exported.
+fn group_export(name: &'static str, host: Host, members: &[&str]) -> Export {
+    let snapshot = with_group(scan(&host), "App Tools", members);
+    export(&Built {
+        name,
+        snapshot,
+        host: Some(host),
+    })
+}
+
+/// A group member's directory is corrected in the `RUN` whose group
+/// install first makes it. With no plain package, that `RUN` is the group
+/// install, which still carries the base check before the correction.
+#[test]
+fn group_only_install_corrects_member_dir() {
+    let e = group_export(
+        "group-only",
+        group_dir_host("group-only"),
+        &["app", "vendor-release"],
+    );
+    assert!(
+        e.containerfile.contains("# === Package Groups (1) ===\n"),
+        "{}",
+        e.containerfile
+    );
+    let run = e.install_run();
+    assert!(
+        run.starts_with("RUN dnf group install -y \"App Tools\" && dnf clean all"),
+        "{run}"
+    );
+    assert!(!run.contains("dnf install"), "{run}");
+    assert!(
+        run.ends_with(&format!(
+            "&& {VERIFY_CALL} && chown root:root /etc/app && chmod 00700 /etc/app"
+        )),
+        "{run}"
+    );
+    assert_eq!(
+        e.runs_outside_ownership()
+            .iter()
+            .filter(|r| r.contains("chmod 00700 /etc/app"))
+            .count(),
+        1,
+        "{}",
+        e.containerfile
+    );
+}
+
+/// With a group and plain packages, the group install opens the one
+/// main install `RUN`, the plain install follows, one cleanup ends both,
+/// then the base check and the group member's correction.
+#[test]
+fn group_and_plain_install_share_one_run() {
+    let e = group_export(
+        "group-and-plain",
+        group_dir_host("group-and-plain").package("nginx-1.20-1.el9.x86_64", &["/usr/sbin/nginx"]),
+        &["app"],
+    );
+    assert!(
+        e.containerfile
+            .contains("# === Package Groups (1) and Packages ("),
+        "{}",
+        e.containerfile
+    );
+    let run = e.install_run();
+    let group = run.find("RUN dnf group install -y \"App Tools\"");
+    let plain = run.find("&& dnf install -y");
+    let nginx = run.find(" nginx ");
+    let clean = run.find("&& dnf clean all");
+    let verify = run.find(VERIFY_CALL);
+    let fix = run.find("chown root:root /etc/app && chmod 00700 /etc/app");
+    let order = [group, plain, nginx, clean, verify, fix];
+    assert!(order.iter().all(Option::is_some), "{order:?}: {run}");
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}: {run}");
+    assert_eq!(run.matches("dnf clean all").count(), 1, "{run}");
+    assert_eq!(
+        e.containerfile.matches("RUN dnf group install").count(),
+        1,
+        "{}",
+        e.containerfile
+    );
+}
+
+/// The repo the disabled-repo package comes from, `enabled=0` on the
+/// source host.
+const DISABLED_REPO: &str = "[vendor-extras]\nname=Vendor extras\nbaseurl=https://vendor.example.com/extras\nenabled=0\ngpgcheck=0\n";
+
+/// A package installed from a repo the source host disabled ships a
+/// directory at other metadata: its correction ends the disabled-repo
+/// `RUN`, after its cleanup, and the main install `RUN` does not repeat
+/// it.
+#[test]
+fn disabled_repo_package_dir_corrected_in_its_run() {
+    let host = dir_host("disabled-repo")
+        .file(
+            "/etc/yum.repos.d/vendor-extras.repo",
+            DISABLED_REPO,
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .package("extras-1.0-1.el9.x86_64", &["/etc/extras"])
+        .dir("/etc/extras", 0o700, ROOT, ROOT)
+        .directory_differs("/etc/extras", ".M.......")
+        .file("/etc/extras/x.conf", "x = 1\n", 0o644, ROOT, ROOT)
+        .package("nginx-1.20-1.el9.x86_64", &["/usr/sbin/nginx"]);
+    let mut snapshot = scan(&host);
+    for pkg in snapshot
+        .rpm
+        .as_mut()
+        .expect("an rpm section")
+        .packages_added
+        .iter_mut()
+        .filter(|p| p.name == "extras")
+    {
+        pkg.source_repo = "vendor-extras".into();
+        pkg.repoless_annotation =
+            "No repo source: repo 'vendor-extras' not in enabled repos".into();
+    }
+    let e = export(&Built {
+        name: "disabled-repo",
+        snapshot,
+        host: Some(host),
+    });
+    let runs = e.runs();
+    let disabled = runs
+        .iter()
+        .find(|r| r.contains("--enablerepo=vendor-extras"))
+        .unwrap_or_else(|| panic!("no disabled-repo RUN:\n{}", e.containerfile));
+    assert!(disabled.contains(" extras "), "{disabled}");
+    assert!(
+        disabled
+            .ends_with("/var/log/rhsm && chown root:root /etc/extras && chmod 00700 /etc/extras"),
+        "{disabled}"
+    );
+    assert!(
+        !names(&e.install_run(), "/etc/extras"),
+        "{}",
+        e.install_run()
+    );
 }

@@ -786,13 +786,19 @@ pub struct CommandSubjects {
     pub group: BlockAccount,
 }
 
-/// What the install `RUN` does for a directory, after `verify-base.sh`.
+/// What a package `RUN` does for a directory, after its cleanup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallStep {
-    /// `install -d` at the subjects and mode.
+    /// `install -d` at the subjects and mode, in the main install `RUN`
+    /// after `verify-base.sh`.
     Make(CommandSubjects),
-    /// `chown` to the subjects, then `chmod` to the mode.
-    Fix(CommandSubjects),
+    /// `chown` to the subjects, then `chmod` to the mode, in the `RUN`
+    /// whose transaction installs `package`, so the correction lands in
+    /// the layer that first holds the directory.
+    Fix {
+        subjects: CommandSubjects,
+        package: String,
+    },
 }
 
 /// The directory commands for one carried directory, from its
@@ -805,7 +811,8 @@ pub struct DirectoryCommands {
     pub mode: Mode,
     /// `install -d` in the `RUN` before the first early `COPY`.
     pub before_early_copy: Option<CommandSubjects>,
-    /// The install `RUN`'s command, after `verify-base.sh`.
+    /// The command of the package `RUN` that first holds it, or of the
+    /// main install `RUN`.
     pub in_install: Option<InstallStep>,
 }
 
@@ -2297,13 +2304,17 @@ impl<'a> Resolver<'a> {
             let (before_early_copy, in_install) = match &first_layer {
                 FirstLayer::MakeBeforeEarlyCopy { package_differs } => (
                     Some(subjects(CommandStage::BeforeEarlyCopy)),
-                    package_differs
-                        .as_ref()
-                        .map(|_| InstallStep::Fix(subjects(CommandStage::InInstall))),
+                    package_differs.as_ref().map(|package| InstallStep::Fix {
+                        subjects: subjects(CommandStage::InInstall),
+                        package: package.clone(),
+                    }),
                 ),
-                FirstLayer::FixAfterInstall { .. } => (
+                FirstLayer::FixAfterInstall { package } => (
                     None,
-                    Some(InstallStep::Fix(subjects(CommandStage::InInstall))),
+                    Some(InstallStep::Fix {
+                        subjects: subjects(CommandStage::InInstall),
+                        package: package.clone(),
+                    }),
                 ),
                 FirstLayer::MakeAfterInstall => (
                     None,

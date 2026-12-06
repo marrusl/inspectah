@@ -623,18 +623,19 @@ mod manifest_parity {
             .unwrap_or_else(|| panic!("a group {name}"))
     }
 
-    /// The operands of every `RUN <verb> -y` instruction in
-    /// `containerfile` whose first words are `verb`, one per line up to the
-    /// `&&` that ends the list, quotes removed.
+    /// The operands of every `<verb> -y` command in `containerfile` that
+    /// opens a `RUN` or follows an `&&` (the plain install after a group
+    /// install), one per line up to the `&&` that ends the list, quotes
+    /// removed.
     fn install_operands(containerfile: &str, verb: &str) -> Vec<String> {
-        let head = format!("RUN {verb} -y");
+        let heads = [format!("RUN {verb} -y"), format!("&& {verb} -y")];
+        let lines: Vec<&str> = containerfile.lines().collect();
         let mut out = Vec::new();
-        let mut lines = containerfile.lines();
-        while let Some(line) = lines.next() {
-            if !line.starts_with(&head) {
+        for (i, line) in lines.iter().enumerate() {
+            if !heads.iter().any(|head| line.trim().starts_with(head)) {
                 continue;
             }
-            for line in lines.by_ref() {
+            for line in &lines[i + 1..] {
                 let word = line.trim().trim_end_matches('\\').trim();
                 if word.starts_with("&&") {
                     break;
