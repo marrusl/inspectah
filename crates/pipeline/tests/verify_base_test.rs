@@ -284,6 +284,50 @@ fn quadlet_under_base_link_withheld() {
     }
 }
 
+/// `secrets-review.md` says the image carries a quadlet unit only when the
+/// export stages it: the unit under a base link is withheld, so a finding
+/// in it is not described as carried; with no link it is.
+#[test]
+fn secrets_review_counts_only_staged_quadlets() {
+    use inspectah_core::types::redaction::{DetectionMethod, RedactionFinding, RedactionKind};
+    const CARRIED: &str = "Carried in the image with placeholders in place";
+    let with_finding = |linked: bool| {
+        let mut paths = vec![("/etc", directory())];
+        if linked {
+            paths.push((
+                "/etc/containers/systemd",
+                BasePath::DirectoryLink {
+                    target: "/usr/share/containers/systemd".into(),
+                },
+            ));
+        }
+        let mut snap = with_quadlet(host(&["/etc/other.conf"], &paths));
+        snap.redactions = vec![RedactionFinding {
+            path: "/etc/containers/systemd/app.container".into(),
+            source: "file".into(),
+            kind: RedactionKind::Inline,
+            pattern: "password".into(),
+            remediation: "supply at deploy time".into(),
+            line: Some(2),
+            replacement: Some("REDACTED_PASSWORD_1".into()),
+            detection_method: DetectionMethod::Pattern,
+            confidence: None,
+            finding_kind: None,
+        }];
+        inspectah_pipeline::render::secrets::render_secrets_review(&snap)
+    };
+    let withheld = with_finding(true);
+    assert!(
+        !withheld.contains(CARRIED),
+        "a withheld unit is not carried:\n{withheld}"
+    );
+    let copied = with_finding(false);
+    assert!(
+        copied.contains(CARRIED),
+        "a staged unit is carried:\n{copied}"
+    );
+}
+
 /// A link above the quadlet directory that also holds a carried
 /// configuration file is named once, and both files are kept under it.
 #[test]

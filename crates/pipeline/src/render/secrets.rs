@@ -15,8 +15,8 @@ use inspectah_core::types::redaction::{DetectionMethod, RedactionFinding, Redact
 use inspectah_core::types::nonrpm::{FileType, PayloadRedaction, UncheckedPayload};
 
 use super::configtree::{
-    Destination, ETC_UNIT_DIR, KARGS_PATH, owed_kernel_arguments, staged_unit_file, staged_writes,
-    unmanaged_file_withheld,
+    Destination, ETC_UNIT_DIR, KARGS_PATH, owed_kernel_arguments, staged_quadlets,
+    staged_unit_file, staged_writes, unmanaged_file_withheld,
 };
 use super::machine_state::class_rows;
 use super::md_literal::{md_code, md_code_cell};
@@ -235,17 +235,16 @@ impl Carriage {
             .map(|d| d.as_str().to_owned())
             .collect();
         // Quadlets are staged under `quadlet/` and copied to
-        // `/etc/containers/systemd/` by the containers section.
-        if let Some(containers) = &snap.containers {
-            carried.extend(
-                containers
-                    .quadlet_units
-                    .iter()
-                    .filter(|q| q.disposition.is_included() && !q.content.is_empty())
-                    .filter_map(|q| Destination::new(&q.path).ok())
-                    .map(|d| d.as_str().to_owned()),
-            );
-        }
+        // `/etc/containers/systemd/` by the containers section. Only the
+        // units the stager writes there are carried, by the row's own
+        // path: one under a base link is kept under `base-links/` and
+        // copied by nothing.
+        carried.extend(
+            staged_quadlets(snap)
+                .values()
+                .filter_map(|q| Destination::new(&q.path).ok())
+                .map(|d| d.as_str().to_owned()),
+        );
         let base = super::machine_state::base_release(snap);
         let machine_state = class_rows(snap)
             .into_iter()
