@@ -10,6 +10,7 @@ mod selinux_support;
 #[path = "../../core/tests/support/test_files_declared.rs"]
 mod test_files_declared;
 
+mod account_plan_test;
 mod build_subscription_test;
 mod comment_escape_test;
 mod configtree_single_source_test;
@@ -22,7 +23,6 @@ mod fleet_kernel_arguments_test;
 mod fleet_notices_test;
 mod fleet_payload_groups_test;
 mod instruction_injection_test;
-mod landing2_render_unchanged;
 mod not_carried_aggregate_test;
 mod ownership_contract_test;
 mod parallel_test;

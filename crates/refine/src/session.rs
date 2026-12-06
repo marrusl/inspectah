@@ -5703,6 +5703,10 @@ pub fn render_refine_export(
     inspectah_pipeline::render::verify_base::write_verify_base(snap, &verified, out)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
+    // 2g. Stage the declarations the System Accounts section copies in.
+    inspectah_pipeline::render::sysusers::write_sysusers_files(snap, &verified, out)
+        .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
+
     // The not-carried notice reads the same list the Containerfile's
     // `# Not carried` block and the audit table render, so all three name
     // the same packages. It leads the warnings: there is at most one, and
@@ -5834,6 +5838,7 @@ pub fn render_refine_export(
         "repoless-packages",
         "selinux",
         inspectah_pipeline::render::verify_base::VERIFY_BASE,
+        inspectah_pipeline::render::sysusers::SYSUSERS_DIR,
         inspectah_pipeline::render::configtree::BASE_LINKS_DIR,
     ]
     .iter()

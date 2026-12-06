@@ -52,8 +52,9 @@ mod manifest_parity {
         render::verify_base::VERIFY_BASE,
     ];
     /// Every member under each is compared byte for byte.
-    const COMPARED_DIRS: [&str; 14] = [
+    const COMPARED_DIRS: [&str; 15] = [
         "config",
+        render::sysusers::SYSUSERS_DIR,
         render::configtree::BASE_LINKS_DIR,
         "drop-ins",
         "quadlet",
@@ -1250,6 +1251,98 @@ mod manifest_parity {
         assert_parity("single host with a base link", &scan, &export);
     }
 
+    /// Containerfile simplification spec § 11.1 "Both export paths": an
+    /// account nothing creates is declared in `sysusers/00-<name>.conf`, and
+    /// the scan tarball and the untouched export stage the same tree.
+    #[test]
+    fn sysusers_files_in_both_exports() {
+        use inspectah_core::types::account_name::AccountName;
+        use inspectah_core::types::destination::Destination;
+        use inspectah_core::types::ownership::{
+            AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership,
+            PathRecord, UserLookup,
+        };
+        const FILE: &str = "/etc/appsvc/app.conf";
+        let name = |s: &str| AccountName::parse(s).expect("a name");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut snap, _cache) = defaults_scan();
+        snap.config.get_or_insert_with(Default::default).files.push(
+            inspectah_core::types::config::ConfigFileEntry {
+                path: FILE.into(),
+                content: "key = value\n".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+        );
+        let ownership = snap.ownership.get_or_insert_with(Default::default);
+        ownership.paths.insert(
+            Destination::new(FILE).expect("a path"),
+            PathRecord::File {
+                host: Ownership::Recorded {
+                    owner: AccountRef::Named {
+                        name: name("appsvc"),
+                        id: 975,
+                    },
+                    group: AccountRef::Named {
+                        name: name("appgrp"),
+                        id: 970,
+                    },
+                    mode: Mode::new(0o640).expect("a mode"),
+                },
+                clamp: None,
+            },
+        );
+        ownership.users.insert(
+            name("appsvc"),
+            UserLookup::Found(HostUser {
+                uid: 975,
+                primary_group: AccountRef::Named {
+                    name: name("appgrp"),
+                    id: 970,
+                },
+                home: "/var/lib/appsvc".into(),
+                shell: "/sbin/nologin".into(),
+                source: AccountSource::LocalFiles,
+                declared_by: None,
+            }),
+        );
+        ownership.groups.insert(
+            name("appgrp"),
+            GroupLookup::Found(HostGroup {
+                gid: 970,
+                source: AccountSource::LocalFiles,
+                declared_by: None,
+            }),
+        );
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir.path());
+        let export = export_untouched(&open(&scan), dir.path());
+        let (scan_members, export_members) = (members(&scan), members(&export));
+        for (tarball, members) in [(&scan, &scan_members), (&export, &export_members)] {
+            for file in ["sysusers/00-appsvc.conf", "sysusers/00-appgrp.conf"] {
+                assert!(
+                    matches!(members.get(file), Some(Member::File { .. })),
+                    "{}: {file} is staged",
+                    tarball.display()
+                );
+            }
+        }
+        let sysusers = |members: &BTreeMap<String, Member>| -> Vec<(String, Member)> {
+            members
+                .iter()
+                .filter(|(path, _)| path.starts_with("sysusers/"))
+                .map(|(path, member)| (path.clone(), member.clone()))
+                .collect()
+        };
+        assert_eq!(
+            sysusers(&scan_members),
+            sysusers(&export_members),
+            "the two sysusers/ trees are byte-equal"
+        );
+        assert_parity("single host with a declared account", &scan, &export);
+    }
+
     /// Opening a fleet changes no disposition: every row of the session's
     /// snapshot reads as the fleet pass wrote it, over a fleet whose
     /// defaults include every rule refine's fleet passes used to rewrite
@@ -2204,7 +2297,7 @@ fn bare_snapshot_session_plans_fragment_accounts() {
         AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership,
         OwnershipSection, PathRecord, TmpfilesLine, UserLookup,
     };
-    use inspectah_pipeline::render::ownership::{OwnershipPlan, SystemAccount};
+    use inspectah_pipeline::render::ownership::{AccountPlan, OwnershipPlan};
 
     const FRAGMENT: &str = "/usr/local/lib/tmpfiles.d/appsvc.conf";
     let name = |s: &str| AccountName::parse(s).expect("valid name");
@@ -2275,14 +2368,14 @@ fn bare_snapshot_session_plans_fragment_accounts() {
     assert!(session.source_tarball_path().is_none());
     let refine = OwnershipPlan::from_snapshot(&session.snapshot_projected(), &Default::default());
 
-    let created: Vec<&str> = cli
-        .create
+    let mut declared: Vec<&str> = cli
+        .accounts()
         .iter()
-        .map(|a| match a {
-            SystemAccount::Group { name, .. } | SystemAccount::User { name, .. } => name.as_str(),
-        })
+        .filter(|(_, plan)| matches!(plan, AccountPlan::Declare { .. }))
+        .map(|((_, name), _)| name.as_str())
         .collect();
-    assert_eq!(created, vec!["appgrp", "appsvc"]);
+    declared.sort_unstable();
+    assert_eq!(declared, vec!["appgrp", "appsvc"]);
     assert_eq!(refine, cli);
 }
 
@@ -2317,7 +2410,7 @@ mod ownership {
     const ZONE: &str = "/etc/firewalld/zones/public.xml";
     const DROP_IN: &str = "/etc/systemd/system/sshd.service.d/override.conf";
     const UNMANAGED: &str = "/opt/app/app.ini";
-    /// A system group the host resolves, which the accounts block creates.
+    /// A system group the host resolves, which `sysusers/` declares.
     const APP_GROUP: (&str, u32) = ("appgrp", 990);
 
     fn name(s: &str) -> AccountName {
@@ -2633,7 +2726,7 @@ mod ownership {
         assert_eq!(notice.kind(), ExportWarningKind::Notice);
         assert_eq!(
             notice.text(),
-            "Carried file ownership: 1 account created at the source host's id; \
+            "Carried file ownership: 1 account declared in sysusers/ because nothing creates it; \
              1 world-writable path narrowed under /etc. See audit-report.md."
         );
         let at = warnings

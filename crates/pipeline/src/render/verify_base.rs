@@ -4,7 +4,9 @@
 //! The render decides from the base facts the scan read (`baseline`). This
 //! script re-checks, once, the facts a different base would break without
 //! an error: that each directory a later `COPY` writes into is not a
-//! symbolic link. A different release prints a note and the build goes on.
+//! symbolic link, and that each account an id depends on has that id in
+//! the image, and the id belongs to it. A different release prints a note
+//! and the build goes on.
 //! Both export paths stage the script next to the `Containerfile`
 //! ([`write_verify_base`]) whenever the snapshot has a `baseline`, and the
 //! Containerfile copies it in and runs it at the end of the package install
@@ -13,13 +15,19 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use inspectah_core::types::account_name::AccountName;
+
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use super::comment::escape_comment_text;
 use super::configtree::{QUADLET_DIR, StagedFileKind, staged_quadlets, staged_writes};
+use super::ownership::{
+    Namespace, NumericVia, OwnershipPlan, PACKAGE_SYSUSERS_DIR, SnapshotScope, Subject, VarLineKind,
+};
 use super::safety::shell_word;
+use super::sysusers::sysusers_files;
 
 /// The script's name in the build context, next to the `Containerfile`.
 pub const VERIFY_BASE: &str = "verify-base.sh";
@@ -44,6 +52,167 @@ const IMAGE_NOT_RECORDED: &str = "not recorded";
 /// Width of the script's wrapped comment lines, `#` included.
 const COMMENT_WIDTH: usize = 76;
 
+/// Where to change a provisioned account's id, as a check's message says.
+const PROVISIONING_WHERE: &str =
+    "the kickstart or blueprint, and the chown lines in the Containerfile";
+
+/// Where to change a directory-service account's id.
+const DIRECTORY_WHERE: &str =
+    "the directory service's id, the chown lines in the Containerfile and migrated-var.conf";
+
+/// The ids `verify-base.sh` checks (§ 7.2, proposal H): every declared
+/// account, read from the sysusers files, and every id a numeric `chown`
+/// or an active `migrated-var.conf` line depends on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountChecks {
+    /// The image paths of the `sysusers/` files that fix an id, in name
+    /// order.
+    pub sysusers_files: Vec<String>,
+    /// One per account and id a numeric `chown` or an active
+    /// `migrated-var.conf` line uses, in the order the script checks them.
+    pub numeric: Vec<NumericCheck>,
+}
+
+/// One account the build places by number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumericCheck {
+    /// `passwd` or `group`.
+    pub database: &'static str,
+    pub name: AccountName,
+    pub id: u32,
+    /// What the user changes when the check fails.
+    pub where_to_change: &'static str,
+}
+
+impl AccountChecks {
+    /// The checks `plan` needs. A provisioned account named only in a
+    /// tmpfiles.d line is written by name and needs none; an advisory
+    /// `#d` line acts on nothing.
+    pub fn of(plan: &OwnershipPlan, scope: SnapshotScope) -> Self {
+        let sysusers_files = sysusers_files(plan, scope)
+            .into_iter()
+            .filter(|file| file.pins_an_id())
+            .map(|file| format!("{PACKAGE_SYSUSERS_DIR}/{}", file.name))
+            .collect();
+        let mut numeric: BTreeSet<(NumericVia, Namespace, AccountName, u32)> = BTreeSet::new();
+        let mut add = |namespace: Namespace, subject: &Subject, only_directory: bool| {
+            if let Subject::ByNumber { id, name, via } = subject
+                && (!only_directory || *via == NumericVia::Directory)
+            {
+                numeric.insert((*via, namespace, name.clone(), *id));
+            }
+        };
+        for path in &plan.paths {
+            add(Namespace::User, &path.owner, false);
+            add(Namespace::Group, &path.group, false);
+        }
+        for line in plan
+            .var_lines
+            .iter()
+            .filter(|l| l.kind == VarLineKind::Provision)
+        {
+            add(Namespace::User, &line.owner, true);
+            add(Namespace::Group, &line.group, true);
+        }
+        Self {
+            sysusers_files,
+            numeric: numeric
+                .into_iter()
+                .map(|(via, namespace, name, id)| NumericCheck {
+                    database: match namespace {
+                        Namespace::User => "passwd",
+                        Namespace::Group => "group",
+                    },
+                    name,
+                    id,
+                    where_to_change: match via {
+                        NumericVia::Provisioning => PROVISIONING_WHERE,
+                        NumericVia::Directory => DIRECTORY_WHERE,
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sysusers_files.is_empty() && self.numeric.is_empty()
+    }
+
+    /// The script's id section, before the summary.
+    fn lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = ID_SECTION_HEAD.iter().map(|l| l.to_string()).collect();
+        if !self.sysusers_files.is_empty() {
+            let files: Vec<String> = self.sysusers_files.iter().map(|f| shell_word(f)).collect();
+            lines.push(format!("for sysusers_file in {}; do", files.join(" ")));
+            lines.extend(SYSUSERS_LOOP.iter().map(|l| l.to_string()));
+            lines.push(String::new());
+        }
+        for where_to_change in [PROVISIONING_WHERE, DIRECTORY_WHERE] {
+            let checks: Vec<&NumericCheck> = self
+                .numeric
+                .iter()
+                .filter(|c| c.where_to_change == where_to_change)
+                .collect();
+            if checks.is_empty() {
+                continue;
+            }
+            lines.extend(comment_paragraph(&numeric_reason(&checks)));
+            lines.extend(checks.iter().map(|c| {
+                format!(
+                    "check_account {} {} {} \"{}\"",
+                    c.database,
+                    c.name.as_str(),
+                    c.id,
+                    c.where_to_change
+                )
+            }));
+            lines.push(String::new());
+        }
+        lines
+    }
+}
+
+/// Why `checks`, which share one `where_to_change`, place their accounts
+/// by number: naming the users, or the groups when no user is among them.
+fn numeric_reason(checks: &[&NumericCheck]) -> String {
+    let named = |database: &str| -> Vec<&str> {
+        let mut names: Vec<&str> = checks
+            .iter()
+            .filter(|c| c.database == database)
+            .map(|c| c.name.as_str())
+            .collect();
+        names.dedup();
+        names
+    };
+    let mut names = named("passwd");
+    if names.is_empty() {
+        names = named("group");
+    }
+    let provisioned = checks
+        .first()
+        .is_some_and(|c| c.where_to_change == PROVISIONING_WHERE);
+    match (names.as_slice(), provisioned) {
+        ([one], true) => format!(
+            "{one}'s files are copied with numeric ids, because provisioning creates {one} \
+             after the image is built."
+        ),
+        (_, true) => format!(
+            "Files of {} are copied with numeric ids, because provisioning creates those \
+             accounts after the image is built.",
+            names.join(", ")
+        ),
+        ([one], false) => format!(
+            "{one} is written by number, in chown lines or migrated-var.conf, because a \
+             directory service serves {one} at runtime."
+        ),
+        (_, false) => format!(
+            "{} are written by number, in chown lines or migrated-var.conf, because a \
+             directory service serves those accounts at runtime.",
+            names.join(", ")
+        ),
+    }
+}
+
 /// What `verify-base.sh` checks, and the facts its header names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyBase {
@@ -63,16 +232,17 @@ pub struct VerifyBase {
     /// Every directory a `COPY` after the install writes into, with each
     /// directory above it up to its carried root ([`link_checked`]).
     pub written_directories: BTreeSet<String>,
+    /// The ids the script checks; no id section when empty.
+    pub account_checks: AccountChecks,
 }
 
 impl VerifyBase {
     /// The script's facts for `snap`, or `None` with no `baseline`: the
-    /// render then writes no script and copies none.
-    ///
-    /// `_uploads` is the account plan's input; this script has no account
-    /// section yet.
-    pub fn from_snapshot(snap: &InspectionSnapshot, _uploads: &VerifiedUploads) -> Option<Self> {
+    /// render then writes no script and copies none. `uploads` are the
+    /// account plan's input.
+    pub fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Option<Self> {
         let baseline = snap.baseline.as_ref()?;
+        let plan = OwnershipPlan::from_snapshot(snap, uploads);
         let release = &baseline.release;
         Some(Self {
             image: snap
@@ -86,6 +256,7 @@ impl VerifyBase {
             digest: baseline.image_digest.clone(),
             scanned_host: scanned_host(snap),
             written_directories: written_directories(snap),
+            account_checks: AccountChecks::of(&plan, SnapshotScope::of(snap)),
         })
     }
 
@@ -158,6 +329,9 @@ impl VerifyBase {
             lines.extend(DIRECTORIES_LOOP.iter().map(|l| l.to_string()));
             lines.push(String::new());
         }
+        if !self.account_checks.is_empty() {
+            lines.extend(self.account_checks.lines());
+        }
         lines.extend(SUMMARY.iter().map(|l| l.to_string()));
         let mut text = lines.join("\n");
         text.push('\n');
@@ -211,6 +385,66 @@ const DIRECTORIES_LOOP: &[&str] = &[
     "    if [ -L \"$directory\" ]; then",
     "        report_problem \"$directory is a symbolic link in this image, to $(readlink \"$directory\"). Move the export's files under it to the place the link points to, or remove them, then build again.\"",
     "    fi",
+    "done",
+];
+
+/// The id section's comment and its two functions (§ 7.2), verbatim.
+const ID_SECTION_HEAD: &[&str] = &[
+    "# Accounts this image declares or uses by number",
+    "#",
+    "# If the image already gives one of these ids to another account, or already",
+    "# has the account at another id, systemd-sysusers keeps what is there without",
+    "# an error, and files at the expected id no longer belong to the account.",
+    "# Declared accounts' ids are read from the sysusers files the Containerfile",
+    "# copied in, so you change an id in one place: sysusers/00-<name>.conf.",
+    "",
+    "# Prints one field of an account's entry, or nothing when it is absent.",
+    "# getent exits 2 for an absent key; any other failure stops the build",
+    "# rather than reading as \"absent\".",
+    "account_field() {",
+    "    local database=\"$1\"",
+    "    local key=\"$2\"",
+    "    local field=\"$3\"",
+    "    local entry status=0",
+    "    entry=\"$(getent \"$database\" \"$key\")\" || status=$?",
+    "    case \"$status\" in",
+    "        0) echo \"$entry\" | cut -d: -f\"$field\" ;;",
+    "        2) ;;",
+    "        *) echo \"verify-base.sh: getent $database $key failed with status $status.\" >&2",
+    "           exit 1 ;;",
+    "    esac",
+    "}",
+    "",
+    "check_account() {",
+    "    local database=\"$1\"",
+    "    local account=\"$2\"",
+    "    local expected_id=\"$3\"",
+    "    local where_to_change=\"$4\"",
+    "    # Declared apart from the assignment: \"local x=$(...)\" hides a failure.",
+    "    local id_holder account_id",
+    "    id_holder=\"$(account_field \"$database\" \"$expected_id\" 1)\"",
+    "    account_id=\"$(account_field \"$database\" \"$account\" 3)\"",
+    "    if [ -n \"$id_holder\" ] && [ \"$id_holder\" != \"$account\" ]; then",
+    "        report_problem \"$database id $expected_id belongs to $id_holder in this image, but $account needs it. Pick a free id in $where_to_change, then build again.\"",
+    "    fi",
+    "    if [ -n \"$account_id\" ] && [ \"$account_id\" != \"$expected_id\" ]; then",
+    "        report_problem \"$account has $database id $account_id in this image, not $expected_id. Change $where_to_change to match, or find what created $account, then build again.\"",
+    "    fi",
+    "}",
+    "",
+];
+
+/// The body of the loop over the declared accounts' sysusers files, after
+/// its `for` line (§ 7.2), verbatim.
+const SYSUSERS_LOOP: &[&str] = &[
+    "    while read -r line_type account id _; do",
+    "        id=\"${id%%:*}\"                  # a u line's id is uid:group",
+    "        [ \"$id\" != \"-\" ] || continue    # \"-\": systemd-sysusers picks the id",
+    "        case \"$line_type\" in",
+    "            u) check_account passwd \"$account\" \"$id\" \"sysusers/${sysusers_file##*/}\" ;;",
+    "            g) check_account group \"$account\" \"$id\" \"sysusers/${sysusers_file##*/}\" ;;",
+    "        esac",
+    "    done < \"$sysusers_file\"",
     "done",
 ];
 

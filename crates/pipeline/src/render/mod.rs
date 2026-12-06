@@ -31,6 +31,7 @@ pub mod safety;
 pub mod secrets;
 pub mod selinux;
 pub mod sysctl_report;
+pub mod sysusers;
 pub mod tarball;
 pub mod tmpfiles_accounts;
 pub mod var_dirs;
@@ -165,6 +166,11 @@ pub fn render_all(
     // 8f. verify-base.sh: the base check the install `RUN` copies in and
     //     runs, staged whenever the snapshot has a baseline.
     verify_base::write_verify_base(snap, &no_uploads, output_dir)?;
+
+    // 8g. sysusers/: the declarations of the accounts nothing creates,
+    //     which the System Accounts section copies in before the
+    //     repositories.
+    sysusers::write_sysusers_files(snap, &no_uploads, output_dir)?;
 
     // 1. Containerfile — COPY lines derived from materialized config tree roots
     //

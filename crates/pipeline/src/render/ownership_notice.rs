@@ -21,10 +21,11 @@ use serde::Serialize;
 
 use super::md_literal::{literal_text, md_code};
 use super::ownership::{
-    DetectionKind, DirectoryHolder, FallbackCause, FirstLayerCause, Namespace, NoticeRow,
-    NumericVia, OwnershipPlan, PathNote, PlannedKind, PlannedPath, SnapshotScope, SpecialBits,
-    SpecialDrop, Subject, SystemAccount, Uncreatable, missing_tool_hosts,
+    AccountPlan, DetectionKind, DirectoryHolder, FallbackCause, FirstLayerCause, Namespace,
+    NoticeRow, NumericVia, OwnershipPlan, PathNote, PlannedKind, PlannedPath, SnapshotScope,
+    SpecialBits, SpecialDrop, Subject, Uncreatable, missing_tool_hosts,
 };
+use super::sysusers::{SYSUSERS_DIR, sysusers_files};
 use super::users::DeliveryGap;
 use crate::export_warning::ExportWarning;
 
@@ -161,11 +162,9 @@ impl OwnershipNotice {
         let groups = [
             fallback_paths(plan),
             tmpfiles_lines(plan),
-            created_accounts(plan),
-            required_accounts(plan),
+            accounts(plan),
             not_delivered(plan),
             uncreatable(plan),
-            sysusers(plan),
             special_files(plan),
             world_writable(plan),
             first_layer_directories(plan),
@@ -395,7 +394,9 @@ fn uncreatable_spans(why: &Uncreatable) -> Row {
             text("its primary group "),
             code(group.as_str()),
             text(match scope {
-                SnapshotScope::Host => " is a local group, created after the accounts block",
+                SnapshotScope::Host => {
+                    " is a local group, created after the System Accounts section"
+                }
                 SnapshotScope::Fleet => " is a local group, created only with the local users",
             }),
         ],
@@ -403,6 +404,16 @@ fn uncreatable_spans(why: &Uncreatable) -> Row {
             text("its primary group "),
             code(group.as_str()),
             text(" is served by a directory and never created"),
+        ],
+        Uncreatable::PrimaryGroupFromPackage { group, package } => vec![
+            text("its primary group "),
+            code(group.as_str()),
+            text(" comes from "),
+            code(package.as_str()),
+            text(
+                ", which installs after the declarations, so it is not declared; declare it \
+                 in a sysusers.d file after that package if the image needs it",
+            ),
         ],
     }
 }
@@ -431,11 +442,17 @@ fn cause_spans(cause: &FallbackCause) -> Row {
             let mut row = vec![
                 text("system user "),
                 code(name.as_str()),
-                text(" cannot be created: "),
+                text(" cannot be declared: "),
             ];
             row.extend(uncreatable_spans(why));
             row
         }
+        FallbackCause::CreatorNotInImage { name, package } => vec![
+            code(name.as_str()),
+            text(" comes from "),
+            code(package.as_str()),
+            text(", which this image does not install"),
+        ],
         FallbackCause::NotFound(name) => vec![
             text("the host did not know the account "),
             code(name.as_str()),
@@ -449,13 +466,15 @@ fn cause_spans(cause: &FallbackCause) -> Row {
 }
 
 /// Whether `cause` settles that the image lacks the account: a local
-/// account neither path delivers, a system user the build cannot create,
-/// a name the host did not know.
+/// account neither path delivers, a system user the build cannot declare,
+/// one whose package the image does not install, a name the host did not
+/// know.
 fn is_confirmed_missing(cause: &FallbackCause) -> bool {
     matches!(
         cause,
         FallbackCause::NotDelivered { .. }
             | FallbackCause::Uncreatable { .. }
+            | FallbackCause::CreatorNotInImage { .. }
             | FallbackCause::NotFound(_)
     )
 }
@@ -640,52 +659,68 @@ fn tmpfiles_lines(plan: &OwnershipPlan) -> NoticeGroup {
     }
 }
 
-fn created_accounts(plan: &OwnershipPlan) -> NoticeGroup {
-    let rows = plan
-        .create
-        .iter()
-        .map(|account| match account {
-            SystemAccount::Group { name, gid } => {
-                vec![
-                    text("group "),
-                    code(name.as_str()),
-                    text(match gid {
-                        Some(gid) => format!(", gid {gid}"),
-                        None => ", no fixed gid".to_string(),
-                    }),
-                ]
-            }
-            SystemAccount::User {
-                name,
-                uid,
-                primary_group,
-                shell,
-                ..
-            } => vec![
-                text("user "),
-                code(name.as_str()),
-                text(match uid {
-                    Some(uid) => format!(", uid {uid}, primary group "),
-                    None => ", no fixed uid, primary group ".to_string(),
-                }),
-                code(primary_group.as_str()),
-                text(", shell "),
-                code(shell.as_str()),
-            ],
-        })
-        .collect();
-    NoticeGroup {
-        title: "Accounts Created at the Source Host's Ids",
-        lead: Some(
-            "The build creates each account below before packages, at the host's id, and \
-             stops if the image already uses that id.",
-        ),
-        rows,
+/// The id word of `namespace`.
+fn id_word(namespace: Namespace) -> &'static str {
+    match namespace {
+        Namespace::User => "uid",
+        Namespace::Group => "gid",
     }
 }
 
-fn required_accounts(plan: &OwnershipPlan) -> NoticeGroup {
+/// Every account the plan declares, every account whose package the image
+/// does not install, then the accounts provisioning must create and the
+/// directory accounts (§ 7.3).
+fn accounts(plan: &OwnershipPlan) -> NoticeGroup {
     let mut rows = Vec::new();
+    let files = sysusers_files(plan, plan.scope());
+    for ((namespace, name), account) in plan.accounts() {
+        match account {
+            AccountPlan::Declare { id, base_holder } => {
+                let mut row = vec![
+                    text(format!("{} ", namespace_word(*namespace))),
+                    code(name.as_str()),
+                    text(match id {
+                        Some(id) => format!(", {} {id}", id_word(*namespace)),
+                        None => format!(", no fixed {}", id_word(*namespace)),
+                    }),
+                ];
+                if let Some(user) = plan.declared_user(name)
+                    && *namespace == Namespace::User
+                {
+                    row.push(text(", primary group "));
+                    row.push(code(user.primary_group.as_str()));
+                }
+                let file = files
+                    .iter()
+                    .find(|f| f.declares(*namespace, name))
+                    .map_or("", |f| f.name.as_str());
+                row.push(text(": nothing creates it, so it is declared in "));
+                row.push(code(format!("{SYSUSERS_DIR}/{file}")));
+                if let (Some(holder), Some(id)) = (base_holder, id) {
+                    row.push(text(format!(
+                        "; the base image gives {} {id} to ",
+                        id_word(*namespace)
+                    )));
+                    row.push(code(holder.as_str()));
+                    row.push(text(
+                        ", so verify-base.sh stops the build until you pick another id",
+                    ));
+                }
+                rows.push(row);
+            }
+            AccountPlan::CreatorNotInImage { package } => rows.push(vec![
+                text(format!("{} ", namespace_word(*namespace))),
+                code(name.as_str()),
+                text(": comes from "),
+                code(package.as_str()),
+                text(
+                    ", which this image does not install, so it is not declared and the \
+                     files it owns are copied as root",
+                ),
+            ]),
+            _ => {}
+        }
+    }
     for r in &plan.rows {
         match r {
             NoticeRow::ProvisioningUser {
@@ -782,7 +817,7 @@ fn required_accounts(plan: &OwnershipPlan) -> NoticeGroup {
         }
     }
     NoticeGroup {
-        title: "Accounts Provisioning Must Create, and Directory Accounts",
+        title: "Accounts Carried Files Need",
         lead: None,
         rows,
     }
@@ -855,59 +890,7 @@ fn uncreatable(plan: &OwnershipPlan) -> NoticeGroup {
         })
         .collect();
     NoticeGroup {
-        title: "System Users the Build Cannot Create",
-        lead: None,
-        rows,
-    }
-}
-
-fn sysusers(plan: &OwnershipPlan) -> NoticeGroup {
-    let mut rows: Vec<Row> = plan
-        .overrides
-        .iter()
-        .map(|o| {
-            let mut row = vec![
-                code(format!("/etc/sysusers.d/{}", o.file.as_str())),
-                text(" pins "),
-            ];
-            let accounts = o
-                .users
-                .iter()
-                .map(|n| ("user ", n))
-                .chain(o.groups.iter().map(|n| ("group ", n)));
-            for (i, (word, name)) in accounts.enumerate() {
-                if i > 0 {
-                    row.push(text(", "));
-                }
-                row.push(text(word));
-                row.push(code(name.as_str()));
-            }
-            row.push(text(
-                ". It replaces the package's whole file as of the build; a host edit to it \
-                 masks every later change to that file.",
-            ));
-            row
-        })
-        .collect();
-    rows.extend(plan.rows.iter().filter_map(|r| match r {
-        NoticeRow::RefusedSysusersFile {
-            host_name,
-            namespace,
-            name,
-        } => Some(vec![
-            text(format!("{} ", namespace_word(*namespace))),
-            code(name.as_str()),
-            text(" is declared by "),
-            code(host_name.as_str()),
-            text(
-                ", a file name the build cannot write, so no override pins it: its id is \
-                 not pinned on hosts that lack the account.",
-            ),
-        ]),
-        _ => None,
-    }));
-    NoticeGroup {
-        title: "sysusers.d Overrides",
+        title: "System Users the Build Cannot Declare",
         lead: None,
         rows,
     }
@@ -1265,7 +1248,7 @@ mod tests {
         assert_eq!(
             row(SnapshotScope::Host),
             "- user `svc`: its primary group `localgrp` is a local group, \
-             created after the accounts block"
+             created after the System Accounts section"
         );
         assert_eq!(
             row(SnapshotScope::Fleet),

@@ -601,13 +601,13 @@ fn collect_rpm_with(name: &str, version_release: &str, file: &str) -> RpmSection
     }
 }
 
-/// U5c: a directory owned by a system account names it: the accounts
-/// block creates the account at the host's id, whatever package is
-/// carried. Its group is named too, created by the accounts block, the
-/// users block or provisioning. Rows: (`/var/lib/web` stat, accepted
+/// U5c: a directory owned by a system account names it: `sysusers/`
+/// declares the account at the host's id unless a carried package creates
+/// it. Its group is named too, created the same way, by the users block
+/// or by provisioning. Rows: (`/var/lib/web` stat, accepted
 /// useradd users, expected fragment line).
 #[test]
-fn u5c_package_account_by_name_from_the_accounts_block() {
+fn u5c_package_account_by_name_from_sysusers() {
     let rows = [
         // Provisioning creates `homeowners`.
         (
@@ -615,7 +615,7 @@ fn u5c_package_account_by_name_from_the_accounts_block() {
             &[][..],
             "d /var/lib/web 0750 apache homeowners -",
         ),
-        // The accounts block creates `apache` and its own group.
+        // `sysusers/` declares `apache` and its own group.
         (
             "0750 48 48 apache apache\n",
             &[][..],
@@ -664,10 +664,10 @@ fn u5c_package_account_by_name_from_the_accounts_block() {
 
 /// `nfs-utils` creates the legacy `nfsnobody` account only when uid 65534
 /// is free, so carrying the package proves nothing. The line names
-/// `nfsnobody` because the accounts block creates it at the host's id,
-/// and stops the build when the base already uses that id.
+/// `nfsnobody` because `sysusers/` declares it at the host's id, and
+/// `verify-base.sh` stops the build when the base already uses that id.
 #[test]
-fn nfsnobody_owned_dir_names_the_account_the_accounts_block_creates() {
+fn nfsnobody_owned_dir_names_the_declared_account() {
     let exec = with_var_lib(
         MockExecutor::new()
             .with_file(
@@ -704,7 +704,7 @@ fn nfsnobody_owned_dir_names_the_account_the_accounts_block_creates() {
 /// A `/var` line names a system account whatever package is carried,
 /// whether or not the package proves the account (`tomcat` skips its
 /// account when uid 53 is taken, `grafana`'s vendor RPM lets the name be
-/// configured): the accounts block creates every one at the host's id.
+/// configured): `sysusers/` declares every one at the host's id.
 #[test]
 fn package_account_rows_name_every_system_account() {
     // (package, version-release, owned file, account, uid, expected line)

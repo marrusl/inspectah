@@ -209,15 +209,20 @@ fn assert_ships_svc(export: &Export, why: &str) {
         export.containerfile
     );
     assert_eq!(export.staged_mode, 0o600, "{why}: the staged mode");
-    // `svc` is only the other variant's host's account; the fleet's
-    // accounts phase creates it once the variant that names it ships.
-    assert!(
-        export
-            .containerfile
-            .contains(&format!("useradd -r -M -u {SVC} -g svc")),
-        "{why}: svc is created:\n{}",
-        export.containerfile
-    );
+    // `svc` is only the other variant's host's account; nothing creates
+    // it, so it is declared once the variant that names it ships: its
+    // group in one file, its user in another, each in its step's call.
+    for file in ["00-svc.conf", "01-svc.conf"] {
+        assert!(
+            export
+                .containerfile
+                .lines()
+                .any(|l| l.starts_with("RUN systemd-sysusers ")
+                    && l.contains(&format!("/usr/lib/sysusers.d/{file}"))),
+            "{why}: svc is declared in {file}:\n{}",
+            export.containerfile
+        );
+    }
 }
 
 fn assert_ships_root(export: &Export, why: &str) {
@@ -228,8 +233,8 @@ fn assert_ships_root(export: &Export, why: &str) {
     );
     assert_eq!(export.staged_mode, 0o644, "{why}: the staged mode");
     assert!(
-        !export.containerfile.contains("useradd -r -M -u"),
-        "{why}: no carried file names svc, so it is not created:\n{}",
+        !export.containerfile.contains("systemd-sysusers"),
+        "{why}: no carried file names svc, so it is not declared:\n{}",
         export.containerfile
     );
 }

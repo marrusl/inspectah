@@ -7,8 +7,8 @@
 //! `systemd-tmpfiles-setup` counts that as success, so the directory is
 //! silently missing on a deployed host. The ownership plan gives the
 //! image every account it can (spec § 5.7): a local user provisioning
-//! or the users block delivers, a system account the accounts block
-//! creates. What is named is what it cannot: a name the host did not
+//! or the users block delivers, a system account a package or
+//! `sysusers/` creates. What is named is what it cannot: a name the host did not
 //! know, a local user neither delivers, a name the export may not write.
 
 use crate::sysctl_hosts::{SysctlHost, export_session, render_export, scan_with, session};
@@ -275,7 +275,7 @@ fn assert_named(snap: &InspectionSnapshot, audit_rows: &[&str], html_rows: &[&st
 /// Of a delivered local user, root, a system account, a number and a
 /// name the host did not know, only the last is named. The delivered
 /// user is a required-accounts row and the system account one the build
-/// creates, both in the ownership notice (spec § 5.7, T11).
+/// declares, both in the ownership notice (spec § 5.7, T11).
 #[test]
 fn only_an_account_the_image_cannot_get_is_named_on_both_export_paths() {
     let snap = scanned_host();
@@ -285,7 +285,8 @@ fn only_an_account_the_image_cannot_get_is_named_on_both_export_paths() {
     for row in [
         "- user `appuser`, uid 1001, primary group `appgroup`, gid 1001: provisioning must \
          create it at these ids",
-        "- user `apache`, uid 48, primary group `apache`, shell `/sbin/nologin`",
+        "- user `apache`, uid 48, primary group `apache`: nothing creates it, so it is \
+         declared in `sysusers/00-apache.conf`",
         "- line in `/etc/tmpfiles.d/appone.conf` for `/var/lib/appone/ghost`: the image does \
          not get user `ghost`: the host did not know the account `ghost`",
     ] {
@@ -409,9 +410,9 @@ fn a_quoted_path_never_names_a_misread_owner_on_either_export_path() {
     }
 }
 
-/// A system account a line names, `apache` here, is created by the
-/// accounts block at the host's id whether or not a package would create
-/// it, so its line is not named (spec § 5.7).
+/// A system account a line names, `apache` here, that nothing else
+/// creates is declared in `sysusers/` at the host's id, so its line is not
+/// named (spec § 5.7).
 #[test]
 fn a_system_account_the_build_creates_is_not_named_on_either_export_path() {
     let snap = scan_host(
@@ -424,8 +425,15 @@ fn a_system_account_the_build_creates_is_not_named_on_either_export_path() {
     for (label, root) in both_exports(&snap, false) {
         let containerfile = read(root.path(), "Containerfile");
         assert!(
-            containerfile.contains("useradd -r -M -u 48 -g apache"),
-            "{label}: the accounts block creates apache:\n{containerfile}"
+            containerfile.contains("RUN systemd-sysusers /usr/lib/sysusers.d/00-apache.conf"),
+            "{label}: the System Accounts section declares apache:\n{containerfile}"
+        );
+        let declared = read(root.path(), "sysusers/00-apache.conf");
+        assert!(
+            declared
+                .lines()
+                .any(|l| l.starts_with("u apache 48:apache ")),
+            "{label}:\n{declared}"
         );
     }
 }

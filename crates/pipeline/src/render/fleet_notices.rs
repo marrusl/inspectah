@@ -82,8 +82,8 @@ pub struct AccountComment {
 }
 
 /// The Containerfile comment of each account whose ids differ across the
-/// hosts. The accounts block prints the one for each account it creates
-/// beside the line that creates it.
+/// hosts. The System Accounts section prints the one for each account it
+/// declares beside the call that applies its file.
 pub fn account_comments(snap: &InspectionSnapshot) -> Vec<AccountComment> {
     notices::account_ids_differ(snap)
         .into_iter()

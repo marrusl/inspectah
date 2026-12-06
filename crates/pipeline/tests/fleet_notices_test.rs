@@ -28,7 +28,9 @@ use inspectah_pipeline::export_warning::ExportWarningKind;
 use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::containerfile::render_containerfile;
 use inspectah_pipeline::render::fleet_notices::export_warnings;
+use inspectah_pipeline::render::ownership::{OwnershipPlan, SnapshotScope};
 use inspectah_pipeline::render::report::render_report;
+use inspectah_pipeline::render::sysusers::sysusers_files;
 use inspectah_pipeline::render::users::{render_blueprint_toml, render_kickstart};
 
 const APP: &str = "/etc/appsvc/app.conf";
@@ -437,18 +439,20 @@ fn account_listing_on_every_surface() {
         "the group's line:\n{audit}"
     );
 
-    // The Containerfile: a comment beside the line that pins the id, in
-    // the accounts block, ahead of its RUN.
+    // The Containerfile: a comment beside the call that applies the
+    // file pinning the id, ahead of that RUN.
+    assert!(
+        declarations(&snap)
+            .contains(&"u appsvc 1001:appsvc \"appsvc\" /var/lib/appsvc".to_string()),
+        "{:?}",
+        declarations(&snap)
+    );
     let containerfile = render_containerfile(&snap, None, None);
     let lines: Vec<&str> = containerfile.lines().collect();
-    let pin = lines
+    let run = lines
         .iter()
-        .position(|l| l.contains("useradd -r -M -u 1001 -g appsvc"))
-        .unwrap_or_else(|| panic!("the pinning line:\n{containerfile}"));
-    let run = lines[..pin]
-        .iter()
-        .rposition(|l| l.starts_with("RUN "))
-        .expect("the accounts RUN");
+        .position(|l| l.starts_with("RUN systemd-sysusers ") && l.contains("/01-appsvc.conf"))
+        .unwrap_or_else(|| panic!("the call applying the pinning line:\n{containerfile}"));
     let comment = lines[..run]
         .iter()
         .rev()
@@ -1083,6 +1087,17 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
     );
 }
 
+/// The `sysusers/` lines `snap`'s export declares, comments left out.
+fn declarations(snap: &InspectionSnapshot) -> Vec<String> {
+    let plan = OwnershipPlan::from_snapshot(snap, &VerifiedUploads::default());
+    sysusers_files(&plan, SnapshotScope::of(snap))
+        .iter()
+        .flat_map(|f| f.text.lines())
+        .filter(|l| !l.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
 /// The phase of a fleet's Containerfile that creates every account under
 /// image delivery (§ 6.10, decision 58), and the lines that follow it.
 const ACCOUNTS_PHASE: &str = "# === Accounts ===";
@@ -1136,9 +1151,9 @@ fn image_delivery_creates_every_account_in_one_phase_before_packages() {
     };
     let phase = find(&[ACCOUNTS_PHASE]);
     let loc_group = find(&["groupadd -g 990 loc"]);
-    let sysx_group = find(&["groupadd -r sysx"]);
+    let sysx_group = find(&["RUN systemd-sysusers ", "/00-sysx.conf"]);
     let loc_user = find(&["RUN useradd -M -u 990 -g loc", " loc"]);
-    let sysx_user = find(&["useradd -r -M -g sysx", " sysx"]);
+    let sysx_user = find(&["RUN systemd-sysusers ", "/01-sysx.conf"]);
     let packages = packages_line(&lines);
     let order = [phase, loc_group, sysx_group, loc_user, sysx_user, packages];
     assert!(
@@ -1146,9 +1161,11 @@ fn image_delivery_creates_every_account_in_one_phase_before_packages() {
         "{order:?}: the fixed gid, the other group, the fixed uid, the other \
          user, then the packages:\n{containerfile}"
     );
+    let declared = declarations(&snap);
     assert!(
-        !lines[sysx_group].contains("-g ") && !lines[sysx_user].contains("-u "),
-        "sysx has no fixed id:\n{containerfile}"
+        declared.contains(&"g sysx -".to_string())
+            && declared.iter().any(|l| l.starts_with("u sysx -:sysx ")),
+        "sysx has no fixed id: {declared:?}"
     );
     // Each account is created once, in the phase: the users section
     // after the packages creates none.
@@ -1283,9 +1300,9 @@ fn provisioning_writes_fixed_ids_and_promises_no_order() {
         );
     }
 
-    // The system account block, still before the packages under this
-    // delivery, holds nothing for `loc`, which the kickstart writes at
-    // its pinned id.
+    // The System Accounts section, still before the packages under this
+    // delivery, declares nothing for `loc`, which the kickstart writes
+    // at its pinned id.
     let snap = delivered(
         every_config_included(fleet(vec![
             Host::new("web-1")
@@ -1299,8 +1316,15 @@ fn provisioning_writes_fixed_ids_and_promises_no_order() {
     );
     let containerfile = render_containerfile(&snap, None, None);
     assert!(
-        containerfile.contains("groupadd -r sysx") && !containerfile.contains(ACCOUNTS_PHASE),
+        containerfile.contains("/00-sysx.conf") && !containerfile.contains(ACCOUNTS_PHASE),
         "{containerfile}"
+    );
+    let declared = declarations(&snap);
+    assert!(
+        !declared
+            .iter()
+            .any(|l| l.split_whitespace().nth(1) == Some("loc")),
+        "{declared:?}"
     );
     assert_no_placeholder(&containerfile);
     let kickstart = render_kickstart(&snap);

@@ -3082,16 +3082,16 @@ mod tests {
                         0o640,
                     ),
                 )
-                // A created account: `named`, whose group a package declares unpinned.
+                // A declared account: `named`, which nothing creates.
                 .config(
                     "/etc/named.conf",
                     recorded(root(), named("named", 25), 0o640),
                     None,
                 )
                 .group("named", 25, AccountSource::LocalFiles, None)
-                // A system user the build creates, declared by a package file
-                // with no fixed id (an override), and its group declared by a
-                // file whose name the build cannot write.
+                // A system user whose package file no package in the snapshot
+                // ships, and its group declared by a file whose name the build
+                // cannot write: nothing creates either, so both are declared.
                 .config(
                     "/etc/appsvc.conf",
                     recorded(appsvc.clone(), appsvc.clone(), 0o600),
@@ -3187,10 +3187,17 @@ mod tests {
                     "fallback",
                     "- `/opt/app/orphan` (file): host owner 4242, no name, group `root` (0), mode `0640`; owner falls back to root: the host has no name for id 4242; the image gets `root:root 0640`",
                 ),
-                ("created group", "- group `named`, gid 25"),
                 (
-                    "created user",
-                    "- user `appsvc`, uid 985, primary group `appsvc`, shell `/sbin/nologin`",
+                    "declared group",
+                    "- group `named`, gid 25: nothing creates it, so it is declared in `sysusers/00-named.conf`",
+                ),
+                (
+                    "declared user",
+                    "- user `appsvc`, uid 985, primary group `appsvc`: nothing creates it, so it is declared in `sysusers/00-appsvc.conf`",
+                ),
+                (
+                    "declared group sharing its user's file",
+                    "- group `appsvc`, gid 985: nothing creates it, so it is declared in `sysusers/00-appsvc.conf`",
                 ),
                 (
                     "provisioning account with uid and gid",
@@ -3207,14 +3214,6 @@ mod tests {
                 (
                     "uncreatable",
                     "- user `svc2`: its primary group has no name the export may write",
-                ),
-                (
-                    "override",
-                    "- `/etc/sysusers.d/appsvc.conf` pins user `appsvc`. It replaces the package's whole file as of the build; a host edit to it masks every later change to that file.",
-                ),
-                (
-                    "refused declaration",
-                    "- group `appsvc` is declared by `x;y.conf`, a file name the build cannot write, so no override pins it",
                 ),
                 (
                     "setuid carried",
@@ -3370,7 +3369,7 @@ mod tests {
             let snap = host.snap;
 
             let md = render_audit(&snap, &Default::default());
-            for value in [HOST_NAME, SYSUSERS, PATH, ACL_PATH] {
+            for value in [HOST_NAME, PATH, ACL_PATH] {
                 assert!(
                     md.contains(&md_code(value)),
                     "audit: {value:?} not in code\n{md}"
@@ -3388,7 +3387,6 @@ mod tests {
             }
             for escaped in [
                 "j&lt;d&amp;e\\u{a}x@ad",
-                "s&lt;y&amp;\\u{a}u.conf",
                 "acl&lt;&amp;\\u{a}file",
                 "a&lt;b&amp;c",
             ] {

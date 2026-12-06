@@ -15,6 +15,7 @@
 //! ownership the scan did not record fails closed at `0600` or `0700`
 //! `root:root`. Nothing here widens a host mode.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -23,7 +24,7 @@ use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::ownership::{
     ACL_TOOL, AccountRef, AccountSource, CAPABILITY_TOOL, ClampReason, Detection, GroupLookup,
     HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, SysusersDeclaration,
-    SysusersFile, SysusersFileName, SysusersId, TmpfilesLine, UserLookup,
+    SysusersFile, TmpfilesLine, UserLookup,
 };
 use inspectah_core::types::storage::{
     ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirectory,
@@ -92,8 +93,12 @@ const UNKNOWN_DIR_MODE: u16 = 0o700;
 
 /// Where a system user goes when the host's home or shell is not a path
 /// the export may write.
-const FALLBACK_HOME: &str = "/";
-const FALLBACK_SHELL: &str = "/sbin/nologin";
+/// The account every base holds at id 0.
+const ROOT_ACCOUNT: &str = "root";
+
+/// Where packages ship their sysusers.d files, and where the export's
+/// own declarations go.
+pub(crate) const PACKAGE_SYSUSERS_DIR: &str = "/usr/lib/sysusers.d";
 
 /// How one subject of a carried path, its owner or its group, reaches
 /// the image. Owner and group are resolved independently.
@@ -102,7 +107,7 @@ pub enum Subject {
     /// Id 0, by id: nothing to do.
     Root,
     /// The image holds the account by this name when the ownership block
-    /// runs: the accounts block, the users block or the base made it.
+    /// runs: the base, a package, a declaration or the users block made it.
     ByName(AccountName),
     /// Written as a number, behind a guard.
     ByNumber {
@@ -175,8 +180,12 @@ pub enum FallbackCause {
     /// A local user or group that neither the users block nor
     /// provisioning creates at the recorded id.
     NotDelivered { name: AccountName, why: DeliveryGap },
-    /// A system account the accounts block cannot create.
+    /// A system user the export cannot declare.
     Uncreatable { name: AccountName, why: Uncreatable },
+    /// The package that creates the account on the source host does not
+    /// reach the image (decision 14): nothing declares it, and the paths
+    /// it owns are copied `root:root` with a comment.
+    CreatorNotInImage { name: AccountName, package: String },
     /// A carried tmpfiles.d line names it and the host had no answer.
     NotFound(AccountName),
     /// A fleet directory account with no id left to pin (convergence
@@ -187,8 +196,9 @@ pub enum FallbackCause {
 /// Whether a plan is one host's or a fleet's. A fleet under image
 /// delivery creates every account in one phase (convergence spec § 6.10,
 /// decision 58), so a notice about when an account is created says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SnapshotScope {
+    #[default]
     Host,
     Fleet,
 }
@@ -204,15 +214,16 @@ impl SnapshotScope {
     }
 }
 
-/// Why the accounts block cannot create a system user: its primary
-/// group cannot exist when `useradd -g` runs.
+/// Why the export cannot declare a system user: its primary group cannot
+/// exist when `systemd-sysusers` runs, before the packages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Uncreatable {
     /// The host has no valid name for the primary gid.
     PrimaryGroupUnnamed,
     /// The primary group is a local group, which the system accounts
     /// never create. On a single host, provisioning creates it at install
-    /// and the users block after the accounts block, both too late; a
+    /// and the users block after the System Accounts section, both too
+    /// late; a
     /// fleet creates it only with its local users (decision 58).
     PrimaryGroupLocal {
         group: AccountName,
@@ -220,23 +231,145 @@ pub enum Uncreatable {
     },
     /// The primary group is a directory group, never created.
     PrimaryGroupDirectory(AccountName),
+    /// Only `package` creates the primary group, and it runs after the
+    /// declarations (decision 19): declaring the user after the packages
+    /// instead would let a package take a declared id first.
+    PrimaryGroupFromPackage { group: AccountName, package: String },
 }
 
-/// One entry of the accounts block, in the order it runs.
+/// What creates an account on the source host, as far as the scan can
+/// tell (containerfile simplification spec § 6.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SystemAccount {
-    /// `gid` is `None` for a fleet group with no id left to pin
-    /// (convergence spec § 6.10 rule 4): it is created without one.
-    Group { name: AccountName, gid: Option<u32> },
-    /// Its `primary_group` is a `Group` entry earlier in the list. `uid`
-    /// is `None` as `gid` is for a group.
-    User {
-        name: AccountName,
-        uid: Option<u32>,
-        primary_group: AccountName,
-        home: ExportPath,
-        shell: ExportPath,
+pub enum AccountCreator {
+    /// A sysusers.d file this package ships declares it.
+    PackageSysusers { package: String },
+    /// Nothing the scan can see creates it.
+    Unknown,
+}
+
+/// What the export does about one account a carried path or a carried
+/// tmpfiles.d line names (containerfile simplification spec § 7.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountPlan {
+    /// The base image holds it. Nothing is written; files are chowned by
+    /// name.
+    InBase,
+    /// A package in the base or the install set creates it (decision 7).
+    /// Nothing is written; files are chowned by name.
+    PackageCreates { package: String },
+    /// The package that creates it on the source host does not reach the
+    /// image (decision 14). Nothing is declared; paths it owns are copied
+    /// root:root with a one-line comment.
+    CreatorNotInImage { package: String },
+    /// Nothing creates it: `sysusers/00-<name>.conf` (in a fleet a
+    /// same-named user's line goes in `01-<name>.conf`). `id` is the
+    /// source host's, or `None` when a fleet left the account unpinned
+    /// (`AccountTally::pinned`): the file then says `-` and
+    /// verify-base.sh checks nothing for it. `base_holder` is the account
+    /// the scanned base gives `id` to, if any; the file then carries a
+    /// FIXME naming it, and verify-base.sh fails until the user picks
+    /// another id.
+    Declare {
+        id: Option<u32>,
+        base_holder: Option<AccountName>,
     },
+    /// A local account the Containerfile creates
+    /// (`LocalUserDelivery::Image`): on a single host in the Users
+    /// section after the packages, in a fleet in the accounts phase
+    /// before them (decision 58). Files are chowned by name.
+    ImageDelivered,
+    /// A local account provisioning creates at `id`. Files are chowned by
+    /// number, and verify-base.sh checks each id a chown uses.
+    Provisioned { id: u32 },
+    /// A directory-service account, never created. Files are chowned by
+    /// number, generated tmpfiles lines name it by number, and
+    /// verify-base.sh checks the id wherever either uses it.
+    DirectoryService { id: u32 },
+    /// A subject that falls back to `root` ([`FallbackCause`]). Files
+    /// stay root:root with the notice row.
+    Fallback { cause: FallbackCause },
+}
+
+impl AccountPlan {
+    /// How a path's subject naming this account reaches the image.
+    fn subject(&self, name: &AccountName) -> Subject {
+        let via = name.clone();
+        match self {
+            Self::InBase
+            | Self::PackageCreates { .. }
+            | Self::Declare { .. }
+            | Self::ImageDelivered => Subject::ByName(via),
+            Self::CreatorNotInImage { package } => {
+                Subject::Fallback(FallbackCause::CreatorNotInImage {
+                    name: via,
+                    package: package.clone(),
+                })
+            }
+            Self::Provisioned { id } => Subject::ByNumber {
+                id: *id,
+                name: via,
+                via: NumericVia::Provisioning,
+            },
+            Self::DirectoryService { id } => Subject::ByNumber {
+                id: *id,
+                name: via,
+                via: NumericVia::Directory,
+            },
+            Self::Fallback { cause } => Subject::Fallback(cause.clone()),
+        }
+    }
+}
+
+/// The fields of a declared user's `u` line beyond its name and id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredUser {
+    /// The group the `u` line names, declared or held by the base.
+    pub primary_group: AccountName,
+    /// The home directory, or `None` when the host's is not a path the
+    /// line may write: `systemd-sysusers` then picks its default.
+    pub home: Option<ExportPath>,
+}
+
+/// What creates account `name` on the source host: the package that ships
+/// the sysusers.d file the scan says declares it, by `rpm.file_ownership`.
+/// A package that only owns files under the account's name is not
+/// evidence that it creates the account.
+pub fn account_creator(
+    snap: &InspectionSnapshot,
+    name: &AccountName,
+    ns: Namespace,
+) -> AccountCreator {
+    let declaration = snap.ownership.as_ref().and_then(|section| match ns {
+        Namespace::User => match section.users.get(name)? {
+            UserLookup::Found(user) => user.declared_by.as_ref(),
+            UserLookup::NotFound => None,
+        },
+        Namespace::Group => match section.groups.get(name)? {
+            GroupLookup::Found(group) => group.declared_by.as_ref(),
+            GroupLookup::NotFound => None,
+        },
+    });
+    let Some(file) = declaration.map(declaration_file) else {
+        return AccountCreator::Unknown;
+    };
+    let path = format!("{PACKAGE_SYSUSERS_DIR}/{file}");
+    snap.rpm
+        .iter()
+        .flat_map(|rpm| &rpm.file_ownership)
+        .find(|entry| entry.paths.contains(&path))
+        .map_or(AccountCreator::Unknown, |entry| {
+            AccountCreator::PackageSysusers {
+                package: entry.package_name.clone(),
+            }
+        })
+}
+
+/// The name of the host's sysusers.d file a declaration was read from.
+fn declaration_file(declaration: &SysusersDeclaration) -> &str {
+    match &declaration.file {
+        SysusersFile::Named { name } => name.as_str(),
+        SysusersFile::Refused { host_name } => host_name.as_str(),
+    }
 }
 
 /// A path the ownership block may act on. There is no symlink kind: a
@@ -379,38 +512,16 @@ pub enum Namespace {
     Group,
 }
 
-/// One `ByNumber` subject the build checks in both directions: the id is
-/// not another account's, and the name is not at another id.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct NumericGuard {
-    pub namespace: Namespace,
-    pub id: u32,
-    pub name: AccountName,
-    pub via: NumericVia,
-}
-
-/// One package sysusers.d file the build overrides at
-/// `/etc/sysusers.d/<file>`, pinning every planned account it declares
-/// with no fixed id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SysusersOverride {
-    pub file: SysusersFileName,
-    /// Planned users whose `u` line has no fixed uid.
-    pub users: BTreeSet<AccountName>,
-    /// Planned groups the file declares or implies with no fixed gid.
-    pub groups: BTreeSet<AccountName>,
-}
-
 /// Whether a `/var` line provisions its directory or only proposes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VarLineKind {
     /// The export provisions the directory: an active `d` line. Its
-    /// accounts are planned, guarded and reported like any subject's.
+    /// accounts are planned, checked and reported like any subject's.
     Provision,
     /// The export cannot tell whether the base creates the directory
     /// (`Unresolved`): a commented `#d` line the operator may uncomment.
     /// Its subjects resolve by the same rules, but it plans no account,
-    /// no guard and no row, because nothing in the build acts on it.
+    /// no check and no row, because nothing in the build acts on it.
     Advisory,
 }
 
@@ -470,16 +581,8 @@ pub enum NoticeRow {
         name: AccountName,
         why: DeliveryGap,
     },
-    /// A system user the accounts block cannot create.
+    /// A system user the export cannot declare.
     Uncreatable { name: AccountName, why: Uncreatable },
-    /// A planned account declared, with no fixed id, by a package file
-    /// whose name the override may not write: its id is not pinned on a
-    /// host that lacks it.
-    RefusedSysusersFile {
-        host_name: String,
-        namespace: Namespace,
-        name: AccountName,
-    },
     /// A carried tmpfiles.d line names an account that falls back.
     TmpfilesFallback {
         file: Destination,
@@ -670,12 +773,13 @@ impl DirectoryBlock {
 pub struct OwnershipPlan {
     /// Every file and directory the ownership block may act on, by path.
     pub paths: Vec<PlannedPath>,
-    /// The accounts block, groups before users.
-    pub create: Vec<SystemAccount>,
-    /// One per distinct `ByNumber` subject.
-    pub guards: Vec<NumericGuard>,
-    /// Package-declared accounts with an unpinned id, one per file.
-    pub overrides: Vec<SysusersOverride>,
+    /// One entry per account a carried path or a carried tmpfiles.d line
+    /// names, `root` aside ([`OwnershipPlan::accounts`]).
+    pub(crate) accounts: BTreeMap<(Namespace, AccountName), AccountPlan>,
+    /// The `u` line fields of each user planned [`AccountPlan::Declare`].
+    pub(crate) declared_users: BTreeMap<AccountName, DeclaredUser>,
+    /// One host's plan or a fleet's.
+    pub(crate) scope: SnapshotScope,
     /// Mode, owner and group for each `migrated-var.conf` line, active
     /// and advisory.
     pub var_lines: Vec<VarLine>,
@@ -778,17 +882,9 @@ enum Carried<'a> {
     Ancestor(&'a Ownership, Option<ModeClamp>),
 }
 
-/// A system user's entry in the accounts block, before ordering.
-#[derive(Clone)]
-struct PlannedSystemUser {
-    uid: Option<u32>,
-    primary_group: AccountName,
-    home: ExportPath,
-    shell: ExportPath,
-}
-
 /// The resolver's inputs and what it has decided so far.
 struct Resolver<'a> {
+    snap: &'a InspectionSnapshot,
     section: Option<&'a OwnershipSection>,
     delivery: ProvisioningDelivery<'a>,
     users_block: ContainerfileUserPlan,
@@ -799,20 +895,20 @@ struct Resolver<'a> {
     /// Every custom group the section lists, and every listed user's own
     /// same-named primary group.
     local_groups: BTreeSet<&'a str>,
-    create_groups: BTreeMap<AccountName, Option<u32>>,
-    create_users: BTreeMap<AccountName, PlannedSystemUser>,
-    guards: BTreeSet<NumericGuard>,
-    overrides: BTreeMap<String, SysusersOverride>,
+    uploads: &'a VerifiedUploads,
+    /// The packages the export installs, by name, read only when an
+    /// account's creator is a package: reading it parses the repo files.
+    install: OnceCell<HashSet<&'a str>>,
+    accounts: BTreeMap<(Namespace, AccountName), AccountPlan>,
+    declared_users: BTreeMap<AccountName, DeclaredUser>,
     rows: Vec<NoticeRow>,
 }
 
 /// Everything resolving a subject may add to the plan, saved so an
 /// advisory line can resolve its subjects and leave no trace.
 struct Decisions {
-    create_groups: BTreeMap<AccountName, Option<u32>>,
-    create_users: BTreeMap<AccountName, PlannedSystemUser>,
-    guards: BTreeSet<NumericGuard>,
-    overrides: BTreeMap<String, SysusersOverride>,
+    accounts: BTreeMap<(Namespace, AccountName), AccountPlan>,
+    declared_users: BTreeMap<AccountName, DeclaredUser>,
     rows: Vec<NoticeRow>,
 }
 
@@ -836,33 +932,9 @@ impl OwnershipPlan {
         plan.var_lines = resolver.var_lines(snap, uploads);
         plan.directories = resolver.directory_block(snap, &plan.paths, uploads);
 
-        // Groups before users; within each, fixed ids before the ones the
-        // image numbers itself, so an unpinned account cannot take an id
-        // a later name is pinned to. Each sort is stable over name order.
-        let mut groups: Vec<SystemAccount> = resolver
-            .create_groups
-            .iter()
-            .map(|(name, gid)| SystemAccount::Group {
-                name: name.clone(),
-                gid: *gid,
-            })
-            .collect();
-        groups.sort_by_key(|g| matches!(g, SystemAccount::Group { gid: None, .. }));
-        let mut users: Vec<SystemAccount> = resolver
-            .create_users
-            .into_iter()
-            .map(|(name, u)| SystemAccount::User {
-                name,
-                uid: u.uid,
-                primary_group: u.primary_group,
-                home: u.home,
-                shell: u.shell,
-            })
-            .collect();
-        users.sort_by_key(|u| matches!(u, SystemAccount::User { uid: None, .. }));
-        plan.create = groups.into_iter().chain(users).collect();
-        plan.guards = resolver.guards.into_iter().collect();
-        plan.overrides = resolver.overrides.into_values().collect();
+        plan.accounts = resolver.accounts;
+        plan.declared_users = resolver.declared_users;
+        plan.scope = resolver.scope;
         plan.rows = resolver.rows;
         if let Some(section) = resolver.section {
             plan.acl = section.acl.clone();
@@ -876,6 +948,22 @@ impl OwnershipPlan {
             preserved_hash: resolver.users_block.writes_preserved_hash(),
         });
         plan
+    }
+
+    /// What the export does about each account a carried path or a
+    /// carried tmpfiles.d line names, `root` aside, by namespace and name.
+    pub fn accounts(&self) -> &BTreeMap<(Namespace, AccountName), AccountPlan> {
+        &self.accounts
+    }
+
+    /// Whether this is one host's plan or a fleet's.
+    pub fn scope(&self) -> SnapshotScope {
+        self.scope
+    }
+
+    /// The `u` line fields of a user planned [`AccountPlan::Declare`].
+    pub fn declared_user(&self, name: &AccountName) -> Option<&DeclaredUser> {
+        self.declared_users.get(name)
     }
 
     /// The mode each carried file is staged with, by image path: every
@@ -1013,9 +1101,14 @@ impl OwnershipPlan {
                 "tmpfiles.d lines naming an account that falls back to root",
             ),
             (
-                self.create.len(),
-                "account created at the source host's id",
-                "accounts created at the source host's ids",
+                self.count_accounts(|p| matches!(p, AccountPlan::Declare { .. })),
+                "account declared in sysusers/ because nothing creates it",
+                "accounts declared in sysusers/ because nothing creates them",
+            ),
+            (
+                self.count_accounts(|p| matches!(p, AccountPlan::CreatorNotInImage { .. })),
+                "account whose package this image does not install",
+                "accounts whose packages this image does not install",
             ),
             (
                 rows(|r| {
@@ -1044,18 +1137,8 @@ impl OwnershipPlan {
             ),
             (
                 rows(|r| matches!(r, NoticeRow::Uncreatable { .. })),
-                "system user the build cannot create",
-                "system users the build cannot create",
-            ),
-            (
-                self.overrides.len(),
-                "package sysusers.d file overridden",
-                "package sysusers.d files overridden",
-            ),
-            (
-                rows(|r| matches!(r, NoticeRow::RefusedSysusersFile { .. })),
-                "sysusers.d declaration whose file name cannot be pinned",
-                "sysusers.d declarations whose file name cannot be pinned",
+                "system user the build cannot declare",
+                "system users the build cannot declare",
             ),
             (
                 special_carried,
@@ -1150,6 +1233,11 @@ impl OwnershipPlan {
             }
         }
         clauses
+    }
+
+    /// How many accounts `pick` holds for.
+    fn count_accounts(&self, pick: fn(&AccountPlan) -> bool) -> usize {
+        self.accounts.values().filter(|p| pick(p)).count()
     }
 }
 
@@ -1280,7 +1368,7 @@ fn include_set<'a>(
 }
 
 impl<'a> Resolver<'a> {
-    fn new(snap: &'a InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
+    fn new(snap: &'a InspectionSnapshot, uploads: &'a VerifiedUploads) -> Self {
         let mut local_users = BTreeSet::new();
         let mut local_groups = BTreeSet::new();
         let mut image = false;
@@ -1308,6 +1396,7 @@ impl<'a> Resolver<'a> {
             .map(|(namespace, name)| NoticeRow::DirectoryNotCreated { namespace, name })
             .collect();
         Self {
+            snap,
             section: snap.ownership.as_ref(),
             delivery: ProvisioningDelivery::from_snapshot(snap),
             users_block: ContainerfileUserPlan::from_snapshot(snap, uploads),
@@ -1315,30 +1404,36 @@ impl<'a> Resolver<'a> {
             scope: SnapshotScope::of(snap),
             local_users,
             local_groups,
-            create_groups: BTreeMap::new(),
-            create_users: BTreeMap::new(),
-            guards: BTreeSet::new(),
-            overrides: BTreeMap::new(),
+            uploads,
+            install: OnceCell::new(),
+            accounts: BTreeMap::new(),
+            declared_users: BTreeMap::new(),
             rows,
         }
     }
 
     fn checkpoint(&self) -> Decisions {
         Decisions {
-            create_groups: self.create_groups.clone(),
-            create_users: self.create_users.clone(),
-            guards: self.guards.clone(),
-            overrides: self.overrides.clone(),
+            accounts: self.accounts.clone(),
+            declared_users: self.declared_users.clone(),
             rows: self.rows.clone(),
         }
     }
 
     fn rollback(&mut self, saved: Decisions) {
-        self.create_groups = saved.create_groups;
-        self.create_users = saved.create_users;
-        self.guards = saved.guards;
-        self.overrides = saved.overrides;
+        self.accounts = saved.accounts;
+        self.declared_users = saved.declared_users;
         self.rows = saved.rows;
+    }
+
+    /// Record `plan` for an account that has none yet, and give the
+    /// subject it places.
+    fn note(&mut self, namespace: Namespace, name: &AccountName, plan: AccountPlan) -> Subject {
+        let subject = plan.subject(name);
+        self.accounts
+            .entry((namespace, name.clone()))
+            .or_insert(plan);
+        subject
     }
 
     fn row(&mut self, row: NoticeRow) {
@@ -1501,62 +1596,58 @@ impl<'a> Resolver<'a> {
         if self.is_local(namespace, name) {
             return self.resolve_local(namespace, name, id);
         }
+        let fallback = |cause| AccountPlan::Fallback { cause };
         let Some(section) = self.section else {
-            return Subject::Fallback(FallbackCause::NotRecorded);
+            return self.note(namespace, name, fallback(FallbackCause::NotRecorded));
         };
         match namespace {
             Namespace::User => match section.users.get(name) {
-                None => Subject::Fallback(FallbackCause::NotRecorded),
-                Some(UserLookup::NotFound) => {
-                    Subject::Fallback(FallbackCause::NotFound(name.clone()))
-                }
+                None => self.note(namespace, name, fallback(FallbackCause::NotRecorded)),
+                Some(UserLookup::NotFound) => self.note(
+                    namespace,
+                    name,
+                    fallback(FallbackCause::NotFound(name.clone())),
+                ),
                 Some(UserLookup::Found(user)) => {
                     let id = id.unwrap_or(user.uid);
                     let unpinned = section.user_unpinned(name);
                     match (id, user.source) {
                         (0, _) if !unpinned => Subject::Root,
-                        (_, AccountSource::Directory) if unpinned => {
-                            Subject::Fallback(FallbackCause::NotPinned(name.clone()))
-                        }
+                        (_, AccountSource::Directory) if unpinned => self.note(
+                            namespace,
+                            name,
+                            fallback(FallbackCause::NotPinned(name.clone())),
+                        ),
                         (id, AccountSource::Directory) => {
                             self.directory_account(namespace, name, id)
                         }
-                        (_, AccountSource::LocalFiles) => match self.create_user(name, user) {
-                            Ok(()) => Subject::ByName(name.clone()),
-                            Err(why) => {
-                                self.row(NoticeRow::Uncreatable {
-                                    name: name.clone(),
-                                    why: why.clone(),
-                                });
-                                Subject::Fallback(FallbackCause::Uncreatable {
-                                    name: name.clone(),
-                                    why,
-                                })
-                            }
-                        },
+                        (_, AccountSource::LocalFiles) => self.system_user(name, user),
                     }
                 }
             },
             Namespace::Group => match section.groups.get(name) {
-                None => Subject::Fallback(FallbackCause::NotRecorded),
-                Some(GroupLookup::NotFound) => {
-                    Subject::Fallback(FallbackCause::NotFound(name.clone()))
-                }
+                None => self.note(namespace, name, fallback(FallbackCause::NotRecorded)),
+                Some(GroupLookup::NotFound) => self.note(
+                    namespace,
+                    name,
+                    fallback(FallbackCause::NotFound(name.clone())),
+                ),
                 Some(GroupLookup::Found(group)) => {
                     let id = id.unwrap_or(group.gid);
                     let unpinned = section.group_unpinned(name);
                     match (id, group.source) {
                         (0, _) if !unpinned => Subject::Root,
-                        (_, AccountSource::Directory) if unpinned => {
-                            Subject::Fallback(FallbackCause::NotPinned(name.clone()))
-                        }
+                        (_, AccountSource::Directory) if unpinned => self.note(
+                            namespace,
+                            name,
+                            fallback(FallbackCause::NotPinned(name.clone())),
+                        ),
                         (id, AccountSource::Directory) => {
                             self.directory_account(namespace, name, id)
                         }
                         (_, AccountSource::LocalFiles) => {
                             let gid = (!unpinned).then_some(group.gid);
-                            self.create_group(name, gid, group.declared_by.as_ref());
-                            Subject::ByName(name.clone())
+                            self.system_group(name, gid).subject(name)
                         }
                     }
                 }
@@ -1592,17 +1683,12 @@ impl<'a> Resolver<'a> {
 
     /// Step 6: a directory account, placed by number and never created.
     fn directory_account(&mut self, namespace: Namespace, name: &AccountName, id: u32) -> Subject {
-        self.guard(namespace, id, name, NumericVia::Directory);
         self.row(NoticeRow::DirectoryAccount {
             namespace,
             name: name.clone(),
             id,
         });
-        Subject::ByNumber {
-            id,
-            name: name.clone(),
-            via: NumericVia::Directory,
-        }
+        self.note(namespace, name, AccountPlan::DirectoryService { id })
     }
 
     /// Step 4: a local user or group.
@@ -1618,7 +1704,7 @@ impl<'a> Resolver<'a> {
                 Namespace::Group => self.users_block.creates_group(name.as_str()),
             };
             if created {
-                return Subject::ByName(name.clone());
+                return self.note(namespace, name, AccountPlan::ImageDelivered);
             }
         }
         // A tmpfiles.d line records no id: the host's entry gives it.
@@ -1629,7 +1715,6 @@ impl<'a> Resolver<'a> {
         };
         let why = match delivery {
             Some(Delivery::AtId(at)) if id.is_none_or(|id| id == at) => {
-                self.guard(namespace, at, name, NumericVia::Provisioning);
                 let row = match namespace {
                     Namespace::User => {
                         let (primary_group, gid) = self.delivery.primary_group(name);
@@ -1646,11 +1731,7 @@ impl<'a> Resolver<'a> {
                     },
                 };
                 self.row(row);
-                return Subject::ByNumber {
-                    id: at,
-                    name: name.clone(),
-                    via: NumericVia::Provisioning,
-                };
+                return self.note(namespace, name, AccountPlan::Provisioned { id: at });
             }
             Some(Delivery::NotDelivered(why)) => why,
             // Written at an id other than the recorded one, or by no line.
@@ -1661,10 +1742,16 @@ impl<'a> Resolver<'a> {
             name: name.clone(),
             why,
         });
-        Subject::Fallback(FallbackCause::NotDelivered {
-            name: name.clone(),
-            why,
-        })
+        self.note(
+            namespace,
+            name,
+            AccountPlan::Fallback {
+                cause: FallbackCause::NotDelivered {
+                    name: name.clone(),
+                    why,
+                },
+            },
+        )
     }
 
     /// The host's id for `name`, from the ownership section.
@@ -1682,36 +1769,124 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn guard(&mut self, namespace: Namespace, id: u32, name: &AccountName, via: NumericVia) {
-        self.guards.insert(NumericGuard {
-            namespace,
-            id,
-            name: name.clone(),
-            via,
-        });
+    /// A system account something other than the export creates: the
+    /// base holds it, or a package's sysusers.d file declares it. `None`
+    /// when nothing the scan can see creates it.
+    fn created_elsewhere(&self, namespace: Namespace, name: &AccountName) -> Option<AccountPlan> {
+        if name.as_str() == ROOT_ACCOUNT {
+            return Some(AccountPlan::InBase);
+        }
+        if let Some(base) = &self.snap.baseline {
+            let held = match namespace {
+                Namespace::User => base.accounts.users.contains_key(name),
+                Namespace::Group => base.accounts.groups.contains_key(name),
+            };
+            if held {
+                return Some(AccountPlan::InBase);
+            }
+        }
+        match account_creator(self.snap, name, namespace) {
+            AccountCreator::Unknown => None,
+            AccountCreator::PackageSysusers { package } if self.reaches_image(&package) => {
+                Some(AccountPlan::PackageCreates { package })
+            }
+            AccountCreator::PackageSysusers { package } => {
+                Some(AccountPlan::CreatorNotInImage { package })
+            }
+        }
     }
 
-    /// Plan a system group in the accounts block at the host's gid, or
-    /// with no fixed gid when a fleet left none to pin it to.
-    fn create_group(
+    /// Whether `package` is in the base or the install set.
+    fn reaches_image(&self, package: &str) -> bool {
+        self.install
+            .get_or_init(|| {
+                self.snap
+                    .rpm
+                    .as_ref()
+                    .map(|rpm| export_install_set(self.snap, rpm, self.uploads))
+                    .unwrap_or_default()
+            })
+            .contains(package)
+            || self
+                .snap
+                .baseline
+                .as_ref()
+                .is_some_and(|base| base.packages.values().any(|p| p.name == package))
+    }
+
+    /// The account the scanned base gives `id` to, when that is not
+    /// `name`.
+    fn base_holder(
+        &self,
+        namespace: Namespace,
+        name: &AccountName,
+        id: Option<u32>,
+    ) -> Option<AccountName> {
+        let id = id?;
+        let base = self.snap.baseline.as_ref()?;
+        let accounts = match namespace {
+            Namespace::User => &base.accounts.users,
+            Namespace::Group => &base.accounts.groups,
+        };
+        accounts
+            .iter()
+            .find(|(holder, held)| **held == id && *holder != name)
+            .map(|(holder, _)| holder.clone())
+    }
+
+    /// Plan a system group (§ 7.3's decision order): the base, then its
+    /// creating package, then a declaration at `gid`, or with no fixed
+    /// gid when a fleet left none to pin it to.
+    fn system_group(&mut self, name: &AccountName, gid: Option<u32>) -> AccountPlan {
+        let key = (Namespace::Group, name.clone());
+        if let Some(plan) = self.accounts.get(&key) {
+            return plan.clone();
+        }
+        let plan = self
+            .created_elsewhere(Namespace::Group, name)
+            .unwrap_or_else(|| AccountPlan::Declare {
+                id: gid,
+                base_holder: self.base_holder(Namespace::Group, name, gid),
+            });
+        self.accounts.insert(key, plan.clone());
+        plan
+    }
+
+    /// Plan a system user and the subject it places: the base, then its
+    /// creating package, then a declaration, which needs its primary
+    /// group to exist when `systemd-sysusers` runs.
+    fn system_user(&mut self, name: &AccountName, user: &'a HostUser) -> Subject {
+        if let Some(plan) = self.accounts.get(&(Namespace::User, name.clone())) {
+            return plan.subject(name);
+        }
+        let plan = match self.created_elsewhere(Namespace::User, name) {
+            Some(plan) => plan,
+            None => match self.declare_user(name, user) {
+                Ok(plan) => plan,
+                Err(why) => {
+                    self.row(NoticeRow::Uncreatable {
+                        name: name.clone(),
+                        why: why.clone(),
+                    });
+                    AccountPlan::Fallback {
+                        cause: FallbackCause::Uncreatable {
+                            name: name.clone(),
+                            why,
+                        },
+                    }
+                }
+            },
+        };
+        self.note(Namespace::User, name, plan)
+    }
+
+    /// Declare a system user nothing creates, with its primary group, or
+    /// say why that group cannot exist when `systemd-sysusers` runs.
+    fn declare_user(
         &mut self,
         name: &AccountName,
-        gid: Option<u32>,
-        declared_by: Option<&SysusersDeclaration>,
-    ) {
-        if self.create_groups.contains_key(name) {
-            return;
-        }
-        self.create_groups.insert(name.clone(), gid);
-        self.declared(Namespace::Group, name, gid, declared_by);
-    }
-
-    /// Plan a system user and its primary group (step 5's closure), or
-    /// say why its primary group cannot exist when `useradd -g` runs.
-    fn create_user(&mut self, name: &AccountName, user: &'a HostUser) -> Result<(), Uncreatable> {
-        if self.create_users.contains_key(name) {
-            return Ok(());
-        }
+        user: &'a HostUser,
+    ) -> Result<AccountPlan, Uncreatable> {
         let AccountRef::Named {
             name: primary,
             id: primary_gid,
@@ -1726,77 +1901,36 @@ impl<'a> Resolver<'a> {
             });
         }
         let group = self.section.and_then(|s| s.groups.get(primary));
-        let group_unpinned = self.section.is_some_and(|s| s.group_unpinned(primary));
-        let (gid, declared_by) = match group {
+        let group_unpinned = self.unpinned(Namespace::Group, primary);
+        let gid = match group {
             Some(GroupLookup::Found(g)) if g.source == AccountSource::Directory => {
                 return Err(Uncreatable::PrimaryGroupDirectory(primary.clone()));
             }
-            Some(GroupLookup::Found(g)) => {
-                ((!group_unpinned).then_some(g.gid), g.declared_by.as_ref())
+            Some(GroupLookup::Found(g)) => (!group_unpinned).then_some(g.gid),
+            Some(GroupLookup::NotFound) | None => Some(*primary_gid),
+        };
+        match self.system_group(primary, gid) {
+            AccountPlan::PackageCreates { package }
+            | AccountPlan::CreatorNotInImage { package } => {
+                return Err(Uncreatable::PrimaryGroupFromPackage {
+                    group: primary.clone(),
+                    package,
+                });
             }
-            Some(GroupLookup::NotFound) | None => (Some(*primary_gid), None),
-        };
-        let path = |value: &str, fallback: &str| {
-            ExportPath::parse(value)
-                .or_else(|_| ExportPath::parse(fallback))
-                .expect("the fallback home and shell are valid paths")
-        };
-        let unpinned = self.section.is_some_and(|s| s.user_unpinned(name));
-        let planned = PlannedSystemUser {
-            uid: (!unpinned).then_some(user.uid),
-            primary_group: primary.clone(),
-            home: path(&user.home, FALLBACK_HOME),
-            shell: path(&user.shell, FALLBACK_SHELL),
-        };
-        let uid = planned.uid;
-        self.create_group(primary, gid, declared_by);
-        self.create_users.insert(name.clone(), planned);
-        self.declared(Namespace::User, name, uid, user.declared_by.as_ref());
-        Ok(())
-    }
-
-    /// Record a planned account's package declaration: an override when
-    /// the package leaves its id unpinned, or fixes one other than `id`,
-    /// the id the build creates it at (`None` when the image numbers it,
-    /// for an account a fleet left unpinned), so the package's line never
-    /// wins over the image's id; or a row when the file's name cannot be
-    /// written.
-    fn declared(
-        &mut self,
-        namespace: Namespace,
-        name: &AccountName,
-        id: Option<u32>,
-        declared_by: Option<&SysusersDeclaration>,
-    ) {
-        let Some(declaration) = declared_by else {
-            return;
-        };
-        if let SysusersId::Pinned { id: fixed } = declaration.id
-            && id == Some(fixed)
-        {
-            return;
+            _ => {}
         }
-        match &declaration.file {
-            SysusersFile::Named { name: file } => {
-                let entry = self
-                    .overrides
-                    .entry(file.as_str().to_string())
-                    .or_insert_with(|| SysusersOverride {
-                        file: file.clone(),
-                        users: BTreeSet::new(),
-                        groups: BTreeSet::new(),
-                    });
-                match namespace {
-                    Namespace::User => entry.users.insert(name.clone()),
-                    Namespace::Group => entry.groups.insert(name.clone()),
-                };
-            }
-            SysusersFile::Refused { host_name } => self.row(NoticeRow::RefusedSysusersFile {
-                host_name: host_name.clone(),
-                namespace,
-                name: name.clone(),
-            }),
-        }
+        let id = (!self.unpinned(Namespace::User, name)).then_some(user.uid);
+        self.declared_users.insert(
+            name.clone(),
+            DeclaredUser {
+                primary_group: primary.clone(),
+                home: ExportPath::parse(&user.home).ok(),
+            },
+        );
+        Ok(AccountPlan::Declare {
+            id,
+            base_holder: self.base_holder(Namespace::User, name, id),
+        })
     }
 
     /// The accounts each carried tmpfiles.d fragment's lines name, each
@@ -2683,6 +2817,28 @@ mod tests {
         }
     }
 
+    /// The accounts `plan` declares in `sysusers/`, with their ids, users
+    /// first, each namespace by name.
+    fn declared(plan: &OwnershipPlan) -> Vec<(Namespace, &str, Option<u32>)> {
+        plan.accounts()
+            .iter()
+            .filter_map(|((namespace, n), account)| match account {
+                AccountPlan::Declare { id, .. } => Some((*namespace, n.as_str(), *id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The ids `verify-base.sh` checks for `plan`'s numeric subjects:
+    /// database, name, id.
+    fn checked(plan: &OwnershipPlan) -> Vec<(&'static str, String, u32)> {
+        crate::render::verify_base::AccountChecks::of(plan, plan.scope())
+            .numeric
+            .into_iter()
+            .map(|check| (check.database, check.name.as_str().to_string(), check.id))
+            .collect()
+    }
+
     fn has_note(path: &PlannedPath, note: &PathNote) -> bool {
         path.notes.contains(note)
     }
@@ -2762,13 +2918,7 @@ mod tests {
             path,
             &dropped(0o2000, SpecialDrop::SubjectFallback)
         ));
-        assert_eq!(
-            plan.create,
-            vec![SystemAccount::Group {
-                name: name("appgrp"),
-                gid: Some(990)
-            }]
-        );
+        assert_eq!(declared(&plan), [(Namespace::Group, "appgrp", Some(990))]);
     }
 
     /// T6 (plan half): setuid with both subjects system accounts by name.
@@ -2789,7 +2939,7 @@ mod tests {
         assert_eq!(path.special, SpecialBits::of(mode(0o4000)));
         assert_eq!(path.image_mode(), mode(0o4750));
         assert!(path.notes.is_empty(), "{:?}", path.notes);
-        assert!(plan.guards.is_empty());
+        assert!(checked(&plan).is_empty());
     }
 
     /// T7: the six setuid cases.
@@ -2989,7 +3139,7 @@ mod tests {
                 )
         };
         let provisioning = host().plan();
-        assert!(provisioning.create.is_empty());
+        assert!(declared(&provisioning).is_empty());
         assert!(
             !provisioning
                 .rows
@@ -3010,8 +3160,8 @@ mod tests {
         }));
 
         let image = host().delivery(LocalUserDelivery::Image).plan();
-        assert!(image.create.is_empty());
-        assert!(image.guards.is_empty());
+        assert!(declared(&image).is_empty());
+        assert!(checked(&image).is_empty());
         assert!(image.rows.is_empty(), "{:?}", image.rows);
     }
 
@@ -3038,20 +3188,10 @@ mod tests {
             by_number(1001, "appuser", NumericVia::Provisioning)
         );
         assert_eq!(
-            plan.guards,
-            vec![
-                NumericGuard {
-                    namespace: Namespace::User,
-                    id: 1001,
-                    name: name("appuser"),
-                    via: NumericVia::Provisioning,
-                },
-                NumericGuard {
-                    namespace: Namespace::Group,
-                    id: 1001,
-                    name: name("appuser"),
-                    via: NumericVia::Provisioning,
-                },
+            checked(&plan),
+            [
+                ("passwd", "appuser".to_string(), 1001),
+                ("group", "appuser".to_string(), 1001),
             ]
         );
 
@@ -3059,12 +3199,12 @@ mod tests {
         let path = planned(&plan, "/opt/tools/report.sh");
         assert_eq!(path.owner, Subject::ByName(name("appuser")));
         assert_eq!(path.group, Subject::ByName(name("appuser")));
-        assert!(plan.guards.is_empty());
+        assert!(checked(&plan).is_empty());
     }
 
     /// § 8: a provisioned user's required-account row carries its uid,
     /// primary group and gid whatever group the carried file names, and
-    /// guards stay with the path's numeric subjects.
+    /// id checks stay with the path's numeric subjects.
     #[test]
     fn required_account_keeps_primary_gid() {
         let mut appuser = local("appuser", 1001, 2000);
@@ -3114,13 +3254,8 @@ mod tests {
                 plan.rows
             );
             assert_eq!(
-                plan.guards,
-                vec![NumericGuard {
-                    namespace: Namespace::User,
-                    id: 1001,
-                    name: name("appuser"),
-                    via: NumericVia::Provisioning,
-                }],
+                checked(&plan),
+                [("passwd", "appuser".to_string(), 1001)],
                 "{what}"
             );
         }
@@ -3176,16 +3311,8 @@ mod tests {
             by_number(1_234_567, "jdoe", NumericVia::Directory)
         );
         assert_eq!(path.group, Subject::Root);
-        assert!(plan.create.is_empty());
-        assert_eq!(
-            plan.guards,
-            vec![NumericGuard {
-                namespace: Namespace::User,
-                id: 1_234_567,
-                name: name("jdoe"),
-                via: NumericVia::Directory,
-            }]
-        );
+        assert!(declared(&plan).is_empty());
+        assert_eq!(checked(&plan), [("passwd", "jdoe".to_string(), 1_234_567)]);
         assert!(plan.rows.contains(&NoticeRow::DirectoryAccount {
             namespace: Namespace::User,
             name: name("jdoe"),
@@ -3220,11 +3347,12 @@ mod tests {
             b.group,
             by_number(1001, "appuser", NumericVia::Provisioning)
         );
-        let guarded: Vec<(Namespace, u32)> =
-            plan.guards.iter().map(|g| (g.namespace, g.id)).collect();
         assert_eq!(
-            guarded,
-            vec![(Namespace::User, 1001), (Namespace::Group, 1001)]
+            checked(&plan),
+            [
+                ("passwd", "appuser".to_string(), 1001),
+                ("group", "appuser".to_string(), 1001),
+            ]
         );
     }
 
@@ -3282,7 +3410,7 @@ mod tests {
                 why,
             }));
         }
-        assert!(plan.guards.is_empty());
+        assert!(checked(&plan).is_empty());
     }
 
     /// T37: `ProvisioningDelivery` matches the `# FIXME:` and directive
@@ -3423,21 +3551,13 @@ mod tests {
             .system_user("svc3", 987, named("dirgrp", 1_234_000))
             .unmanaged("/opt/c", recorded(named("svc3", 987), root(), 0o640))
             .plan();
+        assert_eq!(declared(&plan), appsvc_accounts());
         assert_eq!(
-            plan.create,
-            vec![
-                SystemAccount::Group {
-                    name: name("appgrp"),
-                    gid: Some(990)
-                },
-                SystemAccount::User {
-                    name: name("appsvc"),
-                    uid: Some(985),
-                    primary_group: name("appgrp"),
-                    home: ExportPath::parse("/var/lib/appsvc").expect("path"),
-                    shell: ExportPath::parse("/sbin/nologin").expect("path"),
-                },
-            ]
+            plan.declared_user(&name("appsvc")),
+            Some(&DeclaredUser {
+                primary_group: name("appgrp"),
+                home: Some(ExportPath::parse("/var/lib/appsvc").expect("path")),
+            })
         );
         for (p, user, why) in [
             (
@@ -3500,7 +3620,7 @@ mod tests {
             name: name("ghost"),
             cause: FallbackCause::NotFound(name("ghost")),
         }));
-        assert!(plan.create.is_empty(), "{:?}", plan.create);
+        assert!(declared(&plan).is_empty(), "{:?}", plan.accounts());
     }
 
     const UNMANAGED_FRAGMENT: &str = "/usr/local/lib/tmpfiles.d/appsvc.conf";
@@ -3517,30 +3637,22 @@ mod tests {
             )
     }
 
-    fn appsvc_accounts() -> Vec<SystemAccount> {
+    /// `appsvc` and its primary group, declared at their host ids.
+    fn appsvc_accounts() -> Vec<(Namespace, &'static str, Option<u32>)> {
         vec![
-            SystemAccount::Group {
-                name: name("appgrp"),
-                gid: Some(990),
-            },
-            SystemAccount::User {
-                name: name("appsvc"),
-                uid: Some(985),
-                primary_group: name("appgrp"),
-                home: ExportPath::parse("/var/lib/appsvc").expect("path"),
-                shell: ExportPath::parse("/sbin/nologin").expect("path"),
-            },
+            (Namespace::User, "appsvc", Some(985)),
+            (Namespace::Group, "appgrp", Some(990)),
         ]
     }
 
     /// § 5.7 and T24's resolver half: an included unmanaged fragment's
-    /// accounts enter the accounts block; an excluded one adds nothing.
+    /// accounts are declared; an excluded one adds nothing.
     #[test]
     fn unmanaged_fragment_accounts() {
         let included = fragment_host()
             .unmanaged(UNMANAGED_FRAGMENT, recorded(root(), root(), 0o644))
             .plan();
-        assert_eq!(included.create, appsvc_accounts());
+        assert_eq!(declared(&included), appsvc_accounts());
 
         let mut excluded =
             fragment_host().unmanaged(UNMANAGED_FRAGMENT, recorded(root(), root(), 0o644));
@@ -3552,7 +3664,7 @@ mod tests {
             .items[0]
             .disposition = Disposition::excluded();
         let excluded = excluded.plan();
-        assert!(excluded.create.is_empty(), "{:?}", excluded.create);
+        assert!(declared(&excluded).is_empty(), "{:?}", excluded.accounts());
         assert!(excluded.rows.is_empty(), "{:?}", excluded.rows);
 
         // An excluded config fragment adds nothing either.
@@ -3568,7 +3680,7 @@ mod tests {
                 &[("/run/appsvc", Some("appsvc"), Some("appgrp"))],
             )
             .plan();
-        assert!(config.create.is_empty(), "{:?}", config.create);
+        assert!(declared(&config).is_empty(), "{:?}", config.accounts());
     }
 
     /// A fragment that is an included unmanaged link names its target's
@@ -3588,8 +3700,8 @@ mod tests {
             }
             host.plan()
         };
-        assert_eq!(host(true).create, appsvc_accounts());
-        assert!(host(false).create.is_empty());
+        assert_eq!(declared(&host(true)), appsvc_accounts());
+        assert!(declared(&host(false)).is_empty());
     }
 
     /// A fragment link to a staged target is found from the include set,
@@ -3621,14 +3733,14 @@ mod tests {
         // Scanned with numeric fields only, so nothing was recorded; the
         // edit names `appsvc:appgrp`.
         let added = host(&[], "d /run/appsvc 0750 appsvc appgrp -\n");
-        assert_eq!(added.create, appsvc_accounts());
+        assert_eq!(declared(&added), appsvc_accounts());
 
         // Scanned naming `appsvc:appgrp`; the edit leaves numbers only.
         let removed = host(
             &[("/run/appsvc", Some("appsvc"), Some("appgrp"))],
             "d /run/appsvc 0750 985 990 -\n",
         );
-        assert!(removed.create.is_empty(), "{:?}", removed.create);
+        assert!(declared(&removed).is_empty(), "{:?}", removed.accounts());
         assert!(removed.rows.is_empty(), "{:?}", removed.rows);
     }
 
@@ -3715,25 +3827,25 @@ mod tests {
             host.plan()
         };
         let created = |plan: &OwnershipPlan| -> Vec<String> {
-            plan.create
-                .iter()
-                .map(|a| match a {
-                    SystemAccount::Group { name, .. } => format!("g {}", name.as_str()),
-                    SystemAccount::User { name, .. } => format!("u {}", name.as_str()),
+            declared(plan)
+                .into_iter()
+                .map(|(namespace, n, _)| match namespace {
+                    Namespace::Group => format!("g {n}"),
+                    Namespace::User => format!("u {n}"),
                 })
                 .collect()
         };
         // As scanned.
         assert_eq!(
             created(&host("d /run/appsvc 0750 appsvc appgrp -\n")),
-            vec!["g appgrp", "u appsvc"]
+            vec!["u appsvc", "g appgrp"]
         );
         // The account reference removed.
         assert!(created(&host("d /run/appsvc 0750 root root -\n")).is_empty());
         // Replaced by another account.
         assert_eq!(
             created(&host("d /run/appsvc 0750 svc5 svc5 -\n")),
-            vec!["g svc5", "u svc5"]
+            vec!["u svc5", "g svc5"]
         );
     }
 
@@ -3876,8 +3988,8 @@ mod tests {
     }
 
     /// A fleet account with no id left to pin (convergence spec § 6.10
-    /// rule 4): the accounts block creates the system account and its
-    /// group without a fixed id, and a file a directory account in that
+    /// rule 4): the system account and its group are declared without a
+    /// fixed id, and a file a directory account in that
     /// state owns takes the fallback for its owner.
     #[test]
     fn aggregate_unpinned_accounts() {
@@ -3920,19 +4032,10 @@ mod tests {
         let plan = host.plan();
 
         assert_eq!(
-            plan.create,
-            vec![
-                SystemAccount::Group {
-                    name: name("dup"),
-                    gid: None,
-                },
-                SystemAccount::User {
-                    name: name("dup"),
-                    uid: None,
-                    primary_group: name("dup"),
-                    home: ExportPath::parse("/var/lib/dup").expect("home"),
-                    shell: ExportPath::parse("/sbin/nologin").expect("shell"),
-                },
+            declared(&plan),
+            [
+                (Namespace::User, "dup", None),
+                (Namespace::Group, "dup", None),
             ]
         );
         assert_eq!(
@@ -3945,7 +4048,7 @@ mod tests {
             Subject::Fallback(FallbackCause::NotPinned(name("dirdup")))
         );
         assert_eq!(dirdup.group, Subject::Root);
-        assert!(plan.guards.is_empty(), "{:#?}", plan.guards);
+        assert!(checked(&plan).is_empty(), "{:#?}", checked(&plan));
     }
 
     /// A non-root account a fleet left unpinned keeps id 0 in its record
@@ -4001,19 +4104,10 @@ mod tests {
         let plan = host.plan();
 
         assert_eq!(
-            plan.create,
-            vec![
-                SystemAccount::Group {
-                    name: name("wheelz"),
-                    gid: None,
-                },
-                SystemAccount::User {
-                    name: name("toor"),
-                    uid: None,
-                    primary_group: name("wheelz"),
-                    home: ExportPath::parse("/var/lib/toor").expect("home"),
-                    shell: ExportPath::parse("/sbin/nologin").expect("shell"),
-                },
+            declared(&plan),
+            [
+                (Namespace::User, "toor", None),
+                (Namespace::Group, "wheelz", None),
             ]
         );
         let toor = planned(&plan, "/etc/toor.conf");
@@ -4031,7 +4125,7 @@ mod tests {
             Subject::Fallback(FallbackCause::NotPinned(name("dgz")))
         );
         assert_eq!(dirzero.image_mode(), mode(0o600), "group bits cleared");
-        assert!(plan.guards.is_empty(), "{:#?}", plan.guards);
+        assert!(checked(&plan).is_empty(), "{:#?}", checked(&plan));
 
         // A refused path is owned by root:root, so the unpinned group's
         // bits go there too.
@@ -4046,8 +4140,8 @@ mod tests {
 
     /// Within each namespace, fixed-id accounts are created before the
     /// ones the image numbers itself, so an unpinned `app` cannot take
-    /// the 999 pinned to `zzz`, which sorts after it. Groups still come
-    /// before users.
+    /// the 999 pinned to `zzz`, which sorts after it: each declaration's
+    /// file falls in its creation step. Groups still come before users.
     #[test]
     fn aggregate_fixed_ids_created_before_unpinned() {
         use inspectah_core::types::advisory::{IdHosts, SourceHosts};
@@ -4082,21 +4176,21 @@ mod tests {
         fleet.groups.insert(name("app"), unpinned());
         let plan = host.plan();
 
-        let order: Vec<(String, Option<u32>)> = plan
-            .create
+        use crate::render::sysusers::sysusers_files;
+        use crate::render::users::CreationStep;
+        let files = sysusers_files(&plan, plan.scope());
+        let mut steps: Vec<(CreationStep, &str)> = files
             .iter()
-            .map(|a| match a {
-                SystemAccount::Group { name, gid } => (format!("g {}", name.as_str()), *gid),
-                SystemAccount::User { name, uid, .. } => (format!("u {}", name.as_str()), *uid),
-            })
+            .map(|file| (file.step, file.name.as_str()))
             .collect();
+        steps.sort_by_key(|(step, _)| CreationStep::ORDER.iter().position(|s| s == step));
         assert_eq!(
-            order,
-            vec![
-                ("g zzz".to_string(), Some(999)),
-                ("g app".to_string(), None),
-                ("u zzz".to_string(), Some(999)),
-                ("u app".to_string(), None),
+            steps,
+            [
+                (CreationStep::FixedGroups, "00-zzz.conf"),
+                (CreationStep::OtherGroups, "00-app.conf"),
+                (CreationStep::FixedUsers, "01-zzz.conf"),
+                (CreationStep::OtherUsers, "01-app.conf"),
             ]
         );
     }
@@ -4175,10 +4269,7 @@ mod tests {
                 ),
             ]
         );
-        assert!(plan.create.contains(&SystemAccount::Group {
-            name: name("appsvc"),
-            gid: Some(985)
-        }));
+        assert!(declared(&plan).contains(&(Namespace::Group, "appsvc", Some(985))));
         assert!(plan.rows.contains(&NoticeRow::VarFallback {
             path: "/var/lib/unread".into(),
             namespace: Namespace::User,
@@ -4187,8 +4278,8 @@ mod tests {
     }
 
     /// § 5.6: an `Unresolved` directory gets an advisory line whose
-    /// subjects resolve by the same rules, but it plans no account, no
-    /// guard and no row.
+    /// subjects resolve by the same rules, but it declares no account and
+    /// plans no id check and no row.
     #[test]
     fn advisory_var_lines_plan_nothing() {
         let mut host = Host::new()
@@ -4267,9 +4358,8 @@ mod tests {
                 ),
             ]
         );
-        assert!(plan.create.is_empty(), "{:?}", plan.create);
-        assert!(plan.guards.is_empty(), "{:?}", plan.guards);
-        assert!(plan.overrides.is_empty(), "{:?}", plan.overrides);
+        assert!(declared(&plan).is_empty(), "{:?}", plan.accounts());
+        assert!(checked(&plan).is_empty(), "{:?}", checked(&plan));
         assert!(plan.rows.is_empty(), "{:?}", plan.rows);
     }
 
@@ -4315,16 +4405,18 @@ mod tests {
                 path("/etc/a.conf", vec![fallback.clone(), fallback]),
                 path("/etc/b.conf", vec![PathNote::WorldWritable]),
             ],
-            create: vec![
-                SystemAccount::Group {
-                    name: name("g1"),
-                    gid: Some(990),
-                },
-                SystemAccount::Group {
-                    name: name("g2"),
-                    gid: Some(991),
-                },
-            ],
+            accounts: [("g1", 990), ("g2", 991)]
+                .into_iter()
+                .map(|(n, gid)| {
+                    (
+                        (Namespace::Group, name(n)),
+                        AccountPlan::Declare {
+                            id: Some(gid),
+                            base_holder: None,
+                        },
+                    )
+                })
+                .collect(),
             rows: vec![
                 var_fallback(Namespace::User),
                 var_fallback(Namespace::Group),
@@ -4359,9 +4451,9 @@ mod tests {
             notice.text(),
             "Carried file ownership: 2 paths falling back to root for an owner or group; \
              1 tmpfiles.d line naming an account that falls back to root; \
-             2 accounts created at the source host's ids; \
+             2 accounts declared in sysusers/ because nothing creates them; \
              1 directory account placed by number; \
-             1 system user the build cannot create; 1 world-writable path carried. \
+             1 system user the build cannot declare; 1 world-writable path carried. \
              See audit-report.md."
         );
     }

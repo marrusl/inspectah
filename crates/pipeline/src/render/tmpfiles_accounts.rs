@@ -10,7 +10,7 @@
 //!
 //! The ownership plan places every account a carried line names (spec
 //! § 5.7): a local account provisioning or the users block delivers, a
-//! system account the accounts block creates, and a directory account
+//! system account a package or `sysusers/` creates, and a directory account
 //! carried by name need no row here. What is left is named: a system
 //! user the build cannot create, a name the host did not know, a local
 //! account neither delivers, and a name the export may not write.

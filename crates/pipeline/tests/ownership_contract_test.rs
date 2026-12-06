@@ -20,6 +20,9 @@
 //! - T12 (parity) and T16's refine half run in the refine crate's
 //!   `ownership_parity_test`, over the same snapshots.
 //! - T33 and T34's executed halves are R10, a real-host check.
+//! - T17b: the accounts mirror it pruned is gone; `sysusers/` declares
+//!   only what nothing else creates (containerfile simplification spec
+//!   § 7.3), and `account_plan_test` holds those cases.
 //! - T37's "no recorded uid" user: no collector writes a local user
 //!   without a uid, and an aggregate's merged `ownership.paths` is
 //!   empty (the convergence spec's), so its excluded user's file falls
@@ -28,7 +31,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
 
 use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -38,10 +40,11 @@ use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, PathRecord};
 use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::ownership::{
-    FallbackCause, NoticeRow, OwnershipPlan, PlannedPath, SnapshotScope, Subject, SystemAccount,
-    Uncreatable,
+    AccountPlan, FallbackCause, Namespace, NoticeRow, OwnershipPlan, PlannedPath, SnapshotScope,
+    Subject, Uncreatable,
 };
 use inspectah_pipeline::render::ownership_notice::{after_deployment_notice, export_warnings};
+use inspectah_pipeline::render::sysusers::SYSUSERS_DIR;
 use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
 use inspectah_pipeline::render::users::DeliveryGap;
@@ -72,6 +75,9 @@ struct Export {
     /// Regular members under the top-level directory: mode and bytes.
     members: Members,
     var_conf: String,
+    /// `sysusers/`, by file name.
+    sysusers: BTreeMap<String, String>,
+    verify: String,
     kickstart: String,
     blueprint: String,
     audit: String,
@@ -101,6 +107,16 @@ fn export(built: &Built) -> Export {
         containerfile: read("Containerfile"),
         members: members(&tarball),
         var_conf: read(VAR_CONF),
+        sysusers: fs::read_dir(out.join(SYSUSERS_DIR))
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                let entry = entry.expect("an entry");
+                let text = fs::read_to_string(entry.path()).expect("a sysusers file");
+                (entry.file_name().to_string_lossy().into_owned(), text)
+            })
+            .collect(),
+        verify: read("verify-base.sh"),
         kickstart: read("inspectah-users.ks"),
         blueprint: read("inspectah-users.toml"),
         audit: read("audit-report.md"),
@@ -215,19 +231,44 @@ impl Export {
             .unwrap_or_else(|| panic!("{needle:?} is not rendered:\n{}", self.containerfile))
     }
 
-    /// The accounts block's `RUN`.
-    fn accounts_block(&self) -> Vec<&str> {
-        run_after(&self.containerfile, "# Accounts carried files need")
+    /// The `sysusers/` lines that declare `name` in `namespace`.
+    fn declaration(&self, namespace: Namespace, name: &str) -> Vec<&str> {
+        let kind = match namespace {
+            Namespace::User => "u",
+            Namespace::Group => "g",
+        };
+        self.sysusers
+            .values()
+            .flat_map(|text| text.lines())
+            .filter(|line| {
+                let mut fields = line.split_whitespace();
+                fields.next() == Some(kind) && fields.next() == Some(name)
+            })
+            .collect()
     }
 
-    /// The numeric guard's `RUN`.
-    fn guards(&self) -> Vec<&str> {
-        let marker = "# Accounts created at install";
-        if self.containerfile.contains(marker) {
-            run_after(&self.containerfile, marker)
-        } else {
-            Vec::new()
-        }
+    /// Whether any line names `name` as an account to create: a
+    /// `sysusers/` line, `groupadd` or `useradd`.
+    fn creates(&self, name: &str) -> bool {
+        !self.declaration(Namespace::User, name).is_empty()
+            || !self.declaration(Namespace::Group, name).is_empty()
+            || self.containerfile.lines().any(|l| {
+                (l.contains("groupadd") || l.contains("useradd"))
+                    && l.split_whitespace().any(|w| w == name)
+            })
+    }
+
+    /// `verify-base.sh`'s `check_account` lines.
+    fn checks(&self) -> Vec<&str> {
+        self.verify
+            .lines()
+            .filter(|l| l.starts_with("check_account "))
+            .collect()
+    }
+
+    /// The plan for account `name` in `namespace`.
+    fn account(&self, namespace: Namespace, name: &str) -> Option<&AccountPlan> {
+        self.plan.accounts().get(&(namespace, self::name(name)))
     }
 }
 
@@ -253,34 +294,6 @@ fn section_lines<'a>(text: &'a str, header: &str) -> Vec<&'a str> {
     let body = &text[start + header.len()..];
     let end = body.find("\n# === ").unwrap_or(body.len());
     body[..end].lines().collect()
-}
-
-/// The `RUN` instruction after `marker`, one line per element.
-fn run_after<'a>(text: &'a str, marker: &str) -> Vec<&'a str> {
-    let start = text
-        .find(marker)
-        .unwrap_or_else(|| panic!("{marker:?} is not rendered:\n{text}"));
-    let mut lines = Vec::new();
-    for line in text[start..].lines().skip_while(|l| !l.starts_with("RUN ")) {
-        lines.push(line);
-        if !line.ends_with('\\') {
-            break;
-        }
-    }
-    lines
-}
-
-/// `lines` as `/bin/sh -c` receives them: continuations folded, the
-/// `RUN` keyword dropped.
-fn fold(lines: &[&str]) -> String {
-    let joined: String = lines
-        .iter()
-        .map(|l| l.strip_suffix('\\').unwrap_or(l))
-        .collect();
-    joined
-        .strip_prefix("RUN ")
-        .expect("the instruction starts with RUN")
-        .to_string()
 }
 
 fn name(n: &str) -> AccountName {
@@ -310,130 +323,6 @@ impl Matrix {
     }
 }
 
-// ── Sample image for the sysusers.d blocks (T17, T17a, T17b) ────────
-
-/// A temporary image root with `usr/lib/sysusers.d`, account databases
-/// and stub `getent`, `groupadd` and `useradd` that read and write them,
-/// so the rendered accounts and sysusers blocks run against sample
-/// files. Like the RHEL bases, it has no `etc/sysusers.d`.
-struct Image {
-    root: tempfile::TempDir,
-}
-
-impl Image {
-    fn new() -> Self {
-        let root = tempfile::tempdir().expect("temp dir");
-        for dir in ["usr/lib/sysusers.d", "bin", "tmp", "db"] {
-            fs::create_dir_all(root.path().join(dir)).expect("create dir");
-        }
-        fs::write(
-            root.path().join("db/passwd"),
-            "root:x:0:0::/root:/bin/bash\n",
-        )
-        .expect("passwd");
-        fs::write(root.path().join("db/group"), "root:x:0:\n").expect("group");
-        let db = root.path().join("db");
-        let db = db.display();
-        let stubs = [
-            ("getent", format!("grep \"^$2:\" '{db}'/\"$1\" || exit 2\n")),
-            (
-                "groupadd",
-                // groupadd -r -g <gid> <name>
-                format!("echo \"$4:x:$3:\" >> '{db}/group'\n"),
-            ),
-            (
-                "useradd",
-                // useradd -r -M -u <uid> -g <group> -d <home> -s <shell> <name>
-                format!(
-                    "gid=$(grep \"^$6:\" '{db}/group' | cut -d: -f3)\n\
-                     echo \"${{11}}:x:$4:$gid::$8:${{10}}\" >> '{db}/passwd'\n"
-                ),
-            ),
-        ];
-        for (tool, body) in stubs {
-            let path = root.path().join("bin").join(tool);
-            fs::write(&path, format!("#!/bin/sh\n{body}")).expect("stub");
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
-        }
-        Self { root }
-    }
-
-    fn path(&self, rel: &str) -> std::path::PathBuf {
-        self.root.path().join(rel)
-    }
-
-    fn write(&self, rel: &str, content: &str) {
-        fs::write(self.path(rel), content).expect("write sample file");
-    }
-
-    fn read(&self, rel: &str) -> Option<String> {
-        fs::read_to_string(self.path(rel)).ok()
-    }
-
-    /// Run a folded `RUN` with every image path moved under this root.
-    fn run(&self, script: &str) -> (bool, String) {
-        let root = self.root.path().display().to_string();
-        let script = script
-            .replace("/usr/lib/sysusers.d", &format!("{root}/usr/lib/sysusers.d"))
-            .replace("/etc/sysusers.d", &format!("{root}/etc/sysusers.d"))
-            .replace(
-                "/tmp/inspectah-accounts.conf",
-                &format!("{root}/tmp/inspectah-accounts.conf"),
-            );
-        let path = format!(
-            "{}:{}",
-            self.path("bin").display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        let out = Command::new("sh")
-            .arg("-c")
-            .arg(&script)
-            .env("PATH", path)
-            .output()
-            .expect("run sh");
-        (
-            out.status.success(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        )
-    }
-}
-
-/// Whether `sh` and `awk` are on `PATH`; prints why a check skips.
-fn shell_tools_present(case: &str) -> bool {
-    let ok = Command::new("sh")
-        .arg("-c")
-        .arg("command -v awk >/dev/null")
-        .status()
-        .is_ok_and(|s| s.success());
-    if !ok {
-        eprintln!("{case}: execution skipped, `sh` or `awk` is not on PATH");
-    }
-    ok
-}
-
-/// The sysusers block's `RUN`: the mirror prune, then the overrides.
-fn sysusers_block(e: &Export) -> String {
-    fold(&run_after(
-        &e.containerfile,
-        "# === System Account Declarations ===",
-    ))
-}
-
-/// An image after the main export's accounts block ran, with `packages`
-/// (file name, content) in `/usr/lib/sysusers.d`.
-fn image_after_accounts(e: &Export, packages: &[(&str, &str)]) -> Image {
-    let image = Image::new();
-    let (ok, stderr) = image.run(&fold(&e.accounts_block()));
-    assert!(ok, "the accounts block runs: {stderr}");
-    for (file, content) in packages {
-        image.write(&format!("usr/lib/sysusers.d/{file}"), content);
-    }
-    image
-}
-
-/// The mirror the accounts block writes.
-const MIRROR: &str = "usr/lib/sysusers.d/inspectah-accounts.conf";
-
 // ── The rows ────────────────────────────────────────────────────────
 
 type Check = fn(&Matrix);
@@ -457,7 +346,6 @@ const ROWS: &[(&str, Check)] = &[
     ("T16", t16),
     ("T17", t17),
     ("T17a", t17a),
-    ("T17b", t17b),
     ("T18", t18),
     ("T19", t19),
     ("T20", t20),
@@ -515,26 +403,33 @@ fn ownership_contract_matrix() {
     );
 }
 
-/// T1: group `named` at the host gid before the packages; `chown -h
-/// root:named`; staged `0640`.
+/// T1: bind, which the build installs, creates group `named`: nothing
+/// declares it; `chown -h root:named`; staged `0640`.
 fn t1(m: &Matrix) {
     let e = m.main();
-    assert!(e.at("groupadd -r -g 25 named") < e.at(PACKAGES_HEADER));
+    assert_eq!(
+        e.account(Namespace::Group, "named"),
+        Some(&AccountPlan::PackageCreates {
+            package: "bind".into()
+        })
+    );
+    assert!(!e.creates("named"), "{:?}\n{}", e.sysusers, e.containerfile);
     assert_eq!(e.chown("/etc/named.conf").as_deref(), Some("root:named"));
     assert_eq!(e.mode("config/etc/named.conf"), 0o640);
 }
 
-/// T2: the system account at 985 before packages; the directory made
+/// T2: the system account its package creates, so nothing declares it;
+/// the directory made
 /// with its `chown -h` and five-digit `chmod` in the directory block,
 /// after the packages and before the first `COPY`, and set again by the
 /// ownership block.
 fn t2(m: &Matrix) {
     let e = m.main();
-    let packages = e.at(PACKAGES_HEADER);
-    assert!(e.at("groupadd -r -g 985 appsvc") < packages);
     assert!(
-        e.at("useradd -r -M -u 985 -g appsvc -d /var/lib/appsvc -s /sbin/nologin appsvc")
-            < packages
+        !e.creates("appsvc"),
+        "{:?}\n{}",
+        e.sysusers,
+        e.containerfile
     );
     assert_eq!(e.chown("/etc/appsvc").as_deref(), Some("appsvc:appsvc"));
     assert_eq!(e.chmod("/etc/appsvc").as_deref(), Some("00750"));
@@ -773,15 +668,11 @@ fn t10(m: &Matrix) {
 }
 
 /// T11: a tmpfiles line naming a local user: under `Provisioning` no
-/// account line and no tmpfiles row, a required-accounts row; under
-/// `Image` the users block creates the user.
+/// account line, no tmpfiles row and no id check, a required-accounts
+/// row; under `Image` the users block creates the user.
 fn t11(m: &Matrix) {
     let e = m.main();
-    assert!(
-        !e.accounts_block().iter().any(|l| l.contains("appuser")),
-        "{:?}",
-        e.accounts_block()
-    );
+    assert!(!e.creates("appuser"), "{}", e.containerfile);
     assert!(!e.containerfile.contains(USERS_HEADER));
     assert!(
         !e.audit
@@ -806,8 +697,8 @@ fn t11(m: &Matrix) {
     );
 }
 
-/// T13: values that fail to load, and a host sysusers file whose name no
-/// override may use: `Refused`, no override, a row.
+/// T13: values that fail to load, and a host sysusers file whose name the
+/// build could not write: `Refused`, its package still the creator.
 fn t13(m: &Matrix) {
     let e = m.main();
     let json: serde_json::Value =
@@ -835,28 +726,23 @@ fn t13(m: &Matrix) {
         assert!(!loads(value), "{case} loads");
     }
 
+    // `refsvc`'s file keeps its host name; its package, which the build
+    // installs, creates it, so nothing is written under any name.
     let section = e.snap.ownership.as_ref().expect("section");
     let refsvc = serde_json::to_value(&section.users[&name("refsvc")]).expect("json");
     assert_eq!(
         refsvc["declared_by"]["file"],
         serde_json::json!({"kind": "refused", "host_name": REFUSED_SYSUSERS_NAME})
     );
-    assert!(!e.containerfile.contains(REFUSED_SYSUSERS_NAME));
     assert_eq!(
-        e.containerfile.matches("/etc/sysusers.d/").count(),
-        e.containerfile
-            .matches("/etc/sysusers.d/appsvc.conf")
-            .count(),
-        "only appsvc.conf is overridden"
+        e.account(Namespace::User, "refsvc"),
+        Some(&AccountPlan::PackageCreates {
+            package: "refsvc".into()
+        })
     );
-    assert!(
-        e.audit.contains(&format!(
-            "user `refsvc` is declared by `{REFUSED_SYSUSERS_NAME}`, a file name the build \
-             cannot write, so no override pins it"
-        )),
-        "{}",
-        e.audit
-    );
+    assert!(!e.containerfile.contains(REFUSED_SYSUSERS_NAME));
+    assert!(!e.containerfile.contains("/etc/sysusers.d/"));
+    assert!(!e.creates("refsvc"), "{:?}", e.sysusers);
 }
 
 /// T14: a directory name that is no valid account name: `Unnamed` with
@@ -891,23 +777,21 @@ fn t14(m: &Matrix) {
     );
 }
 
-/// The four guard checks for a provisioned `appuser` 1001:1001.
-const APPUSER_GUARDS: [&str; 4] = [
-    "getent passwd 1001 >/dev/null && [ \"$(getent passwd 1001 | cut -d: -f1)\" != appuser ]",
-    "getent passwd appuser >/dev/null && [ \"$(getent passwd appuser | cut -d: -f3)\" != 1001 ]",
-    "getent group 1001 >/dev/null && [ \"$(getent group 1001 | cut -d: -f1)\" != appuser ]",
-    "getent group appuser >/dev/null && [ \"$(getent group appuser | cut -d: -f3)\" != 1001 ]",
+/// `verify-base.sh`'s id checks for a provisioned `appuser` 1001:1001.
+const APPUSER_CHECKS: [&str; 2] = [
+    "check_account passwd appuser 1001 \"the kickstart or blueprint, and the chown lines in the Containerfile\"",
+    "check_account group appuser 1001 \"the kickstart or blueprint, and the chown lines in the Containerfile\"",
 ];
 
-/// T15: a local user's file: numeric with four guard checks and a row
-/// under `Provisioning`; by name with no guard under `Image`.
+/// T15: a local user's file: numeric, with `verify-base.sh` checking
+/// both ids, and a row under `Provisioning`; by name with no check under
+/// `Image`.
 fn t15(m: &Matrix) {
     let path = "/opt/tools/report.sh";
     let e = m.main();
     assert_eq!(e.chown(path).as_deref(), Some("1001:1001"));
-    let guards = e.guards().join("\n");
-    for check in APPUSER_GUARDS {
-        assert!(guards.contains(check), "{check}:\n{guards}");
+    for check in APPUSER_CHECKS {
+        assert!(e.checks().contains(&check), "{check}:\n{}", e.verify);
     }
     assert!(
         e.audit
@@ -917,9 +801,9 @@ fn t15(m: &Matrix) {
     let image = m.image();
     assert_eq!(image.chown(path).as_deref(), Some("appuser:appuser"));
     assert!(
-        !image.guards().iter().any(|l| l.contains("appuser")),
-        "{:?}",
-        image.guards()
+        !image.checks().iter().any(|l| l.contains("appuser")),
+        "{}",
+        image.verify
     );
 }
 
@@ -940,129 +824,89 @@ fn t16(m: &Matrix) {
     assert_eq!(extracted & 0o7777, 0o600);
 }
 
-/// The host's sysusers.d files the sample image holds.
-fn package_files() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("appsvc.conf", APPSVC_SYSUSERS),
-        ("named.conf", NAMED_SYSUSERS),
-        (REFUSED_SYSUSERS_NAME, REFUSED_SYSUSERS),
-    ]
-}
+/// The accounts the main host's carried files need that nothing creates:
+/// each file of `sysusers/` and its declaration lines.
+const MAIN_DECLARED: [(&str, &str); 6] = [
+    ("00-app.conf", "g app 991"),
+    ("00-batchgrp.conf", "g batchgrp 993"),
+    (
+        "00-batchsvc.conf",
+        "u batchsvc 986:batchgrp \"batchsvc\" /var/lib/batchsvc",
+    ),
+    (
+        "00-postgres.conf",
+        "g postgres 26\nu postgres 26:postgres \"postgres\" /var/lib/pgsql",
+    ),
+    ("00-tmpgrp.conf", "g tmpgrp 982"),
+    (
+        "00-tmpsvc.conf",
+        "u tmpsvc 982:tmpgrp \"tmpsvc\" /var/lib/tmpsvc",
+    ),
+];
 
-/// T17: an account the accounts block creates and a carried package
-/// declares with no fixed id: one override that sets the uid and appends
-/// the group; the override row with the freeze text; the override's
-/// output and the pruned mirror, line by line.
+/// T17: `sysusers/` declares exactly the accounts nothing creates, one
+/// file per name; the accounts a carried package declares are left to
+/// it; one `systemd-sysusers` call names every file, before the
+/// packages; `verify-base.sh` checks each file.
 fn t17(m: &Matrix) {
     let e = m.main();
-    assert!(e.at("useradd -r -M -u 985 -g appsvc") < e.at(PACKAGES_HEADER));
+    let files: Vec<&str> = e.sysusers.keys().map(String::as_str).collect();
+    assert_eq!(
+        files,
+        MAIN_DECLARED.map(|(file, _)| file),
+        "{:?}",
+        e.sysusers
+    );
+    for (file, lines) in MAIN_DECLARED {
+        let declared: Vec<&str> = e.sysusers[file]
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect();
+        assert_eq!(declared.join("\n"), lines, "{file}");
+    }
+    for account in ["appsvc", "appwork", "appgrp", "named", "refsvc"] {
+        assert!(!e.creates(account), "{account}");
+    }
+    let call = format!(
+        "RUN systemd-sysusers {}",
+        MAIN_DECLARED
+            .map(|(file, _)| format!("/usr/lib/sysusers.d/{file}"))
+            .join(" ")
+    );
     assert_eq!(
         e.containerfile
-            .matches("if [ -e /usr/lib/sysusers.d/appsvc.conf ]")
-            .count(),
-        1
-    );
-    assert!(
-        e.audit.contains(
-            "- `/etc/sysusers.d/appsvc.conf` pins user `appsvc`, user `appwork`, group \
-             `appgrp`, group `appsvc`. It replaces the package's whole file as of the \
-             build; a host edit to it masks every later change to that file."
-        ),
-        "{}",
-        e.audit
-    );
-    if !shell_tools_present("T17") {
-        return;
-    }
-    let image = image_after_accounts(e, &package_files());
-    let (ok, stderr) = image.run(&sysusers_block(e));
-    assert!(ok, "the sysusers block runs: {stderr}");
-    assert_eq!(
-        image
-            .read("etc/sysusers.d/appsvc.conf")
-            .expect("the override is written"),
-        "u appsvc 985 \"App service\" /var/lib/appsvc\n\
-         u appwork 984:appgrp \"App worker\" /var/lib/appwork\n\
-         g appgrp 990\n\
-         g appsvc 985\n"
-    );
-    // The mirror keeps only accounts no package declares.
-    assert_eq!(
-        image.read(MIRROR).expect("the mirror stays"),
-        "g app 991\n\
-         g batchgrp 993\n\
-         g postgres 26\n\
-         g tmpgrp 982\n\
-         u batchsvc 986:993 - /var/lib/batchsvc /sbin/nologin\n\
-         u postgres 26:26 - /var/lib/pgsql /bin/bash\n\
-         u tmpsvc 982:982 - /var/lib/tmpsvc /sbin/nologin\n"
-    );
-}
-
-/// T17a: one package file declaring two planned accounts and a planned
-/// group: one override, read once, no pin lost.
-fn t17a(m: &Matrix) {
-    let e = m.main();
-    let overrides: Vec<_> = e
-        .plan
-        .overrides
-        .iter()
-        .filter(|o| o.file.as_str() == "appsvc.conf")
-        .collect();
-    assert_eq!(overrides.len(), 1, "{:?}", e.plan.overrides);
-    let names = |set: &std::collections::BTreeSet<AccountName>| {
-        set.iter()
-            .map(|n| n.as_str().to_string())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names(&overrides[0].users), ["appsvc", "appwork"]);
-    assert_eq!(names(&overrides[0].groups), ["appgrp", "appsvc"]);
-    let block = sysusers_block(e);
-    assert_eq!(
-        block
-            .matches("' /usr/lib/sysusers.d/appsvc.conf > /etc/sysusers.d/appsvc.conf")
+            .lines()
+            .filter(|l| l.contains("systemd-sysusers"))
             .count(),
         1,
-        "the file is read once:\n{block}"
+        "{}",
+        e.containerfile
     );
-    // The executed output, every pin in place, is T17's.
+    assert!(
+        e.at("COPY sysusers/ /usr/lib/sysusers.d/") < e.at(&call),
+        "{}",
+        e.containerfile
+    );
+    assert!(e.at(&call) < e.at(PACKAGES_HEADER));
+    for (file, _) in MAIN_DECLARED {
+        assert!(e.verify.contains(file), "{file}:\n{}", e.verify);
+    }
 }
 
-/// T17b: the mirror is pruned by namespace against what packages declare.
-fn t17b(m: &Matrix) {
+/// T17a: one package file declaring two accounts and a group: each, in
+/// its own namespace, plans as created by that package.
+fn t17a(m: &Matrix) {
     let e = m.main();
-    if !shell_tools_present("T17b") {
-        return;
-    }
-    // Each case: the package file, and which of appsvc's lines the
-    // mirror keeps.
-    for (declares, keeps_user, keeps_group) in [
-        ("g appsvc -\n", true, false),
-        ("u appsvc 985:appgrp\n", false, true),
-        ("u appsvc -\n", false, false),
+    let package = AccountPlan::PackageCreates {
+        package: "appsvc".into(),
+    };
+    for (namespace, account) in [
+        (Namespace::User, "appsvc"),
+        (Namespace::User, "appwork"),
+        (Namespace::Group, "appgrp"),
+        (Namespace::Group, "appsvc"),
     ] {
-        let image = image_after_accounts(e, &[("other.conf", declares)]);
-        let mirror = image
-            .read(MIRROR)
-            .expect("the accounts block writes the mirror");
-        assert!(mirror.lines().any(|l| l == "g appsvc 985"), "{mirror}");
-        assert!(
-            mirror.lines().any(|l| l.starts_with("u appsvc 985:")),
-            "{mirror}"
-        );
-        let (ok, stderr) = image.run(&sysusers_block(e));
-        assert!(ok, "{declares}: {stderr}");
-        let pruned = image.read(MIRROR).unwrap_or_default();
-        assert_eq!(
-            pruned.lines().any(|l| l.starts_with("u appsvc ")),
-            keeps_user,
-            "{declares}: {pruned}"
-        );
-        assert_eq!(
-            pruned.lines().any(|l| l == "g appsvc 985"),
-            keeps_group,
-            "{declares}: {pruned}"
-        );
+        assert_eq!(e.account(namespace, account), Some(&package), "{account}");
     }
 }
 
@@ -1250,15 +1094,17 @@ fn t23(m: &Matrix) {
 }
 
 /// T24: accounts a root-owned tmpfiles fragment names only in its
-/// content are filled and created.
+/// content are filled and declared.
 fn t24(m: &Matrix) {
     let e = m.main();
     let section = e.snap.ownership.as_ref().expect("section");
     assert!(section.users.contains_key(&name("tmpsvc")));
     assert!(section.groups.contains_key(&name("tmpgrp")));
-    let packages = e.at(PACKAGES_HEADER);
-    assert!(e.at("groupadd -r -g 982 tmpgrp") < packages);
-    assert!(e.at("useradd -r -M -u 982 -g tmpgrp") < packages);
+    assert_eq!(e.declaration(Namespace::Group, "tmpgrp"), ["g tmpgrp 982"]);
+    assert_eq!(
+        e.declaration(Namespace::User, "tmpsvc"),
+        ["u tmpsvc 982:tmpgrp \"tmpsvc\" /var/lib/tmpsvc"]
+    );
 }
 
 /// T25: a system user whose primary gid has no name, and a tmpfiles
@@ -1290,21 +1136,22 @@ fn t25(m: &Matrix) {
     }
 }
 
-/// T26: a directory account's file: numeric, guarded, a row, no account
-/// or mirror line; its `/var` line numeric.
+/// T26: a directory account's file: numeric, its id checked by
+/// `verify-base.sh`, a row, no account line; its `/var` line numeric.
 fn t26(m: &Matrix) {
     let e = m.main();
     assert_eq!(e.chown("/opt/t26/dir.dat").as_deref(), Some("70002:70002"));
-    let guards = e.guards().join("\n");
     assert!(
-        guards.contains("getent passwd 70002 >/dev/null")
-            && guards.contains("getent passwd diruser >/dev/null"),
-        "{guards}"
+        e.checks()
+            .iter()
+            .any(|l| l.starts_with("check_account passwd diruser 70002 ")),
+        "{}",
+        e.verify
     );
     assert!(e.audit.contains(
         "- user `diruser`, uid 70002: a directory service serves it; files are owned by number"
     ));
-    assert!(!e.accounts_block().iter().any(|l| l.contains("diruser")));
+    assert!(!e.creates("diruser"), "{}", e.containerfile);
     assert!(
         e.var_conf
             .lines()
@@ -1322,8 +1169,8 @@ fn t27(m: &Matrix) {
     assert!(!e.containerfile.contains("chmod 0600"));
 }
 
-/// T28: mixed subjects resolve separately; guards only for the numeric
-/// subject.
+/// T28: mixed subjects resolve separately; an id check only for the
+/// numeric subject.
 fn t28(m: &Matrix) {
     let e = m.main();
     assert_eq!(
@@ -1334,10 +1181,13 @@ fn t28(m: &Matrix) {
         e.chown("/opt/t28/fallback-local").as_deref(),
         Some("root:1001")
     );
-    let guards = e.guards().join("\n");
-    assert!(!guards.contains("named"), "{guards}");
-    assert!(!guards.contains(&ORPHAN.to_string()), "{guards}");
-    assert!(guards.contains("getent group 1001 >/dev/null"), "{guards}");
+    let checks = e.checks().join("\n");
+    assert!(!checks.contains("named"), "{checks}");
+    assert!(!checks.contains(&ORPHAN.to_string()), "{checks}");
+    assert!(
+        checks.contains("check_account group appuser 1001 "),
+        "{checks}"
+    );
 }
 
 /// T29: an excluded config file the base also ships, and a recorded
@@ -1476,27 +1326,34 @@ fn t32(m: &Matrix) {
     );
 }
 
-/// T33: the guard's name check is rendered, so a package that created
-/// the local user at its own id stops the build (R10 runs it).
+/// T33: a provisioned local user: `verify-base.sh` checks its uid, so a
+/// base that gives the name another id stops the build (R10 runs it).
 fn t33(m: &Matrix) {
-    let guards = m.main().guards().join("\n");
-    assert!(guards.contains(APPUSER_GUARDS[1]), "{guards}");
+    let e = m.main();
+    assert!(e.checks().contains(&APPUSER_CHECKS[0]), "{}", e.verify);
 }
 
-/// T34: each account in the accounts block is its own `if`.
+/// T34: on a single host one `systemd-sysusers` call names every file,
+/// and no `getent` test guards it.
 fn t34(m: &Matrix) {
     let e = m.main();
-    let block = e.accounts_block();
-    let ifs = block.iter().filter(|l| l.contains("if ! getent ")).count();
-    let fis = block
-        .iter()
-        .filter(|l| l.trim_start().starts_with("fi"))
-        .count();
-    assert_eq!(ifs, e.plan.create.len(), "{block:?}");
-    assert_eq!(fis, e.plan.create.len(), "{block:?}");
-    for line in block.iter().filter(|l| l.starts_with(" && ")) {
-        assert!(line.starts_with(" && if ! getent "), "{line}");
+    let calls: Vec<&str> = e
+        .containerfile
+        .lines()
+        .filter(|l| l.starts_with("RUN systemd-sysusers "))
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    for file in e.sysusers.keys() {
+        assert!(
+            calls[0].contains(&format!("/usr/lib/sysusers.d/{file}")),
+            "{file}"
+        );
     }
+    assert!(
+        !e.containerfile.contains("if ! getent "),
+        "{}",
+        e.containerfile
+    );
 }
 
 /// T35: every matrix snapshot round-trips, and together they hold each
@@ -1632,11 +1489,12 @@ fn t37(m: &Matrix) {
     );
     assert_eq!(e.chown(path).as_deref(), Some("root:1005"));
     assert!(
-        !e.guards()
+        !e.checks()
             .iter()
-            .any(|l| l.contains("getent passwd appweird") || l.contains("getent passwd 1005")),
-        "{:?}",
-        e.guards()
+            .any(|l| l.starts_with("check_account passwd appweird ")
+                || l.starts_with("check_account passwd") && l.contains(" 1005 ")),
+        "{}",
+        e.verify
     );
     assert!(e.plan.rows.contains(&NoticeRow::NotDelivered {
         namespace: inspectah_pipeline::render::ownership::Namespace::User,
@@ -1678,36 +1536,28 @@ fn t37(m: &Matrix) {
             why: DeliveryGap::Excluded,
         })
     );
-    // The owner falls back with no guard; its custom group stays
+    // The owner falls back with no check; its custom group stays
     // included, so provisioning places the group by number.
     assert_eq!(fleet.chown(LOCAL_USER_FILE), Some("root:1001".to_string()));
     assert!(
-        !fleet.guards().iter().any(|l| l.contains("passwd appuser")),
-        "{:?}",
-        fleet.guards()
+        !fleet.checks().iter().any(|l| l.contains("passwd appuser")),
+        "{}",
+        fleet.verify
     );
 }
 
-/// T38: a system user's primary group enters the accounts block ahead of
-/// it; a local or directory primary group stops the user.
+/// T38: a declared system user's primary group is declared with it; a
+/// local or directory primary group stops the user.
 fn t38(m: &Matrix) {
     let e = m.main();
-    let group_at = e
-        .plan
-        .create
-        .iter()
-        .position(
-            |a| matches!(a, SystemAccount::Group { name, gid: Some(993) } if name.as_str() == "batchgrp"),
-        )
-        .expect("batchgrp is created");
-    let user_at = e
-        .plan
-        .create
-        .iter()
-        .position(|a| matches!(a, SystemAccount::User { name, primary_group, .. } if name.as_str() == "batchsvc" && primary_group.as_str() == "batchgrp"))
-        .expect("batchsvc is created");
-    assert!(group_at < user_at);
-    assert!(e.at("groupadd -r -g 993 batchgrp") < e.at("useradd -r -M -u 986 -g batchgrp"));
+    assert_eq!(
+        e.declaration(Namespace::Group, "batchgrp"),
+        ["g batchgrp 993"]
+    );
+    assert_eq!(
+        e.declaration(Namespace::User, "batchsvc"),
+        ["u batchsvc 986:batchgrp \"batchsvc\" /var/lib/batchsvc"]
+    );
     for (path, user, why) in [
         (
             "/opt/t38/local.dat",
@@ -1743,7 +1593,7 @@ fn t38(m: &Matrix) {
     }
     assert!(
         e.audit.contains(
-            "its primary group `localgrp` is a local group, created after the accounts block"
+            "its primary group `localgrp` is a local group, created after the System Accounts section"
         ),
         "{}",
         e.audit
@@ -1897,12 +1747,9 @@ fn directory_account_never_created() {
                 e.containerfile
             );
             assert!(
-                !e.plan.create.iter().any(|a| match a {
-                    SystemAccount::Group { name, .. } | SystemAccount::User { name, .. } =>
-                        names(name.as_str()),
-                }),
+                !e.sysusers.values().any(|text| text.lines().any(names)),
                 "{case}: {:?}",
-                e.plan.create
+                e.sysusers
             );
             for (namespace, who) in [
                 (Namespace::User, "jdoe"),
@@ -2040,8 +1887,8 @@ fn local_user_in_directory_group_is_kept() {
             "{case}: {}",
             e.blueprint
         );
-        // The numeric guards name a directory group, as for any file
-        // it owns; no line creates one.
+        // A directory group is written by number, as for any file it
+        // owns; no line creates one.
         assert!(
             !e.containerfile
                 .lines()

@@ -887,7 +887,7 @@ pub(crate) struct ContainerfileUserPlan {
 /// no account created without a fixed id can take one, and every group
 /// exists before any user names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CreationStep {
+pub enum CreationStep {
     FixedGroups,
     OtherGroups,
     FixedUsers,
