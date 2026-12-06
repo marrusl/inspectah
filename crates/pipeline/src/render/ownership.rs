@@ -23,8 +23,7 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::ownership::{
     ACL_TOOL, AccountRef, AccountSource, CAPABILITY_TOOL, ClampReason, Detection, GroupLookup,
-    HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, SysusersDeclaration,
-    SysusersFile, TmpfilesLine, UserLookup,
+    HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, TmpfilesLine, UserLookup,
 };
 use inspectah_core::types::storage::{
     ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirectory,
@@ -344,15 +343,15 @@ pub fn account_creator(
 ) -> AccountCreator {
     let declaration = snap.ownership.as_ref().and_then(|section| match ns {
         Namespace::User => match section.users.get(name)? {
-            UserLookup::Found(user) => user.declared_by.as_ref(),
+            UserLookup::Found(user) => user.declared_by.as_deref(),
             UserLookup::NotFound => None,
         },
         Namespace::Group => match section.groups.get(name)? {
-            GroupLookup::Found(group) => group.declared_by.as_ref(),
+            GroupLookup::Found(group) => group.declared_by.as_deref(),
             GroupLookup::NotFound => None,
         },
     });
-    let Some(file) = declaration.map(declaration_file) else {
+    let Some(file) = declaration else {
         return AccountCreator::Unknown;
     };
     let path = format!("{PACKAGE_SYSUSERS_DIR}/{file}");
@@ -365,14 +364,6 @@ pub fn account_creator(
                 package: entry.package_name.clone(),
             }
         })
-}
-
-/// The name of the host's sysusers.d file a declaration was read from.
-fn declaration_file(declaration: &SysusersDeclaration) -> &str {
-    match &declaration.file {
-        SysusersFile::Named { name } => name.as_str(),
-        SysusersFile::Refused { host_name } => host_name.as_str(),
-    }
 }
 
 /// A path the ownership block may act on. There is no symlink kind: a
@@ -2720,7 +2711,6 @@ mod tests {
                     uid,
                     primary_group: primary,
                     home: format!("/var/lib/{user}"),
-                    shell: "/sbin/nologin".into(),
                     source,
                     declared_by: None,
                 }),
@@ -2764,7 +2754,6 @@ mod tests {
                             id: gid,
                         },
                         home: format!("/home/{n}"),
-                        shell: "/bin/bash".into(),
                         source: AccountSource::LocalFiles,
                         declared_by: None,
                     }),

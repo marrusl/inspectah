@@ -12,13 +12,13 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::{
     AccountRef, AccountSource, AccountTally, ClampReason, Detection, DetectionGap, FleetOwnership,
     GroupLookup, HostGroup, HostUser, Mode, ModeClamp, Ownership, OwnershipSection, OwnershipTally,
-    PathRecord, STAT_NO_NAME, SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
-    TmpfilesLine, UserLookup, VariantOwnership,
+    PathRecord, STAT_NO_NAME, TmpfilesLine, UserLookup, VariantOwnership,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// § 3.3's example section, verbatim.
+/// § 3.3's example section, with the schema 37 declaration and no user
+/// shell (simplification spec § 6.5).
 const SPEC_EXAMPLE: &str = r#"{
   "paths": {
     "/etc/named.conf": { "kind": "file", "host": { "state": "recorded",
@@ -37,13 +37,12 @@ const SPEC_EXAMPLE: &str = r#"{
   "users": {
     "appsvc": { "state": "found", "uid": 985,
       "primary_group": { "kind": "named", "name": "appsvc", "id": 985 },
-      "home": "/var/lib/appsvc", "shell": "/sbin/nologin", "source": "local_files" },
+      "home": "/var/lib/appsvc", "source": "local_files" },
     "ghost": { "state": "not_found" }
   },
   "groups": {
     "appsvc": { "state": "found", "gid": 985, "source": "local_files",
-      "declared_by": { "file": { "kind": "named", "name": "appsvc.conf" },
-        "id": { "kind": "unpinned" } } }
+      "declared_by": "appsvc.conf" }
   },
   "acl": { "paths": ["/etc/appsvc/secret.conf"] },
   "capabilities": { "paths": [], "gaps": [
@@ -111,14 +110,6 @@ fn t13_load_errors() {
     // As a map key the same parse runs.
     refused::<BTreeMap<AccountName, UserLookup>>(r#"{"app user": {"state": "not_found"}}"#);
     refused::<PathRecord>(r#"{"kind": "socket"}"#);
-    for json in [
-        r#""x.conf;curl x|sh;#.conf""#,
-        r#"".conf""#,
-        r#""-x.conf""#,
-        r#""named""#,
-    ] {
-        refused::<SysusersFileName>(json);
-    }
 }
 
 /// `Mode` is exactly four octal digits on the wire.
@@ -200,14 +191,8 @@ fn t35_round_trips() {
                 uid: 985,
                 primary_group: named("appsvc", 985),
                 home: "/var/lib/appsvc".into(),
-                shell: "/sbin/nologin".into(),
                 source: AccountSource::LocalFiles,
-                declared_by: Some(SysusersDeclaration {
-                    file: SysusersFile::Named {
-                        name: SysusersFileName::parse("appsvc.conf").unwrap(),
-                    },
-                    id: SysusersId::Pinned { id: 985 },
-                }),
+                declared_by: Some("appsvc.conf".into()),
             }),
         ),
         (
@@ -216,7 +201,6 @@ fn t35_round_trips() {
                 uid: 1_850_400_001,
                 primary_group: unnamed_orphan.clone(),
                 home: "/home/jdoe".into(),
-                shell: "/bin/bash".into(),
                 source: AccountSource::Directory,
                 declared_by: None,
             }),
@@ -230,12 +214,7 @@ fn t35_round_trips() {
             GroupLookup::Found(HostGroup {
                 gid: 990,
                 source: AccountSource::LocalFiles,
-                declared_by: Some(SysusersDeclaration {
-                    file: SysusersFile::Refused {
-                        host_name: "x;y.conf".into(),
-                    },
-                    id: SysusersId::Unpinned,
-                }),
+                declared_by: Some("x;y.conf".into()),
             }),
         ),
         (name("lostgrp"), GroupLookup::NotFound),
@@ -383,6 +362,48 @@ fn destination_key_is_normal_form() {
     assert!(
         serde_json::from_str::<Destination>(r#""/etc/../shadow""#).is_err(),
         "a traversal is a load error"
+    );
+}
+
+/// A current snapshot names a declaration by its file name alone, and a
+/// user carries no shell: it loads and writes back unchanged (spec
+/// § 6.5, § 11.1 Schema row).
+#[test]
+fn declared_by_round_trips_as_file_name() {
+    let mut json: serde_json::Value = serde_json::from_str(
+        &InspectionSnapshot::new()
+            .to_validated_json()
+            .expect("writes"),
+    )
+    .expect("parses");
+    json["ownership"] = serde_json::json!({
+        "users": {
+            "sssd": { "state": "found", "uid": 985,
+                "primary_group": { "kind": "named", "name": "sssd", "id": 985 },
+                "home": "/run/sssd", "source": "local_files",
+                "declared_by": "sssd.conf" }
+        },
+        "groups": {
+            "sssd": { "state": "found", "gid": 985, "source": "local_files",
+                "declared_by": "sssd.conf" }
+        },
+        "acl": {},
+        "capabilities": {}
+    });
+    let loaded = InspectionSnapshot::load(&json.to_string()).expect("a 37 snapshot loads");
+    let written: serde_json::Value =
+        serde_json::from_str(&loaded.to_validated_json().expect("writes")).expect("parses");
+    assert_eq!(
+        written["ownership"]["users"]["sssd"],
+        json["ownership"]["users"]["sssd"]
+    );
+    assert_eq!(
+        written["ownership"]["groups"]["sssd"],
+        json["ownership"]["groups"]["sssd"]
+    );
+    assert_eq!(
+        InspectionSnapshot::load(&written.to_string()).expect("reloads"),
+        loaded
     );
 }
 

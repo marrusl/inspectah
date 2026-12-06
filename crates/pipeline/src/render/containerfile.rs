@@ -9112,7 +9112,7 @@ mod account_block_tests {
     use inspectah_core::types::destination::Destination;
     use inspectah_core::types::ownership::{
         AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership,
-        OwnershipSection, PathRecord, SysusersDeclaration, UserLookup,
+        OwnershipSection, PathRecord, UserLookup,
     };
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
     use inspectah_core::types::users::UserGroupSection;
@@ -9214,27 +9214,17 @@ mod account_block_tests {
             self
         }
 
-        fn user(self, user: &str, uid: u32, primary: AccountRef, home: &str, shell: &str) -> Self {
-            self.user_declared(
-                user,
-                uid,
-                primary,
-                home,
-                shell,
-                None,
-                AccountSource::LocalFiles,
-            )
+        fn user(self, user: &str, uid: u32, primary: AccountRef, home: &str) -> Self {
+            self.user_declared(user, uid, primary, home, None, AccountSource::LocalFiles)
         }
 
-        #[allow(clippy::too_many_arguments)]
         fn user_declared(
             mut self,
             user: &str,
             uid: u32,
             primary: AccountRef,
             home: &str,
-            shell: &str,
-            declared_by: Option<SysusersDeclaration>,
+            declared_by: Option<String>,
             source: AccountSource,
         ) -> Self {
             self.section().users.insert(
@@ -9243,7 +9233,6 @@ mod account_block_tests {
                     uid,
                     primary_group: primary,
                     home: home.into(),
-                    shell: shell.into(),
                     source,
                     declared_by,
                 }),
@@ -9259,7 +9248,7 @@ mod account_block_tests {
             mut self,
             group: &str,
             gid: u32,
-            declared_by: Option<SysusersDeclaration>,
+            declared_by: Option<String>,
             source: AccountSource,
         ) -> Self {
             self.section().groups.insert(
@@ -9319,13 +9308,7 @@ mod account_block_tests {
             )
             .group("named", 25)
             .group("appsvc", 985)
-            .user(
-                "appsvc",
-                985,
-                named("appsvc", 985),
-                "/var/lib/appsvc",
-                "/sbin/nologin",
-            )
+            .user("appsvc", 985, named("appsvc", 985), "/var/lib/appsvc")
     }
 
     /// The first `RUN` instruction after `marker`, its continuation lines
@@ -9432,13 +9415,7 @@ mod account_block_tests {
                 0o644,
             )
             .group("appgrp", 990)
-            .user(
-                "appsvc",
-                985,
-                named("appgrp", 990),
-                "/var/lib/app",
-                "/sbin/nologin",
-            );
+            .user("appsvc", 985, named("appgrp", 990), "/var/lib/app");
         let output = host.render();
         let call = output
             .find(
@@ -9472,13 +9449,7 @@ mod account_block_tests {
                 0o640,
             )
             .group("appgrp", 990)
-            .user(
-                "appsvc",
-                985,
-                named("appgrp", 990),
-                "/var/lib/appsvc",
-                "/sbin/nologin",
-            )
+            .user("appsvc", 985, named("appgrp", 990), "/var/lib/appsvc")
             // A system user whose primary group is a custom local group.
             .config(
                 "/etc/locald.conf",
@@ -9488,13 +9459,7 @@ mod account_block_tests {
                 0o640,
             )
             .local_group("staff", 1050)
-            .user(
-                "locald",
-                970,
-                named("staff", 1050),
-                "/var/lib/locald",
-                "/sbin/nologin",
-            )
+            .user("locald", 970, named("staff", 1050), "/var/lib/locald")
             // One whose primary group a directory serves.
             .config(
                 "/etc/dird.conf",
@@ -9504,13 +9469,7 @@ mod account_block_tests {
                 0o640,
             )
             .group_declared("adgroup", 700_000, None, AccountSource::Directory)
-            .user(
-                "dird",
-                960,
-                named("adgroup", 700_000),
-                "/var/lib/dird",
-                "/sbin/nologin",
-            );
+            .user("dird", 960, named("adgroup", 700_000), "/var/lib/dird");
         let names: Vec<String> = sysusers_files(&host.plan(), SnapshotScope::Host)
             .into_iter()
             .map(|f| f.name)
@@ -9528,11 +9487,10 @@ mod account_block_tests {
         }
     }
 
-    /// A home that is not a plain absolute path is written `-`, and a
-    /// declared user carries no shell, so neither host value reaches the
-    /// export.
+    /// A home that is not a plain absolute path is written `-`, so the
+    /// host value never reaches the export.
     #[test]
-    fn home_shell_fallback() {
+    fn home_fallback() {
         let host = Host::new()
             .config(
                 "/etc/appsvc.conf",
@@ -9542,13 +9500,7 @@ mod account_block_tests {
                 0o640,
             )
             .group("appsvc", 985)
-            .user(
-                "appsvc",
-                985,
-                named("appsvc", 985),
-                "/var/lib/app svc",
-                "/bin/sh;reboot",
-            );
+            .user("appsvc", 985, named("appsvc", 985), "/var/lib/app svc");
         let files = sysusers_files(&host.plan(), SnapshotScope::Host);
         assert_eq!(files.len(), 1, "{files:?}");
         assert!(
@@ -9562,7 +9514,6 @@ mod account_block_tests {
         let output = host.render();
         for text in [output.as_str(), files[0].text.as_str()] {
             assert!(!text.contains("app svc"), "{text}");
-            assert!(!text.contains("reboot"), "{text}");
         }
     }
 
@@ -9643,14 +9594,8 @@ mod account_block_tests {
                         "primary_group": user, "group_gids": {user: gid},
                         "supplementary_groups": []
                     }));
-                self.user(
-                    user,
-                    uid,
-                    named(user, gid),
-                    &format!("/home/{user}"),
-                    "/bin/bash",
-                )
-                .group(user, gid)
+                self.user(user, uid, named(user, gid), &format!("/home/{user}"))
+                    .group(user, gid)
             }
 
             fn delivery(mut self, delivery: LocalUserDelivery) -> Self {
@@ -9808,13 +9753,7 @@ mod account_block_tests {
                         0o4750,
                     )
                     .group("appgrp", 990)
-                    .user(
-                        "appsvc",
-                        985,
-                        named("appgrp", 990),
-                        "/var/lib/appsvc",
-                        "/sbin/nologin",
-                    ),
+                    .user("appsvc", 985, named("appgrp", 990), "/var/lib/appsvc"),
             );
             let run = ownership_run(&output);
             let chown = position(&run, "chown -h appsvc:appgrp /opt/app/bin/helper");
@@ -9879,13 +9818,7 @@ mod account_block_tests {
                         0o640,
                     )
                     .group("appsvc", 985)
-                    .user(
-                        "appsvc",
-                        985,
-                        named("appsvc", 985),
-                        "/var/lib/appsvc",
-                        "/sbin/nologin",
-                    ),
+                    .user("appsvc", 985, named("appsvc", 985), "/var/lib/appsvc"),
             );
             for link in [
                 "/opt/app/crontab-link",
@@ -9937,7 +9870,6 @@ mod account_block_tests {
                     1_234_567,
                     named("staff", 50),
                     "/home/jdoe",
-                    "/bin/bash",
                     None,
                     AccountSource::Directory,
                 );
@@ -10145,13 +10077,7 @@ mod account_block_tests {
                         0o640,
                     )
                     .group("appsvc", 985)
-                    .user(
-                        "appsvc",
-                        985,
-                        named("appsvc", 985),
-                        "/var/lib/appsvc",
-                        "/sbin/nologin",
-                    ),
+                    .user("appsvc", 985, named("appsvc", 985), "/var/lib/appsvc"),
             );
             assert!(
                 output.lines().any(|l| l
@@ -10322,13 +10248,8 @@ mod account_block_tests {
             }
 
             fn with_appsvc(host: Host) -> Host {
-                host.group("appsvc", 985).user(
-                    "appsvc",
-                    985,
-                    appsvc(),
-                    "/var/lib/appsvc",
-                    "/sbin/nologin",
-                )
+                host.group("appsvc", 985)
+                    .user("appsvc", 985, appsvc(), "/var/lib/appsvc")
             }
 
             fn dir_run(output: &str) -> Vec<&str> {
@@ -10925,7 +10846,7 @@ mod account_block_tests {
                         0o600,
                     )
                     .dir("/opt/bob", named("bob", 1002), named("bob", 1002), 0o700)
-                    .user("bob", 1002, named("bob", 1002), "/home/bob", "/bin/bash")
+                    .user("bob", 1002, named("bob", 1002), "/home/bob")
                     .group("bob", 1002);
                 host.snap
                     .users_groups
@@ -11033,7 +10954,6 @@ mod var_line_tests {
                     uid: id,
                     primary_group: named(user, id),
                     home: "/".into(),
-                    shell: "/sbin/nologin".into(),
                     source,
                     declared_by: None,
                 }),

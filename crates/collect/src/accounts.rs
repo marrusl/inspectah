@@ -10,9 +10,6 @@ use inspectah_core::accounts::{
     AccountFacts, GroupEntry, HostAccounts, NssEntry, NssFailure, PasswdEntry, run_getent,
 };
 use inspectah_core::traits::executor::Executor;
-use inspectah_core::types::ownership::{
-    SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
-};
 
 /// Files whose user names are local accounts.
 const LOCAL_PASSWD_FILES: [&str; 2] = ["/etc/passwd", "/usr/lib/passwd"];
@@ -70,8 +67,8 @@ fn local_names(exec: &dyn Executor, files: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Declarations by account name, users then groups.
-type Declarations = BTreeMap<String, SysusersDeclaration>;
+/// The declaring file's name by account name, users then groups.
+type Declarations = BTreeMap<String, String>;
 
 /// The `u` and `g` lines of every `/usr/lib/sysusers.d/*.conf`, in file
 /// name order. The first line that names a user declares it, as
@@ -94,12 +91,6 @@ fn sysusers_declarations(exec: &dyn Executor) -> (Declarations, Declarations) {
         let Ok(text) = exec.read_file(&path) else {
             continue;
         };
-        let file = match SysusersFileName::parse(file_name) {
-            Ok(name) => SysusersFile::Named { name },
-            Err(_) => SysusersFile::Refused {
-                host_name: file_name.clone(),
-            },
-        };
         for line in text.lines() {
             let trimmed = line.trim_start();
             if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -116,27 +107,23 @@ fn sysusers_declarations(exec: &dyn Executor) -> (Declarations, Declarations) {
                 continue;
             }
             let id_field = rest.first().map_or(SYSUSERS_AUTO_ID, String::as_str);
-            let declare = |id| SysusersDeclaration {
-                file: file.clone(),
-                id,
-            };
             match kind.as_str() {
                 "u" | "u!" => {
                     users
                         .entry(name.clone())
-                        .or_insert_with(|| declare(user_line_id(id_field)));
-                    // `systemd-sysusers` gives the same-named group the uid
-                    // only if that gid is free, so the group is unpinned.
+                        .or_insert_with(|| file_name.clone());
+                    // A `uid:gid` field names the primary group instead of
+                    // implying one of the user's own name.
                     if !id_field.contains(':') {
                         implied_groups
                             .entry(name.clone())
-                            .or_insert_with(|| declare(SysusersId::Unpinned));
+                            .or_insert_with(|| file_name.clone());
                     }
                 }
                 "g" => {
                     groups
                         .entry(name.clone())
-                        .or_insert_with(|| declare(plain_id(id_field)));
+                        .or_insert_with(|| file_name.clone());
                 }
                 _ => {}
             }
@@ -185,22 +172,6 @@ fn sysusers_fields(line: &str) -> Option<Vec<String>> {
     Some(fields)
 }
 
-/// A `u` line's id: pinned by a plain number before any `:`.
-fn user_line_id(field: &str) -> SysusersId {
-    plain_id(field.split(':').next().unwrap_or(field))
-}
-
-/// `Pinned` for a plain decimal number, `Unpinned` for `-`, a path, or
-/// anything else.
-fn plain_id(field: &str) -> SysusersId {
-    if field.is_empty() || !field.bytes().all(|b| b.is_ascii_digit()) {
-        return SysusersId::Unpinned;
-    }
-    field
-        .parse()
-        .map_or(SysusersId::Unpinned, |id| SysusersId::Pinned { id })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,8 +180,7 @@ mod tests {
     use inspectah_core::traits::executor::ExecResult;
     use inspectah_core::types::account_name::AccountName;
     use inspectah_core::types::ownership::{
-        AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, SysusersDeclaration,
-        SysusersFile, SysusersFileName, SysusersId, UserLookup,
+        AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, UserLookup,
     };
 
     const GETENT_PASSWD: &str =
@@ -233,7 +203,8 @@ mod tests {
     const SYSUSERS_REFUSED_NAME: &str =
         include_str!("../../../testdata/fixtures/ownership/accounts/sysusers-refused-name.conf");
 
-    /// The host file name the refused-name fixture is registered under.
+    /// A host file name no build instruction could hold, kept as the host
+    /// has it.
     const REFUSED_FILE: &str = "x;y.conf";
 
     fn ok(stdout: &str) -> ExecResult {
@@ -313,13 +284,8 @@ mod tests {
         }
     }
 
-    fn declared(file: &str, id: SysusersId) -> Option<SysusersDeclaration> {
-        Some(SysusersDeclaration {
-            file: SysusersFile::Named {
-                name: SysusersFileName::parse(file).expect("test file name is valid"),
-            },
-            id,
-        })
+    fn declared(file: &str) -> Option<String> {
+        Some(file.to_owned())
     }
 
     fn found_user(accounts: &HostAccounts<'_>, user: &str) -> HostUser {
@@ -433,7 +399,6 @@ mod tests {
                 uid: 1000,
                 primary_group: named("alice", 1000),
                 home: "/home/alice".into(),
-                shell: "/bin/bash".into(),
                 source: AccountSource::LocalFiles,
                 declared_by: None,
             }
@@ -448,7 +413,6 @@ mod tests {
                     host_name: None,
                 },
                 home: "/home/carol".into(),
-                shell: "/bin/bash".into(),
                 source: AccountSource::Directory,
                 declared_by: None,
             }
@@ -484,21 +448,13 @@ mod tests {
     fn sysusers_lines_declare_local_accounts() {
         let exec = host();
         let accounts = index_host_accounts(&exec);
-        let users: &[(&str, Option<SysusersDeclaration>)] = &[
+        let users: &[(&str, Option<String>)] = &[
             // `u appsvc -`
-            ("appsvc", declared("appsvc.conf", SysusersId::Unpinned)),
+            ("appsvc", declared("appsvc.conf")),
             // `u appwork -:appgrp`
-            ("appwork", declared("appwork.conf", SysusersId::Unpinned)),
-            // `u x 987:appgrp` in a file whose name the override may not write (T13).
-            (
-                "x",
-                Some(SysusersDeclaration {
-                    file: SysusersFile::Refused {
-                        host_name: REFUSED_FILE.into(),
-                    },
-                    id: SysusersId::Pinned { id: 987 },
-                }),
-            ),
+            ("appwork", declared("appwork.conf")),
+            // `u x 987:appgrp`, its file name kept as the host has it.
+            ("x", declared(REFUSED_FILE)),
             ("alice", None),
         ];
         for (user, expected) in users {
@@ -508,14 +464,11 @@ mod tests {
                 "user {user}"
             );
         }
-        let groups: &[(&str, Option<SysusersDeclaration>)] = &[
-            // Implied by `u appsvc -`, always unpinned.
-            ("appsvc", declared("appsvc.conf", SysusersId::Unpinned)),
+        let groups: &[(&str, Option<String>)] = &[
+            // Implied by `u appsvc -`.
+            ("appsvc", declared("appsvc.conf")),
             // `g named 25`
-            (
-                "named",
-                declared("named.conf", SysusersId::Pinned { id: 25 }),
-            ),
+            ("named", declared("named.conf")),
             // Named after a `:` only: not declared.
             ("appgrp", None),
             ("alice", None),
@@ -538,22 +491,6 @@ mod tests {
         let exec = host().with_file("/usr/lib/sysusers.d/named.conf", "g named 25\nu carol -\n");
         let accounts = index_host_accounts(&exec);
         assert_eq!(found_user(&accounts, "carol").declared_by, None);
-    }
-
-    #[test]
-    fn sysusers_id_field_forms() {
-        let cases: &[(&str, SysusersId)] = &[
-            ("-", SysusersId::Unpinned),
-            ("985", SysusersId::Pinned { id: 985 }),
-            ("985:appgrp", SysusersId::Pinned { id: 985 }),
-            ("985:990", SysusersId::Pinned { id: 985 }),
-            ("-:appgrp", SysusersId::Unpinned),
-            ("/var/lib/appsvc", SysusersId::Unpinned),
-            ("99999999999", SysusersId::Unpinned),
-        ];
-        for (field, expected) in cases {
-            assert_eq!(user_line_id(field), *expected, "{field}");
-        }
     }
 
     fn failed(code: i32, stderr: &str) -> ExecResult {
@@ -639,7 +576,7 @@ mod tests {
 
     /// The declaration `index_host_accounts` gives group `appsvc` from
     /// sysusers files `files`, with local user and group `appsvc`.
-    fn appsvc_group_declaration(files: &[(&str, &str)]) -> Option<SysusersDeclaration> {
+    fn appsvc_group_declaration(files: &[(&str, &str)]) -> Option<String> {
         let mut exec = MockExecutor::new()
             .with_command("getent passwd", ok("appsvc:x:985:985::/:/sbin/nologin\n"))
             .with_command("getent group", ok("appsvc:x:985:\n"))
@@ -657,29 +594,25 @@ mod tests {
 
     #[test]
     fn an_explicit_group_line_outranks_an_implied_group() {
-        let explicit = |file| declared(file, SysusersId::Pinned { id: 985 });
-        let cases: &[(SysusersFiles, Option<SysusersDeclaration>)] = &[
+        let cases: &[(SysusersFiles, Option<String>)] = &[
             (
                 &[("a.conf", "u appsvc -\ng appsvc 985\n")],
-                explicit("a.conf"),
+                declared("a.conf"),
             ),
             (
                 &[("a.conf", "g appsvc 985\nu appsvc -\n")],
-                explicit("a.conf"),
+                declared("a.conf"),
             ),
             (
                 &[("a.conf", "u appsvc -\n"), ("z.conf", "g appsvc 985\n")],
-                explicit("z.conf"),
+                declared("z.conf"),
             ),
             (
                 &[("a.conf", "g appsvc 985\n"), ("z.conf", "u appsvc -\n")],
-                explicit("a.conf"),
+                declared("a.conf"),
             ),
-            // No `g` line: the implied group stands, unpinned.
-            (
-                &[("a.conf", "u appsvc 985\n")],
-                declared("a.conf", SysusersId::Unpinned),
-            ),
+            // No `g` line: the implied group stands.
+            (&[("a.conf", "u appsvc 985\n")], declared("a.conf")),
         ];
         for (files, expected) in cases {
             assert_eq!(&appsvc_group_declaration(files), expected, "{files:?}");
@@ -702,11 +635,11 @@ mod tests {
         let accounts = index_host_accounts(&exec);
         assert_eq!(
             found_user(&accounts, "appsvc").declared_by,
-            declared("appsvc.conf", SysusersId::Unpinned)
+            declared("appsvc.conf")
         );
         assert_eq!(
             found_group(&accounts, "named").declared_by,
-            declared("named.conf", SysusersId::Pinned { id: 25 })
+            declared("named.conf")
         );
         assert_eq!(found_user(&accounts, "appwork").declared_by, None);
     }

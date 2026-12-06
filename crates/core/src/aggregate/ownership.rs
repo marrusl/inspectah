@@ -16,8 +16,8 @@ use crate::types::advisory::{IdHosts, ModeHosts, OwnerHosts, SourceHosts};
 use crate::types::destination::Destination;
 use crate::types::ownership::{
     AccountRef, AccountSource, AccountTally, GroupLookup, HostGroup, HostUser, Mode, ModeClamp,
-    Ownership, OwnershipSection, OwnershipTally, PathRecord, SysusersDeclaration, SysusersFile,
-    SysusersId, TmpfilesLine, UserLookup, VariantOwnership,
+    Ownership, OwnershipSection, OwnershipTally, PathRecord, TmpfilesLine, UserLookup,
+    VariantOwnership,
 };
 use crate::types::storage::StorageSection;
 
@@ -584,8 +584,8 @@ trait Account: Clone {
     fn set_id(&mut self, id: u32);
     fn source(&self) -> AccountSource;
     fn set_source(&mut self, source: AccountSource);
-    fn declared_by(&self) -> Option<&SysusersDeclaration>;
-    fn set_declared_by(&mut self, declared_by: Option<SysusersDeclaration>);
+    fn declared_by(&self) -> Option<&str>;
+    fn set_declared_by(&mut self, declared_by: Option<String>);
 }
 
 impl Lookup for UserLookup {
@@ -633,10 +633,10 @@ impl Account for HostUser {
     fn set_source(&mut self, source: AccountSource) {
         self.source = source;
     }
-    fn declared_by(&self) -> Option<&SysusersDeclaration> {
-        self.declared_by.as_ref()
+    fn declared_by(&self) -> Option<&str> {
+        self.declared_by.as_deref()
     }
-    fn set_declared_by(&mut self, declared_by: Option<SysusersDeclaration>) {
+    fn set_declared_by(&mut self, declared_by: Option<String>) {
         self.declared_by = declared_by;
     }
 }
@@ -654,10 +654,10 @@ impl Account for HostGroup {
     fn set_source(&mut self, source: AccountSource) {
         self.source = source;
     }
-    fn declared_by(&self) -> Option<&SysusersDeclaration> {
-        self.declared_by.as_ref()
+    fn declared_by(&self) -> Option<&str> {
+        self.declared_by.as_deref()
     }
-    fn set_declared_by(&mut self, declared_by: Option<SysusersDeclaration>) {
+    fn set_declared_by(&mut self, declared_by: Option<String>) {
         self.declared_by = declared_by;
     }
 }
@@ -673,8 +673,8 @@ impl Account for HostGroup {
 /// prevalent id that no earlier account took and that is not 0 unless
 /// the name is `root`, a tie to the lowest; an account with none left is
 /// not pinned. Its other fields come from the first host holding the
-/// pinned id (or, unpinned, its most prevalent id): primary group, home
-/// and shell; `source` is a directory if any host's is; `declared_by` is
+/// pinned id (or, unpinned, its most prevalent id): primary group and
+/// home; `source` is a directory if any host's is; `declared_by` is
 /// decision 51's.
 fn merge_accounts<'a, L: Lookup + 'a>(
     hosts: impl Iterator<Item = (&'a str, &'a BTreeMap<AccountName, L>)>,
@@ -782,12 +782,11 @@ fn rank_sources<A: Account>(seen: &[(&str, &A)]) -> Vec<SourceHosts> {
         .collect()
 }
 
-/// Decision 51: the most prevalent declaration among the hosts that hold
-/// the pinned id; a tie to the first by declaring file name, then by
-/// declared id (a pinned id in number order before an unpinned one), and
-/// no declaration loses every tie.
-fn declared_by<A: Account>(deciding: &[&A]) -> Option<SysusersDeclaration> {
-    let mut counts: Vec<(Option<&SysusersDeclaration>, usize)> = Vec::new();
+/// Decision 51: the most prevalent declaring file name among the hosts
+/// that hold the pinned id; a tie to the first file name, and no
+/// declaration loses every tie.
+fn declared_by<A: Account>(deciding: &[&A]) -> Option<String> {
+    let mut counts: Vec<(Option<&str>, usize)> = Vec::new();
     for account in deciding {
         let declared = account.declared_by();
         match counts.iter_mut().find(|(d, _)| *d == declared) {
@@ -799,25 +798,15 @@ fn declared_by<A: Account>(deciding: &[&A]) -> Option<SysusersDeclaration> {
         nb.cmp(na)
             .then_with(|| declaration_key(*da).cmp(&declaration_key(*db)))
     });
-    counts.first().and_then(|(d, _)| d.cloned())
+    counts.first().and_then(|(d, _)| d.map(str::to_owned))
 }
 
 /// How declarations sort in a tie: any declaration before none, then by
-/// file name, then by declared id.
-fn declaration_key(declared: Option<&SysusersDeclaration>) -> (bool, String, (bool, u32)) {
+/// file name.
+fn declaration_key(declared: Option<&str>) -> (bool, String) {
     match declared {
-        None => (true, String::new(), (true, 0)),
-        Some(declaration) => {
-            let file = match &declaration.file {
-                SysusersFile::Named { name } => name.as_str().to_string(),
-                SysusersFile::Refused { host_name } => host_name.clone(),
-            };
-            let id = match declaration.id {
-                SysusersId::Pinned { id } => (false, id),
-                SysusersId::Unpinned => (true, 0),
-            };
-            (false, file, id)
-        }
+        None => (true, String::new()),
+        Some(file) => (false, file.to_owned()),
     }
 }
 

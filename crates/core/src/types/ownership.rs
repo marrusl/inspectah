@@ -3,15 +3,14 @@
 //!
 //! The scan records host facts here once per image path; the renderer's
 //! resolver decides what reaches the image. Every value a build
-//! instruction may hold (an account name, a mode, a sysusers.d file name)
-//! is parsed at load, so a snapshot cannot carry one the renderer would
-//! refuse.
+//! instruction may hold (an account name, a mode) is parsed at load, so a
+//! snapshot cannot carry one the renderer would refuse.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::account_name::{AccountName, ExportToken, TokenError};
+use super::account_name::AccountName;
 use super::advisory::{CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, SourceHosts};
 use super::destination::Destination;
 use super::storage::{TmpfilesEntry, VarDirectory};
@@ -613,10 +612,11 @@ pub struct HostUser {
     /// the account cannot be created, and the fact is kept.
     pub primary_group: AccountRef,
     pub home: String,
-    pub shell: String,
     pub source: AccountSource,
+    /// The name of the host's `/usr/lib/sysusers.d` file that declares
+    /// the user, as the host has it. `None` when no file declares it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub declared_by: Option<SysusersDeclaration>,
+    pub declared_by: Option<String>,
 }
 
 /// The host's entry for a group.
@@ -624,8 +624,10 @@ pub struct HostUser {
 pub struct HostGroup {
     pub gid: u32,
     pub source: AccountSource,
+    /// The name of the host's `/usr/lib/sysusers.d` file that declares
+    /// the group, as the host has it. `None` when no file declares it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub declared_by: Option<SysusersDeclaration>,
+    pub declared_by: Option<String>,
 }
 
 /// Where the host's answer came from.
@@ -637,91 +639,6 @@ pub enum AccountSource {
     LocalFiles,
     /// NSS answered and no local file holds it: SSSD, LDAP and the like.
     Directory,
-}
-
-/// A host `/usr/lib/sysusers.d` line that declares the account.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SysusersDeclaration {
-    pub file: SysusersFile,
-    pub id: SysusersId,
-}
-
-/// The declaring file's name, which the override writes into a `RUN`
-/// line as an operand and a redirect target.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum SysusersFile {
-    /// A name the override may write.
-    Named { name: SysusersFileName },
-    /// A name that fails `SysusersFileName`'s parse, kept for the notice.
-    /// No override is written for it.
-    Refused { host_name: String },
-}
-
-/// The suffix every sysusers.d file name the override writes ends in.
-const SYSUSERS_SUFFIX: &str = ".conf";
-
-/// An `ExportToken` that ends in `.conf` and starts with neither `.`
-/// nor `-`: `named.conf`. The token set has no `/`, so it is never a
-/// path. Parsed at scan and again at load.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct SysusersFileName(ExportToken);
-
-/// Why a name is not a [`SysusersFileName`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum SysusersFileNameError {
-    #[error(transparent)]
-    Token(#[from] TokenError),
-    #[error("sysusers.d file name starts with `.` or `-`")]
-    BadStart,
-    #[error("sysusers.d file name does not end in `.conf`")]
-    NoConfSuffix,
-}
-
-impl SysusersFileName {
-    /// Validate `value` as a sysusers.d file name the override may write.
-    pub fn parse(value: &str) -> Result<Self, SysusersFileNameError> {
-        let token = ExportToken::parse(value)?;
-        if value.starts_with(['.', '-']) {
-            return Err(SysusersFileNameError::BadStart);
-        }
-        if !value.ends_with(SYSUSERS_SUFFIX) {
-            return Err(SysusersFileNameError::NoConfSuffix);
-        }
-        Ok(Self(token))
-    }
-
-    /// The validated file name.
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl TryFrom<String> for SysusersFileName {
-    type Error = SysusersFileNameError;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::parse(&value)
-    }
-}
-
-impl From<SysusersFileName> for String {
-    fn from(name: SysusersFileName) -> Self {
-        name.as_str().to_owned()
-    }
-}
-
-/// How a sysusers.d line sets the account's id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum SysusersId {
-    /// The line fixes the id: a plain number in a `g` line, or a plain
-    /// number before any `:` in a `u` line.
-    Pinned { id: u32 },
-    /// `-`, a path, `-:<group>`, or any other form: `systemd-sysusers`
-    /// picks the id. Always the value for a group a `u` line implies.
-    Unpinned,
 }
 
 /// What a detection found, and where it could not run. A partial result

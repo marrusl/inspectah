@@ -1264,7 +1264,6 @@ pub fn machine_state_hosts() -> Vec<InspectionSnapshot> {
                         uid,
                         primary_group: account_ref(uid, Some("appsvc".into())),
                         home: "/var/lib/appsvc".into(),
-                        shell: "/sbin/nologin".into(),
                         source: AccountSource::LocalFiles,
                         declared_by: None,
                     }),

@@ -654,12 +654,13 @@ pub const DIRECTORY_GROUPS: [&str; 2] = ["dirgrp:*:60001:", "dirusers:*:70002:"]
 pub const APPSVC_SYSUSERS: &str =
     include_str!("../../../../testdata/fixtures/ownership/matrix/sysusers-appsvc.conf");
 
-/// bind's sysusers.d file: `named` at a fixed gid (T35's pinned id).
+/// bind's sysusers.d file: `named` at a fixed gid.
 pub const NAMED_SYSUSERS: &str =
     include_str!("../../../../testdata/fixtures/ownership/matrix/sysusers-named.conf");
 
-/// A sysusers.d file whose name the scan refuses (T13). Its account,
-/// `refsvc`, still plans `PackageCreates` by the package that ships it.
+/// A sysusers.d file whose name no build instruction could hold (T13).
+/// Its account, `refsvc`, still plans `PackageCreates` by the package that
+/// ships it.
 pub const REFUSED_SYSUSERS_NAME: &str = "x;y.conf";
 pub const REFUSED_SYSUSERS: &str =
     include_str!("../../../../testdata/fixtures/ownership/matrix/sysusers-refused-name.conf");

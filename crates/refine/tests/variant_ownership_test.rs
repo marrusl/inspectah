@@ -88,7 +88,6 @@ fn with_svc(mut snap: InspectionSnapshot) -> InspectionSnapshot {
             uid: SVC,
             primary_group: named("svc", SVC),
             home: "/var/lib/svc".into(),
-            shell: "/sbin/nologin".into(),
             source: AccountSource::LocalFiles,
             declared_by: None,
         }),

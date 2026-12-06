@@ -4954,8 +4954,7 @@ mod fleet_ownership {
     use inspectah_core::types::os::OsRelease;
     use inspectah_core::types::ownership::{
         AccountRef, AccountSource, ClampReason, GroupLookup, HostGroup, HostUser, Mode, ModeClamp,
-        Ownership, OwnershipSection, OwnershipTally, PathRecord, SysusersDeclaration, SysusersFile,
-        SysusersFileName, SysusersId, TmpfilesLine, UserLookup,
+        Ownership, OwnershipSection, OwnershipTally, PathRecord, TmpfilesLine, UserLookup,
     };
     use inspectah_core::types::storage::{StorageSection, VarDirectory};
 
@@ -5004,15 +5003,6 @@ mod fleet_ownership {
 
     fn hosts(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| s.to_string()).collect()
-    }
-
-    fn declaration(file: &str) -> SysusersDeclaration {
-        SysusersDeclaration {
-            file: SysusersFile::Named {
-                name: SysusersFileName::parse(file).expect("a sysusers.d file name"),
-            },
-            id: SysusersId::Unpinned,
-        }
     }
 
     /// One host's snapshot, built up section by section.
@@ -5084,9 +5074,8 @@ mod fleet_ownership {
                     uid,
                     primary_group: named(n, uid),
                     home: format!("/var/lib/{n}"),
-                    shell: "/sbin/nologin".into(),
                     source,
-                    declared_by: declared_by.map(declaration),
+                    declared_by: declared_by.map(str::to_owned),
                 }),
             );
             self
@@ -5370,30 +5359,6 @@ mod fleet_ownership {
             }]
         );
 
-        // An account's `declared_by` (decision 51): the most prevalent
-        // declaration among the hosts that hold the pinned id (a, b and c,
-        // not e); a tie takes the first by file name, and no declaration
-        // loses every tie.
-        let merged = merge(vec![
-            Host::new("a").user("pkgsvc", 980, AccountSource::LocalFiles, Some("b.conf")),
-            Host::new("b").user("pkgsvc", 980, AccountSource::LocalFiles, Some("a.conf")),
-            Host::new("c").user("pkgsvc", 980, AccountSource::LocalFiles, None),
-            Host::new("e").user("pkgsvc", 981, AccountSource::LocalFiles, Some("0.conf")),
-        ]);
-        assert_eq!(
-            user(ownership(&merged), "pkgsvc").declared_by,
-            Some(declaration("a.conf"))
-        );
-        let merged = merge(vec![
-            Host::new("a").user("pkgsvc", 980, AccountSource::LocalFiles, None),
-            Host::new("b").user("pkgsvc", 980, AccountSource::LocalFiles, Some("z.conf")),
-        ]);
-        assert_eq!(
-            user(ownership(&merged), "pkgsvc").declared_by,
-            Some(declaration("z.conf")),
-            "no declaration loses the tie"
-        );
-
         // `ownership.tmpfiles_accounts` follows its fragment's winning
         // variant (b and c), not the first host.
         const FRAGMENT: &str = "/etc/tmpfiles.d/app.conf";
@@ -5491,6 +5456,83 @@ mod fleet_ownership {
                 clamp: None
             })
         );
+    }
+
+    /// An account's `declared_by` (decision 51, simplification spec
+    /// § 6.5): the most prevalent declaring file name among the hosts
+    /// that hold the pinned id, a tie to the first file name, and no
+    /// declaration loses every tie.
+    #[test]
+    fn declared_by_votes() {
+        type Vote<'a> = (&'a str, u32, Option<&'a str>);
+        let cases: &[(&str, &[Vote], Option<&str>)] = &[
+            (
+                "the more prevalent file name wins",
+                &[
+                    ("a", 980, Some("b.conf")),
+                    ("b", 980, Some("b.conf")),
+                    ("c", 980, Some("a.conf")),
+                ],
+                Some("b.conf"),
+            ),
+            (
+                "a tie goes to the first file name",
+                &[("a", 980, Some("b.conf")), ("b", 980, Some("a.conf"))],
+                Some("a.conf"),
+            ),
+            (
+                "a declaration beats none on a tie",
+                &[("a", 980, None), ("b", 980, Some("z.conf"))],
+                Some("z.conf"),
+            ),
+            (
+                "none wins when more hosts have none",
+                &[
+                    ("a", 980, None),
+                    ("b", 980, None),
+                    ("c", 980, Some("z.conf")),
+                ],
+                None,
+            ),
+            (
+                // 980 and 981 tie on hosts, so the lower id is pinned; c
+                // and d would make it a tie that a.conf wins.
+                "a host outside the pinned id's holders casts no vote",
+                &[
+                    ("a", 980, Some("b.conf")),
+                    ("b", 980, Some("b.conf")),
+                    ("c", 981, Some("a.conf")),
+                    ("d", 981, Some("a.conf")),
+                ],
+                Some("b.conf"),
+            ),
+            (
+                // a's and b's files once differed in the id they declared,
+                // which split their votes and let a.conf win the tie.
+                "files that differ only in declared id count together",
+                &[
+                    ("a", 980, Some("x.conf")),
+                    ("b", 980, Some("x.conf")),
+                    ("c", 980, Some("a.conf")),
+                ],
+                Some("x.conf"),
+            ),
+        ];
+        for (case, votes, want) in cases {
+            let merged = merge(
+                votes
+                    .iter()
+                    .map(|(host, uid, file)| {
+                        Host::new(host).user("pkgsvc", *uid, AccountSource::LocalFiles, *file)
+                    })
+                    .collect(),
+            );
+            assert_eq!(
+                user(ownership(&merged), "pkgsvc").declared_by.as_deref(),
+                *want,
+                "{case}"
+            );
+        }
     }
 
     /// Two pairs on one host each: the first pair in byte order of owner

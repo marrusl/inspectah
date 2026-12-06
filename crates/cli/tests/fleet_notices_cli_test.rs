@@ -78,7 +78,6 @@ fn host(hostname: &str, id: u32, extra: &[(&str, &str)]) -> InspectionSnapshot {
                 id,
             },
             home: "/var/lib/appsvc".into(),
-            shell: "/sbin/nologin".into(),
             source: AccountSource::LocalFiles,
             declared_by: None,
         }),

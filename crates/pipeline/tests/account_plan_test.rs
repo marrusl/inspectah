@@ -23,8 +23,7 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::ownership::{
     AccountRef, AccountSource, AccountTally, GroupLookup, HostGroup, HostUser, Mode, Ownership,
-    OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
-    UserLookup,
+    OwnershipSection, PathRecord, UserLookup,
 };
 use inspectah_core::types::rpm::{FileOwnershipEntry, PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
@@ -152,7 +151,6 @@ impl Fixture {
                 uid,
                 primary_group: named(group, gid),
                 home: format!("/var/lib/{user}"),
-                shell: "/bin/bash".into(),
                 source: src,
                 declared_by: None,
             }),
@@ -191,12 +189,7 @@ impl Fixture {
 
     /// The host's sysusers.d file `file` declares `account`.
     fn declared_by(mut self, user: bool, account: &str, file: &str) -> Self {
-        let declaration = Some(SysusersDeclaration {
-            file: SysusersFile::Named {
-                name: SysusersFileName::parse(file).expect("a file name"),
-            },
-            id: SysusersId::Unpinned,
-        });
+        let declaration = Some(file.to_owned());
         let section = self.section();
         if user {
             if let Some(UserLookup::Found(u)) = section.users.get_mut(&name(account)) {

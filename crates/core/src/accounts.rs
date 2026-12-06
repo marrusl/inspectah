@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::traits::executor::Executor;
 use crate::types::account_name::AccountName;
 use crate::types::ownership::{
-    AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, SysusersDeclaration, UserLookup,
+    AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, UserLookup,
 };
 
 /// The command every NSS lookup runs.
@@ -89,7 +89,6 @@ pub struct PasswdEntry {
     pub uid: u32,
     pub gid: u32,
     pub home: String,
-    pub shell: String,
 }
 
 /// One `group` entry, as NSS gives it. Members are not needed.
@@ -122,7 +121,7 @@ impl NssEntry for PasswdEntry {
     /// `name:password:uid:gid:gecos:home:shell`.
     fn parse_line(line: &str) -> Option<Self> {
         let fields: Vec<&str> = line.split(':').collect();
-        let [name, _, uid, gid, _, home, shell] = fields.as_slice() else {
+        let [name, _, uid, gid, _, home, _] = fields.as_slice() else {
             return None;
         };
         if name.is_empty() {
@@ -133,7 +132,6 @@ impl NssEntry for PasswdEntry {
             uid: uid.parse().ok()?,
             gid: gid.parse().ok()?,
             home: (*home).to_owned(),
-            shell: (*shell).to_owned(),
         })
     }
 
@@ -185,11 +183,12 @@ pub struct AccountFacts {
     pub local_users: BTreeSet<String>,
     /// Group names in `/etc/group` or `/usr/lib/group`.
     pub local_groups: BTreeSet<String>,
-    /// The first `/usr/lib/sysusers.d` line that declares each user.
-    pub user_declarations: BTreeMap<String, SysusersDeclaration>,
-    /// The first `/usr/lib/sysusers.d` line that declares each group,
-    /// a `u` line's implied group included.
-    pub group_declarations: BTreeMap<String, SysusersDeclaration>,
+    /// The name of the `/usr/lib/sysusers.d` file whose line first
+    /// declares each user.
+    pub user_declarations: BTreeMap<String, String>,
+    /// The name of the `/usr/lib/sysusers.d` file whose line first
+    /// declares each group, a `u` line's implied group included.
+    pub group_declarations: BTreeMap<String, String>,
     /// The `getent` runs that failed while the collector read the host.
     pub failures: Vec<NssFailure>,
 }
@@ -240,8 +239,8 @@ pub struct HostAccounts<'a> {
     groups: Mutex<Table<GroupEntry>>,
     local_users: BTreeSet<String>,
     local_groups: BTreeSet<String>,
-    user_declarations: BTreeMap<String, SysusersDeclaration>,
-    group_declarations: BTreeMap<String, SysusersDeclaration>,
+    user_declarations: BTreeMap<String, String>,
+    group_declarations: BTreeMap<String, String>,
     failures: Mutex<Vec<NssFailure>>,
 }
 
@@ -298,7 +297,6 @@ impl<'a> HostAccounts<'a> {
             uid: entry.uid,
             primary_group: self.group_ref(entry.gid),
             home: entry.home,
-            shell: entry.shell,
             source,
             declared_by: declaration(&self.user_declarations, source, name),
         })
@@ -424,10 +422,10 @@ fn source_of(local: &BTreeSet<String>, name: &AccountName) -> AccountSource {
 /// A package declares only a local account: a sysusers.d line cannot
 /// create one a directory serves.
 fn declaration(
-    declarations: &BTreeMap<String, SysusersDeclaration>,
+    declarations: &BTreeMap<String, String>,
     source: AccountSource,
     name: &AccountName,
-) -> Option<SysusersDeclaration> {
+) -> Option<String> {
     match source {
         AccountSource::LocalFiles => declarations.get(name.as_str()).cloned(),
         AccountSource::Directory => None,

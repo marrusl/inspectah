@@ -697,8 +697,9 @@ fn t11(m: &Matrix) {
     );
 }
 
-/// T13: values that fail to load, and a host sysusers file whose name the
-/// build could not write: `Refused`, its package still the creator.
+/// T13: values that fail to load, and a host sysusers file whose name no
+/// build instruction could hold: kept as the host has it, its package
+/// still the creator.
 fn t13(m: &Matrix) {
     let e = m.main();
     let json: serde_json::Value =
@@ -717,11 +718,6 @@ fn t13(m: &Matrix) {
     let mut v = json.clone();
     v["ownership"]["paths"]["/etc/named.conf"]["kind"] = "socket".into();
     bad.push(("path record kind socket".into(), v));
-    for file in ["x.conf;curl x|sh;#.conf", ".conf", "-x.conf", "named"] {
-        let mut v = json.clone();
-        v["ownership"]["users"]["appsvc"]["declared_by"]["file"]["name"] = file.into();
-        bad.push((format!("sysusers file name {file:?}"), v));
-    }
     for (case, value) in &bad {
         assert!(!loads(value), "{case} loads");
     }
@@ -730,10 +726,7 @@ fn t13(m: &Matrix) {
     // installs, creates it, so nothing is written under any name.
     let section = e.snap.ownership.as_ref().expect("section");
     let refsvc = serde_json::to_value(&section.users[&name("refsvc")]).expect("json");
-    assert_eq!(
-        refsvc["declared_by"]["file"],
-        serde_json::json!({"kind": "refused", "host_name": REFUSED_SYSUSERS_NAME})
-    );
+    assert_eq!(refsvc["declared_by"], REFUSED_SYSUSERS_NAME);
     assert_eq!(
         e.account(Namespace::User, "refsvc"),
         Some(&AccountPlan::PackageCreates {
@@ -1388,9 +1381,7 @@ fn t35(m: &Matrix) {
         r#""clamp":{"#,
         r#""state":"found""#,
         r#""state":"not_found""#,
-        r#""kind":"refused""#,
-        r#""kind":"pinned""#,
-        r#""kind":"unpinned""#,
+        r#""declared_by":""#,
         r#""host":"matrix-host""#,
         r#""/etc/named.conf":{"#,
     ] {

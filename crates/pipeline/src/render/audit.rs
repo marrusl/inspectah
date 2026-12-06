@@ -2898,8 +2898,7 @@ mod tests {
         use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
         use inspectah_core::types::ownership::{
             AccountRef, AccountSource, ClampReason, DetectionGap, GroupLookup, HostGroup, HostUser,
-            Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, SysusersDeclaration,
-            SysusersFile, SysusersFileName, SysusersId, UserLookup,
+            Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, UserLookup,
         };
         use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
         use serde_json::json;
@@ -3013,7 +3012,7 @@ mod tests {
                 uid: u32,
                 primary: AccountRef,
                 source: AccountSource,
-                declared_by: Option<SysusersDeclaration>,
+                declared_by: Option<String>,
             ) -> Self {
                 self.section().users.insert(
                     name(user),
@@ -3021,7 +3020,6 @@ mod tests {
                         uid,
                         primary_group: primary,
                         home: format!("/var/lib/{user}"),
-                        shell: "/sbin/nologin".into(),
                         source,
                         declared_by,
                     }),
@@ -3034,7 +3032,7 @@ mod tests {
                 group: &str,
                 gid: u32,
                 source: AccountSource,
-                declared_by: Option<SysusersDeclaration>,
+                declared_by: Option<String>,
             ) -> Self {
                 self.section().groups.insert(
                     name(group),
@@ -3057,13 +3055,6 @@ mod tests {
                 self.user(user, uid, named(user, uid), AccountSource::LocalFiles, None)
                     .group(user, uid, AccountSource::LocalFiles, None)
             }
-        }
-
-        fn unpinned(file: SysusersFile) -> Option<SysusersDeclaration> {
-            Some(SysusersDeclaration {
-                file,
-                id: SysusersId::Unpinned,
-            })
         }
 
         /// One host holding every kind of row the notice reports.
@@ -3102,17 +3093,13 @@ mod tests {
                     985,
                     appsvc.clone(),
                     AccountSource::LocalFiles,
-                    unpinned(SysusersFile::Named {
-                        name: SysusersFileName::parse("appsvc.conf").expect("file name"),
-                    }),
+                    Some("appsvc.conf".into()),
                 )
                 .group(
                     "appsvc",
                     985,
                     AccountSource::LocalFiles,
-                    unpinned(SysusersFile::Refused {
-                        host_name: "x;y.conf".into(),
-                    }),
+                    Some("x;y.conf".into()),
                 )
                 // A provisioned local user owning a file, and a setuid one.
                 .local_user("appuser", 1001, "/home/appuser")
@@ -3361,9 +3348,7 @@ mod tests {
                     "svcgrp",
                     990,
                     AccountSource::LocalFiles,
-                    unpinned(SysusersFile::Refused {
-                        host_name: SYSUSERS.into(),
-                    }),
+                    Some(SYSUSERS.into()),
                 );
             host.section().acl.paths.insert(ACL_PATH.into());
             let snap = host.snap;

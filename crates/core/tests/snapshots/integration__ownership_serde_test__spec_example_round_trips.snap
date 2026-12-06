@@ -80,7 +80,6 @@ expression: section
         "id": 985
       },
       "home": "/var/lib/appsvc",
-      "shell": "/sbin/nologin",
       "source": "local_files"
     },
     "ghost": {
@@ -92,15 +91,7 @@ expression: section
       "state": "found",
       "gid": 985,
       "source": "local_files",
-      "declared_by": {
-        "file": {
-          "kind": "named",
-          "name": "appsvc.conf"
-        },
-        "id": {
-          "kind": "unpinned"
-        }
-      }
+      "declared_by": "appsvc.conf"
     }
   },
   "acl": {
