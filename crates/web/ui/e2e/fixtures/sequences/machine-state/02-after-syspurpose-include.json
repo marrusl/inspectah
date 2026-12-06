@@ -1,7 +1,7 @@
 {
   "can_redo": false,
   "can_undo": true,
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Configuration Files ===\n# 2 config file(s) captured\n\nRUN for p in /etc/iscsi /etc/rhsm /etc/rhsm/syspurpose; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 2 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Not checked against a base image: the scan could not read one.\n\n# === Configuration Files ===\n# 2 config file(s) captured\n\nRUN for p in /etc/iscsi /etc/rhsm /etc/rhsm/syspurpose; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 2 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [],
   "generation": 2,
   "kernel_arguments": [],

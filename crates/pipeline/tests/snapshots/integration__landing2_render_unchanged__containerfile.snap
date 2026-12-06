@@ -3,6 +3,7 @@ source: crates/pipeline/tests/landing2_render_unchanged.rs
 expression: text
 ---
 # FROM line omitted — target image could not be determined. Use --base-image to specify.
+# Not checked against a base image: the scan could not read one.
 
 # === System Accounts ===
 # Accounts carried files need, created at the source host's ids before

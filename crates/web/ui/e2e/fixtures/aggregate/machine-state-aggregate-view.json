@@ -1,7 +1,7 @@
 {
   "can_redo": false,
   "can_undo": false,
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Not checked against a base image: the scan could not read one.\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [],
   "generation": 0,
   "kernel_arguments": [],

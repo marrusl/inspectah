@@ -5,7 +5,7 @@ expression: json
 {
   "baseline_summary": null,
   "config_files": [],
-  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# \"Web Server\" degraded (member excluded): members rendered individually\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n# Not checked against a base image: the scan could not read one.\n\n# \"Web Server\" degraded (member excluded): members rendered individually\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],

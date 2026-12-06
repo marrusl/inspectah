@@ -120,6 +120,18 @@ impl BaselineData {
             format!("{} {}", release.name, release.version_id)
         }
     }
+
+    /// The base's major release, named as [`Self::release_label`] names
+    /// the release: `"RHEL 10"` for RHEL 10.2.
+    pub fn release_major_label(&self) -> String {
+        let release = &self.release;
+        let major = release.version_id.split('.').next().unwrap_or_default();
+        if release.id == "rhel" {
+            format!("RHEL {major}")
+        } else {
+            format!("{} {major}", release.name)
+        }
+    }
 }
 
 /// The accounts the base image lists, each with its numeric id.
@@ -222,10 +234,8 @@ pub fn target_needs_unit(unit: &str, action: UnitAction) -> bool {
     }
 }
 
-/// Minimum RHEL bootc versions: (major, min_version).
-///
-/// RHEL 9.6+ and RHEL 10.0+ support bootc.
-pub const RHEL_BOOTC_MIN: &[(&str, &str)] = &[("9", "9.6"), ("10", "10.0")];
+/// The tag a RHEL host's default base image uses (spec decision 5).
+pub const RHEL_BOOTC_TAG: &str = "latest";
 
 /// Minimum Fedora bootc version.
 ///
@@ -375,7 +385,7 @@ fn ref_has_tag(r: &str) -> bool {
 /// 2. UBlue metadata → `UniversalBlue`
 /// 3. bootc status ref → `BootcStatus`
 /// 4. Fedora Atomic desktop (variant in known set) → `FedoraAtomicDesktop`
-/// 5. os-release mapping with version clamping → `OsRelease`
+/// 5. os-release mapping → `OsRelease`
 pub fn resolve_base_image(
     os_release: &OsRelease,
     ublue: Option<&UblueMetadata>,
@@ -422,7 +432,7 @@ pub fn resolve_base_image(
         });
     }
 
-    // 5. os-release mapping with version clamping
+    // 5. os-release mapping
     resolve_from_os_release(os_release)
 }
 
@@ -475,33 +485,27 @@ fn resolve_ublue(ub: &UblueMetadata) -> Result<BaseImageResolution, ResolutionEr
     })
 }
 
-/// Map os-release fields to a base image with version clamping.
+/// Map os-release fields to a base image. RHEL gets the `:latest` tag of
+/// the host's major release, so the image follows each new minor release;
+/// the `FROM` comment records the minor and digest the scan checked
+/// against. Fedora keeps its release tag, clamped to the first with bootc.
 fn resolve_from_os_release(os_release: &OsRelease) -> Result<BaseImageResolution, ResolutionError> {
     let id = os_release.id.as_str();
     let version_id = os_release.version_id.as_str();
     let major = version_id.split('.').next().unwrap_or("");
 
-    // EL8 hosts have no bootc image — map up to the closest available
-    // bootc base (EL9). The version clamping below ensures the tag is
-    // valid (e.g., RHEL 8.10 → rhel9/rhel-bootc:9.6).
+    // EL8 hosts have no bootc image: map up to the closest available
+    // bootc base (EL9).
     let effective_major = if major == "8" { "9" } else { major };
 
     match id {
-        "rhel" => {
-            // Find the minimum version for the effective major
-            let effective = RHEL_BOOTC_MIN
-                .iter()
-                .find(|(maj, _)| *maj == effective_major)
-                .map(|(_, min)| clamp_version(version_id, min))
-                .unwrap_or_else(|| version_id.to_string());
-            Ok(BaseImageResolution {
-                image_ref: format!(
-                    "registry.redhat.io/rhel{}/rhel-bootc:{}",
-                    effective_major, effective
-                ),
-                strategy: ResolutionStrategy::OsRelease,
-            })
-        }
+        "rhel" => Ok(BaseImageResolution {
+            image_ref: format!(
+                "registry.redhat.io/rhel{}/rhel-bootc:{}",
+                effective_major, RHEL_BOOTC_TAG
+            ),
+            strategy: ResolutionStrategy::OsRelease,
+        }),
         "centos" => Ok(BaseImageResolution {
             image_ref: format!(
                 "quay.io/centos-bootc/centos-bootc:stream{}",
@@ -735,10 +739,6 @@ mod tests {
 
     #[test]
     fn version_floor_constants() {
-        assert_eq!(RHEL_BOOTC_MIN.len(), 2);
-        assert_eq!(RHEL_BOOTC_MIN[0], ("9", "9.6"));
-        assert_eq!(RHEL_BOOTC_MIN[1], ("10", "10.0"));
-
         assert_eq!(FEDORA_BOOTC_MIN, 41);
     }
 
@@ -957,67 +957,30 @@ mod tests {
         assert_eq!(result.strategy, ResolutionStrategy::OsRelease);
     }
 
+    /// § 7.1: RHEL resolves to `:latest` for the host's major release, RHEL
+    /// 8 to the RHEL 9 one; CentOS Stream and Fedora keep their tags.
     #[test]
-    fn resolution_rhel() {
-        let os = make_os_release("rhel", "9.6", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(result.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
-        assert_eq!(result.strategy, ResolutionStrategy::OsRelease);
-    }
-
-    #[test]
-    fn resolution_el8_rhel_resolves_to_rhel9() {
-        // EL8 has no bootc image — maps up to RHEL 9, clamped to 9.6 floor
-        let os = make_os_release("rhel", "8.10", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(result.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
-        assert_eq!(result.strategy, ResolutionStrategy::OsRelease);
-    }
-
-    #[test]
-    fn resolution_el8_centos_resolves_to_stream9() {
-        let os = make_os_release("centos", "8", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(
-            result.image_ref,
-            "quay.io/centos-bootc/centos-bootc:stream9"
-        );
-        assert_eq!(result.strategy, ResolutionStrategy::OsRelease);
-    }
-
-    #[test]
-    fn resolution_el9_rhel_unchanged() {
-        // EL9 stays EL9 — no version-up mapping
-        let os = make_os_release("rhel", "9.6", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(result.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
-    }
-
-    #[test]
-    fn resolution_rhel_version_floor_clamped() {
-        // RHEL 9.4 → clamped to 9.6
-        let os = make_os_release("rhel", "9.4", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(result.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
-    }
-
-    #[test]
-    fn resolution_rhel_version_floor_at_minimum() {
-        // RHEL 9.6 → no clamping
-        let os = make_os_release("rhel", "9.6", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(result.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
-    }
-
-    #[test]
-    fn resolution_rhel10_version_floor() {
-        // RHEL 10.0 → at floor, no clamping
-        let os = make_os_release("rhel", "10.0", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(
-            result.image_ref,
-            "registry.redhat.io/rhel10/rhel-bootc:10.0"
-        );
+    fn resolve_from_os_release_tags() {
+        let rhel9 = "registry.redhat.io/rhel9/rhel-bootc:latest";
+        let rhel10 = "registry.redhat.io/rhel10/rhel-bootc:latest";
+        let cases = [
+            ("rhel", "8.10", rhel9),
+            ("rhel", "9.4", rhel9),
+            ("rhel", "9.8", rhel9),
+            ("rhel", "10.0", rhel10),
+            ("rhel", "10.2", rhel10),
+            ("centos", "8", "quay.io/centos-bootc/centos-bootc:stream9"),
+            ("centos", "9", "quay.io/centos-bootc/centos-bootc:stream9"),
+            ("centos", "10", "quay.io/centos-bootc/centos-bootc:stream10"),
+            ("fedora", "40", "quay.io/fedora/fedora-bootc:41"),
+            ("fedora", "44", "quay.io/fedora/fedora-bootc:44"),
+        ];
+        for (id, version, expected) in cases {
+            let result = resolve_base_image(&make_os_release(id, version, ""), None, None, None)
+                .expect("a known distro resolves");
+            assert_eq!(result.image_ref, expected, "{id} {version}");
+            assert_eq!(result.strategy, ResolutionStrategy::OsRelease);
+        }
     }
 
     #[test]

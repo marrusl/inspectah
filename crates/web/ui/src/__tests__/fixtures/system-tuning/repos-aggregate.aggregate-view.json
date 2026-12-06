@@ -1,7 +1,7 @@
 {
   "can_redo": false,
   "can_undo": false,
-  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n# Not checked against a base image: the scan could not read one.\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [],
   "generation": 0,
   "kernel_arguments": [],

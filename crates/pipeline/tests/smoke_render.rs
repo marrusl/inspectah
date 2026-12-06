@@ -3200,3 +3200,142 @@ fn late_fleet_defaults_give_their_reasons_on_the_reports() {
         "the fleet sysctl branch names the file's decision:\n{md}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// FROM comment (containerfile simplification spec § 7.1, § 6.1)
+// ---------------------------------------------------------------------------
+
+/// The RHEL 10.2 base the § 7.1 example was checked against.
+const CHECKED_DIGEST: &str =
+    "sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870";
+
+fn rhel_10_2_baseline() -> inspectah_core::baseline::BaselineData {
+    inspectah_core::baseline::BaselineData {
+        image_digest: CHECKED_DIGEST.into(),
+        packages: Default::default(),
+        extracted_at: "2026-12-05T00:00:00Z".into(),
+        release: inspectah_core::types::os::OsRelease {
+            id: "rhel".into(),
+            name: "Red Hat Enterprise Linux".into(),
+            version_id: "10.2".into(),
+            ..Default::default()
+        },
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
+    }
+}
+
+fn snapshot_from(
+    image_ref: &str,
+    strategy: inspectah_core::baseline::ResolutionStrategy,
+    baseline: Option<inspectah_core::baseline::BaselineData>,
+) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.target_image = Some(inspectah_core::baseline::TargetImageIdentity {
+        image_ref: image_ref.into(),
+        strategy,
+    });
+    snap.baseline = baseline;
+    snap
+}
+
+/// The `FROM` line and the comment lines under it, up to the blank line.
+fn from_block(snap: &InspectionSnapshot) -> Vec<String> {
+    let output = containerfile::render_containerfile(snap, None, None);
+    output
+        .lines()
+        .skip_while(|l| !l.starts_with("FROM "))
+        .take_while(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Wrapped comment lines as one sentence run, without their `# `.
+fn comment_text(lines: &[String]) -> String {
+    lines
+        .iter()
+        .map(|l| l.strip_prefix("# ").expect("a comment line"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn from_comment_records_checked_release() {
+    let snap = snapshot_from(
+        "registry.redhat.io/rhel10/rhel-bootc:latest",
+        inspectah_core::baseline::ResolutionStrategy::OsRelease,
+        Some(rhel_10_2_baseline()),
+    );
+    assert_eq!(
+        from_block(&snap),
+        [
+            "FROM registry.redhat.io/rhel10/rhel-bootc:latest",
+            "# Checked against RHEL 10.2 (digest sha256:c31402d782de). latest moves to each",
+            "# new RHEL 10 minor release. verify-base.sh, after the packages, stops the",
+            "# build if the base no longer has what this file relies on, and notes a",
+            "# different release.",
+        ]
+    );
+}
+
+#[test]
+fn from_comment_pinned_drops_latest_sentence() {
+    let snap = snapshot_from(
+        "registry.redhat.io/rhel10/rhel-bootc:10.2",
+        inspectah_core::baseline::ResolutionStrategy::CliOverride,
+        Some(rhel_10_2_baseline()),
+    );
+    let block = from_block(&snap);
+    assert_eq!(block[0], "FROM registry.redhat.io/rhel10/rhel-bootc:10.2");
+    let comment = comment_text(&block[1..]);
+    assert!(
+        comment
+            .starts_with("Checked against RHEL 10.2 (digest sha256:c31402d782de). verify-base.sh,"),
+        "{block:#?}"
+    );
+    assert!(!comment.contains("latest"), "{block:#?}");
+}
+
+#[test]
+fn from_comment_base_unknown() {
+    let snap = snapshot_from(
+        "registry.redhat.io/rhel10/rhel-bootc:latest",
+        inspectah_core::baseline::ResolutionStrategy::OsRelease,
+        None,
+    );
+    assert_eq!(
+        from_block(&snap),
+        [
+            "FROM registry.redhat.io/rhel10/rhel-bootc:latest",
+            "# Not checked against a base image: the scan could not read one.",
+        ]
+    );
+}
+
+/// Only RHEL's default tag follows minor releases: a `latest` tag read from
+/// a booted Fedora image gets no sentence about minors.
+#[test]
+fn from_comment_non_rhel_latest_has_no_minor_sentence() {
+    let mut baseline = rhel_10_2_baseline();
+    baseline.release = inspectah_core::types::os::OsRelease {
+        id: "fedora".into(),
+        name: "Fedora Linux".into(),
+        version_id: "44".into(),
+        ..Default::default()
+    };
+    let snap = snapshot_from(
+        "quay.io/fedora/fedora-bootc:latest",
+        inspectah_core::baseline::ResolutionStrategy::BootcStatus,
+        Some(baseline),
+    );
+    let block = from_block(&snap);
+    let comment = comment_text(&block[1..]);
+    assert!(
+        comment.starts_with(
+            "Checked against Fedora Linux 44 (digest sha256:c31402d782de). verify-base.sh,"
+        ),
+        "{block:#?}"
+    );
+    assert!(!comment.contains("minor release"), "{block:#?}");
+}

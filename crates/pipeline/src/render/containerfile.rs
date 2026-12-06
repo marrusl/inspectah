@@ -19,6 +19,7 @@
 //! 13. Epilogue (tmpfiles, RUN bootc container lint)
 
 use inspectah_core::aggregate::notices::AccountNamespace;
+use inspectah_core::baseline::{BaselineData, ResolutionStrategy};
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
@@ -186,7 +187,15 @@ fn render_containerfile_inner(
     //    (spec § 5.3).
     let ownership = OwnershipPlan::from_snapshot(snap, uploads);
     let users = ContainerfileUserPlan::from_snapshot(snap, uploads);
-    lines.extend(from_lines(base.as_deref()));
+    let base_image_overridden = snap
+        .target_image
+        .as_ref()
+        .is_some_and(|t| t.strategy == ResolutionStrategy::CliOverride);
+    lines.extend(from_lines(
+        base.as_deref(),
+        snap.baseline.as_ref(),
+        base_image_overridden,
+    ));
     lines.extend(accounts_section_lines(
         &ownership,
         &users,
@@ -514,10 +523,16 @@ const NARRATION_WIDTH: usize = 80;
 
 /// Greedy word wrap into `# `-prefixed comment lines.
 fn comment_paragraph(text: &str) -> Vec<String> {
+    comment_paragraph_to(text, NARRATION_WIDTH)
+}
+
+/// Greedy word wrap into `# `-prefixed comment lines of at most `width`
+/// characters, the leading `# ` counted.
+fn comment_paragraph_to(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::from("#");
     for word in text.split_whitespace() {
-        if current.len() > 1 && current.len() + 1 + word.len() > NARRATION_WIDTH {
+        if current.len() > 1 && current.len() + 1 + word.len() > width {
             lines.push(std::mem::replace(&mut current, String::from("#")));
         }
         current.push(' ');
@@ -601,10 +616,34 @@ fn demotion_fixme(pkg: &PackageEntry, loss: &super::repo_enabling::ServingLoss) 
     }
 }
 
-/// The `FROM` line, or why it is omitted, and the blank line after it.
+/// Hex digits of the base digest the `FROM` comment shows (spec § 7.1).
+const FROM_DIGEST_HEX_SHOWN: usize = 12;
+
+/// Longest `FROM` comment line, counting the leading `# `: § 7.1's block
+/// text is this wrap over its sentences.
+const FROM_COMMENT_WIDTH: usize = 78;
+
+/// The tag whose image moves to each new minor release (spec decision 5).
+const LATEST_TAG: &str = "latest";
+
+/// What the `FROM` comment says when the snapshot has no `baseline`
+/// (spec § 6.1 "Base unknown").
+const BASE_UNKNOWN_COMMENT: &str =
+    "# Not checked against a base image: the scan could not read one.";
+
+/// The `FROM` line, or why it is omitted, the comment recording the base
+/// the scan checked against (spec § 7.1), and the blank line after them.
 /// Split out of [`packages_section_lines`] so the accounts block can sit
 /// between `FROM` and the packages.
-fn from_lines(base: Option<&str>) -> Vec<String> {
+///
+/// The sentence saying that `latest` moves is written only when inspectah
+/// chose a `latest` tag for a RHEL base: a `--base-image` reference is the
+/// user's (decision 2), and only RHEL's default tag follows minor releases.
+fn from_lines(
+    base: Option<&str>,
+    baseline: Option<&BaselineData>,
+    base_image_overridden: bool,
+) -> Vec<String> {
     let from = match base {
         // The reference is a bare `FROM` argument, so it is proved.
         Some(b) => match BareWord::parse_image_ref(b) {
@@ -616,7 +655,53 @@ fn from_lines(base: Option<&str>) -> Vec<String> {
         },
         None => "# FROM line omitted \u{2014} target image could not be determined. Use --base-image to specify.".to_string(),
     };
-    vec![from, String::new()]
+    let mut lines = vec![from];
+    match baseline {
+        None => lines.push(BASE_UNKNOWN_COMMENT.to_string()),
+        Some(baseline) => {
+            let mut text = format!(
+                "Checked against {} (digest {}).",
+                baseline.release_label(),
+                short_digest(&baseline.image_digest)
+            );
+            let follows_latest = !base_image_overridden
+                && baseline.release.id == "rhel"
+                && base.is_some_and(|b| image_tag(b) == Some(LATEST_TAG));
+            if follows_latest {
+                text.push_str(&format!(
+                    " latest moves to each new {} minor release.",
+                    baseline.release_major_label()
+                ));
+            }
+            text.push_str(
+                " verify-base.sh, after the packages, stops the build if the base no \
+                 longer has what this file relies on, and notes a different release.",
+            );
+            lines.extend(comment_paragraph_to(&text, FROM_COMMENT_WIDTH));
+        }
+    }
+    lines.push(String::new());
+    lines
+}
+
+/// A digest as the `FROM` comment shows it: the algorithm and the first
+/// [`FROM_DIGEST_HEX_SHOWN`] hex digits (`sha256:c31402d782de`).
+fn short_digest(digest: &str) -> String {
+    match digest.split_once(':') {
+        Some((algorithm, hex)) => format!(
+            "{algorithm}:{}",
+            hex.chars().take(FROM_DIGEST_HEX_SHOWN).collect::<String>()
+        ),
+        None => digest.chars().take(FROM_DIGEST_HEX_SHOWN).collect(),
+    }
+}
+
+/// The tag of an image reference, if it has one: the text after the last
+/// `:` that follows the last `/`, before any `@` digest.
+fn image_tag(image_ref: &str) -> Option<&str> {
+    let name = image_ref.split('@').next().unwrap_or(image_ref);
+    let last = name.rsplit('/').next().unwrap_or(name);
+    last.rsplit_once(':').map(|(_, tag)| tag)
 }
 
 /// The repository directory, below `/`.

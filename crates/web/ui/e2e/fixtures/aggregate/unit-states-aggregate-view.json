@@ -1,7 +1,7 @@
 {
   "can_redo": false,
   "can_undo": false,
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Packages (1) ===\nRUN dnf install -y \\\n    chrony \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Not checked against a base image: the scan could not read one.\n\n# === Packages (1) ===\nRUN dnf install -y \\\n    chrony \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [],
   "generation": 0,
   "kernel_arguments": [],

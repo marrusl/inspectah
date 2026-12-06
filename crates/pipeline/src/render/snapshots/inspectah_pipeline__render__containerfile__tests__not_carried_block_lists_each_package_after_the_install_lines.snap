@@ -3,6 +3,7 @@ source: crates/pipeline/src/render/containerfile.rs
 expression: output
 ---
 # FROM line omitted — target image could not be determined. Use --base-image to specify.
+# Not checked against a base image: the scan could not read one.
 
 # === Packages (1) ===
 RUN dnf install -y \

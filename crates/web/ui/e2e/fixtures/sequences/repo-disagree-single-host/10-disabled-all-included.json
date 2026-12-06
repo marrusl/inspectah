@@ -1,7 +1,7 @@
 {
   "baseline_summary": null,
   "config_files": [],
-  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n\n# === Repo-less RPM packages ===\n# FIXME: re-include repo vendor, which also re-includes its packages, or upload the RPM; vendor-agent installs from repo vendor, whose definition this export does not carry\n# FIXME: re-include repo vendor, which also re-includes its packages, or upload the RPM; vendor-tools installs from repo vendor, whose definition this export does not carry\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n# Checked against (digest sha256:test). verify-base.sh, after the packages,\n# stops the build if the base no longer has what this file relies on, and\n# notes a different release.\n\n\n# === Repo-less RPM packages ===\n# FIXME: re-include repo vendor, which also re-includes its packages, or upload the RPM; vendor-agent installs from repo vendor, whose definition this export does not carry\n# FIXME: re-include repo vendor, which also re-includes its packages, or upload the RPM; vendor-tools installs from repo vendor, whose definition this export does not carry\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],
