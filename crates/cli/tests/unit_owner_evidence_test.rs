@@ -16,9 +16,9 @@
 //!   excluded, unless the operator includes it through the package, its
 //!   repo or a group. One the scan keeps because a leaf may pull it in is
 //!   never named while its repo is lost. A carried owner's dependency
-//!   keeps its recorded `systemctl disable`, guarded.
+//!   keeps its recorded `systemctl disable`, plain.
 //! - An auto package the operator includes brings its dependencies: their
-//!   unit commands survive, guarded. It installs as released.
+//!   unit commands survive, plain. It installs as released.
 //! - The transaction that enables a disabled repo names what the leaf
 //!   tree, what held on the host, says installed leaves pulled in, as
 //!   released: competing providers and the dnf fallback's dependency, but
@@ -31,18 +31,18 @@
 //!   root.
 //! - What the image may install counts every `or` operand and both
 //!   branches of a conditional, and a recommended package is never
-//!   certain: each keeps its unit command, guarded.
+//!   certain: each keeps its unit command, plain.
 //! - A unit whose package dnf may or may not install keeps its command,
-//!   run only if the unit file is in the image: an excluded or included
-//!   one of several providers, a dependency a conditional requirement
-//!   brings, on one host and on a fleet. Only a package the export names
-//!   is certain: excluding the only provider the host had of what an
-//!   included package requires guards its command, since the base image
-//!   may provide it too.
+//!   plain: an excluded or included one of several providers, a
+//!   dependency a conditional requirement brings, excluding the only
+//!   provider the host had of what an included package requires, on one
+//!   host and on a fleet. If dnf does not bring the package, the build
+//!   fails at `systemctl` (decision 9 of the Containerfile simplification
+//!   spec).
 //! - A fleet names an owner one host enabled whatever the hostname order,
 //!   and does not name one a kept leaf pulls in on some host. A package
 //!   only some hosts have, once included, keeps its dependency's unit
-//!   command, guarded, whether that dependency is auto or user-installed
+//!   command, plain, whether that dependency is auto or user-installed
 //!   there.
 
 use std::path::PathBuf;
@@ -73,7 +73,7 @@ use crate::not_carried_parity_test::{
     Surfaces, export_session, export_warnings, ok, projected_not_carried, scan_export, set_package,
     surfaces_of, unpack,
 };
-use crate::unit_hosts::{UnitHost, acts, guarded_commands, guards, systemctl_instructions};
+use crate::unit_hosts::{UnitHost, acts, systemctl_instructions};
 
 /// The repos the hosts enable.
 const ENABLED_REPOS: &str = "repo id    repo name\nappstream  AppStream\nbaseos     BaseOS\n";
@@ -542,8 +542,8 @@ fn a_sibling_archs_repo_never_vouches_for_a_package() {
     assert_no_agent_command(&run);
 }
 
-/// Neither path runs any `systemctl` command for `agent.service`, plain or
-/// guarded: nothing installs `agent`.
+/// Neither path runs any `systemctl` command for `agent.service`: nothing
+/// installs `agent`.
 fn assert_no_agent_command(run: &Exports) {
     for (label, surfaces) in &run.paths {
         assert!(
@@ -554,8 +554,7 @@ fn assert_no_agent_command(run: &Exports) {
     }
 }
 
-/// Whether any `systemctl` instruction, plain or guarded, names
-/// `agent.service`.
+/// Whether any `systemctl` instruction names `agent.service`.
 fn names_agent_unit(containerfile: &str) -> bool {
     systemctl_instructions(containerfile)
         .iter()
@@ -1017,7 +1016,7 @@ fn a_held_owner_the_operator_never_included_is_not_named() {
 /// which only the host's disabled `partner` repo serves. Once the operator
 /// includes `agent` in refine, it installs as any auto package an operator
 /// includes does, as released: named on the plain install line, with
-/// `agent-helper` left to dnf there, and its unit's `enable` guarded.
+/// `agent-helper` left to dnf there, and its unit's `enable` plain.
 /// Nothing routes an auto package's dependency into the transaction that
 /// enables `partner`, so that build cannot resolve `agent`: the known
 /// limitation the default avoids.
@@ -1067,7 +1066,7 @@ fn including_an_owner_that_needs_a_disabled_repo_installs_it_as_released() {
     // The unit plan does not see which packages an operator included by
     // hand, so the enable runs only if the unit file is in the image.
     assert!(
-        guards(&surfaces.containerfile, "enable", "agent.service"),
+        acts(&surfaces.containerfile, "enable", "agent.service"),
         "{}",
         surfaces.containerfile
     );
@@ -1083,7 +1082,7 @@ fn including_an_owner_that_needs_a_disabled_repo_installs_it_as_released() {
 /// whose `helper.service` the host disabled against its enabling preset.
 /// dnf installs `helper` with the carried `daemon`, preset and all,
 /// unless the base image provides what `daemon` needs, so both paths keep
-/// the recorded `systemctl disable`, guarded: no line names `helper`.
+/// the recorded `systemctl disable`, plain: no line names `helper`.
 #[test]
 fn a_carried_owners_dependency_keeps_its_disable() {
     let host = base_host()
@@ -1100,8 +1099,8 @@ fn a_carried_owners_dependency_keeps_its_disable() {
 
     for (label, surfaces) in &run.paths {
         assert!(
-            guards(&surfaces.containerfile, "disable", "helper.service"),
-            "{label}: the recorded disable survives, guarded:\n{}",
+            acts(&surfaces.containerfile, "disable", "helper.service"),
+            "{label}: the recorded disable survives, plain:\n{}",
             surfaces.containerfile
         );
         assert!(
@@ -1279,12 +1278,12 @@ fn a_provider_the_image_may_skip_is_never_named() {
 /// host's disabled `partner` repo. `helper.service` was disabled against a
 /// preset that enables it. The collector cannot say what `app` needs, so
 /// it takes `app` to possibly need anything: both paths keep `helper` off
-/// the not-carried list and keep its recorded `disable`, guarded. The
+/// the not-carried list and keep its recorded `disable`, plain. The
 /// routing reads the leaf tree, which records no `helper`, so as released
 /// no transaction enables `partner` and that build cannot resolve `app`:
 /// a known limitation.
 #[test]
-fn a_requirement_too_deep_to_read_keeps_its_disable_guarded() {
+fn a_requirement_too_deep_to_read_keeps_its_disable() {
     let nested = format!("{}helper{}", "(bash and ".repeat(17), ")".repeat(17));
     let host = base_host()
         .package_from("helper", "partner")
@@ -1309,8 +1308,8 @@ fn a_requirement_too_deep_to_read_keeps_its_disable_guarded() {
             surfaces.containerfile
         );
         assert!(
-            guards(&surfaces.containerfile, "disable", "helper.service"),
-            "{label}: the recorded disable is kept, guarded:\n{}",
+            acts(&surfaces.containerfile, "disable", "helper.service"),
+            "{label}: the recorded disable is kept, plain:\n{}",
             surfaces.containerfile
         );
     }
@@ -1360,8 +1359,7 @@ fn an_unread_requirement_names_no_optional_package() {
 /// installs both, and `plugin.service` was disabled against a preset that
 /// enables it. The collector does not settle a condition through another
 /// requirement, so `plugin` is not certain; the recorded `disable` is
-/// carried, guarded by the unit file, on both paths, never lost and never
-/// written plain.
+/// carried, plain, on both paths, never lost.
 #[test]
 fn a_requirement_another_requirement_makes_hold_keeps_its_disable() {
     let host = base_host()
@@ -1376,13 +1374,8 @@ fn a_requirement_another_requirement_makes_hold_keeps_its_disable() {
 
     for (label, surfaces) in &run.paths {
         assert!(
-            guards(&surfaces.containerfile, "disable", "plugin.service"),
-            "{label}: the recorded disable is kept, guarded:\n{}",
-            surfaces.containerfile
-        );
-        assert!(
-            !acts(&surfaces.containerfile, "disable", "plugin.service"),
-            "{label}:\n{}",
+            acts(&surfaces.containerfile, "disable", "plugin.service"),
+            "{label}: the recorded disable is kept, plain:\n{}",
             surfaces.containerfile
         );
     }
@@ -1390,7 +1383,7 @@ fn a_requirement_another_requirement_makes_hold_keeps_its_disable() {
 
 /// The same requirements on `tool`, an auto package nothing needs. Once
 /// the operator includes it, dnf installs `helper` and `plugin` with it,
-/// so `plugin.service`'s recorded `disable` is carried, guarded.
+/// so `plugin.service`'s recorded `disable` is carried, plain.
 #[test]
 fn including_an_auto_package_by_hand_keeps_a_conditional_dependencys_disable() {
     let host = base_host()
@@ -1411,8 +1404,8 @@ fn including_an_auto_package_by_hand_keeps_a_conditional_dependencys_disable() {
         surfaces.containerfile
     );
     assert!(
-        guards(&surfaces.containerfile, "disable", "plugin.service"),
-        "the recorded disable is kept, guarded:\n{}",
+        acts(&surfaces.containerfile, "disable", "plugin.service"),
+        "the recorded disable is kept, plain:\n{}",
         surfaces.containerfile
     );
 }
@@ -1421,11 +1414,10 @@ fn including_an_auto_package_by_hand_keeps_a_conditional_dependencys_disable() {
 /// package `alt` provides too, and `alt.service` was disabled against a
 /// preset that enables it. The scan keeps `alt` included, as one provider
 /// `app` may pull in, but names it on no install line, and dnf need not
-/// install it: a plain `systemctl disable` would fail the build on RHEL 9
-/// whenever dnf leaves it out. Both paths guard the command by the unit
-/// file.
+/// install it. Both paths keep the command, plain: if dnf leaves `alt`
+/// out, the build fails at `systemctl` and the user fixes it.
 #[test]
-fn an_included_alternatives_disable_is_guarded() {
+fn an_included_alternatives_disable_is_kept() {
     let host = base_host()
         .base_package("base-provider")
         .provides("base-provider", "transport")
@@ -1445,17 +1437,7 @@ fn an_included_alternatives_disable_is_guarded() {
             surfaces.containerfile
         );
         assert!(
-            !acts(&surfaces.containerfile, "disable", "alt.service"),
-            "{label}: not plain:\n{}",
-            surfaces.containerfile
-        );
-        assert_eq!(
-            guarded_commands(&surfaces.containerfile),
-            [(
-                "disable".to_owned(),
-                "alt.service".to_owned(),
-                "/usr/lib/systemd/system/alt.service".to_owned()
-            )],
+            acts(&surfaces.containerfile, "disable", "alt.service"),
             "{label}:\n{}",
             surfaces.containerfile
         );
@@ -1490,13 +1472,8 @@ fn a_nested_condition_never_makes_an_excluded_package_certain() {
     set_package(&mut session, "alternate", "x86_64", false);
     let surfaces = surfaces_of(&session);
     assert!(
-        !acts(&surfaces.containerfile, "enable", "alternate.service"),
-        "not plain:\n{}",
-        surfaces.containerfile
-    );
-    assert!(
-        guards(&surfaces.containerfile, "enable", "alternate.service"),
-        "with switch left out dnf would install it, so the enable is guarded:\n{}",
+        acts(&surfaces.containerfile, "enable", "alternate.service"),
+        "with switch left out dnf would install it, so the enable is kept:\n{}",
         surfaces.containerfile
     );
     assert!(
@@ -1513,7 +1490,7 @@ fn a_nested_condition_never_makes_an_excluded_package_certain() {
 /// image cannot install it: dnf satisfies `app` with `helper`, the only
 /// alternative a repo serves. `helper.service` was disabled against a
 /// preset that enables it. Both paths keep `helper` out of the not-carried
-/// list and its recorded `disable`, guarded: which operand dnf picks is not
+/// list and its recorded `disable`, plain: which operand dnf picks is not
 /// known, so the command is never plain either.
 #[test]
 fn an_or_operand_the_host_did_not_need_keeps_its_disable() {
@@ -1529,8 +1506,8 @@ fn an_or_operand_the_host_did_not_need_keeps_its_disable() {
 
     for (label, surfaces) in &run.paths {
         assert!(
-            guards(&surfaces.containerfile, "disable", "helper.service"),
-            "{label}: the recorded disable is kept, guarded:\n{}",
+            acts(&surfaces.containerfile, "disable", "helper.service"),
+            "{label}: the recorded disable is kept, plain:\n{}",
             surfaces.containerfile
         );
         assert!(
@@ -1539,12 +1516,8 @@ fn an_or_operand_the_host_did_not_need_keeps_its_disable() {
             surfaces.containerfile
         );
         assert!(
-            surfaces
-                .audit
-                .lines()
-                .any(|l| l.starts_with("**Guarded commands:**")
-                    && l.ends_with("`helper.service` (disable).")),
-            "{label}: the audit report names the guarded command:\n{}",
+            !surfaces.audit.contains("Guarded commands"),
+            "{label}: the audit report names no guarded command:\n{}",
             surfaces.audit
         );
     }
@@ -1555,7 +1528,7 @@ fn an_or_operand_the_host_did_not_need_keeps_its_disable() {
 /// RPM path the export carries nothing for, so the image cannot install
 /// it, and there the `else` applies: dnf installs `helper`.
 /// `helper.service` was disabled against a preset that enables it. Both
-/// paths keep the `disable`, guarded, and do not list `helper` as not
+/// paths keep the `disable`, plain, and do not list `helper` as not
 /// carried; nor does refine once the operator excludes `switch` too.
 #[test]
 fn the_branch_the_image_takes_keeps_its_disable() {
@@ -1573,8 +1546,8 @@ fn the_branch_the_image_takes_keeps_its_disable() {
 
     for (label, surfaces) in &run.paths {
         assert!(
-            guards(&surfaces.containerfile, "disable", "helper.service"),
-            "{label}: the recorded disable is kept, guarded:\n{}",
+            acts(&surfaces.containerfile, "disable", "helper.service"),
+            "{label}: the recorded disable is kept, plain:\n{}",
             surfaces.containerfile
         );
         assert!(
@@ -1588,7 +1561,7 @@ fn the_branch_the_image_takes_keeps_its_disable() {
     set_package(&mut session, "switch", "x86_64", false);
     let surfaces = surfaces_of(&session);
     assert!(
-        guards(&surfaces.containerfile, "disable", "helper.service"),
+        acts(&surfaces.containerfile, "disable", "helper.service"),
         "switch excluded:\n{}",
         surfaces.containerfile
     );
@@ -1605,7 +1578,7 @@ fn the_branch_the_image_takes_keeps_its_disable() {
 /// repo no longer serves in the image or one an option leaves out, so
 /// `helper` may be absent: a plain `systemctl disable` of a missing unit
 /// fails the build on systemd 252. Both the scan's closure and the export
-/// treat it as possible only, so the command is guarded.
+/// treat it as possible, so the command is kept, plain.
 #[test]
 fn a_recommended_package_is_never_certain() {
     let host = base_host()
@@ -1627,13 +1600,8 @@ fn a_recommended_package_is_never_certain() {
     set_package(&mut session, "helper", "x86_64", false);
     let surfaces = surfaces_of(&session);
     assert!(
-        !acts(&surfaces.containerfile, "disable", "helper.service"),
-        "not plain:\n{}",
-        surfaces.containerfile
-    );
-    assert!(
-        guards(&surfaces.containerfile, "disable", "helper.service"),
-        "guarded:\n{}",
+        acts(&surfaces.containerfile, "disable", "helper.service"),
+        "plain:\n{}",
         surfaces.containerfile
     );
 }
@@ -1690,8 +1658,8 @@ fn including_an_auto_package_by_hand_carries_its_dependencies() {
             after.containerfile
         );
         assert!(
-            guards(&after.containerfile, verb, "helper.service"),
-            "{ctx}: the recorded {verb} survives, guarded:\n{}",
+            acts(&after.containerfile, verb, "helper.service"),
+            "{ctx}: the recorded {verb} survives, plain:\n{}",
             after.containerfile
         );
         assert!(
@@ -1915,7 +1883,7 @@ enum Competitor {
 /// `alternate`, and it is not named on the install line: its enable runs
 /// only if the unit file is in the image. Included, it is enabled plainly.
 #[test]
-fn excluding_one_of_several_providers_guards_its_unit() {
+fn excluding_one_of_several_providers_keeps_its_unit() {
     for competitor in [Competitor::BaseImage, Competitor::Leaf] {
         let ctx = format!("competitor: {competitor:?}");
         let mut session = RefineSession::new(collected(transport_host(Some(competitor))));
@@ -1929,12 +1897,7 @@ fn excluding_one_of_several_providers_guards_its_unit() {
         set_package(&mut session, "alternate", "x86_64", false);
         let excluded = surfaces_of(&session);
         assert!(
-            !acts(&excluded.containerfile, "enable", "alternate.service"),
-            "{ctx}: nothing certainly installs alternate:\n{}",
-            excluded.containerfile
-        );
-        assert!(
-            guards(&excluded.containerfile, "enable", "alternate.service"),
+            acts(&excluded.containerfile, "enable", "alternate.service"),
             "{ctx}: dnf may install it:\n{}",
             excluded.containerfile
         );
@@ -1954,21 +1917,16 @@ fn excluding_one_of_several_providers_guards_its_unit() {
 /// `alternate` is the only provider on the host of the `transport` that
 /// the included `app` requires, and the operator excluded it. dnf
 /// installs it with `app` unless the image already provides `transport`,
-/// which the host cannot show, so its enable survives, guarded: only a
+/// which the host cannot show, so its enable survives, plain: only a
 /// package the export names is certain. The install line is beta.6's.
 #[test]
-fn excluding_the_only_provider_guards_its_unit() {
+fn excluding_the_only_provider_keeps_its_unit() {
     let mut session = RefineSession::new(collected(transport_host(None)));
     set_package(&mut session, "alternate", "x86_64", false);
     let excluded = surfaces_of(&session);
     assert!(
-        guards(&excluded.containerfile, "enable", "alternate.service"),
+        acts(&excluded.containerfile, "enable", "alternate.service"),
         "app requires it, so dnf may install it:\n{}",
-        excluded.containerfile
-    );
-    assert!(
-        !acts(&excluded.containerfile, "enable", "alternate.service"),
-        "{}",
         excluded.containerfile
     );
     assert_eq!(
@@ -1982,10 +1940,10 @@ fn excluding_the_only_provider_guards_its_unit() {
 /// The base image has `base-provider`, which provides `transport`, and the
 /// source host never had it, so the host's only provider is `alternate`.
 /// With `alternate` excluded, dnf installs `app` alone, as beta.6 did, and
-/// `alternate.service` is not in the image: its enable is guarded, never
-/// plain.
+/// `alternate.service` is not in the image: its enable is kept, plain,
+/// and fails the build there, as decision 9 accepts.
 #[test]
-fn a_target_only_provider_leaves_an_excluded_dependency_guarded() {
+fn a_target_only_provider_keeps_an_excluded_dependencys_unit() {
     let host = transport_host(None).target_only_package("base-provider");
     let mut session = RefineSession::new(as_scanned(collected(host)));
     set_package(&mut session, "alternate", "x86_64", false);
@@ -1997,13 +1955,8 @@ fn a_target_only_provider_leaves_an_excluded_dependency_guarded() {
         excluded.containerfile
     );
     assert!(
-        guards(&excluded.containerfile, "enable", "alternate.service"),
+        acts(&excluded.containerfile, "enable", "alternate.service"),
         "{}",
-        excluded.containerfile
-    );
-    assert!(
-        !acts(&excluded.containerfile, "enable", "alternate.service"),
-        "a plain enable fails on the missing unit:\n{}",
         excluded.containerfile
     );
 }
@@ -2294,8 +2247,8 @@ fn including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command() {
                 included.containerfile
             );
             assert!(
-                guards(&included.containerfile, verb, "helper.service"),
-                "{ctx}, {label}: the recorded {verb} survives, guarded:\n{}",
+                acts(&included.containerfile, verb, "helper.service"),
+                "{ctx}, {label}: the recorded {verb} survives, plain:\n{}",
                 included.containerfile
             );
             assert!(
@@ -2317,7 +2270,7 @@ fn including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command() {
 /// once the operator excludes `alternate` in refine, the fleet image need
 /// not install it, so its enable runs only if the unit file is there.
 #[test]
-fn a_fleet_guards_the_unit_of_an_excluded_alternate_provider() {
+fn a_fleet_keeps_the_unit_of_an_excluded_alternate_provider() {
     let host = || transport_host(Some(Competitor::BaseImage));
     let fleet = fleet_with(vec![("host-a", host()), ("host-b", host())], |session| {
         set_package(session, "alternate", "x86_64", false)
@@ -2330,12 +2283,7 @@ fn a_fleet_guards_the_unit_of_an_excluded_alternate_provider() {
     );
     let (label, excluded) = &fleet.paths[1];
     assert!(
-        !acts(&excluded.containerfile, "enable", "alternate.service"),
-        "{label}: nothing certainly installs alternate:\n{}",
-        excluded.containerfile
-    );
-    assert!(
-        guards(&excluded.containerfile, "enable", "alternate.service"),
+        acts(&excluded.containerfile, "enable", "alternate.service"),
         "{label}: dnf may install it:\n{}",
         excluded.containerfile
     );
@@ -2374,10 +2322,9 @@ fn transport_fleet_host(app: bool, other: bool) -> UnitHost {
 /// `transport` itself. The fleet carries `helper`, the owner of an enabled
 /// unit; once the operator excludes it and includes `app` and `other`,
 /// dnf installing `app` beside `other` need not install `helper`, which no
-/// host's closure can show, so `helper.service`'s enable is guarded, not
-/// plain.
+/// host's closure can show; `helper.service`'s enable is kept, plain.
 #[test]
-fn a_fleet_guards_a_dependency_another_hosts_package_may_replace() {
+fn a_fleet_keeps_a_dependency_another_hosts_package_may_replace() {
     let fleet = fleet_with(
         vec![
             ("host-a", transport_fleet_host(true, false)),
@@ -2398,13 +2345,8 @@ fn a_fleet_guards_a_dependency_another_hosts_package_may_replace() {
         );
     }
     assert!(
-        !acts(&included.containerfile, "enable", "helper.service"),
-        "{label}: not plain:\n{}",
-        included.containerfile
-    );
-    assert!(
-        guards(&included.containerfile, "enable", "helper.service"),
-        "{label}: guarded:\n{}",
+        acts(&included.containerfile, "enable", "helper.service"),
+        "{label}: plain:\n{}",
         included.containerfile
     );
 }

@@ -387,6 +387,11 @@ const CRB_ID_EXCLUDED_INFIXES: [&str; 2] = ["-debug-", "-source-"];
 /// Why the CRB flags are there, said once per Containerfile.
 const CRB_BANNER: &str = "# CRB was enabled on the source host; EPEL packages may depend on it.";
 
+/// The Packages section's comment for a base that does not install weak
+/// dependencies (spec § 7.6, decision 9).
+const WEAK_DEPS_COMMENT: &str = "# Packages the source host had as weak dependencies may not \
+     reach the image, and a systemctl line for one of their units then fails.";
+
 /// The CRB section ids this export carries enabled, as the host wrote them.
 ///
 /// The set is keyed on the exact spelling, not on `RepoId`, whose
@@ -1529,6 +1534,15 @@ fn packages_section_lines(
         if verify_base {
             run_body.push(VERIFY_BASE_COPY.to_string());
             tail.push(VERIFY_BASE_CALL.to_string());
+        }
+        // Decision 9: unit commands are written plain, so a base that
+        // turns weak dependencies off is warned about, not worked around.
+        if snap
+            .baseline
+            .as_ref()
+            .is_some_and(|b| !b.installs_weak_deps)
+        {
+            run_body.push(WEAK_DEPS_COMMENT.to_string());
         }
         tail.extend(directory_commands.iter().cloned());
         run_body.extend(install_run_lines(dnf_commands, tail));
@@ -4879,7 +4893,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing {needle:?}:\n{output}"))
         };
         let install = at("    /tmp/custom-tool-1.0-1.el9.x86_64.rpm \\");
-        let enable = at("    custom-tool.service");
+        let enable = at("RUN systemctl enable -- custom-tool.service");
         assert!(install < enable, "{output}");
         assert_eq!(
             output
@@ -6009,12 +6023,13 @@ mod tests {
         });
         let output = render_containerfile(&snap, None, None);
         assert!(
-            output.contains("systemctl enable -- \\\n    httpd.service \\\n    sshd.service"),
+            output
+                .contains("systemctl enable -- \\\n        httpd.service \\\n        sshd.service"),
             "enable must use multi-line continuation"
         );
         assert!(
-            output.contains("systemctl disable -- \\\n    cups.service"),
-            "disable must use multi-line continuation"
+            output.contains(" && systemctl disable -- cups.service"),
+            "one disabled unit is named on its command's line"
         );
         // Preset-matching units from the inventory must NOT appear
         assert!(
@@ -6505,7 +6520,8 @@ mod tests {
         });
         let output = render_containerfile(&snap, None, None);
         assert!(
-            output.contains("systemctl enable -- \\\n    httpd.service \\\n    sshd.service"),
+            output
+                .contains("systemctl enable -- \\\n        httpd.service \\\n        sshd.service"),
             "2 services must use multi-line continuation"
         );
     }
@@ -6533,13 +6549,11 @@ mod tests {
         });
         let output = render_containerfile(&snap, None, None);
         assert!(
-            output.contains("systemctl mask -- \\\n    cups.service"),
-            "masked service must produce systemctl mask with continuation, got:\n{}",
+            output.contains(
+                "RUN systemctl enable -- httpd.service \\\n && systemctl mask -- cups.service"
+            ),
+            "masked service must join the enable in one RUN, got:\n{}",
             output
-        );
-        assert!(
-            output.contains("systemctl enable -- \\\n    httpd.service"),
-            "enabled service must still work alongside masked"
         );
     }
 
@@ -6911,16 +6925,12 @@ mod tests {
 
         let output = render_containerfile(&snap, None, None);
         assert!(
-            output.contains("systemctl enable -- \\\n    httpd.service"),
-            "enabled service must produce systemctl enable with continuation"
-        );
-        assert!(
-            output.contains("systemctl mask -- \\\n    cups.service"),
-            "masked service must produce systemctl mask with continuation"
-        );
-        assert!(
-            output.contains("systemctl disable -- \\\n    avahi-daemon.service"),
-            "disabled service must produce systemctl disable with continuation"
+            output.contains(
+                "RUN systemctl enable -- httpd.service \\\n \
+                 && systemctl disable -- avahi-daemon.service \\\n \
+                 && systemctl mask -- cups.service"
+            ),
+            "the implied actions in one RUN, got:\n{output}"
         );
     }
 
@@ -8637,9 +8647,7 @@ mod tests {
             "a carriage return reached the output: {output}"
         );
         assert!(
-            active
-                .windows(2)
-                .any(|w| w == ["RUN systemctl enable -- \\", "    backup.timer"]),
+            active.contains(&"RUN systemctl enable -- backup.timer"),
             "the generated timer is not enabled: {active:#?}"
         );
         assert!(

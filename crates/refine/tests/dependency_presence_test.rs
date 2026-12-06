@@ -1,8 +1,8 @@
 //! A package something included depends on is in the image, whatever its
 //! own disposition, unless the base image provides what it is needed for:
 //! dnf installs it with the package that needs it. So the unit it owns is
-//! enabled on both export paths, guarded by its unit file since no install
-//! line names it, when refine leaves it excluded by its non-leaf default
+//! enabled on both export paths, plain although no install line names it,
+//! when refine leaves it excluded by its non-leaf default
 //! and when the operator excludes it outright. Only when nothing included
 //! pulls it in is the unit omitted.
 
@@ -19,9 +19,9 @@ use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinementOp};
 
 const UNIT: &str = "cockpit.socket";
-/// The guarded enable: `cockpit-ws` is present only as a dependency.
-const ENABLED: &str =
-    "if [ -e /usr/lib/systemd/system/cockpit.socket ]; then systemctl enable -- cockpit.socket; fi";
+/// The enable, plain although `cockpit-ws` is present only as a
+/// dependency.
+const ENABLED: &str = "RUN systemctl enable -- cockpit.socket";
 const OMITTED: &str = "# Omitted: cockpit.socket (package 'cockpit-ws' is not carried: not user-installed on the source host, and nothing this image installs needs it)";
 
 fn package(name: &str) -> PackageEntry {

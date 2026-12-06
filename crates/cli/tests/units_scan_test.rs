@@ -26,8 +26,8 @@ use inspectah_pipeline::render::safety::shell_word;
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefineError, RefinementOp};
 use unit_hosts::{
-    CONTINUED_MOUNT_TOKEN, UnitHost, carries, continued_mount_host, export_session, guards, reload,
-    render_export, scan, scan_unredacted, session,
+    CONTINUED_MOUNT_TOKEN, UnitHost, continued_mount_host, export_session, reload, render_export,
+    scan, scan_unredacted, session,
 };
 
 // ---------------------------------------------------------------------
@@ -731,11 +731,18 @@ fn systemctl_instructions(containerfile: &str) -> Vec<String> {
 /// Whether a `RUN systemctl <verb> --` instruction in `containerfile`
 /// names `unit` as one of its operands after `--`, quoted when it needs it.
 fn acts(containerfile: &str, verb: &str, unit: &str) -> bool {
-    let prefix = format!("RUN systemctl {verb} -- ");
+    let prefix = format!("systemctl {verb} -- ");
     let operand = shell_word(unit);
     systemctl_instructions(containerfile).iter().any(|i| {
-        i.strip_prefix(&prefix)
-            .is_some_and(|operands| operands.split_whitespace().any(|w| w == operand))
+        i.trim()
+            .trim_start_matches("RUN ")
+            .split(" && ")
+            .any(|command| {
+                command
+                    .trim()
+                    .strip_prefix(&prefix)
+                    .is_some_and(|operands| operands.split_whitespace().any(|w| w == operand))
+            })
     })
 }
 
@@ -889,7 +896,7 @@ fn the_scan_and_refine_exports_carry_the_same_unit_lines() {
     let scanned = unit_lines(&containerfile_in(&render_export(&snap)));
     assert_eq!(
         scanned,
-        ["RUN systemctl enable -- \\", "    cockpit.socket"],
+        ["RUN systemctl enable -- cockpit.socket"],
         "the scan carries the enable"
     );
     let refined = unit_lines(&containerfile_in(&export_session(&session(&snap))));
@@ -912,7 +919,7 @@ fn the_scan_and_refine_exports_carry_the_same_unit_lines_with_no_baseline() {
     let scanned = unit_lines(&containerfile_in(&render_export(&snap)));
     assert_eq!(
         scanned,
-        ["RUN systemctl enable -- \\", "    app.socket"],
+        ["RUN systemctl enable -- app.socket"],
         "the scan carries the enable"
     );
     let refined = unit_lines(&containerfile_in(&export_session(&session(&snap))));
@@ -1398,7 +1405,7 @@ fn a_drop_in_for_a_name_that_does_not_parse_reaches_no_command() {
         );
     }
     assert!(
-        carries(&containerfile, "enable", "real.service"),
+        acts(&containerfile, "enable", "real.service"),
         "{containerfile}"
     );
 }
@@ -1757,11 +1764,10 @@ fn t13_unusual_unit_names_are_quoted_operands_through_both_exports() {
     });
     let expected = vec![
         "RUN systemctl enable -- \\".to_owned(),
-        r"    'probe-a\x2db.service' \".to_owned(),
-        r"    'probe@a\x2db.service' \".to_owned(),
-        "    -.slice".to_owned(),
-        "RUN systemctl disable -- \\".to_owned(),
-        format!("    {long}"),
+        r"        'probe-a\x2db.service' \".to_owned(),
+        r"        'probe@a\x2db.service' \".to_owned(),
+        "        -.slice \\".to_owned(),
+        format!(" && systemctl disable -- {long}"),
     ];
     let scanned = unit_lines(&containerfile_in(&render_export(&snap)));
     assert_eq!(scanned, expected, "scan route");
@@ -1865,7 +1871,7 @@ fn t12_protected_units_through_the_scan() {
                 }
                 None => {
                     assert!(
-                        carries(containerfile, "enable", unit),
+                        acts(containerfile, "enable", unit),
                         "{route}:\n{containerfile}"
                     );
                     assert!(fixme_for(containerfile, unit).is_none(), "{route}");
@@ -2039,7 +2045,7 @@ fn t12_a_masked_tmp_mount_through_the_scan() {
         assert_eq!(advisories(&snap, "tmp.mount"), [], "{verb}");
         let containerfile = containerfile_in(&render_export(&snap));
         assert!(
-            carries(&containerfile, verb, "tmp.mount"),
+            acts(&containerfile, verb, "tmp.mount"),
             "{verb}:\n{containerfile}"
         );
         assert!(fixme_for(&containerfile, "tmp.mount").is_none(), "{verb}");
@@ -2459,7 +2465,7 @@ fn t13_a_local_unit_is_enabled_after_the_copy_of_its_file() {
         .find("\nCOPY config/etc/ /etc/\n")
         .unwrap_or_else(|| panic!("no config COPY:\n{containerfile}"));
     let enable = containerfile
-        .find("\n    local.service")
+        .find("\n        local.service")
         .unwrap_or_else(|| panic!("no enable:\n{containerfile}"));
     assert!(
         acts(&containerfile, "enable", "local.service"),
@@ -2493,7 +2499,7 @@ fn a_full_shadow_is_enabled_after_the_copy_of_its_shadow() {
         "{containerfile}"
     );
     let enable = containerfile
-        .find("\n    shadow.service")
+        .find("systemctl enable -- shadow.service")
         .expect("the enable's operand line");
     assert!(
         copy < enable,
@@ -4556,9 +4562,11 @@ fn t19_an_enabled_local_timer_is_enabled_from_the_unit_state_section() {
         "{containerfile}"
     );
     assert!(
-        unit_lines(&containerfile)
-            .iter()
-            .any(|l| l.trim_end_matches(" \\").trim() == "report.timer"),
+        unit_lines(&containerfile).iter().any(|l| l
+            .trim_end_matches(" \\")
+            .split_whitespace()
+            .last()
+            == Some("report.timer")),
         "{containerfile}"
     );
     assert!(
@@ -4853,7 +4861,8 @@ fn t21_a_generated_timer_named_for_a_vendor_timer_is_declined() {
         assert!(
             unit_lines(&cf)
                 .iter()
-                .any(|l| l.trim_end_matches(" \\").trim() == "cron-backup.timer"),
+                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
+                    == Some("cron-backup.timer")),
             "{route}: the enable is the unit state section's:\n{cf}"
         );
         assert!(
@@ -4875,9 +4884,11 @@ fn t21_a_generated_timer_named_for_a_vendor_timer_is_declined() {
             assert_eq!(files_named(tree.path(), name).len(), 1, "{route}: {name}");
         }
         assert!(
-            scheduled_lines(&cf)
-                .iter()
-                .any(|l| l.trim_end_matches(" \\").trim() == "cron-backup.timer"),
+            scheduled_lines(&cf).iter().any(|l| l
+                .trim_end_matches(" \\")
+                .split_whitespace()
+                .last()
+                == Some("cron-backup.timer")),
             "{route}: the scheduled section enables the generated timer:\n{cf}"
         );
         assert!(acts(&cf, "enable", CRON_BACKUP_TIMER), "{route}:\n{cf}");
@@ -4930,7 +4941,8 @@ fn a_disabled_local_timer_named_like_a_generated_one_stays_disabled() {
         assert!(
             unit_lines(&cf)
                 .iter()
-                .any(|l| l.trim_end_matches(" \\").trim() == "cron-backup.timer"),
+                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
+                    == Some("cron-backup.timer")),
             "{route}:\n{cf}"
         );
         assert!(
@@ -4975,8 +4987,7 @@ fn t21_the_flatpak_enable_is_quoted_and_follows_its_copy() {
         let cf = containerfile_in(&tree);
         let copy = line_index(&cf, FLATPAK_PROVISION_COPY)
             .unwrap_or_else(|| panic!("{route}: no COPY:\n{cf}"));
-        let enable = line_index(&cf, "RUN systemctl enable -- \\")
-            .filter(|i| cf.lines().nth(i + 1) == Some("    flatpak-provision.service"))
+        let enable = line_index(&cf, "RUN systemctl enable -- flatpak-provision.service")
             .unwrap_or_else(|| panic!("{route}: no quoted enable:\n{cf}"));
         assert!(enable > copy, "{route}: the enable follows its COPY:\n{cf}");
         assert!(acts(&cf, "enable", FLATPAK_PROVISION), "{route}:\n{cf}");
@@ -5029,7 +5040,8 @@ fn a_rescanned_flatpak_provisioning_service_keeps_the_collected_copy() {
         assert!(
             unit_lines(&cf)
                 .iter()
-                .any(|l| l.trim_end_matches(" \\").trim() == "flatpak-provision.service"),
+                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
+                    == Some("flatpak-provision.service")),
             "{route}:\n{cf}"
         );
     }
@@ -5176,7 +5188,8 @@ fn t21_tuned_service_is_enabled_from_its_unit_row_only() {
         assert!(
             unit_lines(&cf)
                 .iter()
-                .any(|l| l.trim_end_matches(" \\").trim() == "tuned.service"),
+                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
+                    == Some("tuned.service")),
             "{route}: the enable is the unit state section's:\n{cf}"
         );
     }
@@ -5224,24 +5237,30 @@ fn a_carried_disable_or_mask_of_tuned_is_not_undone() {
     }
 }
 
-/// Every `systemctl` instruction of `containerfile` as a person reads it:
-/// comment lines skipped, `\` continuations joined, and each operand of
-/// each instruction paired with its verb and, for a guarded command, the
-/// file its guard tests ([`unit_hosts::guarded_commands`]).
-fn systemctl_commands(containerfile: &str) -> Vec<(String, String, Option<String>)> {
-    let guarded = unit_hosts::guarded_commands(containerfile)
-        .into_iter()
-        .map(|(verb, unit, file)| (verb, unit, Some(file)));
+/// Every `systemctl` command of `containerfile` as a person reads it:
+/// comment lines skipped, `\` continuations joined, the commands of a
+/// `RUN` split at `&&`, and each operand of each command paired with its
+/// verb.
+fn systemctl_commands(containerfile: &str) -> Vec<(String, String)> {
     systemctl_instructions(containerfile)
         .iter()
-        .filter(|instruction| !instruction.starts_with("RUN if "))
         .flat_map(|instruction| {
-            let (head, operands) = instruction
+            instruction
+                .trim()
+                .strip_prefix("RUN ")
+                .unwrap_or_else(|| panic!("not a RUN instruction: {instruction:?}"))
+                .split(" && ")
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .flat_map(|command| {
+            let (head, operands) = command
                 .split_once(" -- ")
-                .unwrap_or_else(|| panic!("no `--` in {instruction:?}"));
+                .unwrap_or_else(|| panic!("no `--` in {command:?}"));
             let verb = head
-                .strip_prefix("RUN systemctl ")
-                .unwrap_or_else(|| panic!("not a RUN systemctl instruction: {instruction:?}"))
+                .trim()
+                .strip_prefix("systemctl ")
+                .unwrap_or_else(|| panic!("not a systemctl command: {command:?}"))
                 .to_owned();
             operands
                 .split_whitespace()
@@ -5255,11 +5274,10 @@ fn systemctl_commands(containerfile: &str) -> Vec<(String, String, Option<String
                         operand,
                         "an operand not quoted as it needs: {operand:?}"
                     );
-                    (verb.clone(), unit.to_owned(), None)
+                    (verb.clone(), unit.to_owned())
                 })
                 .collect::<Vec<_>>()
         })
-        .chain(guarded)
         .collect()
 }
 
@@ -5292,18 +5310,12 @@ fn t21_every_systemctl_command_in_the_containerfile_is_planned() {
     let snap = with_flatpak_app(with_tuned_activation(scan(host)));
 
     let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
-    let mut planned: Vec<(String, String, Option<String>)> = plan
+    let mut planned: Vec<(String, String)> = plan
         .planned
         .iter()
         .chain(&plan.scheduled)
         .chain(&plan.workloads)
-        .map(|p| {
-            (
-                p.action().to_string(),
-                p.name().as_str().to_owned(),
-                (!p.guard().is_empty()).then(|| p.guard().join(" ")),
-            )
-        })
+        .map(|p| (p.action().to_string(), p.name().as_str().to_owned()))
         .collect();
     planned.sort();
     for unit in [
@@ -5316,7 +5328,7 @@ fn t21_every_systemctl_command_in_the_containerfile_is_planned() {
         assert!(
             planned
                 .iter()
-                .any(|(verb, name, _)| verb == "enable" && name == unit),
+                .any(|(verb, name)| verb == "enable" && name == unit),
             "presence: {unit} is planned: {planned:?}"
         );
     }
@@ -6155,7 +6167,8 @@ fn a_local_and_a_generated_timer_of_one_name_on_two_hosts_in_both_orders() {
         assert!(
             unit_lines(&cf)
                 .iter()
-                .any(|l| l.trim_end_matches(" \\").trim() == "cron-backup.timer"),
+                .any(|l| l.trim_end_matches(" \\").split_whitespace().last()
+                    == Some("cron-backup.timer")),
             "{label}:\n{cf}"
         );
 
@@ -6805,13 +6818,12 @@ fn t37_packaged_trigger_host(competing: bool) -> UnitHost {
 /// T37, a trigger a package may or may not bring: the export excludes the
 /// config row of `report.service` and keeps or excludes `alt`, whose
 /// package file it is. With `base-provider` there too, dnf need not
-/// install `alt`, so the timer's enable runs only if the trigger's file is
-/// in the image: a plain enable would start a timer whose unit is missing.
-/// With `alt` the only provider on the host the enable is guarded too:
-/// only a package an install line names is certain, and the base image
-/// may provide `transport` through a package the host never had.
+/// install `alt`, and with `alt` the only provider on the host the base
+/// image may still provide `transport` through a package the host never
+/// had. Either way `alt` may be in the image, so the timer's enable is
+/// kept, plain (decision 9 of the Containerfile simplification spec).
 #[test]
-fn t37_a_trigger_whose_package_may_be_absent_guards_the_enable() {
+fn t37_a_trigger_whose_package_may_be_absent_keeps_the_enable() {
     let trigger = etc_path("report.service");
     let snap = scan(t37_packaged_trigger_host(true));
     assert_eq!(report_timer(&snap).trigger, trigger_unit("report.service"));
@@ -6834,16 +6846,7 @@ fn t37_a_trigger_whose_package_may_be_absent_guards_the_enable() {
             ],
         ));
         assert!(
-            !acts(&cf, "enable", "report.timer"),
-            "alt included {alt_included}: not plain:\n{cf}"
-        );
-        assert_eq!(
-            unit_hosts::guarded_commands(&cf),
-            [(
-                "enable".to_owned(),
-                "report.timer".to_owned(),
-                trigger.clone()
-            )],
+            acts(&cf, "enable", "report.timer"),
             "alt included {alt_included}:\n{cf}"
         );
     }
@@ -6853,12 +6856,7 @@ fn t37_a_trigger_whose_package_may_be_absent_guards_the_enable() {
         &only,
         &[(config_item(&trigger), false), (package_item("alt"), false)],
     ));
-    assert!(!acts(&cf, "enable", "report.timer"), "not plain:\n{cf}");
-    assert_eq!(
-        unit_hosts::guarded_commands(&cf),
-        [("enable".to_owned(), "report.timer".to_owned(), trigger)],
-        "{cf}"
-    );
+    assert!(acts(&cf, "enable", "report.timer"), "{cf}");
 }
 
 /// T37, a vendor trigger with a state change: `report.timer` names
@@ -6866,10 +6864,9 @@ fn t37_a_trigger_whose_package_may_be_absent_guards_the_enable() {
 /// which was enabled against a preset that disables it. `app` requires
 /// `transport`, which `alt` and the base image's `base-provider` provide,
 /// so once the operator excludes `alt` dnf need not install it: both the
-/// service's own enable and the timer's wait for the vendor file.
+/// service's own enable and the timer's are kept, plain.
 #[test]
-fn t37_a_vendor_trigger_whose_package_may_be_absent_guards_the_enable() {
-    let vendor = "/usr/lib/systemd/system/vendor.service".to_owned();
+fn t37_a_vendor_trigger_whose_package_may_be_absent_keeps_the_enable() {
     let snap = scan(
         t37_host("Unit=vendor.service\n")
             .base_package("bash")
@@ -6885,25 +6882,8 @@ fn t37_a_vendor_trigger_whose_package_may_be_absent_guards_the_enable() {
     );
     assert_eq!(report_timer(&snap).trigger, trigger_unit("vendor.service"));
     let cf = containerfile_in(&exported_after(&snap, &[(package_item("alt"), false)]));
-    let mut guarded = unit_hosts::guarded_commands(&cf);
-    guarded.sort();
-    assert_eq!(
-        guarded,
-        [
-            (
-                "enable".to_owned(),
-                "report.timer".to_owned(),
-                vendor.clone()
-            ),
-            (
-                "enable".to_owned(),
-                "vendor.service".to_owned(),
-                vendor.clone()
-            ),
-        ],
-        "{cf}"
-    );
-    assert!(!acts(&cf, "enable", "report.timer"), "{cf}");
+    assert!(acts(&cf, "enable", "report.timer"), "{cf}");
+    assert!(acts(&cf, "enable", "vendor.service"), "{cf}");
 }
 
 const WORKER_INSTANCE_TIMER: &str = "worker@a.timer";
@@ -9708,7 +9688,7 @@ fn t31_added_links_are_enabled_after_the_copy() {
                 .rfind("\nCOPY ")
                 .unwrap_or_else(|| panic!("{case} {route}: no COPY:\n{containerfile}"));
             let enable = containerfile
-                .find(&format!("\n    {DIFF_UNIT}"))
+                .find(&format!("systemctl enable -- {DIFF_UNIT}"))
                 .unwrap_or_else(|| panic!("{case} {route}: no enable:\n{containerfile}"));
             assert!(
                 copy < enable,
@@ -10339,7 +10319,7 @@ fn assert_instance_carried(snap: &InspectionSnapshot, unit: &str, label: &str) {
     );
     for (route, containerfile) in both_routes(snap) {
         assert!(
-            carries(&containerfile, &verb, unit),
+            acts(&containerfile, &verb, unit),
             "{label}, {route}:\n{containerfile}"
         );
         assert!(
@@ -10439,7 +10419,7 @@ fn t27_an_enabled_instance_found_by_its_link_is_carried() {
     assert_instance_carried(&snap, UNIT, "two parents");
     for (route, containerfile) in both_routes(&snap) {
         assert_eq!(
-            count_lines(&containerfile, &format!("    {UNIT}")),
+            count_lines(&containerfile, &format!("RUN systemctl enable -- {UNIT}")),
             1,
             "{route}:\n{containerfile}"
         );
@@ -14336,7 +14316,10 @@ fn t26_the_default_target_is_set_in_the_image() {
     assert!(recorded.aggregate.is_none());
     for (route, containerfile) in both_routes(&snap) {
         assert_eq!(
-            lines_naming(&containerfile, "graphical.target"),
+            lines_naming(&containerfile, "graphical.target")
+                .iter()
+                .map(|l| l.trim_end_matches(" \\"))
+                .collect::<Vec<_>>(),
             [set_default_line("graphical.target")],
             "{route}:\n{containerfile}"
         );
@@ -14347,7 +14330,7 @@ fn t26_the_default_target_is_set_in_the_image() {
         };
         assert!(
             at("# === Systemd Unit State ===") < at("RUN systemctl set-default")
-                && at("RUN systemctl set-default") < at("RUN systemctl enable"),
+                && at("RUN systemctl set-default") < at(" && systemctl enable"),
             "{route}:\n{containerfile}"
         );
     }
@@ -14385,7 +14368,10 @@ fn t26_the_default_target_toggle_removes_and_restores_the_line() {
             (ItemId::DefaultTarget, true),
         ],
     ));
-    assert!(on.lines().any(|l| l == line), "{on}");
+    assert!(
+        on.lines().any(|l| l.trim_end_matches(" \\") == line),
+        "{on}"
+    );
 
     let none = scan(target_host(None));
     let err = session(&none)
@@ -14415,7 +14401,7 @@ fn t26_a_local_default_target_follows_its_config_row() {
         assert!(
             containerfile
                 .lines()
-                .any(|l| l == set_default_line("custom.target")),
+                .any(|l| l.trim_end_matches(" \\") == set_default_line("custom.target")),
             "{route}:\n{containerfile}"
         );
     }
@@ -14456,7 +14442,7 @@ fn t26_a_shadowed_default_target_whose_shadow_is_excluded_names_it() {
         assert!(
             containerfile
                 .lines()
-                .any(|l| l == set_default_line("graphical.target")),
+                .any(|l| l.trim_end_matches(" \\") == set_default_line("graphical.target")),
             "{route}:\n{containerfile}"
         );
     }
@@ -14657,8 +14643,7 @@ fn t26_a_vendor_default_target_with_a_file_staged_at_its_name_names_it() {
         assert!(
             containerfile
                 .lines()
-                .any(|l| l == set_default_line("graphical.target"))
-                || guards(&containerfile, "set-default", "graphical.target"),
+                .any(|l| l.trim_end_matches(" \\") == set_default_line("graphical.target")),
             "{route}:\n{containerfile}"
         );
     }
@@ -14867,7 +14852,7 @@ fn a_default_target_follows_its_package() {
     assert!(
         included
             .lines()
-            .any(|l| l == set_default_line("app.target")),
+            .any(|l| l.trim_end_matches(" \\") == set_default_line("app.target")),
         "{included}"
     );
     assert_eq!(omitted(&included, "app.target"), None, "{included}");

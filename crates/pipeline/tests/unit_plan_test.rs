@@ -18,9 +18,9 @@ use inspectah_pipeline::render::not_carried::not_carried_packages;
 use inspectah_pipeline::render::repoless::InstallRepos;
 use inspectah_pipeline::render::safety::shell_word;
 use inspectah_pipeline::render::unit_plan::{
-    AdvisoryReason, AlsoWhy, DeclinedMarker, GUARDED_COMMANDS_COMMENT, OmissionReason,
-    ServiceAdvisory, UnitPlan, declined_line, is_package_installable, mount_advisory_lines,
-    plan_units, pulled_in_by_included, unit_state_lines,
+    AdvisoryReason, AlsoWhy, DeclinedMarker, OmissionReason, ServiceAdvisory, UnitPlan,
+    declined_line, is_package_installable, mount_advisory_lines, plan_units, pulled_in_by_included,
+    unit_state_lines,
 };
 
 // ---------------------------------------------------------------------------
@@ -1050,14 +1050,11 @@ fn systemctl_instructions(lines: &[String]) -> Vec<String> {
 }
 
 /// Whether the unit is an operand, after `--` and quoted when it needs
-/// it, of a `RUN systemctl <verb> --` instruction of the plan.
+/// it, of a `systemctl <verb> --` command of the plan ([`runs`]).
 fn acted_on(lines: &[String], unit: &str) -> bool {
-    let operand = shell_word(unit);
-    systemctl_instructions(lines).iter().any(|i| {
-        i.strip_prefix("RUN systemctl ")
-            .and_then(|rest| rest.split_once(" -- "))
-            .is_some_and(|(_, operands)| operands.split_whitespace().any(|w| w == operand))
-    })
+    ["set-default", "enable", "disable", "mask"]
+        .iter()
+        .any(|verb| runs(lines, verb, unit))
 }
 
 /// Whether the unit's name appears in no `systemctl` instruction of the
@@ -1205,7 +1202,7 @@ fn rhcd_renders_the_exact_not_carried_comment() {
 
 /// The presence rules decide omission, not the list: `foo.i686` is not
 /// carried, but an included leaf pulls in `foo.x86_64`, so `foo` may be in
-/// the image and its unit stays, guarded: no install line names it.
+/// the image and its unit stays, plain (decision 9).
 #[test]
 fn a_not_carried_arch_does_not_omit_a_unit_another_arch_carries() {
     let mut snap = leaf_snapshot(
@@ -1239,7 +1236,7 @@ fn a_not_carried_arch_does_not_omit_a_unit_another_arch_carries() {
     let plan = render(&snap);
     assert!(plan.omissions.is_empty(), "{:?}", plan.omissions);
     assert!(
-        guarded(&plan.lines, "enable", "foo.service", "foo.service"),
+        runs(&plan.lines, "enable", "foo.service"),
         "{:?}",
         plan.lines
     );
@@ -1343,8 +1340,7 @@ fn an_owner_with_an_entry_outside_the_list_stays_excluded() {
 
 /// An auto package an included leaf pulls in is in the image unless the
 /// base image provides what the leaf needs: its unit keeps its
-/// `systemctl` line, excluded or not, guarded, since no install line
-/// names it.
+/// `systemctl` line, excluded or not, plain (decision 9).
 #[test]
 fn a_pulled_in_auto_package_keeps_its_unit() {
     for disposition in [Disposition::included(), Disposition::excluded()] {
@@ -1371,29 +1367,19 @@ fn a_pulled_in_auto_package_keeps_its_unit() {
             plan.lines
         );
         assert!(
-            guarded(&plan.lines, "enable", "cockpit.socket", "cockpit.socket"),
+            runs(&plan.lines, "enable", "cockpit.socket"),
             "{disposition:?}: {:?}",
             plan.lines
         );
     }
 }
 
-/// Whether the plan runs `systemctl <verb> -- <unit>` only if `file` is in
-/// the vendor unit directory, under the guard comment.
-fn guarded(lines: &[String], verb: &str, unit: &str, file: &str) -> bool {
-    let segment =
-        format!("if [ -e /usr/lib/systemd/system/{file} ]; then systemctl {verb} -- {unit}; fi");
-    lines.iter().any(|l| l.contains(&segment))
-        && lines.iter().any(|l| l == GUARDED_COMMANDS_COMMENT[0])
-}
-
 /// A snapshot from before the collector recorded `dep_closures` has only
 /// the leaf tree, which holds every package a leaf may install, so a
-/// package it pulls in is possible, not certain: its unit's command runs
-/// only if the unit file is in the image. With the closures it is the
-/// same: only a package an install line names is certain.
+/// package it pulls in is possible: its unit's command is plain, as it is
+/// with the closures.
 #[test]
-fn a_tree_only_snapshot_guards_a_pulled_in_packages_unit() {
+fn a_tree_only_snapshot_writes_a_pulled_in_packages_unit_plain() {
     let mut snap = leaf_snapshot(
         vec![
             added("cockpit", "x86_64", Disposition::included()),
@@ -1409,32 +1395,24 @@ fn a_tree_only_snapshot_guards_a_pulled_in_packages_unit() {
             Some("cockpit-ws"),
         )],
     );
-    assert!(guarded(
-        &render(&snap).lines,
-        "disable",
-        "cockpit.socket",
-        "cockpit.socket"
-    ));
+    assert!(runs(&render(&snap).lines, "disable", "cockpit.socket"));
     let rpm = snap.rpm.as_mut().expect("rpm");
     rpm.dep_closures = None;
     rpm.dep_alternatives = None;
     let plan = render(&snap);
     assert!(plan.omissions.is_empty(), "{:?}", plan.lines);
-    assert!(!acted_on(&plan.lines, "cockpit.socket"), "{:?}", plan.lines);
     assert!(
-        guarded(&plan.lines, "disable", "cockpit.socket", "cockpit.socket"),
+        runs(&plan.lines, "disable", "cockpit.socket"),
         "{:?}",
         plan.lines
     );
 }
 
-/// The guarded block: one comment, one `RUN`, each command in the plain
-/// block's order (enable, disable, mask; by kind, then name), joined by
-/// `&&` so a command that runs and fails still fails the build. A
-/// template instance waits for its template's file, and a name that needs
-/// quoting is quoted in both places.
+/// Units of packages dnf may or may not install join the certain ones in
+/// the one `RUN`, each verb's units by kind then name. A template instance
+/// is named as itself, and a name that needs quoting is quoted.
 #[test]
-fn the_guarded_commands_are_one_run_under_one_comment() {
+fn possible_units_join_the_one_run() {
     let instance = change_with(
         "worker@blue.service",
         UnitFragment::Vendor {
@@ -1488,26 +1466,214 @@ fn the_guarded_commands_are_one_run_under_one_comment() {
         .into_iter()
         .collect(),
     );
-    let lines = render(&snap).lines;
+    assert_eq!(
+        render(&snap).lines,
+        [
+            "RUN systemctl enable -- \\",
+            "        'a\\x2db.service' \\",
+            "        sshd.service \\",
+            "        worker@blue.service \\",
+            " && systemctl disable -- plugin.service",
+        ]
+    );
+}
+
+/// Whether `lines` run `systemctl <verb> -- <unit>`: the unit, quoted
+/// when it needs it, is an operand of a `<verb>` command inside a
+/// `systemctl` instruction, whose commands are joined by `&&`.
+fn runs(lines: &[String], verb: &str, unit: &str) -> bool {
+    let operand = shell_word(unit);
+    systemctl_instructions(lines).iter().any(|i| {
+        i.trim_start_matches("RUN ").split(" && ").any(|command| {
+            command
+                .trim()
+                .strip_prefix(&format!("systemctl {verb} -- "))
+                .is_some_and(|operands| operands.split_whitespace().any(|w| w == operand))
+        })
+    })
+}
+
+/// Decision 9: a unit whose package is only a dependency, which no install
+/// line names, is written plain in the `systemctl enable --` list. The
+/// Containerfile holds no `[ -e` test anywhere.
+#[test]
+fn dependency_unit_renders_plain() {
+    let mut snap = leaf_snapshot(
+        vec![
+            added("cockpit", "x86_64", Disposition::included()),
+            added("cockpit-ws", "x86_64", Disposition::included()),
+        ],
+        &["cockpit.x86_64"],
+        &["cockpit-ws.x86_64"],
+        serde_json::json!({ "cockpit.x86_64": ["cockpit-ws.x86_64"] }),
+        vec![state_change(
+            "cockpit.socket",
+            UnitState::Enabled,
+            Some(PresetDefault::Disable),
+            Some("cockpit-ws"),
+        )],
+    );
+    decide_host(&mut snap);
+    let plan = render(&snap);
+    assert!(plan.omissions.is_empty(), "{:?}", plan.lines);
+    assert!(
+        runs(&plan.lines, "enable", "cockpit.socket"),
+        "{:?}",
+        plan.lines
+    );
+    let containerfile = render_containerfile(&snap, None, None);
+    assert!(!containerfile.contains("[ -e"), "{containerfile}");
+}
+
+/// § 7.6: the section's commands are one `RUN`, joined by `&&`, in the
+/// order `set-default`, `enable`, `disable`, `mask`. A verb with one unit
+/// names it on its own line; a verb with more lists one per line.
+#[test]
+fn unit_state_one_run() {
+    use UnitState::{Disabled, Enabled, Masked};
+    let mut snap = units_snapshot(
+        vec![
+            change_with("kdump.service", vendor("kdump.service"), Masked),
+            change_with("myapp-report.timer", vendor("myapp-report.timer"), Enabled),
+            change_with("cockpit.socket", vendor("cockpit.socket"), Disabled),
+            change_with("nginx.service", vendor("nginx.service"), Enabled),
+            change_with("bluetooth.service", vendor("bluetooth.service"), Masked),
+            change_with("httpd.service", vendor("httpd.service"), Enabled),
+        ],
+        vec![],
+    );
+    let name: UnitName = "multi-user.target".to_owned().try_into().expect("a name");
+    let target = inspectah_core::types::units::TargetUnit::try_from(
+        UnitSubject::new(
+            name.clone(),
+            UnitFragment::Vendor {
+                file: name,
+                owning_package: Some("systemd".into()),
+            },
+        )
+        .expect("a subject"),
+    )
+    .expect("a target");
+    snap.units.as_mut().expect("units").default_target =
+        Some(inspectah_core::types::units::DefaultTarget {
+            target,
+            disposition: Disposition::included(),
+            aggregate: None,
+            values: None,
+        });
+    let expected = [
+        "RUN systemctl set-default -- multi-user.target \\",
+        " && systemctl enable -- \\",
+        "        httpd.service \\",
+        "        nginx.service \\",
+        "        myapp-report.timer \\",
+        " && systemctl disable -- cockpit.socket \\",
+        " && systemctl mask -- \\",
+        "        bluetooth.service \\",
+        "        kdump.service",
+    ];
+    assert_eq!(render(&snap).lines, expected);
+    let containerfile = render_containerfile(&snap, None, None);
+    assert_eq!(unit_state_section(&containerfile), expected);
+}
+
+/// Decision 9 keeps the declines: an excluded package nothing installed
+/// pulls in still declines its unit's command.
+#[test]
+fn excluded_package_still_declines() {
+    let mut snap = leaf_snapshot(
+        vec![
+            added("vim", "x86_64", Disposition::included()),
+            added("foo", "x86_64", Disposition::included()),
+        ],
+        &["vim.x86_64", "foo.x86_64"],
+        &[],
+        serde_json::json!({ "vim.x86_64": [], "foo.x86_64": [] }),
+        vec![state_change(
+            "foo.service",
+            UnitState::Enabled,
+            Some(PresetDefault::Disable),
+            Some("foo"),
+        )],
+    );
+    decide_host(&mut snap);
+    exclude_by_edit(&mut snap, "foo", "x86_64");
+    let plan = render(&snap);
+    assert_eq!(
+        plan.omissions
+            .iter()
+            .map(|o| (o.unit.as_str(), o.reason.clone()))
+            .collect::<Vec<_>>(),
+        vec![(
+            "foo.service",
+            OmissionReason::PackageExcluded {
+                package: "foo".into()
+            }
+        )]
+    );
+    assert!(
+        in_no_systemctl_instruction(&plan.lines, "foo.service"),
+        "{:?}",
+        plan.lines
+    );
+}
+
+/// § 7.6's weak-dependency comment, verbatim.
+const WEAK_DEPS_COMMENT: &str = "# Packages the source host had as weak dependencies may not \
+     reach the image, and a systemctl line for one of their units then fails.";
+
+/// A scan with one installed leaf, against a base that installs weak
+/// dependencies or does not.
+fn weak_deps_snapshot(installs_weak_deps: bool) -> InspectionSnapshot {
+    let mut snap = leaf_snapshot(
+        vec![added("app", "x86_64", Disposition::included())],
+        &["app.x86_64"],
+        &[],
+        serde_json::json!({ "app.x86_64": [] }),
+        vec![],
+    );
+    snap.baseline
+        .as_mut()
+        .expect("a baseline")
+        .installs_weak_deps = installs_weak_deps;
+    decide_host(&mut snap);
+    snap
+}
+
+/// A base that turns weak dependencies off gets one comment line, right
+/// above the install `RUN`.
+#[test]
+fn weak_deps_off_comment() {
+    let containerfile = render_containerfile(&weak_deps_snapshot(false), None, None);
+    let lines: Vec<&str> = containerfile.lines().collect();
     let at = lines
         .iter()
-        .position(|l| l == GUARDED_COMMANDS_COMMENT[0])
-        .unwrap_or_else(|| panic!("{lines:?}"));
-    assert_eq!(
-        lines[at..],
-        [
-            GUARDED_COMMANDS_COMMENT[0],
-            GUARDED_COMMANDS_COMMENT[1],
-            "RUN if [ -e '/usr/lib/systemd/system/a\\x2db.service' ]; then systemctl enable -- \
-             'a\\x2db.service'; fi && \\",
-            "    if [ -e /usr/lib/systemd/system/worker@.service ]; then systemctl enable -- \
-             worker@blue.service; fi && \\",
-            "    if [ -e /usr/lib/systemd/system/plugin.service ]; then systemctl disable -- \
-             plugin.service; fi",
-        ],
-        "{lines:?}"
+        .position(|l| *l == WEAK_DEPS_COMMENT)
+        .unwrap_or_else(|| panic!("no weak-dependency comment:\n{containerfile}"));
+    assert!(
+        lines[at + 1].starts_with("RUN dnf install"),
+        "{containerfile}"
     );
-    assert!(acted_on(&lines, "sshd.service"), "a certain unit is plain");
+    assert_eq!(
+        lines.iter().filter(|l| **l == WEAK_DEPS_COMMENT).count(),
+        1,
+        "{containerfile}"
+    );
+}
+
+/// A base that installs weak dependencies, every RHEL base today, gets no
+/// comment.
+#[test]
+fn weak_deps_on_no_comment() {
+    let containerfile = render_containerfile(&weak_deps_snapshot(true), None, None);
+    assert!(
+        containerfile.contains("RUN dnf install"),
+        "the fixture installs a package:\n{containerfile}"
+    );
+    assert!(
+        !containerfile.contains("weak dependencies"),
+        "{containerfile}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1913,12 +2079,12 @@ fn timer_descriptions(
     }
 }
 
-/// § 10.1: one `RUN` per verb (enable, disable, mask), each unit
-/// single-quoted on its own line after `--`, ordered by kind (service,
-/// socket, path, timer, target, slice, then the storage kinds) and then by
-/// name, whatever order the snapshot lists them in.
+/// § 10.1 and § 7.6: one `RUN` for every verb (enable, disable, mask),
+/// each verb's units ordered by kind (service, socket, path, timer,
+/// target, slice, then the storage kinds) and then by name, whatever order
+/// the snapshot lists them in.
 #[test]
-fn one_run_per_verb_with_units_in_kind_then_name_order() {
+fn one_run_with_units_in_kind_then_name_order() {
     use UnitState::{Disabled, Enabled, Masked};
     let snap = units_snapshot(
         vec![
@@ -1944,16 +2110,15 @@ fn one_run_per_verb_with_units_in_kind_then_name_order() {
         render(&snap).lines,
         [
             "RUN systemctl enable -- \\",
-            "    alpha.service \\",
-            "    zeta.service \\",
-            "    cockpit.socket \\",
-            "    myapp.path \\",
-            "    report.timer",
-            "RUN systemctl disable -- \\",
-            "    kdump.service",
-            "RUN systemctl mask -- \\",
-            "    bluetooth.service \\",
-            "    dev-hugepages.mount",
+            "        alpha.service \\",
+            "        zeta.service \\",
+            "        cockpit.socket \\",
+            "        myapp.path \\",
+            "        report.timer \\",
+            " && systemctl disable -- kdump.service \\",
+            " && systemctl mask -- \\",
+            "        bluetooth.service \\",
+            "        dev-hugepages.mount",
         ]
     );
 }
@@ -1997,10 +2162,7 @@ fn an_unrecorded_fragment_is_planned_only_with_an_owner() {
         let lines = render(&snap).lines;
         assert_eq!(
             lines,
-            [
-                format!("RUN systemctl {verb} -- \\"),
-                "    app.service".to_owned()
-            ],
+            [format!("RUN systemctl {verb} -- app.service")],
             "{state:?}"
         );
     }
@@ -2058,7 +2220,7 @@ fn t15_a_withheld_unit_file_declines_its_enable() {
     let lines = render(&snap).lines;
     assert_eq!(
         lines,
-        ["RUN systemctl enable -- \\", "    worker.service"],
+        ["RUN systemctl enable -- worker.service"],
         "control: the staged unit file carries its enable"
     );
 }
@@ -2109,7 +2271,7 @@ fn rule_5_reads_a_path_spelled_two_ways_as_one_file() {
     );
     assert_eq!(
         render(&control).lines,
-        ["RUN systemctl enable -- \\", "    sshd.service"]
+        ["RUN systemctl enable -- sshd.service"]
     );
 }
 
@@ -2226,14 +2388,7 @@ fn planned_unit_has_no_public_field_or_constructor() {
         .map(|l| l.trim())
         .filter(|l| !l.is_empty() && !l.starts_with("//"))
         .collect();
-    assert_eq!(
-        fields,
-        [
-            "name: UnitName,",
-            "action: UnitAction,",
-            "guard: Vec<String>,"
-        ]
-    );
+    assert_eq!(fields, ["name: UnitName,", "action: UnitAction,"]);
 
     let impls: Vec<usize> = lines
         .iter()
@@ -2332,10 +2487,7 @@ fn t12_a_protected_unit_is_never_disabled_or_masked() {
         );
         assert_eq!(
             render(&snap).lines,
-            [
-                "RUN systemctl enable -- \\".to_owned(),
-                format!("    {unit}")
-            ],
+            [format!("RUN systemctl enable -- {unit}")],
             "{unit}: the enable is carried"
         );
     }
@@ -2401,10 +2553,7 @@ fn t12_a_masked_tmp_mount_is_refused_and_its_other_states_are_carried() {
     ] {
         assert_eq!(
             render(&tmp(state)).lines,
-            [
-                format!("RUN systemctl {verb} -- \\"),
-                "    tmp.mount".to_owned()
-            ],
+            [format!("RUN systemctl {verb} -- tmp.mount")],
             "{verb}"
         );
     }
@@ -2418,7 +2567,7 @@ fn t12_a_masked_tmp_mount_is_refused_and_its_other_states_are_carried() {
     );
     assert_eq!(
         render(&hugepages).lines,
-        ["RUN systemctl mask -- \\", "    dev-hugepages.mount"]
+        ["RUN systemctl mask -- dev-hugepages.mount"]
     );
 }
 
@@ -2440,7 +2589,7 @@ fn t8_a_package_owned_mount_unit_acts_only_on_the_package_file() {
         let carried = units_snapshot(vec![change()], vec![]);
         assert_eq!(
             render(&carried).lines,
-            [format!("RUN systemctl {verb} -- \\"), format!("    {UNIT}")],
+            [format!("RUN systemctl {verb} -- {UNIT}")],
             "{verb}: the package's file"
         );
 
@@ -2514,7 +2663,7 @@ fn t16_a_mask_needs_its_path_free() {
     );
     assert_eq!(
         render(&control).lines,
-        ["RUN systemctl mask -- \\", "    kdump.service"]
+        ["RUN systemctl mask -- kdump.service"]
     );
 }
 
@@ -2677,7 +2826,7 @@ fn a_masked_unit_withholds_a_generated_unit_of_its_name() {
             vec![(PATH, "")],
         )
     };
-    let mask_lines = ["RUN systemctl mask -- \\".to_owned(), format!("    {UNIT}")];
+    let mask_lines = [format!("RUN systemctl mask -- {UNIT}")];
 
     let with_generated = with_generated_cron_backup(masked());
     assert_eq!(
@@ -2783,10 +2932,7 @@ fn an_imported_local_row_over_a_mask_file_is_not_enabled_against_a_generated_fil
     assert!(declined_of(&control).is_empty());
     assert_eq!(
         render(&control).lines,
-        [
-            "RUN systemctl enable -- \\".to_owned(),
-            format!("    {UNIT}")
-        ]
+        [format!("RUN systemctl enable -- {UNIT}")]
     );
     assert_eq!(
         generated_declined_of(&control),
@@ -3558,8 +3704,7 @@ fn mount_advisories_render_in_the_unit_state_section_after_its_commands() {
     ));
     let expected = [
         FIXME.to_owned(),
-        "RUN systemctl enable -- \\".to_owned(),
-        "    var-lib-pkg.mount".to_owned(),
+        "RUN systemctl enable -- var-lib-pkg.mount".to_owned(),
         advisory_fact("srv.mount", "enabled"),
         FILE_STAGED_LINE.to_owned(),
         var_symlink_line("/srv"),
@@ -3665,7 +3810,7 @@ fn an_excluded_runtime_updater_is_named_in_an_omitted_line() {
         let snap = units_snapshot(vec![row(unit, state, true)], vec![]);
         assert_eq!(
             render(&snap).lines,
-            [format!("RUN systemctl {verb} -- \\"), format!("    {unit}")],
+            [format!("RUN systemctl {verb} -- {unit}")],
             "{unit} included"
         );
     }
@@ -3846,7 +3991,7 @@ fn t34_a_mask_follows_its_package() {
     const OWNER: &str = "kexec-tools";
     let masked =
         |unit: &str, fragment: UnitFragment| change_with(unit, fragment, UnitState::Masked);
-    let mask_line = |unit: &str| vec!["RUN systemctl mask -- \\".to_owned(), format!("    {unit}")];
+    let mask_line = |unit: &str| vec![format!("RUN systemctl mask -- {unit}")];
 
     let excluded = mask_snapshot(
         &["bash"],

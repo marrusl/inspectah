@@ -4080,13 +4080,10 @@ fn an_unrecorded_row_follows_the_package_that_owns_its_file() {
     assert_eq!(fragment(row), owner);
     assert_eq!(row.disposition, Disposition::included(), "base image owner");
     // These hosts have no base image list, so dnf may or may not install
-    // the owner: the enable is planned, guarded by the vendor file.
+    // the owner: the enable is planned, plain (decision 9).
     let lines = unit_lines(&fleet);
     assert!(
-        lines.contains(
-            &"RUN if [ -e /usr/lib/systemd/system/app.service ]; then systemctl enable -- app.service; fi"
-                .to_owned()
-        ),
+        lines.contains(&"RUN systemctl enable -- app.service".to_owned()),
         "base image owner: {lines:?}"
     );
 
@@ -4099,7 +4096,7 @@ fn an_unrecorded_row_follows_the_package_that_owns_its_file() {
     // The owner is certainly installed: a plain enable.
     assert_eq!(
         unit_lines(&fleet),
-        ["RUN systemctl enable -- \\", "    app.service"],
+        ["RUN systemctl enable -- app.service"],
         "named owner"
     );
 

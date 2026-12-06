@@ -6043,7 +6043,11 @@ async fn the_default_target_row_toggles_its_set_default_line() {
             "declined": null,
         })
     );
-    assert!(preview_of(&json).lines().any(|l| l == SET_DEFAULT));
+    assert!(
+        preview_of(&json)
+            .lines()
+            .any(|l| l.trim_end_matches(" \\") == SET_DEFAULT)
+    );
 
     let item = serde_json::json!({"kind": "DefaultTarget"});
     let (status, body) = set_include(&app, item.clone(), false).await;
@@ -6056,7 +6060,11 @@ async fn the_default_target_row_toggles_its_set_default_line() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, json) = get_json(&app, "/api/view").await;
     assert_eq!(json["default_target"]["disposition"]["include"], true);
-    assert!(preview_of(&json).lines().any(|l| l == SET_DEFAULT));
+    assert!(
+        preview_of(&json)
+            .lines()
+            .any(|l| l.trim_end_matches(" \\") == SET_DEFAULT)
+    );
 
     let none = scanned_app(default_target_host(None));
     let (_, json) = get_json(&none, "/api/view").await;

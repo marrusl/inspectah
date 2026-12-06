@@ -1125,76 +1125,23 @@ pub fn systemctl_instructions(containerfile: &str) -> Vec<String> {
     instructions
 }
 
-/// Whether a `RUN systemctl <verb> --` instruction in `containerfile`
-/// names `unit` as one of its operands after `--`, quoted when it needs it.
+/// Whether a `systemctl <verb> --` command in `containerfile` names
+/// `unit` as one of its operands after `--`, quoted when it needs it. The
+/// unit state section's `RUN` joins its commands with `&&`.
 pub fn acts(containerfile: &str, verb: &str, unit: &str) -> bool {
-    let prefix = format!("RUN systemctl {verb} -- ");
+    let prefix = format!("systemctl {verb} -- ");
     let operand = shell_word(unit);
     systemctl_instructions(containerfile).iter().any(|i| {
-        i.strip_prefix(&prefix)
-            .is_some_and(|operands| operands.split_whitespace().any(|w| w == operand))
+        i.trim()
+            .trim_start_matches("RUN ")
+            .split(" && ")
+            .any(|command| {
+                command
+                    .trim()
+                    .strip_prefix(&prefix)
+                    .is_some_and(|operands| operands.split_whitespace().any(|w| w == operand))
+            })
     })
-}
-
-/// Every guarded `systemctl` command in `containerfile`, as
-/// `(verb, unit, files)`: each `if [ -e <file> ] [&& [ -e <file> ]...];
-/// then systemctl <verb> -- <unit>; fi` of a `RUN if` instruction, the
-/// operands unquoted and the files it tests joined by a space.
-pub fn guarded_commands(containerfile: &str) -> Vec<(String, String, String)> {
-    let unquote = |w: &str| {
-        w.strip_prefix('\'')
-            .and_then(|w| w.strip_suffix('\''))
-            .unwrap_or(w)
-            .to_owned()
-    };
-    systemctl_instructions(containerfile)
-        .iter()
-        .filter_map(|i| i.trim().strip_prefix("RUN "))
-        .filter(|body| body.starts_with("if "))
-        .flat_map(|body| {
-            let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
-            body.split("; fi")
-                .map(|segment| segment.trim().trim_start_matches("&&").trim().to_owned())
-                .filter(|segment| !segment.is_empty())
-                .map(|segment| {
-                    let (tests, command) = segment
-                        .strip_prefix("if ")
-                        .and_then(|s| s.split_once("; then systemctl "))
-                        .unwrap_or_else(|| panic!("not a guarded command: {segment:?}"));
-                    let files: Vec<String> = tests
-                        .split(" && ")
-                        .map(|test| {
-                            test.strip_prefix("[ -e ")
-                                .and_then(|t| t.strip_suffix(" ]"))
-                                .map(unquote)
-                                .unwrap_or_else(|| panic!("not a file test: {test:?}"))
-                        })
-                        .collect();
-                    let (verb, unit) = command
-                        .split_once(" -- ")
-                        .unwrap_or_else(|| panic!("not a guarded command: {segment:?}"));
-                    (verb.to_owned(), unquote(unit), files.join(" "))
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-/// Whether `containerfile` runs `systemctl <verb> -- <unit>` only if the
-/// unit's vendor file is in the image ([`guarded_commands`]).
-pub fn guards(containerfile: &str, verb: &str, unit: &str) -> bool {
-    guarded_commands(containerfile)
-        .iter()
-        .any(|(v, u, _)| v == verb && u == unit)
-}
-
-/// Whether `containerfile` carries `systemctl <verb> -- <unit>`, plain
-/// ([`acts`]) or guarded by its unit file ([`guards`]). For a test about
-/// whether a command is carried at all: which form it takes is the
-/// presence tiers' call, and a host with no baseline cannot show that the
-/// base image ships a unit's package, so its command is guarded.
-pub fn carries(containerfile: &str, verb: &str, unit: &str) -> bool {
-    acts(containerfile, verb, unit) || guards(containerfile, verb, unit)
 }
 
 /// Whether `unit`'s name appears in no `systemctl` instruction of

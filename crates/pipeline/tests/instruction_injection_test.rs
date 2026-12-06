@@ -902,14 +902,9 @@ fn unit_state_operands_are_quoted_only_when_needed_after_the_end_of_options() {
         ] {
             let output = service(unit, state);
             let lines: Vec<&str> = output.split(LINE_TERMINATORS).collect();
-            let at = lines
-                .iter()
-                .position(|l| *l == format!("RUN systemctl {verb} -- \\"))
-                .unwrap_or_else(|| panic!("{unit} {verb}: no RUN line\n{output}"));
-            assert_eq!(
-                lines[at + 1],
-                format!("    {operand}"),
-                "{unit} {verb}\n{output}"
+            assert!(
+                lines.contains(&format!("RUN systemctl {verb} -- {operand}").as_str()),
+                "{unit} {verb}: no RUN line\n{output}"
             );
         }
         // The operand reaches the command as the unit's own name.
@@ -986,7 +981,7 @@ fn operands_render_benign_values() {
         ),
         (
             service("httpd.service", UnitState::Enabled),
-            "    httpd.service",
+            "RUN systemctl enable -- httpd.service",
         ),
     ];
     for (out, line) in cases {

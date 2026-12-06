@@ -30,8 +30,7 @@ use super::configtree::{
     staged_unit_file,
 };
 use super::not_carried::{
-    FleetDrops, NOT_CARRIED_REASON, VENDOR_UNIT_DIR, default_carried_unit_owners,
-    not_carried_packages,
+    FleetDrops, NOT_CARRIED_REASON, default_carried_unit_owners, not_carried_packages,
 };
 use super::repo_enabling::{RepoEnablingExport, repo_enabling_export};
 use super::repoless::{InstallRepos, PackageRoute, route_for};
@@ -185,9 +184,7 @@ pub(crate) fn installs_on_its_own_route(
 enum Reach {
     /// What installing it certainly installs: its `dep_closures` entry.
     /// The `/var` evidence's presence claim rests on this, since it is
-    /// installed whatever else the export leaves out. A unit command's
-    /// does not: only a package the export names is certain there
-    /// ([`ExportInstalls::certain`]).
+    /// installed whatever else the export leaves out.
     Certain,
     /// Everything installing it may install: its `dep_closures` and
     /// `dep_alternatives` entries. An absence claim rests on this, since
@@ -428,24 +425,16 @@ pub(crate) fn every_installed_package_has_a_closure(
 /// What the export puts in the image from `packages_added`, by
 /// `name.arch` id, as far as the recorded dependencies show.
 ///
-/// The unit plan writes a package's unit commands plain only when it is
-/// in `certain`, and omits them only when it is outside `possible`;
-/// between the two, each command runs only if the unit file is there
-/// (Mark Russell, 2026-11-21). So `certain` has to be right in one
-/// direction only: a package it leaves out is guarded, never lost.
+/// The unit plan omits a package's unit commands only when it is outside
+/// `possible`, and writes them plain otherwise (decision 9 of the
+/// Containerfile simplification spec, Mark Russell, 2026-12-05).
 #[derive(Debug, Default)]
 pub(crate) struct ExportInstalls {
-    /// Certainly installed: every package the Containerfile names on an
+    /// Possibly installed: every package the Containerfile names on an
     /// install line ([`named_on_install_line`], and the disabled-repo
-    /// transaction), and nothing else (Mark Russell, 2026-11-21). A
-    /// package present only as another's dependency is not: the base
-    /// image may provide what it is needed for through a package the
-    /// source host never had, and dnf then leaves it out.
-    pub(crate) certain: std::collections::HashSet<String>,
-    /// Possibly installed: `certain`, every included package, and
-    /// everything one of them may pull in
-    /// ([`possibly_pulled_in_by_included`]). A package outside it is
-    /// certainly absent.
+    /// transaction), every included package, and everything one of them
+    /// may pull in ([`possibly_pulled_in_by_included`]). A package outside
+    /// it is certainly absent.
     pub(crate) possible: std::collections::HashSet<String>,
 }
 
@@ -471,21 +460,16 @@ pub(crate) fn export_installs(snap: &InspectionSnapshot, repos: &InstallRepos) -
         .map(id_of)
         .collect();
     let selection = InstallLineSelection::of(snap, rpm, repos);
-    let mut certain = std::collections::HashSet::new();
     for pkg in &rpm.packages_added {
         let id = id_of(pkg);
-        if pkg.disposition.is_included() {
-            possible.insert(id.clone());
-        }
         let named = from_disabled_repo.contains(&id)
             || (installs_on_its_own_route(rpm, repos, pkg)
                 && named_on_install_line(rpm, repos, pkg, &id, &selection));
-        if named {
-            certain.insert(id);
+        if named || pkg.disposition.is_included() {
+            possible.insert(id);
         }
     }
-    possible.extend(certain.iter().cloned());
-    ExportInstalls { certain, possible }
+    ExportInstalls { possible }
 }
 
 /// What the Containerfile's package selection reads beyond the package
@@ -520,11 +504,10 @@ impl InstallLineSelection {
 /// or from its disabled repo when it is locked, anaconda-sourced, a
 /// carried unit owner no installed leaf brings, or a leaf (every package,
 /// with no leaf data). That is `packages_section_lines`' selection less
-/// refine's `original_includes`, which the plan does not see: an auto
-/// package an operator includes by hand is named there but not here, so
-/// its unit commands, and its dependencies', are guarded rather than
-/// plain. The disabled-repo transaction's dependencies are counted by
-/// [`export_installs`].
+/// refine's `original_includes`, which the plan does not see; an auto
+/// package an operator includes by hand is possible all the same, as
+/// every included package is. The disabled-repo transaction's
+/// dependencies are counted by [`export_installs`].
 fn named_on_install_line(
     rpm: &RpmSection,
     repos: &InstallRepos,
@@ -923,7 +906,6 @@ pub enum AdvisoryReason {
 pub struct PlannedUnit {
     name: UnitName,
     action: UnitAction,
-    guard: Vec<String>,
 }
 
 impl PlannedUnit {
@@ -936,16 +918,6 @@ impl PlannedUnit {
     pub fn action(&self) -> UnitAction {
         self.action
     }
-
-    /// The unit files, as absolute paths, the command waits for: the
-    /// command runs only if every one is in the image
-    /// ([`systemctl_lines`]). The unit's vendor file, when dnf may or may
-    /// not install its package, and for a timer's `enable`, its trigger's
-    /// file when dnf may or may not install the package that ships it
-    /// ([`timer_trigger_check`]). Empty for a command that always runs.
-    pub fn guard(&self) -> &[String] {
-        &self.guard
-    }
 }
 
 /// The default target the plan sets (§ 10.5). Built only by
@@ -954,19 +926,12 @@ impl PlannedUnit {
 #[derive(Debug, PartialEq, Eq)]
 pub struct PlannedTarget {
     name: TargetUnitName,
-    guard: Vec<String>,
 }
 
 impl PlannedTarget {
     /// The target `set-default` names.
     pub fn name(&self) -> &TargetUnitName {
         &self.name
-    }
-
-    /// The unit files `set-default` waits for, as
-    /// [`PlannedUnit::guard`].
-    pub fn guard(&self) -> &[String] {
-        &self.guard
     }
 }
 
@@ -1127,7 +1092,6 @@ fn plan_generated(snap: &InspectionSnapshot, staged: &StagedWrites<'_>, plan: &m
                 Ok(()) => plan.scheduled.push(PlannedUnit {
                     name: unit,
                     action: UnitAction::Enable,
-                    guard: Vec::new(),
                 }),
                 Err(reason) => plan.generated_declined.push(GeneratedDecline {
                     source: GeneratedSource::Cron {
@@ -1151,7 +1115,6 @@ fn plan_generated(snap: &InspectionSnapshot, staged: &StagedWrites<'_>, plan: &m
             Ok(()) => plan.workloads.push(PlannedUnit {
                 name: unit,
                 action: UnitAction::Enable,
-                guard: Vec::new(),
             }),
             Err(reason) => plan.generated_declined.push(GeneratedDecline {
                 source: GeneratedSource::FlatpakProvisioning,
@@ -1166,95 +1129,21 @@ fn plan_generated(snap: &InspectionSnapshot, staged: &StagedWrites<'_>, plan: &m
 enum PresenceDecision {
     /// Decline: the owning package is certainly absent from the image.
     Omit(OmissionReason),
-    /// Keep the unit; optionally attach advisory reasons. `guard` is the
-    /// vendor file the command waits for when the package may or may not
-    /// be installed ([`PlannedUnit::guard`]), empty when it certainly is.
-    Emit {
-        advisory_reasons: Option<(String, Vec<AdvisoryReason>)>,
-        guard: Vec<String>,
-    },
+    /// Keep the unit's command, plain; optionally attach advisory reasons.
+    Emit(Option<(String, Vec<AdvisoryReason>)>),
 }
 
-impl PresenceDecision {
-    /// Keep the unit's command plain: its package is certainly installed,
-    /// or it has none.
-    fn certain(advisory_reasons: Option<(String, Vec<AdvisoryReason>)>) -> Self {
-        Self::Emit {
-            advisory_reasons,
-            guard: Vec::new(),
-        }
-    }
-
-    /// Keep the unit's command, run only if its vendor file is in the
-    /// image ([`vendor_file`]).
-    fn uncertain(
-        unit: &CarriedUnit,
-        advisory_reasons: Option<(String, Vec<AdvisoryReason>)>,
-    ) -> Self {
-        Self::Emit {
-            advisory_reasons,
-            guard: vendor_file(unit)
-                .map(|file| format!("{VENDOR_UNIT_DIR}/{}", file.as_str()))
-                .into_iter()
-                .collect(),
-        }
-    }
-}
-
-/// The file under `/usr/lib/systemd/system` a unit's package ships for it:
-/// a `Vendor` fragment's file (the unit's own name, or its template's) or
-/// a package-owned storage unit's name. `None` for every other unit, whose
-/// command does not depend on a package ([`needs_its_package`]), so the
-/// presence tiers never ask.
-fn vendor_file(unit: &CarriedUnit) -> Option<UnitName> {
-    match unit {
-        CarriedUnit::PackagedStorage(storage) => Some(storage.name().as_unit_name().clone()),
-        CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {
-            UnitFragment::Vendor { file, .. } => Some(file.clone()),
-            UnitFragment::Unrecorded { owner: Some(owner) } => Some(owner.file.clone()),
-            UnitFragment::Shadowed { .. }
-            | UnitFragment::Local { .. }
-            | UnitFragment::Absent
-            | UnitFragment::Unrecorded { owner: None } => None,
-        },
-    }
-}
-
-/// The comment written once above the guarded commands.
-pub const GUARDED_COMMANDS_COMMENT: [&str; 2] = [
-    "# dnf may or may not install the packages these units come from, so each",
-    "# command runs only if the unit files it tests are in the image.",
-];
-
-/// One guarded command: `systemctl <verb> -- <unit>`, run only if every
-/// one of `files` is in the image, `[ -e <file> ]` for each joined by
-/// `&&`. A plain file test, not `systemctl cat` or `is-enabled`: no
-/// service manager runs during an image build, where `systemctl cat`
-/// fails for a unit that is there, and `is-enabled` exits nonzero for a
-/// disabled unit and a missing one alike.
-fn guarded_command(verb: &str, unit: &UnitName, files: &[String]) -> String {
-    let tests: Vec<String> = files
-        .iter()
-        .map(|file| format!("[ -e {} ]", shell_word(file)))
-        .collect();
-    format!(
-        "if {}; then systemctl {verb} -- {}; fi",
-        tests.join(" && "),
-        shell_word(unit.as_str())
-    )
-}
-
-/// `RUN systemctl set-default --` for `default_target` on one line, then
-/// one `RUN systemctl <verb> --` per verb, enable then disable then mask,
-/// each unit on its own continuation line, ordered by kind
-/// and then by name (§ 10.1). Takes only a [`PlannedTarget`] and
-/// [`PlannedUnit`]s, which only [`plan_units`] builds.
+/// The unit state section's commands in one `RUN`, joined by `&&`, in
+/// § 10.1's order: `set-default --` for `default_target`, then one
+/// `systemctl <verb> --` per verb, enable then disable then mask, its
+/// units ordered by kind and then by name. A verb with one unit names it
+/// on the command's line; a verb with more lists each on its own
+/// continuation line. Takes only a [`PlannedTarget`] and [`PlannedUnit`]s,
+/// which only [`plan_units`] builds.
 ///
-/// The commands with a guard follow, under [`GUARDED_COMMANDS_COMMENT`],
-/// in one `RUN`: one `if [ -e <file> ]; then systemctl <verb> -- <unit>;
-/// fi` each, with one `[ -e <file> ]` test per guard file, in the same
-/// order, joined by `&&` so a command that runs and fails still fails the
-/// build.
+/// Every command is plain (decision 9 of the Containerfile
+/// simplification spec): a package the host had is assumed to reach the
+/// image, and if dnf does not bring it, the build fails at `systemctl`.
 ///
 /// Each name goes through [`shell_word`], which leaves it bare unless it
 /// holds a byte the shell would read, in practice the `\` of an escaped
@@ -1265,61 +1154,55 @@ pub fn systemctl_lines(
     default_target: Option<&PlannedTarget>,
     units: &[PlannedUnit],
 ) -> Vec<String> {
-    let mut lines: Vec<String> = default_target
-        .filter(|target| target.guard.is_empty())
+    // Each command is its lines, the first without its `RUN` or `&&`
+    // lead, none ending in its continuation.
+    let mut commands: Vec<Vec<String>> = default_target
         .map(|target| {
-            format!(
-                "RUN systemctl set-default -- {}",
+            vec![format!(
+                "systemctl set-default -- {}",
                 shell_word(target.name.as_unit_name().as_str())
-            )
+            )]
         })
         .into_iter()
         .collect();
-    let mut guarded: Vec<String> = default_target
-        .filter(|target| !target.guard.is_empty())
-        .map(|target| guarded_command("set-default", target.name.as_unit_name(), &target.guard))
-        .into_iter()
-        .collect();
     for action in [UnitAction::Enable, UnitAction::Disable, UnitAction::Mask] {
-        let mut of_verb: Vec<&PlannedUnit> = units.iter().filter(|u| u.action == action).collect();
-        of_verb.sort_by(|a, b| (a.name.kind(), &a.name).cmp(&(b.name.kind(), &b.name)));
-        let verb = action.to_string();
-        guarded.extend(
-            of_verb
-                .iter()
-                .filter(|u| !u.guard.is_empty())
-                .map(|u| guarded_command(&verb, &u.name, &u.guard)),
-        );
-        let names: Vec<&UnitName> = of_verb
+        let mut names: Vec<&UnitName> = units
             .iter()
-            .filter(|u| u.guard.is_empty())
+            .filter(|u| u.action == action)
             .map(|u| &u.name)
             .collect();
-        if names.is_empty() {
-            continue;
+        names.sort_by(|a, b| (a.kind(), *a).cmp(&(b.kind(), *b)));
+        match names.as_slice() {
+            [] => {}
+            [name] => commands.push(vec![format!(
+                "systemctl {action} -- {}",
+                shell_word(name.as_str())
+            )]),
+            _ => commands.push(
+                std::iter::once(format!("systemctl {action} --"))
+                    .chain(
+                        names
+                            .iter()
+                            .map(|name| format!("        {}", shell_word(name.as_str()))),
+                    )
+                    .collect(),
+            ),
         }
-        lines.push(format!("RUN systemctl {action} -- \\"));
-        let last = names.len() - 1;
-        for (i, name) in names.into_iter().enumerate() {
-            let operand = shell_word(name.as_str());
-            lines.push(if i < last {
-                format!("    {operand} \\")
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for (i, command) in commands.into_iter().enumerate() {
+        let lead = if i == 0 { "RUN" } else { " &&" };
+        for (j, line) in command.into_iter().enumerate() {
+            lines.push(if j == 0 {
+                format!("{lead} {line}")
             } else {
-                format!("    {operand}")
+                line
             });
         }
     }
-    if !guarded.is_empty() {
-        lines.extend(GUARDED_COMMANDS_COMMENT.iter().map(|l| (*l).to_owned()));
-        let last = guarded.len() - 1;
-        for (i, command) in guarded.into_iter().enumerate() {
-            let lead = if i == 0 { "RUN" } else { "   " };
-            lines.push(if i < last {
-                format!("{lead} {command} && \\")
-            } else {
-                format!("{lead} {command}")
-            });
-        }
+    let last = lines.len().saturating_sub(1);
+    for line in &mut lines[..last] {
+        line.push_str(" \\");
     }
     lines
 }
@@ -2481,19 +2364,16 @@ fn rule_5_file(
 ///    else providing it ([`trigger_presence`]), else
 ///    [`OmissionReason::TimerTriggerNotStaged`].
 ///
-/// `Ok` holds the files the enable must also wait for: a trigger only a
-/// package ships that dnf may or may not install is provided only if that
-/// package's file is in the image, so the enable is guarded by it
-/// ([`PlannedUnit::guard`]). The enable is plain only when every trigger
-/// is staged or comes from a package certainly in the image.
+/// A trigger a package ships is taken to be in the image whenever that
+/// package may be (decision 9 of the Containerfile simplification spec).
 fn timer_trigger_check(
     snap: &InspectionSnapshot,
     timer: &UnitName,
     presence: Option<&Presence<'_>>,
     staged: &StagedWrites<'_>,
-) -> Result<Vec<String>, OmissionReason> {
+) -> Result<(), OmissionReason> {
     if timer.kind() != UnitKind::Ordinary(OrdinaryKind::Timer) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let stem = timer
         .as_str()
@@ -2514,7 +2394,6 @@ fn timer_trigger_check(
     if recorded.is_empty() {
         return Err(OmissionReason::TimerTriggerUnresolved);
     }
-    let mut guard = Vec::new();
     for description in recorded {
         if let Some(path) = description
             .trigger_drop_ins
@@ -2526,31 +2405,21 @@ fn timer_trigger_check(
         let TimerTrigger::Unit(trigger) = &description.trigger else {
             return Err(OmissionReason::TimerTriggerUnresolved);
         };
-        match trigger_presence(snap, trigger, presence, staged) {
-            TriggerPresence::Provided => {}
-            TriggerPresence::IfPackaged(file) => {
-                if !guard.contains(&file) {
-                    guard.push(file);
-                }
-            }
-            TriggerPresence::Missing => {
-                return Err(OmissionReason::TimerTriggerNotStaged {
-                    trigger: trigger.clone(),
-                });
-            }
+        if trigger_presence(snap, trigger, presence, staged) == TriggerPresence::Missing {
+            return Err(OmissionReason::TimerTriggerNotStaged {
+                trigger: trigger.clone(),
+            });
         }
     }
-    Ok(guard)
+    Ok(())
 }
 
 /// Whether the image has a timer's trigger ([`trigger_presence`]).
+#[derive(PartialEq, Eq)]
 enum TriggerPresence {
-    /// Staged, shipped by a package certainly in the image, or not known
+    /// Staged, shipped by a package that may be in the image, or not known
     /// to hang on anything the export decides.
     Provided,
-    /// Shipped only by a package dnf may or may not install: provided
-    /// when this file, an absolute path, is in the image.
-    IfPackaged(String),
     /// A local unit the image lacks.
     Missing,
 }
@@ -2564,13 +2433,11 @@ enum TriggerPresence {
 /// and no package that may be in the image owns the config entry. A staged
 /// generated unit of the name is a staged file at the path.
 ///
-/// A package that owns the config entry provides it, plainly when it is
-/// certainly in the image, else [`TriggerPresence::IfPackaged`] with the
-/// entry's path: when its presence cannot be decided (no baseline), it is
-/// taken to be possible, as the presence tiers take an unproved absence.
-/// A vendor trigger recorded by a state change, `Vendor` or a
-/// package-owned storage unit, is [`TriggerPresence::IfPackaged`] by its
-/// vendor file unless its owner is certainly in the image. A full shadow,
+/// A package that owns the config entry and may be in the image provides
+/// it: when its presence cannot be decided (no baseline), it is taken to
+/// be possible, as the presence tiers take an unproved absence. A vendor
+/// trigger recorded by a state change, `Vendor` or a package-owned
+/// storage unit, is provided by its package. A full shadow,
 /// a `Shadowed` state change or a drop-in row at the path, is provided:
 /// the vendor file loads whatever the export does with the shadow. The
 /// file of an instance trigger is its template's unless the snapshot holds
@@ -2588,7 +2455,6 @@ fn trigger_presence(
     let Ok(dest) = Destination::new(&path) else {
         return TriggerPresence::Provided;
     };
-    let certain = |package: &str| presence.is_none_or(|p| p.certain.contains(package));
     let possible = |package: &str| {
         presence.is_none_or(|p| p.baseline_unavailable || p.possible.contains(package))
     };
@@ -2598,15 +2464,8 @@ fn trigger_presence(
         .iter()
         .flat_map(|u| &u.state_changes)
         .find(|sc| sc.unit().name() == trigger);
-    if let Some(sc) = change
-        && let Some(file) = vendor_file(sc.unit())
-    {
-        return match sc.unit().owning_package() {
-            Some(owner) if !certain(owner) => {
-                TriggerPresence::IfPackaged(format!("{VENDOR_UNIT_DIR}/{}", file.as_str()))
-            }
-            _ => TriggerPresence::Provided,
-        };
+    if change.is_some_and(|sc| needs_its_package(sc.unit())) {
+        return TriggerPresence::Provided;
     }
     let shadowed = change.is_some_and(|sc| {
         matches!(
@@ -2631,11 +2490,8 @@ fn trigger_presence(
         .iter()
         .filter_map(|f| f.package.as_deref())
         .collect();
-    if owners.iter().any(|owner| certain(owner)) {
-        return TriggerPresence::Provided;
-    }
     if owners.iter().any(|owner| possible(owner)) {
-        return TriggerPresence::IfPackaged(path);
+        return TriggerPresence::Provided;
     }
     let local_change = change.is_some_and(|sc| {
         matches!(
@@ -3087,13 +2943,14 @@ fn lexically_under(path: &str, at: &Destination) -> bool {
 // classify_service_presence: the tiered suppression model
 // ---------------------------------------------------------------------------
 
-/// Determine whether a unit's command is written plain, written so it runs
-/// only if the unit file is in the image, or omitted, and whether it
-/// carries advisory annotations (Mark Russell, 2026-11-21).
+/// Determine whether a unit's command is written plain or omitted, and
+/// whether it carries advisory annotations (Mark Russell, 2026-11-21).
+/// Every command written is plain (decision 9 of the Containerfile
+/// simplification spec, Mark Russell, 2026-12-05): a package the host had
+/// is assumed to reach the image.
 ///
-/// The plan does not predict dnf's solver. It reads two sets
-/// ([`Presence`]): the packages certainly in the image and those that may
-/// be. Evaluated in order:
+/// The plan does not predict dnf's solver. It reads the packages that may
+/// be in the image ([`Presence`]). Evaluated in order:
 ///
 /// 1. `owning_package: None` → plain (an unknown owner).
 /// 2. The owner certainly in the image: the baseline ships it, or the
@@ -3102,15 +2959,13 @@ fn lexically_under(path: &str, at: &Destination) -> bool {
 /// 3. The owner possibly in the image: an entry is included but not
 ///    named (an auto package kept as one provider dnf may pick, one an
 ///    operator included by hand, one rendered only as a manual step), or
-///    an installed package may pull it in, its only provider on the
-///    source host included, since the base image may provide the same
-///    thing → guarded. When in doubt, a package is possible, never
-///    absent.
+///    an installed package may pull it in → plain. When in doubt, a
+///    package is possible, never absent.
 /// 4. The owner in `packages_added`, every entry excluded and nothing
 ///    installed may pull it in → Omit with `OmissionReason::NotCarried`
 ///    when every entry of the name is in `not_carried`, else
 ///    `OmissionReason::PackageExcluded`.
-/// 5. Not found anywhere, no baseline → guarded, with
+/// 5. Not found anywhere, no baseline → plain, with
 ///    `BaselineUnavailable`.
 /// 6. Not found anywhere, baseline available → Omit with
 ///    `OmissionReason::NotInTargetImage`.
@@ -3120,7 +2975,7 @@ fn lexically_under(path: &str, at: &Destination) -> bool {
 /// baseline) to whatever command is written.
 fn classify_service_presence(unit: &CarriedUnit, presence: &Presence<'_>) -> PresenceDecision {
     let Some(owner) = unit.owning_package() else {
-        return PresenceDecision::certain(None);
+        return PresenceDecision::Emit(None);
     };
     let entries: Vec<&PackageEntry> = presence
         .rpm
@@ -3141,20 +2996,17 @@ fn classify_service_presence(unit: &CarriedUnit, presence: &Presence<'_>) -> Pre
         }
         (owner.to_owned(), reasons)
     });
-    if presence.certain.contains(owner) {
-        return PresenceDecision::certain(advisory);
-    }
     if presence.possible.contains(owner) {
-        return PresenceDecision::uncertain(unit, advisory);
+        return PresenceDecision::Emit(advisory);
     }
     if !entries.is_empty() {
         return PresenceDecision::Omit(excluded_reason(owner, &entries, &presence.not_carried));
     }
     if presence.baseline_unavailable {
-        PresenceDecision::uncertain(
-            unit,
-            Some((owner.to_owned(), vec![AdvisoryReason::BaselineUnavailable])),
-        )
+        PresenceDecision::Emit(Some((
+            owner.to_owned(),
+            vec![AdvisoryReason::BaselineUnavailable],
+        )))
     } else {
         PresenceDecision::Omit(OmissionReason::NotInTargetImage {
             package: owner.to_owned(),
@@ -3185,24 +3037,19 @@ fn excluded_reason(
 
 /// The presence decision for an aggregate snapshot.
 ///
-/// A certain owner is plain, as on one host. An owner with entries, every
-/// one excluded and none possibly installed, is omitted, `NotCarried` when
-/// the not-carried list names every entry. So is one no host added and
-/// the baseline does not name ([`FleetDrops`]), as `NotInTargetImage`.
-/// Every other owner is possible, and its command is guarded: a package
-/// only some hosts have cannot show that another host's package will not
-/// take its dependency's place.
+/// An owner with entries, every one excluded and none possibly installed,
+/// is omitted, `NotCarried` when the not-carried list names every entry.
+/// So is one no host added and the baseline does not name
+/// ([`FleetDrops`]), as `NotInTargetImage`. Every other owner is plain, as
+/// on one host.
 fn aggregate_presence(
     unit: &CarriedUnit,
     presence: &Presence<'_>,
     fleet: &FleetPresence<'_>,
 ) -> PresenceDecision {
     let Some(owner) = unit.owning_package() else {
-        return PresenceDecision::certain(None);
+        return PresenceDecision::Emit(None);
     };
-    if presence.certain.contains(owner) {
-        return PresenceDecision::certain(None);
-    }
     let entries: Vec<&PackageEntry> = presence
         .rpm
         .packages_added
@@ -3217,7 +3064,7 @@ fn aggregate_presence(
             package: owner.to_owned(),
         });
     }
-    PresenceDecision::uncertain(unit, None)
+    PresenceDecision::Emit(None)
 }
 
 /// What an aggregate's presence decision reads beyond the single-host
@@ -3229,11 +3076,8 @@ struct FleetPresence<'a> {
 /// What the presence tiers read, computed once per plan.
 struct Presence<'a> {
     rpm: &'a RpmSection,
-    /// The names of the packages certainly in the image: the baseline's,
-    /// and every package [`ExportInstalls::certain`] holds.
-    certain: std::collections::HashSet<String>,
-    /// The names of the packages that may be in the image: `certain`, and
-    /// every package [`ExportInstalls::possible`] holds.
+    /// The names of the packages that may be in the image: the baseline's,
+    /// and every package [`ExportInstalls::possible`] holds.
     possible: std::collections::HashSet<String>,
     not_carried: std::collections::HashSet<String>,
     baseline_unavailable: bool,
@@ -3251,13 +3095,10 @@ impl<'a> Presence<'a> {
                 .map(str::to_owned)
                 .collect::<std::collections::HashSet<String>>()
         };
-        let mut certain = names(&installs.certain);
-        certain.extend(rpm.baseline_package_names.iter().flatten().cloned());
         let mut possible = names(&installs.possible);
-        possible.extend(certain.iter().cloned());
+        possible.extend(rpm.baseline_package_names.iter().flatten().cloned());
         Self {
             rpm,
-            certain,
             possible,
             baseline_unavailable: rpm.baseline_package_names.is_none(),
             not_carried: not_carried_packages(snap, uploads)
@@ -3324,9 +3165,7 @@ pub fn unit_row_advisories(
 ///    package-owned storage unit only ([`needs_its_package`]): the presence
 ///    tiers ([`classify_service_presence`]; an aggregate's are
 ///    [`aggregate_presence`]). A package certainly absent declines the
-///    command; one dnf may or may not install guards an `enable`,
-///    `disable` or `set-default` by its unit file ([`PlannedUnit::guard`]),
-///    while a `mask` stays plain, since it succeeds for a missing unit.
+///    command; every other command is plain.
 ///    With no package section there is nothing to read and the unit is
 ///    emitted: there is no separate path without one.
 /// 6. Rule 6 ([`rule_6_instance_config`]), `enable` on a template
@@ -3410,39 +3249,25 @@ pub fn plan_units(
             .as_ref()
             .filter(|_| needs_its_package(sc.unit()))
             .map(|p| p.decide(sc.unit()));
-        let (advisory, mut guard) = match decision {
+        let advisory = match decision {
             Some(PresenceDecision::Omit(reason)) => {
                 plan.declined.push((name, action, reason));
                 continue;
             }
-            Some(PresenceDecision::Emit {
-                advisory_reasons,
-                guard,
-            }) => (
+            Some(PresenceDecision::Emit(advisory_reasons)) => {
                 advisory_reasons.map(|(owning_package, reasons)| ServiceAdvisory {
                     unit: name.clone(),
                     owning_package,
                     reasons,
-                }),
-                guard,
-            ),
-            None => (None, Vec::new()),
-        };
-        // `systemctl mask` makes its link whether or not the unit exists
-        // (measured on systemd 252 and 257), so a mask never fails the
-        // build and needs no guard. `enable` fails for a missing unit on
-        // both, and `disable` on 252.
-        if action == UnitAction::Mask {
-            guard.clear();
-        }
-        if action == UnitAction::Enable {
-            match timer_trigger_check(snap, &name, presence.as_ref(), staged) {
-                Ok(trigger_files) => guard.extend(trigger_files),
-                Err(reason) => {
-                    plan.declined.push((name, action, reason));
-                    continue;
-                }
+                })
             }
+            None => None,
+        };
+        if action == UnitAction::Enable
+            && let Err(reason) = timer_trigger_check(snap, &name, presence.as_ref(), staged)
+        {
+            plan.declined.push((name, action, reason));
+            continue;
         }
         let notes = if action == UnitAction::Enable {
             match rule_6_instance_config(snap, sc, staged) {
@@ -3455,16 +3280,7 @@ pub fn plan_units(
         } else {
             Vec::new()
         };
-        passed.push((
-            sc,
-            PlannedUnit {
-                name,
-                action,
-                guard,
-            },
-            advisory,
-            notes,
-        ));
+        passed.push((sc, PlannedUnit { name, action }, advisory, notes));
     }
     let rows: BTreeMap<&UnitName, &UnitStateChange> = units
         .state_changes
@@ -3506,7 +3322,6 @@ pub fn plan_units(
                 plan.planned.push(PlannedUnit {
                     name: planned.name.clone(),
                     action: planned.action,
-                    guard: planned.guard.clone(),
                 });
             }
             Err(reason) => also_declined.push((planned.name.clone(), planned.action, reason)),
@@ -3616,7 +3431,7 @@ fn plan_default_target(
         plan.default_target_declined = Some((name, reason));
         return;
     }
-    let guard = match presence
+    match presence
         .filter(|_| needs_its_package(&unit))
         .map(|p| p.decide(&unit))
     {
@@ -3624,10 +3439,7 @@ fn plan_default_target(
             plan.default_target_declined = Some((name, reason));
             return;
         }
-        Some(PresenceDecision::Emit {
-            advisory_reasons,
-            guard,
-        }) => {
+        Some(PresenceDecision::Emit(advisory_reasons)) => {
             plan.advisories
                 .extend(
                     advisory_reasons.map(|(owning_package, reasons)| ServiceAdvisory {
@@ -3636,11 +3448,10 @@ fn plan_default_target(
                         reasons,
                     }),
                 );
-            guard
         }
-        None => Vec::new(),
-    };
-    plan.default_target = Some(PlannedTarget { name, guard });
+        None => {}
+    }
+    plan.default_target = Some(PlannedTarget { name });
 }
 
 // ---------------------------------------------------------------------------
