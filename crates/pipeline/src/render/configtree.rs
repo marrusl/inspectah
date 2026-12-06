@@ -502,8 +502,9 @@ const GENERATED_FILE_MODE: u32 = 0o644;
 /// ordinary write would put the second offer's bytes under the first
 /// offer's path with no conflict named. So below a kind's directory every
 /// directory is created by this stager or reused only when it created that
-/// exact path, and every file is created new. A collision fails the
-/// export, naming both files.
+/// exact path, or adopted ([`Stager::adopt`]) at the exact path another
+/// writer created it at for its own files, and every file is created new.
+/// A collision fails the export, naming both files.
 ///
 /// The decision itself stays lexical: [`staged_writes`] is read by the
 /// Containerfile, the unit plan and refine's view without a staging
@@ -566,6 +567,28 @@ impl Stager {
             .map_err(named)?;
         self.record(path.clone(), &path);
         Ok(())
+    }
+
+    /// Take as this stager's own each directory on the way to `payloads`
+    /// (paths relative to `root`) that already exists as a directory:
+    /// another writer of the export created it under that exact spelling
+    /// for those files. Any other spelling a write meets on disk is still
+    /// refused as an alias.
+    fn adopt<'p>(&mut self, root: &Path, payloads: impl IntoIterator<Item = &'p Path>) {
+        for rel in payloads {
+            let file = root.join(rel);
+            let mut dir = root.to_path_buf();
+            for component in rel.parent().into_iter().flat_map(Path::components) {
+                dir.push(component);
+                if self.known.contains(&dir) {
+                    continue;
+                }
+                match std::fs::symlink_metadata(&dir) {
+                    Ok(meta) if meta.file_type().is_dir() => self.record(dir.clone(), &file),
+                    _ => break,
+                }
+            }
+        }
     }
 
     fn record(&mut self, entry: PathBuf, for_file: &Path) {
@@ -1576,6 +1599,13 @@ pub fn write_config_tree(
     let plan = OwnershipPlan::from_snapshot(snap, uploads);
     let modes = plan.staged_file_modes();
     let mut stager = Stager::default();
+    // The scan's bundler has already staged the unmanaged payloads under
+    // base links in the same tree, so the directories it created for them
+    // are reused, not refused.
+    stager.adopt(
+        &output_dir.join(BASE_LINKS_DIR),
+        super::unmanaged::base_link_payloads(snap),
+    );
     for (dest, write) in &staged.writes {
         let (root, rel) = write.source.staged_at(output_dir, dest);
         let mode = modes
@@ -1970,6 +2000,36 @@ mod tests {
     };
     use inspectah_core::types::units::{SystemdDropIn, UnitSection};
     use tempfile::TempDir;
+
+    /// A directory another writer created on the way to one of its own
+    /// payloads is reused; one no adopted payload passes through is still
+    /// refused as an entry the export did not create.
+    #[test]
+    fn stager_adopts_only_directories_on_the_way_to_named_payloads() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join(BASE_LINKS_DIR);
+        std::fs::create_dir_all(root.join("opt/shared/conf")).unwrap();
+        std::fs::write(root.join("opt/shared/conf/a.bin"), "payload\n").unwrap();
+        std::fs::create_dir_all(root.join("opt/other")).unwrap();
+        let mut stager = Stager::default();
+        stager.adopt(&root, [Path::new("opt/shared/conf/a.bin")]);
+
+        stager
+            .write(
+                &root,
+                Path::new("opt/shared/conf/app.conf"),
+                "k = v\n",
+                0o644,
+            )
+            .expect("a directory the payload's writer made is reused");
+        let err = stager
+            .write(&root, Path::new("opt/other/b.conf"), "k = v\n", 0o644)
+            .expect_err("a directory no adopted payload names is refused");
+        assert!(
+            err.to_string().contains("did not create it"),
+            "refused as foreign: {err}"
+        );
+    }
 
     fn snapshot_with_config(path: &str, content: &str) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();

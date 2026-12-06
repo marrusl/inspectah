@@ -1328,6 +1328,87 @@ mod manifest_parity {
         );
     }
 
+    /// A configuration file and an unmanaged file under one directory the
+    /// base holds as a link are both staged under `base-links/`, by two
+    /// writers: the scan's bundler, then the config tree's stager. Neither
+    /// export fails on the directories they share, each holds both
+    /// payloads, and the untouched export equals the scan tarball.
+    #[test]
+    fn config_and_unmanaged_files_share_a_base_link_in_both_exports() {
+        use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut snap, _cache) = defaults_scan();
+        snap.baseline
+            .as_mut()
+            .expect("the scan has a baseline")
+            .paths
+            .insert(
+                inspectah_core::types::destination::Destination::new("/opt/shared")
+                    .expect("a path"),
+                inspectah_core::baseline::BasePath::DirectoryLink {
+                    target: "/usr/share/shared".into(),
+                },
+            );
+        snap.config.get_or_insert_with(Default::default).files.push(
+            inspectah_core::types::config::ConfigFileEntry {
+                path: "/opt/shared/conf/app.conf".into(),
+                content: "key = value\n".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+        );
+        let host_root = tempfile::tempdir().expect("host root");
+        let path = "/opt/shared/conf/a.bin";
+        let on_disk = host_root.path().join(&path[1..]);
+        std::fs::create_dir_all(on_disk.parent().expect("a parent")).expect("host dir");
+        std::fs::write(&on_disk, b"payload\n").expect("host file");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new()
+            .with_file_bytes(path, b"payload\n");
+        snap.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![UnmanagedFile {
+                path: path.into(),
+                file_type: FileType::DataFile,
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let scan = scan_tarball(&mut snap, host_root.path(), &exec, dir.path());
+        let export = export_untouched(&open(&scan), dir.path());
+        for tarball in [&scan, &export] {
+            let members = members(tarball);
+            for kept in ["app.conf", "a.bin"] {
+                assert!(
+                    members.contains_key(&format!("base-links/opt/shared/conf/{kept}")),
+                    "{}: {kept} is staged under base-links/",
+                    tarball.display()
+                );
+            }
+            let Some(Member::File {
+                bytes: containerfile,
+                ..
+            }) = members.get("Containerfile")
+            else {
+                panic!("no Containerfile in {}", tarball.display());
+            };
+            let containerfile = String::from_utf8_lossy(containerfile);
+            assert_eq!(
+                containerfile
+                    .lines()
+                    .filter(|l| l.starts_with("# FIXME: /opt/shared is a symbolic link"))
+                    .count(),
+                1,
+                "{}: the link is named once:\n{containerfile}",
+                tarball.display()
+            );
+        }
+        assert_parity(
+            "single host with a config file and an unmanaged file under one base link",
+            &scan,
+            &export,
+        );
+    }
+
     /// Containerfile simplification spec § 11.1 "Both export paths": an
     /// account nothing creates is declared in `sysusers/00-<name>.conf`, and
     /// the scan tarball and the untouched export stage the same tree.

@@ -179,6 +179,21 @@ pub fn payload_dir(snap: &InspectionSnapshot, file: &UnmanagedFile) -> &'static 
     }
 }
 
+/// Each payload the bundler stages under [`BASE_LINKS_DIR`], as its path
+/// relative to that directory: the included findings it copies or
+/// recreates whose [`payload_dir`] is that directory. The config tree's
+/// stager writes there after the bundler, and reuses the directories on
+/// the way to these paths as its own.
+pub(crate) fn base_link_payloads(snap: &InspectionSnapshot) -> Vec<&Path> {
+    snap.unmanaged_files
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|f| f.disposition.is_included() && unmanaged_file_withheld(f).is_none())
+        .filter(|f| payload_dir(snap, f) == BASE_LINKS_DIR)
+        .map(|f| Path::new(f.path.trim_start_matches('/')))
+        .collect()
+}
+
 /// Paths of included unmanaged findings that live under `/srv`, in
 /// snapshot order. The Containerfile and the audit report both name them.
 pub fn included_var_srv_paths(snap: &InspectionSnapshot) -> Vec<&str> {
