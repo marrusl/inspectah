@@ -83,6 +83,11 @@ const INVENTORIES: &[Inventory] = &[Inventory {
         "COPY drop-ins/etc/systemd/system/ /etc/systemd/system/",
         "COPY config/etc/systemd/system/ /etc/systemd/system/",
         "COPY config/etc/ /etc/",
+        "COPY language-packages/pip/77fce1b75e7a/requirements.txt /tmp/venv-requirements.txt",
+        "COPY language-packages/pip/3ee13faaf2c5/requirements.txt /tmp/venv-requirements.txt",
+        "COPY language-packages/npm/23f9725da273/package.json /opt/webapp/package.json",
+        "COPY language-packages/npm/23f9725da273/package-lock.json /opt/webapp/package-lock.json",
+        "COPY unmanaged/opt/legacy-app/requirements.txt /opt/legacy-app/requirements.txt",
         "COPY unmanaged/opt/myapp/ /opt/myapp/",
         "COPY unmanaged/usr/local/bin/ /usr/local/bin/",
         "COPY quadlet/ /etc/containers/systemd/",
@@ -96,7 +101,10 @@ const INVENTORIES: &[Inventory] = &[Inventory {
         ("enable", "httpd.service"),
         ("enable", "nginx.service"),
         ("enable", "myapp-report.timer"),
+        ("enable", "cron-appuser.timer"),
         ("enable", "cron-backup-daily.timer"),
+        ("enable", "cron-crontab.timer"),
+        ("enable", "cron-daily-cleanup-sh.timer"),
         ("disable", "cockpit.socket"),
         ("mask", "bluetooth.service"),
         ("mask", "kdump.service"),
@@ -166,10 +174,36 @@ fn has_word(text: &str, word: &str) -> bool {
         .any(|token| token == word)
 }
 
-/// A line `group_lines` writes: it looks a local group up with `getent
-/// group` and creates it with `groupadd` when absent.
+/// A line `group_lines` (`render/users.rs`) writes, exactly: one of its
+/// four forms for the group the line names, with nothing added. Any other
+/// line holding `getent`, such as a group line with a second lookup
+/// appended, is not one.
 fn is_group_line(line: &str) -> bool {
-    line.starts_with("RUN ") && line.contains("getent group ") && line.contains("groupadd")
+    let first_word = |after: &str| {
+        line.split_once(after)
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+    };
+    let Some(name) = first_word("getent group ") else {
+        return false;
+    };
+    let escaped = name.replace('.', "\\.");
+    let any_gid = format!("'^{escaped}:'");
+    let mut forms = vec![
+        format!(
+            "RUN grep -q {any_gid} /etc/group || getent group {name} >> /etc/group || groupadd {name}"
+        ),
+        format!("RUN getent group {name} >/dev/null || groupadd {name}"),
+    ];
+    if let Some(gid) = first_word("groupadd -g ").filter(|g| g.parse::<u32>().is_ok()) {
+        let fixed = format!("'^{escaped}:[^:]*:{gid}:'");
+        forms.push(format!(
+            "RUN grep -q {fixed} /etc/group || getent group {name} | grep {fixed} >> /etc/group || groupadd -g {gid} {name} || \\"
+        ));
+        forms.push(format!(
+            "RUN getent group {name} | grep -q {fixed} || groupadd -g {gid} {name} || \\"
+        ));
+    }
+    forms.iter().any(|form| form == line)
 }
 
 /// Every guard the invariant forbids, one entry per offending line.
@@ -344,6 +378,8 @@ fn guards_are_detected() {
         "RUN for p in /etc /opt; do :; done",
         "RUN awk -F: '{print $1}' /etc/passwd",
         "RUN getent passwd 1001",
+        // A group line with a second lookup appended is not a group line.
+        "RUN getent group appgroup >/dev/null || groupadd appgroup; getent passwd 1001",
     ];
     for line in caught {
         assert_eq!(guards(line), vec![line.to_string()], "{line}");
@@ -351,6 +387,8 @@ fn guards_are_detected() {
     let allowed = [
         "    /var/log/hawkey.log \\",
         "RUN getent group appgroup | grep -q '^appgroup:[^:]*:1001:' || groupadd -g 1001 appgroup || \\",
+        "RUN grep -q '^app\\.svc:[^:]*:1002:' /etc/group || getent group app.svc | grep '^app\\.svc:[^:]*:1002:' >> /etc/group || groupadd -g 1002 app.svc || \\",
+        "RUN getent group appgroup >/dev/null || groupadd appgroup",
         "RUN grep -q '^wheel:' /etc/group || getent group wheel >> /etc/group || groupadd wheel",
     ];
     for line in allowed {

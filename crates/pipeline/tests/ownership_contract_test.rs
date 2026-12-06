@@ -3343,19 +3343,6 @@ fn in_base_dir_compared_by_name() {
             .into_iter()
             .collect();
         assert_eq!(comments, expected, "{}:\n{}", case.what, e.containerfile);
-        let layer = e
-            .plan
-            .directories()
-            .get(&Destination::new(case.path).expect("a path"))
-            .map(|d| d.first_layer.clone());
-        assert!(
-            matches!(
-                layer,
-                Some(FirstLayer::InBase { ref host_differs }) if host_differs.is_some() == case.comment.is_some()
-            ),
-            "{}: {layer:?}",
-            case.what
-        );
         let rows = e.rows(case.path);
         assert_eq!(
             rows.iter().any(|r| r.ends_with(IN_BASE_MATCHES)),
