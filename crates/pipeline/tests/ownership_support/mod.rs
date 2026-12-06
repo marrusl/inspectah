@@ -648,9 +648,9 @@ pub const DIRECTORY_USERS: [&str; 2] = [
 ];
 pub const DIRECTORY_GROUPS: [&str; 2] = ["dirgrp:*:60001:", "dirusers:*:70002:"];
 
-/// `appsvc.conf`, the sysusers.d file a carried package ships: `appsvc`
-/// with no fixed id and no `g` line (T17), and `appwork` in `appgrp`,
-/// which a `g` line takes its id from a path for (T17a).
+/// `appsvc.conf`, the sysusers.d file a carried package ships. It
+/// declares `appsvc`, `appwork` and `appgrp`, so each plans
+/// `PackageCreates` and `sysusers/` declares none of them (T17, T17a).
 pub const APPSVC_SYSUSERS: &str =
     include_str!("../../../../testdata/fixtures/ownership/matrix/sysusers-appsvc.conf");
 
@@ -658,7 +658,8 @@ pub const APPSVC_SYSUSERS: &str =
 pub const NAMED_SYSUSERS: &str =
     include_str!("../../../../testdata/fixtures/ownership/matrix/sysusers-named.conf");
 
-/// A sysusers.d file whose name no override can be written to (T13).
+/// A sysusers.d file whose name the scan refuses (T13). Its account,
+/// `refsvc`, still plans `PackageCreates` by the package that ships it.
 pub const REFUSED_SYSUSERS_NAME: &str = "x;y.conf";
 pub const REFUSED_SYSUSERS: &str =
     include_str!("../../../../testdata/fixtures/ownership/matrix/sysusers-refused-name.conf");
@@ -905,7 +906,8 @@ pub fn main_host() -> Host {
         .unmanaged("/opt/t35/all", 0o7777, ROOT, ROOT)
         // T37: the refused local user owns a file.
         .unmanaged("/opt/t37/weird.dat", 0o640, APPWEIRD, APPWEIRD)
-        // T38: system users whose primary group stops or joins them.
+        // T38: system users whose primary group is declared with them,
+        // or, local or directory, keeps them from being declared.
         .unmanaged("/opt/t38/batch.dat", 0o640, BATCHSVC, ROOT)
         .unmanaged("/opt/t38/local.dat", 0o640, SVCLOCAL, ROOT)
         .unmanaged("/opt/t38/dir.dat", 0o640, SVCDIR, ROOT)

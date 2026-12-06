@@ -1311,3 +1311,41 @@ fn fleet_same_named_pair_two_files() {
         ]
     );
 }
+
+/// The fleet's System Accounts comment promises the source host's ids
+/// only when every declaration is pinned, and names the `01-` file a
+/// split same-named pair uses.
+#[test]
+fn fleet_declarations_comment() {
+    let e = Fixture::new()
+        .fleet()
+        .appsvc()
+        .unpinned(true, "appsvc", 960)
+        .unpinned(false, "appgrp", 961)
+        .appsvc_file()
+        .export();
+    let text = e.comment_with("nothing creates them");
+    assert!(!text.contains("source host's ids"), "{text}");
+    assert!(
+        text.contains("where the id is -, systemd-sysusers picks one"),
+        "{text}"
+    );
+    assert!(text.contains("in its own file"), "{text}");
+
+    let e = Fixture::new()
+        .fleet()
+        .system_user("appsvc", APPSVC_UID, "appsvc", 976)
+        .file(
+            APPSVC_FILE,
+            named("appsvc", APPSVC_UID),
+            named("appsvc", 976),
+        )
+        .export();
+    let text = e.comment_with("nothing creates it");
+    assert!(!text.contains("in its own file"), "{text}");
+    assert!(
+        text.contains("00-<name>.conf") && text.contains("01-<name>.conf"),
+        "{text}"
+    );
+    assert!(text.contains("The ids are the source host's"), "{text}");
+}

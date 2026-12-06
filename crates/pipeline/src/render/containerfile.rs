@@ -3045,7 +3045,9 @@ fn sysusers_call<'a>(files: impl IntoIterator<Item = &'a StagedSysusersFile>) ->
 }
 
 /// The comment over the declarations: which accounts, and where to change
-/// their ids.
+/// their ids. It names the source host's ids only when every declaration
+/// pins one, and the `01-` file only when a fleet splits a same-named
+/// pair.
 fn declarations_comment(plan: &OwnershipPlan) -> Vec<String> {
     let mut names: Vec<&str> = Vec::new();
     for namespace in [Namespace::User, Namespace::Group] {
@@ -3058,6 +3060,22 @@ fn declarations_comment(plan: &OwnershipPlan) -> Vec<String> {
             }
         }
     }
+    let declared = |namespace: Namespace, name: &AccountName| {
+        matches!(
+            plan.accounts().get(&(namespace, name.clone())),
+            Some(AccountPlan::Declare { .. })
+        )
+    };
+    let split_pair = plan.scope() == SnapshotScope::Fleet
+        && plan.accounts().keys().any(|(ns, name)| {
+            *ns == Namespace::User
+                && declared(Namespace::User, name)
+                && declared(Namespace::Group, name)
+        });
+    let all_pinned = plan
+        .accounts()
+        .values()
+        .all(|account| !matches!(account, AccountPlan::Declare { id: None, .. }));
     let (subject, verb, object, each) = match names.as_slice() {
         [one] => (one.to_string(), "owns", "it", "It is"),
         [rest @ .., last] => (
@@ -3072,11 +3090,24 @@ fn declarations_comment(plan: &OwnershipPlan) -> Vec<String> {
         &format!("{subject} {verb} files this image carries, and nothing creates {object}."),
         ACCOUNTS_COMMENT_WIDTH,
     );
+    let files = if split_pair {
+        format!(
+            "under {SYSUSERS_DIR}/ in 00-<name>.conf, or 01-<name>.conf for a user that shares \
+             its name with a group"
+        )
+    } else {
+        format!("in its own file under {SYSUSERS_DIR}/")
+    };
+    let ids = if all_pinned && !split_pair {
+        ", at the source host's ids; change an id there if your data uses another."
+    } else if all_pinned {
+        ". The ids are the source host's; change an id there if your data uses another."
+    } else {
+        ". A fixed id there is one a source host uses; where the id is -, systemd-sysusers \
+         picks one. Change or set an id there if your data needs one."
+    };
     lines.extend(comment_paragraph_to(
-        &format!(
-            "{each} declared in its own file under {SYSUSERS_DIR}/, at the source host's ids; \
-             change an id there if your data uses another."
-        ),
+        &format!("{each} declared {files}{ids}"),
         ACCOUNTS_COMMENT_WIDTH,
     ));
     lines
