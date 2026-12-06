@@ -2593,6 +2593,9 @@ const VERSIONLOCK_OUTPUT_PATH: &str = "dnf versionlock list";
 /// `file_contexts.local` and `file_contexts.subs`, or from `semanage
 /// fcontext -l -C`.
 const SELINUX_FCONTEXT_PATH: &str = "selinux:local file contexts";
+/// The export directory a module's CIL is staged in, as
+/// `<name>.cil`: the key its findings carry.
+const SELINUX_MODULE_DIR: &str = "selinux/modules";
 
 /// Scrub every host-text field of the sysctl section in place and return
 /// the findings.
@@ -2759,6 +2762,21 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 &mut registry,
                 &written,
             ));
+        }
+    }
+
+    // Scan each local SELinux module's CIL as file content, keyed by the
+    // path both exports stage it at. A changed text is not the host's
+    // policy, so the module is marked and never loaded (decision 26).
+    if let Some(ref mut selinux) = snapshot.selinux {
+        for module in &mut selinux.custom_modules {
+            let before = module.cil.clone();
+            all_findings.extend(scan_and_redact_field(
+                &mut module.cil,
+                &format!("{SELINUX_MODULE_DIR}/{}.cil", module.name),
+                &mut registry,
+            ));
+            module.redacted |= module.cil != before;
         }
     }
 

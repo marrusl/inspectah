@@ -407,6 +407,42 @@ pub struct LocalModule {
     pub aggregate: Option<AggregatePrevalence>,
 }
 
+/// The mask the URL credential pass writes over a URL's user name or
+/// password.
+const URL_CREDENTIAL_MASK: &str = "[REDACTED]";
+
+/// The start of the numbered token the pattern pass writes,
+/// `REDACTED_<KIND>_<N>`.
+const REDACTION_TOKEN_PREFIX: &str = "REDACTED_";
+
+/// Whether `module`'s CIL is not the host's policy (spec decision 26):
+/// redaction changed it (`redacted`), or it holds either placeholder
+/// redaction writes, a numbered `REDACTED_<KIND>_<N>` token or the URL
+/// mask `[REDACTED]`. The text check covers a snapshot redacted elsewhere
+/// and imported with `redacted` false. Staging and the render both ask
+/// this, so a placeholder never reaches `semodule -i`.
+pub fn module_is_redacted(module: &LocalModule) -> bool {
+    module.redacted
+        || module.cil.contains(URL_CREDENTIAL_MASK)
+        || holds_redaction_token(&module.cil)
+}
+
+/// Whether `text` holds a match of `REDACTED_[A-Z0-9_]+_[0-9]+`, the
+/// token the redaction engine's `token_for` builds.
+fn holds_redaction_token(text: &str) -> bool {
+    text.match_indices(REDACTION_TOKEN_PREFIX)
+        .any(|(at, prefix)| {
+            let rest = &text.as_bytes()[at + prefix.len()..];
+            let run = rest
+                .iter()
+                .take_while(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || **b == b'_')
+                .count();
+            // A kind of one or more characters, then `_` and a digit, all
+            // inside the run.
+            (1..run).any(|i| rest[i] == b'_' && rest.get(i + 1).is_some_and(u8::is_ascii_digit))
+        })
+}
+
 /// The prefix of the module `semanage permissive -a T` writes.
 const PERMISSIVE_MODULE_PREFIX: &str = "permissive_";
 

@@ -476,3 +476,140 @@ fn test_mount_unit_source_scrubbed_in_its_config_entry_only() {
         vec![finding]
     );
 }
+
+// ---------------------------------------------------------------------------
+// SELinux module text
+// ---------------------------------------------------------------------------
+
+/// A local module named `name` holding `cil`, as the collector records it.
+fn local_module(name: &str, cil: &str) -> inspectah_core::types::selinux::LocalModule {
+    inspectah_core::types::selinux::LocalModule {
+        name: name.to_owned().try_into().expect("a module name"),
+        cil: cil.to_owned(),
+        redacted: false,
+        aggregate: None,
+    }
+}
+
+/// A module's CIL takes the file-content pass, keyed by the path the
+/// export stages it at: a credential in it is replaced in the snapshot,
+/// a URL password is masked, and `redacted` is set. A module with no
+/// credential keeps its text byte for byte, and `redacted` stays false.
+#[test]
+fn module_cil_scrubbed_by_the_content_pass() {
+    use inspectah_core::types::selinux::SelinuxSection;
+
+    const PASSWORD: &str = "inspectah-sentinel-credential-7c1d";
+    const URL_PASSWORD: &str = "inspectah-sentinel-url-2e6a";
+    let secret = format!(
+        "(type myapp_t)\n\
+         ; password={PASSWORD}\n\
+         ; mirror https://deploy:{URL_PASSWORD}@repo.example.com/policy\n\
+         (typeattributeset domain (myapp_t))\n"
+    );
+    let clean = "(type other_t)\n(roletype object_r other_t)\n";
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.selinux = Some(SelinuxSection {
+        custom_modules: vec![local_module("myapp", &secret), local_module("other", clean)],
+        ..Default::default()
+    });
+    let before = serde_json::to_string(&snapshot).unwrap();
+    assert!(before.contains(PASSWORD) && before.contains(URL_PASSWORD));
+
+    redact(&mut snapshot, &RedactOptions::default());
+
+    let written = serde_json::to_string(&snapshot).unwrap();
+    for needle in [PASSWORD, URL_PASSWORD] {
+        assert!(!written.contains(needle), "{needle} survived: {written}");
+    }
+    let modules = &snapshot.selinux.as_ref().unwrap().custom_modules;
+    assert!(modules[0].redacted, "{:?}", modules[0]);
+    assert!(modules[0].cil.contains("REDACTED_"), "{}", modules[0].cil);
+    assert!(
+        modules[0].cil.contains("[REDACTED]@repo.example.com"),
+        "{}",
+        modules[0].cil
+    );
+    // The statements around the secrets are left as written.
+    assert!(
+        modules[0].cil.starts_with("(type myapp_t)\n"),
+        "{}",
+        modules[0].cil
+    );
+    assert!(
+        modules[0]
+            .cil
+            .ends_with("(typeattributeset domain (myapp_t))\n"),
+        "{}",
+        modules[0].cil
+    );
+    assert_eq!(modules[1].cil, clean);
+    assert!(!modules[1].redacted);
+    assert!(
+        snapshot
+            .redactions
+            .iter()
+            .any(|f| f.path == "selinux/modules/myapp.cil"),
+        "a finding names the staged path: {:?}",
+        snapshot.redactions
+    );
+    assert!(
+        snapshot
+            .redactions
+            .iter()
+            .all(|f| f.path != "selinux/modules/other.cil"),
+        "{:?}",
+        snapshot.redactions
+    );
+}
+
+/// `module_is_redacted` answers for staging and the render: the flag, or
+/// a CIL that holds either placeholder form, which covers a snapshot
+/// redacted elsewhere and imported with the flag false.
+#[test]
+fn module_is_redacted_forms() {
+    use inspectah_core::types::selinux::module_is_redacted;
+
+    let flagged = inspectah_core::types::selinux::LocalModule {
+        redacted: true,
+        ..local_module("flagged", "(type a_t)\n")
+    };
+    // (case, CIL with `redacted: false`, expected)
+    let cases = [
+        (
+            "numbered token",
+            "; password=REDACTED_PASSWORD_1\n(type a_t)\n",
+            true,
+        ),
+        (
+            "numbered token, two-word kind",
+            "(type a_t) ; REDACTED_GENERIC_CREDENTIAL_12\n",
+            true,
+        ),
+        (
+            "URL mask only",
+            "; https://[REDACTED]@host/\n(type a_t)\n",
+            true,
+        ),
+        ("clean", "(type a_t)\n(roletype object_r a_t)\n", false),
+        ("prefix with no number", "(type REDACTED_t)\n", false),
+        (
+            "prefix and kind with no number",
+            "(type REDACTED_KIND_t)\n",
+            false,
+        ),
+        (
+            "bracketed word that is not the mask",
+            "; [redacted]\n",
+            false,
+        ),
+    ];
+    for (case, cil, expected) in cases {
+        assert_eq!(
+            module_is_redacted(&local_module("m", cil)),
+            expected,
+            "{case}: {cil:?}"
+        );
+    }
+    assert!(module_is_redacted(&flagged), "the flag alone");
+}

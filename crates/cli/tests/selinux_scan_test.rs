@@ -480,3 +480,43 @@ fn a_module_name_libsemanage_refuses_gets_no_command_suggestion() {
     );
     assert_eq!(refine_block, scan_block);
 }
+
+/// A credential in a local module's CIL is scrubbed by the scan's
+/// redaction pass: the module stays in the snapshot with `redacted` set,
+/// and neither credential is in any file either export writes (the
+/// snapshot, Containerfile, reports and staged trees of the scan tarball
+/// and of refine's export) or in refine's view or sections.
+#[test]
+fn module_cil_scrubbed() {
+    const PASSWORD: &str = "inspectah-sentinel-credential-5d0b";
+    const URL_PASSWORD: &str = "inspectah-sentinel-url-8a43";
+    let cil = format!(
+        "(type myapp_t)\n\
+         ; password={PASSWORD}\n\
+         ; mirror https://deploy:{URL_PASSWORD}@repo.example.com/policy\n"
+    );
+    let snap = reload(&scan_selinux(
+        selinux_host().file(&format!("{STORE}/modules/400/myapp/cil"), &cil),
+    ));
+    let modules = &snap
+        .selinux
+        .as_ref()
+        .expect("the SELinux section is present")
+        .custom_modules;
+    let myapp = modules
+        .iter()
+        .find(|m| m.name.as_str() == "myapp")
+        .expect("the module is recorded");
+    assert!(myapp.redacted, "{myapp:?}");
+    assert!(myapp.cil.starts_with("(type myapp_t)\n"), "{myapp:?}");
+    assert!(
+        modules
+            .iter()
+            .filter(|m| m.name.as_str() != "myapp")
+            .all(|m| !m.redacted),
+        "{modules:?}"
+    );
+    for needle in [PASSWORD, URL_PASSWORD] {
+        assert_in_no_export(&snap, needle);
+    }
+}

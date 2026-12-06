@@ -406,7 +406,9 @@ mod tests {
         use inspectah_core::types::rpm::{RepoFile, RpmSection};
         use inspectah_core::types::scheduled::ScheduledTaskSection;
         use inspectah_core::types::scheduled::{AtJob, GeneratedTimerUnit, SystemdTimer};
-        use inspectah_core::types::selinux::{FcontextRule, SelinuxPortLabel, SelinuxSection};
+        use inspectah_core::types::selinux::{
+            FcontextRule, LocalModule, SelinuxPortLabel, SelinuxSection,
+        };
         use inspectah_core::types::storage::StorageSection;
         use inspectah_core::types::storage::{FstabEntry, MountPoint};
         use inspectah_core::types::sysctl::{SysctlFile, SysctlFileBody, SysctlSection};
@@ -720,7 +722,7 @@ mod tests {
         // `selinux`.
         let SelinuxSection {
             mode: _,              // exempt: enforcing, permissive or disabled
-            custom_modules: _,    // exempt: module names from the store listing
+            custom_modules: _,    // each module classified below
             disabled_modules: _,  // exempt: module names and an origin
             boolean_overrides: _, // exempt: boolean names and values
             boolean_conflicts: _, // exempt: boolean names and host names
@@ -729,6 +731,15 @@ mod tests {
             fips_mode: _,         // a flag
             port_labels: _,       // classified below
         } = SelinuxSection::default();
+        fn _classify_local_module(module: LocalModule) {
+            let LocalModule {
+                name: _, // exempt: a module name libsemanage accepts
+                // scrubbed: the content pass, keyed `selinux/modules/<name>.cil`
+                cil: _,
+                redacted: _,  // exempt: a flag
+                aggregate: _, // host names and counts
+            } = module;
+        }
         fn _classify_fcontext_rule(rule: FcontextRule) {
             match rule {
                 FcontextRule::Label {
