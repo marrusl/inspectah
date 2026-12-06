@@ -82,7 +82,11 @@ pub(crate) fn host_with(
 /// `raw`, as `--no-redaction` runs), then the unmanaged walk through the
 /// read gate into the same ownership recorder, then the ownership pass,
 /// then `finish_scan`.
-fn scan(exec: &MockExecutor, raw: bool, extra: Vec<Box<dyn Inspector>>) -> InspectionSnapshot {
+pub(crate) fn scan(
+    exec: &MockExecutor,
+    raw: bool,
+    extra: Vec<Box<dyn Inspector>>,
+) -> InspectionSnapshot {
     let mut inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
         Box::new(ConfigInspector::new()),
@@ -154,7 +158,7 @@ fn export_with(
 }
 
 /// [`export`] of a snapshot already scanned.
-fn export_snapshot(
+pub(crate) fn export_snapshot(
     mut snap: InspectionSnapshot,
     exec: &MockExecutor,
     root: &std::path::Path,

@@ -1,16 +1,19 @@
 //! A fleet's unmanaged payload store (convergence spec § 6.2, "Where a
 //! fleet's bytes come from").
 //!
-//! The aggregate command reads each input tarball's `unmanaged/` entries
-//! beside its snapshot. A host holds a keyed row's bytes when its tarball's
-//! regular-file entry at `unmanaged/<path>` hashes, by SHA-256, to the
-//! row's key; an entry that hashes to anything else is a warning naming
-//! the host and the path, and is not held. Each held key's bytes are kept
-//! once, named by their digest, from the first input that holds them: the
-//! command reads its inputs in hostname order. The aggregate tarball
-//! carries the keys its snapshot offers under [`FLEET_PAYLOAD_STORE_DIR`],
-//! and [`crate::render::unmanaged::stage_fleet_unmanaged`] stages the
-//! fleet's `unmanaged/` from there.
+//! The aggregate command reads each input tarball's unmanaged payload
+//! entries beside its snapshot. A host holds a keyed row's bytes when its
+//! tarball's regular-file entry at `<dir>/<path>` hashes, by SHA-256, to
+//! the row's key, where `<dir>` is the directory the bundler staged the row
+//! in ([`payload_dir`]: `unmanaged/`, or `base-links/` under a directory
+//! the base holds as a link); an entry that hashes to anything else is a
+//! warning naming the host and the path, and is not held. Each held key's
+//! bytes are kept once, named by their digest, from the first input that
+//! holds them: the command reads its inputs in hostname order. The
+//! aggregate tarball carries the keys its snapshot offers under
+//! [`FLEET_PAYLOAD_STORE_DIR`], and
+//! [`crate::render::unmanaged::stage_fleet_unmanaged`] stages the fleet's
+//! payloads from there, in the same directories.
 //!
 //! The command reads each input's cached repo-less RPMs in the same pass:
 //! the regular file at `repoless-packages/<name>` for each name the
@@ -46,7 +49,7 @@ use crate::build::extract::{
 };
 use crate::render::configtree::unmanaged_file_withheld;
 use crate::render::repoless::{REPOLESS_DIR, cached_rpm_name, carried_cached_rpms};
-use crate::render::unmanaged::UNMANAGED_DIR;
+use crate::render::unmanaged::payload_dir;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
 /// Where a fleet's held payloads are kept, under an export root, one file
@@ -224,12 +227,12 @@ impl PayloadStore {
         self.held.contains(key)
     }
 
-    /// Read `tarball`'s `unmanaged/` entries at the paths of `snap`'s
-    /// keyed rows, holding each whose bytes hash to its row's key, and its
-    /// `repoless-packages/` entries at the names of the cached RPMs `snap`
-    /// carries, holding each name not already held. `host` names the input
-    /// in the warnings returned; it should find the tarball, not only the
-    /// host.
+    /// Read `tarball`'s payload entries at the staged paths
+    /// ([`payload_dir`]) of `snap`'s keyed rows, holding each whose bytes
+    /// hash to its row's key, and its `repoless-packages/` entries at the
+    /// names of the cached RPMs `snap` carries, holding each name not
+    /// already held. `host` names the input in the warnings returned; it
+    /// should find the tarball, not only the host.
     pub fn read_input(
         &mut self,
         tarball: &Path,
@@ -283,9 +286,10 @@ impl PayloadStore {
         held: &mut Vec<Held>,
         held_rpms: &mut Vec<HeldRpm>,
     ) -> Result<Vec<PayloadWarning>, String> {
-        // Keyed rows by their path below `unmanaged/`, compared by
-        // component. A row whose path is not all ordinary components can
-        // match no entry.
+        // Keyed rows by their entry path below the tarball's top-level
+        // directory, compared by component: the row's path under the
+        // directory the bundler staged it in ([`payload_dir`]). A row whose
+        // path is not all ordinary components can match no entry.
         let keyed: BTreeMap<PathBuf, KeyedRow<'_>> = snap
             .unmanaged_files
             .iter()
@@ -294,7 +298,10 @@ impl PayloadStore {
             .filter_map(|f| {
                 let rel = confined_rel(f.path.trim_start_matches('/')).ok()?;
                 Some((
-                    rel.as_path().components().collect(),
+                    Path::new(payload_dir(snap, f))
+                        .join(rel.as_path())
+                        .components()
+                        .collect(),
                     KeyedRow {
                         key: &f.content_hash,
                         path: &f.path,
@@ -331,8 +338,8 @@ impl PayloadStore {
                 .map_err(stream_error)?
                 .to_string_lossy()
                 .into_owned();
-            // `tar::Entry::path()` does not clean `..`: every entry, under
-            // `unmanaged/` or not, is ordinary components or refuses the
+            // `tar::Entry::path()` does not clean `..`: every entry, a
+            // payload or not, is ordinary components or refuses the
             // input, since no tarball inspectah wrote holds one.
             let whole = confined_rel(&raw).map_err(|v| printable(&v.to_string()))?;
             // Below the tarball's top-level directory, as refine reads it.
@@ -385,10 +392,7 @@ impl PayloadStore {
                 });
                 continue;
             }
-            let Ok(below) = below_top.as_path().strip_prefix(UNMANAGED_DIR) else {
-                continue;
-            };
-            let below: PathBuf = below.components().collect();
+            let below: PathBuf = below_top.as_path().components().collect();
             let Some(row) = keyed.get(&below) else {
                 continue;
             };

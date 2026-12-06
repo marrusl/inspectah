@@ -11,10 +11,14 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::path::{Path, PathBuf};
 
 use crate::sysctl_hosts::SysctlHost;
-use crate::unmanaged_redaction_test::{ELF, Exported, export, hashing_host, host_with, sha256_hex};
+use crate::unmanaged_redaction_test::{
+    ELF, Exported, export, export_snapshot, hashing_host, host_with, scan, sha256_hex,
+};
+use inspectah_core::baseline::{BasePath, BaselineData, ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::VariantSelection;
+use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
 use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore, PayloadWarning};
 use inspectah_pipeline::render::configtree::{WithheldWhy, unmanaged_file_withheld};
@@ -1187,4 +1191,85 @@ fn keyless_fleet_observation_is_withheld_beside_an_offered_payload() {
     assert_eq!(carries(&export, TOOL), (true, true));
     assert_eq!(carries(&export, KEYLESS), (false, false));
     crate::copy_source_exists_test::assert_every_copy_source_exists("refined fleet", &export);
+}
+
+// ── Payloads under a base link (containerfile simplification § 7.5) ──
+
+/// The directory every case's payloads live under, which the base image
+/// of [`scanned_under_base_link`] holds as a link.
+const LINKED_DIR: &str = "/opt/app";
+
+/// A scanned and bundled host named `hostname` holding `files`, whose base
+/// image holds [`LINKED_DIR`] as a directory link: the bundler stages its
+/// payloads under `base-links/`, not `unmanaged/`. Each host is aimed at
+/// the same base, so the aggregate keeps that base's paths.
+fn scanned_under_base_link(hostname: &str, files: &[(&str, Vec<u8>)]) -> Exported {
+    let (exec, root) = hashing_host(hostname, files);
+    let mut snap = scan(&exec, false, Vec::new());
+    snap.target_image = Some(TargetImageIdentity {
+        image_ref: "registry.example/base:1".into(),
+        strategy: ResolutionStrategy::OsRelease,
+    });
+    snap.baseline = Some(BaselineData {
+        image_digest: "sha256:0".into(),
+        packages: Default::default(),
+        extracted_at: "2026-12-06T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: [(
+            Destination::new(LINKED_DIR).expect("a path"),
+            BasePath::DirectoryLink {
+                target: "/usr/share/app".into(),
+            },
+        )]
+        .into(),
+        installs_weak_deps: true,
+    });
+    let exported = export_snapshot(snap, &exec, root.path());
+    drop(root);
+    exported
+}
+
+/// A payload under a directory the base holds as a link is read from the
+/// input's `base-links/`, where the bundler staged it, as one under
+/// `unmanaged/` is: two hosts holding it aggregate to a held key whose
+/// bytes the store keeps, the aggregate stages it under `base-links/`, and
+/// refine's export of the aggregate carries it there and nowhere under
+/// `unmanaged/`.
+#[test]
+fn payload_under_a_base_link_is_held_and_exported_under_base_links() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let x = binary(b'X');
+    let hosts = [
+        scanned_under_base_link("host-a", &[(TOOL, x.clone())]),
+        scanned_under_base_link("host-b", &[(TOOL, x.clone())]),
+    ];
+    for host in &hosts {
+        assert_eq!(
+            std::fs::read(host.scan_tree.path().join("base-links").join(&TOOL[1..]))
+                .expect("the scan stages the payload under base-links/"),
+            x
+        );
+    }
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+
+    let (stderr, root) = aggregate(dir.path(), &tarballs);
+
+    let snap = snapshot_of(&root);
+    let rows = rows_at(&snap, TOOL);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].bytes_held, Some(true), "{rows:#?}\n{stderr}");
+    assert_eq!(store_files(&root), vec![(sha256_hex(&x), x.clone())]);
+    let session = open_aggregate(dir.path());
+    let export = export_of(&session, dir.path(), "refined-fleet");
+    for tree in [&root, &export] {
+        assert_eq!(
+            std::fs::read(tree.join("base-links").join(&TOOL[1..]))
+                .expect("the payload is staged under base-links/"),
+            x,
+            "{}",
+            tree.display()
+        );
+        assert!(!shipped(tree, TOOL).exists(), "{}", tree.display());
+    }
 }
