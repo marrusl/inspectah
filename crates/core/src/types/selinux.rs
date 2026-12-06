@@ -779,7 +779,8 @@ impl HostSelinuxMode {
 pub enum SelinuxModes {
     Host(HostSelinuxMode),
     /// An aggregate: each input host's facts, by host name. An aggregate
-    /// merged again keeps every host.
+    /// merged again keeps every host. A host with no SELinux section is
+    /// listed with nothing read, so the map names the whole fleet.
     Fleet {
         hosts: BTreeMap<String, HostSelinuxMode>,
     },

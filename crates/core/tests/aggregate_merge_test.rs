@@ -2365,7 +2365,8 @@ fn fleet_modes(modes: &SelinuxModes) -> Vec<(String, Option<SelinuxMode>)> {
 }
 
 /// A fleet keeps each host's mode facts, by name, whatever most hosts do:
-/// one permissive host among enforcing ones is not outvoted.
+/// one permissive host among enforcing ones is not outvoted. A host with
+/// no SELinux section is listed with nothing read.
 #[test]
 fn test_merge_selinux_keeps_every_host_mode() {
     let make = |mode: SelinuxMode, fips: bool| SelinuxSection {
@@ -2391,6 +2392,7 @@ fn test_merge_selinux_keeps_every_host_mode() {
         [
             ("h1".to_string(), Some(SelinuxMode::Permissive)),
             ("h2".to_string(), Some(SelinuxMode::Enforcing)),
+            ("h3".to_string(), None),
         ]
     );
 }
@@ -2495,9 +2497,14 @@ mod module_merge {
     }
 
     fn merge(sections: Vec<SelinuxSection>, hostnames: &[&str]) -> SelinuxSection {
+        merge_partial(sections.into_iter().map(Some).collect(), hostnames)
+    }
+
+    /// [`merge`] for a fleet where some hosts have no SELinux section.
+    fn merge_partial(sections: Vec<Option<SelinuxSection>>, hostnames: &[&str]) -> SelinuxSection {
         let hostnames: Vec<String> = hostnames.iter().map(|h| h.to_string()).collect();
         merge_selinux_sections(
-            sections.into_iter().map(Some).collect(),
+            sections,
             hostnames.len(),
             &hostnames,
             &ClassPaths::default(),
@@ -2561,6 +2568,38 @@ mod module_merge {
         }
     }
 
+    /// A host with no SELinux section still counts in a module's total, so
+    /// a module on part of the fleet does not read as fleet-wide, and the
+    /// total stays the whole fleet's when the aggregate is merged again.
+    #[test]
+    fn module_merge_counts_hosts_without_selinux() {
+        let with_module = || host(vec![module("myapp", V1)]);
+
+        let ab = merge_partial(vec![Some(with_module()), None], &["a", "b"]);
+        let prevalence = ab.custom_modules[0].aggregate.as_ref().expect("prevalence");
+        assert_eq!(
+            (prevalence.count, prevalence.total, prevalence.hosts.clone()),
+            (1, 2, hosts(&["a"]))
+        );
+
+        let remerged = merge(vec![ab, with_module()], &["fleet-ab", "c"]);
+        let direct = merge_partial(
+            vec![Some(with_module()), None, Some(with_module())],
+            &["a", "b", "c"],
+        );
+        assert_eq!(remerged.custom_modules, direct.custom_modules);
+        assert_eq!(remerged.module_conflicts, direct.module_conflicts);
+        assert_eq!(remerged.mode, direct.mode);
+        let prevalence = direct.custom_modules[0]
+            .aggregate
+            .as_ref()
+            .expect("prevalence");
+        assert_eq!(
+            (prevalence.count, prevalence.total, prevalence.hosts.clone()),
+            (2, 3, hosts(&["a", "c"]))
+        );
+    }
+
     /// Two hosts with the same CIL under one name: one module, carried
     /// once, naming both hosts. `redacted` holds when it held on any host.
     #[test]
@@ -2605,8 +2644,10 @@ mod module_merge {
         let h3 = host(vec![module("myapp", V1)]);
         let h1 = host(vec![module("myapp", V2)]);
         let h2 = host(vec![module("myapp", V1)]);
-        let (modules, conflicts) =
-            merge_selinux_modules(&[(Some("h3"), &h3), (Some("h1"), &h1), (Some("h2"), &h2)]);
+        let (modules, conflicts) = merge_selinux_modules(
+            &[(Some("h3"), &h3), (Some("h1"), &h1), (Some("h2"), &h2)],
+            3,
+        );
 
         assert!(modules.is_empty());
         assert_eq!(conflicts.len(), 1);

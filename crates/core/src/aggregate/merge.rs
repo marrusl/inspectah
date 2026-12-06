@@ -3219,7 +3219,11 @@ pub fn merge_selinux_sections(
             Some((host, section))
         })
         .collect();
-    let (custom_modules, module_conflicts) = merge_selinux_modules(&module_inputs);
+    let mode = merge_selinux_modes(&sections, hostnames);
+    // The mode facts name every host of the fleet, so the modules'
+    // prevalence counts hosts with no SELinux section too.
+    let (custom_modules, module_conflicts) =
+        merge_selinux_modules(&module_inputs, mode.hosts().len());
     let fcontext_rules = merge_fcontext_rules(&sections, total_hosts, hostnames);
     let fcontext_source = if sections
         .iter()
@@ -3234,7 +3238,6 @@ pub fn merge_selinux_sections(
     let disabled_modules = merge_disabled_modules(&sections);
     let (boolean_overrides, boolean_conflicts) = merge_selinux_booleans(&sections, hostnames);
 
-    let mode = merge_selinux_modes(&sections, hostnames);
     // Most-prevalent scalar fields
     let fips_mode = most_prevalent_bool(&sections, |s| s.fips_mode);
 
@@ -3277,20 +3280,16 @@ struct ModuleCopy {
 /// module when it held on any input. Since a conflict's variants keep
 /// their hosts, `merge(merge(a, b), c)` gives what merging `a`, `b` and
 /// `c` directly gives. Both lists are in name order.
+///
+/// `fleet_hosts` is every host of the fleet, those with no SELinux section
+/// included, and is each module's prevalence total: a module on part of
+/// the fleet must not read as fleet-wide.
 pub fn merge_selinux_modules(
     inputs: &[(Option<&str>, &SelinuxSection)],
+    fleet_hosts: usize,
 ) -> (Vec<LocalModule>, Vec<SelinuxModuleConflict>) {
     let mut by_name: BTreeMap<ModuleName, BTreeMap<CilDigest, ModuleCopy>> = BTreeMap::new();
-    // Every host the inputs cover, the prevalence's total.
-    let mut fleet: BTreeSet<&str> = BTreeSet::new();
     for &(host, section) in inputs {
-        match (host, &section.mode) {
-            (Some(host), _) => {
-                fleet.insert(host);
-            }
-            (None, SelinuxModes::Fleet { hosts }) => fleet.extend(hosts.keys().map(String::as_str)),
-            (None, SelinuxModes::Host(_)) => {}
-        }
         for module in &section.custom_modules {
             let copy = by_name
                 .entry(module.name.clone())
@@ -3320,7 +3319,7 @@ pub fn merge_selinux_modules(
         }
     }
 
-    let total = fleet.len() as i32;
+    let total = fleet_hosts as i32;
     let mut modules = Vec::new();
     let mut conflicts = Vec::new();
     for (name, digests) in by_name {
@@ -3375,10 +3374,16 @@ pub fn merge_selinux_modules(
 /// Every input host's mode facts, by host name. A single host's facts are
 /// filed under its name; an aggregate's already name their hosts, so they
 /// are kept as they are, and an aggregate merged again keeps every host.
+/// A host with no SELinux section is filed with nothing read, so the map
+/// names the whole fleet, and still does once merged again.
 fn merge_selinux_modes(sections: &[Option<SelinuxSection>], hostnames: &[String]) -> SelinuxModes {
     let mut hosts = BTreeMap::new();
     for (idx, section) in sections.iter().enumerate() {
-        let Some(section) = section else { continue };
+        let Some(section) = section else {
+            let name = hostnames.get(idx).cloned().unwrap_or_default();
+            hosts.entry(name).or_default();
+            continue;
+        };
         match &section.mode {
             SelinuxModes::Host(host) => {
                 let name = hostnames.get(idx).cloned().unwrap_or_default();
