@@ -1437,13 +1437,15 @@ fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
             lines.push(match ug.local_user_delivery {
                 LocalUserDelivery::Provisioning => {
                     "Local user delivery: Provisioning. The kickstart and blueprint \
-                     fragments create every local user; the Containerfile creates none."
+                     fragments create every local user the base image does not already \
+                     have; the Containerfile creates none."
                         .into()
                 }
                 LocalUserDelivery::Image => {
                     "Local user delivery: Image. The kickstart and blueprint fragments \
-                     create every local user, and the Containerfile creates them too: \
-                     for testing, not recommended for production."
+                     create every local user the base image does not already have, and \
+                     the Containerfile creates them too: for testing, not recommended for \
+                     production."
                         .into()
                 }
             });
@@ -2366,9 +2368,16 @@ mod tests {
         for (delivery, expected) in [
             (
                 LocalUserDelivery::Provisioning,
-                "Local user delivery: Provisioning.",
+                "Local user delivery: Provisioning. The kickstart and blueprint fragments \
+                 create every local user the base image does not already have; the \
+                 Containerfile creates none.",
             ),
-            (LocalUserDelivery::Image, "Local user delivery: Image."),
+            (
+                LocalUserDelivery::Image,
+                "Local user delivery: Image. The kickstart and blueprint fragments create \
+                 every local user the base image does not already have, and the \
+                 Containerfile creates them too",
+            ),
         ] {
             let mut snap = InspectionSnapshot::new();
             snap.users_groups = Some(UserGroupSection {

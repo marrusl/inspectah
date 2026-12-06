@@ -827,11 +827,13 @@ const GROUP_COMMENT: [&str; 6] = [
     "# and re-scan.",
 ];
 
-/// The block's first lines: why the image creates these users at all.
-const DELIVERY_COMMENT: [&str; 3] = [
-    "# Local user delivery is set to Image: every local user is created here too.",
-    "# This is for testing, not recommended for production. The kickstart and",
-    "# blueprint fragments create every local user at provisioning either way.",
+/// The block's first lines: why the image creates these users at all. A
+/// local user the base image already holds is left to the base.
+const DELIVERY_COMMENT: [&str; 4] = [
+    "# Local user delivery is set to Image: each local user the base image does",
+    "# not already have is created here too. This is for testing,",
+    "# not recommended for production. The kickstart and blueprint fragments",
+    "# create those users at provisioning either way.",
 ];
 
 /// The audit report's notice when a preserved password hash goes into the
