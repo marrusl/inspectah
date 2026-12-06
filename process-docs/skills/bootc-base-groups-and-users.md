@@ -40,81 +40,71 @@ The base `/etc/group` holds six groups (`root`, `adm`, `wheel`,
 - `useradd -g <g>` works against a `/usr/lib/group` entry; only `-G` needs
   the copy.
 
-## System accounts are created before packages, by the ownership plan
+## System accounts follow the package that creates them, or get a sysusers file
 
-The Containerfile's accounts block (`accounts_section_lines` in
-`render/containerfile.rs`) sits between `FROM` and the repository `COPY`,
-so a carried package that creates an account (`bind` and `named`) finds it
-present and the image keeps the host's id. An id the build allocates can
-change on a rebuild, and nothing on bootc remaps owners when it does.
-Every line comes from `OwnershipPlan::create` (`render/ownership.rs`);
-never re-derive which accounts to create in the renderer.
+`OwnershipPlan::accounts` gives every account a carried path or a carried
+tmpfiles.d line names one `AccountPlan` (`render/ownership.rs`; containerfile
+simplification spec § 7.3). Never re-derive which accounts the image has in
+the renderer. The order of decision: the base holds it (`InBase`); the
+package that creates it on the source host is in the base or the install
+set (`PackageCreates`) or is not (`CreatorNotInImage`); a local or directory
+account as the users section says; otherwise nothing creates it and the
+export declares it (`Declare`).
 
-- **The plan closes over primary groups.** The block passes no `-G`, so a
-  user's only prerequisite is its primary group, and the plan puts that
-  group in `create` ahead of the user whether or not a carried path names
-  it. A user whose primary group is unnamed, a local group or a directory
-  group is never created: provisioning and the users block run too late,
-  and directory accounts are never made local.
-- **One `if` per account**, guarded by `getent`, so a base-held account is
-  left alone and gets no mirror line. `&&` and `||` have equal precedence
-  in `sh`: a bare `getent || groupadd && getent || useradd` chain runs the
-  `useradd` after a refused `groupadd`. A taken id stops the build with a
-  message naming the account and the id.
-- **The mirror.** Each account the block creates is echoed into
-  `/usr/lib/sysusers.d/inspectah-accounts.conf` at the id `getent`
-  reports, which keeps `bootc container lint` quiet and restores the
-  account on a host whose modified `/etc/passwd` lacks it. `useradd`, not
-  `systemd-sysusers`, creates it: `systemd-sysusers` silently takes another
-  id when the requested one is used.
-- **The mirror is pruned by namespace after packages** (the sysusers
-  block). Its `g n` line goes when another file declares `g n`, or `u n`
-  with no `:` in the id field, which implies the same-named group; its
-  `u n` line goes only when another file declares `u n`. A line stays
-  when the declaration that would prune it fixes an id other than the
-  mirror's (a fleet left the account unpinned and the image numbered
-  it): the package's line must not be the only one left. The mirror is
-  moved aside first so the glob lists only the other files and it is read
-  last. No account name is written into that `RUN`.
-- **The override.** A package that declares a planned account without a
-  fixed id, or with a fixed id other than the one the build creates it
-  at (an account a fleet left unpinned), gets `/etc/sysusers.d/<its file name>`: its file, read once,
-  with every such account pinned at the image's id. A group the file only
-  implies (a `u` line with no `:`) gets a `g <name> <gid>` line appended;
-  `systemd-sysusers` handles groups first and a `u` line takes a queued
-  same-named group's gid, so the pair pins both. A same-named file in
-  `/etc/sysusers.d` replaces the package's file whole, so the override is
-  regenerated from the package's current file on every build. Edited on a
-  host, it stops following the image and masks every later change to the
-  package's file, not only the id. A declaring file whose name
-  `SysusersFileName` refuses gets no override, only a notice row.
-- **`/etc/sysusers.d` does not exist on the RHEL bases.** The RHEL 9 and
-  RHEL 10 `systemd` packages own `/etc/tmpfiles.d` but not
-  `/etc/sysusers.d` (checked on `ubi9` and `ubi10`, systemd 252 and 257,
-  2026-11-25; `rhel-bootc:9.8` and `:10.2` lack it too, measured
-  2026-11-26), so the override `mkdir -p`s it before writing.
-- **POSIX awk only.** The prune and override programs run under the
-  image's awk (gawk on RHEL) and are tested under whatever awk the test
-  host has (BSD awk on macOS), with a stub `getent` first on `PATH`. Keep
-  them to POSIX features. A `RUN` is folded onto one line before `sh`
-  sees it, so the tests fold continuations the same way before running.
-- **Both programs read fields as the scan does.** The scan's
-  `sysusers_fields` (`crates/collect/src/accounts.rs`) unquotes `"..."`
-  and `'...'` runs and backslash escapes, refuses an unterminated quote,
-  and takes `u!` as a user line. The programs share one `awk` parser
-  (`SYSUSERS_FIELDS_AWK` in `render/containerfile.rs`) that does the
-  same, so `u "appsvc" -`, `u! appsvc -` and `u appsvc "-:appsvc"` are
-  pinned and pruned like their bare forms. Raw `$2` and `$3` saw
-  `"appsvc"` and `"-:appsvc"` and either missed the account or wrote
-  `975:appsvc"`. The override replaces the id field in place, so the
-  rest of the line keeps its bytes. The quote and backslash characters
-  come from `sprintf("%c", ...)`: the program sits inside a single-quoted
-  `sh` word in a `RUN`, so it can hold no `'`, and holding no `"` or `\`
-  in it avoids every escaping layer. Keep the two parsers in step:
-  `t17_programs_read_fields_as_the_scanner_does` collects each form with
-  the scan's index and runs the rendered block on it.
-- **Home and shell** are `ExportPath`s; one that refuses falls back to
-  `/` and `/sbin/nologin`.
+- **A package's account is the package's** (decision 7). When a package
+  creates an account, inspectah stays out of the way: nothing is written
+  and files are chowned by name. The id is dnf's. Ids matter only when
+  `/var` is kept in place, where the host's own `/etc/passwd` holds the
+  account at the host's id. A customer who needs another id states it by
+  adding `sysusers/00-<name>.conf` and naming it in the `systemd-sysusers`
+  line; the earlier file wins, and the package's own line then logs a
+  harmless conflict at boot. An account the base already holds cannot be
+  renumbered this way.
+- **An account nothing creates is declared in its own file**
+  (`render/sysusers.rs`, `sysusers_files`): `sysusers/00-<name>.conf`, a
+  `g` line first for a same-named group, a `u` line with name, id, GECOS
+  and home. The Containerfile copies the directory to
+  `/usr/lib/sysusers.d/` and runs `systemd-sysusers` naming exactly those
+  files, in the System Accounts section before the repositories, so no
+  package can take the id first. The files stay in the image, so
+  `systemd-sysusers` at boot recreates the account on a host whose
+  modified `/etc/passwd` lacks it, and `bootc container lint` sees a
+  declaration. One call lets an unpinned line take the id of a pinned line
+  named later in it; a single host's lines all carry the host's id, and a
+  fleet runs one call per `CreationStep`, with a same-named user's `u` line
+  in `01-<name>.conf`.
+- **The shell is the `systemd-sysusers` default.** A `u` line sets no
+  shell, so a declared account gets `/usr/sbin/nologin` for a nonzero id,
+  whatever shell the source host gave it (decision 18; measured on RHEL
+  9.8 and 10.2, 2026-12-05). The snapshot no longer records the host's
+  shell for these accounts. Local users keep the users section's own shell.
+- **The plan closes over primary groups.** A user's primary group is
+  planned with it. A user whose primary group is unnamed, a local group, a
+  directory group, or one only a package the image installs creates
+  (`PrimaryGroupFromPackage`) is not declared: its files are copied
+  `root:root` with a comment, and the admin declares it after the package
+  if the image needs it (spec § 7.11). Running the declarations after the
+  packages would let a package's dynamic allocation take a declared id
+  first.
+- **A taken id is a fixed fact, checked once.** The scan reads the base's
+  accounts (`baseline.accounts`), so a declaration whose id the base gives
+  another account is written with a FIXME naming the holder, and
+  `verify-base.sh` fails until the id is changed. After the packages the
+  script checks each declared id and each id a numeric `chown` or an
+  active `/var` line writes, in both directions: the id belongs to the
+  name, and the name sits at the id. `systemd-sysusers` keeps what is
+  there without an error, so nothing else would notice. The script reads
+  declared ids from the `sysusers/` files, so an id changes in one place.
+- **No account block, mirror, prune or override.** The `useradd` accounts
+  block, the `inspectah-accounts.conf` mirror, the awk prune and the
+  `/etc/sysusers.d` override of a package's file are gone (spec § 9, rules
+  13.8 and 13.10). The override was inferred redundant on every real run:
+  the base holds the account in `/usr/lib/group`, and on the in-place path
+  the host's `/etc/passwd` holds it. `/etc/sysusers.d` does not exist on
+  the RHEL bases (the `systemd` packages own `/etc/tmpfiles.d` but not
+  `/etc/sysusers.d`, checked 2026-11-25 and 2026-11-26), so a hand edit
+  there starts with `mkdir -p`.
+- **Home** is an `ExportPath`; one that refuses falls back to `/`.
 
 `COPY --chown=<name>` reads only the image's `/etc/passwd` and
 `/etc/group`, so it fails the build ("looking up UID/GID") for any account
@@ -148,8 +138,9 @@ directory` (no `/var/spool/mail`) and exits 0. That is noise, not a failure.
 
 ## Every group keeps the host's gid, or the build stops
 
-The export writes some ownership by number (the ownership block places
-provisioned and directory accounts by number, behind guards).
+The export writes some ownership by number (the Ownership section places
+provisioned and directory accounts by number, and `verify-base.sh` checks
+each such id).
 If the image gave a group another gid, membership in it would grant nothing
 on that directory and nothing in the build would say so. So each group line
 succeeds only when the image has the name with the host's gid, or has
@@ -171,14 +162,15 @@ and `systemd-tmpfiles-setup.service` still reports success. The export's
 own `/var` lines take their owner and group from the ownership plan
 (`carried-file-ownership.md`, "`/var` lines"). A carried fragment's
 accounts are placed by the same plan: a local account provisioning or
-the users block delivers, a system account the accounts block creates
-at the host's id, a directory account carried by name. The tmpfiles
+the users block delivers, a system account the base or a package
+creates, a system account declared in `sysusers/` at the host's id, a
+directory account carried by name. The tmpfiles
 owner notice (`render/tmpfiles_accounts.rs`) reads the plan's rows and
 names only what it cannot place: a name NSS did not know, a system user
 the build cannot create, a local account neither path delivers, and a
 field `AccountName` refuses. No package-to-account table proves an
-account any more: the accounts block creates the host's account before
-packages, whichever package would have created it.
+account: the plan joins an account to the package that creates it
+(`account_creator`) and checks that package reaches the image.
 
 Ask the plan; do not re-derive which groups exist from the snapshot, and
 do not assume a base group from its name.

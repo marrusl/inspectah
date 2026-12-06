@@ -34,6 +34,12 @@ Step names, used as written in the log:
   successful API response.
 - `refine operation`: one include or exclude round trip.
 - `export download`: the tarball request.
+- `base pull`: a cold pull of the base image.
+- `podman build`: `podman build` of the export, as root.
+- `inspectah build`: `inspectah build` of the export; use `--no-cache`, or
+  it reuses `podman build`'s layers and finishes in seconds.
+- `to-existing-root`: `bootc install to-existing-root` of the built image.
+- `composefs to-disk`: `bootc install to-disk --composefs-backend`.
 
 Take a time with `time` around a command. For a refine request, add
 `-w '%{time_total}\n'` to the `curl`; the requests are the ones in
@@ -1308,11 +1314,12 @@ follows `COPY config/etc/ /etc/`, opens with the `tmp.mount` FIXME, and
 puts the socket after the services in its verb's list. RHEL 9:
 
 ```
-RUN systemctl enable -- \
-    ...
-    'nginx.service' \
-    'cockpit.socket' \
-    'multipathd.socket'
+RUN systemctl set-default -- multi-user.target \
+ && systemctl enable -- \
+        ...
+        nginx.service \
+        cockpit.socket \
+        multipathd.socket
 ```
 
 The build printed `Created symlink
@@ -1320,8 +1327,8 @@ The build printed `Created symlink
 /usr/lib/systemd/system/cockpit.socket.` for that step. RHEL 10:
 
 ```
-RUN systemctl disable -- \
-    'cockpit.socket'
+RUN systemctl set-default -- multi-user.target \
+ && systemctl disable -- cockpit.socket
 ```
 
 The build printed `Removed

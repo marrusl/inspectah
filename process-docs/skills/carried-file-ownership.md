@@ -70,11 +70,20 @@ Owner (user namespace) and group (group namespace) resolve independently:
    `Fallback(NotDelivered)` with the gap (`Refused`, `Excluded`,
    `NoFixedId`).
 5. A `LocalFiles` account not in the users section: a system account.
-   The plan's `create` list gets it at the host's id (with no id when a
-   fleet left it unpinned, below), and a user's
-   primary group enters `create` ahead of it whether or not a path names
-   the group. A primary group that is unnamed, local or a directory group
-   makes the user `Fallback(Uncreatable)`, with no `useradd`.
+   `AccountPlan` decides it (containerfile simplification spec § 7.3),
+   ahead of the local and directory rules above: `InBase` when
+   `baseline.accounts` holds the name; `PackageCreates` when the package
+   that creates it on the source host (`account_creator`, which joins a
+   `declared_by` sysusers.d file to the package that ships it) is in the
+   base or the install set; `CreatorNotInImage` when it is not, so the
+   carried paths it owns are copied `root:root` with one comment line
+   each. Only an account nothing creates is `Declare`: it gets
+   `sysusers/00-<name>.conf` at the host's id (no id when a fleet left it
+   unpinned, below), and a user's primary group is declared ahead of it
+   whether or not a path names the group. A user whose primary group is
+   unnamed, local, a directory group, or one only a package creates
+   (`PrimaryGroupFromPackage`) is `Fallback(Uncreatable)`, with no
+   declaration.
 6. A `Directory` account: `ByNumber { via: Directory }`, never created;
    `Fallback(NotPinned)` when a fleet left it unpinned.
 7. A tmpfiles name NSS did not know: `Fallback(NotFound)`.
@@ -116,7 +125,7 @@ the token set refuses as an `ExportPath` is not planned; it is a
 ## The setuid rule
 
 `PlannedPath.mode` holds permission bits only; `special` holds what the
-ownership block restores after `chown`, which clears setuid and setgid.
+Ownership section restores after `chown`, which clears setuid and setgid.
 
 - File setuid or setgid carries only when neither subject falls back and
   the image mode is neither group- nor world-writable. `Root` counts. A
@@ -129,144 +138,136 @@ ownership block restores after `chown`, which clears setuid and setgid.
   carries; setuid carries only when both subjects carry.
 - Every dropped bit is a `SpecialDropped` note with its reason.
 
-## The ownership block
+## The Ownership section
 
-`ownership_section_lines` (`render/containerfile.rs`) renders the block
-right after the users block, from the plan alone:
+`ownership_section_lines` (`render/containerfile.rs`) renders one section
+from the plan alone, after the Users section and the last `COPY` of
+carried content, so every account it names exists. The Containerfile has
+no accounts block, sysusers block, directory block, link check or id
+guard (containerfile simplification spec § 7.4, § 8): the scan reads the
+base's accounts and directories (`baseline.accounts`, `baseline.paths`),
+the render decides from them, and `verify-base.sh` re-checks the few
+facts a different base would break silently (`bootc-base-groups-and-users.md`
+has the sysusers files; the link and id checks are below).
 
-- **Guards first**, one `RUN`, two checks per `NumericGuard`: the id is
-  not another account's, and the name is not at another id. They sit
-  after the packages, so an account a package created at its own id is
-  caught.
-- **Then one `RUN`, in this order:** the link refusal, `chown -h` grouped
-  by owner and group, directory `chmod`, then file `chmod`.
-- **The link refusal (`link_checked`) checks every directory above every
-  `chown` and `chmod` operand, down to below its carried root, and each
-  `chmod` operand itself.** `chown -h` acts on a final link but, like
-  `chmod` and `mkdir`, follows a link in any directory above its operand:
-  `[ ! -L ]` on `/opt/alias/private` passes when `/opt/alias` is the link.
-  The carried roots (`CARRIED_ROOTS`) are the base's and are not checked;
-  a path under none is checked up to `/`. A link there stops the build,
-  since only the build can see the image; there is no render-time row.
+- **Comments first:** one line per path an account the image does not get
+  owns (`not_declared_comment`: `CreatorNotInImage`,
+  `PrimaryGroupFromPackage`), one per base-held directory whose host
+  metadata differs from the base's (`in_base_comment`), then the notice's
+  counts line.
+- **Then one `RUN`:** a plain `chown` for each directory whose final owner
+  or group is not `root` (`directory_chowns`), then each file's `chown -h`
+  and `chmod`. A `COPY` writes every directory and file `root:root`, so
+  this `RUN` is the last layer to hold a directory and carries its final
+  owner. A directory whose final owner is `root:root` gets no line.
+- **Directory modes come from the staged tree,** not from a `chmod`
+  (below). A file's mode does too, except where `chmod_restores`: a
+  special bit (never staged, and `chown` clears it) or no owner read bit
+  (staged with `u+r` so a rootless build can read it). `staged_file_modes`
+  adds `u+r` only where `chmod_restores` holds, so the staged widening and
+  the restoring `chmod` come from one test. A `RefusedPath` file gets no
+  `chmod`, so it stages at its exact mode, `0040` and `0000` included.
 - **`chown` before `chmod`, always.** `chown` by root clears setuid and
   setgid, so a special bit reaches the image only through a `chmod` after
   the `chown`. Never stage it: the staged mode stays `& 0o777`.
-- **Every `chown` is `chown -h`.** It acts on a link itself, so a path
-  that is a link in the image but was not on the host cannot redirect
-  it. No operand ends in `/`, which would resolve a link (`Destination`
-  normalizes it away).
-- **`chmod` has no `-h`,** so every `chmod` operand is checked with
-  `[ ! -L "$p" ]` first and a link stops the build. The plan has no
+- **Every file `chown` is `chown -h`.** It acts on a link itself, so a
+  path that is a link in the image but was not on the host cannot
+  redirect it. No operand ends in `/`, which would resolve a link
+  (`Destination` normalizes it away). `chmod` has no `-h`; the plan has no
   symlink kind, so no carried link is ever an operand.
-- **What gets a `chmod`:** `PlannedPath::chmod_restores`, every planned
-  directory (the tarball stages directories at `0755`), and a file with
-  a special bit or with no owner read bit (staged with `u+r` so a
-  rootless build can read it). Other file modes come from the staged
-  tree. `staged_file_modes` adds `u+r` only where `chmod_restores`
-  holds, so the staged widening and the restoring `chmod` come from one
-  test. A `RefusedPath` file gets no `chmod`, so it stages at its exact
-  mode, `0040` and `0000` included: never a `u+r` nothing takes back.
-- **A directory `chmod` is five digits** (`00700`, `02775`): GNU `chmod`
-  keeps a directory's setuid and setgid under a four-digit mode, so
-  `chmod 0700` on a base directory at `2770` leaves `2700`. Files stay
-  four digits; `Mode`'s serialization is unchanged.
 - **A file whose subjects are both `root` in the image gets no `chown`**,
-  `Root` or a fallback: its `COPY` writes it `root:root`. **Every planned
-  directory gets one, `root:root` included**: a package or base
-  directory the export copies only a file into keeps its owner, and the
-  `chmod` would then set the planned mode on the wrong owner.
+  `Root` or a fallback: its `COPY` writes it `root:root`.
+- **A numeric subject is checked once.** A `ByNumber` subject (a
+  provisioned or directory account) is written by number, and
+  `verify-base.sh` checks each id a `chown` writes: the id must belong to
+  no other name in the image, and the name must not sit at another id.
 - A `RefusedPath` row is a `# FIXME:` through `sanitize_for_comment`;
   no command names the path.
 
-## The directory block
+## Directory plans
 
-A deployed host takes a directory's owner and mode from the first
-image layer that holds it and drops a later layer's `chown` or `chmod`
-of it; a file's arrives (measured 2026-11-27 on RHEL 10.2, bootc
-1.16.4 and ostree 2025.7, through an install and a `bootc switch` to a
-no-cache rebuild; see "Booted hosts"). So `directory_section_lines`
-(`render/containerfile.rs`) makes the carried directories, with their
-owner and mode, in one `RUN` of their own, from the plan's
-`directories` (`DirectoryBlock`, built by `Resolver::directory_block`).
+A deployed host takes a directory's owner and mode from the first image
+layer that holds it and drops a later layer's `chown` or `chmod` of it; a
+file's arrives (measured 2026-11-27 on RHEL 10.2, bootc 1.16.4 and ostree
+2025.7, through an install and a `bootc switch` to a no-cache rebuild; see
+"Booted hosts"). The composefs backend is last-wins. The rule that holds
+on both: every layer that holds a directory carries its final owner and
+mode. `OwnershipPlan::directories` gives every carried directory a
+`DirectoryPlan { final_metadata, first_layer }`, and `directory_commands`
+the commands that follow from it (`OwnershipPlan::directory_commands`).
 
-- **Where it sits: right after the packages block, before the sysusers
-  block and every later `COPY`.** After the packages, so it claims no
-  package's directory: an early `mkdir` of bind's `/etc/named` froze it
-  on a deployed host at the early mode, against bind's
-  `0750 root:named`, and `rpm -V` flagged it (measured on RHEL 10.2).
-  Before the sysusers block, whose override `mkdir -p`s
-  `/etc/sysusers.d`.
-- **Copies before the packages stay there, and the plan knows what they
-  write.** `early_copies` (`render/containerfile.rs`) lists the trees
-  and files the repository and GPG key `COPY` lines write, from
-  `place_gpg_keys`, the same decisions `packages_section_lines` renders.
-  A planned directory one of them makes first (its destination, a
-  parent of it, or a directory the copied `config/` tree holds, read from
-  the staged writes with `StagedFileKind::in_config_tree`) is left out of
-  the block with an `EarlierCopy` row: a deployed host keeps that
-  `COPY`'s `0755 root:root`. A directory below a copied tree that only a
-  later `COPY` writes into, such as unmanaged files under a key
-  directory, is not in that tree and stays in the block.
-- **Held directories, from the scan's RPM data.** `Holders::shipped`
-  reads `rpm.file_ownership` for the packages that ship a path,
-  `rpm.baseline_package_names` for whether the base ships it, and
-  `var_dirs::export_install_set` (the `/var` evidence's install set)
-  for whether the image installs it. A base package's directory keeps
-  the base's metadata whatever a later layer does, and an installed
-  package's already exists: both are left to the package with a `Held`
-  row and keep their ownership block lines. A row names the first layer
-  that holds the directory: a base package, then an early `COPY`
-  (`EarlierCopy`), then an installed package, so a key directory an
-  installed package also ships reads as the `COPY`'s.
-- **An installed package's directory is still in the block, made only
-  when missing** (`BlockEntry::Held`): `if [ ! -e <dir> ]`, then made and
-  set at its planned owner and mode, with no build output when it exists.
-  A package that lists a directory `%ghost` does not create it, and
-  `rpm.file_ownership` is `%{FILENAMES}` alone, with no file flags, so
-  the render cannot tell. Without this, such a directory was made at
-  `0755 root:root` (as an ancestor here, or by the later `COPY`) while its
-  `Held` row claimed the package's metadata; the row now says the build
-  makes it with the image's owner and mode if the package does not create
-  it. Base-held directories are not in the block: a base `%ghost`
-  directory is still made by the later `COPY`.
-- **Presence of the rest is decided at build time.** RPM data cannot
-  prove the base lacks a directory (a base directory no package owns
-  reads as unheld). So each planned directory in the block is
-  `if [ -e <dir> ]`: present, the build prints one line naming it and
-  leaves it; missing, it is made and set. Each gets a conditional
-  `MaybeBase` row: if the base image already holds it, a deployed host
-  keeps the base's owner and mode. With no baseline, the row also names
-  an uninstalled package that ships it.
-- **Parents first, never `mkdir -p`.** `entries` holds each planned
-  directory and every ancestor up to the nearest one a base package
-  ships, sorted by path, so a parent precedes its children. An ancestor
-  is made only when missing, at `0755 root:root`: one with no record had
-  that on the host.
-- **Every directory the block makes gets `chown -h` and a five-digit
-  `chmod`, `root:root` included.** A directory made under a setgid
-  parent takes the parent's group and its setgid bit; only the explicit
-  `chown -h root:root` and `chmod 00NNN` clear them. `BlockAccount::Root`
-  exists for this, so no subject is ever left out of the `chown`.
-- **The link refusal covers every directory the block makes and every
-  directory above one**, down to below the carried root: `mkdir`,
-  `chown -h` and `chmod` follow a link above their operand, so a base or
-  package that holds such a directory as a link stops the build.
-- **Accounts:** the accounts block has run, so a name it or the base
-  holds resolves. A `ByNumber` subject is written by number. A local
-  account the users block creates (`Image`) does not exist yet: it is
-  written by the id that block gives it (`fixed_uid`,
-  `guaranteed_gid`), or left `root` with a `LateAccount` row when the
-  `useradd` has no `-u`.
-- **The base's metadata on a host can differ from what `podman run` of
-  the base shows:** the first base layer wins (`/etc/ssh/sshd_config.d`
-  is `755` in the image view and `700` deployed).
-- **The ownership block still sets every planned directory:** a `COPY`
-  resets an existing directory's mode in the image.
+`FirstLayer` names the instruction that first holds the directory, in
+build order (`FirstWriter` is what the audit names): the base (`InBase`,
+from `baseline.paths`), a `COPY` before the packages (`EarlyCopies`,
+`early_copy_makes`), a package the build installs (from
+`rpm.file_ownership` and `rpm.ghost_paths`; a `%ghost` entry does not
+create it), or an instruction inspectah writes. A directory "needs
+making" when its final metadata is not `root:root 0755` or an ancestor's
+final mode has setgid. What each writes:
+
+| `FirstLayer` | What the Containerfile writes |
+|---|---|
+| `AlreadyRight` | Nothing: a package creates it with the final metadata, or nothing creates it and it needs no making |
+| `MakeBeforeEarlyCopy` | `install -d -o -g -m` in one `RUN` before the first early `COPY`, parents first. A package that also ships it at other metadata (`package_differs`) gets `FixAfterInstall`'s line too |
+| `FixAfterInstall` | `chown`, then a five-digit `chmod`, in the install `RUN` |
+| `MakeAfterInstall` | `install -d` in the install `RUN`, after any parent that needs the same |
+| `InBase` | No line. `final_metadata` is the base's as the container shows it; a source host that differs gets a comment and an audit row |
+
+- **One install `RUN` per package transaction set.** Every transaction
+  (repo-enabling, disabled-repo and repo-less, group, plain) is one
+  install `RUN`, then one cleanup, then the `verify-base.sh` call, then
+  every directory command. With no install line the commands form one
+  `RUN`, opened by the package sysusers.d call when there is one.
+- **A package's directory differs when `rpm.rpm_va` flags `U`, `G` or
+  `M`.** With no `rpm -Va` the render takes it to match, and the audit
+  says ownership was not compared (`NotCompared`, `EarlyCopyNotCompared`).
+- **Exact owner, group and mode.** Every directory command writes both
+  subjects, root included, and a five-digit mode (`DIRECTORY_MODE_PREFIX`):
+  GNU `chmod` keeps a directory's setuid and setgid under a four-digit
+  mode, and a directory made under a setgid parent takes the parent's
+  group and bit, so only an explicit owner, group and five-digit mode
+  clear them. `BlockAccount::Root` exists so no subject is ever left out.
+- **Parents first, never `mkdir -p`.** A single-file `COPY`, `mkdir -p`
+  and `install -d` itself create missing parents at `0755`, and under a
+  setgid ancestor with its group and bit. So a directory nothing creates
+  is made in the install `RUN` when it is not `root:root 0755` or an
+  ancestor has setgid, with every directory between that ancestor and it
+  made too. inspectah writes each directory's own metadata and does not
+  model what it would inherit.
+- **Subjects** (`block_account`): by name for `InBase`, `PackageCreates`,
+  `Declare` and `ImageDelivered` accounts, by number for `Provisioned` and
+  `DirectoryService`. A command that runs before its account exists
+  writes `root` with a `FirstLayerDirectory` row (`LateAccount`): a local
+  user the users block creates after the packages with no fixed id, or a
+  package's account named before an early `COPY`. The `chown` after the
+  last `COPY` names every account by name, so podman and the composefs
+  backend end right.
+- **Staging keeps the mode.** Directories are staged at their final mode
+  with its setgid bit, set after the children are written; the tarball
+  writer (`create_tarball`), `inspectah build` extraction and refine's
+  re-extraction of unmanaged payloads keep it (extraction applies each
+  directory member's mode after every member, deepest first:
+  `DeferredDirectoryModes`; see `archive-extraction-confinement.md`). The
+  tarball walk stops with an error naming a path it cannot read instead
+  of skipping it. This reversed the earlier "directories stay `0755` in
+  the tarball".
+- **Link checks are `verify-base.sh`'s.** The scan records the base's
+  directory links (`baseline.paths`). A carried directory the base holds
+  as a link is left out of the staged tree with a FIXME naming the link.
+  The script's list is every directory a later `COPY` writes into plus
+  every ancestor a directory command acts through (`written_directories`,
+  `link_checked`'s walk), and it stops the build when one is a link in the
+  image. It runs after the packages, so it sees a link a package made; it
+  does not check the repository and key directories an early `COPY`
+  writes, which no RHEL base makes a link.
 - **Counts:** `FirstLayerCause::is_certain` splits the notice's count
   into directories a host does not get at the image's owner and mode
-  (held, earlier copy, late account) and ones it gets only if the base
-  lacks them (`MaybeBase`).
-- A refused directory path is a `# FIXME:` in the block and is not made.
+  (late account) and ones that depend on what was not compared.
+- **What is not guaranteed:** a base-held directory. `baseline.paths` is
+  the container view, the base's last layer, and a deployed host keeps the
+  first one (`/etc/ssh/sshd_config.d` is `755` in the image view and `700`
+  deployed).
+- A refused directory path is a `# FIXME:` and is not made.
 
 ## `/var` lines
 
@@ -275,7 +276,12 @@ owner and mode, in one `RUN` of their own, from the plan's
 unpacks `/var` content at install only, while a `d` line sets owner and
 mode on every boot. `var_conf` (`render/containerfile.rs`) writes one line
 per provisioned or unresolved directory from the plan's `var_lines`, and
-nothing else:
+nothing else. `var_lines` leaves out everything under `/var/cache` and
+`/var/lib/dnf` and every path the install `RUN` deletes
+(`BUILD_REMOVED_VAR_PATHS`, the one list both read): the build's own
+state. The base's `/var` and its tmpfiles entries are not read, because a
+carried `/etc/tmpfiles.d` file overrides a base file of the same name
+whole, so a path the base declares is no proof the image creates it:
 
 - **Sorted by path**, so a kept parent precedes its leaf
   (`/var/lib/pgsql` before `/var/lib/pgsql/data`). The plan keeps scan
@@ -295,8 +301,8 @@ nothing else:
   base creates such a directory, so its line is a commented `#d` the
   operator may uncomment. It is still a plan line (`VarLineKind::Advisory`)
   resolved by the same subject and mode code, but the resolver rolls back
-  everything resolving it added: no account to create, no guard, no
-  override, no row. Nothing in the build acts on it, so nothing may be
+  everything resolving it added: no account to declare, no id to check, no
+  row. Nothing in the build acts on it, so nothing may be
   planned for it. There is no second resolver.
 
 ## A fleet's ownership
@@ -335,8 +341,8 @@ it like a single host's (convergence spec § 6.10).
   land on the same record. A selected variant whose holders recorded
   nothing leaves the path unrecorded, the unknown-owner fallback. An
   account only that variant's hosts have is still in the section (the
-  account merge is a union by name), so the accounts block creates it
-  once the variant naming it ships.
+  account merge is a union by name), so the System Accounts section
+  declares it once the variant naming it ships.
 - **The pair**: owner and group group by name for a named account
   (its id may differ by host) and by id and host name for an unnamed
   one. The most prevalent pair wins, a tie to the first in byte order
@@ -354,9 +360,9 @@ it like a single host's (convergence spec § 6.10).
   each name takes its first id no earlier name took, never 0 unless it
   is `root`. With none left, `AccountTally::pinned` is `None` and the
   entry's `uid`/`gid` holds its top id, which the export never writes:
-  `SystemAccount` then has no id (`groupadd -r`, `useradd -r` without
-  `-u`, mirrored at `$(id -u ...)` or `getent`), and a directory
-  account falls back. After pinning, every named owner, group and
+  `AccountPlan::Declare` then has `id: None`, its sysusers line says `-`
+  and `verify-base.sh` checks nothing for it, and a directory account
+  falls back. After pinning, every named owner, group and
   primary group in the section moves to its account's pinned id.
 - **`/var` directories**: `settle_var_directories` applies the same rule
   across the hosts that have each directory; the storage merge still
@@ -386,9 +392,9 @@ it like a single host's (convergence spec § 6.10).
   `source`) is `directory_account_ids_differ`, whose sentence says the
   image does not create it and owns its files by the pinned number, or
   by root when it is not pinned. The same sentence is a comment beside
-  the line that pins the id: ahead of the accounts block's `RUN` for an
-  account that block creates (in the accounts phase, the `RUN` of its
-  step), and ahead of the users block's group line or `useradd` for a
+  the line that pins the id: in the System Accounts section, ahead of the
+  `systemd-sysusers` call that creates an account (in the accounts phase,
+  the call of its step), and ahead of the users block's group line or `useradd` for a
   local user or group delivered to the image
   (`LocalUserDelivery::Image`). It is also a warning line from the
   aggregate command and the export, one per account. It says what an id
@@ -418,26 +424,32 @@ it like a single host's (convergence spec § 6.10).
 - **Pinned ids are protected for image delivery only** (convergence
   spec § 6.10, decision 58). No placeholder account ever holds an id.
   - In a fleet with `LocalUserDelivery::Image`, the Containerfile creates
-    every account the build creates in one Accounts section before the
-    packages (`accounts_phase_lines`, `render/containerfile.rs`), in
+    every account the build creates in one System Accounts section before
+    the packages (`accounts_phase_lines`, `render/containerfile.rs`), in
     `CreationStep::ORDER` (`render/users.rs`): groups with a fixed gid,
     the other groups, users with a fixed uid, the other users. Each step
-    is the accounts block's `RUN` for its system accounts, then the users
-    block's own group or `useradd` lines (`step_lines`). Fixed ids exist
+    is one `systemd-sysusers` call over that step's `sysusers/` files
+    (`sysusers.rs`), then the users block's own group or `useradd` lines
+    (`step_lines`). One call lets an unpinned line take the pinned id of a
+    line named later in it, so no call holds both a pinned and an
+    unpinned line, and a same-named user and group are two files, the `g`
+    line in `00-<name>.conf` and the `u` line in `01-<name>.conf`. Fixed ids exist
     before any id in their namespace is allocated, by the build or by a
     package, and every group before any user. The users block after the
     packages keeps only passwords, homes and keys.
     `ContainerfileUserPlan::creates_before_packages` decides the layout,
-    and the directory block names an account the phase made with no fixed
+    and a directory command names an account the phase made with no fixed
     id rather than leaving it root (`block_account`).
-  - A single host keeps the separate layout: the system accounts block
-    before the packages and the users block after them, unchanged.
+  - A single host keeps the separate layout: one `systemd-sysusers` call
+    over every declared file before the packages (every declaration there
+    carries the host's id, so the call allocates nothing) and the users
+    block after them.
   - Provisioning writes the fixed ids, and `Provisioned::order` writes
     fixed ids first, but the installer decides the creation order (a
     blueprint builder may create users in name order), so nothing is
     promised. The account listing says so, and says an unpinned account
-    may take a pinned id at provisioning. Under this delivery the system
-    accounts block still allocates an unpinned system account before
+    may take a pinned id at provisioning. Under this delivery the System
+    Accounts section still allocates an unpinned system account before
     the packages, which can take an id a provisioned account is pinned
     to; the pinned account's listing says an earlier account may hold it.
 
@@ -488,11 +500,10 @@ A path's own facts are its `notes` (fallback per subject, clamp,
 world-writable carried, dropped bits, numeric warning). Account-level
 facts are `rows` (provisioned users with their primary group and gid,
 provisioned groups, directory accounts, not delivered,
-uncreatable, refused sysusers file names, tmpfiles fallbacks, refused
+uncreatable, tmpfiles fallbacks, refused
 tmpfiles names and directory accounts, `/var` fallbacks, refused paths,
 directories a deployed host does not get at the image's owner and mode).
-The accounts block, guards and overrides are their own lists, and the
-plan carries the section's ACL and capability `Detection`s whole (not
+The `AccountPlan` entries are their own list, and the plan carries the section's ACL and capability `Detection`s whole (not
 filtered to carried paths) and whether `Image` puts local users in the
 image; the notice (`render/ownership_notice.rs`) reads all of them and
 nothing else. The host owner, group and mode a row quotes travel in the
@@ -560,16 +571,17 @@ that plants each case is `testdata/real-host/ownership/apply.sh`.
   `systemd-network` (gid) on both. A package-mode host allocates the
   same range downward from 999 to other accounts (its
   `systemd-coredump` is 999 on 9.8 and 993 on 10.2), so a host system
-  account there that the base does not hold under the same name stops
-  the accounts block, as designed. The spec's example ids 985 and 990
-  stop the build on both bases.
-- **A name the base holds is reused at the base's id.** The accounts
-  block's `getent` guard skips it and `chown` by name resolves to the
-  base's number, with no mirror line and no stop.
+  account there that the base does not hold under the same name takes an
+  id the base gives another account. The render reads that from
+  `baseline.accounts`: the declaration's file carries a FIXME naming the
+  holder, and `verify-base.sh` stops the build until another id is
+  picked. The spec's example ids 985 and 990 hit it on both bases.
+- **A name the base holds is `InBase`.** Nothing is declared, and `chown`
+  by name resolves to the base's number.
 - **`COPY` resets an existing directory's mode.** `COPY config/etc/ /etc/`
   turns the base's `/etc/sudoers.d` from `0750` into the context's
-  `0755`, so the ownership block's directory `chmod` is what keeps it
-  `0750`.
+  `0755`. The staged tree now carries each directory's mode, so the `COPY`
+  writes the final one and no later `chmod` is needed.
 - **GNU `chmod` keeps a directory's setgid under four digits.** On a
   `2770` directory, `chmod 0700` gives `2700` and `chmod 00700` gives
   `700`, with coreutils 8.32 (9.8) and 9.5 (10.2).
@@ -615,56 +627,42 @@ that plants each case is `testdata/real-host/ownership/apply.sh`.
   (measured 2026-11-27 on RHEL 9.8 and 10.2, binary `00b21332`). Now the
   walk enters no directory link and records each file only at its real
   path, whichever branch found it, with scan warnings naming the links
-  (see [ghost-config-files](ghost-config-files.md)). Every directory
-  `COPY` the export writes (`guard_copy_of` in `render/containerfile.rs`:
-  the repository and GPG key directories before the packages, each
-  config root, the drop-ins into `/etc/systemd/system` and the quadlets
-  into `/etc/containers/systemd`) is preceded by a link check over every
-  directory it writes into, each path one quoted shell word: a directory on the
-  source host that is a link in the base stops the build before the
-  first `COPY` that would replace it. The ownership block's later check
-  could not see a link a `COPY` had already replaced.
-  Re-measured 2026-11-27 at `6f50f2ee` on both releases, with the test
-  CA planted through `/etc/ssl/certs` at `0640`: the snapshot has one
-  config entry and one ownership record, both at
+  (see [ghost-config-files](ghost-config-files.md)). `verify-base.sh`
+  lists every directory a later `COPY` writes into and stops the build
+  when one is a link in the image (see "Directory plans"); the render
+  also leaves out of the staged tree a carried directory the base holds
+  as a link. Re-measured 2026-11-27 at `6f50f2ee` on both releases, with
+  the test CA planted through `/etc/ssl/certs` at `0640`: the snapshot
+  has one config entry and one ownership record, both at
   `/etc/pki/tls/certs/inspectah-test-ca.pem`; the image keeps
   `/etc/ssl/certs -> /etc/pki/tls/certs`, `ca-bundle.crt` resolves
   through both spellings, the CA file is `640 root:root`, and `curl` to
   an HTTPS registry completes the TLS handshake through the default
   bundle and through `--cacert /etc/ssl/certs/ca-bundle.crt`.
-- **The directory block makes `/etc/named/t21b` in the image on both
-  releases** (`apply.sh success`, binary `6f50f2ee`, measured
-  2026-11-27): the build prints no "already in the image" line for it,
-  the image has it at `700 appsvc:appsvc` with bind's `/etc/named` at
+- **A carried directory below a package's directory is made in the
+  image.** On both releases (`apply.sh success`, binary `6f50f2ee`,
+  measured 2026-11-27, with the earlier directory block that ran at the
+  same point as today's install `RUN` commands): the image has
+  `/etc/named/t21b` at `700 appsvc:appsvc` with bind's `/etc/named` at
   `750 root:named`, and `rpm -V bind` names only the deliberately
   modified `named.conf`. The fixture has no checker of its own; these
   are `stat` and `rpm -V` reads of the built image.
-
-### How often the accounts block stops
-
-Measured 2026-11-27 at `6f50f2ee` on stock RHEL 9.8 and 10.2 hosts and
-on the same hosts after `driftify.py --profile standard`, each scanned
-as root with and without `--include-unmanaged` and built on its
-release's `rhel-bootc` base. No build stopped in the accounts block.
-
-- **Every dynamic system account a stock host holds is in the base by
-  name**, at a different id (10.2: `chrony` 995 on the host, 994 in the
-  base; `sssd` 996 and 995; `systemd-coredump` 993 and 978, and so on).
-  A name the base holds is reused at the base's id, so these never stop
-  the build; a carried file they own is `chown`ed by name to the base's
-  number.
-- **Stock exports pin nothing.** After driftify, the only pinned account
-  is `sssd` (`/etc/sssd` is `root:sssd`; on 9.8 also the user), which
-  the base holds, so its `groupadd` is skipped.
-- **A clash needs an account the base lacks and a carried path it
-  owns.** After driftify both releases hold two such accounts at ids
-  the base gives others: on 10.2 `setroubleshoot` 990 (uid 990 is
-  `systemd-resolve` in the base, gid 990 `systemd-network`) and group
-  `nginx` 992 (`chrony`); on 9.8 `setroubleshoot` 993 (uid
-  `systemd-timesync`, gid `sssd`) and user `nginx` 995 (`sssd`).
-  Neither owns a carried path, so neither was pinned; a carried file
-  owned by one of them would stop the build at its `groupadd` or
-  `useradd`.
+- **Accounts the base already holds.** Measured 2026-11-27 at `6f50f2ee`
+  on stock RHEL 9.8 and 10.2 hosts and on the same hosts after
+  `driftify.py --profile standard`, each scanned as root with and without
+  `--include-unmanaged`. Every dynamic system account a stock host holds
+  is in the base by name, at a different id (10.2: `chrony` 995 on the
+  host, 994 in the base; `sssd` 996 and 995; `systemd-coredump` 993 and
+  978, and so on), so each plans `InBase` and a carried file it owns is
+  `chown`ed by name to the base's number. Stock exports pin nothing.
+  After driftify the only pinned account is `sssd` (`/etc/sssd` is
+  `root:sssd`; on 9.8 also the user), which the base holds. A clash needs
+  an account the base lacks and a carried path it owns: after driftify
+  both releases hold two such accounts at ids the base gives others (10.2
+  `setroubleshoot` 990 and group `nginx` 992; 9.8 `setroubleshoot` 993 and
+  user `nginx` 995), and neither owns a carried path. A carried file one of
+  them owned would be declared at that id, with the FIXME naming the
+  base's holder.
 
 ### Booted hosts
 
@@ -684,9 +682,10 @@ from root's containers-storage.
   `chmod 0700` plus `chown 975:975` in the next deploys `755 0:0`, one
   made and changed in the same `RUN` deploys `700 975:975`, and
   `chmod 0700 /usr/share/doc` on a base directory deploys `755`. So
-  the ownership block's directory `chown` and `chmod` do nothing on a
+  a directory `chown` or `chmod` in a later layer does nothing on a
   booted host, for a directory the `COPY` created and for one the base
-  created, which is why the directory block exists. Base directories keep the base's metadata (`/etc/sudoers.d`
+  created, which is why a directory nothing else creates is made in the
+  first layer that holds it. Base directories keep the base's metadata (`/etc/sudoers.d`
   `750`), so the `COPY` reset to `755` does not reach a host either.
   The cause is bootc's ostree backend: ostree-ext's
   `write_merge_commit_impl` checks out each layer in `UnionFiles` mode,
@@ -706,11 +705,10 @@ from root's containers-storage.
   directories and `/srv`, `/root`, `/home` and `/mnt` are links into
   `/var`.
 - **`systemd-sysusers` runs at the first boot of every new
-  deployment** and placed every pinned account on a host whose
-  modified `/etc/passwd` lacked it: the override's `u appsvc 975` plus
-  appended `g appsvc 974` gave `975:974`, and the export's own
-  `u appwork 973:972` gave `973:972`, with no conflict line in
-  `journalctl -b -u systemd-sysusers`.
+  deployment** and creates a declared account on a host whose modified
+  `/etc/passwd` lacks it: the export's `u appwork 973:972` gave
+  `973:972`, with no conflict line in `journalctl -b -u systemd-sysusers`.
+  The `sysusers/` files stay in the image for this reason.
 - **The `/etc` merge** behaves as § 12 Q1 reads: a `chown` alone makes
   `ostree admin config-diff` print `M chrony.conf` and the host copy
   wins the next upgrade while an untouched file follows;
@@ -724,26 +722,28 @@ from root's containers-storage.
   `/etc/passwd` was modified on the host, so the image's new id stayed
   in `/usr/etc/passwd`.
 
-### The directory block on booted hosts
+### Directories made in the install layer, on booted hosts
 
 Measured 2026-11-27 on RHEL 9.8 and RHEL 10.2 (aarch64, bootc 1.16.4,
-ostree 2025.7), with an export rendered at `020b2aa1` from the
+ostree 2025.7), with the earlier directory block (a `RUN` after the packages, the same
+layer position as today's install-`RUN` directory commands) in an export
+rendered at `020b2aa1` from the
 `apply.sh success` group plus one carried directory below bind's
 `/etc/named` (`/etc/named/t21b`, `0700 appsvc:appsvc`), which the
 success group now plants itself. Each image was
 installed with `bootc install to-existing-root`, then moved on with
 `bootc switch` from root's containers-storage.
 
-- **The block reaches the host.** It made `/etc/appsvc`,
+- **A directory made after the packages reaches the host.** The block made `/etc/appsvc`,
   `/etc/named/t21b` and `/opt/app/lost`, with `/etc/named` and
   `/opt/app` as ancestors, and the build printed no "already in the
   image" line. Deployed, `/etc/appsvc` is `750 appsvc:appsvc`,
   `/etc/named/t21b` `700 appsvc:appsvc` and `/opt/app/lost`
   `700 root:root` (the T32 fallback), the same in `/usr/etc`. Without
-  the block, both deployed at `755 root:root` on the same releases
+  it, both deployed at `755 root:root` on the same releases
   (measured 2026-11-26, see "Booted hosts").
 - **A package's directory keeps the package's metadata.** bind's
-  `/etc/named`, an ancestor that already exists when the block runs,
+  `/etc/named`, an ancestor that already exists when the directory is made,
   deploys `750 root:named`, and `rpm -V bind` reports nothing for it.
   An early `mkdir` of it, before the packages, froze it instead
   (measured on RHEL 10.2).
@@ -759,6 +759,6 @@ installed with `bootc install to-existing-root`, then moved on with
   (R16).** With `secret.conf` edited and `chmod 0755 /etc/appsvc` on
   the host, a switch to an image that changes nothing there leaves
   `755`. With the directory back at `0750` and the file still edited,
-  a switch to a rebuild whose block makes `/etc/appsvc` `0710` leaves
+  a switch to a rebuild that makes `/etc/appsvc` `0710` leaves
   the host at `750` while `/usr/etc/appsvc` becomes `710`; so the
-  block's mode does reach the new image default.
+  made mode does reach the new image default.

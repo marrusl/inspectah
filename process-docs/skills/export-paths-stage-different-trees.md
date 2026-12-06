@@ -74,8 +74,8 @@ the ownership matrix's scanned hosts:
 - `Containerfile`, `audit-report.md` and `secrets-review.md` in both,
   byte for byte; every member under `config/`, `drop-ins/`, `quadlet/`,
   `flatpak/`, `tuned/`, `env-files/`, `compose/`, `language-packages/`,
-  `unmanaged/`, `repoless-packages/`, `selinux/`, `aggregate/` and
-  `schema/`, and
+  `unmanaged/`, `repoless-packages/`, `selinux/`, `sysusers/`,
+  `base-links/`, `aggregate/` and `schema/`, `verify-base.sh`, and
   `inspectah-users.ks` and `.toml`, byte for byte with its mode (a link
   by its target) when either side writes it;
 - `inspection-snapshot.json` as a value;
@@ -133,6 +133,14 @@ lists in that test, or the test fails it as unlisted.
 Put the writer in `crates/pipeline/src/render/` beside the function
 that emits its `COPY` lines, and call it from both paths. A writer that
 can only be called from one of them is the defect, written down.
+
+Two names came with the plain-line Containerfile, and both paths stage
+them from the one writer: `verify-base.sh` (`write_verify_base`, written
+whenever the snapshot has a `baseline`; the install `RUN` copies it in and
+runs it) and `sysusers/` (`write_sysusers_files`, one file per declared
+account; the System Accounts section copies it to `/usr/lib/sysusers.d/`).
+Both are in refine's `allowed_top_level`, beside `base-links/`, which no
+`COPY` reads.
 
 If you add a top-level name to the refine export, add it to
 `allowed_top_level` in the same change. Every name in that list is one
@@ -199,8 +207,8 @@ then carried, never re-derived:
    fallback narrowing (a group that falls back loses its group bits; a
    path recorded `Unknown` or not recorded is 0600). `u+r` is added (a
    rootless build cannot read a `0040` file) only where
-   `PlannedPath::chmod_restores` holds, the same test the ownership
-   block renders its `chmod` from; a refused path, which no `chmod` can
+   `PlannedPath::chmod_restores` holds, the same test the Ownership
+   section renders its `chmod` from; a refused path, which no `chmod` can
    name, stages at its exact mode, `0000` included. `write_config_tree`
    (`render/configtree.rs`) stages each config-tree write and each
    quadlet unit under `quadlet/` (`staged_quadlets`) with it, or 0644
@@ -229,8 +237,16 @@ then carried, never re-derived:
    sets every regular member's build-context copy to the member's mode,
    masked the same way.
 
-Directories pack 0755; a planned directory's mode reaches the image only
-through the ownership block's `chmod`. Special bits are never staged.
+A directory carries its final mode from staging to the build context, as
+a file does, and a directory `COPY` writes it. `render_all` and refine's
+export set each staged directory's mode after its children are written
+(`set_staged_directory_modes`), `create_tarball` packs each directory
+member at that mode, setgid included, and `inspectah build`'s extractor
+and refine's re-extraction of payloads apply a directory member's mode
+after every member, deepest first (`DeferredDirectoryModes`), so a
+restrictive directory still receives its children. The tarball walk stops
+with an error naming a path it cannot read instead of leaving it out. A
+file's special bits are never staged.
 `unmanaged_files_stage_the_planned_mode_on_both_export_paths` and
 `refine_narrows_a_payload_the_scan_tarball_carries_wider`
 (`crates/cli/tests/unmanaged_redaction_test.rs`) check every hop for
@@ -253,7 +269,7 @@ checks that refine's export and `inspectah aggregate` leave their
 Ownership crosses none of the four hops: every member packs as uid 0,
 and no `COPY` has `--chown`, so a `COPY` lands every payload `root:root`.
 Owner, group and special bits reach the image afterwards, through the
-ownership block's `chown -h` and `chmod` after the users block, from the
+Ownership section's `chown`, `chown -h` and `chmod` after the users block, from the
 same plan (skill `carried-file-ownership`). The `COPY` decisions are
 grouped, never a per-file path check: a refused `COPY` carries nothing,
 and a directory `COPY` carries a file whose own path would be refused,

@@ -143,8 +143,8 @@ The collector builds three graphs over the added packages.
 
 **`required` only has to be right in one direction.** What it keeps is
 counted as certainly installed, and a unit command for it is written
-plain; what it leaves out is at worst guarded by its unit file
-(Mark Russell, 2026-11-21). So it leaves out whatever it is unsure of.
+plain; what it leaves out is written plain too, since every command is
+plain now (Mark Russell, 2026-11-21 and 2026-12-05). So it leaves out whatever it is unsure of.
 Its two tests on a condition are sound only for a condition that holds
 no `if` or `unless` (`Node::monotone`): leaving packages out can only
 make such a condition fail. A nested one can flip the other way:
@@ -287,7 +287,7 @@ past `MAX_RICH_DEP_DEPTH` reaches the collector. `parse_sentinel_deps`
 marks such a package `unread`, and `classify_deps_rpm` gives it a
 `depends_on` edge to every other added package, but no `held` or
 `requires` edge. So nothing is called absent because of it, its
-dependencies' commands are guarded, and a unit owner it may pull in a
+dependencies' commands stay plain, and a unit owner it may pull in a
 disabled-repo package for is not carried by default. It also puts the
 package in `unresolved_requirements`, below.
 

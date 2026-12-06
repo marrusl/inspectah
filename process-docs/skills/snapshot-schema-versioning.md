@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 36;
+pub const SCHEMA_VERSION: u32 = 37;
 
 // ...
 
-const MIN_SCHEMA: u32 = 36;
+const MIN_SCHEMA: u32 = 37;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 36). Only `schema_version == 36` loads; any other value is
+(both 37). Only `schema_version == 37` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -33,7 +33,7 @@ Bumping `SCHEMA_VERSION` alone widens the window: 30 with `MIN_SCHEMA`
 still 29 accepts both. Ask what the prior version *is* before leaving it
 accepted, and derive the answer rather than reusing the last one.
 
-Eleven bumps, two different arguments, all landing on "reject":
+Fourteen bumps, two different arguments, all landing on "reject":
 
 - 23 -> 24 added a cross-inspector annotation written once, at collect
   time, so a schema-23 snapshot is by definition one collected before
@@ -154,7 +154,7 @@ Eleven bumps, two different arguments, all landing on "reject":
   file with its owner and mode on the provenance; the core test also
   loads it at the current version, where it parses with no section.
   The section's values that reach build instructions (`AccountName`,
-  `Mode`, `SysusersFileName`, `Destination`) parse at load through
+  `Mode`, `Destination`) parse at load through
   `try_from = "String"`, so a hand-written fixture with a mode like
   `"644"` or a name with a space is a load error, not a render refusal.
   The machine-state member `pkcs12_archive` and the step
@@ -213,6 +213,26 @@ Eleven bumps, two different arguments, all landing on "reject":
   `testdata/fixtures/snapshot/schema-35-aggregate-without-tallies.json`;
   the core test also loads it at the current version, where it parses
   with `included_on` zero, so the version gate is what refuses it.
+
+- 36 -> 37 (containerfile simplification spec § 6.5, decision 16) added the
+  base image's facts and removed what only the retired Containerfile
+  blocks read, in one change. **Added:** `baseline.release` (the base's
+  `os-release`), `baseline.accounts` (its users and groups with ids),
+  `baseline.paths` (its directories, with owner, group and mode, and its
+  directory links under `/etc`, `/opt` and `/usr/local`),
+  `baseline.installs_weak_deps`, and `rpm.ghost_paths` (the host's
+  `%ghost` paths). The base facts are required whenever `baseline` is
+  present: an `exec` that fails in the baseline container fails the
+  extraction, so a snapshot has every base fact or no `baseline`.
+  **Removed:** `SysusersDeclaration.id` and its type `SysusersId`,
+  `SysusersFile` with `SysusersFileName` and its error (a declaration is
+  now the declaring file's name, `declared_by: Option<String>`), and
+  `HostUser.shell`. A schema-36 payload parses, but its `baseline` lacks
+  the new facts the render now decides from, so the Containerfile would
+  lose every base check without saying so. **Semantic staleness.** The
+  refusal tests (`schema_36_refused` in all three loaders) read
+  `testdata/fixtures/snapshot/schema-36-baseline-packages-only.json`, a
+  `baseline` holding packages alone.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

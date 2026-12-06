@@ -77,7 +77,7 @@ each included state change. The first that fails declines the command.
 | 3 | Rule 4: `systemctl mask` makes a link at `/etc/systemd/system/<name>` after every `COPY` and exits 1 on a regular file there, so the path must be free of any staged file. | `mask` | `MaskPathOccupied` |
 | 4 | Rule 5, the row's own file (`rule_5_file`): `Local` needs its unit file staged; `Shadowed` needs its shadow staged; `Vendor` and `PackagedStorage` need no unit file staged at the unit's name, nor, for an instance recorded from its vendor template, at the template's. An instance recorded from a template under `/etc` needs that file staged and none at its own name. On a fleet aggregate, a staged `Local` or `Shadowed` file whose path holds more than one content variant fails too. | `enable`, `disable` | `UnitFileNotStaged` (`Local`), `InstallEvidenceChanged` (the rest) |
 | 5 | Rule 5, the install drop-ins (`rule_5_drop_ins`): the install drop-ins the export stages for the unit are exactly the row's `install_drop_ins`, none missing and none added. The list includes a drop-in ranked above `/etc` that hides one of them, and, for an enabled instance, a runtime drop-in whose reset, replacement or hiding changed what the instance reads. | `enable`, `disable` | `InstallEvidenceChanged`; `InstanceNeedsEvidenceChanged` for a missing runtime drop-in of the second kind |
-| 6 | Rule 5, the package (`needs_its_package`): the presence tiers below, for `Vendor` and `PackagedStorage` only. A package that may or may not be installed guards the command instead ([Guarded commands](#guarded-commands)). | all, `mask` included | `PackageExcluded`, `NotCarried`, `NotInTargetImage` |
+| 6 | Rule 5, the package (`needs_its_package`): the presence tiers below, for `Vendor` and `PackagedStorage` only. A package that may or may not be installed gets a plain command ([Unit state commands are plain](#unit-state-commands-are-plain)). | all, `mask` included | `PackageExcluded`, `NotCarried`, `NotInTargetImage` |
 | 7 | Rule 5 asked of a timer's trigger (`timer_trigger_check`), below. | `enable` of a timer | the three `TimerTrigger` reasons |
 | 8 | Rule 6, an instance's configuration (`rule_6_instance_config`), below. A row whose `needs_unknown` is set declines first, since what it reads was never read. | `enable` of a template instance | `InstanceNeedsUnknown`; `InstanceConfigNotStaged` |
 | 9 | Rule 7, `Also=` members (`rule_7_also`), once every row has passed or failed the rules above. | `enable`, `disable` with a non-empty `also` | `AlsoMember`, an advisory |
@@ -146,9 +146,9 @@ rule 5's file and drop-in halves (orders 4 and 5) do not apply to it, but
 the package half (order 6) does, through the same presence tiers: a mask of a
 `Vendor` or `PackagedStorage` unit whose package is certainly not in the
 image is omitted with the tiers' reason, so the host's mask stays visible
-as an `# Omitted:` line. A mask is never guarded: `systemctl mask` makes
-its link whether or not the unit exists (measured on systemd 252 and 257),
-so a mask whose package may be missing stays plain. Rules 3 and 4 run
+as an `# Omitted:` line. A mask whose package may be missing is
+plain, like every command: `systemctl mask` makes its link whether or not
+the unit exists (measured on systemd 252 and 257). Rules 3 and 4 run
 first, so a protected unit or `tmp.mount` keeps its FIXME and an occupied
 path keeps `MaskPathOccupied` whatever the package. An `Absent` mask (no
 unit file) and a mask with no known owner are carried (tier 1). On a
@@ -348,16 +348,17 @@ interchangeable:
   a `# Omitted: <unit> (<reason>)` comment, or for `TargetNeedsUnit` as a
   `# FIXME:` with § 10.3's sentence, and refine's unit row shows it in
   `declined`.
-- **Guarded** (`PlannedUnit::guard`): the command is planned, and runs
-  only if the unit's vendor file is in the image
-  ([Guarded commands](#guarded-commands)).
-- **Advisory** (`ServiceAdvisory`): the unit is emitted, plain or
-  guarded, with context saying its presence could not be proved. An
-  advisory is supplemental; it never removes the unit.
+- **Advisory** (`ServiceAdvisory`): the unit is emitted, plain, with
+  context saying its presence could not be proved. An advisory is
+  supplemental; it never removes the unit.
 
 Choose omission only when the package is certainly absent, or the export
-cannot reproduce the command. Choose a guard whenever the package may or
-may not be installed. An advisory on a unit that will fail
+cannot reproduce the command. Otherwise write the command plain, even
+when the package may or may not be installed: a package the host had is
+assumed to reach the image, and if dnf does not bring it the build fails
+at `systemctl` and the user fixes it (containerfile simplification spec,
+decision 9, Mark Russell, 2026-12-05). There is no test of the unit file in
+the Containerfile. An advisory on a unit that will fail
 the build is not a mitigation: until 2026-11-08, an excluded package's
 unit was emitted with a `PackageExcluded` advisory that no surface
 showed, and the build failed with no warning anywhere.
@@ -368,7 +369,7 @@ showed, and the build failed with no warning anywhere.
 
 - `PackageExcluded`: every `packages_added` entry for the owner is
   excluded, the baseline does not ship it, and nothing installed may pull
-  it in (tier 4).
+  it in (tier 3).
 - `NotCarried`: the owner is in the not-carried class
   (`not_carried.rs`): an auto package nothing included pulls in, which
   the scan excluded. It is chosen over `PackageExcluded` only when every
@@ -381,7 +382,7 @@ showed, and the build failed with no warning anywhere.
   packages certainly left out, so the two agree. Wording is
   `describe(NotCarried)`: `package 'rhc' is not carried: <NOT_CARRIED_REASON>`.
 - `NotInTargetImage`: a baseline is available and the owner is in
-  neither it nor `packages_added` (tier 6).
+  neither it nor `packages_added` (tier 5).
 - `UnitFileNotStaged`, `InstallEvidenceChanged { path }`,
   `StorageFileStaged { path }`, `TargetNeedsUnit` and
   `MaskPathOccupied { path }`: the rules above.
@@ -404,12 +405,12 @@ showed, and the build failed with no warning anywhere.
   `/etc/systemd/system` with no vendor file (`trigger_presence`); a
   staged file at its path, a generated one included, or a package
   certainly in the image that owns it, provides it, and the enable is
-  plain. **A trigger only a possible package ships guards the enable.**
+  plain. **A trigger only a possible package ships is plain.**
   When the owner of its config entry, or of a vendor trigger recorded by
-  a state change, is possible but not certain, the timer's `enable` also
-  waits for the trigger's file (`/etc/systemd/system/<file>` or the
-  vendor file), so a timer is never enabled plain while dnf may leave its
-  unit out. Without a baseline the owner is taken to be possible. On the collector side
+  a state change, is possible, the timer's `enable` is written plain like
+  any other, and a trigger nothing stages and no possible package owns
+  declines (`trigger_presence`'s `Missing`). Without a baseline the owner
+  is taken to be possible. On the collector side
   (`scheduled.rs`, `timer_trigger`), drop-ins are listed with
   `systemd_reads_drop_in` (a hidden `.override.conf` is no evidence) and
   selected with the `[Install]` reader's `selected_drop_ins`, so `Unit=`
@@ -478,46 +479,46 @@ the variant, which refine's view sends as the reason.
 ## The presence tiers
 
 The plan does not predict dnf's solver (Mark Russell, 2026-11-21). It
-reads two sets of package names, built once per plan by `Presence::new`
+reads one set of package names, built once per plan by `Presence::new`
 from `export_installs`:
 
-- **certain**: the baseline's packages and every package the Containerfile
-  names on an install line, nothing else;
-- **possible**: `certain`, every included `packages_added` entry, and
+- **possible**: the baseline's packages, every package the Containerfile
+  names on an install line, every included `packages_added` entry, and
   everything an included package may pull in: every `or` operand, both
   branches of every conditional, and every weak dependency
   (`DepExpr::possible` in the collector).
 
-`classify_service_presence`, evaluated in order:
+The set decides only declines. `classify_service_presence`, evaluated in
+order:
 
 1. No owning package: plain.
-2. The owner certain: plain.
-3. The owner possible: guarded. This covers every package present only
-   as another's dependency, the only provider on the source host of what
-   a named package requires included, an excluded provider of a
-   capability another package provides too, an included auto package the
+2. The owner possible: plain. This covers a package the Containerfile
+   names, a baseline package, and every package present only as another's
+   dependency: the only provider on the source host of what a named
+   package requires included, an excluded provider of a capability
+   another package provides too, an included auto package the
    Containerfile does not name (kept as one provider a leaf may pull in),
    a dependency only a conditional requirement brings, an `or` operand or
    branch the host did not take, a recommended or supplementing package,
    an auto package an operator included by hand and its dependencies, and
-   an included entry rendered only as a manual step. When in doubt a package is possible,
-   never absent.
-4. The owner in `packages_added`, every entry excluded, and nothing
+   an included entry rendered only as a manual step. When in doubt a
+   package is possible, never absent.
+3. The owner in `packages_added`, every entry excluded, and nothing
    installed may pull it in: decline with `NotCarried` or
    `PackageExcluded`.
-5. Not found, no baseline: guarded, with `BaselineUnavailable`. A scan
+4. Not found, no baseline: plain, with `BaselineUnavailable`. A scan
    always records a baseline now, so only an older or hand-built snapshot
    gets here.
-6. Not found, baseline available: decline with `NotInTargetImage`.
+5. Not found, baseline available: decline with `NotInTargetImage`.
 
-An included entry the export cannot install, with no included entry it
-can, adds `PackageUnreachable` (and `BaselineUnavailable` with no
+An included entry the export cannot install, with no included
+entry it can, adds `PackageUnreachable` (and `BaselineUnavailable` with no
 baseline) to whatever command is written.
 
-### What counts as certain
+### What the Containerfile names
 
-`export_installs` in `unit_plan.rs` is the one answer. A package is
-certain when, and only when (Mark Russell, 2026-11-21):
+`export_installs` in `unit_plan.rs` is the one answer to what the install
+set holds. A package is named when (Mark Russell, 2026-11-21):
 
 - the Containerfile names it (`named_on_install_line`): an included
   package installed on its own route (`installs_on_its_own_route`) that
@@ -525,77 +526,68 @@ certain when, and only when (Mark Russell, 2026-11-21):
   carried unit owner no installed leaf brings, or a leaf (every included
   package when the host has no leaf data). This mirrors
   `packages_section_lines`' selection less refine's `original_includes`,
-  which the plan does not see, so **an auto package an operator includes
-  by hand reads as not named**: its commands and its dependencies' are
-  guarded, though the Containerfile installs it. The guard then passes;
+  which the plan does not see, so an auto package an operator includes by
+  hand reads as not named, though the Containerfile installs it;
 - the disabled-repo transaction names it: a package only a host-disabled
   repo serves that an installed leaf pulled in on the source host
   (`leaf_tree_pulled_in`, the `leaf_dep_tree` entries of the installed
   leaves), the routing beta.6 released and the Containerfile reads too.
 
-**A dependency is never certain**, however sure the source host's graph
-is. `dep_closures` says which installed package was the only provider
-of a requirement on the source host, and the target base image may hold
-another provider the host never had: with `base-provider` in the base
-image providing the `transport` that `app` requires, dnf installs `app`
-alone and leaves the host's only provider, `helper`, out. A plain
-`enable` of `helper.service` then fails on systemd 252, so its command is
-guarded (`a_target_only_provider_leaves_an_excluded_dependency_guarded`).
-That also guards an ordinary dependency's command on the common path,
-such as `httpd-core`'s `httpd.service` beside the leaf `httpd`. A fleet
-follows the same rule.
+A dependency is never taken as proved present, however sure the source
+host's graph is: `dep_closures` says which installed package was the only
+provider of a requirement on the source host, and the target base image
+may hold another provider the host never had. Every
+non-declined command is plain, so that matters only to the declines above.
 
-### Guarded commands
+### Unit state commands are plain
 
-A planned unit with a guard (`PlannedUnit::guard`, and
-`PlannedTarget::guard` for `set-default`) carries the files, as absolute
-paths, the command waits for, every one of which must exist: the vendor
-file of a unit whose package is only possible (a `Vendor` fragment's
-file, the unit's own name or its template's for an instance, or a
-package-owned storage unit's name), and for a timer's `enable`, the file
-of a trigger only a possible package ships (`timer_trigger_check`).
-`systemctl_lines` writes the plain commands as before, then every guarded
-one in one `RUN`, under `GUARDED_COMMANDS_COMMENT`, in the same order
-(`set-default`, then enable, disable, mask; by kind, then name):
+Every non-declined command is written plain, in one `RUN`, in this order:
+`set-default`, enable, disable, mask; within a verb by kind, then name
+(`systemctl_lines`, spec § 7.6). A verb with one unit puts it on the
+command's line; a verb with more puts each unit on its own line, indented
+8 spaces. Commands join with ` && `:
 
 ```dockerfile
-# dnf may or may not install the packages these units come from, so each
-# command runs only if the unit files it tests are in the image.
-RUN if [ -e /usr/lib/systemd/system/alt.service ]; then systemctl disable -- alt.service; fi && \
-    if [ -e /usr/lib/systemd/system/worker@.service ]; then systemctl enable -- worker@blue.service; fi && \
-    if [ -e /etc/systemd/system/report.service ]; then systemctl enable -- report.timer; fi
+RUN systemctl set-default -- multi-user.target \
+ && systemctl enable -- \
+        httpd.service \
+        nginx.service \
+ && systemctl disable -- cockpit.socket \
+ && systemctl mask -- \
+        bluetooth.service \
+        kdump.service
 ```
 
-A command with two files tests each, `[ -e a ] && [ -e b ]`. The audit
-report lists every guarded command under its unit state changes
-(`guarded_unit_commands` in `audit.rs`); refine's rows do not mark them
-yet.
+The Scheduled Tasks and workloads sections use the same writer, so their
+`systemctl enable` stays beside the timers and the flatpak service it
+enables. There is no `[ -e <unit file> ]` test, no `systemctl cat` and no
+extra package on the install line. Keep that: `systemctl cat` exits 1 in
+an image build even for a unit that exists, and `systemctl is-enabled`
+exits nonzero for a disabled unit and a missing one alike (measured in
+`rhel-bootc:10.3`, systemd 257, and `ubi9`, systemd 252, 2026-11-21), so a
+test would have to be a file test, and decision 9 chose not to write one.
 
-- **The test is a file test, not `systemctl`.** No service manager runs
-  in an image build: `systemctl cat` exits 1 there even for a unit that
-  exists, and `systemctl is-enabled` exits nonzero for a disabled unit and
-  a missing one alike (measured in `rhel-bootc:10.3`, systemd 257, and
-  `ubi9`, systemd 252, 2026-11-21). The vendor directory is where the
-  package puts the file, and rule 5 already requires that nothing is
-  staged at the unit's name under `/etc`.
-- **`&&` joins them**, so a command that runs and fails still fails the
-  build; an `if` whose test fails exits 0.
-- **A mask is never guarded** (above).
+- **Weak dependencies.** When `baseline.installs_weak_deps` is false (no
+  RHEL base today), the Packages section gets one comment line
+  (`WEAK_DEPS_COMMENT`) above the install `RUN`: packages the host had as
+  weak dependencies may not reach the image, and a `systemctl` line for one
+  of their units then fails. Nothing else changes.
+- **A mask is plain** (above).
 - `t21_every_systemctl_command_in_the_containerfile_is_planned` reads the
-  guarded commands too (`guarded_commands` in the CLI test support) and
-  compares each one's file with the plan's guard.
+  `&&`-joined commands (`acts` in the CLI test support) and compares each
+  `(verb, unit)` with the plan.
 
 ## Aggregate snapshots
 
 An aggregate's `packages_added` holds every package any host added.
-`aggregate_presence`: an owner certain is plain; an owner with entries,
+`aggregate_presence`: an owner the Containerfile names is plain; an owner with entries,
 every one excluded and none possibly installed, is omitted, `NotCarried`
 when the not-carried list names every entry; then an owner no host added
 (`not_carried::FleetDrops`: in neither the baseline nor `packages_added`,
 and pulled in by nothing the export installs, not even as one of several
 providers, from the packages' closures and alternatives joined across
 hosts) is omitted as `NotInTargetImage`. Every other owner, an unknown
-one included, is guarded: a package only some hosts have cannot show
+one included, is plain: a package only some hosts have cannot show
 that another host's package will not take its dependency's place.
 Before 2026-11-10, a fleet whose hosts enabled `rhcd.service` against its
 preset carried `systemctl enable rhcd.service` although the merge had
@@ -605,9 +597,9 @@ fleet carries `rhc` as the owner of an enabled unit.
 ## What does not show omissions
 
 The audit report (`audit-report.md` and `.html`) lists a unit's row
-without saying it was omitted or guarded. That is true of tier 6 as well
-and was left as is; no new surface was built for omissions. Refine's
-view shows a guarded command as planned: it does not say it is guarded.
+without saying it was omitted. That is true of the `NotInTargetImage`
+decline as well and was left as is; no new surface was built for
+omissions.
 
 ## Excluded is not absent
 
@@ -615,17 +607,17 @@ view shows a guarded command as planned: it does not say it is guarded.
 installed package requires is in the image whatever its disposition,
 unless the base image provides what it is needed for, because dnf
 installs it with the package that needs it: its unit command is kept,
-guarded. One of several providers of a capability may or may not be
+plain. One of several providers of a capability may or may not be
 installed: with the base image or another installed package
 providing it too, dnf need not install it, and with only added ones it
-picks one. Its command is guarded. That covers the scan's default
+picks one. Its command is plain. That covers the scan's default
 exclusion of a non-leaf package (`installed_with`) and an operator's
 explicit exclusion alike.
 
 The collector's `dep_closures` hold real requirements only, a dependency
 exactly one installed package provides; the providers dnf may pick among
 are in `dep_alternatives`. The evaluator behind them only has to be right
-in one direction: a dependency it leaves out of `dep_closures` is guarded,
+in one direction: a dependency it leaves out of `dep_closures` is kept,
 never lost (see `rpm-output-field-parsing.md`). An included package that
 renders only as a manual step (a `# TODO`, the repo-less `# MANUAL` block
 with no cached or uploaded RPM, or the repo-enabling `# FIXME` after its
@@ -647,12 +639,12 @@ With no leaf data both sets hold only the baseline and the included
 entries, so an excluded package is omitted although dnf may install it:
 the behavior from before the rule existed. The collector's dnf fallback
 cannot tell one provider from several, so it records every dependency in
-`dep_alternatives`: on that route every dependency's command is guarded.
+`dep_alternatives`: on that route every dependency's command is kept, plain.
 
 ### The not-carried class is this rule applied to auto packages
 
 An auto package that no included package may pull in is excluded by
-default (`not_needed`, written by `decide_host`), so tier 4 omits its
+default (`not_needed`, written by `decide_host`), so tier 3 omits its
 unit. `classify_auto_carriage`
 in `not_carried.rs` decides the class from `pulled_in_by_default_roots`;
 see `not-carried-auto-packages.md`. The `/var` evidence in `var_dirs.rs`

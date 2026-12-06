@@ -566,7 +566,7 @@ Since the state comes from the links, a test host that lists a unit
   `merge_service_sections` per host). With an owner, step 8 and the plan
   treat the row as a vendor unit of that package: in the image when the
   package is, `unit_not_in_image { package }` when it is not, and the
-  command planned (guarded when dnf may or may not install it). With
+  command planned, plain. With
   none, step 8 excludes it with `unit_not_in_image`, no package named,
   and the plan declines it as `UnitFileNotStaged`. A storage name with
   it classifies as advisory (`AdminStorageFragment::Unrecorded`).

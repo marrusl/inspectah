@@ -76,9 +76,8 @@ Everything that asks whether a package is in the image asks
   host (`DepExpr::possible`). A Recommends or Supplements is never
   certain, since dnf skips one it cannot install.
 
-The unit plan writes a package's commands plain when it is certain,
-guarded by its unit file when it is only possible, and omits them only
-when it is outside both. The not-carried list names a class member only
+The unit plan writes a package's commands plain when it is certain or
+only possible, and omits them only when it is outside both. The not-carried list names a class member only
 when nothing included may pull it in (`possibly_pulled_in_by_included`):
 **a package is listed as not carried only when the export certainly
 leaves it out**. One dnf may install is neither listed nor called
@@ -99,11 +98,11 @@ it may be installed made its own dependencies mandatory.
 
 So once an operator includes `tool`, which needs `helper`, `helper`
 leaves the list and its recorded `systemctl` commands are emitted,
-guarded, although the class still holds `helper` and its disposition
-still reads excluded. The commands are guarded because the plan does not
-see refine's `original_includes`, so it cannot tell `tool` from an
-included auto package the Containerfile does not name; the guard passes,
-since dnf installs `helper`. A `helper` only a disabled repo serves is
+plain, although the class still holds `helper` and its disposition
+still reads excluded. The plan does not see refine's `original_includes`,
+so it cannot tell `tool` from an included auto package the Containerfile
+does not name, and it writes the commands plain either way, since dnf
+installs `helper`. A `helper` only a disabled repo serves is
 not routed, as in beta.6: `tool` is no leaf, so that build cannot
 resolve it.
 
@@ -114,7 +113,7 @@ resolve it.
   counts only when the dependency has exactly one installed provider
   (`DepExpr::required`), and the evaluator only has to be right in that
   direction: anything it is unsure of, such as a condition that holds a
-  condition, is left out and guarded downstream. A capability the base
+  condition, is left out of the map, and its command stays plain downstream. A capability the base
   image, or the requiring package itself, also provides needs no added
   package, and one several added packages provide is a choice dnf makes.
 - `dep_alternatives`: what else it **may** install, those providers and
@@ -139,14 +138,13 @@ in is `PulledIn`, never listed as not carried, and in the image when its
 root is, as the source host had it. Its row is excluded by default as
 `installed_with`, since it is no leaf, and the exclusion removes nothing:
 dnf installs it with its root. It is not named on an install line, so
-its commands are guarded. So is every
+its commands are plain, as is every
 package a named one requires: `httpd-core`'s `httpd.service`, which the
-leaf `httpd` brings, runs only if its unit file is in the image
-(`the_fixture_guards_only_a_dependencys_command`).
+leaf `httpd` brings (`the_fixtures_unit_commands_are_plain`).
 
 The collector's dnf fallback cannot tell one provider from several, so
 it records every `dep_closures` entry empty and the whole closure in
-`dep_alternatives`: on that route every dependency's command is guarded.
+`dep_alternatives`: on that route every dependency's command stays plain.
 Its graph is what dnf resolved on the host, so the leaf tree, built on
 it, routes a leaf's disabled-repo dependency as beta.6 did. The rpm
 route is the one real hosts take; the CLI test hosts (`UnitHost`, the
@@ -264,7 +262,7 @@ line's include-changed test does not name it; `named_unit_owners`, the
 carried owners plus the operator's `RepoExcluded` ones, is what the
 install line and refine's package list key off.
 `default_carried_unit_owners` stays the default set (`decide_host`, unit
-guards). A refine-projected snapshot rendered outside
+commands). A refine-projected snapshot rendered outside
 refine has lost its operator includes with the session, as it has its
 group states.
 
@@ -459,7 +457,7 @@ base-image owner such as `openssh-server` would read as absent) and a
 a proved upload is one of those, its closure included
 (`an_aggregate_counts_a_proved_upload_among_what_it_installs`). An owner
 with rows follows the excluded-and-impossible rule, `NotCarried` when the
-list names it; one neither certain nor absent is guarded.
+list names it; one neither certain nor absent is plain.
 
 ## Surfaces
 
@@ -546,7 +544,7 @@ than one arch of that name. All reason wording comes from the constant
 - The possible side over-counts on purpose. It counts every `or`
   operand and both branches of every conditional without evaluating
   them, so a package the image will not install can stay included by
-  default and keep a guarded command; that is the price of never calling
+  default and keep a command that fails the build; that is the price of never calling
   an installed package absent. A Supplements is the exception: it is
   still judged on the host, so one whose condition fails there pulls
   nothing in, and so does one the parser cannot read. A Requires or
@@ -555,7 +553,7 @@ than one arch of that name. All reason wording comes from the constant
   package.
 - When several added packages provide a capability and the export
   installs none of them itself, dnf installs one: each one's commands
-  are guarded, so whichever dnf picks keeps its own. The class counts
+  are plain, so whichever dnf picks keeps its own. The class counts
   every provider, so an auto package that is only one choice is
   `PulledIn`, never listed.
 - Providers of a capability are matched by name, as `--whatprovides`
