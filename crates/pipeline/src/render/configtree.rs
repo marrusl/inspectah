@@ -1496,6 +1496,10 @@ fn kargs_toml(kb: &inspectah_core::types::kernelboot::KernelBootSection) -> Opti
 /// `config/` so the Containerfile renderer can emit matching COPY lines.
 /// This is the single source of truth — the Containerfile must not
 /// compute its own directory list independently.
+///
+/// The directories it makes keep their creation mode: an export gives
+/// them their final modes with [`set_staged_directory_modes`] once every
+/// writer into these trees has run.
 pub fn write_config_tree(
     snap: &InspectionSnapshot,
     output_dir: &Path,
@@ -1635,22 +1639,30 @@ pub fn write_config_tree(
         stage_subscription_files(output_dir, sub)?;
     }
 
-    // Return the actual top-level directories materialized under config/,
-    // read before the directory modes below can make one unsearchable.
-    let roots = config_copy_roots(&config_dir);
+    // Return the actual top-level directories materialized under config/
+    Ok(config_copy_roots(&config_dir))
+}
 
-    // Each staged directory gets its final mode once everything below it
-    // is written, so a restrictive one still receives its files (spec
-    // § 7.4). A directory `COPY` gives the image directory this mode.
+/// Give each directory staged under `config/`, `drop-ins/` and
+/// `base-links/` its final mode (spec § 7.4); a directory `COPY` gives
+/// the image directory this mode. Both export paths call this once,
+/// after the last writer into those trees ([`write_config_tree`], then
+/// the `/var` fragment `write_tmpfiles_conf` puts under `config/`): a
+/// restrictive mode set before a later writer runs stops that writer
+/// for a non-root exporter.
+pub fn set_staged_directory_modes(
+    snap: &InspectionSnapshot,
+    output_dir: &Path,
+) -> std::io::Result<()> {
     let directory_modes = DirectoryModes::of(snap);
     for tree in [
-        config_dir,
+        output_dir.join("config"),
         output_dir.join("drop-ins"),
         output_dir.join(BASE_LINKS_DIR),
     ] {
         directory_modes.apply(&tree)?;
     }
-    Ok(roots)
+    Ok(())
 }
 
 /// The permission and special bits a staged directory keeps through the

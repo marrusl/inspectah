@@ -22,6 +22,7 @@ use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
 use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, OwnershipSection, PathRecord};
+use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
 use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::tarball::create_tarball;
@@ -207,4 +208,96 @@ fn refine_download_keeps_directory_modes() {
             "{rel}/{file} is extracted"
         );
     }
+}
+
+/// Whether this process writes into a directory it has no write bit on,
+/// as root does: a `0555` directory does not stop it.
+fn writes_into_read_only_directories() -> bool {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let probe = dir.path().join("probe");
+    std::fs::create_dir(&probe).expect("probe dir");
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+    let writes = std::fs::create_dir(probe.join("child")).is_ok();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    writes
+}
+
+/// Refine's export writes the generated `/var` fragment into a staged
+/// `/usr` the scan recorded read-only, `0555`, after the carried
+/// `/usr/local` file: the export succeeds, `/usr` keeps its mode and the
+/// fragment is there.
+#[test]
+fn refine_read_only_directory_takes_a_generated_file() {
+    if writes_into_read_only_directories() {
+        eprintln!("skipped: running with root's access, a 0555 directory is writable");
+        return;
+    }
+    let mut ownership = OwnershipSection::default();
+    for (path, record) in [
+        (
+            "/usr",
+            PathRecord::Directory {
+                host: recorded(0o555),
+                clamp: None,
+            },
+        ),
+        (
+            "/usr/local/etc/dm-app/app.conf",
+            PathRecord::File {
+                host: recorded(0o644),
+                clamp: None,
+            },
+        ),
+    ] {
+        ownership
+            .paths
+            .insert(Destination::new(path).expect("valid destination"), record);
+    }
+    let snap = InspectionSnapshot {
+        config: Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![ConfigFileEntry {
+                path: "/usr/local/etc/dm-app/app.conf".into(),
+                content: "x = 1\n".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+        }),
+        storage: Some(StorageSection {
+            var_directories: vec![VarDirectory {
+                path: "/var/lib/dm-app".into(),
+                ownership: recorded(0o750),
+                backing: Some(VarDirBacking::Unbacked),
+            }],
+            ..Default::default()
+        }),
+        ownership: Some(ownership),
+        ..InspectionSnapshot::new()
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let download = dir.path().join(format!("{EXPORT_PREFIX}.tar.gz"));
+    inspectah_refine::session::render_refine_export(&snap, &download, None, None, None, None)
+        .expect("the export writes");
+
+    let members = directory_members(&download, EXPORT_PREFIX);
+    assert_eq!(
+        members.get("config/usr").copied(),
+        Some(0o555),
+        "{members:?}"
+    );
+    assert_eq!(
+        members.get("config/usr/lib/tmpfiles.d").copied(),
+        Some(0o755),
+        "{members:?}"
+    );
+    let fragment = format!("{EXPORT_PREFIX}/config/usr/lib/tmpfiles.d/migrated-var.conf");
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
+        std::fs::File::open(&download).expect("the download opens"),
+    ));
+    let packed = archive
+        .entries()
+        .expect("entries")
+        .map(|e| e.expect("an entry"))
+        .any(|e| e.path().expect("a path").display().to_string() == fragment);
+    assert!(packed, "{fragment} is packed");
 }

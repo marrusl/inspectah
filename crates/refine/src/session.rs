@@ -5720,6 +5720,12 @@ pub fn render_refine_export(
     inspectah_pipeline::render::sysusers::write_sysusers_files(snap, &verified, out)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
+    // 2h. Each directory staged under config/, drop-ins/ and base-links/
+    //     gets its final mode, once nothing more is written below it, as
+    //     the scan's render sets it.
+    inspectah_pipeline::render::configtree::set_staged_directory_modes(snap, out)
+        .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
+
     // The not-carried notice reads the same list the Containerfile's
     // `# Not carried` block and the audit table render, so all three name
     // the same packages. It leads the warnings: there is at most one, and

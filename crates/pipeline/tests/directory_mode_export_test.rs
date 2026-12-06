@@ -25,6 +25,7 @@ use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
 use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, OwnershipSection, PathRecord};
+use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
 use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::render::render_all;
 use inspectah_pipeline::render::tarball::create_tarball;
@@ -271,4 +272,82 @@ fn unsearchable_directory_stops_export() {
         err.to_string().contains(&sealed.display().to_string()),
         "the message names the path: {err}"
     );
+}
+
+/// Whether this process writes into a directory it has no write bit on,
+/// as root does: a `0555` directory does not stop it.
+fn writes_into_read_only_directories() -> bool {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let probe = dir.path().join("probe");
+    std::fs::create_dir(&probe).expect("probe dir");
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+    let writes = std::fs::create_dir(probe.join("child")).is_ok();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    writes
+}
+
+/// A host whose `/usr` the scan recorded read-only, `0555`, carrying a
+/// file below `/usr/local`, and whose one `/var` directory the export
+/// provisions with a generated `/usr/lib/tmpfiles.d/migrated-var.conf`:
+/// the generated file is written into the staged `/usr` after the
+/// carried files.
+fn read_only_usr_snapshot() -> InspectionSnapshot {
+    let mut snap = snapshot(&[("/usr/local/etc/dm-app", 0o755)], &[]);
+    snap.ownership
+        .as_mut()
+        .expect("the ownership section")
+        .paths
+        .insert(
+            Destination::new("/usr").expect("valid destination"),
+            PathRecord::Directory {
+                host: recorded(0o555),
+                clamp: None,
+            },
+        );
+    snap.storage = Some(StorageSection {
+        var_directories: vec![VarDirectory {
+            path: "/var/lib/dm-app".into(),
+            ownership: recorded(0o750),
+            backing: Some(VarDirBacking::Unbacked),
+        }],
+        ..Default::default()
+    });
+    snap
+}
+
+#[test]
+fn read_only_directory_takes_a_generated_file() {
+    if writes_into_read_only_directories() {
+        eprintln!("skipped: running with root's access, a 0555 directory is writable");
+        return;
+    }
+    let snap = read_only_usr_snapshot();
+    let (out, packed, dir) = scan_export(&snap);
+    let tarball = packed.expect("the export packs");
+    let members = directory_members(&tarball);
+    let context = dir.path().join("context");
+    TarballExtractor::new(context.clone())
+        .extract(&tarball)
+        .expect("the build extraction");
+    let fragment = "config/usr/lib/tmpfiles.d/migrated-var.conf";
+    let present = context.join(fragment).is_file();
+    // Put the modes back so the tempdir can be removed.
+    for tree in [&out, &context] {
+        std::fs::set_permissions(
+            tree.join("config/usr"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("chmod");
+    }
+    assert_eq!(
+        members.get("config/usr").copied(),
+        Some(0o555),
+        "{members:?}"
+    );
+    assert_eq!(
+        members.get("config/usr/lib/tmpfiles.d").copied(),
+        Some(0o755),
+        "{members:?}"
+    );
+    assert!(present, "{fragment} is extracted");
 }

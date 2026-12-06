@@ -96,9 +96,6 @@ pub fn write_tmpfiles_conf(
     // Under `config/`, so the tarball packs this file's own mode: set it,
     // or a restrictive umask reaches the image.
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(VAR_TMPFILES_MODE))?;
-    // The directories made on the way to it are packed at their own mode
-    // too: give them the staged mode the config tree gives every other.
-    configtree::DirectoryModes::of(snap).apply(&output_dir.join("config"))?;
     Ok(())
 }
 
@@ -174,6 +171,10 @@ pub fn render_all(
     //     which the System Accounts section copies in before the
     //     repositories.
     sysusers::write_sysusers_files(snap, &no_uploads, output_dir)?;
+
+    // 8h. Each directory staged under config/, drop-ins/ and base-links/
+    //     gets its final mode, once nothing more is written below it.
+    configtree::set_staged_directory_modes(snap, output_dir)?;
 
     // 1. Containerfile — COPY lines derived from materialized config tree roots
     //
