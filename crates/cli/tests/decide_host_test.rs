@@ -536,6 +536,7 @@ fn needs_review_causes() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     };
 
     let mut with_baseline = InspectionSnapshot {

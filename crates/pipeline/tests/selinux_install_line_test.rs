@@ -47,6 +47,7 @@ fn baseline(version_id: &str, packages: &[&str]) -> BaselineData {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     }
 }
 

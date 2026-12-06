@@ -546,6 +546,7 @@ fn scan_like(exec: &MockExecutor) -> InspectionSnapshot {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     };
     let collected = collect(
         &pkg_source(),

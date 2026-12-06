@@ -59,6 +59,7 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
     snap.rpm = Some(RpmSection {
         baseline_package_names: Some(vec!["bash".into(), "systemd".into()]),

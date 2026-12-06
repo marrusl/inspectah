@@ -31,7 +31,7 @@ const PROC_CMDLINE_PATH: &str = "/proc/cmdline";
 
 /// The policy type the store and file contexts are read under when the
 /// config names none it can use: the one every RHEL and Fedora host runs.
-const DEFAULT_POLICY_TYPE: &str = "targeted";
+pub(crate) const DEFAULT_POLICY_TYPE: &str = "targeted";
 
 /// Regex for parsing `semanage boolean -l -C` output lines:
 ///   name  (running , persistent)  description
@@ -204,13 +204,13 @@ fn read_selinux_config(exec: &dyn Executor, warnings: &mut Vec<Warning>) -> Seli
 // ---------------------------------------------------------------------------
 
 /// libsemanage's configuration, which names the policy store's root.
-const SEMANAGE_CONF: &str = "/etc/selinux/semanage.conf";
+pub(crate) const SEMANAGE_CONF: &str = "/etc/selinux/semanage.conf";
 
 /// The policy store root libsemanage uses when `semanage.conf` sets no
 /// `store-root`. Package-mode RHEL 9 and 10 hosts keep their modules and
 /// local settings here, not under `/etc/selinux` (measured on RHEL 9.8 and
 /// 10.2); a bootc image sets `store-root=/etc/selinux` instead.
-const DEFAULT_STORE_ROOT: &str = "/var/lib/selinux";
+pub(crate) const DEFAULT_STORE_ROOT: &str = "/var/lib/selinux";
 
 /// The `semanage.conf` key that relocates the policy store.
 const STORE_ROOT_KEY: &str = "store-root";
@@ -275,7 +275,7 @@ impl PolicyStore {
 ///   libsemanage refuses such a file outright; here it sets nothing.
 /// - Each assignment replaces the one before (`parse_store_root_path`
 ///   frees the previous path), so the last one wins.
-fn store_root_from_conf(text: &str) -> Option<String> {
+pub(crate) fn store_root_from_conf(text: &str) -> Option<String> {
     let mut root = None;
     for line in text.lines() {
         let line = line.trim_start_matches([' ', '\t']);
@@ -324,12 +324,12 @@ const POLICY_GENERATED_MODULES: [&str; 2] = ["extra_varrun", "extra_binsbin"];
 /// The `modules/` entry where libsemanage records the modules turned off
 /// with `semodule -d`: one empty file per module name, whatever its
 /// priority.
-const DISABLED_DIR: &str = "disabled";
+pub(crate) const DISABLED_DIR: &str = "disabled";
 
 /// Whether `priority` is a local one: any but the base policy's and the
 /// one packages install at. `semodule -i` uses 400; `semodule -X <n> -i`
 /// can put a local module at any other.
-fn is_local_priority(priority: u16) -> bool {
+pub(crate) fn is_local_priority(priority: u16) -> bool {
     priority != BASE_POLICY_PRIORITY && priority != PACKAGED_MODULE_PRIORITY
 }
 
@@ -537,7 +537,7 @@ const BZIP2_MAGIC: &[u8] = b"BZh";
 
 /// Why a module's CIL was not read.
 #[derive(Debug)]
-enum CilFault {
+pub(crate) enum CilFault {
     /// The file is over [`MAX_MODULE_CIL_BYTES`], compressed or not.
     TooLarge,
     /// The file could not be read: the error's kind, never its text.
@@ -550,7 +550,7 @@ enum CilFault {
 
 impl CilFault {
     /// The reason, naming the store by `label`, never by its path.
-    fn describe(&self, label: &str) -> String {
+    pub(crate) fn describe(&self, label: &str) -> String {
         match self {
             Self::TooLarge => {
                 format!("its CIL is over the {MAX_MODULE_CIL_BYTES} byte read limit")
@@ -573,6 +573,17 @@ fn read_module_cil(exec: &dyn Executor, path: &Path) -> Result<String, CilFault>
     let stored = exec
         .read_file_bytes(path, MAX_MODULE_CIL_BYTES)
         .map_err(as_fault)?;
+    decode_module_cil(stored)
+}
+
+/// A module's CIL text from the bytes of its store `cil` file: plain, or
+/// bzip2 decompressed, with the decompressed text capped at
+/// [`MAX_MODULE_CIL_BYTES`] too. For the host's store and the base
+/// image's alike.
+pub(crate) fn decode_module_cil(stored: Vec<u8>) -> Result<String, CilFault> {
+    if stored.len() > MAX_MODULE_CIL_BYTES {
+        return Err(CilFault::TooLarge);
+    }
     let text = if stored.starts_with(BZIP2_MAGIC) {
         read_capped(
             bzip2::read::BzDecoder::new(stored.as_slice()),
@@ -605,14 +616,14 @@ fn selinux_warning(message: String) -> Warning {
 /// The active store's record of the booleans set persistently: a comment
 /// header, then one `name=0|1` line per boolean (libsemanage's format,
 /// checked in a `rhel-bootc:10.3` container).
-const BOOLEANS_LOCAL: &str = "booleans.local";
+pub(crate) const BOOLEANS_LOCAL: &str = "booleans.local";
 
 /// Why a `booleans.local` line was not read. A warning names the line by
 /// its number and this reason, never by its text: warnings are not
 /// redacted, and a line that is not what libsemanage writes can hold
 /// anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BooleanLineFault {
+pub(crate) enum BooleanLineFault {
     /// No `=`.
     NoAssignment,
     /// The name before `=` is not an SELinux boolean name.
@@ -652,7 +663,9 @@ fn parse_boolean_line(line: &str) -> Result<SelinuxBoolean, BooleanLineFault> {
 /// Parses `booleans.local` into the booleans it sets and, by 1-based line
 /// number, the lines it could not read. libsemanage writes `name=0|1` and
 /// also reads `true`/`false`; comment and blank lines are skipped.
-fn parse_booleans_local(text: &str) -> (Vec<SelinuxBoolean>, Vec<(usize, BooleanLineFault)>) {
+pub(crate) fn parse_booleans_local(
+    text: &str,
+) -> (Vec<SelinuxBoolean>, Vec<(usize, BooleanLineFault)>) {
     let mut booleans = Vec::new();
     let mut faults = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -986,7 +999,7 @@ pub fn parse_semanage_line(line: &str) -> Option<FcontextRule> {
 /// The active store's record of the port labels set with `semanage port
 /// -a`: one `portcon <protocol> <port or low-high> <context>` line each
 /// (libsemanage's `ports_file.c`), under a comment header.
-const PORTS_LOCAL: &str = "ports.local";
+pub(crate) const PORTS_LOCAL: &str = "ports.local";
 
 /// Parses `ports.local` into the port labels it sets and the 1-based
 /// numbers of the lines it could not read. Comment and blank lines are
@@ -1984,6 +1997,41 @@ SELinux fcontext                                   type               Context\n\
     }
 
     // ---- Test 11: ports.local lines ----
+
+    /// The RHEL 10.3 base's `file_contexts.subs_dist`, as recorded: its
+    /// comment header and interleaved comments are skipped, and every
+    /// other line, those separated by a run of spaces and the extra
+    /// `/var/lib/selinux /etc/selinux`, `/var/etc /etc` and `/var/opt /opt`
+    /// lines among them, is an equivalence.
+    #[test]
+    fn subs_line_reads_the_rhel10_subs_dist() {
+        let recorded =
+            include_str!("../../../../testdata/fixtures/selinux/base-10.3/file_contexts.subs_dist");
+        let rules: Vec<FcontextRule> = recorded
+            .lines()
+            .filter_map(parse_file_contexts_subs_line)
+            .collect();
+        assert_eq!(rules.len(), 31);
+        let pairs: Vec<(&str, &str)> = rules
+            .iter()
+            .map(|rule| match rule {
+                FcontextRule::Equivalence {
+                    subject,
+                    labeled_like,
+                    ..
+                } => (subject.as_str(), labeled_like.as_str()),
+                other => panic!("not an equivalence: {other:?}"),
+            })
+            .collect();
+        for pair in [
+            ("/var/lib/selinux", "/etc/selinux"),
+            ("/var/etc", "/etc"),
+            ("/var/opt", "/opt"),
+            ("/home-inst", "/home"),
+        ] {
+            assert!(pairs.contains(&pair), "{pair:?}");
+        }
+    }
 
     /// `ports.local` as libsemanage writes it, and the lines it does not
     /// write, which are reported by number.

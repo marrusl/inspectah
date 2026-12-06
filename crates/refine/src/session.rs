@@ -6035,6 +6035,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![PackageEntry {
@@ -6090,6 +6091,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![
@@ -6161,6 +6163,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![
@@ -6207,6 +6210,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![
@@ -6327,6 +6331,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![
@@ -7745,6 +7750,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![PackageEntry {
@@ -7955,6 +7961,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         snap
     }
@@ -8085,6 +8092,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         snap
     }
@@ -8137,6 +8145,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         snap
     }
@@ -8392,6 +8401,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         snap
     }
@@ -8686,6 +8696,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
 
         let mut session = RefineSession::new(snap);
@@ -8796,6 +8807,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
 
         let session = RefineSession::new(snap);
@@ -8871,6 +8883,7 @@ mod tests {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                selinux: Default::default(),
             });
             s
         });
@@ -11002,6 +11015,7 @@ mod operator_writes_with_reasons {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         snap.rpm = Some(RpmSection {
             packages_added: vec![PackageEntry {
@@ -11158,6 +11172,7 @@ mod repo_restore_tests {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                selinux: Default::default(),
             }),
             rpm: Some(RpmSection {
                 packages_added: vec![

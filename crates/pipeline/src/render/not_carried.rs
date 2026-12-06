@@ -1138,6 +1138,7 @@ mod tests {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                selinux: Default::default(),
             });
             let rpm = snap.rpm.as_mut().expect("rpm section");
             let pkg = rpm

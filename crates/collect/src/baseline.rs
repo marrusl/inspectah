@@ -1,19 +1,32 @@
 //! Baseline extraction: pulls a container image (or uses the copy already
 //! in local storage) and reads, via nsenter + podman, the installed RPM
-//! package list and the base facts: release, accounts, directories and
-//! the weak-dependency setting.
+//! package list and the base facts: release, accounts, directories, the
+//! weak-dependency setting and the SELinux configuration and local policy
+//! store.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use base64::Engine;
 use inspectah_core::baseline::{
-    BaseAccounts, BasePath, BaselineData, BaselinePackageEntry, NormalizedImageRef,
+    BaseAccounts, BaseModule, BasePath, BaseSelinux, BaselineData, BaselinePackageEntry,
+    NormalizedImageRef, PortLabelKey,
 };
+use inspectah_core::cmdline::{kernel_args, kernel_name_eq};
+use inspectah_core::selinux_config::parse_selinux_config;
 use inspectah_core::traits::executor::{ExecResult, Executor};
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::ownership::Mode;
+use inspectah_core::types::selinux::{CilDigest, FcontextRule, is_module_name};
 use inspectah_core::types::warnings::Warning;
+
+use crate::inspectors::selinux::{
+    BOOLEANS_LOCAL, DEFAULT_POLICY_TYPE, DEFAULT_STORE_ROOT, DISABLED_DIR, PORTS_LOCAL,
+    SELINUX_CONFIG_PATH, SEMANAGE_CONF, decode_module_cil, is_local_priority, modules_in_effect,
+    parse_booleans_local, parse_file_contexts_local_line, parse_file_contexts_subs_line,
+    parse_ports_local, store_root_from_conf,
+};
 
 /// Errors that can occur during baseline extraction.
 #[derive(Debug, thiserror::Error)]
@@ -342,8 +355,14 @@ pub fn extract_baseline(
     let directories = in_container(FIND_BASE_DIRECTORIES)?;
     let top_level = in_container(FIND_TOP_LEVEL_LINKS)?;
     let dnf_conf = in_container(&["cat", DNF_CONF])?;
+    let exec_failed = |reason: String| ExtractionError::ContainerFailed {
+        step: ContainerStep::Exec,
+        image_ref: image_ref.to_string(),
+        image_source: source,
+        reason,
+    };
+    let (selinux, mut warnings) = read_base_selinux(&in_container, &exec_failed)?;
 
-    let mut warnings = Vec::new();
     let (users, refused_users) = parse_getent_ids(&passwd);
     let (groups, refused_groups) = parse_getent_ids(&group);
     let refused_accounts = refused_users + refused_groups;
@@ -383,10 +402,271 @@ pub fn extract_baseline(
             accounts: BaseAccounts { users, groups },
             paths,
             installs_weak_deps,
+            selinux,
         },
         source,
         warnings,
     })
+}
+
+/// The script each base SELinux file read runs, with the path as `$1`:
+/// the file's text, or nothing when it is not there. An absent file is
+/// none of its kind (spec § 6.2), and `cat` failing on a file that is
+/// there still fails the read. The path is an argument, never part of
+/// the script, so a store root read from the base cannot change what
+/// runs.
+const READ_IF_PRESENT: &str = r#"test ! -e "$1" || cat -- "$1""#;
+
+/// The script that lists the store's `modules/` two levels down, with the
+/// directory as `$1`: `<priority>/<name>` for each module copy and
+/// `disabled/<name>` for each name turned off, each followed by a NUL. No
+/// `modules/` is no module.
+const LIST_MODULES: &str = r#"test ! -e "$1" || find "$1" -mindepth 2 -maxdepth 2 -printf '%P\0'"#;
+
+/// The script that lists the `.toml` files directly in the base's
+/// kargs.d, with the directory as `$1`, each name followed by a NUL. No
+/// directory is no file.
+const LIST_KARGS: &str =
+    r#"test ! -e "$1" || find "$1" -mindepth 1 -maxdepth 1 -name '*.toml' -printf '%f\0'"#;
+
+/// The directory bootc reads an image's kernel arguments from.
+const KARGS_D: &str = "/usr/lib/bootc/kargs.d";
+
+/// The kernel arguments that decide the SELinux mode: `selinux=` and
+/// `enforcing=`.
+const SELINUX_MODE_KARGS: [&str; 2] = ["selinux", "enforcing"];
+
+/// How an extraction failure names the base's policy store.
+const BASE_STORE_LABEL: &str = "the base image's active policy store";
+
+/// One bootc kargs.d file: its `kargs`, whatever architectures it matches.
+#[derive(serde::Deserialize)]
+struct KargsFile {
+    #[serde(default)]
+    kargs: Vec<String>,
+}
+
+/// The base's SELinux configuration and local policy store (spec § 6.2),
+/// read in the baseline container through `in_container`, with the scan
+/// warnings about lines and entries left out.
+///
+/// The store is `<store-root>/<policy type>/active`, `store-root` from the
+/// base's `semanage.conf` and the policy type from its config, each with
+/// the default libsemanage and the host's reading use. Every read either
+/// returns or fails the extraction; a module whose CIL does not decode
+/// fails it through `exec_failed`. The CIL is read as base64 and
+/// decompressed here, so the base needs no tool beyond coreutils and a
+/// shell.
+fn read_base_selinux(
+    in_container: &dyn Fn(&[&str]) -> Result<String, ExtractionError>,
+    exec_failed: &dyn Fn(String) -> ExtractionError,
+) -> Result<(BaseSelinux, Vec<Warning>), ExtractionError> {
+    let read = |path: &str| in_container(&["sh", "-c", READ_IF_PRESENT, "sh", path]);
+    let mut warnings = Vec::new();
+
+    // An absent or incomplete config is `None` in the field it would fill;
+    // the render says so, so its warnings are not repeated here.
+    let (config, _) = parse_selinux_config(&read(SELINUX_CONFIG_PATH)?);
+    let root = store_root_from_conf(&read(SEMANAGE_CONF)?)
+        .unwrap_or_else(|| DEFAULT_STORE_ROOT.to_string());
+    let policy_type = config.policy_type.as_deref().unwrap_or(DEFAULT_POLICY_TYPE);
+    let store = format!("{}/{policy_type}/active", root.trim_end_matches('/'));
+    let in_store = |file: &str| format!("{store}/{file}");
+
+    let booleans_text = read(&in_store(BOOLEANS_LOCAL))?;
+    let local_text = read(&in_store("file_contexts.local"))?;
+    let subs_text = read(&in_store("file_contexts.subs"))?;
+    let subs_dist_text = read(&format!(
+        "/etc/selinux/{policy_type}/contexts/files/file_contexts.subs_dist"
+    ))?;
+    let ports_text = read(&in_store(PORTS_LOCAL))?;
+    let module_listing = in_container(&["sh", "-c", LIST_MODULES, "sh", &in_store("modules")])?;
+    let kargs_listing = in_container(&["sh", "-c", LIST_KARGS, "sh", KARGS_D])?;
+
+    let (boolean_list, boolean_faults) = parse_booleans_local(&booleans_text);
+    if !boolean_faults.is_empty() {
+        warnings.push(baseline_warning(format!(
+            "{} lines of the base image's {BOOLEANS_LOCAL} were left out of its recorded \
+             SELinux booleans: inspectah cannot read them",
+            boolean_faults.len()
+        )));
+    }
+    let booleans = boolean_list
+        .into_iter()
+        .map(|boolean| (boolean.name, boolean.value))
+        .collect();
+
+    let fcontext_rules: Vec<FcontextRule> = local_text
+        .lines()
+        .filter_map(parse_file_contexts_local_line)
+        .chain(subs_text.lines().filter_map(parse_file_contexts_subs_line))
+        .collect();
+
+    let mut policy_equivalences = BTreeMap::new();
+    let mut unread_equivalences = 0;
+    for rule in subs_dist_text
+        .lines()
+        .filter_map(parse_file_contexts_subs_line)
+    {
+        match rule {
+            FcontextRule::Equivalence {
+                subject,
+                labeled_like,
+                ..
+            } => {
+                policy_equivalences.insert(subject, labeled_like);
+            }
+            _ => unread_equivalences += 1,
+        }
+    }
+    if unread_equivalences > 0 {
+        warnings.push(baseline_warning(format!(
+            "{unread_equivalences} lines of the base image's file_contexts.subs_dist were left \
+             out of its recorded equivalences: inspectah cannot read them"
+        )));
+    }
+
+    let (port_list, port_faults) = parse_ports_local(&ports_text);
+    if !port_faults.is_empty() {
+        warnings.push(baseline_warning(format!(
+            "{} lines of the base image's {PORTS_LOCAL} were left out of its recorded port \
+             labels: inspectah cannot read them",
+            port_faults.len()
+        )));
+    }
+    let port_labels: BTreeSet<PortLabelKey> = port_list
+        .into_iter()
+        .map(|label| PortLabelKey {
+            protocol: label.protocol,
+            port: label.port,
+            label_type: label.label_type,
+        })
+        .collect();
+
+    let (entries, disabled, refused_modules) = parse_module_listing(&module_listing);
+    if refused_modules > 0 {
+        warnings.push(baseline_warning(format!(
+            "{refused_modules} entries of the base image's SELinux module store were left out \
+             of its recorded modules: inspectah cannot use their names"
+        )));
+    }
+    let mut modules = BTreeMap::new();
+    let effect = modules_in_effect(&entries, &disabled);
+    for (name, priority) in effect.in_effect {
+        if !is_local_priority(priority) {
+            continue;
+        }
+        let encoded = in_container(&[
+            "base64",
+            "-w0",
+            &in_store(&format!("modules/{priority}/{name}/cil")),
+        ])?;
+        let failed = |why: String| {
+            exec_failed(format!(
+                "SELinux policy module \"{}\" at priority {priority}: {why}",
+                name.escape_debug()
+            ))
+        };
+        let stored = base64::engine::general_purpose::STANDARD
+            .decode(encoded.trim())
+            .map_err(|_| {
+                failed(format!(
+                    "its CIL in {BASE_STORE_LABEL} was not read as base64"
+                ))
+            })?;
+        let cil =
+            decode_module_cil(stored).map_err(|fault| failed(fault.describe(BASE_STORE_LABEL)))?;
+        modules.insert(name, BaseModule::Local(CilDigest::of(&cil)));
+    }
+    for name in disabled {
+        modules.insert(name, BaseModule::Disabled);
+    }
+
+    let mut kargs_files: Vec<&str> = kargs_listing.split('\0').collect();
+    // What follows the last NUL: empty when the output ends on a whole
+    // name, otherwise part of one, which is not opened.
+    if !kargs_files.pop().unwrap_or_default().is_empty() {
+        warnings.push(baseline_warning(
+            "the base image's kargs.d listing ended part way through a file name; that file's \
+             kernel arguments were not recorded"
+                .to_string(),
+        ));
+    }
+    kargs_files.sort_unstable();
+    let mut selinux_kargs = Vec::new();
+    for file in kargs_files {
+        let text = read(&format!("{KARGS_D}/{file}"))?;
+        let Ok(parsed) = toml::from_str::<KargsFile>(&text) else {
+            warnings.push(baseline_warning(format!(
+                "the base image's kargs.d file \"{}\" is not TOML inspectah can read; its \
+                 kernel arguments were not recorded",
+                file.escape_debug()
+            )));
+            continue;
+        };
+        for karg in &parsed.kargs {
+            selinux_kargs.extend(
+                kernel_args(karg)
+                    .into_iter()
+                    .filter(|arg| {
+                        SELINUX_MODE_KARGS
+                            .iter()
+                            .any(|k| kernel_name_eq(arg.name(), k))
+                    })
+                    .map(|arg| arg.raw().to_string()),
+            );
+        }
+    }
+
+    Ok((
+        BaseSelinux {
+            configured: config.mode,
+            policy_type: config.policy_type,
+            kernel_args: selinux_kargs,
+            booleans,
+            fcontext_rules,
+            policy_equivalences,
+            port_labels,
+            modules,
+        },
+        warnings,
+    ))
+}
+
+/// The store's `(priority, name)` module copies and the names turned
+/// off, from [`LIST_MODULES`] output, with the count of entries left out:
+/// a name libsemanage would not accept, or a trailing partial entry.
+/// Anything else in `modules/` is not a module and is passed over.
+fn parse_module_listing(listing: &str) -> (Vec<(u16, String)>, BTreeSet<String>, usize) {
+    let mut entries = Vec::new();
+    let mut disabled = BTreeSet::new();
+    let mut refused = 0;
+    let mut records: Vec<&str> = listing.split('\0').collect();
+    // What follows the last NUL: empty when the output ends on a whole
+    // entry.
+    if !records.pop().unwrap_or_default().is_empty() {
+        refused += 1;
+    }
+    for record in records {
+        let Some((dir, name)) = record.split_once('/') else {
+            continue;
+        };
+        let priority = dir.parse::<u16>().ok();
+        if priority.is_none() && dir != DISABLED_DIR {
+            continue;
+        }
+        if !is_module_name(name) {
+            refused += 1;
+            continue;
+        }
+        match priority {
+            Some(priority) => entries.push((priority, name.to_string())),
+            None => {
+                disabled.insert(name.to_string());
+            }
+        }
+    }
+    (entries, disabled, refused)
 }
 
 /// A scan warning about the base facts.

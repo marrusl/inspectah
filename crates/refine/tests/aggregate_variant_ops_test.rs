@@ -1823,6 +1823,7 @@ fn repo_toggles_follow_the_selected_repo_file_version() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
 
     let mut session = RefineSession::new(snap);

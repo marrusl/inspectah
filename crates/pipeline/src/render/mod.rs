@@ -838,7 +838,7 @@ mod tests {
                 redaction_state: _,       // classification
                 completeness: _,          // section states and degraded reasons
                 target_image: _,          // an image reference and digest
-                baseline: _,              // the target image's package and unit data
+                baseline: _,              // classified below
                 sensitive_snapshot: _,    // a flag
                 preserved_credentials: _, // a flag
                 preserved_ssh_keys: _,    // a flag
@@ -850,6 +850,21 @@ mod tests {
                 aggregate_meta: _,         // fleet host names and counts
                 rpm_repo_conflicts: _,     // repo ids and package names
             } = snap;
+        }
+        // `baseline`: read from the base image, not the host.
+        fn _classify_baseline(baseline: inspectah_core::baseline::BaselineData) {
+            let inspectah_core::baseline::BaselineData {
+                image_digest: _,       // an image digest
+                packages: _,           // package identities
+                extracted_at: _,       // a timestamp
+                release: _,            // the base's os-release
+                accounts: _,           // the base's account names and ids
+                paths: _,              // the base's paths, modes, ids and link targets
+                installs_weak_deps: _, // a flag
+                // exempt: the base's SELinux configuration and store, read
+                // from the base image, not the host
+                selinux: _,
+            } = baseline;
         }
         let RpmSection {
             packages_added: _,          // package identities

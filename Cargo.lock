@@ -1032,6 +1032,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "time",
+ "toml",
  "wait-timeout",
  "walkdir",
  "x509-parser",

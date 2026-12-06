@@ -48,6 +48,7 @@ fn baseline(paths: &[(&str, BasePath)]) -> BaselineData {
             .map(|(path, entry)| (Destination::new(path).expect("a path"), entry.clone()))
             .collect::<BTreeMap<_, _>>(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     }
 }
 

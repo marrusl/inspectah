@@ -5022,6 +5022,55 @@
    "/usr/local/share/man/mann": {"kind": "directory", "mode": "0755", "uid": 0, "gid": 0},
    "/usr/local/src": {"kind": "directory", "mode": "0755", "uid": 0, "gid": 0}
   },
-  "installs_weak_deps": true
+  "installs_weak_deps": true,
+  "selinux": {
+   "configured": "enforcing",
+   "policy_type": "targeted",
+   "kernel_args": [],
+   "booleans": {
+    "virt_sandbox_use_all_caps": true,
+    "virt_use_nfs": true
+   },
+   "fcontext_rules": [],
+   "policy_equivalences": {
+    "/bin": "/usr/bin",
+    "/etc/systemd/system": "/usr/lib/systemd/system",
+    "/home": "/var/home",
+    "/home-inst": "/home",
+    "/home/home-inst": "/home",
+    "/lib": "/usr/lib",
+    "/lib64": "/usr/lib",
+    "/run/systemd/generator.early": "/run/systemd/generator",
+    "/run/systemd/generator.late": "/run/systemd/generator",
+    "/run/systemd/system": "/usr/lib/systemd/system",
+    "/sbin": "/usr/bin",
+    "/sysroot/tmp": "/tmp",
+    "/usr/etc": "/etc",
+    "/usr/etc/systemd/system": "/usr/lib/systemd/system",
+    "/usr/lib/opt": "/opt",
+    "/usr/lib64": "/usr/lib",
+    "/usr/local/lib32": "/usr/lib",
+    "/usr/local/lib64": "/usr/lib",
+    "/usr/sbin": "/usr/bin",
+    "/var/etc": "/etc",
+    "/var/lib/selinux": "/etc/selinux",
+    "/var/lib/xguest/home": "/home",
+    "/var/lock": "/run/lock",
+    "/var/mnt": "/mnt",
+    "/var/named/chroot/lib64": "/usr/lib",
+    "/var/named/chroot/usr/lib64": "/usr/lib",
+    "/var/named/chroot/var": "/var",
+    "/var/opt": "/opt",
+    "/var/roothome": "/root",
+    "/var/run": "/run",
+    "/var/usrlocal": "/usr/local"
+   },
+   "port_labels": [],
+   "modules": {
+    "extra_varrun": {
+     "local": "6c694e4be5a9d1895e17048eace0eb110c69a81ab1d1e01d59c2a075e08a4f42"
+    }
+   }
+  }
  }
 }

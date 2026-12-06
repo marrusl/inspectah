@@ -21,6 +21,9 @@ walkdir.workspace = true
 # default backend is the pure-Rust libbz2-rs-sys: no C library to link, and
 # the scan never shells out to bzcat on the host.
 bzip2 = "0.6"
+# Reads the base image's bootc kargs.d files. Already in the workspace's
+# build through the CLI and pipeline crates.
+toml = "0.8"
 
 [dev-dependencies]
 insta.workspace = true

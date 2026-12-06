@@ -3150,6 +3150,7 @@ fn rhel_10_2_baseline() -> inspectah_core::baseline::BaselineData {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     }
 }
 

@@ -1,8 +1,11 @@
+use inspectah_core::baseline::BaseModule;
 use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION, SnapshotError};
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, RpmSection};
-use inspectah_core::types::selinux::{LocalModule, ModuleName, SelinuxBoolean, SelinuxSection};
+use inspectah_core::types::selinux::{
+    LocalModule, ModuleName, SelinuxBoolean, SelinuxMode, SelinuxSection,
+};
 use inspectah_core::types::units::{
     UnitName, UnitNameError, UnitSection, UnitState, UnitStateChangeError,
 };
@@ -328,7 +331,49 @@ fn schema_37_baseline() -> serde_json::Value {
         "/root": {"kind": "directory_link", "target": "var/roothome"},
     });
     baseline["installs_weak_deps"] = true.into();
+    baseline["selinux"] = serde_json::json!({
+        "configured": "enforcing",
+        "policy_type": "targeted",
+        "kernel_args": [],
+        "booleans": {"virt_use_nfs": true},
+        "fcontext_rules": [],
+        "policy_equivalences": {"/var/opt": "/opt"},
+        "port_labels": [],
+        "modules": {
+            "extra_varrun": {"local": "0".repeat(64)},
+            "myapp": "disabled",
+        },
+    });
     snap
+}
+
+/// A version 37 baseline without the base's SELinux facts is refused: the
+/// field is required whenever `baseline` is present, with no default.
+#[test]
+fn schema_37_baseline_without_selinux_refused() {
+    let full = schema_37_baseline();
+    let loaded = InspectionSnapshot::load(&full.to_string()).expect("the full baseline loads");
+    let selinux = &loaded.baseline.as_ref().expect("baseline").selinux;
+    assert_eq!(selinux.configured, Some(SelinuxMode::Enforcing));
+    assert_eq!(selinux.modules["myapp"], BaseModule::Disabled);
+    assert!(matches!(
+        selinux.modules["extra_varrun"],
+        BaseModule::Local(_)
+    ));
+    let again = InspectionSnapshot::load(&serde_json::to_string(&loaded).unwrap()).unwrap();
+    assert_eq!(again, loaded);
+
+    let mut lacking = full;
+    lacking["baseline"]
+        .as_object_mut()
+        .unwrap()
+        .remove("selinux");
+    match InspectionSnapshot::load(&lacking.to_string()) {
+        Err(SnapshotError::Json(e)) => {
+            assert!(e.to_string().contains("missing field `selinux`"), "{e}")
+        }
+        other => panic!("expected a missing-field error, got {other:?}"),
+    }
 }
 
 /// A version 37 baseline with every base fact loads and round-trips; one

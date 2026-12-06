@@ -68,6 +68,7 @@ fn empty_baseline() -> BaselineData {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     }
 }
 
@@ -851,6 +852,7 @@ fn test_session_opens_with_the_scan_defaults() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
@@ -3042,6 +3044,7 @@ mod unit_rows {
             .into_iter()
             .collect(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         let mut session = RefineSession::new(snap);
         let listed: Vec<(String, WithheldView)> = session

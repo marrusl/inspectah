@@ -1720,6 +1720,7 @@ fn repo_enabling_snapshot() -> InspectionSnapshot {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
     snap.rpm = Some(RpmSection {
         packages_added: vec![vendor, package("bootstrap-tool", "x86_64", "bootstrap")],

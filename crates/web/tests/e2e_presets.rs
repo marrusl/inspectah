@@ -121,6 +121,7 @@ pub fn single_host() -> InspectionSnapshot {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
     snap.rpm = Some(RpmSection {
         packages_added: vec![
@@ -284,6 +285,7 @@ pub fn vendor_repo(included: bool) -> InspectionSnapshot {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
     let member = |name: &str| PackageEntry {
         disposition: Disposition::from_bool(included),

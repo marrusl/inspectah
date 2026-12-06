@@ -4,16 +4,22 @@
 //! including happy path, command ordering, cleanup behavior,
 //! digest capture, and mixed-arch keying.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use inspectah_collect::baseline::{
     ContainerStep, ExtractedBaseline, ExtractionError, ImageSource, extract_baseline,
 };
 use inspectah_collect::executor::mock::MockExecutor;
+use inspectah_core::baseline::{BaseModule, PortLabelKey};
 use inspectah_core::baseline::{BasePath, NormalizedImageRef};
 use inspectah_core::traits::executor::{ExecResult, Executor, FileKind, FileMagic, FileMetadata};
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::Mode;
+use inspectah_core::types::selinux::{CilDigest, SelinuxMode};
+use std::collections::BTreeMap;
 use std::io;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -129,23 +135,17 @@ fn baseline_command_ordering() {
 
     let log = mock.command_log();
     // Verify ordering: which, image exists, pull, create, start, exec of
-    // rpm and the six base reads, rm, inspect.
-    let expected = [
+    // rpm, the six base reads and the nine SELinux reads (none of them a
+    // module or kargs.d file here), rm, inspect.
+    let mut expected = vec![
         "which podman",
         "podman image exists",
         "podman pull",
         "podman create",
         "podman start",
-        "podman exec",
-        "podman exec",
-        "podman exec",
-        "podman exec",
-        "podman exec",
-        "podman exec",
-        "podman exec",
-        "podman rm -f",
-        "podman inspect",
     ];
+    expected.extend(["podman exec"; 1 + 6 + 9]);
+    expected.extend(["podman rm -f", "podman inspect"]);
     assert!(
         log.len() >= expected.len(),
         "expected at least {} commands, got {:?}",
@@ -165,10 +165,11 @@ fn baseline_command_ordering() {
         log[5]
     );
     // The inspect is on the IMAGE ref, not the container name.
+    let inspect = expected.len() - 1;
     assert!(
-        log[13].contains(TEST_IMAGE),
+        log[inspect].contains(TEST_IMAGE),
         "inspect should target the image, got: {}",
-        log[13]
+        log[inspect]
     );
 }
 
@@ -757,23 +758,168 @@ fn served(release: &str, file: &str) -> String {
 }
 
 /// The happy mock with every base read answered: from `release`'s
-/// fixtures, except the steps `answers` overrides.
+/// fixtures and its SELinux recording ([`selinux_recording`]), except the
+/// steps `answers` overrides.
 fn base_facts_mock(release: &str, answers: &[(&str, ExecResult)]) -> NamedContainerExecutor {
+    base_facts_mock_with(release, answers, &[])
+}
+
+/// [`base_facts_mock`], with `extra` answered as well: the commands the
+/// extraction runs only for what a listing names, keyed as [`exec_key`]
+/// gives them.
+fn base_facts_mock_with(
+    release: &str,
+    answers: &[(&str, ExecResult)],
+    extra: &[(String, ExecResult)],
+) -> NamedContainerExecutor {
     let mut mock = happy_mock().with_command(
         &exec_key(
             "rpm -qa --queryformat %{NAME}\\t%{EPOCH}\\t%{VERSION}\\t%{RELEASE}\\t%{ARCH}\\n",
         ),
         ok_with_stdout(NEVRA_OUTPUT),
     );
-    for (step, command, file) in BASE_READS {
-        let result = answers
+    let answer = |step: &str| {
+        answers
             .iter()
-            .find(|(s, _)| s == step)
+            .find(|(s, _)| *s == step)
             .map(|(_, r)| r.clone())
-            .unwrap_or_else(|| ok_with_stdout(&served(release, file)));
+    };
+    for (step, command, file) in BASE_READS {
+        let result = answer(step).unwrap_or_else(|| ok_with_stdout(&served(release, file)));
         mock = mock.with_command(&exec_key(command), result);
     }
+    let recording = selinux_recording(release);
+    for (step, key) in selinux_reads() {
+        let result =
+            answer(step).unwrap_or_else(|| ok_with_stdout(&served_selinux(recording, step)));
+        mock = mock.with_command(&key, result);
+    }
+    if recording == "base-10.3" {
+        mock = mock.with_command(
+            &cil_key(400, "extra_varrun"),
+            ok_with_stdout(
+                &BASE64.encode(selinux_fixture_bytes(recording, "extra_varrun.cil.bz2")),
+            ),
+        );
+    }
+    for (key, result) in extra {
+        mock = mock.with_command(key, result.clone());
+    }
     NamedContainerExecutor(mock)
+}
+
+/// The active policy store of every recorded base: `store-root=/etc/selinux`
+/// and `SELINUXTYPE=targeted`.
+const STORE: &str = "/etc/selinux/targeted/active";
+
+/// The script each SELinux file read runs, with the path as `$1`: the
+/// file's text, or nothing when it is not there.
+const READ_IF_PRESENT: &str = r#"test ! -e "$1" || cat -- "$1""#;
+
+/// The script that lists the store's `modules/` two levels down, with the
+/// directory as `$1`: `<priority>/<name>` and `disabled/<name>`.
+const LIST_MODULES: &str = r#"test ! -e "$1" || find "$1" -mindepth 2 -maxdepth 2 -printf '%P\0'"#;
+
+/// The script that lists the base's kargs.d files, with the directory as
+/// `$1`.
+const LIST_KARGS: &str =
+    r#"test ! -e "$1" || find "$1" -mindepth 1 -maxdepth 1 -name '*.toml' -printf '%f\0'"#;
+
+/// The key the mock answers for reading `path` in the baseline container.
+fn read_key(path: &str) -> String {
+    exec_key(&format!("sh -c {READ_IF_PRESENT} sh {path}"))
+}
+
+/// The key the mock answers for the module `name` at `priority`'s CIL.
+fn cil_key(priority: u16, name: &str) -> String {
+    exec_key(&format!("base64 -w0 {STORE}/modules/{priority}/{name}/cil"))
+}
+
+/// The key the mock answers for the kargs.d file `name`.
+fn kargs_key(name: &str) -> String {
+    read_key(&format!("/usr/lib/bootc/kargs.d/{name}"))
+}
+
+/// Each SELinux read, by step name, with its key.
+fn selinux_reads() -> Vec<(&'static str, String)> {
+    vec![
+        ("config", read_key("/etc/selinux/config")),
+        ("semanage.conf", read_key("/etc/selinux/semanage.conf")),
+        (
+            "booleans.local",
+            read_key(&format!("{STORE}/booleans.local")),
+        ),
+        (
+            "file_contexts.local",
+            read_key(&format!("{STORE}/file_contexts.local")),
+        ),
+        (
+            "file_contexts.subs",
+            read_key(&format!("{STORE}/file_contexts.subs")),
+        ),
+        (
+            "file_contexts.subs_dist",
+            read_key("/etc/selinux/targeted/contexts/files/file_contexts.subs_dist"),
+        ),
+        ("ports.local", read_key(&format!("{STORE}/ports.local"))),
+        (
+            "modules",
+            exec_key(&format!("sh -c {LIST_MODULES} sh {STORE}/modules")),
+        ),
+        (
+            "kargs.d",
+            exec_key(&format!("sh -c {LIST_KARGS} sh /usr/lib/bootc/kargs.d")),
+        ),
+    ]
+}
+
+/// The SELinux recording a baseline fixture release is served with: the
+/// RHEL 9.8 base's for `rhel-9.8`, and the 10.3 base's, the closest
+/// measured, for `rhel-10.2`.
+fn selinux_recording(release: &str) -> &'static str {
+    if release == "rhel-9.8" {
+        "base-9.8"
+    } else {
+        "base-10.3"
+    }
+}
+
+/// One recorded base store file's bytes.
+// Reads the repository's recorded fixtures, not host files.
+#[allow(clippy::disallowed_methods)]
+fn selinux_fixture_bytes(recording: &str, file: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/fixtures/selinux")
+        .join(recording)
+        .join(file);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// A recorded SELinux read as the extraction receives it. The store
+/// files the base does not have (`file_contexts.local`, `.subs`,
+/// `ports.local`) read as nothing, as the script prints for an absent
+/// file. The module listing was recorded as full paths, one per line;
+/// the extraction's `find` prints each path below `modules/` with a NUL
+/// after it.
+fn served_selinux(recording: &str, step: &str) -> String {
+    let text = |file: &str| String::from_utf8(selinux_fixture_bytes(recording, file)).unwrap();
+    match step {
+        "config" | "semanage.conf" | "booleans.local" | "file_contexts.subs_dist" => text(step),
+        "modules" => text("modules.txt")
+            .lines()
+            .map(|line| {
+                let entry = line
+                    .strip_prefix(&format!("{STORE}/modules/"))
+                    .unwrap_or_else(|| panic!("{line}"));
+                format!("{entry}\0")
+            })
+            .collect(),
+        "kargs.d" => {
+            assert!(text("kargs.txt").is_empty(), "{recording}: kargs.d files");
+            String::new()
+        }
+        _ => String::new(),
+    }
 }
 
 /// Extraction against `release`'s recorded base reads.
@@ -1016,4 +1162,255 @@ fn base_reads_run_between_rpm_and_rm() {
         let at = pos(&exec_key(command));
         assert!(rpm < at && at < rm, "{command}: {log:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// The base's SELinux store
+// ---------------------------------------------------------------------------
+
+/// A recorded bzip2 module's decompressed CIL.
+fn decompressed_cil(recording: &str, file: &str) -> String {
+    let bytes = selinux_fixture_bytes(recording, file);
+    let mut text = String::new();
+    bzip2::read::BzDecoder::new(bytes.as_slice())
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+/// Extraction with the SELinux reads `answers` and `extra` override, on
+/// the RHEL 10 fixtures.
+fn extract_selinux(
+    answers: &[(&str, ExecResult)],
+    extra: &[(String, ExecResult)],
+) -> (
+    Result<ExtractedBaseline, ExtractionError>,
+    NamedContainerExecutor,
+) {
+    let exec = base_facts_mock_with("rhel-10.2", answers, extra);
+    let normalized = NormalizedImageRef::from_validated(TEST_IMAGE.to_string());
+    let result = extract_baseline(&exec, &normalized, &mut |_| {});
+    (result, exec)
+}
+
+/// The recorded 10.3 base: its two virt booleans, the policy's own
+/// equivalences with no `/var/srv` among them, the generated
+/// `extra_varrun` as a local module with the digest of its recorded CIL,
+/// configured enforcing, and no kernel argument.
+#[test]
+fn base_store_rhel10() {
+    let extracted = extract_with_fixture("rhel-10.2").unwrap();
+    assert!(extracted.warnings.is_empty(), "{:?}", extracted.warnings);
+    let selinux = extracted.data.selinux;
+    assert_eq!(
+        selinux.booleans,
+        BTreeMap::from([
+            ("virt_sandbox_use_all_caps".to_string(), true),
+            ("virt_use_nfs".to_string(), true),
+        ])
+    );
+    assert!(
+        !selinux.policy_equivalences.contains_key("/var/srv"),
+        "{:?}",
+        selinux.policy_equivalences
+    );
+    // R8: the 10.3 file's comment header, its extra lines and its
+    // whitespace-run separators all read.
+    for (subject, target) in [
+        ("/var/lib/selinux", "/etc/selinux"),
+        ("/var/etc", "/etc"),
+        ("/var/opt", "/opt"),
+        ("/var/named/chroot/var", "/var"),
+        ("/home", "/var/home"),
+    ] {
+        assert_eq!(
+            selinux.policy_equivalences.get(subject).map(String::as_str),
+            Some(target),
+            "{subject}"
+        );
+    }
+    assert_eq!(selinux.policy_equivalences.len(), 31);
+    assert_eq!(
+        selinux.modules,
+        BTreeMap::from([(
+            "extra_varrun".to_string(),
+            BaseModule::Local(CilDigest::of(&decompressed_cil(
+                "base-10.3",
+                "extra_varrun.cil.bz2"
+            ))),
+        )])
+    );
+    assert_eq!(selinux.configured, Some(SelinuxMode::Enforcing));
+    assert_eq!(selinux.policy_type.as_deref(), Some("targeted"));
+    assert!(selinux.kernel_args.is_empty());
+    assert!(selinux.fcontext_rules.is_empty());
+    assert!(selinux.port_labels.is_empty());
+}
+
+/// The recorded 9.8 base: no module at a local priority and nothing
+/// disabled, so an empty inventory; the same two booleans.
+#[test]
+fn base_store_rhel9() {
+    let extracted = extract_with_fixture("rhel-9.8").unwrap();
+    assert!(extracted.warnings.is_empty(), "{:?}", extracted.warnings);
+    let selinux = extracted.data.selinux;
+    assert!(selinux.modules.is_empty(), "{:?}", selinux.modules);
+    assert_eq!(selinux.booleans.len(), 2);
+    assert_eq!(selinux.configured, Some(SelinuxMode::Enforcing));
+    assert!(!selinux.policy_equivalences.contains_key("/var/srv"));
+}
+
+/// The base's module inventory over a store listing: every name in
+/// effect at a local priority, generated ones included, and every name
+/// turned off, at any priority; nothing else.
+#[test]
+fn base_inventory_rules() {
+    let listing = [
+        "100/base",
+        "200/packaged",
+        // Turned off: in at whatever priority.
+        "200/offbypkg",
+        "disabled/offbypkg",
+        // Generated, in effect at 400.
+        "400/extra_varrun",
+        // A local copy shadowed by a packaged one above it.
+        "150/shadowed",
+        "200/shadowed",
+        // A local copy over a packaged one.
+        "200/overridden",
+        "500/overridden",
+        // A name turned off with no copy left.
+        "disabled/gone",
+    ]
+    .map(|entry| format!("{entry}\0"))
+    .concat();
+    let varrun = "(filecon \"/run/x\" any (system_u object_r var_run_t ((s0) (s0))))\n";
+    let overridden = "(type overridden_t)\n";
+    let (result, _) = extract_selinux(
+        &[("modules", ok_with_stdout(&listing))],
+        &[
+            (
+                cil_key(400, "extra_varrun"),
+                ok_with_stdout(&BASE64.encode(varrun)),
+            ),
+            (
+                cil_key(500, "overridden"),
+                ok_with_stdout(&BASE64.encode(overridden)),
+            ),
+        ],
+    );
+    let modules = result.unwrap().data.selinux.modules;
+    assert_eq!(
+        modules,
+        BTreeMap::from([
+            (
+                "extra_varrun".to_string(),
+                BaseModule::Local(CilDigest::of(varrun))
+            ),
+            ("gone".to_string(), BaseModule::Disabled),
+            ("offbypkg".to_string(), BaseModule::Disabled),
+            (
+                "overridden".to_string(),
+                BaseModule::Local(CilDigest::of(overridden))
+            ),
+        ])
+    );
+}
+
+/// No `/etc/selinux/config` in the base, and one with no `SELINUX=`
+/// line: `configured` is `None` and the rest is still read.
+#[test]
+fn base_config_missing_or_lineless() {
+    for config in ["", "SELINUXTYPE=targeted\n"] {
+        let (result, _) = extract_selinux(&[("config", ok_with_stdout(config))], &[]);
+        let selinux = result.unwrap().data.selinux;
+        assert_eq!(selinux.configured, None, "{config:?}");
+        assert_eq!(selinux.booleans.len(), 2, "{config:?}");
+        assert!(selinux.modules.contains_key("extra_varrun"), "{config:?}");
+    }
+}
+
+/// A local module whose CIL does not decompress fails the extraction:
+/// no baseline, and the container is removed.
+#[test]
+fn base_module_decompress_failure_leaves_no_baseline() {
+    let (result, exec) = extract_selinux(
+        &[],
+        &[(
+            cil_key(400, "extra_varrun"),
+            ok_with_stdout(&BASE64.encode(b"BZh9 not a bzip2 stream")),
+        )],
+    );
+    match result {
+        Err(ExtractionError::ContainerFailed {
+            step: ContainerStep::Exec,
+            reason,
+            ..
+        }) => assert!(reason.contains("extra_varrun"), "{reason}"),
+        other => panic!("expected an exec failure, got {other:?}"),
+    }
+    assert!(exec.ran("podman rm -f"), "container removed");
+    assert!(!exec.ran("podman inspect"), "no digest read");
+}
+
+/// A failed SELinux read fails the extraction like every other base
+/// read.
+#[test]
+fn base_selinux_read_failure_leaves_no_baseline() {
+    for (step, _) in selinux_reads() {
+        let (result, exec) = extract_selinux(&[(step, fail_result("Error: exec broke"))], &[]);
+        match result {
+            Err(ExtractionError::ContainerFailed {
+                step: ContainerStep::Exec,
+                reason,
+                ..
+            }) => assert_eq!(reason, "Error: exec broke", "{step}"),
+            other => panic!("{step}: expected an exec failure, got {other:?}"),
+        }
+        assert!(exec.ran("podman rm -f"), "{step}: container removed");
+    }
+}
+
+/// The `selinux=` and `enforcing=` arguments of the base's kargs.d
+/// files, in file order, and nothing else.
+#[test]
+fn base_kargs_selinux_args() {
+    let (result, _) = extract_selinux(
+        &[("kargs.d", ok_with_stdout("10-selinux.toml\0"))],
+        &[(
+            kargs_key("10-selinux.toml"),
+            ok_with_stdout("kargs = [\"enforcing=1\", \"quiet\"]\n"),
+        )],
+    );
+    assert_eq!(result.unwrap().data.selinux.kernel_args, ["enforcing=1"]);
+}
+
+/// The store's own local settings: label rules and equivalences in file
+/// order, and port labels as keys.
+#[test]
+fn base_store_local_settings() {
+    let (result, _) = extract_selinux(
+        &[
+            (
+                "file_contexts.local",
+                ok_with_stdout("/srv/www(/.*)? system_u:object_r:httpd_sys_content_t:s0\n"),
+            ),
+            ("file_contexts.subs", ok_with_stdout("/data2 /data\n")),
+            (
+                "ports.local",
+                ok_with_stdout("# header\nportcon tcp 8443 system_u:object_r:http_port_t:s0\n"),
+            ),
+        ],
+        &[],
+    );
+    let selinux = result.unwrap().data.selinux;
+    assert_eq!(selinux.fcontext_rules.len(), 2);
+    assert_eq!(
+        selinux.port_labels.into_iter().collect::<Vec<_>>(),
+        [PortLabelKey {
+            protocol: "tcp".into(),
+            port: "8443".into(),
+            label_type: "http_port_t".into(),
+        }]
+    );
 }

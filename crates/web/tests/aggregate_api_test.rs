@@ -793,6 +793,7 @@ async fn aggregate_quadlet_row_carries_withheld_under_a_base_link() {
             accounts: Default::default(),
             paths,
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         snap.containers = Some(ContainerSection {
             quadlet_units: vec![QuadletUnit {
@@ -965,6 +966,7 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
 
     Arc::new(AppState {

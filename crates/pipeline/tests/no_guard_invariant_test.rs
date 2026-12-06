@@ -446,7 +446,10 @@ fn generated(
                         "id": "rhel", "id_like": "centos fedora", "pretty_name": "Red Hat Enterprise Linux 10.2 (Coughlan)", "variant_id": ""},
             "accounts": {"users": {"root": 0}, "groups": {"root": 0, "wheel": 10}},
             "paths": base_paths,
-            "installs_weak_deps": true
+            "installs_weak_deps": true,
+            "selinux": {"configured": "enforcing", "policy_type": "targeted", "kernel_args": [],
+                        "booleans": {}, "fcontext_rules": [], "policy_equivalences": {},
+                        "port_labels": [], "modules": {}}
         })
     });
     let snapshot = serde_json::json!({

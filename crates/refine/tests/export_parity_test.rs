@@ -2244,6 +2244,7 @@ fn containerfile_unmanaged_copy_paths_match_export_layout() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
 
     // Create a source tarball with those files under unmanaged/.
@@ -2353,6 +2354,7 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
 
     // Create a source tarball with the RPM under repoless-packages/.
@@ -2473,6 +2475,7 @@ fn excluded_items_have_no_copy_and_only_the_cached_rpm_is_carried() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
 
     // Create a source tarball with these items (even though they're excluded).
@@ -2928,6 +2931,7 @@ mod ownership {
             .into_iter()
             .collect(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
 
         let dir = tempfile::tempdir().expect("tempdir");

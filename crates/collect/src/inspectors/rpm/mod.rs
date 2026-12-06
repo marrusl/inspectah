@@ -2123,6 +2123,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         };
 
         let inspector = RpmInspector::new();
@@ -2186,6 +2187,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         };
 
         let exec = build_rpm_mock_executor();
@@ -2310,6 +2312,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         };
 
         // Build executor with stubs for ONLY the 3 delta packages' dep queries.
@@ -3103,6 +3106,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         };
 
         let source = SourceSystem::PackageBased {
@@ -3195,6 +3199,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         };
 
         let source = SourceSystem::PackageBased {
@@ -3371,6 +3376,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         };
 
         let exec = build_rpm_mock_executor();
@@ -5700,6 +5706,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         }
     }
 

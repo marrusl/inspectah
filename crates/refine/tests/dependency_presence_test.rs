@@ -83,6 +83,7 @@ fn snapshot() -> InspectionSnapshot {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
     snap.units = Some(UnitSection {
         state_changes: vec![

@@ -6562,6 +6562,7 @@ mod one_baseline_input {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         });
         let json = snapshot.to_validated_json().expect("the host writes");
         InspectionSnapshot::load(&json).expect("the host reads back")

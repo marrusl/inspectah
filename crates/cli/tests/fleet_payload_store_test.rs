@@ -1224,6 +1224,7 @@ fn scanned_under_base_link(hostname: &str, files: &[(&str, Vec<u8>)]) -> Exporte
         )]
         .into(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
     let exported = export_snapshot(snap, &exec, root.path());
     drop(root);

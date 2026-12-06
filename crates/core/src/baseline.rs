@@ -7,13 +7,14 @@
 //! - Version floor constants for RHEL and Fedora bootc support
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use crate::types::account_name::AccountName;
 use crate::types::destination::Destination;
 use crate::types::os::OsRelease;
 use crate::types::ownership::Mode;
+use crate::types::selinux::{CilDigest, FcontextRule, SelinuxMode};
 use crate::types::units::{UnitAction, UnitState};
 
 /// Strategy used to resolve the base image reference.
@@ -107,6 +108,8 @@ pub struct BaselineData {
     /// `install_weak_deps` from the base's `/etc/dnf/dnf.conf`; `true`
     /// when the key is absent, dnf 4's default.
     pub installs_weak_deps: bool,
+    /// The base's SELinux configuration and local policy store.
+    pub selinux: BaseSelinux,
 }
 
 impl BaselineData {
@@ -154,6 +157,64 @@ pub enum BasePath {
     /// A symbolic link that resolves to a directory, with the link's text
     /// as `find -printf %l` prints it (`var/srv`, not resolved).
     DirectoryLink { target: String },
+}
+
+/// What the base's packages and builders changed on top of its packaged
+/// policy, read from the store `semanage.conf`'s `store-root` names.
+///
+/// An absent file is none of its kind, and an absent or incomplete
+/// `/etc/selinux/config` is `None` in the field it would fill; a read that
+/// fails fails the whole extraction, like every other base fact.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BaseSelinux {
+    /// `SELINUX=` in the base's /etc/selinux/config. `None`: no file, or
+    /// no line naming a mode.
+    pub configured: Option<SelinuxMode>,
+    /// `SELINUXTYPE=` in the same file. `None` when absent.
+    pub policy_type: Option<String>,
+    /// Every `selinux=` and `enforcing=` in the `kargs` of the base's
+    /// /usr/lib/bootc/kargs.d/*.toml, any architecture, in file order.
+    pub kernel_args: Vec<String>,
+    /// `booleans.local`.
+    pub booleans: BTreeMap<String, bool>,
+    /// `file_contexts.local` and `file_contexts.subs`, parsed by the host's
+    /// parsers (`parse_file_contexts_local_line`, `_subs_line`).
+    pub fcontext_rules: Vec<FcontextRule>,
+    /// `file_contexts.subs_dist`: the policy's own equivalences, subject to
+    /// target.
+    pub policy_equivalences: BTreeMap<String, String>,
+    /// `ports.local`.
+    pub port_labels: BTreeSet<PortLabelKey>,
+    /// The module inventory every carried module's name is checked
+    /// against (decision 19), by name: each name whose copy in effect is at
+    /// a local priority, permissive domains and the generated
+    /// `extra_varrun` and `extra_binsbin` included, and each name in
+    /// `modules/disabled/`, at whatever priority.
+    pub modules: BTreeMap<String, BaseModule>,
+}
+
+/// One entry of the base's module inventory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BaseModule {
+    /// In effect at a local priority: the SHA-256 of that copy's
+    /// decompressed CIL.
+    Local(CilDigest),
+    /// Turned off with `semodule -d`; installing the name keeps it off.
+    Disabled,
+}
+
+/// A port label the base's `ports.local` sets: what decides whether a
+/// host's port label is one the base already holds.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PortLabelKey {
+    pub protocol: String,
+    /// One port or a `low-high` range, as `ports.local` writes it.
+    pub port: String,
+    /// The type the label gives the port, written `type` as a host port
+    /// label's is.
+    #[serde(rename = "type")]
+    pub label_type: String,
 }
 
 /// Canonical target image identity for the entire system.
@@ -625,6 +686,7 @@ mod tests {
                 accounts: BaseAccounts::default(),
                 paths: BTreeMap::new(),
                 installs_weak_deps: true,
+                selinux: Default::default(),
             }
             .release_label()
         };
@@ -688,6 +750,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            selinux: Default::default(),
         };
 
         let json = serde_json::to_string(&baseline).unwrap();

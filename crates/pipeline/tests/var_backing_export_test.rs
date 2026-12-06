@@ -1649,6 +1649,7 @@ fn scan_path(mut snap: InspectionSnapshot) -> InspectionSnapshot {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        selinux: Default::default(),
     });
     inspectah_pipeline::defaults::decide_host(&mut snap);
     snap
