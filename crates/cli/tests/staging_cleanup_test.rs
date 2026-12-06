@@ -29,13 +29,13 @@ const CHILD_DOWNLOAD: &str = "INSPECTAH_TEST_STAGING_DOWNLOAD";
 const CHILD_TEST: &str = "staging_cleanup_test::refine_export_in_a_child_process";
 
 /// The read-only directory, holding a file and [`SEALED`].
-const READ_ONLY: (&str, u16) = ("/etc/dm-ro", 0o555);
+pub(crate) const READ_ONLY: (&str, u16) = ("/etc/dm-ro", 0o555);
 
 /// The directory below [`READ_ONLY`] only its owner may read.
-const SEALED: (&str, u16) = ("/etc/dm-ro/sealed", 0o500);
+pub(crate) const SEALED: (&str, u16) = ("/etc/dm-ro/sealed", 0o500);
 
 /// Each carried file.
-const FILES: [&str; 2] = ["/etc/dm-ro/app.conf", "/etc/dm-ro/sealed/key.conf"];
+pub(crate) const FILES: [&str; 2] = ["/etc/dm-ro/app.conf", "/etc/dm-ro/sealed/key.conf"];
 
 fn recorded(bits: u16) -> Ownership {
     let root = AccountRef::Named {
@@ -94,7 +94,7 @@ fn snapshot(hostname: &str) -> InspectionSnapshot {
 
 /// Whether this process writes into a directory it has no write bit on,
 /// as root does: then a `0555` directory never stops a removal.
-fn writes_into_read_only_directories() -> bool {
+pub(crate) fn writes_into_read_only_directories() -> bool {
     let dir = tempfile::tempdir().expect("tempdir");
     let probe = dir.path().join("probe");
     std::fs::create_dir(&probe).expect("probe dir");
@@ -127,7 +127,7 @@ fn directory_members(tarball: &Path, prefix: &str) -> BTreeMap<String, u32> {
 
 /// The staged directories reached the tarball at their recorded modes,
 /// so the export did stage them.
-fn assert_staged_restrictive(tarball: &Path, prefix: &str) {
+pub(crate) fn assert_staged_restrictive(tarball: &Path, prefix: &str) {
     let members = directory_members(tarball, prefix);
     for (path, bits) in [READ_ONLY, SEALED] {
         assert_eq!(
@@ -214,14 +214,7 @@ fn aggregate_removes_its_staging_trees() {
     std::fs::create_dir(&tmp).expect("the command's temp directory");
     let inputs: Vec<PathBuf> = ["web-1", "web-2"]
         .iter()
-        .map(|host| {
-            let tree = dir.path().join(host);
-            render::render_all(&snapshot(host), &RenderContext { target: None }, &tree)
-                .expect("render");
-            let tarball = dir.path().join(format!("{host}.tar.gz"));
-            create_tarball(&tree, &tarball, host).expect("the scan tarball packs");
-            tarball
-        })
+        .map(|host| scan_tarball(dir.path(), host))
         .collect();
     let out = dir.path().join("aggregate.tar.gz");
     run_with_tmpdir(
@@ -239,8 +232,17 @@ fn aggregate_removes_its_staging_trees() {
     dir.close().expect("the test directory is removed");
 }
 
+/// The scan tarball of [`snapshot`] for `host`, packed in `dir`.
+pub(crate) fn scan_tarball(dir: &Path, host: &str) -> PathBuf {
+    let tree = dir.join(host);
+    render::render_all(&snapshot(host), &RenderContext { target: None }, &tree).expect("render");
+    let tarball = dir.join(format!("{host}.tar.gz"));
+    create_tarball(&tree, &tarball, host).expect("the scan tarball packs");
+    tarball
+}
+
 /// The aggregate tarball's top-level directory.
-fn aggregate_prefix(tarball: &Path) -> String {
+pub(crate) fn aggregate_prefix(tarball: &Path) -> String {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
         std::fs::File::open(tarball).expect("the tarball opens"),
     ));

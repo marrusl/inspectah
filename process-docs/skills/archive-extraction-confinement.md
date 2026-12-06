@@ -18,11 +18,12 @@ write another extractor's worth of checks inline.
 
 | Primitive | Closes |
 |---|---|
-| `confined_rel(&str) -> Result<ConfinedRel, ArchiveViolation>` | `..`, root, prefix and leading `.` components. A component test, not a substring test: `foo..bar` is a legal name. |
+| `confined_rel(&str) -> Result<ConfinedRel, ArchiveViolation>` (`confined_path(&Path)` for a tar member's own, possibly non-UTF-8, path) | `..`, root, prefix and leading `.` components. A component test, not a substring test: `foo..bar` is a legal name. |
 | `SeenPaths::record(ConfinedRel, EntryKind)` | Defence in depth, not the load-bearing check: it refuses a second entry at a path already written (symlink then file, file then symlink) with a clearer error, but the on-disk checks below close every such route on their own (shown by mutation). Repeated directory entries are allowed. Keys compare by component, so `a//b` equals `a/b`. |
 | `create_confined_dir(root, ConfinedRel) -> io::Result<PathBuf>` | A symlink or non-directory at any ancestor, checked on disk with `symlink_metadata`, creating missing components one at a time with `create_dir`. Also catches a link an earlier export step left under the root, which no in-memory record would see. |
 | `EntryKind::classify(tar::EntryType, &str)` | Hardlinks, special files (char, block, FIFO, unknown) and GNU sparse files (below). |
 | `OpenOptions::new().write(true).create_new(true)` on the leaf, inline at the call site | Any existing leaf, including a symlink, dangling or not. `O_EXCL` never follows a final link. |
+| `DeferredDirectoryModes::create(root, ConfinedRel, header_mode)`, then `apply(root)` once every member is written | A directory member's mode set on creation: since directory members carry their recorded modes, a `0555` `/usr/lib` or a `0500` directory could not receive the members below it, so `tar`'s `unpack_in` and `Archive::unpack` fail on a real scan as non-root. `create` makes the directory with `create_confined_dir` and records the mode; `apply` sets the modes deepest first, re-checking every component is a real directory, so no mode lands through a link. Every reader that writes an inspectah tarball's directories uses it: `TarballExtractor` and refine's `extract_safe`, which still `unpack_in`s its other members. |
 
 `ConfinedRel` is a newtype so `create_confined_dir` and `SeenPaths` cannot be
 handed an unchecked path. `ConfinedRel::parent()` of a one-component path is

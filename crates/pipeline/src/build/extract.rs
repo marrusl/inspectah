@@ -163,21 +163,27 @@ impl<'a> ConfinedRel<'a> {
 /// name and passes. `Path::components` drops interior `.` and repeated
 /// separators, so those are accepted and mean what they would on disk.
 pub fn confined_rel(rel: &str) -> Result<ConfinedRel<'_>, ArchiveViolation> {
-    let path = Path::new(rel);
+    confined_path(Path::new(rel))
+}
+
+/// [`confined_rel`] for a path that need not be UTF-8, such as a tar
+/// member's own path. A refusal names the path lossily.
+pub fn confined_path(path: &Path) -> Result<ConfinedRel<'_>, ArchiveViolation> {
+    let rel = || path.display().to_string();
     let mut any = false;
     for component in path.components() {
         match component {
             Component::Normal(_) => any = true,
             Component::RootDir | Component::Prefix(_) => {
-                return Err(ArchiveViolation::AbsolutePath(rel.to_string()));
+                return Err(ArchiveViolation::AbsolutePath(rel()));
             }
             Component::ParentDir | Component::CurDir => {
-                return Err(ArchiveViolation::PathTraversal(rel.to_string()));
+                return Err(ArchiveViolation::PathTraversal(rel()));
             }
         }
     }
     if !any {
-        return Err(ArchiveViolation::EmptyPath(rel.to_string()));
+        return Err(ArchiveViolation::EmptyPath(rel()));
     }
     Ok(ConfinedRel(path))
 }
@@ -369,11 +375,7 @@ impl TarballExtractor {
         let mut archive = tar::Archive::new(gz);
 
         let mut seen_paths: HashMap<String, EntryKind> = HashMap::new();
-        // Each directory member's header mode, applied once every member
-        // is written: until then a directory keeps the mode it is created
-        // with, which lets its owner write into it, so a restrictive
-        // directory still receives its children.
-        let mut directory_modes: HashMap<PathBuf, u32> = HashMap::new();
+        let mut directory_modes = DeferredDirectoryModes::new();
 
         for entry_result in archive.entries()? {
             let mut entry = entry_result?;
@@ -492,11 +494,9 @@ impl TarballExtractor {
             let dest = self.extract_dir.join(dest_rel.as_path());
             match entry_type {
                 tar::EntryType::Directory => {
-                    create_confined_dir(&self.extract_dir, dest_rel).with_context(cannot)?;
-                    // A repeated directory entry's last mode stands.
-                    let key: PathBuf = dest_rel.as_path().components().collect();
-                    let mode = entry.header().mode()? & DIRECTORY_MODE_BITS;
-                    directory_modes.insert(key, mode);
+                    directory_modes
+                        .create(&self.extract_dir, dest_rel, entry.header().mode()?)
+                        .with_context(cannot)?;
                 }
                 tar::EntryType::Regular | tar::EntryType::GNUSparse => {
                     // `create_new` refuses an existing leaf, including a
@@ -545,9 +545,55 @@ impl TarballExtractor {
 
         // `COPY` gives each image directory its build-context copy's
         // mode, so every directory member gets its header's, setgid
-        // included, deepest first: a directory is narrowed only once
-        // nothing below it is still to be changed.
-        let mut directories: Vec<(PathBuf, u32)> = directory_modes.into_iter().collect();
+        // included.
+        directory_modes.apply(&self.extract_dir)?;
+
+        Ok(&self.extract_dir)
+    }
+}
+
+/// The modes of the directory members one extraction has written, set
+/// once every member is written.
+///
+/// A directory given its member's mode as soon as it is created cannot
+/// receive the members below it when that mode lacks the owner write bit,
+/// and a scan records `/usr/lib` and `/usr/bin` as `0555`. So each
+/// directory member is made by [`create`](Self::create), which leaves it
+/// writable, and [`apply`](Self::apply) sets the recorded modes at the
+/// end. Every extractor that writes an inspectah tarball's directories
+/// uses this, so each one ends with the same tree.
+#[derive(Debug, Default)]
+pub struct DeferredDirectoryModes(HashMap<PathBuf, u32>);
+
+impl DeferredDirectoryModes {
+    /// An empty record.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create the directory member `root/rel` with [`create_confined_dir`]
+    /// and record its header mode, of which [`DIRECTORY_MODE_BITS`] are
+    /// kept, setgid included. A repeated member's last mode stands.
+    pub fn create(
+        &mut self,
+        root: &Path,
+        rel: ConfinedRel<'_>,
+        header_mode: u32,
+    ) -> std::io::Result<()> {
+        create_confined_dir(root, rel)?;
+        self.0.insert(
+            rel.as_path().components().collect(),
+            header_mode & DIRECTORY_MODE_BITS,
+        );
+        Ok(())
+    }
+
+    /// Set every recorded mode below `root`, deepest first: a directory
+    /// is narrowed only once nothing below it is still to be changed.
+    /// Each goes through [`set_confined_dir_mode`], so a mode never lands
+    /// through a link.
+    pub fn apply(self, root: &Path) -> std::io::Result<()> {
+        let mut directories: Vec<(PathBuf, u32)> = self.0.into_iter().collect();
         directories.sort_by(|(a, _), (b, _)| {
             b.components()
                 .count()
@@ -555,13 +601,16 @@ impl TarballExtractor {
                 .then_with(|| a.cmp(b))
         });
         for (rel, mode) in directories {
-            let rel_str = rel.to_string_lossy();
-            let dest_rel = confined_rel(&rel_str).map_err(|v| anyhow::anyhow!("{v}"))?;
-            set_confined_dir_mode(&self.extract_dir, dest_rel, mode)
-                .with_context(|| format!("cannot set the mode of {}", rel.display()))?;
+            // Every key was collected from a `ConfinedRel`'s components,
+            // so it is ordinary components only.
+            set_confined_dir_mode(root, ConfinedRel(&rel), mode).map_err(|e| {
+                std::io::Error::new(
+                    e.kind(),
+                    format!("cannot set the mode of {}: {e}", rel.display()),
+                )
+            })?;
         }
-
-        Ok(&self.extract_dir)
+        Ok(())
     }
 }
 

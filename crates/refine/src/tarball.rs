@@ -3,7 +3,9 @@ use crate::session::RefineSession;
 use crate::types::RefineError;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::redaction::RedactionState;
-use inspectah_pipeline::build::extract::{BudgetProbe, BudgetReader};
+use inspectah_pipeline::build::extract::{
+    BudgetProbe, BudgetReader, DeferredDirectoryModes, confined_path,
+};
 use std::io::Read;
 use std::path::Path;
 
@@ -96,6 +98,7 @@ fn extract_safe_with_budget(
 
     let mut total_size: u64 = 0;
     let mut file_count: usize = 0;
+    let mut directory_modes = DeferredDirectoryModes::new();
 
     for entry_result in archive.entries().map_err(tar_error)? {
         let mut entry = entry_result.map_err(tar_error)?;
@@ -158,9 +161,32 @@ fn extract_safe_with_budget(
             )));
         }
 
-        entry.unpack_in(dest).map_err(tar_error)?;
+        if entry_type == tar::EntryType::Directory {
+            // `unpack_in` sets a directory's mode as soon as it creates
+            // it, so a `0555` directory could not receive the members
+            // below it. Its mode is set once every member is written.
+            // The path is taken as `unpack_in` takes it: `.` components
+            // dropped, `..` and absolute paths already refused above.
+            let rel: std::path::PathBuf = path
+                .components()
+                .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                .collect();
+            if rel.as_os_str().is_empty() {
+                continue;
+            }
+            let rel = confined_path(&rel).map_err(|v| RefineError::ArchiveSafety(v.to_string()))?;
+            let mode = entry.header().mode().map_err(tar_error)?;
+            directory_modes.create(dest, rel, mode).map_err(|e| {
+                RefineError::TarballError(format!("failed to unpack {}: {e}", path.display()))
+            })?;
+        } else {
+            entry.unpack_in(dest).map_err(tar_error)?;
+        }
     }
 
+    directory_modes
+        .apply(dest)
+        .map_err(|e| RefineError::TarballError(e.to_string()))?;
     Ok(())
 }
 
@@ -450,6 +476,98 @@ mod tests {
         );
         extract_safe_with_budget(&tarball, dest.path(), TEST_BUDGET).expect("fits");
         assert!(dest.path().join("inspection-snapshot.json").is_file());
+    }
+
+    /// Whether this process writes into a directory it has no write bit
+    /// on, as root does: a `0555` directory does not stop it.
+    fn writes_into_read_only_directories() -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let probe = dir.path().join("probe");
+        std::fs::create_dir(&probe).unwrap();
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let writes = std::fs::create_dir(probe.join("child")).is_ok();
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        writes
+    }
+
+    /// A directory member's mode is applied once every member is written,
+    /// so a read-only directory still receives the file below it, and
+    /// each directory ends at its member's mode.
+    #[test]
+    fn read_only_directories_receive_their_files_and_keep_their_modes() {
+        use std::os::unix::fs::PermissionsExt;
+        if writes_into_read_only_directories() {
+            eprintln!("skipped: running with root's access, a 0555 directory is writable");
+            return;
+        }
+        let dir_member = |name: &str, mode: u32| {
+            let mut h = header(tar::EntryType::Directory, name);
+            h.set_mode(mode);
+            (h, Vec::new())
+        };
+        let file_member = |name: &str| (header(tar::EntryType::Regular, name), b"x".to_vec());
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = raw_tarball(
+            dir.path(),
+            vec![
+                dir_member("scan/", 0o755),
+                file_member("scan/inspection-snapshot.json"),
+                dir_member("scan/ro/", 0o555),
+                file_member("scan/ro/app.conf"),
+                dir_member("scan/ro/sealed/", 0o500),
+                file_member("scan/ro/sealed/key.conf"),
+            ],
+        );
+        let dest = inspectah_pipeline::staging::StagingDir::new().unwrap();
+        extract_safe(&tarball, dest.path()).expect("the scan unpacks");
+        for (rel, bits, file) in [
+            ("scan/ro", 0o555, "app.conf"),
+            ("scan/ro/sealed", 0o500, "key.conf"),
+        ] {
+            let path = dest.path().join(rel);
+            let mode = std::fs::symlink_metadata(&path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(mode, bits, "{rel}");
+            assert!(path.join(file).is_file(), "{rel}/{file}");
+        }
+        dest.close().expect("the tree is removed");
+    }
+
+    /// A directory member below a link is refused, and nothing is made
+    /// or narrowed where the link points.
+    #[test]
+    fn a_directory_member_below_a_link_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let outside = tempfile::tempdir().unwrap();
+        let mut link = header(tar::EntryType::Symlink, "scan/link");
+        link.set_link_name(outside.path()).unwrap();
+        let mut below = header(tar::EntryType::Directory, "scan/link/sub/");
+        below.set_mode(0o500);
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = raw_tarball(dir.path(), vec![(link, Vec::new()), (below, Vec::new())]);
+        let dest = inspectah_pipeline::staging::StagingDir::new().unwrap();
+        let before = std::fs::metadata(outside.path())
+            .unwrap()
+            .permissions()
+            .mode();
+
+        let result = extract_safe(&tarball, dest.path());
+
+        assert!(
+            matches!(result, Err(RefineError::TarballError(_))),
+            "{result:?}"
+        );
+        assert!(!outside.path().join("sub").exists(), "nothing made outside");
+        let after = std::fs::metadata(outside.path())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(after, before, "the link's target keeps its mode");
+        dest.close().expect("the tree is removed");
     }
 
     #[test]
