@@ -578,6 +578,69 @@ fn the_magic_read_screens_the_file_it_opens() {
     assert!(!exec.was_read("/etc/hostname"));
 }
 
+/// The byte read refuses what `read_file` refuses, by path, alias, inode
+/// and content, and reads nothing it refuses by path or inode; a file over
+/// `max` is an error, never a truncated read; a FIFO is not opened; and a
+/// file that is not UTF-8, which `read_file` cannot return, comes back
+/// byte for byte.
+#[test]
+fn read_file_bytes_gated() {
+    const NOT_UTF8: &[u8] = b"BZh91AY&SY\xff\x00\x80";
+    let exec = host_with_key()
+        .with_link("/etc/myapp/id", "/etc/machine-id")
+        .with_hard_link("/opt/app/k", "/etc/pki/tls/private/server.key")
+        .with_file("/opt/app/creds.pem", KEY)
+        .with_file_bytes("/opt/app/kt", &[0x05, 0x02, 0xff, 0x00, 0x41])
+        .with_file_bytes("/etc/myapp/client.der", DER_KEY)
+        .with_file_bytes("/etc/myapp/trust.p12", TRUSTSTORE)
+        .with_file_bytes("/opt/app/blob.cil", NOT_UTF8)
+        .with_special_file("/opt/app/fifo");
+    let gate = ScreenedExecutor::new(&exec);
+    const MAX: usize = 4096;
+
+    for path in [
+        "/etc/pki/tls/private/server.key",
+        "/etc/myapp/id",
+        "/opt/app/k",
+        "/opt/app/creds.pem",
+        "/opt/app/kt",
+        "/etc/myapp/client.der",
+        "/etc/myapp/trust.p12",
+    ] {
+        let by_text = gate.read_file(Path::new(path)).expect_err(path);
+        let by_bytes = gate.read_file_bytes(Path::new(path), MAX).expect_err(path);
+        assert!(refusal(&by_bytes).is_some(), "{path}: {by_bytes}");
+        assert_eq!(refusal(&by_bytes), refusal(&by_text), "{path}");
+        assert!(!by_bytes.to_string().contains("gatemarker"), "{path}");
+    }
+    for path in [
+        "/etc/pki/tls/private/server.key",
+        "/etc/myapp/id",
+        "/opt/app/k",
+    ] {
+        assert!(!exec.was_read(path), "{path} was opened");
+    }
+
+    let err = gate
+        .read_file_bytes(Path::new("/opt/app/fifo"), MAX)
+        .expect_err("a FIFO");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(!exec.was_read("/opt/app/fifo"));
+
+    let blob = Path::new("/opt/app/blob.cil");
+    assert!(gate.read_file(blob).is_err(), "read_file returns text only");
+    assert_eq!(gate.read_file_bytes(blob, MAX).unwrap(), NOT_UTF8);
+    assert_eq!(
+        gate.read_file_bytes(blob, NOT_UTF8.len()).unwrap(),
+        NOT_UTF8
+    );
+    let err = gate
+        .read_file_bytes(blob, NOT_UTF8.len() - 1)
+        .expect_err("one byte over");
+    assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
+    assert_eq!(refusal(&err), None);
+}
+
 /// Collect case 31, the collect half: a hard link in `/opt` to a private
 /// key is a withheld unmanaged row, in no `items` entry; its neighbour is
 /// an item.
@@ -971,6 +1034,10 @@ impl Executor for RootedHost {
 
     fn read_file(&self, path: &Path) -> std::io::Result<String> {
         std::fs::read_to_string(self.on_disk(path))
+    }
+
+    fn read_file_bytes(&self, path: &Path, max: usize) -> std::io::Result<Vec<u8>> {
+        inspectah_core::traits::executor::read_capped(std::fs::File::open(self.on_disk(path))?, max)
     }
 
     fn file_magic(

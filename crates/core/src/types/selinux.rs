@@ -277,7 +277,8 @@ pub fn is_boolean_name(name: &str) -> bool {
 /// of those, so never first, last or doubled.
 ///
 /// This is `semanage_module_validate_name` in
-/// `libsemanage/src/modules.c` (SELinux 3.6), whose comment gives it as
+/// `libsemanage/src/modules.c` (SELinux 3.6, unchanged on the project's
+/// main branch as read 2026-12-06), whose comment gives it as
 /// `^[a-zA-Z](\.?[a-zA-Z0-9_-])*$`; libsemanage checks every name it
 /// installs, disables or extracts against it, so a store entry that fails
 /// it is no module `semodule` can act on. A name that passes holds no
@@ -296,6 +297,228 @@ pub fn is_module_name(name: &str) -> bool {
         return false;
     }
     true
+}
+
+/// The most bytes of one module's CIL the scan reads, compressed as the
+/// store holds it and again decompressed. A hand-written module is a few
+/// kilobytes; a file past this is not recorded, and the scan says so.
+pub const MAX_MODULE_CIL_BYTES: usize = 1024 * 1024;
+
+/// A policy module name libsemanage accepts ([`is_module_name`]).
+///
+/// It deserializes only from a name that passes, so no other name reaches
+/// a file name or a command line built from a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ModuleName(String);
+
+/// Why a string is not a [`ModuleName`]. The refused text is not quoted:
+/// it can hold anything.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("not a policy module name libsemanage accepts")]
+pub struct NotAModuleName;
+
+impl ModuleName {
+    /// The name as libsemanage stores it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ModuleName {
+    type Error = NotAModuleName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if is_module_name(&name) {
+            Ok(Self(name))
+        } else {
+            Err(NotAModuleName)
+        }
+    }
+}
+
+impl From<ModuleName> for String {
+    fn from(name: ModuleName) -> Self {
+        name.0
+    }
+}
+
+impl std::fmt::Display for ModuleName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The SHA-256 of a module's CIL text, in lower-case hex: what a fleet
+/// compares two hosts' copies of one module by.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CilDigest(String);
+
+/// Why a string is not a [`CilDigest`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("not a CIL digest: expected 64 lower-case hex digits")]
+pub struct NotACilDigest;
+
+/// The length of a SHA-256 digest in hex.
+const SHA256_HEX_LEN: usize = 64;
+
+impl CilDigest {
+    /// The digest of `cil`.
+    pub fn of(cil: &str) -> Self {
+        use sha2::{Digest, Sha256};
+        Self(format!("{:x}", Sha256::digest(cil.as_bytes())))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CilDigest {
+    type Error = NotACilDigest;
+
+    fn try_from(hex: String) -> Result<Self, Self::Error> {
+        let lower_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+        if hex.len() == SHA256_HEX_LEN && hex.bytes().all(lower_hex) {
+            Ok(Self(hex))
+        } else {
+            Err(NotACilDigest)
+        }
+    }
+}
+
+impl From<CilDigest> for String {
+    fn from(digest: CilDigest) -> Self {
+        digest.0
+    }
+}
+
+/// A policy module whose copy in effect on the host is at a local
+/// priority, read from the policy store. A permissive domain is one too:
+/// `semanage permissive -a T` writes the module `permissive_T`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalModule {
+    pub name: ModuleName,
+    /// Its decompressed CIL from the policy store, after redaction.
+    pub cil: String,
+    /// Whether redaction changed `cil`.
+    pub redacted: bool,
+    pub aggregate: Option<AggregatePrevalence>,
+}
+
+/// The prefix of the module `semanage permissive -a T` writes.
+const PERMISSIVE_MODULE_PREFIX: &str = "permissive_";
+
+/// The CIL statement that makes a domain permissive.
+const TYPEPERMISSIVE: &str = "typepermissive";
+
+impl LocalModule {
+    /// `Some(T)` for the module `semanage permissive -a T` writes: named
+    /// `permissive_T`, with CIL that is exactly `(typepermissive T)` once
+    /// trimmed, and `T` a CIL name ([`is_cil_name`]). `None` for any other
+    /// module, one holding only a `typepermissive` under another name
+    /// included.
+    pub fn permissive_type(&self) -> Option<&str> {
+        let domain = self.name.as_str().strip_prefix(PERMISSIVE_MODULE_PREFIX)?;
+        let statement = self
+            .cil
+            .trim()
+            .strip_prefix('(')?
+            .strip_suffix(')')?
+            .strip_prefix(TYPEPERMISSIVE)?
+            .strip_prefix(' ')?;
+        (statement == domain && is_cil_name(domain)).then_some(domain)
+    }
+
+    /// What the module's `typepermissive` statements establish, read
+    /// without evaluating the CIL: the types the top-level ones name, and
+    /// whether any sits inside another statement.
+    pub fn permissive_effects(&self) -> PermissiveEffects<'_> {
+        permissive_effects(&self.cil)
+    }
+
+    /// The SHA-256 of the module's CIL.
+    pub fn digest(&self) -> CilDigest {
+        CilDigest::of(&self.cil)
+    }
+}
+
+/// What a module's `typepermissive` statements establish without
+/// evaluating its CIL.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PermissiveEffects<'a> {
+    /// The types top-level `typepermissive` statements name, in text order.
+    pub types: Vec<&'a str>,
+    /// A `typepermissive` sits inside another statement (`block`, `in`,
+    /// `macro`, `optional` and the rest), where the name may be scoped, so
+    /// the domain it makes permissive was not resolved.
+    pub unresolved: bool,
+}
+
+/// One token of CIL text, split after libsepol's lexer
+/// (`libsepol/cil/src/cil_lexer.l`): parentheses, quoted strings, and
+/// symbols, taken here as running to whitespace, a parenthesis, a `"` or
+/// a `;`. Comments, from `;` to the end of the line, are dropped, so a
+/// statement in a comment is not read as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CilToken<'a> {
+    Open,
+    Close,
+    Atom(&'a str),
+}
+
+fn cil_tokens(cil: &str) -> Vec<CilToken<'_>> {
+    let mut tokens = Vec::new();
+    let mut rest = cil;
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '(' => {
+                tokens.push(CilToken::Open);
+                rest = &rest[1..];
+            }
+            ')' => {
+                tokens.push(CilToken::Close);
+                rest = &rest[1..];
+            }
+            ';' => rest = rest.find('\n').map_or("", |end| &rest[end..]),
+            '"' => {
+                let end = rest[1..].find('"').map_or(rest.len(), |i| i + 2);
+                tokens.push(CilToken::Atom(&rest[..end]));
+                rest = &rest[end..];
+            }
+            c if c.is_whitespace() => rest = &rest[c.len_utf8()..],
+            _ => {
+                let end = rest
+                    .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '"' | ';'))
+                    .unwrap_or(rest.len());
+                tokens.push(CilToken::Atom(&rest[..end]));
+                rest = &rest[end..];
+            }
+        }
+    }
+    tokens
+}
+
+/// [`LocalModule::permissive_effects`] over CIL text.
+fn permissive_effects(cil: &str) -> PermissiveEffects<'_> {
+    let tokens = cil_tokens(cil);
+    let mut effects = PermissiveEffects::default();
+    let mut depth = 0usize;
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            CilToken::Open => depth += 1,
+            CilToken::Close => depth = depth.saturating_sub(1),
+            CilToken::Atom(TYPEPERMISSIVE) if i > 0 && tokens[i - 1] == CilToken::Open => {
+                match (depth, tokens.get(i + 1)) {
+                    (1, Some(CilToken::Atom(name))) => effects.types.push(name),
+                    _ => effects.unresolved = true,
+                }
+            }
+            CilToken::Atom(_) => {}
+        }
+    }
+    effects
 }
 
 /// A boolean the hosts of a fleet set persistently to different values.
@@ -496,9 +719,11 @@ const MODE_NOT_READ: &str = "not read";
 pub struct SelinuxSection {
     /// What decides the mode each host boots with.
     pub mode: SelinuxModes,
-    /// The modules installed at a local priority and not disabled.
+    /// Each module whose copy in effect is at a local priority and not
+    /// generated by selinux-policy, permissive domains included, with its
+    /// CIL, in name order.
     #[serde(default)]
-    pub custom_modules: Vec<String>,
+    pub custom_modules: Vec<LocalModule>,
     /// The modules turned off with `semodule -d`, by name, local ones
     /// included. A disabled local module is here and not in
     /// `custom_modules`.
@@ -572,7 +797,12 @@ mod tests {
                 kernel_enforcing: Some(false),
                 running: Some(SelinuxMode::Permissive),
             }),
-            custom_modules: vec!["myapp".to_string()],
+            custom_modules: vec![LocalModule {
+                name: ModuleName::try_from("myapp".to_string()).unwrap(),
+                cil: "(type myapp_t)\n".to_string(),
+                redacted: false,
+                aggregate: None,
+            }],
             disabled_modules: vec![DisabledModule {
                 name: "apache".to_string(),
                 origin: ModuleOrigin::Packaged,
@@ -676,6 +906,9 @@ mod tests {
         let cases: &[(&str, bool)] = &[
             ("myapp", true),
             ("permissive_rhcd_t", true),
+            // Valid module names over a type that is no CIL name.
+            ("permissive_-x", true),
+            ("permissive_9x", true),
             ("extra_varrun", true),
             ("a", true),
             ("my-app", true),

@@ -2,7 +2,7 @@ use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION, SnapshotError
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, RpmSection};
-use inspectah_core::types::selinux::{SelinuxBoolean, SelinuxSection};
+use inspectah_core::types::selinux::{LocalModule, ModuleName, SelinuxBoolean, SelinuxSection};
 use inspectah_core::types::units::{
     UnitName, UnitNameError, UnitSection, UnitState, UnitStateChangeError,
 };
@@ -353,6 +353,40 @@ fn schema_37_baseline_without_a_base_fact_refused() {
                 "{fact}: {e}"
             ),
             other => panic!("{fact}: expected a missing-field error, got {other:?}"),
+        }
+    }
+}
+
+/// A snapshot whose module name libsemanage would not accept does not
+/// load: `ModuleName` deserializes only from a name that passes, so no
+/// other name reaches a staged file name or a command. The same snapshot
+/// with the valid name loads, so the refusal is the name's.
+#[test]
+fn hostile_module_name_refused_at_load() {
+    let snap = InspectionSnapshot {
+        schema_version: SCHEMA_VERSION,
+        selinux: Some(SelinuxSection {
+            custom_modules: vec![LocalModule {
+                name: ModuleName::try_from("myapp".to_string()).unwrap(),
+                cil: "(type myapp_t)\n".into(),
+                redacted: false,
+                aggregate: None,
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let valid = serde_json::to_value(&snap).unwrap();
+    InspectionSnapshot::load(&valid.to_string()).expect("the valid name loads");
+    for name in ["my;app", "my app", "my/app", "my\napp", "x; touch /pwned"] {
+        let mut hostile = valid.clone();
+        hostile["selinux"]["custom_modules"][0]["name"] = name.into();
+        match InspectionSnapshot::load(&hostile.to_string()) {
+            Err(SnapshotError::Json(e)) => assert!(
+                e.to_string().contains("not a policy module name"),
+                "{name:?}: {e}"
+            ),
+            other => panic!("{name:?}: expected a field error, got {other:?}"),
         }
     }
 }

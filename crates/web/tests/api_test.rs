@@ -2278,7 +2278,7 @@ fn rich_snapshot() -> InspectionSnapshot {
             },
         ),
         fips_mode: true,
-        custom_modules: vec!["my_policy".into()],
+        custom_modules: vec![local_module("my_policy")],
         fcontext_rules: vec![FcontextRule::Label {
             spec: "/opt/app(/.*)?".into(),
             file_type: FcontextFileType::All,
@@ -2824,6 +2824,17 @@ async fn set_include_repo_on_incomplete_provenance_with_effective_member_returns
 }
 
 // --- build_web_sections unit tests --------------------------------------------
+
+/// A local module named `name` with a one-line CIL.
+fn local_module(name: &str) -> inspectah_core::types::selinux::LocalModule {
+    inspectah_core::types::selinux::LocalModule {
+        name: inspectah_core::types::selinux::ModuleName::try_from(name.to_string())
+            .expect("a module name"),
+        cil: format!("(type {name}_t)\n"),
+        redacted: false,
+        aggregate: None,
+    }
+}
 
 #[test]
 fn normalize_services_maps_state_changes_with_dropins() {

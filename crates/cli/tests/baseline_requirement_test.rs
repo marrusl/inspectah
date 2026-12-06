@@ -117,6 +117,9 @@ impl Executor for FailingRead {
     fn read_file(&self, path: &Path) -> io::Result<String> {
         self.mock.read_file(path)
     }
+    fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
+        self.mock.read_file_bytes(path, max)
+    }
     fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
         self.mock.file_magic(path)
     }

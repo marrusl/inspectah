@@ -49,6 +49,17 @@ fn stat_ownership(mode: u16, uid: u32, owner: &str) -> Ownership {
     }
 }
 
+/// A local module named `name` with a one-line CIL.
+fn local_module(name: &str) -> inspectah_core::types::selinux::LocalModule {
+    inspectah_core::types::selinux::LocalModule {
+        name: inspectah_core::types::selinux::ModuleName::try_from(name.to_string())
+            .expect("a module name"),
+        cil: format!("(type {name}_t)\n"),
+        redacted: false,
+        aggregate: None,
+    }
+}
+
 /// A reference row with neither `decision` nor `advisory` serializes
 /// exactly as it did before those two fields existed (§ 3.8). The inline
 /// snapshot below was hand-written against the five-field `ContextItem`
@@ -194,7 +205,7 @@ fn contract_snapshot() -> InspectionSnapshot {
             name: "httpd_can_network_connect".into(),
             value: true,
         }],
-        custom_modules: vec!["myapp_policy".into()],
+        custom_modules: vec![local_module("myapp_policy")],
         ..Default::default()
     });
 

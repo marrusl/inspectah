@@ -691,6 +691,9 @@ impl Executor for NamedContainerExecutor {
     fn read_file(&self, path: &Path) -> io::Result<String> {
         self.0.read_file(path)
     }
+    fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
+        self.0.read_file_bytes(path, max)
+    }
     fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
         self.0.file_magic(path)
     }

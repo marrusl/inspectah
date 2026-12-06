@@ -1757,7 +1757,7 @@ use crate::types::nonrpm::NonRpmSoftwareSection;
 use crate::types::rpm::RpmSection;
 use crate::types::scheduled::ScheduledTaskSection;
 use crate::types::selinux::{
-    DisabledModule, FcontextRule, FcontextSource, ModuleOrigin, SelinuxBoolean,
+    DisabledModule, FcontextRule, FcontextSource, LocalModule, ModuleOrigin, SelinuxBoolean,
     SelinuxBooleanConflict, SelinuxModes, SelinuxSection,
 };
 use crate::types::storage::StorageSection;
@@ -3204,7 +3204,7 @@ pub fn merge_selinux_sections(
         class,
     );
 
-    let custom_modules = dedup_strings(collect_string_lists(&sections, |s| &s.custom_modules));
+    let custom_modules = dedup_modules_by_name(&sections);
     let fcontext_rules = merge_fcontext_rules(&sections, total_hosts, hostnames);
     let fcontext_source = if sections
         .iter()
@@ -3234,6 +3234,19 @@ pub fn merge_selinux_sections(
         fips_mode,
         port_labels,
     })
+}
+
+/// Every input's modules, one per name, the first input's copy, in name
+/// order. A stopgap: two hosts' different CIL under one name keeps only
+/// the first, until the modules merge by name and CIL digest.
+fn dedup_modules_by_name(sections: &[Option<SelinuxSection>]) -> Vec<LocalModule> {
+    let mut modules: BTreeMap<String, LocalModule> = BTreeMap::new();
+    for module in sections.iter().flatten().flat_map(|s| &s.custom_modules) {
+        modules
+            .entry(module.name.as_str().to_string())
+            .or_insert_with(|| module.clone());
+    }
+    modules.into_values().collect()
 }
 
 /// Every input host's mode facts, by host name. A single host's facts are

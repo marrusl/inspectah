@@ -1540,7 +1540,9 @@ fn pem_label<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
 // The read gate
 // ---------------------------------------------------------------------------
 
-use crate::traits::executor::{ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead};
+use crate::traits::executor::{
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead, read_capped,
+};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
@@ -2210,6 +2212,35 @@ impl<'a> ScreenedExecutor<'a> {
         })
     }
 
+    /// `path` open for reading, after the screen: the path is refused as
+    /// a withheld member or another name for a carriable member, then the
+    /// file is opened once ([`HostRead::open_regular`]) and the open file
+    /// screened by its inode before a byte is read. Another file can take
+    /// the path between the path screen and the open, and only the handle
+    /// says which one was opened: a withheld member's file is refused as
+    /// that member, a carriable member's under another name as its alias,
+    /// and a FIFO or device is an error, all unread.
+    fn open_screened(&self, path: &Path) -> io::Result<Box<dyn io::Read + '_>> {
+        let screened = self.screen(&path.to_string_lossy());
+        match screened {
+            Screened::Withheld(member) => return Err(refused(member)),
+            Screened::CarriableAlias(member) => {
+                return Err(refused(MachineStateMember::Carriable(member)));
+            }
+            Screened::Carriable(_) | Screened::Ordinary => {}
+        }
+        let (opened, file) = self.inner.open_regular(path)?;
+        if let Some(member) = self.screen.member_by_inode(&opened) {
+            return Err(refused(member));
+        }
+        if screened == Screened::Ordinary
+            && let Some(member) = self.screen.carriable.member_of(None, Some(&opened))
+        {
+            return Err(refused(MachineStateMember::Carriable(member)));
+        }
+        Ok(file)
+    }
+
     /// The unscreened executor, for one of the reasons [`ScreenBypass`]
     /// names.
     pub fn bypass(&self, why: ScreenBypass) -> &dyn Executor {
@@ -2288,33 +2319,28 @@ impl Executor for ScreenedExecutor<'_> {
         Ok(content)
     }
 
-    /// Screen the path as `read_file` does, open it once
-    /// ([`HostRead::open_regular`]), then screen the open file by its
-    /// inode before reading a byte of it. Another file can take the path
-    /// between the path screen and the open, and only the handle says
-    /// which one was opened: a withheld member's file is refused as that
-    /// member, a carriable member's under another name as its alias, and
-    /// a FIFO or device is an error, all unread. Returns what the first
+    /// Screen the path as `read_file` does, open it once and screen the
+    /// open file by its inode before reading a byte of it
+    /// ([`ScreenedExecutor::open_screened`]). Returns what the first
     /// bytes are, never the bytes.
     fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
-        let screened = self.screen(&path.to_string_lossy());
-        match screened {
-            Screened::Withheld(member) => return Err(refused(member)),
-            Screened::CarriableAlias(member) => {
-                return Err(refused(MachineStateMember::Carriable(member)));
-            }
-            Screened::Carriable(_) | Screened::Ordinary => {}
-        }
-        let (opened, mut file) = self.inner.open_regular(path)?;
-        if let Some(member) = self.screen.member_by_inode(&opened) {
+        FileMagic::read(&mut self.open_screened(path)?)
+    }
+
+    /// Screen the path and open the file once, screening the open file by
+    /// its inode, as [`file_magic`](Executor::file_magic) does; read at
+    /// most `max` bytes ([`read_capped`]); then refuse what
+    /// [`read_file`](Executor::read_file) refuses by content: a keytab
+    /// header, a DER private key or PKCS#12 archive in the first
+    /// [`DER_HEAD_MAX`] bytes, or a whole-file credential.
+    fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
+        let bytes = read_capped(self.open_screened(path)?, max)?;
+        let head = &bytes[..bytes.len().min(DER_HEAD_MAX)];
+        if let Some(member) = der_credential(head).or_else(|| credential_content(&bytes)) {
+            drop(bytes);
             return Err(refused(member));
         }
-        if screened == Screened::Ordinary
-            && let Some(member) = self.screen.carriable.member_of(None, Some(&opened))
-        {
-            return Err(refused(MachineStateMember::Carriable(member)));
-        }
-        FileMagic::read(&mut file)
+        Ok(bytes)
     }
 
     fn file_exists(&self, path: &Path) -> bool {

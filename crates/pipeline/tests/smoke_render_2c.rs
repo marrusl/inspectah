@@ -129,7 +129,7 @@ fn snapshot_with_selinux() -> InspectionSnapshot {
                 ..Default::default()
             },
         ),
-        custom_modules: vec!["myapp".into(), "webapp".into()],
+        custom_modules: vec![local_module("myapp"), local_module("webapp")],
         boolean_overrides: vec![
             inspectah_core::types::selinux::SelinuxBoolean {
                 name: "httpd_can_network_connect".into(),
@@ -232,6 +232,17 @@ fn snapshot_with_nonrpm_no_env() -> InspectionSnapshot {
 // ---------------------------------------------------------------------------
 // Tests 1–5: Containerfile renderer
 // ---------------------------------------------------------------------------
+
+/// A local module named `name` with a one-line CIL.
+fn local_module(name: &str) -> inspectah_core::types::selinux::LocalModule {
+    inspectah_core::types::selinux::LocalModule {
+        name: inspectah_core::types::selinux::ModuleName::try_from(name.to_string())
+            .expect("a module name"),
+        cil: format!("(type {name}_t)\n"),
+        redacted: false,
+        aggregate: None,
+    }
+}
 
 #[test]
 fn smoke_containerfile_scheduled() {

@@ -1637,6 +1637,17 @@ VARIANT_ID="workstation"
             ))
         }
 
+        fn read_file_bytes(
+            &self,
+            _path: &std::path::Path,
+            _max: usize,
+        ) -> Result<Vec<u8>, std::io::Error> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "not found",
+            ))
+        }
+
         fn file_magic(
             &self,
             _path: &std::path::Path,

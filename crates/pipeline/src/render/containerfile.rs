@@ -2704,18 +2704,9 @@ fn selinux_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
     // outer header if there's actual content to show.
     let mut body = Vec::new();
 
-    // A module name comes from a directory entry in the host's store, or
-    // from an imported snapshot, and can hold anything. Only a name
-    // libsemanage accepts goes into a command suggestion, written or
-    // implied (`semodule -c -E <name>`): an operator uncommenting one, or
-    // running it on the host, would otherwise run what the name holds. Any
-    // other name is quoted in a FIXME of its own, which stays one comment
-    // line whatever it contains.
-    let (custom, custom_refused): (Vec<&str>, Vec<&str>) = sel
-        .custom_modules
-        .iter()
-        .map(String::as_str)
-        .partition(|name| is_module_name(name));
+    // Every custom module's name is one libsemanage accepts: `ModuleName`
+    // loads no other, so each can stand in a command suggestion.
+    let custom: Vec<&str> = sel.custom_modules.iter().map(|m| m.name.as_str()).collect();
 
     // The snapshot names the modules but does not hold them, so the export
     // cannot carry them: name each and say how to get it from the host.
@@ -2724,14 +2715,6 @@ fn selinux_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
             "# FIXME: {} custom SELinux policy module(s) not carried: {}",
             custom.len(),
             custom.join(", ")
-        ));
-    }
-    if !custom_refused.is_empty() {
-        body.push(format!(
-            "# FIXME: {} custom SELinux policy module(s) whose name libsemanage does not \
-             accept, not carried, no command suggested: {}",
-            custom_refused.len(),
-            quoted_list(&custom_refused)
         ));
     }
     if !custom.is_empty() {

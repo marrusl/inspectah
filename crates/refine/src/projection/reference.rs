@@ -944,8 +944,8 @@ fn project_ref_selinux(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
     // Custom modules
     for module in &se.custom_modules {
         items.push(GenericRefItem {
-            id: module.clone(),
-            key: module.clone(),
+            id: module.name.to_string(),
+            key: module.name.to_string(),
             summary: Some("custom module".into()),
             content: None,
             tags: vec!["module".into()],
@@ -1053,6 +1053,17 @@ pub fn project_reference(
 
 #[cfg(test)]
 mod tests {
+    /// A local module named `name` with a one-line CIL.
+    fn local_module(name: &str) -> inspectah_core::types::selinux::LocalModule {
+        inspectah_core::types::selinux::LocalModule {
+            name: inspectah_core::types::selinux::ModuleName::try_from(name.to_string())
+                .expect("a module name"),
+            cil: format!("(type {name}_t)\n"),
+            redacted: false,
+            aggregate: None,
+        }
+    }
+
     /// A carried unit from the vendor directory, owned as given.
     fn test_carried_unit(
         name: inspectah_core::types::units::UnitName,
@@ -2929,7 +2940,7 @@ mod tests {
         use inspectah_core::types::selinux::{DisabledModule, SelinuxBooleanConflict};
         let snap = InspectionSnapshot {
             selinux: Some(SelinuxSection {
-                custom_modules: vec!["other".into()],
+                custom_modules: vec![local_module("other")],
                 disabled_modules: vec![
                     DisabledModule {
                         name: "apache".into(),
@@ -3013,7 +3024,7 @@ mod tests {
     fn test_selinux_custom_modules() {
         let snap = InspectionSnapshot {
             selinux: Some(SelinuxSection {
-                custom_modules: vec!["myapp".into()],
+                custom_modules: vec![local_module("myapp")],
                 ..Default::default()
             }),
             ..Default::default()

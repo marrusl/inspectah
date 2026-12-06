@@ -1941,6 +1941,17 @@ fn test_merge_selinux_sections_all_none() {
     assert!(result.is_none());
 }
 
+/// A local module named `name` with a one-line CIL.
+fn local_module(name: &str) -> inspectah_core::types::selinux::LocalModule {
+    inspectah_core::types::selinux::LocalModule {
+        name: inspectah_core::types::selinux::ModuleName::try_from(name.to_string())
+            .expect("a module name"),
+        cil: format!("(type {name}_t)\n"),
+        redacted: false,
+        aggregate: None,
+    }
+}
+
 #[test]
 fn test_merge_selinux_sections_dedup_and_merge() {
     let s1 = SelinuxSection {
@@ -1950,7 +1961,7 @@ fn test_merge_selinux_sections_dedup_and_merge() {
             port: "8080".into(),
             ..Default::default()
         }],
-        custom_modules: vec!["mymodule".into()],
+        custom_modules: vec![local_module("mymodule")],
         fcontext_rules: vec![fcontext_label("/opt/app(/.*)?")],
         fcontext_source: FcontextSource::PolicyStore,
         boolean_overrides: vec![inspectah_core::types::selinux::SelinuxBoolean {
@@ -1967,7 +1978,7 @@ fn test_merge_selinux_sections_dedup_and_merge() {
             port: "8080".into(),
             ..Default::default()
         }],
-        custom_modules: vec!["mymodule".into(), "othermodule".into()],
+        custom_modules: vec![local_module("mymodule"), local_module("othermodule")],
         fcontext_rules: vec![fcontext_label("/opt/app(/.*)?")],
         fcontext_source: FcontextSource::PolicyStore,
         boolean_overrides: vec![inspectah_core::types::selinux::SelinuxBoolean {
@@ -1991,7 +2002,12 @@ fn test_merge_selinux_sections_dedup_and_merge() {
     assert_eq!(result.port_labels[0].aggregate.as_ref().unwrap().count, 2);
 
     // String lists deduped
-    assert_eq!(result.custom_modules, vec!["mymodule", "othermodule"]);
+    let names: Vec<&str> = result
+        .custom_modules
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    assert_eq!(names, ["mymodule", "othermodule"]);
     // Fcontext rules deduped by semantic key (same spec + file_type); both
     // hosts agree on content, so one rule survives, included (count ==
     // total), naming both hosts.

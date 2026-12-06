@@ -90,7 +90,12 @@ fn custom_modules_are_collected_from_the_policy_store() {
         .selinux
         .as_ref()
         .expect("the SELinux section is present");
-    assert_eq!(section.custom_modules, ["myapp", "permissive_rhcd_t"]);
+    let names: Vec<&str> = section
+        .custom_modules
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    assert_eq!(names, ["myapp", "permissive_rhcd_t"]);
 }
 
 /// Both export paths name every module the image does not carry, with
@@ -416,12 +421,13 @@ fn a_configured_store_root_reaches_no_export() {
     }
 }
 
-/// A module name libsemanage does not accept is named in a FIXME, quoted
-/// so it reads as one value, and is in no command suggestion: the store's
-/// entries are directory names and can hold shell syntax, which an
-/// operator uncommenting `# RUN semodule -d ...` or running
-/// `semodule -c -E <name>` on the host would run. The valid names keep
-/// their suggestions.
+/// A module name libsemanage does not accept is in no command
+/// suggestion: the store's entries are directory names and can hold shell
+/// syntax, which an operator uncommenting `# RUN semodule -d ...` or
+/// running `semodule -c -E <name>` on the host would run. An active one
+/// is not recorded at all, and the scan warns, naming it escaped; a
+/// disabled one is named in a FIXME, quoted so it reads as one value. The
+/// valid names keep their suggestions.
 #[test]
 fn a_module_name_libsemanage_refuses_gets_no_command_suggestion() {
     let mut host = selinux_host();
@@ -432,13 +438,17 @@ fn a_module_name_libsemanage_refuses_gets_no_command_suggestion() {
         host = host.file(&format!("{STORE}/modules/disabled/{module}"), "");
     }
     let snap = reload(&scan_selinux(host));
+    assert!(
+        snap.warnings.iter().any(|w| w.message
+            == "SELinux policy module \"x;id\" not carried: libsemanage does not accept its name"),
+        "{:?}",
+        snap.warnings
+    );
     let scan_block = selinux_block(render_export(&snap).path());
     let refine_block = selinux_block(export_session(&session(&snap)).path());
 
     for expected in [
         "# FIXME: 2 custom SELinux policy module(s) not carried: myapp, permissive_rhcd_t",
-        "# FIXME: 1 custom SELinux policy module(s) whose name libsemanage does not accept, \
-         not carried, no command suggested: \"x;id\"",
         "# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/",
         "# FIXME: 2 SELinux policy module(s) disabled on the host with `semodule -d`, \
          not carried: apache, oldapp",

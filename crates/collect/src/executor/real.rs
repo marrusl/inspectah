@@ -6,7 +6,7 @@
 
 use inspectah_core::traits::executor::{
     DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
-    timed_out_result,
+    read_capped, timed_out_result,
 };
 use std::io;
 use std::io::Read;
@@ -389,6 +389,14 @@ impl Executor for RealExecutor {
             ));
         }
         std::fs::read_to_string(path)
+    }
+
+    /// Through [`HostRead::open_regular`], so a FIFO or device at the
+    /// path is never opened, waited on or read, and [`read_capped`], so a
+    /// file over `max` is an error, never a truncated read.
+    fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
+        let (_, file) = self.open_regular(path)?;
+        read_capped(file, max)
     }
 
     /// Through [`HostRead::open_regular`], so a FIFO or device at the

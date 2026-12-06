@@ -928,7 +928,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .map(|s| {
             s.custom_modules
                 .iter()
-                .map(|m| Value::from(m.as_str()))
+                .map(|m| Value::from(m.name.as_str()))
                 .collect()
         })
         .unwrap_or_default();
@@ -1818,6 +1818,17 @@ fn not_carried_runs(file: &NotCarried) -> Vec<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
+    /// A local module named `name` with a one-line CIL.
+    fn local_module(name: &str) -> inspectah_core::types::selinux::LocalModule {
+        inspectah_core::types::selinux::LocalModule {
+            name: inspectah_core::types::selinux::ModuleName::try_from(name.to_string())
+                .expect("a module name"),
+            cil: format!("(type {name}_t)\n"),
+            redacted: false,
+            aggregate: None,
+        }
+    }
+
     /// A carried unit from the vendor directory, owned as given.
     fn test_carried_unit(
         name: inspectah_core::types::units::UnitName,
@@ -2871,7 +2882,7 @@ mod tests {
                     ..Default::default()
                 },
             ),
-            custom_modules: vec!["myapp".into()],
+            custom_modules: vec![local_module("myapp")],
             boolean_overrides: vec![inspectah_core::types::selinux::SelinuxBoolean {
                 name: "httpd_can_network_connect".into(),
                 value: true,

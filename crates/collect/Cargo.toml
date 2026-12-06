@@ -17,6 +17,10 @@ x509-parser = "0.18"
 base64 = "0.22"
 time = { version = "0.3", features = ["parsing", "formatting"] }
 walkdir.workspace = true
+# Decompresses SELinux policy modules, which the store keeps bzip2'd. The
+# default backend is the pure-Rust libbz2-rs-sys: no C library to link, and
+# the scan never shells out to bzcat on the host.
+bzip2 = "0.6"
 
 [dev-dependencies]
 insta.workspace = true

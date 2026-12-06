@@ -1,6 +1,6 @@
 use inspectah_core::traits::executor::{
     DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
-    not_a_regular_file, timed_out_result,
+    not_a_regular_file, read_capped, timed_out_result,
 };
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -675,6 +675,33 @@ impl Executor for MockExecutor {
                 "stream did not contain valid UTF-8",
             )
         })
+    }
+
+    /// The registered bytes, logged as a full read, after any injected
+    /// error; more than `max` of them is the real executor's error.
+    fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
+        let key = path.to_str().unwrap_or("");
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("read_file_bytes: {key}"));
+        assert!(
+            !self.specials.contains(key),
+            "read_file_bytes opened the special file {key}, which can block on a real host"
+        );
+        if let Some(&error_kind) = self.file_errors.get(key) {
+            self.log_read(path, ReadKind::Full, 0);
+            return Err(io::Error::new(error_kind, path.display().to_string()));
+        }
+        let Some((_, bytes)) = self.content_of(path) else {
+            self.log_read(path, ReadKind::Full, 0);
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                path.display().to_string(),
+            ));
+        };
+        self.log_read(path, ReadKind::Full, bytes.len());
+        read_capped(bytes.as_slice(), max)
     }
 
     /// As the real executor: through [`HostRead::open_regular`].

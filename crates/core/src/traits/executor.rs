@@ -151,6 +151,24 @@ impl FileMagic {
     }
 }
 
+/// All of `reader`, or a [`io::ErrorKind::FileTooLarge`] error when it
+/// yields more than `max` bytes. Reads at most `max + 1`, so a long
+/// stream costs bounded memory. The error names no path.
+pub fn read_capped(reader: impl io::Read, max: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(
+        &mut io::Read::take(reader, (max as u64).saturating_add(1)),
+        &mut bytes,
+    )?;
+    if bytes.len() > max {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!("more than {max} bytes"),
+        ));
+    }
+    Ok(bytes)
+}
+
 /// The error for a path whose open handle is not a regular file
 /// ([`HostRead::open_regular`]).
 pub fn not_a_regular_file(path: &Path) -> io::Error {
@@ -202,6 +220,15 @@ pub trait Executor: Send + Sync {
     ) -> ExecResult;
 
     fn read_file(&self, path: &Path) -> io::Result<String>;
+
+    /// The bytes of the regular file `path` resolves to, which need not
+    /// be UTF-8, or an error when it holds more than `max` bytes
+    /// ([`read_capped`]): never a truncated read. Only a regular file is
+    /// opened for reading, never waited on ([`HostRead::open_regular`]).
+    /// Through the machine-state gate it is screened as
+    /// [`read_file`](Executor::read_file) is, and the open file's inode
+    /// as [`file_magic`](Executor::file_magic)'s is.
+    fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>>;
 
     /// What the regular file `path` resolves to starts with, for a
     /// caller that decides from a file's magic number whether to look at
