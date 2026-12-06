@@ -203,12 +203,13 @@ fn render_containerfile_inner(
     ));
     let verify_base = renders_verify_base(snap);
     let directory_commands = install_directory_commands(&ownership);
+    let package_sysusers = package_sysusers_command(snap, &ownership);
     let (mut package_lines, installs) = packages_section_lines(
         snap,
         original_includes,
         render_ctx,
         verify_base,
-        package_sysusers_command(snap, &ownership),
+        package_sysusers.clone(),
         &directory_commands,
     );
     // The directories an early `COPY` would create first are made just
@@ -221,11 +222,16 @@ fn render_containerfile_inner(
         package_lines.insert(at, run);
     }
     lines.extend(package_lines);
-    // With no install line, `verify-base.sh` and the directory commands
-    // run in one `RUN` where the install would be, before any later COPY
-    // (spec § 7.2, § 7.4).
+    // With no install line, the package sysusers.d line, `verify-base.sh`
+    // and the directory commands run in one `RUN` where the install would
+    // be, before any later COPY (spec § 7.2, § 7.4): a package in the base
+    // can declare an account the base lacks.
     if !installs {
-        lines.extend(base_check_lines(verify_base, directory_commands));
+        lines.extend(base_check_lines(
+            package_sysusers,
+            verify_base,
+            directory_commands,
+        ));
     }
 
     // bootc label for ostree-desktops base images
@@ -3377,10 +3383,15 @@ fn chown_field(subject: &Subject) -> Option<String> {
 }
 
 /// The `RUN` that stands where the install `RUN` would end when there is
-/// none: the `verify-base.sh` call when the render writes the script,
-/// then the directory commands.
-fn base_check_lines(verify_base: bool, directory_commands: Vec<String>) -> Vec<String> {
-    let mut commands: Vec<ShellCommand> = Vec::new();
+/// none: `package_sysusers` ([`package_sysusers_command`]), the
+/// `verify-base.sh` call when the render writes the script, then the
+/// directory commands.
+fn base_check_lines(
+    package_sysusers: Option<String>,
+    verify_base: bool,
+    directory_commands: Vec<String>,
+) -> Vec<String> {
+    let mut commands: Vec<ShellCommand> = package_sysusers.into_iter().map(|c| vec![c]).collect();
     let mut body = Vec::new();
     if verify_base {
         body.push(VERIFY_BASE_COPY.to_string());

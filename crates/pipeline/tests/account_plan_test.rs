@@ -1681,3 +1681,45 @@ fn package_sysusers_file_name_with_a_line_break() {
         .export();
     e.assert_declares_nothing("RHEL 10 base");
 }
+
+/// With no package transaction, a package in the base that declares an
+/// account the base lacks still has its file applied on an old rpm: the
+/// line opens the `RUN` that stands where the install would end, before
+/// `verify-base.sh` and the directory commands.
+#[test]
+fn package_sysusers_applied_without_an_install() {
+    let mut f = Fixture::new()
+        .rpm_version(RHEL9_RPM)
+        .appsvc()
+        .appsvc_from_package(Reach::Base)
+        .declared_by(false, "appgrp", "appsvc.conf")
+        .dir(
+            "/etc/appsvc",
+            named("appsvc", APPSVC_UID),
+            named("appgrp", APPGRP_GID),
+        )
+        .appsvc_file();
+    f.snap
+        .rpm
+        .as_mut()
+        .expect("an rpm section")
+        .packages_added
+        .clear();
+    let e = f.export();
+    assert!(
+        !e.containerfile.contains("dnf install"),
+        "{}",
+        e.containerfile
+    );
+    let sysusers = e.at("RUN systemd-sysusers /usr/lib/sysusers.d/appsvc.conf \\");
+    assert!(
+        sysusers < e.at("bash /tmp/verify-base.sh")
+            && sysusers < e.at("install -d -o appsvc -g appgrp -m 00750 /etc/appsvc"),
+        "{}",
+        e.containerfile
+    );
+    assert!(e.sysusers.is_empty(), "{:?}", e.sysusers);
+
+    let e = f.rpm_version(RHEL10_RPM).export();
+    e.assert_declares_nothing("RHEL 10 base");
+}
