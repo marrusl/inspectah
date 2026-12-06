@@ -124,12 +124,15 @@ During a baseline scan, inspectah:
    image already in local storage without pulling. A stored image is not
    refreshed: pull it again or remove it with `podman rmi` to pick up a newer
    build.
-   The stored copy may be older than the registry's current tag. That does not
-   change the result, because baseline subtraction checks whether a package is
-   present, not its version, and that set does not change within a release. To
-   pin the baseline regardless, pass a digest reference to `--base-image`, for
-   example `registry.redhat.io/rhel9/rhel-bootc@sha256:<digest>`, or run
-   `podman pull <ref>` before the scan.
+   The scan checks for the image with `podman image exists` and uses whatever
+   copy is stored, however old. The default reference is the `:latest` tag, and
+   the packages in the base image can change as that tag advances, so a stale
+   local copy can change which packages count as part of the base. Run
+   `podman pull <ref>` before the scan to refresh the stored copy. For
+   repeatable results, pin a minor release with `--base-image`, for example
+   `registry.redhat.io/rhel9/rhel-bootc:9.8`, or a digest reference such as
+   `registry.redhat.io/rhel9/rhel-bootc@sha256:<digest>`, and keep that image in
+   local storage.
 4. **Extracts** the package manifest from the image
 5. **Compares** each host package against the manifest
 

@@ -34,6 +34,16 @@ download it. Do not count on that: a layer built against a new base usually diff
 to rebuild whether there are 12 of them or 40, and each rebuilt layer is
 downloaded again unless its bytes happen to match.
 
+What merging does change is the size of the layers you add. When an export
+needs more than one package transaction (a group install and a package
+install, for example), the generated Containerfile runs them in one install
+`RUN`, with one `dnf clean all` and one cleanup of the dnf cache and history
+at the end. That gives one layer instead of several, and one layer carries
+the rpm database changes where separate `RUN` lines would each store their own
+copy. An export that needs a single package transaction has nothing to merge.
+This makes the image smaller. It does not make a base update cheaper to
+download, for the reason above.
+
 ## What rechunking does
 
 Rechunking rewrites the layers of a built image, so that a later version of
