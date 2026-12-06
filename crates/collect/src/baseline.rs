@@ -25,7 +25,7 @@ use crate::inspectors::selinux::{
     BOOLEANS_LOCAL, DEFAULT_POLICY_TYPE, DEFAULT_STORE_ROOT, DISABLED_DIR, PORTS_LOCAL,
     SELINUX_CONFIG_PATH, SEMANAGE_CONF, decode_module_cil, is_local_priority, modules_in_effect,
     parse_booleans_local, parse_file_contexts_local_line, parse_file_contexts_subs_line,
-    parse_ports_local, store_root_from_conf,
+    parse_ports_local, priority_dir, store_root_from_conf,
 };
 
 /// Errors that can occur during baseline extraction.
@@ -591,12 +591,13 @@ fn read_base_selinux(
         if !is_local_priority(priority) {
             continue;
         }
-        let cil_entry = format!("modules/{priority}/{name}/cil");
+        let dir = priority_dir(priority);
+        let cil_entry = format!("modules/{dir}/{name}/cil");
         let encoded = run(
             &["base64", "-w0", &in_store(&cil_entry)],
             format!(
                 "read {}",
-                store_entry(&format!("modules/{priority}/{}/cil", name.escape_debug()))
+                store_entry(&format!("modules/{dir}/{}/cil", name.escape_debug()))
             ),
         )?;
         let failed = |why: String| {

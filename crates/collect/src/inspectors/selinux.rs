@@ -326,6 +326,14 @@ const POLICY_GENERATED_MODULES: [&str; 2] = ["extra_varrun", "extra_binsbin"];
 /// priority.
 pub(crate) const DISABLED_DIR: &str = "disabled";
 
+/// The store directory, below `modules/`, of the module copies at
+/// `priority`. libsemanage names it with three digits (`%03u`), so the
+/// modules at priority 50 are in `050`. For the host's store and the base
+/// image's alike.
+pub(crate) fn priority_dir(priority: u16) -> String {
+    format!("{priority:03}")
+}
+
 /// Whether `priority` is a local one: any but the base policy's and the
 /// one packages install at. `semodule -i` uses 400; `semodule -X <n> -i`
 /// can put a local module at any other.
@@ -513,7 +521,7 @@ fn collect_custom_modules(
                 warnings.push(refusal("libsemanage does not accept its name".into()));
                 return None;
             };
-            let cil = store.join(&format!("modules/{priority}/{name}/cil"));
+            let cil = store.join(&format!("modules/{}/{name}/cil", priority_dir(priority)));
             match read_module_cil(exec, &cil) {
                 Ok(cil) => Some(LocalModule {
                     name: module_name,
@@ -1393,6 +1401,17 @@ mod tests {
                 &["lowprio", "myapp", "override"],
             ),
             (
+                "a priority below 100 is a three-digit directory, its spelling kept",
+                "targeted",
+                None,
+                vec![
+                    (var, "001", &["one"]),
+                    (var, "050", &["fifty", "twice"]),
+                    (var, "099", &["twice"]),
+                ],
+                &["fifty", "one", "twice"],
+            ),
+            (
                 "modules selinux-policy generates at 400 are not local",
                 "targeted",
                 None,
@@ -1468,8 +1487,12 @@ mod tests {
             ),
         ];
         for (case, policy_type, conf, layout, expected) in cases {
-            let (section, _) = inspect_with(&module_host(policy_type, conf, &layout));
+            let (section, warnings) = inspect_with(&module_host(policy_type, conf, &layout));
             assert_eq!(module_names(&section), expected, "{case}");
+            assert!(
+                !warnings.iter().any(|w| w.message.contains("its CIL")),
+                "{case}: {warnings:?}"
+            );
         }
     }
 

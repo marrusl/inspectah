@@ -799,7 +799,7 @@ fn base_facts_mock_with(
     }
     if recording == "base-10.3" {
         mock = mock.with_command(
-            &cil_key(400, "extra_varrun"),
+            &cil_key("400", "extra_varrun"),
             ok_with_stdout(
                 &BASE64.encode(selinux_fixture_bytes(recording, "extra_varrun.cil.bz2")),
             ),
@@ -833,8 +833,9 @@ fn read_key(path: &str) -> String {
     exec_key(&format!("sh -c {READ_IF_PRESENT} sh {path}"))
 }
 
-/// The key the mock answers for the module `name` at `priority`'s CIL.
-fn cil_key(priority: u16, name: &str) -> String {
+/// The key the mock answers for the CIL of the module `name` in the
+/// priority directory `priority`, spelled as the store names it (`050`).
+fn cil_key(priority: &str, name: &str) -> String {
     exec_key(&format!("base64 -w0 {STORE}/modules/{priority}/{name}/cil"))
 }
 
@@ -1284,21 +1285,36 @@ fn base_inventory_rules() {
         "500/overridden",
         // A name turned off with no copy left.
         "disabled/gone",
+        // Priorities below 100 are three-digit directories.
+        "001/one",
+        "050/fifty",
+        "050/twice",
+        "099/twice",
     ]
     .map(|entry| format!("{entry}\0"))
     .concat();
     let varrun = "(filecon \"/run/x\" any (system_u object_r var_run_t ((s0) (s0))))\n";
     let overridden = "(type overridden_t)\n";
+    let (one, fifty, twice) = ("(type one_t)\n", "(type fifty_t)\n", "(type twice_t)\n");
     let (result, _) = extract_selinux(
         &[("modules", ok_with_stdout(&listing))],
         &[
             (
-                cil_key(400, "extra_varrun"),
+                cil_key("400", "extra_varrun"),
                 ok_with_stdout(&BASE64.encode(varrun)),
             ),
             (
-                cil_key(500, "overridden"),
+                cil_key("500", "overridden"),
                 ok_with_stdout(&BASE64.encode(overridden)),
+            ),
+            (cil_key("001", "one"), ok_with_stdout(&BASE64.encode(one))),
+            (
+                cil_key("050", "fifty"),
+                ok_with_stdout(&BASE64.encode(fifty)),
+            ),
+            (
+                cil_key("099", "twice"),
+                ok_with_stdout(&BASE64.encode(twice)),
             ),
         ],
     );
@@ -1316,6 +1332,9 @@ fn base_inventory_rules() {
                 "overridden".to_string(),
                 BaseModule::Local(CilDigest::of(overridden))
             ),
+            ("fifty".to_string(), BaseModule::Local(CilDigest::of(fifty))),
+            ("one".to_string(), BaseModule::Local(CilDigest::of(one))),
+            ("twice".to_string(), BaseModule::Local(CilDigest::of(twice))),
         ])
     );
 }
@@ -1340,7 +1359,7 @@ fn base_module_decompress_failure_leaves_no_baseline() {
     let (result, exec) = extract_selinux(
         &[],
         &[(
-            cil_key(400, "extra_varrun"),
+            cil_key("400", "extra_varrun"),
             ok_with_stdout(&BASE64.encode(b"BZh9 not a bzip2 stream")),
         )],
     );
