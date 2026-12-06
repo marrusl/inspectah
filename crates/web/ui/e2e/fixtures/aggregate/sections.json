@@ -50,15 +50,8 @@
   },
   {
     "display_name": "Security & Access Control",
+    "empty_reason": "data_unavailable",
     "id": "selinux",
-    "items": [
-      {
-        "detail": null,
-        "id": "fips_mode",
-        "searchable_text": "FIPS mode disabled fips",
-        "subtitle": "disabled",
-        "title": "FIPS mode"
-      }
-    ]
+    "items": []
   }
 ]

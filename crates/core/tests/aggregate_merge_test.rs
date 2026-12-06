@@ -1951,6 +1951,9 @@ fn test_merge_selinux_sections_all_none() {
             ..Default::default()
         }
     );
+    // FIPS not read, never off, and nothing in the section read.
+    assert_eq!(result.fips_mode, None);
+    assert!(!result.any_read());
     assert!(merge_selinux_sections(vec![], 0, &[], &class).is_none());
 }
 
@@ -1981,7 +1984,7 @@ fn test_merge_selinux_sections_dedup_and_merge() {
             name: "httpd_can_network_connect".into(),
             value: true,
         }],
-        fips_mode: false,
+        fips_mode: Some(false),
         ..Default::default()
     };
     let s2 = SelinuxSection {
@@ -1998,7 +2001,7 @@ fn test_merge_selinux_sections_dedup_and_merge() {
             name: "httpd_can_network_connect".into(),
             value: true,
         }],
-        fips_mode: false,
+        fips_mode: Some(false),
         ..Default::default()
     };
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into()];
@@ -2384,7 +2387,7 @@ fn fleet_modes(modes: &SelinuxModes) -> Vec<(String, Option<SelinuxMode>)> {
 fn test_merge_selinux_keeps_every_host_mode() {
     let make = |mode: SelinuxMode, fips: bool| SelinuxSection {
         mode: booted_as(mode),
-        fips_mode: fips,
+        fips_mode: Some(fips),
         ..Default::default()
     };
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into(), "h3".into()];
@@ -2461,7 +2464,7 @@ fn test_merge_selinux_fips_mode_most_prevalent_true() {
     // 3 hosts: 2 true, 1 false — true wins
     let make = |fips: bool| SelinuxSection {
         mode: booted_as(SelinuxMode::Enforcing),
-        fips_mode: fips,
+        fips_mode: Some(fips),
         ..Default::default()
     };
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into(), "h3".into()];
@@ -2473,7 +2476,7 @@ fn test_merge_selinux_fips_mode_most_prevalent_true() {
     )
     .unwrap();
 
-    assert!(result.fips_mode);
+    assert_eq!(result.fips_mode, Some(true));
 }
 
 /// The fleet merge of SELinux modules by name and CIL digest (spec § 6.3,
@@ -2649,6 +2652,28 @@ mod module_merge {
             read,
             [(Some("a"), false), (Some("b"), false), (Some("c"), true)]
         );
+    }
+
+    /// An aggregate of hosts with no SELinux section read no FIPS state,
+    /// so it casts no FIPS vote: `merge(merge(a, b), c)` with only C read,
+    /// FIPS on, gives FIPS on, as the direct merge of the three does.
+    #[test]
+    fn an_aggregate_with_no_selinux_casts_no_fips_vote() {
+        let ab = merge_selinux_sections(
+            vec![None, None],
+            2,
+            &hosts(&["a", "b"]),
+            &ClassPaths::default(),
+        );
+        let c = SelinuxSection {
+            fips_mode: Some(true),
+            ..host(vec![])
+        };
+        let remerged = merge_partial(vec![ab, Some(c.clone())], &["fleet-ab", "c"]);
+        let direct = merge_partial(vec![None, None, Some(c)], &["a", "b", "c"]);
+
+        assert_eq!(remerged, direct);
+        assert_eq!(remerged.fips_mode, Some(true));
     }
 
     /// Two hosts with the same CIL under one name: one module, carried

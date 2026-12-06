@@ -847,7 +847,8 @@ fn project_ref_non_rpm(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
 ///
 /// Maps multiple SELinux-section subtypes to `GenericRefItem`:
 /// - **mode**: synthetic item with key `"SELinux mode"`, summary = mode string
-/// - **FIPS mode**: always emitted, summary = `"enabled"` / `"disabled"`
+/// - **FIPS mode**: always emitted, summary = `"enabled"` / `"disabled"` /
+///   `"not read"`
 /// - **SelinuxPortLabel**: key = `protocol/port`, summary = label type, tags = `["port-label"]`
 /// - **boolean_overrides**: key = boolean name, summary = `on` / `off`, tags = `["boolean"]`
 /// - **boolean_conflicts**: key = boolean name, summary = each value and the
@@ -862,9 +863,10 @@ fn project_ref_non_rpm(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
 ///   because the decision and the content both live under Configuration
 ///   Files (§ 3.6)
 fn project_ref_selinux(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
-    let se = match &snap.selinux {
-        Some(s) => s,
-        None => return Vec::new(),
+    // A section that holds nothing read only names a fleet's hosts: it
+    // projects as no section.
+    let Some(se) = snap.selinux.as_ref().filter(|s| s.any_read()) else {
+        return Vec::new();
     };
 
     let mut items = Vec::new();
@@ -884,7 +886,11 @@ fn project_ref_selinux(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
 
     // FIPS mode — always emitted
     {
-        let fips_label = if se.fips_mode { "enabled" } else { "disabled" };
+        let fips_label = match se.fips_mode {
+            Some(true) => "enabled",
+            Some(false) => "disabled",
+            None => "not read",
+        };
         items.push(GenericRefItem {
             id: "fips_mode".into(),
             key: "FIPS mode".into(),
@@ -1046,7 +1052,7 @@ pub fn project_reference(
             scheduled_tasks: snap.scheduled_tasks.is_some(),
             non_rpm_software: snap.non_rpm_software.is_some(),
             kernel_boot: snap.kernel_boot.is_some(),
-            selinux: snap.selinux.is_some(),
+            selinux: snap.selinux.as_ref().is_some_and(|s| s.any_read()),
         },
     }
 }
@@ -2873,7 +2879,7 @@ mod tests {
                         ..Default::default()
                     },
                 ),
-                fips_mode: true,
+                fips_mode: Some(true),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2900,7 +2906,7 @@ mod tests {
                         ..Default::default()
                     },
                 ),
-                fips_mode: false,
+                fips_mode: Some(false),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2910,6 +2916,30 @@ mod tests {
 
         let fips = result.iter().find(|i| i.id == "fips_mode").unwrap();
         assert_eq!(fips.summary, Some("disabled".into()));
+    }
+
+    /// A fleet none of whose hosts had a SELinux section still has one,
+    /// naming its hosts; nothing in it was read, so it projects as a
+    /// section not collected: no FIPS or mode row, never "disabled".
+    #[test]
+    fn an_unread_fleet_projects_as_not_collected() {
+        use inspectah_core::aggregate::merge::{ClassPaths, merge_selinux_sections};
+        let hostnames = ["a".to_string(), "b".to_string()];
+        let snap = InspectionSnapshot {
+            selinux: merge_selinux_sections(
+                vec![None, None],
+                2,
+                &hostnames,
+                &ClassPaths::default(),
+            ),
+            ..Default::default()
+        };
+        assert!(snap.selinux.is_some(), "the merge keeps the hosts");
+
+        let result = project_reference(&snap, &Default::default());
+
+        assert!(result.selinux.is_empty(), "{:?}", result.selinux);
+        assert!(!result.collected.selinux);
     }
 
     #[test]
@@ -3121,7 +3151,11 @@ mod tests {
     #[test]
     fn test_selinux_pam_and_audit_point_at_configuration_files() {
         let snap = InspectionSnapshot {
-            selinux: Some(SelinuxSection::default()),
+            // A scanned host's section: its FIPS state is always read.
+            selinux: Some(SelinuxSection {
+                fips_mode: Some(false),
+                ..Default::default()
+            }),
             config: Some(ConfigSection {
                 withheld: Vec::new(),
                 files: vec![

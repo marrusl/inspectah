@@ -153,7 +153,7 @@ fn snapshot_with_selinux() -> InspectionSnapshot {
             aggregate: None,
             values: None,
         }],
-        fips_mode: true,
+        fips_mode: Some(true),
         port_labels: vec![SelinuxPortLabel {
             protocol: "tcp".into(),
             port: "8443".into(),

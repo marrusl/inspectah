@@ -2278,7 +2278,7 @@ fn rich_snapshot() -> InspectionSnapshot {
                 ..Default::default()
             },
         ),
-        fips_mode: true,
+        fips_mode: Some(true),
         custom_modules: vec![local_module("my_policy")],
         fcontext_rules: vec![FcontextRule::Label {
             spec: "/opt/app(/.*)?".into(),

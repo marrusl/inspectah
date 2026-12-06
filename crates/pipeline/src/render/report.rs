@@ -272,7 +272,9 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                     snap.non_rpm_software.as_ref().map(|n| n.items.len())
                 }
                 InspectorId::UsersGroups => snap.users_groups.as_ref().map(|u| u.users.len()),
-                InspectorId::Selinux => snap.selinux.as_ref().map(|_| 1),
+                // A section that holds nothing read only names a fleet's
+                // hosts: it counts as no section.
+                InspectorId::Selinux => snap.selinux.as_ref().filter(|s| s.any_read()).map(|_| 1),
                 // Redactions and warnings are not Option — always present as Vec
                 _ => None,
             }
@@ -915,13 +917,18 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     };
 
     // ── Security & Access Control section data (conditional) ────
-    let has_security = snap.selinux.is_some();
+    // A section that holds nothing read only names a fleet's hosts.
+    let has_security = snap.selinux.as_ref().is_some_and(|s| s.any_read());
     let selinux_mode = snap
         .selinux
         .as_ref()
         .map(|s| s.mode.booted_summary())
         .unwrap_or_default();
-    let fips_enabled = snap.selinux.as_ref().map(|s| s.fips_mode).unwrap_or(false);
+    let fips_mode = match snap.selinux.as_ref().and_then(|s| s.fips_mode) {
+        Some(true) => "enabled",
+        Some(false) => "disabled",
+        None => "not read",
+    };
     let selinux_modules: Vec<Value> = snap
         .selinux
         .as_ref()
@@ -1419,7 +1426,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         // Security & Access Control (conditional)
         has_security,
         selinux_mode,
-        fips_enabled,
+        fips_mode,
         selinux_modules => selinux_modules_val,
         selinux_booleans => selinux_booleans_val,
         selinux_disabled_modules => selinux_disabled_modules_val,
@@ -2901,7 +2908,7 @@ mod tests {
                 aggregate: None,
                 values: None,
             }],
-            fips_mode: false,
+            fips_mode: Some(false),
             ..Default::default()
         });
         let html = render_report(&snap, &RenderContext { target: None });
@@ -2970,7 +2977,7 @@ mod tests {
                     ..Default::default()
                 },
             ),
-            fips_mode: true,
+            fips_mode: Some(true),
             ..Default::default()
         });
         let html = render_report(&snap, &RenderContext { target: None });
@@ -2979,6 +2986,30 @@ mod tests {
             html.contains("enabled"),
             "security section must show FIPS enabled"
         );
+    }
+
+    /// A fleet none of whose hosts had a SELinux section still has one,
+    /// naming its hosts; nothing in it was read, so the report shows it as
+    /// a fleet with no section: no security section, no FIPS state, a zero
+    /// count.
+    #[test]
+    fn an_unread_fleet_has_no_security_section() {
+        use inspectah_core::aggregate::merge::{ClassPaths, merge_selinux_sections};
+        let mut snap = test_snapshot();
+        let absent = render_report(&snap, &RenderContext { target: None });
+        snap.selinux = merge_selinux_sections(
+            vec![None, None],
+            2,
+            &["a".to_string(), "b".to_string()],
+            &ClassPaths::default(),
+        );
+        assert!(snap.selinux.is_some(), "the merge keeps the hosts");
+
+        let html = render_report(&snap, &RenderContext { target: None });
+
+        assert!(!html.contains(r#"id="security""#), "{html}");
+        assert!(!html.contains("FIPS"), "{html}");
+        assert_eq!(html, absent, "rendered as a fleet with no section");
     }
 
     #[test]
@@ -3767,6 +3798,8 @@ mod tests {
                     ..Default::default()
                 },
             ),
+            // A scanned host's FIPS state is always read.
+            fips_mode: Some(false),
             ..Default::default()
         });
 

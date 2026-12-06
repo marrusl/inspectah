@@ -887,10 +887,45 @@ pub struct SelinuxSection {
     pub fcontext_rules: Vec<FcontextRule>,
     #[serde(default)]
     pub fcontext_source: FcontextSource,
+    /// Whether FIPS mode is on, from `/proc/sys/crypto/fips_enabled`; in
+    /// a fleet, what most hosts that know it say. `None` when no host was
+    /// read: a fleet of hosts with no SELinux section has a section only
+    /// to name them, and it must cast no FIPS vote when merged again.
     #[serde(default)]
-    pub fips_mode: bool,
+    pub fips_mode: Option<bool>,
     #[serde(default)]
     pub port_labels: Vec<SelinuxPortLabel>,
+}
+
+impl SelinuxSection {
+    /// Whether the section holds anything read from a host. A fleet of
+    /// hosts with no SELinux section has a section that holds only their
+    /// names, so that a merge with it still counts them; a consumer shows
+    /// it as no section.
+    pub fn any_read(&self) -> bool {
+        // Every field, so a new one has to say whether it is read.
+        let Self {
+            mode,
+            custom_modules,
+            disabled_modules,
+            boolean_overrides,
+            boolean_conflicts,
+            module_conflicts,
+            fcontext_rules,
+            fcontext_source: _, // how the rules were read, not a fact
+            fips_mode,
+            port_labels,
+        } = self;
+        mode.any_read()
+            || fips_mode.is_some()
+            || !custom_modules.is_empty()
+            || !disabled_modules.is_empty()
+            || !boolean_overrides.is_empty()
+            || !boolean_conflicts.is_empty()
+            || !module_conflicts.is_empty()
+            || !fcontext_rules.is_empty()
+            || !port_labels.is_empty()
+    }
 }
 
 #[cfg(test)]
@@ -983,7 +1018,7 @@ mod tests {
                 values: None,
             }],
             fcontext_source: FcontextSource::PolicyStore,
-            fips_mode: false,
+            fips_mode: Some(false),
             port_labels: vec![SelinuxPortLabel {
                 protocol: "tcp".to_string(),
                 port: "8080".to_string(),

@@ -1724,24 +1724,25 @@ where
     counts.first().map(|(v, _)| v.clone()).unwrap_or_default()
 }
 
-/// Pick the most-prevalent bool value across hosts.
+/// Pick the most-prevalent bool value across the sections that know it.
 ///
-/// Counts `true` vs `false` occurrences. Returns the value with the higher
-/// count. Tie-break: `false` wins (conservative default).
-fn most_prevalent_bool<S, F>(sections: &[Option<S>], extractor: F) -> bool
+/// Counts `true` vs `false` occurrences, skipping a section whose value is
+/// `None`. Returns the value with the higher count. Tie-break: `false`
+/// wins (conservative default). `None` when no section knows the value.
+fn most_prevalent_known_bool<S, F>(sections: &[Option<S>], extractor: F) -> Option<bool>
 where
-    F: Fn(&S) -> bool,
+    F: Fn(&S) -> Option<bool>,
 {
     let mut true_count: usize = 0;
     let mut false_count: usize = 0;
-    for section in sections.iter().flatten() {
-        if extractor(section) {
+    for value in sections.iter().flatten().filter_map(extractor) {
+        if value {
             true_count += 1;
         } else {
             false_count += 1;
         }
     }
-    true_count > false_count
+    (true_count + false_count > 0).then_some(true_count > false_count)
 }
 
 // ===========================================================================
@@ -3192,8 +3193,8 @@ pub fn merge_scheduled_sections(
 /// There is a section whenever there is an input, even when no input has
 /// one: its mode facts list every host, each with nothing read, so the
 /// aggregate merged again still counts each of them in a module's
-/// prevalence, as merging its hosts directly does. `None` only for no
-/// input at all.
+/// prevalence, as merging its hosts directly does. Its FIPS state is
+/// `None`, so it casts no FIPS vote then. `None` only for no input at all.
 pub fn merge_selinux_sections(
     sections: Vec<Option<SelinuxSection>>,
     total_hosts: usize,
@@ -3244,8 +3245,8 @@ pub fn merge_selinux_sections(
     let disabled_modules = merge_disabled_modules(&sections);
     let (boolean_overrides, boolean_conflicts) = merge_selinux_booleans(&sections, hostnames);
 
-    // Most-prevalent scalar fields
-    let fips_mode = most_prevalent_bool(&sections, |s| s.fips_mode);
+    // A section that did not read FIPS casts no vote.
+    let fips_mode = most_prevalent_known_bool(&sections, |s| s.fips_mode);
 
     Some(SelinuxSection {
         mode,

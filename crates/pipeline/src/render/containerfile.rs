@@ -2839,7 +2839,7 @@ fn selinux_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         }
     }
 
-    if sel.fips_mode {
+    if sel.fips_mode == Some(true) {
         body.push(
             "# FIXME: host has FIPS mode enabled — enable FIPS in the bootc image via fips-mode-setup"
                 .into(),
@@ -5940,7 +5940,7 @@ mod tests {
             ..Default::default()
         });
         snap.selinux = Some(inspectah_core::types::selinux::SelinuxSection {
-            fips_mode: true,
+            fips_mode: Some(true),
             ..Default::default()
         });
 
@@ -5964,6 +5964,36 @@ mod tests {
             selinux_pos < epilogue_pos,
             "selinux must come before epilogue"
         );
+    }
+
+    /// An aggregate of hosts with no SELinux section, merged again with a
+    /// host in FIPS mode, casts no FIPS vote, so the FIPS advisory stays.
+    #[test]
+    fn fips_advisory_survives_a_remerged_unread_aggregate() {
+        use inspectah_core::aggregate::merge::{ClassPaths, merge_selinux_sections};
+        use inspectah_core::types::selinux::SelinuxSection;
+        let names = |n: &[&str]| n.iter().map(|h| h.to_string()).collect::<Vec<_>>();
+        let ab = merge_selinux_sections(
+            vec![None, None],
+            2,
+            &names(&["a", "b"]),
+            &ClassPaths::default(),
+        );
+        let c = SelinuxSection {
+            fips_mode: Some(true),
+            ..Default::default()
+        };
+        let mut snap = InspectionSnapshot::new();
+        snap.selinux = merge_selinux_sections(
+            vec![ab, Some(c)],
+            2,
+            &names(&["fleet-ab", "c"]),
+            &ClassPaths::default(),
+        );
+
+        let output = render_containerfile(&snap, None, None);
+
+        assert!(output.contains("host has FIPS mode enabled"), "{output}");
     }
 
     #[test]

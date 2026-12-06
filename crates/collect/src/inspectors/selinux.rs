@@ -1120,11 +1120,13 @@ fn collect_port_labels(
 // FIPS mode
 // ---------------------------------------------------------------------------
 
-/// Reads `/proc/sys/crypto/fips_enabled`.
+/// Reads `/proc/sys/crypto/fips_enabled`. A file that cannot be read
+/// counts as FIPS off, so a scanned host always has a FIPS state.
 fn collect_fips_mode(exec: &dyn Executor, section: &mut SelinuxSection) {
-    if let Ok(content) = exec.read_file(Path::new("/proc/sys/crypto/fips_enabled")) {
-        section.fips_mode = content.trim() == "1";
-    }
+    let enabled = exec
+        .read_file(Path::new("/proc/sys/crypto/fips_enabled"))
+        .is_ok_and(|content| content.trim() == "1");
+    section.fips_mode = Some(enabled);
 }
 
 // ---------------------------------------------------------------------------
@@ -2275,7 +2277,7 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
 
         let result = inspector.inspect(&ctx, &NullProgress);
         let section = extract_section(&result);
-        assert!(section.fips_mode);
+        assert_eq!(section.fips_mode, Some(true));
     }
 
     // ---- Test 17: test_fips_mode_disabled ----
@@ -2307,7 +2309,7 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
 
         let result = inspector.inspect(&ctx, &NullProgress);
         let section = extract_section(&result);
-        assert!(!section.fips_mode);
+        assert_eq!(section.fips_mode, Some(false));
     }
 
     // ---- Test 18: test_selinux_empty_system ----
@@ -2337,7 +2339,7 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
         assert!(section.custom_modules.is_empty());
         assert!(section.boolean_overrides.is_empty());
         assert!(section.fcontext_rules.is_empty());
-        assert!(!section.fips_mode);
+        assert_eq!(section.fips_mode, Some(false));
         assert!(section.port_labels.is_empty());
     }
 

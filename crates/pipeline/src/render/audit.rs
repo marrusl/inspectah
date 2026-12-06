@@ -887,7 +887,7 @@ fn render_system_config_sections(
                     fcontext_source_text(sel.fcontext_source)
                 ));
             }
-            if sel.fips_mode {
+            if sel.fips_mode == Some(true) {
                 lines.push("- **FIPS mode:** enabled".into());
             }
             lines.push(String::new());

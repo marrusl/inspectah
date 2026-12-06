@@ -1405,7 +1405,7 @@ fn selinux_semanage_not_installed_without_rules_or_port_labels() {
     // that renders for FIPS alone, with no rule and no port label.
     let mut snap = inspectah_core::snapshot::InspectionSnapshot::new();
     snap.selinux = Some(inspectah_core::types::selinux::SelinuxSection {
-        fips_mode: true,
+        fips_mode: Some(true),
         ..Default::default()
     });
     let output = containerfile::render_containerfile(&snap, None, None);

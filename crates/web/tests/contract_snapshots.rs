@@ -200,7 +200,7 @@ fn contract_snapshot() -> InspectionSnapshot {
                 ..Default::default()
             },
         ),
-        fips_mode: false,
+        fips_mode: Some(false),
         boolean_overrides: vec![inspectah_core::types::selinux::SelinuxBoolean {
             name: "httpd_can_network_connect".into(),
             value: true,

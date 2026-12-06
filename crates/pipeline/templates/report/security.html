@@ -6,7 +6,7 @@
   <dt>SELinux Mode</dt>
   <dd>{{ selinux_mode | default("unknown") }}</dd>
   <dt>FIPS Mode</dt>
-  <dd>{% if fips_enabled %}enabled{% else %}disabled{% endif %}</dd>
+  <dd>{{ fips_mode }}</dd>
 </dl>
 
 {% if selinux_modules | length > 0 %}

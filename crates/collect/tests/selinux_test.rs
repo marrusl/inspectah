@@ -404,7 +404,11 @@ fn test_selinux_inspector_happy_path() {
     assert_eq!(section.port_labels.len(), 3);
 
     // FIPS mode
-    assert!(section.fips_mode, "FIPS should be enabled from fixture");
+    assert_eq!(
+        section.fips_mode,
+        Some(true),
+        "FIPS should be enabled from fixture"
+    );
 
     // Audit rules and PAM configs are not collected here any more. This
     // inspector collected them as `CarryForwardFile`s, which the earlier
@@ -463,7 +467,7 @@ fn test_selinux_inspector_disabled() {
         Some(SelinuxMode::Disabled),
         "getenforce said Disabled"
     );
-    assert!(!section.fips_mode, "FIPS should be disabled");
+    assert_eq!(section.fips_mode, Some(false), "FIPS should be disabled");
 }
 
 /// No policy store and no semanage: the section degrades, and the
