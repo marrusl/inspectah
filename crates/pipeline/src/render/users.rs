@@ -470,13 +470,13 @@ impl<'a> ProvisioningDelivery<'a> {
                 };
                 groups.insert(name, delivery);
             }
-            // Under `Image` the blueprint leaves out the gid of a user the
-            // users block creates (the osbuild workaround in
-            // `render_blueprint_toml`), so that user's own group is not
-            // written at a fixed id by both renderers.
-            // With no uploads: a user a package installed from an upload
-            // creates reads here as one the users block creates, so the
-            // blueprint leaves out its gid too.
+            // The blueprint leaves out the gid of a user the image already
+            // has, from the users block or a package (the osbuild
+            // workaround in `render_blueprint_toml`), so that user's own
+            // group is not written at a fixed id by both renderers.
+            // With no uploads: under `Image`, a user a package installed
+            // from an upload creates reads here as one the users block
+            // creates, so the blueprint leaves out its gid too.
             let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
             let fleet = snap.aggregate_meta.is_some();
             for u in ug
@@ -501,10 +501,11 @@ impl<'a> ProvisioningDelivery<'a> {
                     }
                 };
                 // The gid both lines write: the kickstart whenever one is
-                // recorded, the blueprint unless the users block creates
-                // the user.
+                // recorded, the blueprint unless the image already has the
+                // user.
                 let gid = uid_field(u, "gid");
-                let written_gid = (gid > 0 && !in_image.creates_user(name.as_str())).then_some(gid);
+                let written_gid =
+                    (gid > 0 && in_image.image_user(name.as_str()).is_none()).then_some(gid);
                 let primary_name = AccountName::parse(str_field(u, "primary_group")).ok();
                 // The user's own same-named primary group, which the
                 // user line's `--gid` creates with it.
@@ -697,14 +698,15 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
         return String::new();
     }
 
-    // Under `Image` the users block has already created these users.
-    // Workaround for an osbuild bug: its `org.osbuild.users` stage calls
-    // `usermod` for a user the image has and passes the gid as an int,
-    // which `subprocess` rejects, so bootc-image-builder aborts. Seen on
-    // osbuild 191; `useradd` in the same stage converts it with `str()`.
-    // With no uploads: a user a package installed from an upload creates
-    // reads here as one the users block creates, which only leaves out
-    // its gid.
+    // The image already has a user the users block creates under
+    // `Image`, and one a package the image gets creates under either
+    // delivery. Workaround for an osbuild bug: its `org.osbuild.users`
+    // stage calls `usermod` for a user the image has and passes the gid as
+    // an int, which `subprocess` rejects, so bootc-image-builder aborts.
+    // Seen on osbuild 191; `useradd` in the same stage converts it with
+    // `str()`. With no uploads: under `Image`, a user a package installed
+    // from an upload creates reads here as one the users block creates,
+    // which only leaves out its gid.
     let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
 
     // Groups first, then users, in the walk's order: the same accounts
@@ -752,13 +754,18 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
         if uid > 0 {
             lines.push(format!("uid = {uid}"));
         }
-        if gid > 0 && in_image.creates_user(name) {
-            lines.push(format!(
-                "# No gid: the image already has {name} with gid {gid}, \
-                 and bootc-image-builder cannot set a gid on a user that exists."
-            ));
-        } else if gid > 0 {
-            lines.push(format!("gid = {gid}"));
+        if gid > 0 {
+            lines.push(match in_image.image_user(name) {
+                Some(ImageUser::UsersBlock) => format!(
+                    "# No gid: the image already has {name} with gid {gid}, \
+                     and bootc-image-builder cannot set a gid on a user that exists."
+                ),
+                Some(ImageUser::Package) => format!(
+                    "# No gid: a package in the image creates {name}, \
+                     and bootc-image-builder cannot set a gid on a user that exists."
+                ),
+                None => format!("gid = {gid}"),
+            });
         }
         if !home.is_empty() {
             lines.push(format!("home = {}", toml_string(home)));
@@ -896,6 +903,19 @@ pub(crate) struct ContainerfileUserPlan {
     /// build creates ([`CreationStep`]); the block after the packages
     /// keeps the passwords, homes and keys.
     before_packages: bool,
+    /// Included local users a package the image gets creates, under
+    /// either delivery: the users block skips them, and the image has
+    /// them all the same.
+    package_users: HashSet<String>,
+}
+
+/// How the image comes to have a local user the blueprint also lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageUser {
+    /// The Containerfile's users block creates it.
+    UsersBlock,
+    /// A package the image gets creates it (spec § 7.3).
+    Package,
 }
 
 /// One step of the order a fleet's Containerfile creates its accounts in
@@ -1042,11 +1062,15 @@ impl ContainerfileUserPlan {
                 )
             })
         };
+        let (package_users, block_users): (Vec<_>, Vec<_>) = included_users(snap, &directory)
+            .into_iter()
+            .partition(|u| package_creates(Namespace::User, str_field(u, "name")));
+        let package_users: HashSet<String> = package_users
+            .into_iter()
+            .map(|u| str_field(u, "name").to_string())
+            .collect();
         let users = match local_user_delivery(snap) {
-            LocalUserDelivery::Image => included_users(snap, &directory)
-                .into_iter()
-                .filter(|u| !package_creates(Namespace::User, str_field(u, "name")))
-                .collect(),
+            LocalUserDelivery::Image => block_users,
             LocalUserDelivery::Provisioning => Vec::new(),
         };
         // At the selected ids, a user with a fixed uid first, so no
@@ -1117,6 +1141,7 @@ impl ContainerfileUserPlan {
             refused,
             groups,
             before_packages,
+            package_users,
         }
     }
 
@@ -1131,6 +1156,19 @@ impl ContainerfileUserPlan {
     /// tmpfiles.d line may name it as an owner.
     pub(crate) fn creates_user(&self, name: &str) -> bool {
         self.accepted.iter().any(|u| u.name.as_str() == name)
+    }
+
+    /// How the image has local user `name` before the blueprint applies:
+    /// created by the users block or by a package, or `None` when it
+    /// does not. A user the base holds never reaches the blueprint.
+    pub(crate) fn image_user(&self, name: &str) -> Option<ImageUser> {
+        if self.creates_user(name) {
+            Some(ImageUser::UsersBlock)
+        } else if self.package_users.contains(name) {
+            Some(ImageUser::Package)
+        } else {
+            None
+        }
     }
 
     /// The uid the users block's `useradd -u` gives user `name`; `None`

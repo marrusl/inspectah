@@ -1092,8 +1092,40 @@ fn local_account_created_by_package_plans_package_creates() {
             "{case}: {creating:?}\n{}",
             e.containerfile
         );
+        // The image has the user once dnf installs the package, so the
+        // blueprint leaves out its gid: osbuild's `usermod` of an
+        // existing user fails on a numeric gid.
+        let user: Vec<&str> = e
+            .blueprint
+            .split("[[customizations.user]]")
+            .nth(1)
+            .unwrap_or_else(|| panic!("{case}: a user block\n{}", e.blueprint))
+            .lines()
+            .skip(1)
+            .take_while(|l| !l.is_empty())
+            .collect();
+        assert!(
+            user.contains(&"name = \"appuser\""),
+            "{case}: {}",
+            e.blueprint
+        );
+        assert!(
+            !user.iter().any(|l| l.starts_with("gid = ")),
+            "{case}: {}",
+            e.blueprint
+        );
+        assert!(
+            user.contains(&PACKAGE_GID_COMMENT),
+            "{case}: {}",
+            e.blueprint
+        );
     }
 }
+
+/// The blueprint's note in place of the gid of `appuser`, which a package
+/// in the image creates.
+const PACKAGE_GID_COMMENT: &str = "# No gid: a package in the image creates appuser, \
+     and bootc-image-builder cannot set a gid on a user that exists.";
 
 /// A builder step a case adds to its fixture.
 type Step = fn(Fixture) -> Fixture;
