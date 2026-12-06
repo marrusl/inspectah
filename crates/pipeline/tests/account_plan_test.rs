@@ -414,6 +414,10 @@ struct Export {
     sysusers: BTreeMap<String, String>,
     verify: Option<String>,
     audit: String,
+    /// `inspectah-users.ks`, empty when not written.
+    kickstart: String,
+    /// `inspectah-users.toml`, empty when not written.
+    blueprint: String,
     _dir: TempDir,
 }
 
@@ -435,6 +439,8 @@ impl Export {
             sysusers,
             verify: read(&dir.path().join("verify-base.sh")),
             audit: read(&dir.path().join("audit-report.md")).unwrap_or_default(),
+            kickstart: read(&dir.path().join("inspectah-users.ks")).unwrap_or_default(),
+            blueprint: read(&dir.path().join("inspectah-users.toml")).unwrap_or_default(),
             _dir: dir,
         }
     }
@@ -924,6 +930,63 @@ fn local_account_in_base_plans_in_base() {
             e.verify()
         );
         assert!(!e.audit.contains("not delivered"), "{case}: {}", e.audit);
+    }
+}
+
+/// A local user and group the base already holds are `InBase`, so the
+/// users section creates neither: no `useradd` or `groupadd` line, and no
+/// kickstart or blueprint entry, under either delivery. A local user the
+/// base lacks still gets all of them.
+#[test]
+fn local_account_in_base_is_not_created() {
+    for image in [false, true] {
+        let mut f = Fixture::new()
+            .appuser()
+            .base_user("appuser", APPUSER_ID)
+            .base_group("appgroup", APPUSER_ID)
+            .local_user("newuser", 1002, "newuser", 1002);
+        if image {
+            f = f.image_delivery();
+        }
+        let e = f.export();
+        let case = if image { "image" } else { "provisioning" };
+        let creates = |line: &str, account: &str| {
+            (line.contains("useradd") || line.contains("groupadd"))
+                && line.split_whitespace().any(|word| word == account)
+        };
+        for account in ["appuser", "appgroup"] {
+            assert!(
+                !e.containerfile.lines().any(|l| creates(l, account)),
+                "{case}: {account} is created\n{}",
+                e.containerfile
+            );
+        }
+        assert!(
+            !e.kickstart.contains("--name=appuser") && !e.kickstart.contains("--name=appgroup"),
+            "{case}: {}",
+            e.kickstart
+        );
+        assert!(
+            !e.blueprint.contains("\"appuser\"") && !e.blueprint.contains("\"appgroup\""),
+            "{case}: {}",
+            e.blueprint
+        );
+        assert_eq!(
+            e.containerfile.lines().any(|l| creates(l, "newuser")),
+            image,
+            "{case}: newuser\n{}",
+            e.containerfile
+        );
+        assert!(
+            e.kickstart.contains("user --name=newuser"),
+            "{case}: {}",
+            e.kickstart
+        );
+        assert!(
+            e.blueprint.contains("name = \"newuser\""),
+            "{case}: {}",
+            e.blueprint
+        );
     }
 }
 

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::comment::LINE_TERMINATORS;
 use super::fleet_notices::AccountComment;
 use super::language_packages::sanitize_for_comment;
+use super::ownership::{Namespace, base_holds};
 use super::safety::{AccountName, CryptHash, ExportPath, double_quoted_word_refusal};
 use super::var_dirs::EffectiveBacking;
 
@@ -226,8 +227,14 @@ pub(crate) fn id_text(id: Option<u64>) -> String {
 const FALLBACK_PRIMARY_GROUP: &str = "users";
 const FALLBACK_PRIMARY_GID: u32 = 100;
 
+/// Whether the base image holds the account the users section entry `v`
+/// names: its plan is `InBase`, so nothing here creates it.
+fn in_base(snap: &InspectionSnapshot, v: &serde_json::Value, ns: Namespace) -> bool {
+    AccountName::parse(str_field(v, "name")).is_ok_and(|name| base_holds(snap, &name, ns))
+}
+
 /// Return only custom groups (source == "custom") that have `include`
-/// true, leaving out directory accounts.
+/// true, leaving out directory accounts and those the base holds.
 fn custom_groups<'a>(
     snap: &'a InspectionSnapshot,
     directory: &DirectoryNames<'_>,
@@ -241,7 +248,7 @@ fn custom_groups<'a>(
         .filter(|g| {
             let src = str_field(g, "source");
             let include = g.get("include").and_then(|v| v.as_bool()).unwrap_or(true);
-            src == "custom" && include && !directory.group(g)
+            src == "custom" && include && !directory.group(g) && !in_base(snap, g, Namespace::Group)
         })
         .collect()
 }
@@ -249,8 +256,8 @@ fn custom_groups<'a>(
 /// The users the export delivers. On a single host that is every local
 /// user: the per-user `include` is read only in a fleet aggregate, which
 /// keeps it until the fleet users model is decided. A directory account
-/// is never delivered; each caller leaves directory groups off a user
-/// with [`DirectoryNames::deliverable`].
+/// and an account the base holds are never delivered; each caller leaves
+/// directory groups off a user with [`DirectoryNames::deliverable`].
 fn included_users<'a>(
     snap: &'a InspectionSnapshot,
     directory: &DirectoryNames<'_>,
@@ -263,7 +270,7 @@ fn included_users<'a>(
     ug.users
         .iter()
         .filter(|u| !fleet || u.get("include").and_then(|v| v.as_bool()).unwrap_or(true))
-        .filter(|u| !directory.user(u))
+        .filter(|u| !directory.user(u) && !in_base(snap, u, Namespace::User))
         .collect()
 }
 
@@ -446,7 +453,10 @@ impl<'a> ProvisioningDelivery<'a> {
         let mut primary = BTreeMap::new();
         if let Some(ug) = &snap.users_groups {
             for g in &ug.groups {
-                if str_field(g, "source") != "custom" || directory.group(g) {
+                if str_field(g, "source") != "custom"
+                    || directory.group(g)
+                    || in_base(snap, g, Namespace::Group)
+                {
                     continue;
                 }
                 let Ok(name) = AccountName::parse(str_field(g, "name")) else {
@@ -468,7 +478,11 @@ impl<'a> ProvisioningDelivery<'a> {
             // changes, are not read here.
             let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
             let fleet = snap.aggregate_meta.is_some();
-            for u in ug.users.iter().filter(|u| !directory.user(u)) {
+            for u in ug
+                .users
+                .iter()
+                .filter(|u| !directory.user(u) && !in_base(snap, u, Namespace::User))
+            {
                 let u = directory.deliverable(u);
                 let u = u.as_ref();
                 let Ok(name) = AccountName::parse(str_field(u, "name")) else {

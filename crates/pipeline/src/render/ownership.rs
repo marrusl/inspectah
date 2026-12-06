@@ -332,6 +332,17 @@ pub struct DeclaredUser {
     pub home: Option<ExportPath>,
 }
 
+/// Whether the base image holds account `name`, so its plan is
+/// [`AccountPlan::InBase`] and nothing in the export creates it: `root`,
+/// or a name in the scanned base's accounts.
+pub fn base_holds(snap: &InspectionSnapshot, name: &AccountName, ns: Namespace) -> bool {
+    name.as_str() == ROOT_ACCOUNT
+        || snap.baseline.as_ref().is_some_and(|base| match ns {
+            Namespace::User => base.accounts.users.contains_key(name),
+            Namespace::Group => base.accounts.groups.contains_key(name),
+        })
+}
+
 /// What creates account `name` on the source host: the package that ships
 /// the sysusers.d file the scan says declares it, by `rpm.file_ownership`.
 /// A package that only owns files under the account's name is not
@@ -1776,17 +1787,8 @@ impl<'a> Resolver<'a> {
     /// base holds it, or a package's sysusers.d file declares it. `None`
     /// when nothing the scan can see creates it.
     fn created_elsewhere(&self, namespace: Namespace, name: &AccountName) -> Option<AccountPlan> {
-        if name.as_str() == ROOT_ACCOUNT {
+        if base_holds(self.snap, name, namespace) {
             return Some(AccountPlan::InBase);
-        }
-        if let Some(base) = &self.snap.baseline {
-            let held = match namespace {
-                Namespace::User => base.accounts.users.contains_key(name),
-                Namespace::Group => base.accounts.groups.contains_key(name),
-            };
-            if held {
-                return Some(AccountPlan::InBase);
-            }
         }
         match account_creator(self.snap, name, namespace) {
             AccountCreator::Unknown => None,
