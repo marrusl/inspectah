@@ -19,7 +19,7 @@
 //! 13. Epilogue (tmpfiles, RUN bootc container lint)
 
 use inspectah_core::aggregate::notices::AccountNamespace;
-use inspectah_core::baseline::{BaselineData, ResolutionStrategy};
+use inspectah_core::baseline::BaselineData;
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
@@ -187,15 +187,7 @@ fn render_containerfile_inner(
     //    (spec § 5.3).
     let ownership = OwnershipPlan::from_snapshot(snap, uploads);
     let users = ContainerfileUserPlan::from_snapshot(snap, uploads);
-    let base_image_overridden = snap
-        .target_image
-        .as_ref()
-        .is_some_and(|t| t.strategy == ResolutionStrategy::CliOverride);
-    lines.extend(from_lines(
-        base.as_deref(),
-        snap.baseline.as_ref(),
-        base_image_overridden,
-    ));
+    lines.extend(from_lines(base.as_deref(), snap.baseline.as_ref()));
     lines.extend(accounts_section_lines(
         &ownership,
         &users,
@@ -636,14 +628,12 @@ const BASE_UNKNOWN_COMMENT: &str =
 /// Split out of [`packages_section_lines`] so the accounts block can sit
 /// between `FROM` and the packages.
 ///
-/// The sentence saying that `latest` moves is written only when inspectah
-/// chose a `latest` tag for a RHEL base: a `--base-image` reference is the
-/// user's (decision 2), and only RHEL's default tag follows minor releases.
-fn from_lines(
-    base: Option<&str>,
-    baseline: Option<&BaselineData>,
-    base_image_overridden: bool,
-) -> Vec<String> {
+/// The sentence saying that `latest` moves is written when the reference
+/// floats on a RHEL `latest` tag, whether inspectah chose it or
+/// `--base-image` named it: a minor tag or a digest pins the reference, and
+/// only RHEL's `latest` follows minor releases (Fedora's default names a
+/// release).
+fn from_lines(base: Option<&str>, baseline: Option<&BaselineData>) -> Vec<String> {
     let from = match base {
         // The reference is a bare `FROM` argument, so it is proved.
         Some(b) => match BareWord::parse_image_ref(b) {
@@ -664,9 +654,8 @@ fn from_lines(
                 baseline.release_label(),
                 short_digest(&baseline.image_digest)
             );
-            let follows_latest = !base_image_overridden
-                && baseline.release.id == "rhel"
-                && base.is_some_and(|b| image_tag(b) == Some(LATEST_TAG));
+            let follows_latest =
+                baseline.release.id == "rhel" && base.is_some_and(floats_on_latest);
             if follows_latest {
                 text.push_str(&format!(
                     " latest moves to each new {} minor release.",
@@ -694,6 +683,12 @@ fn short_digest(digest: &str) -> String {
         ),
         None => digest.chars().take(FROM_DIGEST_HEX_SHOWN).collect(),
     }
+}
+
+/// Whether an image reference moves with its `latest` tag: it names that
+/// tag and no `@` digest pins it.
+fn floats_on_latest(image_ref: &str) -> bool {
+    !image_ref.contains('@') && image_tag(image_ref) == Some(LATEST_TAG)
 }
 
 /// The tag of an image reference, if it has one: the text after the last

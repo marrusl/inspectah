@@ -3297,6 +3297,48 @@ fn from_comment_pinned_drops_latest_sentence() {
     assert!(!comment.contains("latest"), "{block:#?}");
 }
 
+/// Whether `latest` moves depends on the reference, not on who chose it:
+/// a `--base-image` RHEL `:latest` reference still floats, so it keeps the
+/// sentence (spec § 7.1 leaves it out only for a pinned reference).
+#[test]
+fn from_comment_override_latest_keeps_latest_sentence() {
+    let snap = snapshot_from(
+        "registry.redhat.io/rhel10/rhel-bootc:latest",
+        inspectah_core::baseline::ResolutionStrategy::CliOverride,
+        Some(rhel_10_2_baseline()),
+    );
+    assert_eq!(
+        from_block(&snap),
+        [
+            "FROM registry.redhat.io/rhel10/rhel-bootc:latest",
+            "# Checked against RHEL 10.2 (digest sha256:c31402d782de). latest moves to each",
+            "# new RHEL 10 minor release. verify-base.sh, after the packages, stops the",
+            "# build if the base no longer has what this file relies on, and notes a",
+            "# different release.",
+        ]
+    );
+}
+
+/// A digest pins the reference even when it also names the `latest` tag.
+#[test]
+fn from_comment_digest_pinned_latest_drops_latest_sentence() {
+    let image_ref = format!("registry.redhat.io/rhel10/rhel-bootc:latest@{CHECKED_DIGEST}");
+    let snap = snapshot_from(
+        &image_ref,
+        inspectah_core::baseline::ResolutionStrategy::CliOverride,
+        Some(rhel_10_2_baseline()),
+    );
+    let block = from_block(&snap);
+    assert_eq!(block[0], format!("FROM {image_ref}"));
+    let comment = comment_text(&block[1..]);
+    assert!(
+        comment
+            .starts_with("Checked against RHEL 10.2 (digest sha256:c31402d782de). verify-base.sh,"),
+        "{block:#?}"
+    );
+    assert!(!comment.contains("minor release"), "{block:#?}");
+}
+
 #[test]
 fn from_comment_base_unknown() {
     let snap = snapshot_from(
