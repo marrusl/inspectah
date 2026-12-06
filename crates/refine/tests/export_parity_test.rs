@@ -1253,6 +1253,81 @@ mod manifest_parity {
         assert_parity("single host with a base link", &scan, &export);
     }
 
+    /// Unmanaged payloads under a directory the base holds as a link
+    /// (containerfile simplification spec § 7.5) are staged under
+    /// `base-links/` by the scan's bundler and extracted there again by
+    /// refine, a regular file and a link alike, so neither export copies
+    /// them and the untouched export equals the scan tarball.
+    #[test]
+    fn unmanaged_under_a_base_link_staged_in_both_exports() {
+        use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut snap, _cache) = defaults_scan();
+        snap.baseline
+            .as_mut()
+            .expect("the scan has a baseline")
+            .paths
+            .insert(
+                inspectah_core::types::destination::Destination::new("/opt/shared")
+                    .expect("a path"),
+                inspectah_core::baseline::BasePath::DirectoryLink {
+                    target: "/usr/share/shared".into(),
+                },
+            );
+        let host_root = tempfile::tempdir().expect("host root");
+        let mut exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let mut items = Vec::new();
+        for path in ["/opt/shared/a.bin", "/opt/shared/b.bin"] {
+            let on_disk = host_root.path().join(&path[1..]);
+            std::fs::create_dir_all(on_disk.parent().expect("a parent")).expect("host dir");
+            std::fs::write(&on_disk, b"payload\n").expect("host file");
+            exec = exec.with_file_bytes(path, b"payload\n");
+            items.push(UnmanagedFile {
+                path: path.into(),
+                file_type: FileType::DataFile,
+                disposition: Disposition::included(),
+                ..Default::default()
+            });
+        }
+        std::os::unix::fs::symlink("/usr/bin/true", host_root.path().join("opt/shared/tool"))
+            .expect("host link");
+        items.push(UnmanagedFile {
+            path: "/opt/shared/tool".into(),
+            file_type: FileType::Symlink,
+            link_target: "/usr/bin/true".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        });
+        snap.unmanaged_files = Some(UnmanagedFileSection {
+            items,
+            ..Default::default()
+        });
+        let scan = scan_tarball(&mut snap, host_root.path(), &exec, dir.path());
+        let export = export_untouched(&open(&scan), dir.path());
+        for tarball in [&scan, &export] {
+            let members = members(tarball);
+            for kept in ["a.bin", "b.bin", "tool"] {
+                assert!(
+                    members.contains_key(&format!("base-links/opt/shared/{kept}")),
+                    "{}: {kept} is staged under base-links/",
+                    tarball.display()
+                );
+            }
+            assert!(
+                !members
+                    .keys()
+                    .any(|k| k.starts_with("unmanaged/opt/shared")),
+                "{}: nothing under the link is in the copied tree",
+                tarball.display()
+            );
+        }
+        assert_parity(
+            "single host with unmanaged files under a base link",
+            &scan,
+            &export,
+        );
+    }
+
     /// Containerfile simplification spec § 11.1 "Both export paths": an
     /// account nothing creates is declared in `sysusers/00-<name>.conf`, and
     /// the scan tarball and the untouched export stage the same tree.

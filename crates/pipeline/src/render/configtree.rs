@@ -686,8 +686,8 @@ pub enum StagedFileKind {
     /// cmdline, at [`KARGS_PATH`].
     KargsFile,
     /// An unmanaged file. Never staged here: the unmanaged-files section
-    /// copies its own. It is only ever withheld, as
-    /// [`WithheldWhy::UnmanagedUnitPath`].
+    /// copies its own. It is only ever withheld, by
+    /// [`unmanaged_file_withheld`] or as [`WithheldWhy::UnderBaseLink`].
     UnmanagedFile,
 }
 
@@ -1109,14 +1109,24 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
 
     // An unmanaged file under the unit directory, or at the machine-id, is
     // withheld by name, and one the bundler could not check by its record;
-    // the unmanaged-files section skips it on the same decision.
+    // the unmanaged-files section skips it on the same decision. One under
+    // a directory the base holds as a link is staged under
+    // [`BASE_LINKS_DIR`] instead, and named like a file of this decision
+    // there ([`super::unmanaged::unmanaged_base_link`]).
     out.withheld.extend(
         snap.unmanaged_files
             .iter()
             .flat_map(|section| &section.items)
             .filter(|file| file.disposition.is_included())
             .filter_map(|file| {
-                let why = unmanaged_file_withheld(file)?;
+                let why = unmanaged_file_withheld(file).or_else(|| {
+                    super::unmanaged::unmanaged_base_link(snap, file).map(|(link, target)| {
+                        WithheldWhy::UnderBaseLink {
+                            link,
+                            target: target.to_owned(),
+                        }
+                    })
+                })?;
                 let dest = Destination::new(&file.path).ok()?;
                 Some((dest, StagedFileKind::UnmanagedFile, why))
             }),
@@ -1225,7 +1235,7 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
 /// The highest directory above `dest` that the base image holds as a
 /// symbolic link, and the link's recorded text. `None` without a
 /// baseline.
-fn base_link_above<'s>(
+pub(crate) fn base_link_above<'s>(
     snap: &'s InspectionSnapshot,
     dest: &Destination,
 ) -> Option<(Destination, &'s str)> {

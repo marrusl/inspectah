@@ -15,13 +15,14 @@ use inspectah_pipeline::build::extract::{
 };
 use inspectah_pipeline::export_warning::{ExportWarning, sanitize_bounded};
 use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, STORE_FILE_MODE};
+use inspectah_pipeline::render::configtree::BASE_LINKS_DIR;
 use inspectah_pipeline::render::configtree::{unmanaged_file_withheld, unmanaged_withheld};
 use inspectah_pipeline::render::containerfile::{
     render_containerfile, render_containerfile_with_originals,
 };
 use inspectah_pipeline::render::not_carried::{named_unit_owners, not_carried_notice};
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
-use inspectah_pipeline::render::unmanaged::PayloadModes;
+use inspectah_pipeline::render::unmanaged::{PayloadModes, payload_dir};
 
 use crate::aggregate::variant_ops::{self, VariantProjectionState, is_language_env_at};
 use crate::baseline_summary::{BaselineSummary, derive_baseline_summary};
@@ -5002,7 +5003,9 @@ const STORE_PREFIX: &str = "aggregate/unmanaged/";
 /// Extract `unmanaged/` and `repoless-packages/` from the source scan
 /// tarball into the export directory, filtering by include flags from the
 /// projected snapshot. Only files whose corresponding snapshot entry has
-/// `include == true` are extracted.
+/// `include == true` are extracted. An unmanaged payload the scan staged
+/// under `base-links/` (below a directory the base holds as a link) is
+/// extracted there.
 ///
 /// For a fleet (a snapshot with `aggregate_meta`) `unmanaged/` is not
 /// extracted; the payload store under `aggregate/unmanaged/` is carried
@@ -5045,16 +5048,23 @@ fn extract_payload_dirs_with_budget(
     let modes = PayloadModes::of(snap, verified);
     let fleet = snap.aggregate_meta.is_some();
 
-    // Build set of included unmanaged paths for filtering.
+    // Each included unmanaged path to extract, with the export directory
+    // the scan staged its payload under ([`payload_dir`]): `unmanaged/`,
+    // or `base-links/` below a directory the base holds as a link.
     // Tarball stores paths relative to the root (no leading slash).
-    let included_unmanaged: HashSet<String> = snap
+    let included_unmanaged: HashMap<String, &'static str> = snap
         .unmanaged_files
         .as_ref()
         .map(|s| {
             s.items
                 .iter()
                 .filter(|f| f.disposition.is_included() && unmanaged_file_withheld(f).is_none())
-                .map(|f| f.path.trim_start_matches('/').to_string())
+                .map(|f| {
+                    (
+                        f.path.trim_start_matches('/').to_string(),
+                        payload_dir(snap, f),
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -5111,7 +5121,17 @@ fn extract_payload_dirs_with_budget(
             .map(|i| &path_str[i + 1..])
             .unwrap_or(&path_str);
 
-        let (dest_rel, kind) = if let Some(file_rel) = rel.strip_prefix(UNMANAGED_PREFIX) {
+        // An unmanaged payload is under `unmanaged/`, or under `base-links/`
+        // beside the configuration files the config tree writes there.
+        let payload = rel
+            .strip_prefix(UNMANAGED_PREFIX)
+            .map(|file_rel| (UNMANAGED_DIR, file_rel))
+            .or_else(|| {
+                rel.strip_prefix(BASE_LINKS_DIR)
+                    .and_then(|r| r.strip_prefix('/'))
+                    .map(|file_rel| (BASE_LINKS_DIR, file_rel))
+            });
+        let (dest_rel, kind) = if let Some((dir, file_rel)) = payload {
             if file_rel.is_empty() {
                 continue;
             }
@@ -5121,7 +5141,7 @@ fn extract_payload_dirs_with_budget(
             // export, as in `repoless-packages/` below.
             let dest_rel = confined_rel(rel).map_err(|_| {
                 RefineError::TarballError(format!(
-                    "source tarball entry escapes {UNMANAGED_DIR}: {}",
+                    "source tarball entry escapes {dir}: {}",
                     sanitize_path_for_log(&path_str)
                 ))
             })?;
@@ -5130,8 +5150,12 @@ fn extract_payload_dirs_with_budget(
                 continue;
             }
             // The render's decision, asked of the entry's own path too, so
-            // no spelling of a withheld path is extracted.
-            if !included_unmanaged.contains(file_rel) || unmanaged_withheld(file_rel).is_some() {
+            // no spelling of a withheld path is extracted. Under
+            // `base-links/` only the payloads the scan staged there are
+            // extracted: the config tree writes the rest.
+            if included_unmanaged.get(file_rel) != Some(&dir)
+                || unmanaged_withheld(file_rel).is_some()
+            {
                 continue;
             }
             // An unmanaged file legitimately can be a symlink; a hardlink
@@ -5253,7 +5277,10 @@ fn extract_payload_dirs_with_budget(
                 // The packer ships an unmanaged payload with this copy's
                 // permission bits: the plan's for this export, which may
                 // narrow the member's, never widen it.
-                if let Ok(image_path) = dest_rel.as_path().strip_prefix(UNMANAGED_DIR) {
+                if let Some(image_path) = [UNMANAGED_DIR, BASE_LINKS_DIR]
+                    .iter()
+                    .find_map(|dir| dest_rel.as_path().strip_prefix(dir).ok())
+                {
                     use std::os::unix::fs::PermissionsExt;
                     let member = entry.header().mode().map_err(tar_error)?;
                     let mode = modes.mode(&image_path.to_string_lossy(), member);
@@ -5268,14 +5295,16 @@ fn extract_payload_dirs_with_budget(
     // every payload is written, as the scan's bundler sets it. A fleet's
     // `unmanaged/` is staged, and its modes set, by `stage_fleet_unmanaged`.
     if !fleet {
-        inspectah_pipeline::render::configtree::DirectoryModes::of(snap, verified)
-            .apply(&out.join(UNMANAGED_DIR))
-            .map_err(|e| {
+        let directory_modes =
+            inspectah_pipeline::render::configtree::DirectoryModes::of(snap, verified);
+        for tree in [UNMANAGED_DIR, BASE_LINKS_DIR] {
+            directory_modes.apply(&out.join(tree)).map_err(|e| {
                 RefineError::TarballError(format!(
-                    "stage {UNMANAGED_DIR}: {}",
+                    "stage {tree}: {}",
                     sanitize_path_for_log(&e.to_string())
                 ))
             })?;
+        }
     }
     Ok(())
 }

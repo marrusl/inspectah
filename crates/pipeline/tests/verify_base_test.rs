@@ -532,3 +532,175 @@ fn listed_values_are_shell_words() {
     );
     assert!(script.contains("\n    '/opt/my app'\n"), "{script}");
 }
+
+/// The directories the base holds as links in the unmanaged cases, with
+/// their targets: one holding two regular files, which a directory `COPY`
+/// would carry, and one holding only a symlink, which a `mkdir -p` and
+/// `ln -sfn` would make.
+const COPIED_LINK: (&str, &str) = ("/opt/shared", "/usr/share/shared");
+const LINK_ONLY_LINK: (&str, &str) = ("/opt/tools", "/usr/share/tools");
+
+/// A host with unmanaged findings under [`COPIED_LINK`] and
+/// [`LINK_ONLY_LINK`], which the base holds as links, and a file in
+/// `/opt/app` as the control. Every regular file is recorded
+/// `0640 root:adm`, a group the base holds, so the ownership block names
+/// each file it plans in a `chown`.
+fn unmanaged_under_link() -> InspectionSnapshot {
+    use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+    let mut snap = host(
+        &[],
+        &[
+            ("/opt", directory()),
+            (
+                COPIED_LINK.0,
+                BasePath::DirectoryLink {
+                    target: COPIED_LINK.1.into(),
+                },
+            ),
+            (
+                LINK_ONLY_LINK.0,
+                BasePath::DirectoryLink {
+                    target: LINK_ONLY_LINK.1.into(),
+                },
+            ),
+        ],
+    );
+    let adm = AccountName::parse("adm").expect("a name");
+    snap.baseline
+        .as_mut()
+        .expect("a baseline")
+        .accounts
+        .groups
+        .insert(adm.clone(), 4);
+    let root = AccountRef::Named {
+        name: AccountName::parse("root").expect("a name"),
+        id: 0,
+    };
+    let adm = AccountRef::Named { name: adm, id: 4 };
+    let mut ownership = OwnershipSection::default();
+    let mut items = Vec::new();
+    for path in [
+        "/opt/shared/a.bin",
+        "/opt/shared/b.bin",
+        "/opt/app/tool.bin",
+    ] {
+        ownership.paths.insert(
+            Destination::new(path).expect("a path"),
+            PathRecord::File {
+                host: Ownership::Recorded {
+                    owner: root.clone(),
+                    group: adm.clone(),
+                    mode: Mode::new(0o640).expect("a mode"),
+                },
+                clamp: None,
+            },
+        );
+        items.push(UnmanagedFile {
+            path: path.into(),
+            file_type: FileType::DataFile,
+            disposition: Disposition::included(),
+            ..Default::default()
+        });
+    }
+    items.push(UnmanagedFile {
+        path: "/opt/tools/tool".into(),
+        file_type: FileType::Symlink,
+        link_target: "/usr/bin/true".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    });
+    snap.unmanaged_files = Some(UnmanagedFileSection {
+        items,
+        ..Default::default()
+    });
+    snap.ownership = Some(ownership);
+    snap
+}
+
+/// `snap` exported as `inspectah scan` writes it: each unmanaged payload
+/// bundled from a host root, then [`render_all`]. The export is under
+/// `export/` in the returned directory; the snapshot is the bundled one.
+fn scan_export(snap: &InspectionSnapshot) -> (TempDir, InspectionSnapshot) {
+    use inspectah_collect::executor::mock::MockExecutor;
+    use inspectah_core::machine_state::ScreenedExecutor;
+    use inspectah_core::types::nonrpm::FileType;
+    use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
+
+    let dir = TempDir::new().expect("tempdir");
+    let host_root = dir.path().join("host");
+    let mut exec = MockExecutor::new();
+    for item in snap.unmanaged_files.iter().flat_map(|s| &s.items) {
+        let on_disk = host_root.join(item.path.trim_start_matches('/'));
+        std::fs::create_dir_all(on_disk.parent().expect("a parent")).expect("host dir");
+        if item.file_type == FileType::Symlink {
+            std::os::unix::fs::symlink(&item.link_target, &on_disk).expect("host link");
+        } else {
+            std::fs::write(&on_disk, b"payload\n").expect("host file");
+            exec = exec.with_file_bytes(&item.path, b"payload\n");
+        }
+    }
+    let out = dir.path().join("export");
+    let mut snap = snap.clone();
+    bundle_unmanaged_files(&mut snap, &out, &host_root, &ScreenedExecutor::new(&exec))
+        .expect("bundle");
+    render_all(&snap, &RenderContext { target: None }, &out).expect("render");
+    (dir, snap)
+}
+
+/// Unmanaged findings under a directory the base holds as a link are
+/// withheld like a configuration file there (§ 7.5): the directory of
+/// regular files gets no `COPY`, the link-only directory no `mkdir` and
+/// `ln`, one FIXME per link names it, its target and where the payloads
+/// are, the payloads are kept under `base-links/` outside every copied
+/// tree, and neither `verify-base.sh` nor the ownership block names a path
+/// under either link. The control directory beside them is carried as
+/// before.
+#[test]
+fn unmanaged_under_base_link_withheld() {
+    let snap = unmanaged_under_link();
+    let (dir, bundled) = scan_export(&snap);
+    let out = dir.path().join("export");
+    let containerfile = containerfile(&out);
+    assert!(
+        containerfile
+            .lines()
+            .any(|l| l == "COPY unmanaged/opt/app/tool.bin /opt/app/tool.bin"),
+        "{containerfile}"
+    );
+    assert!(
+        containerfile
+            .lines()
+            .any(|l| l.contains("chown") && l.contains("/opt/app/tool.bin")),
+        "the control file is planned\n{containerfile}"
+    );
+    let dirs = listed(&bundled);
+
+    for (link, target) in [COPIED_LINK, LINK_ONLY_LINK] {
+        let under_link: Vec<&str> = containerfile
+            .lines()
+            .filter(|l| !l.starts_with('#') && l.contains(link))
+            .collect();
+        assert!(under_link.is_empty(), "{under_link:?}\n{containerfile}");
+        let fixmes = fixmes_naming(&containerfile, link);
+        assert_eq!(fixmes.len(), 1, "{link}\n{containerfile}");
+        for part in [target, &format!("base-links{link}/")] {
+            assert!(fixmes[0].contains(part), "{part:?} in {}", fixmes[0]);
+        }
+        assert!(
+            !out.join("unmanaged").join(&link[1..]).exists(),
+            "nothing under {link} is in the copied tree"
+        );
+        assert!(!dirs.iter().any(|d| d.starts_with(link)), "{dirs:?}");
+    }
+    for kept in ["a.bin", "b.bin"] {
+        assert!(
+            out.join("base-links/opt/shared").join(kept).is_file(),
+            "{kept} is kept under base-links/"
+        );
+    }
+    assert_eq!(
+        std::fs::read_link(out.join("base-links/opt/tools/tool")).ok(),
+        Some(std::path::PathBuf::from("/usr/bin/true")),
+        "the symlink is kept under base-links/"
+    );
+}

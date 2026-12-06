@@ -41,7 +41,7 @@ use super::configtree::{
 };
 use super::containerfile::{EarlyCopies, early_copies};
 use super::safety::{AccountName, ExportPath};
-use super::unmanaged::UnmanagedDestination;
+use super::unmanaged::{UnmanagedDestination, unmanaged_base_link};
 use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
 use super::var_dirs::{
     EffectiveBacking, effective_var_backing, export_install_set, left_out_of_var_provisioning,
@@ -1576,7 +1576,8 @@ fn include_set<'a>(
 }
 
 /// Every included, not withheld unmanaged item the image gets, links
-/// included.
+/// included: none under `/srv`, and none under a directory the base holds
+/// as a link, which no `COPY` writes ([`unmanaged_base_link`]).
 fn included_unmanaged(snap: &InspectionSnapshot) -> impl Iterator<Item = &UnmanagedFile> {
     snap.unmanaged_files
         .iter()
@@ -1585,6 +1586,7 @@ fn included_unmanaged(snap: &InspectionSnapshot) -> impl Iterator<Item = &Unmana
             f.disposition.is_included()
                 && unmanaged_file_withheld(f).is_none()
                 && UnmanagedDestination::of(&f.path) == UnmanagedDestination::Image
+                && unmanaged_base_link(snap, f).is_none()
         })
 }
 

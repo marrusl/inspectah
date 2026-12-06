@@ -20,7 +20,9 @@ use crate::redaction::engine::{
     SnapshotText, is_redacted_copy_of, record_late_findings, redact_payload, screen_link_target,
 };
 
-use super::configtree::{DirectoryModes, unmanaged_file_withheld, validate_path};
+use super::configtree::{
+    BASE_LINKS_DIR, DirectoryModes, base_link_above, unmanaged_file_withheld, validate_path,
+};
 use super::language_packages::sanitize_for_comment;
 use super::ownership::OwnershipPlan;
 use super::safety::{CopyToken, has_line_break_or_control};
@@ -147,6 +149,36 @@ impl UnmanagedDestination {
     }
 }
 
+/// The highest directory above an image-bound unmanaged finding that the
+/// base image holds as a link, and the link's recorded text (spec § 7.5):
+/// a `COPY` or `mkdir -p` into the finding's directory would write through
+/// or replace that link, so the finding is withheld like a configuration
+/// file there. Its payload is staged under [`BASE_LINKS_DIR`], where no
+/// `COPY` reads it ([`payload_dir`]), and the configuration section's
+/// FIXME names the link. A `/srv` finding is left to the `/var` strategy
+/// and never asks. The render, the ownership plan, `verify-base.sh`'s
+/// list and every stager read this one decision.
+pub fn unmanaged_base_link<'s>(
+    snap: &'s InspectionSnapshot,
+    file: &UnmanagedFile,
+) -> Option<(Destination, &'s str)> {
+    if UnmanagedDestination::of(&file.path) != UnmanagedDestination::Image {
+        return None;
+    }
+    base_link_above(snap, &Destination::new(&file.path).ok()?)
+}
+
+/// The export directory an included unmanaged payload is staged under:
+/// [`BASE_LINKS_DIR`] under a directory the base holds as a link
+/// ([`unmanaged_base_link`]), [`UNMANAGED_DIR`] otherwise.
+pub fn payload_dir(snap: &InspectionSnapshot, file: &UnmanagedFile) -> &'static str {
+    if unmanaged_base_link(snap, file).is_some() {
+        BASE_LINKS_DIR
+    } else {
+        UNMANAGED_DIR
+    }
+}
+
 /// Paths of included unmanaged findings that live under `/srv`, in
 /// snapshot order. The Containerfile and the audit report both name them.
 pub fn included_var_srv_paths(snap: &InspectionSnapshot) -> Vec<&str> {
@@ -239,14 +271,21 @@ fn var_srv_comment_lines(paths: &[&str]) -> Vec<String> {
 }
 
 /// The included unmanaged files the Containerfile renders: a file under
-/// `/etc/systemd/system`, at the machine-id, or one the bundle could not
-/// check is withheld, and the configuration section names it in a FIXME
-/// (`staged_writes`).
-fn rendered_files(section: &UnmanagedFileSection) -> Vec<&UnmanagedFile> {
+/// `/etc/systemd/system`, at the machine-id, one the bundle could not
+/// check or one under a directory the base holds as a link is withheld,
+/// and the configuration section names it in a FIXME (`staged_writes`).
+fn rendered_files<'s>(
+    snap: &'s InspectionSnapshot,
+    section: &'s UnmanagedFileSection,
+) -> Vec<&'s UnmanagedFile> {
     section
         .items
         .iter()
-        .filter(|f| f.disposition.is_included() && unmanaged_file_withheld(f).is_none())
+        .filter(|f| {
+            f.disposition.is_included()
+                && unmanaged_file_withheld(f).is_none()
+                && unmanaged_base_link(snap, f).is_none()
+        })
         .collect()
 }
 
@@ -351,7 +390,7 @@ pub(crate) fn directory_copy_destinations(snap: &InspectionSnapshot) -> Vec<(Str
     let Some(section) = &snap.unmanaged_files else {
         return Vec::new();
     };
-    let included = rendered_files(section);
+    let included = rendered_files(snap, section);
     directory_copies(&included)
         .into_iter()
         .filter_map(|copy| match copy.regular {
@@ -371,7 +410,7 @@ pub(crate) fn link_directory_destinations(snap: &InspectionSnapshot) -> Vec<Stri
     let Some(section) = &snap.unmanaged_files else {
         return Vec::new();
     };
-    let included = rendered_files(section);
+    let included = rendered_files(snap, section);
     let copies = directory_copies(&included);
     let mut dirs: Vec<String> = Vec::new();
     for copy in &copies {
@@ -397,7 +436,7 @@ pub fn unmanaged_file_lines(snap: &InspectionSnapshot) -> Vec<String> {
         _ => return Vec::new(),
     };
 
-    let included = rendered_files(section);
+    let included = rendered_files(snap, section);
 
     if included.is_empty() {
         return Vec::new();
@@ -830,6 +869,13 @@ pub fn bundle_unmanaged_files(
     let no_uploads = VerifiedUploads::new();
     let modes = PayloadModes::of(snap, &no_uploads);
     let directory_modes = DirectoryModes::of(snap, &no_uploads);
+    // Where each item's payload goes, read before the items are changed.
+    let payload_dirs: Vec<&'static str> = snap
+        .unmanaged_files
+        .iter()
+        .flat_map(|s| &s.items)
+        .map(|item| payload_dir(snap, item))
+        .collect();
     let Some(section) = snap.unmanaged_files.as_mut() else {
         return Ok(());
     };
@@ -870,7 +916,7 @@ pub fn bundle_unmanaged_files(
     for i in payloads {
         let item = &mut section.items[i];
         let rel_path = item.path.trim_start_matches('/');
-        let dest = render_dir.join(UNMANAGED_DIR).join(rel_path);
+        let dest = render_dir.join(payload_dirs[i]).join(rel_path);
         let source = host_root.join(rel_path);
         if item.file_type == FileType::Symlink {
             // Recreate the link rather than following its target, from
@@ -946,7 +992,9 @@ pub fn bundle_unmanaged_files(
             .with_context(|| format!("failed to read back the copy of {}", item.path))?;
     }
     // Each directory gets its final mode once every payload is written.
-    directory_modes.apply(&render_dir.join(UNMANAGED_DIR))?;
+    for tree in [UNMANAGED_DIR, BASE_LINKS_DIR] {
+        directory_modes.apply(&render_dir.join(tree))?;
+    }
     record_late_findings(snap, findings);
     Ok(())
 }
@@ -1033,7 +1081,11 @@ pub fn stage_fleet_unmanaged(
             path: path.clone(),
             source,
         };
-        let rel = format!("{UNMANAGED_DIR}/{}", item.path.trim_start_matches('/'));
+        let rel = format!(
+            "{}/{}",
+            payload_dir(snapshot, item),
+            item.path.trim_start_matches('/')
+        );
         let rel = confined_rel(&rel).map_err(|v| StageError::Path {
             path: path.clone(),
             why: printable(&v.to_string()),
@@ -1104,12 +1156,15 @@ pub fn stage_fleet_unmanaged(
     }
     // Each directory gets its final mode once every payload is written,
     // as the bundler sets it.
-    directory_modes
-        .apply(&out.join(UNMANAGED_DIR))
-        .map_err(|source| StageError::Io {
-            path: UNMANAGED_DIR.to_owned(),
-            source,
-        })
+    for tree in [UNMANAGED_DIR, BASE_LINKS_DIR] {
+        directory_modes
+            .apply(&out.join(tree))
+            .map_err(|source| StageError::Io {
+                path: tree.to_owned(),
+                source,
+            })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

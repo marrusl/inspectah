@@ -275,8 +275,14 @@ impl Carriage {
                 Some((Destination::new(&f.path).ok()?.as_str().to_owned(), reason))
             })
             .collect();
+        // A payload under a directory the base holds as a link is shipped
+        // under `base-links/` and copied by nothing, so it is matched as
+        // nothing the export stages.
         let unmanaged = regular_included()
-            .filter(|f| unmanaged_file_withheld(f).is_none())
+            .filter(|f| {
+                unmanaged_file_withheld(f).is_none()
+                    && super::unmanaged::unmanaged_base_link(snap, f).is_none()
+            })
             .filter_map(|f| {
                 let key = Destination::new(&f.path).ok()?.as_str().to_owned();
                 Some((
