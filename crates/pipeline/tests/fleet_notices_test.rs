@@ -1405,3 +1405,80 @@ fn audit_names_hosts_checked_against_another_base() {
     );
     assert!(!rows.contains("`b`"), "{rows}");
 }
+
+/// Spec § 6.4 by case: a host whose base differs from the fleet's only by
+/// digest, or only by version, is listed with its own version and digest
+/// under a sentence naming the fleet's; a host whose base matches the
+/// fleet's, scanned on another day, leaves the section out.
+#[test]
+fn audit_other_base_by_what_differs() {
+    const TARGET: &str = "registry.redhat.io/rhel10/rhel-bootc:latest";
+    const OLDER: &str = "2026-12-01T10:00:00Z";
+    const NEWER: &str = "2026-12-05T10:00:00Z";
+    /// One host pair: each host's base digest and version. `b`'s
+    /// extraction is the newer, so `b`'s base is the fleet's.
+    struct Case {
+        name: &'static str,
+        a: (&'static str, &'static str),
+        b: (&'static str, &'static str),
+        /// The section's text, or `None` when it is left out.
+        expected: Option<&'static str>,
+    }
+    let cases = [
+        Case {
+            name: "digest only",
+            a: ("sha256:old", "10.2"),
+            b: ("sha256:new", "10.2"),
+            expected: Some(
+                "The fleet's base is version `10.2` at `sha256:new`, from the newest extraction. \
+                 These hosts were scanned against a different base:\n\n\
+                 | Host | Base version | Base digest |\n\
+                 |------|--------------|-------------|\n\
+                 | `a` | `10.2` | `sha256:old` |",
+            ),
+        },
+        Case {
+            name: "version only",
+            a: ("sha256:same", "10.2"),
+            b: ("sha256:same", "10.3"),
+            expected: Some(
+                "The fleet's base is version `10.3` at `sha256:same`, from the newest extraction. \
+                 These hosts were scanned against a different base:\n\n\
+                 | Host | Base version | Base digest |\n\
+                 |------|--------------|-------------|\n\
+                 | `a` | `10.2` | `sha256:same` |",
+            ),
+        },
+        Case {
+            name: "identical",
+            a: ("sha256:same", "10.2"),
+            b: ("sha256:same", "10.2"),
+            expected: None,
+        },
+    ];
+    for Case {
+        name: case,
+        a: (a_digest, a_version),
+        b: (b_digest, b_version),
+        expected,
+    } in cases
+    {
+        let merged = fleet(vec![
+            Host::new("a").base(TARGET, OLDER, a_digest, a_version),
+            Host::new("b").base(TARGET, NEWER, b_digest, b_version),
+        ]);
+        let json = merged.to_validated_json().expect("the fleet writes");
+        let merged = InspectionSnapshot::load(&json).expect("the fleet reads back");
+        let audit = audit_of(&merged);
+        match expected {
+            Some(text) => {
+                let section = audit_section(&audit, OTHER_BASE_SECTION).join("\n");
+                assert_eq!(section.trim(), text, "{case}:\n{audit}");
+            }
+            None => assert!(
+                !audit.contains(OTHER_BASE_SECTION),
+                "{case}: the section is left out:\n{audit}"
+            ),
+        }
+    }
+}
