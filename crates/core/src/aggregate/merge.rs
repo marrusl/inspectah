@@ -3188,13 +3188,19 @@ pub fn merge_scheduled_sections(
 }
 
 /// Merge SELinux sections from multiple hosts.
+///
+/// There is a section whenever there is an input, even when no input has
+/// one: its mode facts list every host, each with nothing read, so the
+/// aggregate merged again still counts each of them in a module's
+/// prevalence, as merging its hosts directly does. `None` only for no
+/// input at all.
 pub fn merge_selinux_sections(
     sections: Vec<Option<SelinuxSection>>,
     total_hosts: usize,
     hostnames: &[String],
     class: &ClassPaths,
 ) -> Option<SelinuxSection> {
-    if sections.iter().all(|s| s.is_none()) {
+    if sections.is_empty() {
         return None;
     }
 

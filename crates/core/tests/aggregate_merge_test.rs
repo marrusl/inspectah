@@ -1930,15 +1930,28 @@ fn fcontext_label(spec: &str) -> FcontextRule {
     }
 }
 
+/// Hosts with no SELinux section merge into a section that lists each
+/// with nothing read and holds nothing else; no input at all is no
+/// section.
 #[test]
 fn test_merge_selinux_sections_all_none() {
-    let result = merge_selinux_sections(
-        vec![None],
-        1,
-        &["h1".into()],
-        &inspectah_core::aggregate::merge::ClassPaths::default(),
+    let class = inspectah_core::aggregate::merge::ClassPaths::default();
+    let result = merge_selinux_sections(vec![None, None], 2, &["h1".into(), "h2".into()], &class)
+        .expect("a section naming the hosts");
+    assert_eq!(
+        fleet_modes(&result.mode),
+        [("h1".to_string(), None), ("h2".to_string(), None)]
     );
-    assert!(result.is_none());
+    assert_eq!(
+        result,
+        SelinuxSection {
+            mode: result.mode.clone(),
+            // No input read file contexts any other way.
+            fcontext_source: FcontextSource::PolicyStore,
+            ..Default::default()
+        }
+    );
+    assert!(merge_selinux_sections(vec![], 0, &[], &class).is_none());
 }
 
 /// A local module named `name` with a one-line CIL.
@@ -2597,6 +2610,44 @@ mod module_merge {
         assert_eq!(
             (prevalence.count, prevalence.total, prevalence.hosts.clone()),
             (2, 3, hosts(&["a", "c"]))
+        );
+    }
+
+    /// Hosts with no SELinux section, merged on their own, still name
+    /// themselves, so the aggregate merged again counts each of them:
+    /// `merge(merge(a, b), c)` with only C holding a module gives `1/3`,
+    /// as the direct merge of the three does, and A and B stay listed
+    /// with nothing read.
+    #[test]
+    fn an_aggregate_with_no_selinux_keeps_its_hosts() {
+        let ab = merge_selinux_sections(
+            vec![None, None],
+            2,
+            &hosts(&["a", "b"]),
+            &ClassPaths::default(),
+        );
+        let c = host(vec![module("myapp", V1)]);
+        let remerged = merge_partial(vec![ab, Some(c.clone())], &["fleet-ab", "c"]);
+        let direct = merge_partial(vec![None, None, Some(c)], &["a", "b", "c"]);
+
+        assert_eq!(remerged, direct);
+        let prevalence = remerged.custom_modules[0]
+            .aggregate
+            .as_ref()
+            .expect("prevalence");
+        assert_eq!(
+            (prevalence.count, prevalence.total, prevalence.hosts.clone()),
+            (1, 3, hosts(&["c"]))
+        );
+        let read: Vec<(Option<&str>, bool)> = remerged
+            .mode
+            .hosts()
+            .into_iter()
+            .map(|(name, host)| (name, host.booted().is_some()))
+            .collect();
+        assert_eq!(
+            read,
+            [(Some("a"), false), (Some("b"), false), (Some("c"), true)]
         );
     }
 
