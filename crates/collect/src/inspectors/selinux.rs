@@ -997,7 +997,7 @@ pub fn parse_semanage_line(line: &str) -> Option<FcontextRule> {
 // ---------------------------------------------------------------------------
 
 /// The active store's record of the port labels set with `semanage port
-/// -a`: one `portcon <protocol> <port or low-high> <context>` line each
+/// -a`: one `portcon <protocol> <port or low - high> <context>` line each
 /// (libsemanage's `ports_file.c`), under a comment header.
 pub(crate) const PORTS_LOCAL: &str = "ports.local";
 
@@ -1022,21 +1022,29 @@ pub(crate) fn parse_ports_local(text: &str) -> (Vec<SelinuxPortLabel>, Vec<usize
 }
 
 /// One `portcon` line, or `None` when it is not one libsemanage writes.
+///
+/// libsemanage writes a range as `low - high`, a space each side of the
+/// dash (`port_print` in `ports_file.c`); `low-high` is read too. Either
+/// is kept as `low-high`.
 fn parse_portcon(line: &str) -> Option<SelinuxPortLabel> {
     let fields: Vec<&str> = line.split_whitespace().collect();
-    let ["portcon", protocol, port, context] = fields.as_slice() else {
-        return None;
+    let (protocol, port, context) = match fields.as_slice() {
+        ["portcon", protocol, port, context] => (*protocol, (*port).to_string(), *context),
+        ["portcon", protocol, low, "-", high, context] => {
+            (*protocol, format!("{low}-{high}"), *context)
+        }
+        _ => return None,
     };
     let is_port = |p: &str| p.parse::<u16>().is_ok();
     let port_ok = match port.split_once('-') {
         Some((low, high)) => is_port(low) && is_port(high),
-        None => is_port(port),
+        None => is_port(&port),
     };
     let label_type = context.split(':').nth(2).filter(|t| !t.is_empty())?;
     (port_ok && protocol.chars().all(|c| c.is_ascii_lowercase()) && !protocol.is_empty()).then(
         || SelinuxPortLabel {
-            protocol: (*protocol).to_string(),
-            port: (*port).to_string(),
+            protocol: protocol.to_string(),
+            port,
             label_type: label_type.to_string(),
             disposition: Disposition::included(),
             aggregate: None,
@@ -2044,11 +2052,14 @@ SELinux fcontext                                   type               Context\n\
 portcon tcp 8081 system_u:object_r:http_port_t:s0
 portcon udp 5353 system_u:object_r:howl_port_t:s0
 portcon tcp 9000-9010 system_u:object_r:http_port_t:s0
+portcon tcp 7000 - 7010 system_u:object_r:http_port_t:s0
 portcon sctp 2905 system_u:object_r:sctp_app_port_t
 portcon tcp 70000 system_u:object_r:http_port_t:s0
 portcon tcp 80 system_u:object_r
 portcon TCP 80 system_u:object_r:http_port_t:s0
 portcon tcp 80 system_u:object_r:http_port_t:s0 extra
+portcon tcp 80 81 system_u:object_r:http_port_t:s0
+portcon tcp 80 - x system_u:object_r:http_port_t:s0
 netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
 ";
         let (labels, faults) = parse_ports_local(text);
@@ -2062,11 +2073,12 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
                 ("tcp", "8081", "http_port_t"),
                 ("udp", "5353", "howl_port_t"),
                 ("tcp", "9000-9010", "http_port_t"),
+                ("tcp", "7000-7010", "http_port_t"),
                 ("sctp", "2905", "sctp_app_port_t"),
             ]
         );
         assert!(labels.iter().all(|l| l.disposition.is_included()));
-        assert_eq!(faults, [8, 9, 10, 11, 12]);
+        assert_eq!(faults, [9, 10, 11, 12, 13, 14, 15]);
     }
 
     // ---- Test 11b: which copy of a module is in effect ----

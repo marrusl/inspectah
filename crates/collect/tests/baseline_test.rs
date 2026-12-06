@@ -1475,7 +1475,10 @@ fn base_store_local_settings() {
             ("file_contexts.subs", ok_with_stdout("/data2 /data\n")),
             (
                 "ports.local",
-                ok_with_stdout("# header\nportcon tcp 8443 system_u:object_r:http_port_t:s0\n"),
+                ok_with_stdout(
+                    "# header\nportcon tcp 8443 system_u:object_r:http_port_t:s0\n\
+                     portcon tcp 9000 - 9010 system_u:object_r:http_port_t:s0\n",
+                ),
             ),
         ],
         &[],
@@ -1515,10 +1518,19 @@ fn base_store_local_settings() {
     );
     assert_eq!(
         selinux.port_labels.into_iter().collect::<Vec<_>>(),
-        [PortLabelKey {
-            protocol: "tcp".into(),
-            port: "8443".into(),
-            label_type: "http_port_t".into(),
-        }]
+        [
+            PortLabelKey {
+                protocol: "tcp".into(),
+                port: "8443".into(),
+                label_type: "http_port_t".into(),
+            },
+            // A range as libsemanage writes it, `low - high`, is kept as
+            // `low-high`.
+            PortLabelKey {
+                protocol: "tcp".into(),
+                port: "9000-9010".into(),
+                label_type: "http_port_t".into(),
+            },
+        ]
     );
 }
