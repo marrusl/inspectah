@@ -1,0 +1,247 @@
+---
+source: crates/pipeline/tests/gate_b_golden_test.rs
+expression: "read(&export(), \"Containerfile\")"
+---
+FROM registry.redhat.io/rhel10/rhel-bootc:latest
+# Checked against RHEL 10.2 (digest sha256:c31402d782de). latest moves to each
+# new RHEL 10 minor release. verify-base.sh, after the packages, stops the
+# build if the base no longer has what this file relies on, and notes a
+# different release.
+
+# === Custom Repositories (2) ===
+COPY config/etc/yum.repos.d/ /etc/yum.repos.d/
+
+# === GPG Keys (1) ===
+COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/
+# Not copied: /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release: the base image ships it (redhat-release, unmodified on the source host)
+
+
+# === Repo-less RPM packages ===
+# Repo-less package: gateb-probe (cached RPM, no repository provenance)
+# WARNING: This package has no upstream repo and no GPG verification.
+# Pre-excluded — uncomment after verifying provenance:
+# COPY repoless-packages/gateb-probe-1.0-1.noarch.rpm /tmp/
+# RUN dnf localinstall -y /tmp/gateb-probe-1.0-1.noarch.rpm \
+#     && rm /tmp/gateb-probe-1.0-1.noarch.rpm
+# "Container Management" degraded (member excluded): members rendered individually
+# Optional members from "Container Management"
+
+# === Packages (34) ===
+COPY verify-base.sh /tmp/verify-base.sh
+RUN dnf install -y \
+    at \
+    audit \
+    audit-rules \
+    bat \
+    cockpit \
+    cronie \
+    device-mapper-multipath \
+    fd-find \
+    firewalld \
+    git \
+    grub2-efi-aa64-cdboot \
+    grub2-tools-extra \
+    htop \
+    httpd \
+    info \
+    langpacks-en \
+    man-pages \
+    nginx \
+    nmap-ncat \
+    nodejs \
+    python3-pip \
+    rsync \
+    rsyslog \
+    sssd \
+    sssd-kcm \
+    strace \
+    tcl \
+    tcpdump \
+    tmux \
+    tree \
+    tuned \
+    unzip \
+    vim-enhanced \
+    wget \
+    && dnf clean all \
+    && rm -rf \
+        /var/cache/dnf \
+        /var/lib/dnf/history* \
+        /var/log/dnf* \
+        /var/log/hawkey.log \
+        /var/log/rhsm \
+    && bash /tmp/verify-base.sh && rm /tmp/verify-base.sh
+
+# Not carried: not user-installed on the source host, and nothing this image installs needs it (13)
+#   buildah
+#   dnf-plugins-core
+#   dracut-config-rescue
+#   grubby
+#   initscripts-rename-device
+#   libsysfs
+#   lshw
+#   lsscsi
+#   parted
+#   prefixdevname
+#   rootfiles
+#   samba-core-libs
+#   samba-ndr-libs
+
+# === Service Drop-ins ===
+# 3 unit drop-in(s): override snippets for systemd units
+COPY drop-ins/etc/systemd/system/ /etc/systemd/system/
+
+# === Scheduled Tasks ===
+COPY config/etc/systemd/system/ /etc/systemd/system/
+# Local timers carried with their configuration or drop-in row (2): driftify-backup.timer, myapp-report.timer
+# Converted from cron: 4 timer(s): cron-backup-daily, cron-crontab, cron-daily-cleanup-sh, cron-appuser
+RUN systemctl enable -- \
+        cron-appuser.timer \
+        cron-backup-daily.timer \
+        cron-crontab.timer \
+        cron-daily-cleanup-sh.timer
+# FIXME: 2 at job(s) found — convert to systemd timers or cron
+#   at job: 
+#   at job: ${SHELL:-/bin/sh} << ''marcinDELIMITER0c863098''; touch /tmp/driftify-at-probe; marcinDELIMITER0c863098
+
+# === Configuration Files ===
+# 57 config file(s) captured
+
+COPY config/etc/ /etc/
+
+# === Provisioning ===
+# Not in the image: this host's identity. At provisioning:
+#   realm join (or ipa-client-install, adcli join)
+#   subscription-manager register (or rhc connect)
+#   insights-client --register (or rhc connect)
+#   deliver the private keys at deploy time
+
+# === Authentication Profile (authselect) ===
+# Profile and features from /etc/authselect/authselect.conf; authselect select writes nsswitch.conf and the PAM files from them
+RUN authselect select sssd with-faillock --force
+
+# === Systemd Unit State ===
+# FIXME: tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only.
+RUN systemctl set-default -- multi-user.target \
+ && systemctl enable -- \
+        driftify-also-member.service \
+        getty@tty2.service \
+        httpd.service \
+        nginx.service \
+        myapp-report.timer \
+ && systemctl disable -- cockpit.socket \
+ && systemctl mask -- \
+        bluetooth.service \
+        kdump.service
+# Advisory: driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded.
+#   After reading that file, add after the configuration COPY:
+#     RUN systemctl enable -- driftify-also-main.service
+# Advisory: multi-user.target.wants/driftify-static.service is a link on the source host that driftify-static.service's [Install] section there does not make (it names no link: none, only Also=, or a list a drop-in reset to empty). Not carried.
+#   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target driftify-static.service
+
+# === Language Packages ===
+# WARNING: python3 not found in RPM package list — add it before this section
+
+# WARNING: This environment contains packages with C extensions that may need
+# native compilation toolchains (gcc, python3-devel).
+# pip packages: /opt/myapp/venv (from requirements.txt, RPM-filtered)
+COPY language-packages/pip/77fce1b75e7a/requirements.txt /tmp/venv-requirements.txt
+RUN python3 -m venv /opt/myapp/venv \
+    && /opt/myapp/venv/bin/pip install -r /tmp/venv-requirements.txt \
+    && rm /tmp/venv-requirements.txt
+
+# pip packages: /opt/legacy-app/venv (from requirements.txt, RPM-filtered)
+COPY language-packages/pip/3ee13faaf2c5/requirements.txt /tmp/venv-requirements.txt
+RUN python3 -m venv --system-site-packages /opt/legacy-app/venv \
+    && /opt/legacy-app/venv/bin/pip install -r /tmp/venv-requirements.txt \
+    && rm /tmp/venv-requirements.txt
+
+# npm packages: /opt/webapp (from package-lock.json)
+COPY language-packages/npm/23f9725da273/package.json /opt/webapp/package.json
+COPY language-packages/npm/23f9725da273/package-lock.json /opt/webapp/package-lock.json
+RUN cd /opt/webapp && npm ci --production
+
+# npm global packages: /usr/local/lib/node_modules (detected via npm list -g)
+RUN npm install -g -- @angular/cli @types/node pm2 typescript
+
+
+# === Unmanaged files (no package manager provenance) ===
+# These files were copied directly from the source host. They have
+# no upstream update path and must be manually maintained.
+# Credentials in some were replaced with REDACTED_* placeholders before
+# bundling: secrets-review.md says how to supply the real values.
+COPY unmanaged/opt/legacy-app/requirements.txt /opt/legacy-app/requirements.txt
+COPY unmanaged/opt/myapp/ /opt/myapp/
+COPY unmanaged/usr/local/bin/ /usr/local/bin/
+# === Container Workloads (3) ===
+COPY quadlet/ /etc/containers/systemd/
+
+# === Compose Stacks (reference only) ===
+# === Compose stacks detected ===
+# The following compose stacks were running on the source host.
+# These are application workloads, not OS configuration.
+# See compose/ in the build context for the original files.
+#
+# Consider converting to Quadlet units — .container files under
+# /etc/containers/systemd/ that let systemd manage your container
+# workloads natively.
+#   man quadlet(5)
+#   https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html
+#   https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/building_running_and_managing_containers/porting-containers-to-systemd-using-podman
+#
+#   - /opt/myapp/docker-compose.yml (2 services)
+
+# === Ownership ===
+# Carried file ownership: 2 accounts provisioning must create at the source host's ids; getfacl is not installed, so ACLs were not checked; audit-report.md lists each.
+# /etc/ssh/sshd_config.d is 0700 on the source host and 0755 in the base. A deployed host keeps the base's first layer, which no later layer can change.
+# COPY writes every directory and file as root and drops special bits.
+# These get the source host's owner and mode back.
+RUN chown root:sssd /etc/sssd
+
+# === Kernel and Boot Configuration ===
+# Tuned profile: throughput-performance
+RUN echo "throughput-performance" > /etc/tuned/active_profile \
+    && echo "manual" > /etc/tuned/profile_mode
+
+# === Security & Access Control ===
+# FIXME: 1 custom SELinux policy module(s) not carried: permissive_rhcd_t
+# On the host, `semodule -c -E <name>` writes <name>.cil. Put each file in
+# config/selinux/ and uncomment the two lines below.
+# COPY config/selinux/ /tmp/selinux/
+# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/
+# 4 SELinux boolean(s) set persistently on the host
+RUN setsebool -P virt_use_nfs on
+RUN setsebool -P virt_sandbox_use_all_caps on
+RUN setsebool -P httpd_can_network_connect on
+RUN setsebool -P httpd_can_network_relay on
+# SELinux file contexts (1 custom rule). Labels for image content are computed
+# when bootc pulls the image, from the image's own policy under /etc/selinux, so
+# a rule only needs to be in the policy store: no restorecon at build time. Each
+# rule is a step of selinux/apply-file-contexts.sh or a FIXME below saying why
+# it could not be one. Data you restore into /var (/var/srv included) keeps the
+# labels it arrived with; run restorecon -R on it before starting the services
+# that use it.
+# selinux/apply-file-contexts.sh replays these rules; read it for what each step does.
+COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh
+RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh
+# 1 custom SELinux port label(s) detected
+RUN semanage port -a -t http_port_t -p tcp 8081
+
+# === /etc/hosts Additions ===
+# FIXME: These /etc/hosts entries need to be added to the image:
+#   192.0.2.23 app.internal app
+#   192.0.2.24 db.internal db
+
+# === Proxy Configuration ===
+# etc/profile.d/proxy.sh: export HTTP_PROXY=http://proxy.internal:3128
+# etc/profile.d/proxy.sh: export HTTPS_PROXY=http://proxy.internal:3128
+# etc/profile.d/proxy.sh: export NO_PROXY=localhost,127.0.0.1,.internal,github.com,githubusercontent.com,ghcr.io,quay.io,registry.redhat.io
+
+# === /var directory provisioning ===
+# /var directories provisioned via tmpfiles.d
+COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf
+# FIXME: confirm the base image creates /var/lib/myapp; on the host myapp.service created it and no package owns that unit; if the base does not, uncomment the next line
+#d /var/lib/myapp 0755 root root -
+
+# === Validate bootc compatibility ===
+RUN bootc container lint

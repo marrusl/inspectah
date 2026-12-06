@@ -1,0 +1,105 @@
+---
+source: crates/pipeline/tests/gate_b_golden_test.rs
+expression: "read(&export(), VERIFY_BASE)"
+---
+#!/bin/bash
+# verify-base.sh: checks that the base image in FROM still has what this
+# Containerfile relies on. inspectah wrote the Containerfile from a scan of
+# example-host and checked it against this base:
+#
+#   image    registry.redhat.io/rhel10/rhel-bootc:latest
+#   release  Red Hat Enterprise Linux 10.2
+#   digest   sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870
+#
+# It runs after the packages are installed, so it sees what they added. It
+# checks only facts that would go wrong without an error if the base
+# changed; a package dnf cannot find or a unit systemctl cannot enable fails
+# on its own line. A different release prints a note and the build goes on:
+# once you change FROM, the result is yours to judge. A wrong fact stops the
+# build and says what to do. Edit or delete any check: this script is a head
+# start, not a guarantee.
+set -euo pipefail
+
+checked_distribution=rhel
+checked_release=10.2
+
+problems_found=0
+
+report_problem() {
+    echo "verify-base.sh: $*" >&2
+    problems_found=$((problems_found + 1))
+}
+
+# Release
+#
+# Package names, accounts and paths in the Containerfile come from a RHEL
+# 10.2 base. Another release can differ in any of them.
+source /etc/os-release
+if [ "$ID" != "$checked_distribution" ] || [ "$VERSION_ID" != "$checked_release" ]; then
+    echo "verify-base.sh: note: this base is $PRETTY_NAME; the Containerfile was checked against RHEL $checked_release. Package names, accounts and paths can differ between releases."
+fi
+
+# Directories the build writes into or changes
+#
+# Each of these is a real directory in the checked base. If a base or a
+# package makes one of them a symbolic link, a COPY replaces the link with a
+# plain directory that holds only the copied files, and a chown, chmod or
+# mkdir changes whatever the link points to. Neither gives an error.
+written_directories=(
+    /etc/NetworkManager
+    /etc/NetworkManager/system-connections
+    /etc/audit
+    /etc/audit/rules.d
+    /etc/cockpit
+    /etc/containers
+    /etc/containers/systemd
+    /etc/cron.d
+    /etc/cron.daily
+    /etc/crypto-policies
+    /etc/dracut.conf.d
+    /etc/firewalld
+    /etc/firewalld/zones
+    /etc/httpd
+    /etc/httpd/conf
+    /etc/ipa
+    /etc/logrotate.d
+    /etc/modprobe.d
+    /etc/modules-load.d
+    /etc/myapp
+    /etc/nginx
+    /etc/pam.d
+    /etc/pki
+    /etc/pki/rpm-gpg
+    /etc/profile.d
+    /etc/rhsm
+    /etc/rsyslog.d
+    /etc/security
+    /etc/ssh
+    /etc/ssh/sshd_config.d
+    /etc/sssd
+    /etc/sudoers.d
+    /etc/sysconfig
+    /etc/sysconfig/network-scripts
+    /etc/sysctl.d
+    /etc/systemd
+    /etc/systemd/journald.conf.d
+    /etc/systemd/system
+    /etc/systemd/system/httpd.service.d
+    /etc/tmpfiles.d
+    /etc/tuned
+    /etc/tuned/myapp
+    /etc/yum.repos.d
+    /opt/myapp
+    /usr/local/bin
+)
+for directory in "${written_directories[@]}"; do
+    if [ -L "$directory" ]; then
+        report_problem "$directory is a symbolic link in this image, to $(readlink "$directory"). Move the export's files under it to the place the link points to, or remove them, then build again."
+    fi
+done
+
+if [ "$problems_found" -gt 0 ]; then
+    echo "verify-base.sh: $problems_found problem(s); see above." >&2
+    exit 1
+fi
+echo "verify-base.sh: this base has what the Containerfile relies on."
