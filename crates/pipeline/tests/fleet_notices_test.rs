@@ -6,6 +6,7 @@
 //! audit report).
 
 use inspectah_core::aggregate::merge_snapshots;
+use inspectah_core::baseline::{BaselineData, ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::account_name::AccountName;
@@ -256,6 +257,28 @@ impl Host {
         if rpm.leaf_dep_tree.is_null() {
             rpm.leaf_dep_tree = serde_json::json!({});
         }
+        self
+    }
+
+    /// The base this host was checked against: `target`'s image at
+    /// `digest`, release `version`, extracted at `extracted_at`.
+    fn base(mut self, target: &str, extracted_at: &str, digest: &str, version: &str) -> Self {
+        self.0.target_image = Some(TargetImageIdentity {
+            image_ref: target.into(),
+            strategy: ResolutionStrategy::OsRelease,
+        });
+        self.0.baseline = Some(BaselineData {
+            image_digest: digest.into(),
+            packages: Default::default(),
+            extracted_at: extracted_at.into(),
+            release: OsRelease {
+                version_id: version.into(),
+                ..Default::default()
+            },
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
+        });
         self
     }
 
@@ -1324,4 +1347,30 @@ fn users_tables_show_the_delivered_ids() {
         html.contains("<td>svc-a</td>\n      <td>not fixed</td>\n      <td>not fixed</td>"),
         "the HTML users row"
     );
+}
+
+/// The audit report's list of hosts whose packages were compared against
+/// a base other than the fleet's (proposal K).
+const OTHER_BASE_SECTION: &str = "### Hosts Checked Against Another Base";
+
+/// Spec § 6.4: the fleet takes its base from the newest extraction, `b`,
+/// and the audit report, rendered from the merged snapshot as written and
+/// read back, names `a`, checked against an older base, and not `b`.
+#[test]
+fn audit_names_hosts_checked_against_another_base() {
+    const TARGET: &str = "registry.redhat.io/rhel10/rhel-bootc:latest";
+    let merged = fleet(vec![
+        Host::new("a").base(TARGET, "2026-12-01T10:00:00Z", "sha256:old", "10.2"),
+        Host::new("b").base(TARGET, "2026-12-05T10:00:00Z", "sha256:new", "10.3"),
+    ]);
+    let json = merged.to_validated_json().expect("the fleet writes");
+    let merged = InspectionSnapshot::load(&json).expect("the fleet reads back");
+
+    let audit = audit_of(&merged);
+    let rows = audit_section(&audit, OTHER_BASE_SECTION).join("\n");
+    assert!(
+        rows.contains("`a`") && rows.contains("sha256:old") && rows.contains("10.2"),
+        "{audit}"
+    );
+    assert!(!rows.contains("`b`"), "{rows}");
 }

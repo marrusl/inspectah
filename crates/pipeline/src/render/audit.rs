@@ -3,7 +3,7 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
-use inspectah_core::types::aggregate::VariantSelection;
+use inspectah_core::types::aggregate::{AggregateSnapshotMeta, HostBaseline, VariantSelection};
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::config::ConfigFileKind;
 use inspectah_core::types::selinux::FcontextSource;
@@ -163,6 +163,58 @@ fn collect_group_advisories(
     advisories
 }
 
+/// A base version for a table cell: the `VERSION_ID`, or a word for none.
+fn version_cell(version_id: Option<&str>) -> String {
+    version_id.map_or_else(|| "not recorded".into(), md_code_cell)
+}
+
+/// The hosts whose packages were checked against a base other than the
+/// fleet's (spec § 6.4, proposal K): with a floating tag, hosts scanned on
+/// different days read different minors or digests, and the fleet keeps
+/// only the newest. A host that read no base is not listed; it was checked
+/// against none.
+fn render_other_base_hosts(
+    snap: &InspectionSnapshot,
+    meta: &AggregateSnapshotMeta,
+    lines: &mut Vec<String>,
+) {
+    let Some(fleet_base) = snap.baseline.as_ref().map(HostBaseline::of) else {
+        return;
+    };
+    let others: Vec<(&str, &HostBaseline)> = meta
+        .hosts
+        .iter()
+        .filter_map(|host| Some((host.name.as_str(), host.baseline.as_ref()?)))
+        .filter(|(_, base)| **base != fleet_base)
+        .collect();
+    if others.is_empty() {
+        return;
+    }
+    lines.push(String::new());
+    lines.push("### Hosts Checked Against Another Base".into());
+    lines.push(String::new());
+    lines.push(format!(
+        "The fleet's base is version {} at {}, from the newest extraction. \
+         These hosts were scanned against a different base:",
+        fleet_base
+            .version_id
+            .as_deref()
+            .map_or_else(|| "not recorded".into(), md_code),
+        md_code(&fleet_base.image_digest),
+    ));
+    lines.push(String::new());
+    lines.push("| Host | Base version | Base digest |".into());
+    lines.push("|------|--------------|-------------|".into());
+    for (name, base) in others {
+        lines.push(format!(
+            "| {} | {} | {} |",
+            md_code_cell(name),
+            version_cell(base.version_id.as_deref()),
+            md_code_cell(&base.image_digest),
+        ));
+    }
+}
+
 /// Render the audit report markdown from a snapshot.
 ///
 /// `uploads` are the uploads the export proved, which decide what installs
@@ -197,6 +249,8 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
                 lines.push(format!("- {}", md_code(hostname)));
             }
         }
+
+        render_other_base_hosts(snap, meta, &mut lines);
 
         if !meta.section_host_counts.is_empty() {
             lines.push(String::new());

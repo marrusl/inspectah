@@ -269,6 +269,33 @@ pub struct HostRecord {
     /// `hostname`, which is `name`.
     #[serde(default)]
     pub meta: BTreeMap<String, serde_json::Value>,
+    /// The base this host's packages were checked against, or `None` for
+    /// a host whose scan read no base. The merged snapshot keeps one
+    /// `baseline`, so this is the only record of a host whose base was
+    /// another minor or digest.
+    pub baseline: Option<HostBaseline>,
+}
+
+/// The release and digest of the base one host was checked against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostBaseline {
+    /// The base's `VERSION_ID`, or `None` when its os-release has none.
+    pub version_id: Option<String>,
+    /// The digest of the base image the scan extracted.
+    pub image_digest: String,
+}
+
+impl HostBaseline {
+    /// The release and digest of `baseline`. An empty `VERSION_ID` reads
+    /// as absent, so a base with no version never compares equal to one
+    /// whose version is the empty string.
+    pub fn of(baseline: &crate::baseline::BaselineData) -> Self {
+        let version_id = &baseline.release.version_id;
+        Self {
+            version_id: (!version_id.is_empty()).then(|| version_id.clone()),
+            image_digest: baseline.image_digest.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

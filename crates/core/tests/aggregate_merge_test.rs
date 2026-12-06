@@ -6159,3 +6159,161 @@ fn merge_rpm_ghost_paths_union() {
         ["/etc/sssd", "/opt/app/state", "/usr/local/share/app"]
     );
 }
+
+// ===========================================================================
+// One baseline input for a fleet: the newest extraction aimed at the target
+// ===========================================================================
+
+mod one_baseline_input {
+    use inspectah_core::aggregate::merge_snapshots;
+    use inspectah_core::baseline::{BaselineData, ResolutionStrategy, TargetImageIdentity};
+    use inspectah_core::snapshot::InspectionSnapshot;
+    use inspectah_core::types::aggregate::HostBaseline;
+    use inspectah_core::types::os::OsRelease;
+    use inspectah_core::types::rpm::RpmSection;
+
+    const TARGET: &str = "registry.redhat.io/rhel10/rhel-bootc:latest";
+    const OTHER_TARGET: &str = "registry.redhat.io/rhel9/rhel-bootc:latest";
+
+    /// A host aimed at `target`, whose base was extracted at `extracted_at`
+    /// with `digest` and release `version`, or a host with no base at all.
+    fn host(name: &str, target: &str, base: Option<(&str, &str, &str)>) -> InspectionSnapshot {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot
+            .meta
+            .insert("hostname".into(), serde_json::json!(name));
+        snapshot.os_release = Some(OsRelease {
+            version_id: "10.2".into(),
+            ..Default::default()
+        });
+        snapshot.target_image = Some(TargetImageIdentity {
+            image_ref: target.into(),
+            strategy: ResolutionStrategy::OsRelease,
+        });
+        snapshot.rpm = Some(RpmSection {
+            base_image: Some(target.into()),
+            baseline_package_names: base.map(|(_, digest, _)| vec![format!("pkg-{digest}")]),
+            ..Default::default()
+        });
+        snapshot.baseline = base.map(|(extracted_at, digest, version)| BaselineData {
+            image_digest: digest.into(),
+            packages: Default::default(),
+            extracted_at: extracted_at.into(),
+            release: OsRelease {
+                version_id: version.into(),
+                ..Default::default()
+            },
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
+        });
+        let json = snapshot.to_validated_json().expect("the host writes");
+        InspectionSnapshot::load(&json).expect("the host reads back")
+    }
+
+    /// `a`, first by name, holds the older extraction.
+    fn older_first() -> Vec<InspectionSnapshot> {
+        vec![
+            host(
+                "a",
+                TARGET,
+                Some(("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
+            ),
+            host(
+                "b",
+                TARGET,
+                Some(("2026-12-05T10:00:00Z", "sha256:new", "10.3")),
+            ),
+        ]
+    }
+
+    #[test]
+    fn baseline_from_newest_extraction() {
+        let (facts, _) = merge_snapshots(older_first(), None, None).expect("the hosts merge");
+        let rows = facts.rows();
+        assert_eq!(
+            rows.baseline.as_ref().map(|b| b.image_digest.as_str()),
+            Some("sha256:new")
+        );
+        assert_eq!(
+            rows.rpm
+                .as_ref()
+                .and_then(|r| r.baseline_package_names.clone()),
+            Some(vec!["pkg-sha256:new".to_string()])
+        );
+    }
+
+    #[test]
+    fn other_target_never_chosen() {
+        let hosts = vec![
+            host(
+                "a",
+                TARGET,
+                Some(("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
+            ),
+            host(
+                "b",
+                TARGET,
+                Some(("2026-12-02T10:00:00Z", "sha256:mid", "10.2")),
+            ),
+            host(
+                "c",
+                OTHER_TARGET,
+                Some(("2026-12-05T10:00:00Z", "sha256:other", "9.8")),
+            ),
+        ];
+        let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+        let rows = facts.rows();
+        assert_eq!(
+            rows.target_image.as_ref().map(|t| t.image_ref.as_str()),
+            Some(TARGET)
+        );
+        assert_eq!(
+            rows.baseline.as_ref().map(|b| b.image_digest.as_str()),
+            Some("sha256:mid")
+        );
+        assert_eq!(
+            rows.rpm
+                .as_ref()
+                .and_then(|r| r.baseline_package_names.clone()),
+            Some(vec!["pkg-sha256:mid".to_string()])
+        );
+    }
+
+    #[test]
+    fn host_records_keep_each_base() {
+        let mut hosts = older_first();
+        hosts.push(host("c", TARGET, None));
+        let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+        let meta = facts
+            .rows()
+            .aggregate_meta
+            .as_ref()
+            .expect("aggregate meta");
+        let bases: Vec<(&str, Option<HostBaseline>)> = meta
+            .hosts
+            .iter()
+            .map(|h| (h.name.as_str(), h.baseline.clone()))
+            .collect();
+        assert_eq!(
+            bases,
+            vec![
+                (
+                    "a",
+                    Some(HostBaseline {
+                        version_id: Some("10.2".into()),
+                        image_digest: "sha256:old".into(),
+                    })
+                ),
+                (
+                    "b",
+                    Some(HostBaseline {
+                        version_id: Some("10.3".into()),
+                        image_digest: "sha256:new".into(),
+                    })
+                ),
+                ("c", None),
+            ]
+        );
+    }
+}

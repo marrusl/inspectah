@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use crate::baseline::{ResolutionStrategy, TargetImageIdentity};
 use crate::snapshot::{HOSTNAME_OVERRIDE_SOURCE, InspectionSnapshot, SCHEMA_VERSION};
 use crate::types::aggregate::{
-    AggregatePrevalence, AggregateSnapshotMeta, HostNameSource, HostRecord, PrevalenceZone,
+    AggregatePrevalence, AggregateSnapshotMeta, HostBaseline, HostNameSource, HostRecord,
+    PrevalenceZone,
 };
 use crate::types::completeness::{Completeness, InspectorId};
 use crate::types::redaction::RedactionState;
@@ -46,7 +47,8 @@ pub fn classify_zone(prevalence: &AggregatePrevalence) -> PrevalenceZone {
 }
 
 /// One metadata record per host, in canonical host order (spec § 6.11):
-/// the host's label, how its name was obtained and the rest of its `meta`.
+/// the host's label, how its name was obtained, the rest of its `meta`
+/// and the release and digest of the base it was checked against.
 fn host_records(
     identities: &[HostIdentity],
     labels: &[String],
@@ -76,6 +78,7 @@ fn host_records(
                     .filter(|(key, _)| key.as_str() != "hostname")
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect(),
+                baseline: snap.baseline.as_ref().map(HostBaseline::of),
             }
         })
         .collect()
@@ -124,8 +127,10 @@ pub fn merge_snapshots(
     // Snapshot-level field merging
     let (target_image, baseline_provisional) =
         select_target_image(&sorted_snapshots, target_image_override);
-    let baseline = select_baseline(&sorted_snapshots, &target_image);
-    let baseline_host_idx = find_baseline_host_idx(&sorted_snapshots, &target_image);
+    let baseline_host_idx = target_image
+        .as_ref()
+        .and_then(|target| select_baseline_input(&sorted_snapshots, &target.image_ref));
+    let baseline = baseline_host_idx.and_then(|idx| sorted_snapshots[idx].baseline.clone());
     let completeness = merge_completeness(&sorted_snapshots);
 
     let aggregate_meta = AggregateSnapshotMeta {
@@ -481,43 +486,32 @@ fn select_target_image(
     )
 }
 
-/// Select baseline data from the input whose target_image matches the selected one.
+/// The one input a fleet takes its base facts from: among the inputs whose
+/// target reference is `target` and that have a `baseline`, the newest
+/// `extracted_at`, a tie to the lower host (inputs are in canonical host
+/// order). Both the aggregate's `baseline` and the RPM baseline fields come
+/// from this index, so they describe the same base. With a floating tag
+/// such as `:latest`, hosts scanned on different days read different bases,
+/// and the newest is the one a build would pull.
 ///
-/// Uses the first match (sorted by hostname, since inputs are pre-sorted).
-fn select_baseline(
-    snapshots: &[InspectionSnapshot],
-    selected_target: &Option<TargetImageIdentity>,
-) -> Option<crate::baseline::BaselineData> {
-    let target = selected_target.as_ref()?;
-
-    snapshots
+/// An `extracted_at` that does not parse as RFC 3339 sorts before every
+/// one that does.
+fn select_baseline_input(inputs: &[InspectionSnapshot], target: &str) -> Option<usize> {
+    inputs
         .iter()
-        .find(|s| {
-            s.target_image
-                .as_ref()
-                .map(|ti| ti.image_ref == target.image_ref)
-                .unwrap_or(false)
-                && s.baseline.is_some()
+        .enumerate()
+        .filter_map(|(idx, snap)| {
+            let aimed = snap.target_image.as_ref()?.image_ref == target;
+            let baseline = snap.baseline.as_ref().filter(|_| aimed)?;
+            let extracted = time::OffsetDateTime::parse(
+                &baseline.extracted_at,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .ok();
+            Some((extracted, std::cmp::Reverse(idx)))
         })
-        .and_then(|s| s.baseline.clone())
-}
-
-/// Find the index of the first sorted host whose target_image matches the
-/// selected one and has baseline data. This is the host whose RPM baseline
-/// fields should be used in the merged output.
-fn find_baseline_host_idx(
-    snapshots: &[InspectionSnapshot],
-    selected_target: &Option<TargetImageIdentity>,
-) -> Option<usize> {
-    let target = selected_target.as_ref()?;
-
-    snapshots.iter().position(|s| {
-        s.target_image
-            .as_ref()
-            .map(|ti| ti.image_ref == target.image_ref)
-            .unwrap_or(false)
-            && s.baseline.is_some()
-    })
+        .max()
+        .map(|(_, std::cmp::Reverse(idx))| idx)
 }
 
 /// Merge completeness across all snapshots.
@@ -687,57 +681,56 @@ mod tests {
         assert!(!provisional);
     }
 
-    #[test]
-    fn test_select_baseline_matching() {
-        let mut s1 = InspectionSnapshot::new();
-        s1.target_image = Some(TargetImageIdentity {
-            image_ref: "quay.io/rhel:9.4".into(),
+    /// A snapshot aimed at `target` whose base was extracted at `extracted_at`.
+    fn aimed(target: &str, extracted_at: &str) -> InspectionSnapshot {
+        let mut snap = InspectionSnapshot::new();
+        snap.target_image = Some(TargetImageIdentity {
+            image_ref: target.into(),
             strategy: ResolutionStrategy::OsRelease,
         });
-        s1.baseline = Some(crate::baseline::BaselineData {
+        snap.baseline = Some(crate::baseline::BaselineData {
             image_digest: "sha256:abc".into(),
             packages: std::collections::HashMap::new(),
-            extracted_at: "2026-01-01T00:00:00Z".into(),
+            extracted_at: extracted_at.into(),
             release: Default::default(),
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
         });
-
-        let target = Some(TargetImageIdentity {
-            image_ref: "quay.io/rhel:9.4".into(),
-            strategy: ResolutionStrategy::OsRelease,
-        });
-
-        let baseline = select_baseline(&[s1], &target);
-        assert!(baseline.is_some());
-        assert_eq!(baseline.unwrap().image_digest, "sha256:abc");
+        snap
     }
 
+    /// One table case: inputs as (target, extracted at), and the index
+    /// expected to be chosen.
+    type BaselineInputCase<'a> = (&'a [(&'a str, &'a str)], Option<usize>);
+
+    /// Which input is chosen, table-driven.
     #[test]
-    fn test_select_baseline_no_match() {
-        let mut s1 = InspectionSnapshot::new();
-        s1.target_image = Some(TargetImageIdentity {
-            image_ref: "quay.io/rhel:9.3".into(),
-            strategy: ResolutionStrategy::OsRelease,
-        });
-        s1.baseline = Some(crate::baseline::BaselineData {
-            image_digest: "sha256:abc".into(),
-            packages: std::collections::HashMap::new(),
-            extracted_at: "2026-01-01T00:00:00Z".into(),
-            release: Default::default(),
-            accounts: Default::default(),
-            paths: Default::default(),
-            installs_weak_deps: true,
-        });
-
-        let target = Some(TargetImageIdentity {
-            image_ref: "quay.io/rhel:9.4".into(),
-            strategy: ResolutionStrategy::OsRelease,
-        });
-
-        let baseline = select_baseline(&[s1], &target);
-        assert!(baseline.is_none());
+    fn test_select_baseline_input() {
+        const T: &str = "quay.io/rhel:9.4";
+        const OTHER: &str = "quay.io/rhel:9.3";
+        let cases: [BaselineInputCase; 5] = [
+            (&[(T, "2026-01-01T00:00:00Z")], Some(0)),
+            (&[(OTHER, "2026-01-01T00:00:00Z")], None),
+            (
+                &[(T, "2026-01-01T00:00:00Z"), (T, "2026-01-02T00:00:00Z")],
+                Some(1),
+            ),
+            // A tie goes to the lower host.
+            (
+                &[(T, "2026-01-02T00:00:00Z"), (T, "2026-01-02T00:00:00Z")],
+                Some(0),
+            ),
+            // An unreadable date loses to any readable one.
+            (&[(T, "not a date"), (T, "2026-01-01T00:00:00Z")], Some(1)),
+        ];
+        for (inputs, expected) in cases {
+            let snaps: Vec<_> = inputs.iter().map(|(t, at)| aimed(t, at)).collect();
+            assert_eq!(select_baseline_input(&snaps, T), expected, "{inputs:?}");
+        }
+        let mut no_base = aimed(T, "2026-01-01T00:00:00Z");
+        no_base.baseline = None;
+        assert_eq!(select_baseline_input(&[no_base], T), None);
     }
 
     #[test]
@@ -1135,6 +1128,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), serde_json::json!(v)))
                 .collect(),
+            baseline: None,
         };
         assert_eq!(
             meta.hosts,
