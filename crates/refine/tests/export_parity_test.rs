@@ -2548,6 +2548,65 @@ mod ownership {
         assert_eq!(delivery(&cli_snap), "provisioning");
     }
 
+    /// Containerfile simplification spec § 7.5: files carried under a
+    /// directory the base holds as a link are staged under `base-links/`
+    /// at their recorded modes in both exports, though no `COPY` reads
+    /// them and the ownership plan does not carry them.
+    #[test]
+    fn base_link_files_keep_their_recorded_modes() {
+        const LINKED_PRIVATE: &str = "/etc/linked/private.conf";
+        const LINKED_SCRIPT: &str = "/etc/linked/run.sh";
+        let mut snap = scanned();
+        let files = &mut snap.config.as_mut().expect("the config section").files;
+        files.push(config(LINKED_PRIVATE));
+        files.push(config(LINKED_SCRIPT));
+        let ownership = snap.ownership.as_mut().expect("the ownership section");
+        for (path, mode) in [(LINKED_PRIVATE, 0o600), (LINKED_SCRIPT, 0o755)] {
+            ownership.paths.insert(
+                Destination::new(path).expect("path"),
+                record(root(), mode, None),
+            );
+        }
+        snap.baseline = Some(BaselineData {
+            image_digest: "sha256:test".into(),
+            packages: HashMap::new(),
+            extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: [(
+                Destination::new("/etc/linked").expect("path"),
+                inspectah_core::baseline::BasePath::DirectoryLink {
+                    target: "/usr/share/linked".into(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            installs_weak_deps: true,
+        });
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cli = members(&cli_tarball(&snap, dir.path()));
+        let (export, _) = refine_tarball(&imported(&snap), dir.path());
+        let refine = members(&export);
+        for (label, members) in [("CLI tarball", &cli), ("refine download", &refine)] {
+            assert!(
+                !members.contains_key(&format!("config{LINKED_PRIVATE}")),
+                "{label}: nothing under the link is in config/"
+            );
+            for (path, mode) in [(LINKED_PRIVATE, 0o600), (LINKED_SCRIPT, 0o755)] {
+                let member = format!("base-links{path}");
+                let staged = members
+                    .get(&member)
+                    .unwrap_or_else(|| panic!("{label}: {member} is staged"))
+                    .0;
+                assert_eq!(
+                    staged, mode,
+                    "{label}: {member} is mode {staged:o}, recorded {mode:o}"
+                );
+            }
+        }
+    }
+
     /// § 10.1 T16, refine half: a `0600` config file is a `0600` member of
     /// the refine download.
     #[test]

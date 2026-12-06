@@ -32,7 +32,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use super::ownership::OwnershipPlan;
+use super::ownership::{OwnershipPlan, withheld_file_mode};
 use super::safety::{
     BareWord, KernelArg, has_line_break_or_control, operator_kargs, standalone_spelling,
 };
@@ -1493,11 +1493,10 @@ pub fn write_config_tree(
         stager.write(&root, &rel, &write.content, mode)?;
     }
     // A file under a base link is staged where no COPY reads it, so the
-    // Containerfile's FIXME can say where it is (spec § 7.5).
+    // Containerfile's FIXME can say where it is (spec § 7.5). The
+    // ownership plan does not carry it, so it keeps its recorded mode.
     for (dest, write) in &staged.under_base_links {
-        let mode = modes
-            .get(dest.as_str())
-            .map_or(GENERATED_FILE_MODE, |m| u32::from(m.bits()));
+        let mode = u32::from(withheld_file_mode(snap, dest).bits());
         stager.write(
             &output_dir.join(BASE_LINKS_DIR),
             Path::new(dest.relative()),

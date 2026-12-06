@@ -740,6 +740,25 @@ pub struct ImageUsers {
     pub preserved_hash: bool,
 }
 
+/// The mode a file withheld under a base link is staged with under
+/// `base-links/`: the permission bits the scan recorded for `source`,
+/// narrowed by its clamp, or [`UNKNOWN_FILE_MODE`] when nothing usable
+/// was recorded. No special bit is staged. The file is not in the image,
+/// so it is not in the include set and
+/// [`OwnershipPlan::staged_file_modes`] has no entry for it; this keeps
+/// its mode for the `COPY` a user writes (containerfile simplification
+/// spec § 7.5).
+pub(crate) fn withheld_file_mode(snap: &InspectionSnapshot, source: &Destination) -> Mode {
+    let bits = match snap.ownership.as_ref().and_then(|s| s.paths.get(source)) {
+        Some(PathRecord::File {
+            host: Ownership::Recorded { mode, .. },
+            clamp,
+        }) => clamp.map_or(*mode, |c| c.mode).bits(),
+        _ => UNKNOWN_FILE_MODE,
+    };
+    mode_of(bits & PERMISSION_BITS)
+}
+
 /// `bits` as a [`Mode`]. Every caller passes bits already masked to
 /// `0o7777`.
 fn mode_of(bits: u16) -> Mode {
