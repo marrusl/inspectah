@@ -44,9 +44,9 @@ use super::fleet_notices::AccountComment;
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, named_unit_owners, not_carried_packages};
 use super::ownership::{
-    AccountPlan, BlockEntry, FallbackCause, Namespace, NoticeRow, OwnershipPlan,
-    PACKAGE_SYSUSERS_DIR, PlannedKind, PlannedPath, SnapshotScope, Subject, Uncreatable, VarLine,
-    VarLineKind,
+    AccountPlan, CommandSubjects, DirectoryCommands, FallbackCause, InstallStep, Namespace,
+    NoticeRow, OwnershipPlan, PACKAGE_SYSUSERS_DIR, PlannedKind, PlannedPath, SnapshotScope,
+    Subject, Uncreatable, VarLine, VarLineKind,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -196,23 +196,30 @@ fn render_containerfile_inner(
         &super::fleet_notices::account_comments(snap),
     ));
     let verify_base = renders_verify_base(snap);
-    let (package_lines, verified_in_install) =
-        packages_section_lines(snap, original_includes, render_ctx, verify_base);
-    lines.extend(package_lines);
-    // With no install line, `verify-base.sh` runs in a `RUN` of its own
-    // where the install would be, before any later COPY (spec § 7.2).
-    if verify_base && !verified_in_install {
-        lines.extend(section(
-            "Base Image Check",
-            vec![
-                VERIFY_BASE_COPY.to_string(),
-                format!("RUN {VERIFY_BASE_CALL}"),
-            ],
-        ));
+    let directory_commands = install_directory_commands(&ownership);
+    let (mut package_lines, installs) = packages_section_lines(
+        snap,
+        original_includes,
+        render_ctx,
+        verify_base,
+        &directory_commands,
+    );
+    // The directories an early `COPY` would create first are made just
+    // before the first of those COPY lines (spec § 7.4).
+    if let Some(run) = early_directory_run(&ownership) {
+        let at = package_lines
+            .iter()
+            .position(|l| l.starts_with("COPY config/"))
+            .unwrap_or(0);
+        package_lines.insert(at, run);
     }
-    // The carried directories, after the packages so none of theirs is
-    // claimed, and before the first COPY that writes into one (§ 5.3).
-    lines.extend(directory_section_lines(&ownership));
+    lines.extend(package_lines);
+    // With no install line, `verify-base.sh` and the directory commands
+    // run in one `RUN` where the install would be, before any later COPY
+    // (spec § 7.2, § 7.4).
+    if !installs {
+        lines.extend(base_check_lines(verify_base, directory_commands));
+    }
 
     // bootc label for ostree-desktops base images
     if matches!(snap.system_type, SystemType::RpmOstree | SystemType::Bootc)
@@ -837,7 +844,7 @@ fn place_gpg_keys(included: &[&RepoFile], staged: &StagedWrites<'_>) -> GpgPlace
 /// What the `COPY` lines before the packages write: whole trees (the
 /// repository directory and the GPG key directories) and single files
 /// (keys at the top level). Each creates its destination and any missing
-/// parent at `0755 root:root`, in a layer before the directory block.
+/// parent at `0755 root:root`, in a layer before the install `RUN`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EarlyCopies {
     pub(crate) trees: Vec<CopiedTree>,
@@ -913,21 +920,22 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     copies
 }
 
-/// The packages sections, and whether the package install `RUN` ends
-/// with the `verify-base.sh` call: it does when `verify_base` is set and
-/// there is an install line.
+/// The packages sections, and whether there is a package install `RUN`.
+/// That `RUN` ends with the `verify-base.sh` call when `verify_base` is
+/// set, then `directory_commands` (spec § 7.2, § 7.4).
 fn packages_section_lines(
     snap: &InspectionSnapshot,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
     verify_base: bool,
+    directory_commands: &[String],
 ) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
-    let mut verified_in_install = false;
+    let mut installs = false;
 
     let rpm = match &snap.rpm {
         Some(rpm) => rpm,
-        None => return (lines, verified_in_install),
+        None => return (lines, installs),
     };
 
     // Partial leaf authority indicator for aggregate snapshots
@@ -1504,20 +1512,26 @@ fn packages_section_lines(
         if let Some(banner) = crb.banner() {
             pkg_body.push(banner);
         }
+        // After the packages and their cleanup, so the check sees what
+        // they added, and before the directory commands, so a link a
+        // package made stops the build before one acts through it (spec
+        // § 7.2). The directory commands stay in the packages' layer
+        // (§ 7.4).
+        let mut tail: Vec<&str> = Vec::new();
         if verify_base {
-            // After the packages and their cleanup, so the check sees what
-            // they added (spec § 7.2).
             pkg_body.push(VERIFY_BASE_COPY.to_string());
-            let mut install = dnf_install_lines(&names, &crb);
+            tail.push(VERIFY_BASE_CALL);
+        }
+        tail.extend(directory_commands.iter().map(String::as_str));
+        let mut install = dnf_install_lines(&names, &crb);
+        for command in tail {
             if let Some(last) = install.last_mut() {
                 last.push_str(" \\");
             }
-            install.push(format!("    && {VERIFY_BASE_CALL}"));
-            pkg_body.extend(install);
-            verified_in_install = true;
-        } else {
-            pkg_body.extend(dnf_install_lines(&names, &crb));
+            install.push(format!("    && {command}"));
         }
+        pkg_body.extend(install);
+        installs = true;
         lines.extend(section(
             &format!("Packages ({})", install_names.len()),
             pkg_body,
@@ -1583,7 +1597,7 @@ fn packages_section_lines(
         }
     }
 
-    (lines, verified_in_install)
+    (lines, installs)
 }
 
 /// The `# Not carried:` block: a header with the reason and count, then
@@ -3246,75 +3260,76 @@ fn group_paths<'a, K: PartialEq>(
     groups
 }
 
-/// The directory block's comment.
-const DIRECTORY_COMMENT: [&str; 3] = [
-    "# Carried directories, made with their owner and mode before any COPY",
-    "# writes into them: a deployed bootc host keeps a directory's owner and",
-    "# mode from the first image layer that holds it.",
-];
-
-/// The mode the directory block gives an ancestor it makes: a parent
-/// with no record had `0755 root:root` on the host.
-const ANCESTOR_DIRECTORY_MODE: &str = "00755";
-
-/// The command that makes one directory of the directory block. Every
-/// directory it makes gets `chown -h`, `root:root` included, since a
-/// directory made under a setgid parent takes the parent's group, and a
-/// five-digit `chmod`, which clears the setgid it inherits too.
-fn block_entry_command(entry: &BlockEntry) -> ShellCommand {
-    match entry {
-        BlockEntry::Ancestor(path) => {
-            let p = path.as_str();
-            vec![format!(
-                "if [ ! -e {p} ]; then mkdir {p} && chown -h root:root {p} && chmod {ANCESTOR_DIRECTORY_MODE} {p}; fi"
-            )]
-        }
-        BlockEntry::Held(dir) => {
-            let p = dir.path.as_str();
-            vec![format!(
-                "if [ ! -e {p} ]; then mkdir {p} && chown -h {}:{} {p} && chmod {DIRECTORY_MODE_PREFIX}{} {p}; fi",
-                dir.owner, dir.group, dir.mode
-            )]
-        }
-        BlockEntry::Planned(dir) => {
-            let p = dir.path.as_str();
-            vec![
-                format!("if [ -e {p} ]; then \\"),
-                format!(
-                    "      echo \"inspectah: {p} is already in the image, so a deployed host keeps the owner and mode of the layer that made it\"; \\"
-                ),
-                "    else \\".to_string(),
-                format!(
-                    "      mkdir {p} && chown -h {}:{} {p} && chmod {DIRECTORY_MODE_PREFIX}{} {p}; \\",
-                    dir.owner, dir.group, dir.mode
-                ),
-                "    fi".to_string(),
-            ]
-        }
+/// The `RUN` that stands where the install `RUN` would end when there is
+/// none: the `verify-base.sh` call when the render writes the script,
+/// then the directory commands.
+fn base_check_lines(verify_base: bool, directory_commands: Vec<String>) -> Vec<String> {
+    let mut commands: Vec<ShellCommand> = Vec::new();
+    let mut body = Vec::new();
+    if verify_base {
+        body.push(VERIFY_BASE_COPY.to_string());
+        commands.push(vec![VERIFY_BASE_CALL.to_string()]);
     }
+    commands.extend(directory_commands.into_iter().map(|c| vec![c]));
+    if commands.is_empty() {
+        return Vec::new();
+    }
+    body.extend(run_chain(commands));
+    let header = if verify_base {
+        "Base Image Check"
+    } else {
+        "Carried Directories"
+    };
+    section(header, body)
 }
 
-/// The directory block (§ 5.3), right after the packages: one `RUN` that
-/// makes each directory the image lacks, parents first, with `chown -h` and a five-digit
-/// `chmod`, so this layer is the first to hold it. A planned directory
-/// the image already holds is named in the build output and left alone.
-/// Every line comes from the plan; a directory the token set refuses is a
-/// `# FIXME:`.
-fn directory_section_lines(plan: &OwnershipPlan) -> Vec<String> {
-    let block = &plan.directories;
-    let mut body = Vec::new();
-    if !block.entries.is_empty() {
-        let commands: Vec<ShellCommand> = block.entries.iter().map(block_entry_command).collect();
-        body.extend(DIRECTORY_COMMENT.map(str::to_string));
-        body.extend(run_chain(commands));
-    }
-    for dest in &block.refused {
-        body.push(format!(
-            "# FIXME: directory {} is not made here: the path cannot be named in a build instruction, so a deployed host gets the owner and mode of the layer that first holds it",
-            language_packages::sanitize_for_comment(dest.as_str())
-        ));
-    }
-    section("Carried Directories", body)
+/// The command that makes one directory at its final owner, group and
+/// mode. `install -d` sets all three on a directory that exists too, and
+/// `-g` and the five-digit mode replace a group and setgid bit it would
+/// inherit from a setgid parent.
+fn make_directory_command(dir: &DirectoryCommands, subjects: &CommandSubjects) -> String {
+    format!(
+        "install -d -o {} -g {} -m {DIRECTORY_MODE_PREFIX}{} {}",
+        subjects.owner,
+        subjects.group,
+        dir.mode,
+        dir.path.as_str()
+    )
+}
+
+/// The `RUN` before the first early `COPY` (spec § 7.4): each directory
+/// that `COPY` would create first and that needs making, parents first.
+fn early_directory_run(plan: &OwnershipPlan) -> Option<String> {
+    let commands: Vec<String> = plan
+        .directory_commands()
+        .values()
+        .filter_map(|dir| {
+            let subjects = dir.before_early_copy.as_ref()?;
+            Some(make_directory_command(dir, subjects))
+        })
+        .collect();
+    (!commands.is_empty()).then(|| format!("RUN {}", commands.join(" && ")))
+}
+
+/// The directory commands that end the install `RUN`, after
+/// `verify-base.sh`, parents first (spec § 7.4): `install -d` for a
+/// directory nothing in the image creates, and `chown` then a five-digit
+/// `chmod` for one an installed package creates at other metadata. Each
+/// is one line, without its `&&`.
+fn install_directory_commands(plan: &OwnershipPlan) -> Vec<String> {
+    plan.directory_commands()
+        .values()
+        .filter_map(|dir| match dir.in_install.as_ref()? {
+            InstallStep::Make(subjects) => Some(make_directory_command(dir, subjects)),
+            InstallStep::Fix(subjects) => {
+                let p = dir.path.as_str();
+                Some(format!(
+                    "chown {}:{} {p} && chmod {DIRECTORY_MODE_PREFIX}{} {p}",
+                    subjects.owner, subjects.group, dir.mode
+                ))
+            }
+        })
+        .collect()
 }
 
 /// The ownership block, after the users block: one `RUN` of guards for
@@ -10198,695 +10213,6 @@ mod account_block_tests {
                 .into_iter()
                 .map(str::to_string)
                 .collect()
-        }
-
-        /// § 5.3's directory block: carried directories made, with their
-        /// owner and mode, in the first layer that holds them.
-        mod directory_block_tests {
-            use super::*;
-            use crate::render::ownership::{DirectoryHolder, FirstLayerCause};
-            use crate::render::ownership_notice::OwnershipNotice;
-            use inspectah_core::types::rpm::{FileOwnershipEntry, RepoFile};
-
-            /// The comment the directory `RUN` opens with.
-            const DIRS_MARKER: &str =
-                "# Carried directories, made with their owner and mode before any";
-            const DIRS_HEADER: &str = "# === Carried Directories ===";
-
-            impl Host {
-                /// `package` ships `paths`, as `rpm -qa` lists them.
-                fn ships(mut self, package: &str, paths: &[&str]) -> Self {
-                    self.snap
-                        .rpm
-                        .as_mut()
-                        .expect("rpm")
-                        .file_ownership
-                        .push(FileOwnershipEntry {
-                            package_name: package.into(),
-                            paths: paths.iter().map(|p| p.to_string()).collect(),
-                        });
-                    self
-                }
-
-                /// The base image's package names.
-                fn base(mut self, packages: &[&str]) -> Self {
-                    self.snap.rpm.as_mut().expect("rpm").baseline_package_names =
-                        Some(packages.iter().map(|p| p.to_string()).collect());
-                    self
-                }
-            }
-
-            /// A base whose `filesystem` package ships `/etc` and `/opt`.
-            fn based() -> Host {
-                Host::new()
-                    .base(&["filesystem", "sudo"])
-                    .ships("filesystem", &["/etc", "/opt"])
-            }
-
-            fn appsvc() -> AccountRef {
-                named("appsvc", 985)
-            }
-
-            fn with_appsvc(host: Host) -> Host {
-                host.group("appsvc", 985)
-                    .user("appsvc", 985, appsvc(), "/var/lib/appsvc")
-            }
-
-            fn dir_run(output: &str) -> Vec<&str> {
-                run_after(output, DIRS_MARKER)
-            }
-
-            fn first_layer_rows(host: &Host) -> Vec<NoticeRow> {
-                host.plan()
-                    .rows
-                    .into_iter()
-                    .filter(|r| matches!(r, NoticeRow::FirstLayerDirectory { .. }))
-                    .collect()
-            }
-
-            fn audit_rows(host: &Host) -> String {
-                OwnershipNotice::of(&host.plan())
-                    .markdown_lines()
-                    .join("\n")
-            }
-
-            /// A planned directory's command: made and set when the image
-            /// lacks it, named in the build output otherwise.
-            fn planned(path: &str, owner: &str, mode: &str) -> Vec<String> {
-                vec![
-                    format!(" && if [ -e {path} ]; then \\"),
-                    format!(
-                        "      echo \"inspectah: {path} is already in the image, so a deployed host keeps the owner and mode of the layer that made it\"; \\"
-                    ),
-                    "    else \\".to_string(),
-                    format!(
-                        "      mkdir {path} && chown -h {owner} {path} && chmod {mode} {path}; \\"
-                    ),
-                    "    fi \\".to_string(),
-                ]
-            }
-
-            /// A held directory's command: made and set at its planned
-            /// owner and mode only when the package that ships it did not
-            /// create it.
-            fn held(path: &str, owner: &str, mode: &str) -> String {
-                format!(
-                    " && if [ ! -e {path} ]; then mkdir {path} && chown -h {owner} {path} && chmod {mode} {path}; fi \\"
-                )
-            }
-
-            /// An ancestor's command: made `0755 root:root` when missing.
-            fn ancestor(path: &str) -> String {
-                format!(
-                    " && if [ ! -e {path} ]; then mkdir {path} && chown -h root:root {path} && chmod 00755 {path}; fi \\"
-                )
-            }
-
-            /// `run` as rendered, with the opening `RUN ` written as the
-            /// ` && ` of a continued command and the last line's missing
-            /// ` \` added, so the expected lines can be built from the
-            /// helpers above.
-            fn continued(run: &[&str]) -> Vec<String> {
-                run.iter()
-                    .enumerate()
-                    .map(|(i, l)| {
-                        let l = match l.strip_prefix("RUN ") {
-                            Some(rest) if i == 0 => format!(" && {rest}"),
-                            _ => l.to_string(),
-                        };
-                        if l.ends_with('\\') {
-                            l
-                        } else {
-                            format!("{l} \\")
-                        }
-                    })
-                    .collect()
-            }
-
-            fn certain_rows(host: &Host) -> Vec<NoticeRow> {
-                first_layer_rows(host)
-                    .into_iter()
-                    .filter(|r| {
-                        matches!(r, NoticeRow::FirstLayerDirectory { cause, .. } if cause.is_certain())
-                    })
-                    .collect()
-            }
-
-            fn maybe_base(path: &str, package: Option<&str>) -> NoticeRow {
-                NoticeRow::FirstLayerDirectory {
-                    path: ExportPath::parse(path).expect("path"),
-                    cause: FirstLayerCause::MaybeBase {
-                        package: package.map(str::to_string),
-                    },
-                }
-            }
-
-            /// The block sits after the package install and before the
-            /// first `COPY` after it. Parents come first; an ancestor with
-            /// no record is made `0755 root:root` when missing; a planned
-            /// directory is made and set when the image lacks it, and
-            /// named and left when the image holds it. No RPM ships either
-            /// planned directory, so each gets a conditional row.
-            #[test]
-            fn placed_after_packages_parents_first() {
-                let host = with_appsvc(
-                    based()
-                        .config(
-                            "/etc/appsvc/secret.conf",
-                            "token = x\n",
-                            appsvc(),
-                            appsvc(),
-                            0o600,
-                        )
-                        .dir("/etc/appsvc", appsvc(), appsvc(), 0o750)
-                        .unmanaged("/opt/app/lost/f", root(), root(), 0o644)
-                        .dir("/opt/app/lost", root(), root(), 0o700),
-                );
-                let output = render(&host);
-                let mut expected = planned("/etc/appsvc", "appsvc:appsvc", "00750");
-                expected.push(ancestor("/opt/app"));
-                expected.extend(planned("/opt/app/lost", "root:root", "00700"));
-                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
-                let header = output.find(DIRS_HEADER).expect("the block");
-                let install = output.find("dnf install").expect("packages");
-                let first_copy = install
-                    + output[install..]
-                        .find("\nCOPY ")
-                        .expect("a COPY after the packages");
-                assert!(install < header && header < first_copy, "{output}");
-                assert!(
-                    output.find("# === System Accounts ===").expect("accounts") < header,
-                    "{output}"
-                );
-                // The ownership block still sets them: the COPY resets an
-                // existing directory's mode in the image.
-                let run = ownership_run(&output);
-                assert!(
-                    run.iter().any(|l| l.contains("chmod 00750 /etc/appsvc")),
-                    "{}",
-                    run.join("\n")
-                );
-                assert_eq!(
-                    first_layer_rows(&host),
-                    vec![
-                        maybe_base("/etc/appsvc", None),
-                        maybe_base("/opt/app/lost", None)
-                    ]
-                );
-                let audit = audit_rows(&host);
-                assert!(
-                    audit.lines().any(|l| l.starts_with("- `/etc/appsvc` (directory): ")
-                        && l.contains("if the base image already holds this directory, a deployed host keeps the base's owner and mode")),
-                    "{audit}"
-                );
-                assert!(
-                    output.contains("2 directories a deployed host gets at the image's owner and mode only if the base image lacks them"),
-                    "{output}"
-                );
-            }
-
-            /// A directory made under a setgid parent takes the parent's
-            /// group, so every directory the block makes gets `chown -h`,
-            /// `root:root` included, and a five-digit `chmod` that clears
-            /// the setgid it inherits.
-            #[test]
-            fn made_under_a_setgid_parent() {
-                let host = based()
-                    .ships("bind", &["/opt/shared"])
-                    .unmanaged("/opt/shared/f", root(), named("appgrp", 970), 0o640)
-                    .dir("/opt/shared", root(), named("appgrp", 970), 0o2775)
-                    .unmanaged("/opt/shared/priv/f", root(), root(), 0o600)
-                    .dir("/opt/shared/priv", root(), root(), 0o750)
-                    .unmanaged("/opt/shared/a/b/f", root(), root(), 0o600)
-                    .dir("/opt/shared/a/b", root(), root(), 0o700)
-                    .group("appgrp", 970);
-                let output = render(&host);
-                let mut expected = vec![
-                    held("/opt/shared", "root:appgrp", "02775"),
-                    ancestor("/opt/shared/a"),
-                ];
-                expected.extend(planned("/opt/shared/a/b", "root:root", "00700"));
-                expected.extend(planned("/opt/shared/priv", "root:root", "00750"));
-                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
-                // The package's 2775 parent is left to it when it exists,
-                // with a row.
-                assert_eq!(
-                    certain_rows(&host),
-                    vec![NoticeRow::FirstLayerDirectory {
-                        path: ExportPath::parse("/opt/shared").expect("path"),
-                        cause: FirstLayerCause::Held(DirectoryHolder::Package {
-                            package: "bind".into()
-                        }),
-                    }]
-                );
-            }
-
-            /// A GPG key directory outside the standard one is copied
-            /// before the packages: that `COPY` makes the carried
-            /// directory first, so the block leaves it and a row says a
-            /// deployed host keeps the `COPY`'s `0755 root:root`.
-            #[test]
-            fn earlier_copy_directory_gets_a_row() {
-                let mut host = based().dir("/opt/custom/keys", root(), root(), 0o700);
-                host.snap
-                    .rpm
-                    .as_mut()
-                    .expect("rpm")
-                    .gpg_keys
-                    .push(RepoFile {
-                        path: "/opt/custom/keys/signing-key.asc".into(),
-                        content: "key-data".into(),
-                        disposition: Disposition::included(),
-                        ..Default::default()
-                    });
-                let output = render(&host);
-                let copy = output
-                    .find("COPY config/opt/custom/keys/ /opt/custom/keys/")
-                    .expect("the key directory is copied");
-                let install = output.find("dnf install").expect("packages");
-                assert!(copy < install, "{output}");
-                assert!(!output.contains(DIRS_HEADER), "{output}");
-                assert!(
-                    ownership_run(&output)
-                        .iter()
-                        .any(|l| l.contains("chmod 00700 /opt/custom/keys")),
-                    "{output}"
-                );
-                assert_eq!(
-                    first_layer_rows(&host),
-                    vec![NoticeRow::FirstLayerDirectory {
-                        path: ExportPath::parse("/opt/custom/keys").expect("path"),
-                        cause: FirstLayerCause::EarlierCopy,
-                    }]
-                );
-                let audit = audit_rows(&host);
-                assert!(
-                    audit
-                        .lines()
-                        .any(|l| l.starts_with("- `/opt/custom/keys` (directory): ")
-                            && l.contains("a deployed host keeps 0755 root:root from that COPY")),
-                    "{audit}"
-                );
-            }
-
-            /// A directory row names the layer that holds it first: a base
-            /// package, then a `COPY` before the packages, then an installed
-            /// package. A key directory an installed package also ships is
-            /// the early `COPY`'s, since that layer comes first; one a base
-            /// package ships stays the base's.
-            #[test]
-            fn earlier_copy_comes_before_an_installed_package() {
-                let mut host = based()
-                    .dir("/opt/custom/keys", root(), root(), 0o700)
-                    .dir("/etc/pki/vendor", root(), root(), 0o700)
-                    .ships("bind", &["/opt/custom/keys"])
-                    .ships("sudo", &["/etc/pki/vendor"]);
-                for path in [
-                    "/opt/custom/keys/signing-key.asc",
-                    "/etc/pki/vendor/key.asc",
-                ] {
-                    host.snap
-                        .rpm
-                        .as_mut()
-                        .expect("rpm")
-                        .gpg_keys
-                        .push(RepoFile {
-                            path: path.into(),
-                            content: "key-data".into(),
-                            disposition: Disposition::included(),
-                            ..Default::default()
-                        });
-                }
-                let output = render(&host);
-                assert!(!output.contains(DIRS_HEADER), "{output}");
-                assert_eq!(
-                    first_layer_rows(&host),
-                    vec![
-                        NoticeRow::FirstLayerDirectory {
-                            path: ExportPath::parse("/etc/pki/vendor").expect("path"),
-                            cause: FirstLayerCause::Held(DirectoryHolder::Base {
-                                package: "sudo".into(),
-                            }),
-                        },
-                        NoticeRow::FirstLayerDirectory {
-                            path: ExportPath::parse("/opt/custom/keys").expect("path"),
-                            cause: FirstLayerCause::EarlierCopy,
-                        },
-                    ]
-                );
-            }
-
-            /// A `COPY` of a key directory makes only the directories its
-            /// staged source holds. Below `/opt/vendor`, copied for its key,
-            /// a planned directory that holds only unmanaged files is not in
-            /// that source: a later `COPY` would make it, so the block
-            /// does. A directory the staged source does hold, a config
-            /// directory below the copied `/etc/pki/vendor`, is the early
-            /// `COPY`'s.
-            #[test]
-            fn earlier_copy_covers_only_staged_directories() {
-                let mut host = based()
-                    .unmanaged("/opt/vendor/private/data", root(), root(), 0o600)
-                    .dir("/opt/vendor/private", root(), root(), 0o700)
-                    .config(
-                        "/etc/pki/vendor/conf.d/x.conf",
-                        "x\n",
-                        root(),
-                        root(),
-                        0o640,
-                    )
-                    .dir("/etc/pki/vendor/conf.d", root(), root(), 0o750);
-                for key in ["/opt/vendor/key.asc", "/etc/pki/vendor/key.asc"] {
-                    host.snap
-                        .rpm
-                        .as_mut()
-                        .expect("rpm")
-                        .gpg_keys
-                        .push(RepoFile {
-                            path: key.into(),
-                            content: "key-data".into(),
-                            disposition: Disposition::included(),
-                            ..Default::default()
-                        });
-                }
-                let output = render(&host);
-                let install = output.find("dnf install").expect("packages");
-                for copy in [
-                    "COPY config/opt/vendor/ /opt/vendor/",
-                    "COPY config/etc/pki/vendor/ /etc/pki/vendor/",
-                ] {
-                    assert!(output.find(copy).expect(copy) < install, "{output}");
-                }
-                let run = continued(&dir_run(&output));
-                let mut made = vec![ancestor("/opt/vendor")];
-                made.extend(planned("/opt/vendor/private", "root:root", "00700"));
-                assert!(
-                    run.windows(made.len()).any(|w| w == made.as_slice()),
-                    "{}",
-                    run.join("\n")
-                );
-                assert!(
-                    !run.iter().any(|l| l.contains("/etc/pki/vendor/conf.d")),
-                    "{}",
-                    run.join("\n")
-                );
-                assert_eq!(
-                    first_layer_rows(&host),
-                    vec![
-                        NoticeRow::FirstLayerDirectory {
-                            path: ExportPath::parse("/etc/pki/vendor/conf.d").expect("path"),
-                            cause: FirstLayerCause::EarlierCopy,
-                        },
-                        maybe_base("/opt/vendor/private", None),
-                    ]
-                );
-            }
-
-            /// A directory a package the image installs ships is left to
-            /// the package when it exists: still set by the ownership
-            /// block, and a row says a deployed host keeps the package's.
-            /// A package that only lists it (`%ghost`) does not create it,
-            /// and the scan's RPM data cannot tell, so the block makes it
-            /// at its planned owner and mode when the image lacks it, never
-            /// at `0755 root:root`, and the row says so. A directory below
-            /// it is made after it.
-            #[test]
-            fn package_owned_directory_excluded_with_row() {
-                let host = based()
-                    .ships("bind", &["/etc/named"])
-                    .config(
-                        "/etc/named/zone.conf",
-                        "zone {};\n",
-                        root(),
-                        named("named", 25),
-                        0o640,
-                    )
-                    .dir("/etc/named", root(), named("named", 25), 0o750)
-                    .config(
-                        "/etc/named/keys/k.conf",
-                        "key {};\n",
-                        root(),
-                        named("named", 25),
-                        0o640,
-                    )
-                    .dir("/etc/named/keys", root(), named("named", 25), 0o700)
-                    .group("named", 25);
-                let output = render(&host);
-                let mut expected = vec![held("/etc/named", "root:named", "00750")];
-                expected.extend(planned("/etc/named/keys", "root:named", "00700"));
-                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
-                let ownership = ownership_run(&output);
-                assert!(
-                    ownership
-                        .iter()
-                        .any(|l| l.contains("chmod 00750 /etc/named")),
-                    "{}",
-                    ownership.join("\n")
-                );
-                assert_eq!(
-                    certain_rows(&host),
-                    vec![NoticeRow::FirstLayerDirectory {
-                        path: ExportPath::parse("/etc/named").expect("path"),
-                        cause: FirstLayerCause::Held(DirectoryHolder::Package {
-                            package: "bind".into()
-                        }),
-                    }]
-                );
-                let audit = audit_rows(&host);
-                assert!(
-                    audit
-                        .lines()
-                        .any(|l| l.starts_with("- `/etc/named` (directory): ")
-                            && l.contains("`bind`")
-                            && l.contains("the package's owner and mode")
-                            && l.ends_with(
-                                "; if the package does not create it, the build makes it \
-                                 with the image's owner and mode"
-                            )),
-                    "{audit}"
-                );
-                assert!(
-                    output.contains(
-                        "1 directory a deployed host does not get at the image's owner and mode"
-                    ),
-                    "{output}"
-                );
-            }
-
-            /// A package-held directory with nothing planned below it is
-            /// made at its planned owner and mode when the package did not
-            /// create it, too: otherwise the `COPY` of its file would make
-            /// it `0755 root:root`.
-            #[test]
-            fn package_owned_leaf_directory_made_only_when_missing() {
-                let host = based()
-                    .ships("bind", &["/etc/named"])
-                    .config(
-                        "/etc/named/zone.conf",
-                        "zone {};\n",
-                        root(),
-                        named("named", 25),
-                        0o640,
-                    )
-                    .dir("/etc/named", root(), named("named", 25), 0o750)
-                    .group("named", 25);
-                let output = render(&host);
-                let expected = vec![held("/etc/named", "root:named", "00750")];
-                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
-            }
-
-            /// A directory the base ships keeps the base's metadata on a
-            /// deployed host whatever a later layer does: not made, still
-            /// set in the image, with a row.
-            #[test]
-            fn base_held_directory_excluded_with_row() {
-                let host = based()
-                    .ships("sudo", &["/etc/sudoers.d"])
-                    .config(
-                        "/etc/sudoers.d/ops",
-                        "ops ALL=(ALL) ALL\n",
-                        root(),
-                        root(),
-                        0o440,
-                    )
-                    .dir("/etc/sudoers.d", root(), root(), 0o750);
-                let output = render(&host);
-                assert!(!output.contains(DIRS_HEADER), "{output}");
-                assert!(
-                    ownership_run(&output)
-                        .iter()
-                        .any(|l| l.contains("chmod 00750 /etc/sudoers.d")),
-                    "{output}"
-                );
-                assert_eq!(
-                    first_layer_rows(&host),
-                    vec![NoticeRow::FirstLayerDirectory {
-                        path: ExportPath::parse("/etc/sudoers.d").expect("path"),
-                        cause: FirstLayerCause::Held(DirectoryHolder::Base {
-                            package: "sudo".into()
-                        }),
-                    }]
-                );
-                let audit = audit_rows(&host);
-                assert!(
-                    audit
-                        .lines()
-                        .any(|l| l.starts_with("- `/etc/sudoers.d` (directory): ")
-                            && l.contains("`sudo`")
-                            && l.contains("the base image's owner and mode")),
-                    "{audit}"
-                );
-            }
-
-            /// With no base package set, a directory a package the image
-            /// does not install ships may be the base's: the block makes
-            /// it only when missing, and a row names the package.
-            #[test]
-            fn unknown_base_made_when_missing_with_row() {
-                let host = Host::new()
-                    .ships("sudo", &["/etc/sudoers.d"])
-                    .config(
-                        "/etc/sudoers.d/ops",
-                        "ops ALL=(ALL) ALL\n",
-                        root(),
-                        root(),
-                        0o440,
-                    )
-                    .dir("/etc/sudoers.d", root(), root(), 0o750);
-                let output = render(&host);
-                let mut expected = vec![ancestor("/etc")];
-                expected.extend(planned("/etc/sudoers.d", "root:root", "00750"));
-                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
-                assert_eq!(
-                    first_layer_rows(&host),
-                    vec![maybe_base("/etc/sudoers.d", Some("sudo"))]
-                );
-            }
-
-            /// A refused directory is a `# FIXME:` in the block and is not
-            /// made; nothing else names it.
-            #[test]
-            fn refused_directory_fixme() {
-                let host = based().unmanaged("/opt/it's/x", root(), root(), 0o640).dir(
-                    "/opt/it's",
-                    root(),
-                    root(),
-                    0o700,
-                );
-                let output = render(&host);
-                let section = &output[output.find(DIRS_HEADER).expect("the block")..];
-                let section = &section[..section.find("\n\n").unwrap_or(section.len())];
-                assert_eq!(
-                    section
-                        .lines()
-                        .filter(|l| l.starts_with("# FIXME: "))
-                        .collect::<Vec<_>>(),
-                    vec![
-                        "# FIXME: directory /opt/it''s is not made here: the path cannot be named in a build instruction, so a deployed host gets the owner and mode of the layer that first holds it"
-                    ],
-                    "{output}"
-                );
-                assert!(!section.lines().any(|l| l.starts_with("RUN ")), "{output}");
-                assert!(
-                    !output.lines().any(|l| !l.starts_with('#')
-                        && l.contains("it's")
-                        && (l.contains("mkdir") || l.contains("chmod"))),
-                    "{output}"
-                );
-            }
-
-            /// A local user the users block creates later is written by the
-            /// number it gets there, since the name does not resolve yet.
-            #[test]
-            fn users_block_account_by_number() {
-                let host = based()
-                    .local_user("alice", 1001, 1001)
-                    .delivery(LocalUserDelivery::Image)
-                    .unmanaged(
-                        "/opt/alice/notes",
-                        named("alice", 1001),
-                        named("alice", 1001),
-                        0o600,
-                    )
-                    .dir(
-                        "/opt/alice",
-                        named("alice", 1001),
-                        named("alice", 1001),
-                        0o700,
-                    );
-                let output = render(&host);
-                let run = dir_run(&output);
-                assert!(
-                    run.contains(
-                        &"      mkdir /opt/alice && chown -h 1001:1001 /opt/alice && chmod 00700 /opt/alice; \\"
-                    ),
-                    "{}",
-                    run.join("\n")
-                );
-                assert!(
-                    ownership_run(&output)
-                        .iter()
-                        .any(|l| l.contains("chown -h alice:alice /opt/alice")),
-                    "{output}"
-                );
-                assert!(certain_rows(&host).is_empty());
-            }
-
-            /// A local user the users block creates with no `-u` has no
-            /// number yet: the block leaves that subject `root`, and a row
-            /// says a deployed host has root for the owner.
-            #[test]
-            fn users_block_account_without_uid_stays_root() {
-                let mut host = based()
-                    .delivery(LocalUserDelivery::Image)
-                    .unmanaged(
-                        "/opt/bob/notes",
-                        named("bob", 1002),
-                        named("bob", 1002),
-                        0o600,
-                    )
-                    .dir("/opt/bob", named("bob", 1002), named("bob", 1002), 0o700)
-                    .user("bob", 1002, named("bob", 1002), "/home/bob")
-                    .group("bob", 1002);
-                host.snap
-                    .users_groups
-                    .as_mut()
-                    .expect("users section")
-                    .users
-                    .push(json!({
-                        "name": "bob", "gid": 1002,
-                        "home": "/home/bob", "shell": "/bin/bash",
-                        "primary_group": "bob", "group_gids": {"bob": 1002},
-                        "supplementary_groups": []
-                    }));
-                let output = render(&host);
-                let run = dir_run(&output);
-                assert!(
-                    run.contains(
-                        &"      mkdir /opt/bob && chown -h root:1002 /opt/bob && chmod 00700 /opt/bob; \\"
-                    ),
-                    "{}",
-                    run.join("\n")
-                );
-                assert_eq!(
-                    certain_rows(&host),
-                    vec![NoticeRow::FirstLayerDirectory {
-                        path: ExportPath::parse("/opt/bob").expect("path"),
-                        cause: FirstLayerCause::LateAccount {
-                            namespace: Namespace::User,
-                            name: name("bob"),
-                        },
-                    }]
-                );
-                let audit = audit_rows(&host);
-                assert!(
-                    audit
-                        .lines()
-                        .any(|l| l.starts_with("- `/opt/bob` (directory): ")
-                            && l.contains("a deployed host has root for its owner")),
-                    "{audit}"
-                );
-            }
         }
     }
 }

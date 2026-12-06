@@ -229,8 +229,10 @@ pub struct VerifyBase {
     pub digest: String,
     /// The host, or the fleet, the Containerfile was written from.
     pub scanned_host: String,
-    /// Every directory a `COPY` after the install writes into, with each
-    /// directory above it up to its carried root ([`link_checked`]).
+    /// Every directory a `COPY` after the install writes into, a link-only
+    /// directory's `mkdir -p` makes, or an install `RUN` directory command
+    /// names, with each directory above it up to its carried root
+    /// ([`link_checked`]).
     pub written_directories: BTreeSet<String>,
     /// The ids the script checks; no id section when empty.
     pub account_checks: AccountChecks,
@@ -255,7 +257,10 @@ impl VerifyBase {
             checked_release: release.version_id.clone(),
             digest: baseline.image_digest.clone(),
             scanned_host: scanned_host(snap),
-            written_directories: written_directories(snap),
+            written_directories: written_directories(snap)
+                .into_iter()
+                .chain(install_operands(&plan))
+                .collect(),
             account_checks: AccountChecks::of(&plan, SnapshotScope::of(snap)),
         })
     }
@@ -542,7 +547,28 @@ fn written_directories(snap: &InspectionSnapshot) -> BTreeSet<String> {
     for (dir, files) in super::unmanaged::directory_copy_destinations(snap) {
         dirs.extend(link_checked(&[&dir], &files));
     }
+    // A link-only directory's `mkdir -p` makes it and follows a link above
+    // it, whether or not a `COPY` writes there.
+    for dir in super::unmanaged::link_directory_destinations(snap) {
+        dirs.extend(link_checked(&[&dir], &[&dir]));
+    }
     dirs
+}
+
+/// Every operand of a directory command in the install `RUN`, which runs
+/// after the script, with each directory above it ([`link_checked`]): an
+/// `install -d`, `chown` or `chmod` acts through a link a package made at
+/// or above its operand. The commands before an early `COPY` run before
+/// the install and get no check of their own (spec § 7.2 check 1).
+fn install_operands(plan: &OwnershipPlan) -> BTreeSet<String> {
+    plan.directory_commands()
+        .values()
+        .filter(|dir| dir.in_install.is_some())
+        .flat_map(|dir| {
+            let path = dir.path.as_str();
+            link_checked(&[path], &[path])
+        })
+        .collect()
 }
 
 /// The directories a command or `COPY` acts through when it writes

@@ -363,6 +363,29 @@ pub(crate) fn directory_copy_destinations(snap: &InspectionSnapshot) -> Vec<(Str
         .collect()
 }
 
+/// The directory each `RUN mkdir -p` of [`unmanaged_file_lines`] makes for
+/// a link no `COPY` carries, for `verify-base.sh`'s list: `mkdir -p`
+/// follows a link above its operand as `COPY` does.
+pub(crate) fn link_directory_destinations(snap: &InspectionSnapshot) -> Vec<String> {
+    let Some(section) = &snap.unmanaged_files else {
+        return Vec::new();
+    };
+    let included = rendered_files(section);
+    let copies = directory_copies(&included);
+    let mut dirs: Vec<String> = Vec::new();
+    for copy in &copies {
+        let made = copy.symlinks.iter().any(|file| {
+            !file.link_target.is_empty()
+                && !is_copied(&copies, file)
+                && symlink_refusal(file).is_none()
+        });
+        if made && !dirs.contains(&copy.dir) {
+            dirs.push(copy.dir.clone());
+        }
+    }
+    dirs
+}
+
 /// Render Containerfile lines for unmanaged files.
 ///
 /// Groups files by parent directory for readability.

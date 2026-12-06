@@ -914,8 +914,8 @@ fn account_creation_honors_the_pinned_id_with_a_minority_first_host() {
     );
 
     // Image delivery: the users block creates both at 1001, with the
-    // comment above each; the early directory block owns the carried
-    // directory by the same number.
+    // comment above each. The accounts phase runs before any directory
+    // command, so the carried directory is made by name.
     let containerfile = render_containerfile(&image, None, None);
     let lines: Vec<&str> = containerfile.lines().collect();
     let useradd = line_with(&lines, &["RUN useradd -M -u 1001 -g appsvc", " appsvc"])
@@ -933,8 +933,8 @@ fn account_creation_honors_the_pinned_id_with_a_minority_first_host() {
         "# The group appsvc has different ids"
     ));
     assert!(
-        line_with(&lines, &["1001:1001", "/etc/appsvc"]).is_some(),
-        "the directory owned by 1001:\n{containerfile}"
+        line_with(&lines, &["install -d -o appsvc -g appsvc", "/etc/appsvc"]).is_some(),
+        "the directory made by name:\n{containerfile}"
     );
     for wrong in ["-u 2001", "-g 2001", "2001:"] {
         assert!(
@@ -1026,8 +1026,8 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
         "{containerfile}"
     );
     // Its directory is never owned by 3001. The accounts phase made
-    // svc-a before the directory block runs (decision 58), so that block
-    // names it, with no row saying it comes later.
+    // svc-a before any directory command runs (decision 58), so the
+    // command names it, with no row saying it comes later.
     assert!(
         !lines
             .iter()
@@ -1035,7 +1035,7 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
         "{containerfile}"
     );
     assert!(
-        containerfile.contains("mkdir /etc/svc-a && chown -h svc-a:svc-a /etc/svc-a"),
+        containerfile.contains("install -d -o svc-a -g svc-a -m 00750 /etc/svc-a"),
         "{containerfile}"
     );
     let audit = audit_of(&image);

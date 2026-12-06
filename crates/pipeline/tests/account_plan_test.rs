@@ -465,7 +465,7 @@ impl Export {
     }
 
     /// The `chown -h` words of every line that names `path`: the
-    /// directory block's and the ownership block's.
+    /// directory commands' and the ownership block's.
     fn chowns_of(&self, path: &str) -> Vec<String> {
         self.containerfile
             .lines()
@@ -890,8 +890,8 @@ fn primary_group_creator_not_in_image_falls_back() {
 // ── Decision order ──────────────────────────────────────────────────
 
 /// A local user and its group the base already holds plan `InBase`
-/// before the local arm: chowned by name everywhere, the directory block
-/// included, with no numeric check and no fallback, under either
+/// before the local arm: chowned by name everywhere, the directory
+/// commands included, with no numeric check and no fallback, under either
 /// delivery.
 #[test]
 fn local_account_in_base_plans_in_base() {

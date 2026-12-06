@@ -1877,3 +1877,27 @@ fn the_unowned_walk_never_opens_a_special_file() {
     let paths: Vec<&str> = section.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, vec!["/etc/app.conf"]);
 }
+
+/// `rpm -Va` prints a directory's line with no file marker. Each entry
+/// flagged `U`, `G` or `M` is kept with its flags, so the render can tell a
+/// package directory whose owner, group or mode differs from the
+/// package's (containerfile simplification spec § 7.4).
+#[test]
+fn rpm_va_keeps_directory_metadata_flags() {
+    let output = ".M.......    /etc/nginx/conf.d\n\
+                  .....U...    /opt/vendor\n\
+                  ......G..    /etc/shared\n";
+    let entries = parse_rpm_va(output, &[]);
+    let got: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|e| (e.path.as_str(), e.flags.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("/etc/nginx/conf.d", ".M......."),
+            ("/opt/vendor", ".....U..."),
+            ("/etc/shared", "......G.."),
+        ]
+    );
+}

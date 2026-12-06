@@ -18,13 +18,17 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use inspectah_core::baseline::BasePath;
+use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::destination::Destination;
-use inspectah_core::types::nonrpm::FileType;
+use inspectah_core::types::nonrpm::{FileType, UnmanagedFile};
+use inspectah_core::types::os::SystemType;
 use inspectah_core::types::ownership::{
     ACL_TOOL, AccountRef, AccountSource, CAPABILITY_TOOL, ClampReason, Detection, GroupLookup,
     HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, TmpfilesLine, UserLookup,
 };
+use inspectah_core::types::rpm::is_rpm_va_failed_warning;
 use inspectah_core::types::storage::{
     ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirectory,
     is_tmpfiles_fragment_in,
@@ -89,6 +93,14 @@ const AUDIT_REPORT: &str = "audit-report.md";
 const UNKNOWN_FILE_MODE: u16 = 0o600;
 /// The mode a directory falls back to when its ownership is not known.
 const UNKNOWN_DIR_MODE: u16 = 0o700;
+/// The mode every first writer but a package gives a directory it
+/// creates: a single-file `COPY`, `mkdir -p` and `install -d`'s parents.
+const ROOT_DIRECTORY_MODE: u16 = 0o755;
+/// The `rpm -V` flag positions that report a directory's mode, owner and
+/// group differing from the package's (`SM5DLUGTP`).
+const RPM_VA_MODE_FLAG: (usize, char) = (1, 'M');
+const RPM_VA_USER_FLAG: (usize, char) = (5, 'U');
+const RPM_VA_GROUP_FLAG: (usize, char) = (6, 'G');
 
 /// Where a system user goes when the host's home or shell is not a path
 /// the export may write.
@@ -476,7 +488,7 @@ impl PlannedPath {
     }
 
     /// Whether the ownership block writes this path's [`image_mode`]
-    /// with `chmod`: every directory, which the directory block still
+    /// with `chmod`: every directory, which the ownership block still
     /// writes whatever mode the tarball stages it at, and a file whose mode the staged tree cannot carry, a special bit
     /// (restored after `chown`, which clears setuid and setgid) or no
     /// owner read bit (staged with `u+r` so a rootless build can read
@@ -631,9 +643,10 @@ pub enum NoticeRow {
     },
     /// A planned directory a deployed host does not get at the plan's
     /// owner and mode: bootc keeps a directory's metadata from the first
-    /// image layer that holds it (§ 5.3), and here that layer is not the
-    /// directory block's, or the block cannot name an account yet. The
-    /// image is still right: the ownership block sets it.
+    /// image layer that holds it (§ 5.3), and here the directory command
+    /// in that layer cannot name an account yet, or the plan cannot tell
+    /// whether that layer already matches. The image is still right: the
+    /// ownership block sets it.
     FirstLayerDirectory {
         path: ExportPath,
         cause: FirstLayerCause,
@@ -649,58 +662,42 @@ pub enum NoticeRow {
     },
 }
 
-/// A package that ships a carried directory and so holds it in the image
-/// before the directory block runs, by the scan's RPM data: a deployed
-/// host keeps that layer's owner and mode.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DirectoryHolder {
-    /// A package in the base image ships it. A base-held directory keeps
-    /// the base's metadata whatever a later layer does.
-    Base { package: String },
-    /// A package the image installs ships it, so it exists before the
-    /// directory block, at the package's metadata.
-    Package { package: String },
-}
-
 /// Why a deployed host may not get a planned directory's owner and mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirstLayerCause {
-    /// A package holds it in an earlier layer; the block leaves it.
-    Held(DirectoryHolder),
-    /// A `COPY` before the packages makes it first, at `0755 root:root`,
-    /// which a deployed host keeps; the block leaves it.
-    EarlierCopy,
-    /// No package the image gets ships it, so only the build can tell
-    /// whether the base already holds it: the block makes and sets it when
-    /// the image lacks it, and otherwise says so and leaves it. `package`
-    /// names one that ships it when the image does not install it and the
-    /// base's package set is unknown.
-    MaybeBase { package: Option<String> },
-    /// The users block creates this local account after the directory
-    /// block, with no fixed id, so the block leaves the subject `root`.
-    /// Never in a fleet's accounts phase, which creates it first.
+    /// A directory command that first holds the directory runs before the
+    /// account exists, so it writes `root` for the subject: the users block
+    /// creates this local account after the packages with no fixed id
+    /// (`package` is `None`; never in a fleet's accounts phase, which
+    /// creates it first), or a package the build installs creates it and
+    /// the command runs before an early `COPY` (§ 7.11).
     LateAccount {
         namespace: Namespace,
         name: AccountName,
+        package: Option<String>,
     },
+    /// A package the build installs ships the directory, and the scan has
+    /// no `rpm -Va` to compare the host's owner and mode with the
+    /// package's, so they are taken to match and nothing corrects it.
+    NotCompared { package: String },
 }
 
 impl FirstLayerCause {
     /// Whether the cause settles that a deployed host differs from the
-    /// image, rather than depending on what the base image holds.
+    /// image, rather than depending on what was not compared.
     pub fn is_certain(&self) -> bool {
-        !matches!(self, Self::MaybeBase { .. })
+        !matches!(self, Self::NotCompared { .. })
     }
 }
 
-/// An owner or group field of the directory block's `chown -h`.
+/// An owner or group field of a directory command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockAccount {
     /// Id 0: written as `root`, so a directory made under a setgid parent
     /// does not keep the parent's group.
     Root,
-    /// The account exists when the block runs: the base or the accounts
-    /// block made it, or a fleet's accounts phase.
+    /// The account exists when the command runs: the base, a sysusers
+    /// declaration, a package or a fleet's accounts phase made it.
     Name(AccountName),
     /// A provisioned or directory account, or a local account the users
     /// block creates later at this id.
@@ -717,60 +714,99 @@ impl std::fmt::Display for BlockAccount {
     }
 }
 
-/// One planned directory the directory block makes and sets.
+/// A directory's owner, group and mode. Owner and group compare by id.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlockDirectory {
-    pub path: ExportPath,
-    pub owner: BlockAccount,
-    pub group: BlockAccount,
-    /// The plan's full image mode, special bits included.
+pub struct Metadata {
+    pub owner: AccountRef,
+    pub group: AccountRef,
+    /// The full mode, special bits included.
     pub mode: Mode,
 }
 
-/// One directory of the directory block, in the order it is made.
+impl Metadata {
+    /// Whether this is `root:root 0755`, what every first writer but a
+    /// package gives a directory it creates.
+    fn is_root_default(&self) -> bool {
+        self.owner.id() == 0 && self.group.id() == 0 && self.mode.bits() == ROOT_DIRECTORY_MODE
+    }
+
+    /// Whether `other` has the same owner id, group id and mode.
+    fn same_as(&self, other: &Metadata) -> bool {
+        self.owner.id() == other.owner.id()
+            && self.group.id() == other.group.id()
+            && self.mode == other.mode
+    }
+}
+
+/// What the Containerfile writes for one carried directory (§ 7.4). Every
+/// layer that holds the directory carries `final_metadata`: the first
+/// through `first_layer`, an installed package's through its correction,
+/// a directory `COPY` through the staged mode, and the last through the
+/// Ownership section after the `COPY`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BlockEntry {
-    /// An ancestor of a planned directory, with no plan of its own: made
-    /// `0755 root:root` when the image lacks it, which is what a parent
-    /// with no record had on the host, and left alone otherwise.
-    Ancestor(ExportPath),
-    /// A planned directory: made and set when the image lacks it; when
-    /// the image already holds it, the build says so and leaves it.
-    Planned(BlockDirectory),
-    /// A planned directory a package the image installs ships: left
-    /// alone when it exists. A package that only lists it (`%ghost`)
-    /// does not create it, and the scan's RPM data cannot tell, so it is
-    /// made and set at its planned owner and mode when the image lacks it.
-    Held(BlockDirectory),
+pub struct DirectoryPlan {
+    pub final_metadata: Metadata,
+    pub first_layer: FirstLayer,
 }
 
-impl BlockEntry {
-    pub fn path(&self) -> &ExportPath {
-        match self {
-            Self::Ancestor(path) => path,
-            Self::Planned(dir) | Self::Held(dir) => &dir.path,
-        }
-    }
+/// The instruction that first holds a carried directory, and what the
+/// Containerfile writes for it there. "Needs making": `final_metadata` is
+/// not `root:root 0755`, or an ancestor's `final_metadata` has setgid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FirstLayer {
+    /// A package the build installs creates it with `final_metadata`, or
+    /// nothing in the image creates it and it does not need making: every
+    /// other first writer gives it `root:root 0755`.
+    AlreadyRight,
+    /// A `COPY` before the packages creates it, and it needs making:
+    /// `install -d` at `final_metadata` in a `RUN` before that `COPY`,
+    /// parents first. `package_differs` names a package the build installs
+    /// that ships it with other metadata (`rpm -V` flags `U`, `G` or `M`);
+    /// the install `RUN` then also gets the correction `FixAfterInstall`
+    /// writes.
+    MakeBeforeEarlyCopy { package_differs: Option<String> },
+    /// A package the build installs creates it with other metadata:
+    /// `chown` to both subjects, then a five-digit `chmod`, in the install
+    /// `RUN`.
+    FixAfterInstall { package: String },
+    /// Nothing in the base or the install set creates it, and it needs
+    /// making: `install -d` at `final_metadata` in the install `RUN`,
+    /// after any parent that needs the same.
+    MakeAfterInstall,
+    /// The base holds it, and no line can change its first layer on an
+    /// ostree host. `final_metadata` is the base's as the container shows
+    /// it; `host_differs` is the source host's when that differs.
+    InBase { host_differs: Option<Metadata> },
 }
 
-/// The directory block (§ 5.3): one `RUN` after the package install and
-/// before the first `COPY` that writes into a carried directory, so it
-/// is the first layer that holds each directory it makes.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DirectoryBlock {
-    /// In path order, so a parent comes before its children: each
-    /// planned directory the block makes and each ancestor up to the
-    /// nearest one a base package ships.
-    pub entries: Vec<BlockEntry>,
-    /// Planned directories the block would make whose path the token set
-    /// refuses: a `# FIXME:` each, and not made.
-    pub refused: Vec<Destination>,
+/// The owner and group a directory command writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandSubjects {
+    pub owner: BlockAccount,
+    pub group: BlockAccount,
 }
 
-impl DirectoryBlock {
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.refused.is_empty()
-    }
+/// What the install `RUN` does for a directory, after `verify-base.sh`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallStep {
+    /// `install -d` at the subjects and mode.
+    Make(CommandSubjects),
+    /// `chown` to the subjects, then `chmod` to the mode.
+    Fix(CommandSubjects),
+}
+
+/// The directory commands for one carried directory, from its
+/// [`DirectoryPlan`]: the subjects each command writes, which follow
+/// [`BlockAccount`]'s rules for the point the command runs at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryCommands {
+    pub path: ExportPath,
+    /// `final_metadata`'s mode, special bits included.
+    pub mode: Mode,
+    /// `install -d` in the `RUN` before the first early `COPY`.
+    pub before_early_copy: Option<CommandSubjects>,
+    /// The install `RUN`'s command, after `verify-base.sh`.
+    pub in_install: Option<InstallStep>,
 }
 
 /// The one ownership plan of a render.
@@ -788,9 +824,11 @@ pub struct OwnershipPlan {
     /// Mode, owner and group for each `migrated-var.conf` line, active
     /// and advisory.
     pub var_lines: Vec<VarLine>,
-    /// The directory block: carried directories made with their owner
-    /// and mode in the first layer that holds them.
-    pub directories: DirectoryBlock,
+    /// Every carried directory's plan, by image path.
+    pub(crate) directories: BTreeMap<Destination, DirectoryPlan>,
+    /// The directory commands each planned directory needs, by image path,
+    /// in path order so a parent comes before its children.
+    pub(crate) directory_commands: BTreeMap<Destination, DirectoryCommands>,
     /// Rows not tied to one planned path; a planned path's own rows are
     /// its `notes`.
     pub rows: Vec<NoticeRow>,
@@ -935,7 +973,7 @@ impl OwnershipPlan {
         }
         resolver.tmpfiles_accounts(snap, &carried);
         plan.var_lines = resolver.var_lines(snap, uploads);
-        plan.directories = resolver.directory_block(snap, &plan.paths, uploads);
+        (plan.directories, plan.directory_commands) = resolver.directory_plans(snap, &plan.paths);
 
         plan.accounts = resolver.accounts;
         plan.declared_users = resolver.declared_users;
@@ -959,6 +997,16 @@ impl OwnershipPlan {
     /// carried tmpfiles.d line names, `root` aside, by namespace and name.
     pub fn accounts(&self) -> &BTreeMap<(Namespace, AccountName), AccountPlan> {
         &self.accounts
+    }
+
+    /// Every carried directory's plan, by image path.
+    pub fn directories(&self) -> &BTreeMap<Destination, DirectoryPlan> {
+        &self.directories
+    }
+
+    /// The directory commands, by image path, parents first.
+    pub fn directory_commands(&self) -> &BTreeMap<Destination, DirectoryCommands> {
+        &self.directory_commands
     }
 
     /// Whether this is one host's plan or a fleet's.
@@ -995,17 +1043,25 @@ impl OwnershipPlan {
     }
 
     /// The mode each carried directory the scan recorded is staged with,
-    /// by image path: a planned one's image mode, setgid and sticky
-    /// included, with no widening, and a refused one's resolved mode,
-    /// which the staged copy is the only carrier of since no `chmod` can
-    /// name it. A staged directory with no entry is `0755`, which is
-    /// what the host had for a carried directory the scan did not record.
+    /// by image path: a planned one's final mode ([`DirectoryPlan`]),
+    /// setgid and sticky included, with no widening, which for a
+    /// directory the base holds is the base's (§ 11.1); and a refused
+    /// one's resolved mode, which the staged copy is the only carrier of
+    /// since no `chmod` can name it. A staged directory with no entry is
+    /// `0755`, which is what the host had for a carried directory the scan
+    /// did not record.
     pub fn staged_directory_modes(&self) -> BTreeMap<&str, Mode> {
         let planned = self
             .paths
             .iter()
             .filter(|p| p.kind == PlannedKind::Directory)
-            .map(|p| (p.path.as_str(), p.image_mode()));
+            .map(|p| {
+                let planned = Destination::new(p.path.as_str())
+                    .ok()
+                    .and_then(|dest| self.directories.get(&dest));
+                let mode = planned.map_or(p.image_mode(), |d| d.final_metadata.mode);
+                (p.path.as_str(), mode)
+            });
         let refused = self.rows.iter().filter_map(|row| match row {
             NoticeRow::RefusedPath {
                 path,
@@ -1201,8 +1257,8 @@ impl OwnershipPlan {
             ),
             (
                 first_layer(false),
-                "directory a deployed host gets at the image's owner and mode only if the base image lacks it",
-                "directories a deployed host gets at the image's owner and mode only if the base image lacks them",
+                "directory whose owner and mode were not compared with the package that ships it",
+                "directories whose owner and mode were not compared with the packages that ship them",
             ),
             (
                 rows(|r| matches!(r, NoticeRow::RefusedPath { .. })),
@@ -1350,15 +1406,7 @@ fn include_set<'a>(
             .and_then(|source| record(&source));
         set.insert(dest, Carried::Content(found));
     }
-    let unmanaged = snap
-        .unmanaged_files
-        .iter()
-        .flat_map(|s| &s.items)
-        .filter(|f| {
-            f.disposition.is_included()
-                && unmanaged_file_withheld(f).is_none()
-                && UnmanagedDestination::of(&f.path) == UnmanagedDestination::Image
-        });
+    let unmanaged = included_unmanaged(snap);
     // Included links the export recreates: never planned, but the
     // directories above one are carried like those above a file.
     let mut links = Vec::new();
@@ -1394,6 +1442,19 @@ fn include_set<'a>(
     }
     set.extend(ancestors);
     set
+}
+
+/// Every included, not withheld unmanaged item the image gets, links
+/// included.
+fn included_unmanaged(snap: &InspectionSnapshot) -> impl Iterator<Item = &UnmanagedFile> {
+    snap.unmanaged_files
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|f| {
+            f.disposition.is_included()
+                && unmanaged_file_withheld(f).is_none()
+                && UnmanagedDestination::of(&f.path) == UnmanagedDestination::Image
+        })
 }
 
 impl<'a> Resolver<'a> {
@@ -1827,6 +1888,11 @@ impl<'a> Resolver<'a> {
 
     /// Whether `package` is in the base or the install set.
     fn reaches_image(&self, package: &str) -> bool {
+        self.installs(package) || self.in_base(package)
+    }
+
+    /// Whether the build installs `package`.
+    fn installs(&self, package: &str) -> bool {
         self.install
             .get_or_init(|| {
                 self.snap
@@ -1836,11 +1902,14 @@ impl<'a> Resolver<'a> {
                     .unwrap_or_default()
             })
             .contains(package)
-            || self
-                .snap
-                .baseline
-                .as_ref()
-                .is_some_and(|base| base.packages.values().any(|p| p.name == package))
+    }
+
+    /// Whether the scanned base image holds `package`.
+    fn in_base(&self, package: &str) -> bool {
+        self.snap
+            .baseline
+            .as_ref()
+            .is_some_and(|base| base.packages.values().any(|p| p.name == package))
     }
 
     /// The account the scanned base gives `id` to, when that is not
@@ -2049,198 +2118,264 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The directory block (§ 5.3) and its rows. Every planned directory
-    /// that neither a package the image gets nor a `COPY` before the
-    /// packages puts in the image is made and set in one layer before any
-    /// later `COPY` writes into it, so that layer is the first to hold
-    /// it: bootc keeps a directory's owner and mode from that layer and
-    /// drops a later `chown` or `chmod`. Whether the base holds one no
-    /// package ships is decided at build time, with a conditional row. A
-    /// held directory is left to its holder, with a row.
-    fn directory_block(
+    /// One [`DirectoryPlan`] per planned directory, and the commands each
+    /// needs (§ 7.4). The first writer, in build order: the base, when
+    /// `baseline.paths` holds the directory; a `COPY` before the packages
+    /// that creates it ([`early_copy_makes`]); a package the build
+    /// installs that ships it other than as `%ghost`; otherwise an
+    /// instruction inspectah writes. A directory at or below a link the
+    /// base holds gets no plan: its files are withheld (§ 7.5), and no
+    /// command may act through the link.
+    fn directory_plans(
         &mut self,
         snap: &InspectionSnapshot,
         paths: &[PlannedPath],
-        uploads: &VerifiedUploads,
-    ) -> DirectoryBlock {
-        let dirs: Vec<(Destination, &PlannedPath)> = paths
+    ) -> (
+        BTreeMap<Destination, DirectoryPlan>,
+        BTreeMap<Destination, DirectoryCommands>,
+    ) {
+        let base_paths = snap.baseline.as_ref().map(|b| &b.paths);
+        let base_at = |dest: &Destination| base_paths.and_then(|paths| paths.get(dest));
+        let under_base_link = |dest: &Destination| {
+            std::iter::successors(Some(dest.clone()), Destination::parent)
+                .any(|dir| matches!(base_at(&dir), Some(BasePath::DirectoryLink { .. })))
+        };
+        let planned: Vec<(Destination, &PlannedPath)> = paths
             .iter()
             .filter(|p| p.kind == PlannedKind::Directory)
             .filter_map(|p| Some((Destination::new(p.path.as_str()).ok()?, p)))
+            .filter(|(dest, _)| !under_base_link(dest))
             .collect();
-        let refused: Vec<Destination> = self
-            .rows
+        let mut plans = BTreeMap::new();
+        let mut commands = BTreeMap::new();
+
+        // Every planned directory's final metadata first: whether one
+        // needs making reads its ancestors'.
+        let mut finals: BTreeMap<Destination, Metadata> = planned
             .iter()
-            .filter_map(|r| match r {
-                NoticeRow::RefusedPath {
-                    path,
-                    kind: PlannedKind::Directory,
-                    ..
-                } => Some(path.clone()),
-                _ => None,
+            .map(|(dest, p)| {
+                let metadata = match base_at(dest) {
+                    Some(BasePath::Directory { mode, uid, gid }) => {
+                        base_metadata(snap, *mode, *uid, *gid)
+                    }
+                    _ => planned_metadata(p),
+                };
+                (dest.clone(), metadata)
             })
             .collect();
-        if dirs.is_empty() && refused.is_empty() {
-            return DirectoryBlock::default();
-        }
-
-        let mut asked: BTreeSet<Destination> = BTreeSet::new();
-        for dest in dirs.iter().map(|(d, _)| d).chain(&refused) {
-            let mut at = Some(dest.clone());
-            while let Some(dir) = at {
-                at = dir.parent();
-                asked.insert(dir);
-            }
-        }
-        let holders = Holders::of(
-            snap,
-            &asked.iter().map(Destination::as_str).collect(),
-            uploads,
-        );
-        let early = early_copies(snap);
-
-        let mut planned: BTreeMap<Destination, BlockDirectory> = BTreeMap::new();
-        let mut held: BTreeMap<Destination, BlockDirectory> = BTreeMap::new();
-        let mut ancestors: BTreeSet<Destination> = BTreeSet::new();
-        for (dest, dir) in dirs {
-            // The first layer to hold it decides: the base, then a
-            // `COPY` before the packages, then an installed package.
-            let cause = match holders.shipped(&dest) {
-                Shipped::Held(holder @ DirectoryHolder::Base { .. }) => {
-                    Some(FirstLayerCause::Held(holder))
-                }
-                _ if early_copy_makes(&early, &dest) => Some(FirstLayerCause::EarlierCopy),
-                Shipped::Held(holder) => Some(FirstLayerCause::Held(holder)),
-                Shipped::Unheld { package } => {
-                    self.row(NoticeRow::FirstLayerDirectory {
-                        path: dir.path.clone(),
-                        cause: FirstLayerCause::MaybeBase { package },
-                    });
-                    None
-                }
-            };
-            // An installed package's directory stays in the block, made
-            // only when the package did not create it.
-            let by_package = matches!(
-                cause,
-                Some(FirstLayerCause::Held(DirectoryHolder::Package { .. }))
-            );
-            if let Some(cause) = cause {
-                self.row(NoticeRow::FirstLayerDirectory {
-                    path: dir.path.clone(),
-                    cause,
-                });
-                if !by_package {
-                    continue;
-                }
-            }
-            // Each missing ancestor is made explicitly, never by
-            // `mkdir -p`, up to the nearest one a base package ships.
-            let mut parent = dest.parent();
-            while let Some(dir) = parent {
-                if matches!(
-                    holders.shipped(&dir),
-                    Shipped::Held(DirectoryHolder::Base { .. })
-                ) {
+        let setgid_above = |finals: &BTreeMap<Destination, Metadata>, dest: &Destination| {
+            std::iter::successors(dest.parent(), Destination::parent).any(|dir| {
+                let mode = match (finals.get(&dir), base_at(&dir)) {
+                    (Some(metadata), _) => Some(metadata.mode),
+                    (None, Some(BasePath::Directory { mode, .. })) => Some(*mode),
+                    _ => None,
+                };
+                mode.is_some_and(|m| m.bits() & SETGID != 0)
+            })
+        };
+        // A carried directory the scan did not record was `root:root 0755`
+        // on the host. It needs making only below a setgid ancestor, where
+        // anything else that creates it would give it that ancestor's
+        // group and setgid bit.
+        let carried = paths
+            .iter()
+            .filter_map(|p| Destination::new(p.path.as_str()).ok())
+            .chain(included_unmanaged(snap).filter_map(|f| Destination::new(&f.path).ok()));
+        let mut unrecorded: BTreeSet<Destination> = BTreeSet::new();
+        for path in carried {
+            for dir in std::iter::successors(path.parent(), Destination::parent) {
+                if CARRIED_ROOTS.contains(&dir.as_str()) || dir.parent().is_none() {
                     break;
                 }
-                parent = dir.parent();
-                ancestors.insert(dir);
-            }
-            let owner = self.block_account(Namespace::User, &dir.owner, &dir.path);
-            let group = self.block_account(Namespace::Group, &dir.group, &dir.path);
-            let made = BlockDirectory {
-                path: dir.path.clone(),
-                owner,
-                group,
-                mode: dir.image_mode(),
-            };
-            if by_package {
-                held.insert(dest, made);
-            } else {
-                planned.insert(dest, made);
+                if !finals.contains_key(&dir) && !under_base_link(&dir) && base_at(&dir).is_none() {
+                    unrecorded.insert(dir);
+                }
             }
         }
-        let mut entries: BTreeMap<Destination, BlockEntry> = ancestors
+        let unrecorded: Vec<(Destination, ExportPath)> = unrecorded
             .into_iter()
-            .map(|dir| {
-                let path = ExportPath::parse(dir.as_str())
-                    .expect("an ancestor of an export path is an export path");
-                (dir, BlockEntry::Ancestor(path))
+            .filter(|dir| setgid_above(&finals, dir))
+            .filter_map(|dir| {
+                let path = ExportPath::parse(dir.as_str()).ok()?;
+                Some((dir, path))
             })
             .collect();
-        entries.extend(
-            held.into_iter()
-                .map(|(dest, dir)| (dest, BlockEntry::Held(dir))),
-        );
-        entries.extend(
-            planned
-                .into_iter()
-                .map(|(dest, dir)| (dest, BlockEntry::Planned(dir))),
-        );
-        DirectoryBlock {
-            entries: entries.into_values().collect(),
-            refused: refused
-                .into_iter()
-                .filter(|dest| {
-                    matches!(holders.shipped(dest), Shipped::Unheld { .. })
-                        && !early_copy_makes(&early, dest)
-                })
-                .collect(),
+        for (dir, _) in &unrecorded {
+            finals.insert(dir.clone(), root_default_metadata());
         }
+        let dirs: Vec<(Destination, ExportPath, Option<&PlannedPath>)> = planned
+            .into_iter()
+            .map(|(dest, p)| (dest, p.path.clone(), Some(p)))
+            .chain(
+                unrecorded
+                    .into_iter()
+                    .map(|(dest, path)| (dest, path, None)),
+            )
+            .collect();
+        if dirs.is_empty() {
+            return (plans, commands);
+        }
+        let needs_making =
+            |dest: &Destination| !finals[dest].is_root_default() || setgid_above(&finals, dest);
+
+        let asked: BTreeSet<&str> = dirs.iter().map(|(d, _, _)| d.as_str()).collect();
+        let shippers = package_shippers(snap, &asked);
+        let rpm = snap.rpm.as_ref();
+        let metadata_differs = |dest: &Destination| {
+            rpm.is_some_and(|rpm| {
+                rpm.rpm_va
+                    .iter()
+                    .any(|e| e.path == dest.as_str() && rpm_va_metadata_flagged(&e.flags))
+            })
+        };
+        let compared = rpm_va_compared(snap);
+        let early = early_copies(snap);
+
+        for (dest, path, planned) in &dirs {
+            let installed = shippers
+                .get(dest.as_str())
+                .and_then(|packages| packages.iter().find(|pkg| self.installs(pkg)))
+                .map(|pkg| pkg.to_string());
+            let package_differs = installed.clone().filter(|_| metadata_differs(dest));
+            let first_layer = if let Some(BasePath::Directory { .. }) = base_at(dest) {
+                let host = planned.and_then(host_metadata);
+                FirstLayer::InBase {
+                    host_differs: host.filter(|h| !h.same_as(&finals[dest])),
+                }
+            } else if early_copy_makes(&early, dest) {
+                match (needs_making(dest), package_differs) {
+                    (true, package_differs) => FirstLayer::MakeBeforeEarlyCopy { package_differs },
+                    (false, Some(package)) => FirstLayer::FixAfterInstall { package },
+                    (false, None) => FirstLayer::AlreadyRight,
+                }
+            } else if let Some(package) = installed {
+                match package_differs {
+                    Some(package) => FirstLayer::FixAfterInstall { package },
+                    None => {
+                        if !compared {
+                            self.row(NoticeRow::FirstLayerDirectory {
+                                path: path.clone(),
+                                cause: FirstLayerCause::NotCompared { package },
+                            });
+                        }
+                        FirstLayer::AlreadyRight
+                    }
+                }
+            } else if needs_making(dest) {
+                FirstLayer::MakeAfterInstall
+            } else {
+                FirstLayer::AlreadyRight
+            };
+
+            let mut subjects = |stage: CommandStage| match planned {
+                Some(p) => CommandSubjects {
+                    owner: self.block_account(Namespace::User, &p.owner, path, stage),
+                    group: self.block_account(Namespace::Group, &p.group, path, stage),
+                },
+                None => CommandSubjects {
+                    owner: BlockAccount::Root,
+                    group: BlockAccount::Root,
+                },
+            };
+            let (before_early_copy, in_install) = match &first_layer {
+                FirstLayer::MakeBeforeEarlyCopy { package_differs } => (
+                    Some(subjects(CommandStage::BeforeEarlyCopy)),
+                    package_differs
+                        .as_ref()
+                        .map(|_| InstallStep::Fix(subjects(CommandStage::InInstall))),
+                ),
+                FirstLayer::FixAfterInstall { .. } => (
+                    None,
+                    Some(InstallStep::Fix(subjects(CommandStage::InInstall))),
+                ),
+                FirstLayer::MakeAfterInstall => (
+                    None,
+                    Some(InstallStep::Make(subjects(CommandStage::InInstall))),
+                ),
+                FirstLayer::AlreadyRight | FirstLayer::InBase { .. } => (None, None),
+            };
+            if before_early_copy.is_some() || in_install.is_some() {
+                commands.insert(
+                    dest.clone(),
+                    DirectoryCommands {
+                        path: path.clone(),
+                        mode: finals[dest].mode,
+                        before_early_copy,
+                        in_install,
+                    },
+                );
+            }
+            plans.insert(
+                dest.clone(),
+                DirectoryPlan {
+                    final_metadata: finals[dest].clone(),
+                    first_layer,
+                },
+            );
+        }
+        (plans, commands)
     }
 
-    /// A subject's field in the directory block's `chown -h`. A local
+    /// A subject's field in a directory command run at `stage`. A local
     /// account the users block creates does not exist yet, so it is
     /// written by the id that block gives it; one it gives no fixed id
-    /// stays `root` there, with a row. In a fleet's accounts phase
-    /// ([`ContainerfileUserPlan::creates_before_packages`]) the account
-    /// already exists, so one with no fixed id is written by name.
+    /// stays `root` there, with a row. A fleet's accounts phase
+    /// ([`ContainerfileUserPlan::creates_before_packages`]) creates it
+    /// before any directory command, so there it is written by name. Before
+    /// an early `COPY`, an account a package the build installs creates
+    /// does not exist yet either: `root`, with a row (§ 7.11).
     fn block_account(
         &mut self,
         namespace: Namespace,
         subject: &Subject,
         path: &ExportPath,
+        stage: CommandStage,
     ) -> BlockAccount {
+        let late = |name: &AccountName, package: Option<String>| NoticeRow::FirstLayerDirectory {
+            path: path.clone(),
+            cause: FirstLayerCause::LateAccount {
+                namespace,
+                name: name.clone(),
+                package,
+            },
+        };
         match subject {
             Subject::Root | Subject::Fallback(_) => BlockAccount::Root,
             Subject::ByNumber { id, .. } => BlockAccount::Number(*id),
-            // Only an account the users block creates: a local name the
-            // base or a package already creates is in the image by name.
-            Subject::ByName(name)
-                if matches!(
-                    self.accounts.get(&(namespace, name.clone())),
-                    Some(AccountPlan::ImageDelivered)
-                ) =>
-            {
-                let (id, created) = match namespace {
-                    Namespace::User => (
-                        self.users_block.fixed_uid(name.as_str()),
-                        self.users_block.creates_user(name.as_str()),
-                    ),
-                    Namespace::Group => (
-                        self.users_block.guaranteed_gid(name.as_str()),
-                        self.users_block.creates_group(name.as_str()),
-                    ),
-                };
-                match id {
-                    Some(id) => BlockAccount::Number(id),
-                    None if created && self.users_block.creates_before_packages() => {
-                        BlockAccount::Name(name.clone())
-                    }
-                    None => {
-                        self.row(NoticeRow::FirstLayerDirectory {
-                            path: path.clone(),
-                            cause: FirstLayerCause::LateAccount {
-                                namespace,
-                                name: name.clone(),
-                            },
-                        });
-                        BlockAccount::Root
+            Subject::ByName(name) => match self.accounts.get(&(namespace, name.clone())) {
+                // Only an account the users block creates: a local name the
+                // base or a package already creates is in the image by name.
+                Some(AccountPlan::ImageDelivered) => {
+                    let (id, created) = match namespace {
+                        Namespace::User => (
+                            self.users_block.fixed_uid(name.as_str()),
+                            self.users_block.creates_user(name.as_str()),
+                        ),
+                        Namespace::Group => (
+                            self.users_block.guaranteed_gid(name.as_str()),
+                            self.users_block.creates_group(name.as_str()),
+                        ),
+                    };
+                    match id {
+                        _ if created && self.users_block.creates_before_packages() => {
+                            BlockAccount::Name(name.clone())
+                        }
+                        Some(id) => BlockAccount::Number(id),
+                        None => {
+                            self.row(late(name, None));
+                            BlockAccount::Root
+                        }
                     }
                 }
-            }
-            Subject::ByName(name) => BlockAccount::Name(name.clone()),
+                Some(AccountPlan::PackageCreates { package })
+                    if stage == CommandStage::BeforeEarlyCopy && !self.in_base(package) =>
+                {
+                    let package = package.clone();
+                    self.row(late(name, Some(package)));
+                    BlockAccount::Root
+                }
+                _ => BlockAccount::Name(name.clone()),
+            },
         }
     }
 
@@ -2319,86 +2454,161 @@ impl<'a> Resolver<'a> {
     }
 }
 
-/// Who ships each directory the directory block asks about, by the
-/// scan's RPM data: `rpm.file_ownership`, the base's package names and
-/// the packages the export installs. The render cannot see the base
-/// image, so a directory present in the base is taken to be one a base
-/// package ships.
-struct Holders<'a> {
-    /// Every package `rpm.file_ownership` names for each asked path.
-    owners: BTreeMap<&'a str, Vec<&'a str>>,
-    install: HashSet<&'a str>,
-    /// `None` when no base package set is known.
-    baseline: Option<HashSet<&'a str>>,
+/// Where a directory command runs, which decides whether an account it
+/// names exists yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommandStage {
+    /// The `RUN` before the first early `COPY`, after the System Accounts
+    /// section and before the packages.
+    BeforeEarlyCopy,
+    /// The install `RUN`, after the packages.
+    InInstall,
 }
 
-impl<'a> Holders<'a> {
-    fn of(snap: &'a InspectionSnapshot, asked: &BTreeSet<&str>, uploads: &VerifiedUploads) -> Self {
-        let mut holders = Self {
-            owners: BTreeMap::new(),
-            install: HashSet::new(),
-            baseline: None,
-        };
-        let Some(rpm) = &snap.rpm else {
-            return holders;
-        };
-        for entry in &rpm.file_ownership {
-            for path in &entry.paths {
-                if asked.contains(path.as_str()) {
-                    holders
-                        .owners
-                        .entry(path.as_str())
-                        .or_default()
-                        .push(entry.package_name.as_str());
-                }
+/// The packages `rpm.file_ownership` lists for each of `asked`, leaving
+/// out every path some package lists as `%ghost` (`rpm.ghost_paths`): a
+/// package that only lists a directory that way does not create it. The
+/// flags do not say which package, so a `%ghost` path ships from none.
+fn package_shippers<'a>(
+    snap: &'a InspectionSnapshot,
+    asked: &BTreeSet<&str>,
+) -> BTreeMap<&'a str, Vec<&'a str>> {
+    let mut shippers: BTreeMap<&'a str, Vec<&'a str>> = BTreeMap::new();
+    let Some(rpm) = &snap.rpm else {
+        return shippers;
+    };
+    for entry in &rpm.file_ownership {
+        for path in &entry.paths {
+            if asked.contains(path.as_str()) && !rpm.ghost_paths.contains(path) {
+                shippers
+                    .entry(path.as_str())
+                    .or_default()
+                    .push(entry.package_name.as_str());
             }
         }
-        if !holders.owners.is_empty() {
-            holders.install = export_install_set(snap, rpm, uploads);
-        }
-        holders.baseline = rpm
-            .baseline_package_names
-            .as_ref()
-            .map(|names| names.iter().map(String::as_str).collect());
-        holders
     }
+    shippers
+}
 
-    /// Whether a package that reaches the image ships `path`.
-    fn shipped(&self, path: &Destination) -> Shipped {
-        let Some(packages) = self.owners.get(path.as_str()) else {
-            return Shipped::Unheld { package: None };
-        };
-        let named = |p: &&str| p.to_string();
-        if let Some(baseline) = &self.baseline
-            && let Some(package) = packages.iter().find(|p| baseline.contains(**p))
-        {
-            return Shipped::Held(DirectoryHolder::Base {
-                package: named(package),
-            });
-        }
-        if let Some(package) = packages.iter().find(|p| self.install.contains(**p)) {
-            return Shipped::Held(DirectoryHolder::Package {
-                package: named(package),
-            });
-        }
-        Shipped::Unheld {
-            package: match &self.baseline {
-                None => packages.first().map(named),
-                Some(_) => None,
-            },
-        }
+/// Whether `rpm -V` flags `flags` say the owner, group or mode differs
+/// from the package's.
+fn rpm_va_metadata_flagged(flags: &str) -> bool {
+    let chars: Vec<char> = flags.chars().collect();
+    [RPM_VA_MODE_FLAG, RPM_VA_USER_FLAG, RPM_VA_GROUP_FLAG]
+        .iter()
+        .any(|&(at, flag)| chars.get(at) == Some(&flag))
+}
+
+/// Whether the scan's `rpm -Va` can say a package directory matches: it
+/// reported something, or it ran to the end on a package-mode host. On
+/// an image-based host it does not run, and a failed run leaves its
+/// warning; there an empty `rpm_va` proves nothing.
+fn rpm_va_compared(snap: &InspectionSnapshot) -> bool {
+    let reported = snap.rpm.as_ref().is_some_and(|rpm| !rpm.rpm_va.is_empty());
+    let failed = snap.warnings.iter().any(is_rpm_va_failed_warning);
+    reported || (snap.system_type == SystemType::PackageMode && !failed)
+}
+
+/// The image's owner, group and mode for a planned directory: each
+/// subject as the plan resolved it, `root` for a fallback, and the image
+/// mode.
+fn planned_metadata(path: &PlannedPath) -> Metadata {
+    let host =
+        |pick: fn(&Ownership) -> Option<&AccountRef>| path.host.as_ref().and_then(pick).cloned();
+    let account = |subject: &Subject, recorded: Option<AccountRef>| match subject {
+        Subject::Root | Subject::Fallback(_) => root_ref(),
+        Subject::ByNumber { id, name, .. } => AccountRef::Named {
+            name: name.clone(),
+            id: *id,
+        },
+        Subject::ByName(name) => recorded
+            .filter(|r| r.host_name() == Some(name.as_str()))
+            .unwrap_or_else(|| AccountRef::Named {
+                name: name.clone(),
+                id: 0,
+            }),
+    };
+    Metadata {
+        owner: account(&path.owner, host(recorded_owner)),
+        group: account(&path.group, host(recorded_group)),
+        mode: path.image_mode(),
     }
 }
 
-/// What [`Holders::shipped`] finds for one path.
-enum Shipped {
-    Held(DirectoryHolder),
-    /// No package the image gets ships it. `package` names one that does
-    /// when the image does not install it and the base's package set is
-    /// unknown, so the base may.
-    Unheld {
-        package: Option<String>,
-    },
+fn recorded_owner(o: &Ownership) -> Option<&AccountRef> {
+    match o {
+        Ownership::Recorded { owner, .. } => Some(owner),
+        Ownership::Unknown { .. } => None,
+    }
+}
+
+fn recorded_group(o: &Ownership) -> Option<&AccountRef> {
+    match o {
+        Ownership::Recorded { group, .. } => Some(group),
+        Ownership::Unknown { .. } => None,
+    }
+}
+
+/// The source host's owner, group and mode for a planned path, when the
+/// scan recorded them.
+fn host_metadata(path: &PlannedPath) -> Option<Metadata> {
+    match path.host.as_ref()? {
+        Ownership::Recorded { owner, group, mode } => Some(Metadata {
+            owner: owner.clone(),
+            group: group.clone(),
+            mode: *mode,
+        }),
+        Ownership::Unknown { .. } => None,
+    }
+}
+
+/// A base directory's metadata, each id named as the base names it
+/// (`baseline.accounts`), `Unnamed` when the base lists no name for it.
+fn base_metadata(snap: &InspectionSnapshot, mode: Mode, uid: u32, gid: u32) -> Metadata {
+    let accounts = snap.baseline.as_ref().map(|b| &b.accounts);
+    let named = |id: u32, ns: Namespace| {
+        if id == 0 {
+            return root_ref();
+        }
+        let names = accounts.map(|a| match ns {
+            Namespace::User => &a.users,
+            Namespace::Group => &a.groups,
+        });
+        names
+            .and_then(|names| names.iter().find(|(_, held)| **held == id))
+            .map_or(
+                AccountRef::Unnamed {
+                    id,
+                    host_name: None,
+                },
+                |(name, _)| AccountRef::Named {
+                    name: name.clone(),
+                    id,
+                },
+            )
+    };
+    Metadata {
+        owner: named(uid, Namespace::User),
+        group: named(gid, Namespace::Group),
+        mode,
+    }
+}
+
+/// `root:root 0755`, what an unrecorded carried directory had on the host.
+fn root_default_metadata() -> Metadata {
+    Metadata {
+        owner: root_ref(),
+        group: root_ref(),
+        mode: mode_of(ROOT_DIRECTORY_MODE),
+    }
+}
+
+/// `root`, id 0.
+fn root_ref() -> AccountRef {
+    AccountRef::Named {
+        name: AccountName::parse(ROOT_ACCOUNT).expect("root is a valid account name"),
+        id: 0,
+    }
 }
 
 /// Whether a `COPY` before the packages makes `dir`: it is a tree that
@@ -3946,12 +4156,11 @@ mod tests {
         assert!(!is_planned(&plan, "/opt/private/current"));
         assert!(!is_planned(&plan, "/opt/skipped"));
         assert!(
-            plan.directories
-                .entries
-                .iter()
-                .any(|e| e.path().as_str() == "/opt/private"),
+            plan.directories()
+                .keys()
+                .any(|d| d.as_str() == "/opt/private"),
             "{:#?}",
-            plan.directories
+            plan.directories()
         );
     }
 

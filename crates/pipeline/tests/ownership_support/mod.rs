@@ -34,7 +34,7 @@ use inspectah_collect::inspectors::storage::StorageInspector;
 use inspectah_collect::inspectors::units::UnitsInspector;
 use inspectah_collect::inspectors::users::{UserGroupOptions, UsersGroupsInspector};
 use inspectah_core::aggregate::merge_snapshots;
-use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
+use inspectah_core::baseline::{BasePath, BaselineData, BaselinePackageEntry};
 use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -42,8 +42,10 @@ use inspectah_core::traits::executor::{ExecResult, Executor};
 use inspectah_core::traits::inspector::Inspector;
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::os::OsRelease;
+use inspectah_core::types::ownership::Mode;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::collect::{collect_shared, finish_ownership};
@@ -125,6 +127,13 @@ pub struct Host {
     packages: Vec<String>,
     rpm_owned: BTreeMap<String, Vec<String>>,
     rpm_va: Vec<(String, String)>,
+    /// `rpm -Va` lines for directories: flags and path, no file marker.
+    rpm_va_dirs: Vec<(String, String)>,
+    /// Packaged paths the file-flags query lists as `%ghost`.
+    ghosts: BTreeSet<String>,
+    /// The base image's directories and directory links, as baseline
+    /// extraction records them.
+    base_paths: BTreeMap<String, BasePath>,
     /// `getent passwd` and `getent group` enumerations, beyond the
     /// local files.
     directory_passwd: Vec<String>,
@@ -214,6 +223,44 @@ impl Host {
         self
     }
 
+    /// `rpm -Va` reports directory `path` with `flags` (`.M.......`,
+    /// `.....UG..`): its owner, group or mode differs from the package's.
+    pub fn directory_differs(mut self, path: &str, flags: &str) -> Self {
+        self.rpm_va_dirs.push((flags.into(), path.into()));
+        self
+    }
+
+    /// The package that owns `path` lists it as `%ghost`.
+    pub fn ghost(mut self, path: &str) -> Self {
+        self.ghosts.insert(path.into());
+        self
+    }
+
+    /// The base image holds `path` as a real directory with `mode` and
+    /// owner ids.
+    pub fn base_dir(mut self, path: &str, mode: u16, uid: u32, gid: u32) -> Self {
+        self.base_paths.insert(
+            path.into(),
+            BasePath::Directory {
+                mode: Mode::new(mode).expect("a mode"),
+                uid,
+                gid,
+            },
+        );
+        self
+    }
+
+    /// The base image holds `path` as a link to the directory `target`.
+    pub fn base_link(mut self, path: &str, target: &str) -> Self {
+        self.base_paths.insert(
+            path.into(),
+            BasePath::DirectoryLink {
+                target: target.into(),
+            },
+        );
+        self
+    }
+
     /// `rpm -Va` reports `path` modified (`S.5....T.`) as a config file.
     pub fn modified_config(mut self, path: &str) -> Self {
         self.rpm_va.push(("S.5....T.".into(), path.into()));
@@ -274,6 +321,8 @@ impl Host {
                 let quoted = path.replace('\'', r"'\''");
                 let flags = if self.rpm_va.iter().any(|(_, p)| p == path) {
                     "c"
+                } else if self.ghosts.contains(path) {
+                    "g"
                 } else {
                     ""
                 };
@@ -284,6 +333,11 @@ impl Host {
             .rpm_va
             .iter()
             .map(|(flags, path)| format!("{flags}  c {path}\n"))
+            .chain(
+                self.rpm_va_dirs
+                    .iter()
+                    .map(|(flags, path)| format!("{flags}    {path}\n")),
+            )
             .collect();
         let packages: String = self.packages.iter().map(|p| format!("{p}\n")).collect();
         // Every package came from the vendor repository, so the packages
@@ -603,7 +657,12 @@ pub fn scan(host: &Host) -> InspectionSnapshot {
     ];
     let accounts = index_host_accounts(&screened);
     let ownership = OwnershipRecorder::new();
-    let baseline = baseline();
+    let mut baseline = baseline();
+    baseline.paths = host
+        .base_paths
+        .iter()
+        .map(|(path, entry)| (Destination::new(path).expect("a base path"), entry.clone()))
+        .collect();
     let collected = collect_shared(
         &source(),
         &screened,

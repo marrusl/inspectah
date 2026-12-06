@@ -36,12 +36,13 @@ use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::account_name::AccountName;
+use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, PathRecord};
 use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::ownership::{
-    AccountPlan, FallbackCause, Namespace, NoticeRow, OwnershipPlan, PlannedPath, SnapshotScope,
-    Subject, Uncreatable,
+    AccountPlan, FallbackCause, FirstLayer, FirstLayerCause, Namespace, NoticeRow, OwnershipPlan,
+    PlannedPath, SnapshotScope, Subject, Uncreatable,
 };
 use inspectah_pipeline::render::ownership_notice::{after_deployment_notice, export_warnings};
 use inspectah_pipeline::render::sysusers::SYSUSERS_DIR;
@@ -61,8 +62,6 @@ const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
 const TARBALL_PREFIX: &str = "export";
 /// The Containerfile header of the package install.
 const PACKAGES_HEADER: &str = "# === Packages (";
-/// The Containerfile header of the directory block.
-const DIRECTORY_HEADER: &str = "# === Carried Directories ===";
 /// The Containerfile header of the users block.
 const USERS_HEADER: &str = "# === Users and Groups ===";
 /// The audit report's notice that a preserved hash is in an image layer.
@@ -177,34 +176,29 @@ impl Export {
         operand_word(&self.ownership_block(), "chmod ", path)
     }
 
-    /// The directory block's lines: from its header to the next section.
-    fn directory_block(&self) -> Vec<&str> {
-        section_lines(&self.containerfile, DIRECTORY_HEADER)
-    }
-
-    /// The `owner:group` and the mode the directory block gives `path`.
+    /// The `owner:group` and the mode the install `RUN`'s directory
+    /// commands give `path`: `install -d`, or `chown` then `chmod`.
     fn directory_set(&self, path: &str) -> (Option<String>, Option<String>) {
-        let block = self.directory_block();
-        (
-            operand_word(&block, "chown -h ", path),
-            operand_word(&block, "chmod ", path),
-        )
-    }
-
-    /// The directory block sits after the package install and before
-    /// the first `COPY` after it.
-    fn assert_directory_block_placed(&self) {
-        let header = self.at(DIRECTORY_HEADER);
-        let install = self.at("dnf install");
-        let first_copy = install
-            + self.containerfile[install..]
-                .find("\nCOPY ")
-                .expect("a COPY after the packages");
-        assert!(
-            install < header && header < first_copy,
-            "{}",
-            self.containerfile
-        );
+        let tail = self.install_tail();
+        let mut set = (None, None);
+        for command in tail.split("&&").map(str::trim) {
+            let words: Vec<&str> = command.split_whitespace().collect();
+            if words.last() != Some(&path) {
+                continue;
+            }
+            match words[0] {
+                "install" => {
+                    set = (
+                        Some(format!("{}:{}", words[3], words[5])),
+                        Some(words[7].to_string()),
+                    );
+                }
+                "chown" => set.0 = Some(words[1].to_string()),
+                "chmod" => set.1 = Some(words[1].to_string()),
+                _ => {}
+            }
+        }
+        set
     }
 
     /// Whether the ownership block names `path` anywhere: an operand of
@@ -419,10 +413,8 @@ fn t1(m: &Matrix) {
 }
 
 /// T2: the system account its package creates, so nothing declares it;
-/// the directory made
-/// with its `chown -h` and five-digit `chmod` in the directory block,
-/// after the packages and before the first `COPY`, and set again by the
-/// ownership block.
+/// the directory made by a plain directory command at the end of the
+/// install `RUN`, and set again by the ownership block.
 fn t2(m: &Matrix) {
     let e = m.main();
     assert!(
@@ -433,20 +425,11 @@ fn t2(m: &Matrix) {
     );
     assert_eq!(e.chown("/etc/appsvc").as_deref(), Some("appsvc:appsvc"));
     assert_eq!(e.chmod("/etc/appsvc").as_deref(), Some("00750"));
-    e.assert_directory_block_placed();
+    // Nothing in the base or the install set creates it: the install
+    // `RUN` makes it at its owner and mode.
     assert_eq!(
         e.directory_set("/etc/appsvc"),
         (Some("appsvc:appsvc".into()), Some("00750".into()))
-    );
-    // No package ships it, so only the build can tell whether the base
-    // holds it: the block makes it when missing, and the row is
-    // conditional.
-    assert!(
-        e.rows("/etc/appsvc").iter().any(|r| r.contains(
-            "if the base image already holds this directory, a deployed host keeps the base's owner and mode"
-        )),
-        "{:?}",
-        e.rows("/etc/appsvc")
     );
     assert_eq!(
         e.chown("/etc/appsvc/secret.conf").as_deref(),
@@ -1294,21 +1277,12 @@ fn t32(m: &Matrix) {
         e.directory_set("/opt/t32/lost"),
         (Some("root:root".into()), Some("00700".into()))
     );
-    // The parent with no record is made `0755 root:root` when missing,
-    // before its children.
-    let block = e.directory_block();
-    let at = |needle: &str| {
-        block
-            .iter()
-            .position(|l| l.contains(needle))
-            .unwrap_or_else(|| panic!("{needle:?} is not in:\n{}", block.join("\n")))
-    };
+    // The parent with no record was `0755 root:root` and has no setgid
+    // ancestor: `install -d` of its children makes it so.
     assert!(
-        at(
-            "if [ ! -e /opt/t32 ]; then mkdir /opt/t32 && chown -h root:root /opt/t32 && chmod 00755 /opt/t32; fi"
-        ) < at("mkdir /opt/t32/lost "),
+        !names(&e.install_tail(), "/opt/t32"),
         "{}",
-        block.join("\n")
+        e.install_tail()
     );
     assert!(
         e.rows("/opt/t32/lost")
@@ -1610,13 +1584,12 @@ fn t39(m: &Matrix) {
 }
 
 /// T40: a recorded `0700` directory holding only an included link is
-/// made by the directory block at its host mode and set again by the
+/// made at the end of the install `RUN` at its host mode and set again by the
 /// ownership block; the link is recreated and never an operand.
 fn t40(m: &Matrix) {
     let e = m.main();
     assert!(matches!(e.record("/opt/t40"), PathRecord::Directory { .. }));
     assert!(matches!(e.record("/opt/t40/current"), PathRecord::Symlink));
-    e.assert_directory_block_placed();
     assert_eq!(
         e.directory_set("/opt/t40"),
         (Some("root:root".into()), Some("00700".into()))
@@ -1913,5 +1886,806 @@ fn local_user_in_directory_group_is_kept() {
                 e.plan.rows
             );
         }
+    }
+}
+
+// ── Directory rows (containerfile simplification spec § 7.4, § 11.1) ─
+
+/// The vendor repository every directory-row package comes from.
+const VENDOR_REPO: &str =
+    "[vendor]\nname=Vendor\nbaseurl=https://vendor.example.com/el9\nenabled=1\ngpgcheck=0\n";
+
+/// The `RUN` that runs `verify-base.sh` and removes it.
+const VERIFY_CALL: &str = "bash /tmp/verify-base.sh && rm /tmp/verify-base.sh";
+
+/// A host with the matrix's accounts and the vendor repository, and no
+/// carried directory yet.
+fn dir_host(name: &str) -> Host {
+    Host::new(name)
+        .file("/etc/passwd", PASSWD, 0o644, ROOT, ROOT)
+        .file("/etc/group", GROUP, 0o644, ROOT, ROOT)
+        .package("setup-2.13.7-10.el9.noarch", &["/etc/passwd", "/etc/group"])
+        .package(
+            "vendor-release-1.0-1.el9.noarch",
+            &["/etc/yum.repos.d/vendor.repo"],
+        )
+        .file(
+            "/etc/yum.repos.d/vendor.repo",
+            VENDOR_REPO,
+            0o644,
+            ROOT,
+            ROOT,
+        )
+}
+
+/// `host` scanned and exported as `inspectah scan` does.
+fn dir_export(host: Host) -> Export {
+    export(&Built {
+        name: "directory-row",
+        snapshot: scan(&host),
+        host: Some(host),
+    })
+}
+
+/// `lines` from `start`, a `RUN`, through its last continued line, as one
+/// line: each line's trailing ` \` and leading indent dropped.
+fn joined_run(lines: &[&str], start: usize) -> String {
+    let mut words: Vec<&str> = Vec::new();
+    for line in &lines[start..] {
+        words.push(line.trim_end_matches('\\').trim());
+        if !line.ends_with('\\') {
+            break;
+        }
+    }
+    words.join(" ")
+}
+
+impl Export {
+    /// Every `RUN`, each joined into one line, in file order.
+    fn runs(&self) -> Vec<String> {
+        let lines: Vec<&str> = self.containerfile.lines().collect();
+        (0..lines.len())
+            .filter(|&i| lines[i].starts_with("RUN "))
+            .map(|i| joined_run(&lines, i))
+            .collect()
+    }
+
+    /// Every `RUN` outside the Ownership section, which still sets every
+    /// planned directory (containerfile simplification plan Task 10).
+    fn runs_outside_ownership(&self) -> Vec<String> {
+        let ownership: Vec<String> = {
+            let block = self.ownership_block();
+            (0..block.len())
+                .filter(|&i| block[i].starts_with("RUN "))
+                .map(|i| joined_run(&block, i))
+                .collect()
+        };
+        self.runs()
+            .into_iter()
+            .filter(|run| !ownership.contains(run))
+            .collect()
+    }
+
+    /// The package install `RUN`, joined into one line.
+    fn install_run(&self) -> String {
+        let lines: Vec<&str> = self.containerfile.lines().collect();
+        let header = lines
+            .iter()
+            .position(|l| l.starts_with(PACKAGES_HEADER))
+            .unwrap_or_else(|| panic!("no Packages section:\n{}", self.containerfile));
+        let run = (header..lines.len())
+            .find(|&i| lines[i].starts_with("RUN dnf install -y"))
+            .expect("the install RUN");
+        joined_run(&lines, run)
+    }
+
+    /// What the install `RUN` runs after `verify-base.sh`.
+    fn install_tail(&self) -> String {
+        let run = self.install_run();
+        let (_, tail) = run
+            .split_once(VERIFY_CALL)
+            .unwrap_or_else(|| panic!("no verify-base.sh call in: {run}"));
+        tail.to_string()
+    }
+
+    /// The staged mode of directory `rel` in the build context.
+    fn staged_dir_mode(&self, rel: &str) -> u32 {
+        let path = self._dir.path().join(TARBALL_PREFIX).join(rel);
+        fs::symlink_metadata(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+}
+
+/// Every directory command in `text`: each `install -d`, `chown` and
+/// `chmod` with its operands, up to the next `&&`.
+fn directory_commands(text: &str) -> Vec<&str> {
+    text.split("&&")
+        .map(str::trim)
+        .filter(|c| {
+            c.starts_with("install -d")
+                || (c.starts_with("chown ") && !c.starts_with("chown -h"))
+                || c.starts_with("chmod ")
+        })
+        .collect()
+}
+
+/// Whether any command in `text` names `path` as its last word.
+fn names(text: &str, path: &str) -> bool {
+    text.split("&&")
+        .any(|c| c.split_whitespace().last() == Some(path))
+}
+
+/// A directory a package the build installs ships, matching it and
+/// root-owned: no directory command names it anywhere.
+#[test]
+fn package_dir_matching_root_owned_renders_nothing() {
+    let e = dir_export(
+        dir_host("pkg-match")
+            .package("nginx-1.20-1.el9.x86_64", &["/etc/nginx/conf.d"])
+            .dir("/etc/nginx/conf.d", 0o700, ROOT, ROOT)
+            .file(
+                "/etc/nginx/conf.d/site.conf",
+                "server {}\n",
+                0o644,
+                ROOT,
+                ROOT,
+            ),
+    );
+    for run in e.runs_outside_ownership() {
+        assert!(
+            !directory_commands(&run)
+                .iter()
+                .any(|c| c.ends_with(" /etc/nginx/conf.d")),
+            "{run}"
+        );
+    }
+    assert!(
+        !e.containerfile.contains("install -d"),
+        "{}",
+        e.containerfile
+    );
+    assert_eq!(
+        e.plan
+            .directories()
+            .get(&Destination::new("/etc/nginx/conf.d").expect("a path"))
+            .map(|d| &d.first_layer),
+        Some(&FirstLayer::AlreadyRight)
+    );
+}
+
+/// `rpm -Va` flags a package directory's mode: the install `RUN` ends with
+/// its correction, both subjects then a five-digit mode, and makes
+/// nothing.
+#[test]
+fn package_dir_differs_fixed_in_install_run() {
+    let e = dir_export(
+        dir_host("pkg-differs")
+            .package("nginx-1.20-1.el9.x86_64", &["/etc/nginx/conf.d"])
+            .dir("/etc/nginx/conf.d", 0o700, ROOT, ROOT)
+            .directory_differs("/etc/nginx/conf.d", ".M.......")
+            .file(
+                "/etc/nginx/conf.d/site.conf",
+                "server {}\n",
+                0o644,
+                ROOT,
+                ROOT,
+            ),
+    );
+    let run = e.install_run();
+    assert!(
+        run.ends_with("&& chown root:root /etc/nginx/conf.d && chmod 00700 /etc/nginx/conf.d"),
+        "{run}"
+    );
+    assert!(
+        !e.containerfile.contains("install -d"),
+        "{}",
+        e.containerfile
+    );
+}
+
+/// A `root:root 0700` directory nothing in the image creates, one holding
+/// a file a file-form `COPY` writes and one holding only links: each made
+/// in the install `RUN`, and neither corrected.
+#[test]
+fn unheld_0700_dir_made_after_install() {
+    let e = dir_export(
+        dir_host("unheld")
+            .package("nginx-1.20-1.el9.x86_64", &["/usr/sbin/nginx"])
+            .dir("/opt/app", 0o700, ROOT, ROOT)
+            .unmanaged("/opt/app/f", 0o644, ROOT, ROOT)
+            .dir("/opt/links", 0o700, ROOT, ROOT)
+            .unmanaged("/opt/lib/x", 0o644, ROOT, ROOT)
+            .link("/opt/links/current", "/opt/lib/x", ROOT, ROOT),
+    );
+    let tail = e.install_tail();
+    for dir in ["/opt/app", "/opt/links"] {
+        assert!(
+            tail.contains(&format!("install -d -o root -g root -m 00700 {dir}")),
+            "{dir}: {tail}"
+        );
+        assert!(!tail.contains(&format!("chown root:root {dir}")), "{tail}");
+        assert!(!tail.contains(&format!("chmod 00700 {dir}")), "{tail}");
+    }
+}
+
+/// A directory no build instruction can name gets no directory command;
+/// its refused-path row is the only record of it.
+#[test]
+fn refused_directory_gets_no_command() {
+    let e = dir_export(
+        dir_host("refused-dir")
+            .package("nginx-1.20-1.el9.x86_64", &["/usr/sbin/nginx"])
+            .dir("/opt/it's", 0o700, ROOT, ROOT)
+            .unmanaged("/opt/it's/x", 0o640, ROOT, ROOT),
+    );
+    assert!(
+        !e.containerfile
+            .lines()
+            .any(|l| !l.trim_start().starts_with('#')
+                && l.contains("it's")
+                && (l.contains("install -d") || l.contains("chmod") || l.contains("chown"))),
+        "{}",
+        e.containerfile
+    );
+    assert!(
+        e.plan.rows.iter().any(
+            |r| matches!(r, NoticeRow::RefusedPath { path, .. } if path.as_str() == "/opt/it's")
+        ),
+        "{:#?}",
+        e.plan.rows
+    );
+}
+
+/// An unheld `0700` parent above an account-owned child: the parent's
+/// `install -d` comes first.
+#[test]
+fn parent_made_before_account_child() {
+    let e = dir_export(
+        dir_host("parent-child")
+            .package("nginx-1.20-1.el9.x86_64", &["/usr/sbin/nginx"])
+            .dir("/opt/app", 0o700, ROOT, ROOT)
+            .dir("/opt/app/data", 0o750, APPSVC, APPGRP)
+            .unmanaged("/opt/app/data/f", 0o640, APPSVC, APPGRP),
+    );
+    let tail = e.install_tail();
+    assert!(
+        tail.contains(
+            "install -d -o root -g root -m 00700 /opt/app && install -d -o appsvc -g appgrp -m 00750 /opt/app/data"
+        ),
+        "{tail}"
+    );
+}
+
+/// A directory a package lists only as `%ghost` is not created by it:
+/// the install `RUN` makes it.
+#[test]
+fn ghost_dir_made() {
+    let e = dir_export(
+        dir_host("ghost")
+            .package("app-1.0-1.el9.x86_64", &["/etc/app/run"])
+            .ghost("/etc/app/run")
+            .dir("/etc/app/run", 0o750, ROOT, ROOT)
+            .file("/etc/app/run/state.conf", "s = 1\n", 0o644, ROOT, ROOT),
+    );
+    let tail = e.install_tail();
+    assert!(
+        tail.contains("install -d -o root -g root -m 00750 /etc/app/run"),
+        "{tail}"
+    );
+    assert!(!tail.contains("chown root:root /etc/app/run"), "{tail}");
+}
+
+/// The host for the early `COPY` rows: a key under `/opt/vendor/keys`,
+/// copied before the packages, with `/opt/vendor` `owner:group mode` on
+/// the host and shipped by a package the build installs.
+fn vendor_key_host(name: &str, uid: u32, gid: u32, mode: u32) -> Host {
+    let repo = format!("{VENDOR_REPO}gpgkey=file:///opt/vendor/keys/RPM-GPG-KEY-vendor\n")
+        .replace("gpgcheck=0", "gpgcheck=1");
+    dir_host(name)
+        .file("/etc/yum.repos.d/vendor.repo", &repo, 0o644, ROOT, ROOT)
+        .package("vendor-dirs-1.0-1.el9.noarch", &["/opt/vendor"])
+        .dir("/opt/vendor", mode, uid, gid)
+        .dir("/opt/vendor/keys", 0o755, ROOT, ROOT)
+        .file(
+            "/opt/vendor/keys/RPM-GPG-KEY-vendor",
+            "-----BEGIN PGP PUBLIC KEY BLOCK-----\n",
+            0o644,
+            ROOT,
+            ROOT,
+        )
+}
+
+/// The line index of the early directory `RUN` in `e`, after asserting it
+/// is `expected` and stands directly before the first `COPY` ahead of the
+/// packages (the repository `COPY` here), and before the key `COPY`.
+fn early_run_at(e: &Export, expected: &str) -> usize {
+    let lines: Vec<&str> = e.containerfile.lines().collect();
+    let first_copy = lines
+        .iter()
+        .position(|l| l.starts_with("COPY config/"))
+        .unwrap_or_else(|| panic!("no early COPY:\n{}", e.containerfile));
+    let key_copy = lines
+        .iter()
+        .position(|l| *l == "COPY config/opt/vendor/keys/ /opt/vendor/keys/")
+        .unwrap_or_else(|| panic!("no key COPY:\n{}", e.containerfile));
+    assert_eq!(lines[first_copy - 1], expected, "{}", e.containerfile);
+    assert!(first_copy <= key_copy, "{}", e.containerfile);
+    first_copy - 1
+}
+
+/// A key copied before the install into `/opt/vendor/keys`, `/opt/vendor`
+/// `root:root 0700` and shipped so by an installed package: the early
+/// `RUN` makes it before the first `COPY` ahead of the packages, and the
+/// install `RUN` writes nothing for it. With the package shipping it at
+/// `0755`, the install `RUN` also corrects it.
+#[test]
+fn early_copy_dir_made_before_copy() {
+    for (case, differs) in [("matches", false), ("differs", true)] {
+        let mut host = vendor_key_host(case, ROOT, ROOT, 0o700);
+        if differs {
+            host = host.directory_differs("/opt/vendor", ".M.......");
+        }
+        let e = dir_export(host);
+        early_run_at(&e, "RUN install -d -o root -g root -m 00700 /opt/vendor");
+        let tail = e.install_tail();
+        assert!(!tail.contains("install -d"), "{case}: {tail}");
+        assert_eq!(
+            tail.contains("chown root:root /opt/vendor && chmod 00700 /opt/vendor"),
+            differs,
+            "{case}: {tail}"
+        );
+    }
+}
+
+/// A package directory at `2770` whose final mode is `0700`: `chown` to
+/// both subjects, then a five-digit `chmod` that clears setgid.
+#[test]
+fn setgid_package_dir_cleared() {
+    let e = dir_export(
+        dir_host("setgid-cleared")
+            .package("shared-1.0-1.el9.x86_64", &["/etc/shared"])
+            .dir("/etc/shared", 0o700, ROOT, ROOT)
+            .directory_differs("/etc/shared", ".M....G..")
+            .file("/etc/shared/a.conf", "a = 1\n", 0o644, ROOT, ROOT),
+    );
+    let tail = e.install_tail();
+    assert!(
+        tail.contains("chown root:root /etc/shared && chmod 00700 /etc/shared"),
+        "{tail}"
+    );
+}
+
+/// The setgid tree of § 11.1: a package's `/opt/shared` at
+/// `root:appgrp 02775`; below it `/opt/shared/priv` `0750`, `/opt/shared/a`
+/// `0755` above `/opt/shared/a/b` `0700`, and `/opt/shared/links` `0755`
+/// holding only links. Every directory between the setgid parent and a
+/// made one is made, parents first, the link-only one before the
+/// unmanaged `mkdir -p`. Under a `0755` parent, nothing is made for the
+/// `0755` ones.
+#[test]
+fn made_under_a_setgid_parent() {
+    let tree = |name: &str, mode: u32, gid: u32| {
+        dir_host(name)
+            .package("shared-1.0-1.el9.x86_64", &["/opt/shared"])
+            .dir("/opt/shared", mode, ROOT, gid)
+            .unmanaged("/opt/shared/f", 0o640, ROOT, gid)
+            .dir("/opt/shared/priv", 0o750, ROOT, ROOT)
+            .unmanaged("/opt/shared/priv/f", 0o600, ROOT, ROOT)
+            .dir("/opt/shared/a", 0o755, ROOT, ROOT)
+            .dir("/opt/shared/a/b", 0o700, ROOT, ROOT)
+            .unmanaged("/opt/shared/a/b/f", 0o600, ROOT, ROOT)
+            .dir("/opt/shared/links", 0o755, ROOT, ROOT)
+            .unmanaged("/opt/lib/x", 0o644, ROOT, ROOT)
+            .link("/opt/shared/links/current", "/opt/lib/x", ROOT, ROOT)
+    };
+    let e = dir_export(tree("setgid", 0o2775, APPGRP));
+    let tail = e.install_tail();
+    let at = |needle: &str| {
+        tail.find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not in: {tail}"))
+    };
+    at("install -d -o root -g root -m 00750 /opt/shared/priv");
+    assert!(
+        at("install -d -o root -g root -m 00755 /opt/shared/a ")
+            < at("install -d -o root -g root -m 00700 /opt/shared/a/b"),
+        "{tail}"
+    );
+    at("install -d -o root -g root -m 00755 /opt/shared/links");
+    assert!(!names(&tail, "/opt/shared"), "{tail}");
+    let made = e.at("install -d -o root -g root -m 00755 /opt/shared/links");
+    let mkdir = e.at("mkdir -p -- '/opt/shared/links'");
+    assert!(made < mkdir, "{}", e.containerfile);
+
+    let plain = dir_export(tree("plain", 0o755, ROOT));
+    let tail = plain.install_tail();
+    assert!(!names(&tail, "/opt/shared/a"), "{tail}");
+    assert!(!names(&tail, "/opt/shared/links"), "{tail}");
+    assert!(
+        tail.contains("install -d -o root -g root -m 00700 /opt/shared/a/b"),
+        "{tail}"
+    );
+}
+
+/// No install line: the same commands in one `RUN`, opened by the
+/// `verify-base.sh` call, before the first `COPY` after the packages.
+#[test]
+fn no_install_line_directory_run() {
+    let e = dir_export(
+        Host::new("no-install")
+            .file("/etc/passwd", PASSWD, 0o644, ROOT, ROOT)
+            .file("/etc/group", GROUP, 0o644, ROOT, ROOT)
+            .dir("/opt/app", 0o700, ROOT, ROOT)
+            .unmanaged("/opt/app/f", 0o644, ROOT, ROOT),
+    );
+    assert!(
+        !e.containerfile.contains("dnf install"),
+        "{}",
+        e.containerfile
+    );
+    let runs = e.runs();
+    let run = runs
+        .iter()
+        .find(|r| r.contains("install -d"))
+        .unwrap_or_else(|| panic!("no directory RUN:\n{}", e.containerfile));
+    assert_eq!(
+        run,
+        &format!("RUN {VERIFY_CALL} && install -d -o root -g root -m 00700 /opt/app"),
+        "{}",
+        e.containerfile
+    );
+    let at = e.at(run.split(" && install").next().expect("the call"));
+    assert!(
+        e.containerfile[at..].contains("\nCOPY unmanaged/opt/app/"),
+        "{}",
+        e.containerfile
+    );
+}
+
+/// An image-delivered local user owns a made directory. On a single
+/// host the install `RUN` names it by the users block's fixed uid and
+/// gid; with no fixed uid, `root` and the late-account row. In a fleet,
+/// whose accounts phase creates it first, by name.
+#[test]
+fn image_delivered_single_host_install_d() {
+    use inspectah_core::aggregate::merge_snapshots;
+    use inspectah_core::types::users::LocalUserDelivery;
+
+    let host = || {
+        dir_host("image-user")
+            .package("nginx-1.20-1.el9.x86_64", &["/usr/sbin/nginx"])
+            .dir("/opt/ua", 0o700, APPUSER, APPUSER)
+            .unmanaged("/opt/ua/f", 0o600, APPUSER, APPUSER)
+    };
+    let built = |snapshot: InspectionSnapshot, host: Host| Built {
+        name: "image-user",
+        snapshot,
+        host: Some(host),
+    };
+
+    let mut snap = scan(&host());
+    set_delivery(&mut snap, LocalUserDelivery::Image);
+    let e = export(&built(snap.clone(), host()));
+    let tail = e.install_tail();
+    assert!(
+        tail.contains("install -d -o 1001 -g 1001 -m 00700 /opt/ua"),
+        "{tail}"
+    );
+
+    set_user(&mut snap, "appuser", "uid", serde_json::json!(0));
+    let e = export(&built(snap, host()));
+    let tail = e.install_tail();
+    assert!(
+        tail.contains("install -d -o root -g ") && tail.contains(" -m 00700 /opt/ua"),
+        "{tail}"
+    );
+    assert!(
+        e.plan.rows.iter().any(|r| matches!(
+            r,
+            NoticeRow::FirstLayerDirectory {
+                path,
+                cause: FirstLayerCause::LateAccount { name: n, .. },
+            } if path.as_str() == "/opt/ua" && n.as_str() == "appuser"
+        )),
+        "{:?}",
+        e.plan.rows
+    );
+
+    let other = Host::new("image-user-b")
+        .file("/etc/passwd", PASSWD, 0o644, ROOT, ROOT)
+        .file("/etc/group", GROUP, 0o644, ROOT, ROOT)
+        .package("setup-2.13.7-10.el9.noarch", &["/etc/passwd", "/etc/group"]);
+    let (merged, _) = merge_snapshots(
+        vec![scan_bundled(&host()), scan_bundled(&other)],
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
+    let mut fleet = inspectah_pipeline::defaults::decide_fleet(merged);
+    for item in &mut fleet
+        .unmanaged_files
+        .as_mut()
+        .expect("an unmanaged section")
+        .items
+    {
+        item.disposition = inspectah_core::types::Disposition::included();
+    }
+    set_delivery(&mut fleet, LocalUserDelivery::Image);
+    let e = export(&Built {
+        name: "image-user-fleet",
+        snapshot: fleet,
+        host: None,
+    });
+    assert!(
+        e.runs()
+            .iter()
+            .any(|r| r.contains("install -d -o appuser -g appuser -m 00700 /opt/ua")),
+        "{}",
+        e.containerfile
+    );
+}
+
+/// An account a package the build installs creates, named by a directory
+/// command before an early `COPY`, does not exist yet: `root` there, with
+/// the late-account row (§ 7.11).
+#[test]
+fn package_account_before_early_copy_is_root() {
+    let host = vendor_key_host("pkg-account-early", APPSVC, APPSVC, 0o750)
+        .package(
+            "appsvc-1.0-1.el9.x86_64",
+            &["/usr/lib/sysusers.d/appsvc.conf"],
+        )
+        .file(
+            "/usr/lib/sysusers.d/appsvc.conf",
+            APPSVC_SYSUSERS,
+            0o644,
+            ROOT,
+            ROOT,
+        );
+    let e = dir_export(host);
+    assert!(
+        matches!(
+            e.account(Namespace::User, "appsvc"),
+            Some(AccountPlan::PackageCreates { .. })
+        ),
+        "{:?}",
+        e.plan.accounts()
+    );
+    early_run_at(&e, "RUN install -d -o root -g root -m 00750 /opt/vendor");
+    assert!(
+        e.plan.rows.iter().any(|r| matches!(
+            r,
+            NoticeRow::FirstLayerDirectory {
+                path,
+                cause: FirstLayerCause::LateAccount { name: n, .. },
+            } if path.as_str() == "/opt/vendor" && n.as_str() == "appsvc"
+        )),
+        "{:?}",
+        e.plan.rows
+    );
+}
+
+/// The fixtures the directory rows build, each exported.
+fn directory_fixtures() -> Vec<Export> {
+    vec![
+        dir_export(
+            dir_host("fx-differs")
+                .package("nginx-1.20-1.el9.x86_64", &["/etc/nginx/conf.d"])
+                .dir("/etc/nginx/conf.d", 0o2750, ROOT, APPGRP)
+                .directory_differs("/etc/nginx/conf.d", ".M....G..")
+                .file(
+                    "/etc/nginx/conf.d/site.conf",
+                    "server {}\n",
+                    0o644,
+                    ROOT,
+                    ROOT,
+                ),
+        ),
+        dir_export(
+            dir_host("fx-made")
+                .package("nginx-1.20-1.el9.x86_64", &["/usr/sbin/nginx"])
+                .dir("/opt/app", 0o700, ROOT, ROOT)
+                .dir("/opt/app/data", 0o750, APPSVC, APPGRP)
+                .unmanaged("/opt/app/data/f", 0o640, APPSVC, APPGRP),
+        ),
+        dir_export(vendor_key_host("fx-early", ROOT, ROOT, 0o700)),
+    ]
+}
+
+/// Every directory command in every ownership fixture names both owner
+/// and group, and gives a five-digit mode.
+#[test]
+fn every_directory_command_names_both_subjects() {
+    let mut exports: Vec<Export> = matrix_snapshots().iter().map(export).collect();
+    exports.extend(directory_fixtures());
+    let mut seen = 0;
+    for e in &exports {
+        for run in e.runs() {
+            for command in directory_commands(&run) {
+                let words: Vec<&str> = command.split_whitespace().collect();
+                let mode = match words[0] {
+                    "install" => {
+                        assert_eq!(
+                            &words[1..7],
+                            &["-d", "-o", words[3], "-g", words[5], "-m"],
+                            "{command}"
+                        );
+                        assert!(!words[3].is_empty() && !words[5].is_empty(), "{command}");
+                        Some(words[7])
+                    }
+                    "chown" => {
+                        let pair = words[1];
+                        let (owner, group) = pair
+                            .split_once(':')
+                            .unwrap_or_else(|| panic!("{command}: no group"));
+                        assert!(!owner.is_empty() && !group.is_empty(), "{command}");
+                        None
+                    }
+                    _ => Some(words[1]),
+                };
+                if let Some(mode) = mode
+                    && (words[0] == "install" || run.contains(VERIFY_CALL))
+                {
+                    assert!(
+                        mode.len() == 5 && mode.chars().all(|c| c.is_ascii_digit()),
+                        "{command}"
+                    );
+                }
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0, "no directory command was rendered");
+}
+
+/// Each directory command operand in the install `RUN`, and each
+/// ancestor below its carried root, is on `verify-base.sh`'s list; a
+/// link-only directory below a package's, with no `COPY` into either:
+/// both listed.
+#[test]
+fn install_d_operands_listed() {
+    let e = dir_export(
+        dir_host("operands")
+            .package("pkg-1.0-1.el9.x86_64", &["/opt/pkg"])
+            .dir("/opt/pkg", 0o755, ROOT, ROOT)
+            .dir("/opt/pkg/links", 0o700, ROOT, ROOT)
+            .unmanaged("/opt/lib/x", 0o644, ROOT, ROOT)
+            .link("/opt/pkg/links/current", "/opt/lib/x", ROOT, ROOT)
+            .dir("/opt/app", 0o700, ROOT, ROOT)
+            .dir("/opt/app/data", 0o750, APPSVC, APPGRP)
+            .unmanaged("/opt/app/data/f", 0o640, APPSVC, APPGRP),
+    );
+    let listed: Vec<&str> = e
+        .verify
+        .lines()
+        .filter_map(|l| l.strip_prefix("    "))
+        .filter(|l| l.starts_with('/'))
+        .collect();
+    for dir in ["/opt/pkg", "/opt/pkg/links", "/opt/app", "/opt/app/data"] {
+        assert!(listed.contains(&dir), "{dir} not in {listed:?}");
+    }
+    assert!(
+        e.install_tail()
+            .contains("install -d -o root -g root -m 00700 /opt/pkg/links"),
+        "{}",
+        e.install_tail()
+    );
+}
+
+/// A package-created link at an ancestor of an `install -d` operand no
+/// `COPY` writes stops the build at `verify-base.sh`, naming the link,
+/// before any directory command runs (§ 11.2 "Link before directory
+/// commands").
+#[test]
+fn package_link_stops_before_directory_commands() {
+    use std::process::Command;
+
+    let e = dir_export(
+        dir_host("pkg-link")
+            .package("pkg-1.0-1.el9.x86_64", &["/opt/pkg"])
+            .dir("/opt/pkg", 0o755, ROOT, ROOT)
+            .dir("/opt/pkg/links", 0o700, ROOT, ROOT)
+            .unmanaged("/opt/lib/x", 0o644, ROOT, ROOT)
+            .link("/opt/pkg/links/current", "/opt/lib/x", ROOT, ROOT),
+    );
+    let tail = e.install_tail();
+    assert!(tail.contains("/opt/pkg/links"), "{tail}");
+
+    let stub = tempfile::tempdir().expect("stub root");
+    let root = stub.path().display().to_string();
+    let image = format!("{root}/image");
+    let bin = stub.path().join("bin");
+    fs::create_dir_all(&bin).expect("bin");
+    fs::create_dir_all(format!("{image}/opt/elsewhere")).expect("target");
+    std::os::unix::fs::symlink(format!("{image}/opt/elsewhere"), format!("{image}/opt/pkg"))
+        .expect("the package's link");
+    fs::create_dir_all(stub.path().join("etc")).expect("etc");
+    fs::write(
+        stub.path().join("etc/os-release"),
+        "ID=\"rhel\"\nVERSION_ID=\"\"\nPRETTY_NAME=\"stub\"\n",
+    )
+    .expect("os-release");
+    for tool in ["install", "chown", "chmod"] {
+        let path = bin.join(tool);
+        fs::write(
+            &path,
+            format!("#!/bin/sh\nprintf '%s %s\\n' {tool} \"$*\" >> '{root}/calls.log'\n"),
+        )
+        .expect("stub");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+    }
+    let rooted = |text: &str| {
+        text.replace("/etc/os-release", &format!("{root}/etc/os-release"))
+            .replace("/tmp/verify-base.sh", &format!("{root}/verify-base.sh"))
+            .replace(" /opt/", &format!(" {image}/opt/"))
+            .replace("\n    /opt/", &format!("\n    {image}/opt/"))
+    };
+    fs::write(stub.path().join("verify-base.sh"), rooted(&e.verify)).expect("the script");
+    let chain = rooted(&format!("{VERIFY_CALL}{tail}"));
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(&chain)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .output()
+        .expect("run the chain");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{chain}\n{stderr}");
+    assert!(
+        stderr.contains(&format!("{image}/opt/pkg is a symbolic link in this image")),
+        "{stderr}"
+    );
+    assert!(
+        !stub.path().join("calls.log").exists(),
+        "a directory command ran: {}",
+        fs::read_to_string(stub.path().join("calls.log")).unwrap_or_default()
+    );
+}
+
+/// A base-held directory is staged at the base's mode, not the source
+/// host's, and no directory command names it (§ 11.1 Ownership table).
+#[test]
+fn in_base_dir_staged_at_base_mode() {
+    let e = dir_export(
+        dir_host("in-base")
+            .base_dir("/etc/sudoers.d", 0o750, ROOT, ROOT)
+            .dir("/etc/sudoers.d", 0o700, ROOT, ROOT)
+            .file(
+                "/etc/sudoers.d/admins",
+                "%wheel ALL=(ALL) ALL\n",
+                0o440,
+                ROOT,
+                ROOT,
+            ),
+    );
+    assert_eq!(e.staged_dir_mode("config/etc/sudoers.d"), 0o750);
+    assert!(
+        matches!(
+            e.plan
+                .directories()
+                .get(&Destination::new("/etc/sudoers.d").expect("a path"))
+                .map(|d| &d.first_layer),
+            Some(FirstLayer::InBase {
+                host_differs: Some(_)
+            })
+        ),
+        "{:?}",
+        e.plan.directories()
+    );
+    for run in e.runs_outside_ownership() {
+        assert!(
+            !directory_commands(&run)
+                .iter()
+                .any(|c| c.ends_with(" /etc/sudoers.d")),
+            "{run}"
+        );
     }
 }

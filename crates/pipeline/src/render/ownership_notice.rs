@@ -21,9 +21,9 @@ use serde::Serialize;
 
 use super::md_literal::{literal_text, md_code};
 use super::ownership::{
-    AccountPlan, DetectionKind, DirectoryHolder, FallbackCause, FirstLayerCause, Namespace,
-    NoticeRow, NumericVia, OwnershipPlan, PathNote, PlannedKind, PlannedPath, SnapshotScope,
-    SpecialBits, SpecialDrop, Subject, Uncreatable, missing_tool_hosts,
+    AccountPlan, DetectionKind, FallbackCause, FirstLayerCause, Namespace, NoticeRow, NumericVia,
+    OwnershipPlan, PathNote, PlannedKind, PlannedPath, SnapshotScope, SpecialBits, SpecialDrop,
+    Subject, Uncreatable, missing_tool_hosts,
 };
 use super::sysusers::{SYSUSERS_DIR, sysusers_files};
 use super::users::DeliveryGap;
@@ -999,51 +999,46 @@ fn world_writable(plan: &OwnershipPlan) -> NoticeGroup {
 /// directory.
 fn first_layer_spans(cause: &FirstLayerCause) -> Row {
     match cause {
-        FirstLayerCause::Held(DirectoryHolder::Base { package }) => vec![
-            text("the base image's package "),
-            code(package.as_str()),
-            text(" ships it, so a deployed host keeps the base image's owner and mode"),
-        ],
-        FirstLayerCause::Held(DirectoryHolder::Package { package }) => vec![
-            text("package "),
-            code(package.as_str()),
-            text(
-                ", which the image installs, ships it, so a deployed host keeps the \
-                 package's owner and mode; if the package does not create it, the build \
-                 makes it with the image's owner and mode",
-            ),
-        ],
-        FirstLayerCause::EarlierCopy => vec![text(
-            "a COPY before the packages makes it first, so a deployed host keeps \
-             0755 root:root from that COPY",
-        )],
-        FirstLayerCause::MaybeBase { package } => {
+        FirstLayerCause::LateAccount {
+            namespace,
+            name,
+            package,
+        } => {
             let mut row = match package {
+                None => vec![text(format!(
+                    "the users block creates {} ",
+                    namespace_word(*namespace)
+                ))],
                 Some(package) => vec![
                     text("package "),
                     code(package.as_str()),
-                    text(" ships it and the image does not install it; "),
+                    text(format!(
+                        ", which the image installs, creates {} ",
+                        namespace_word(*namespace)
+                    )),
                 ],
-                None => vec![text(
-                    "no package the scan knows in the base or the image ships it; ",
-                )],
             };
-            row.push(text(
-                "if the base image already holds this directory, a deployed host keeps \
-                 the base's owner and mode",
-            ));
+            row.push(code(name.as_str()));
+            row.push(text(match package {
+                None => format!(
+                    " after the directory is made, with no fixed id, so a deployed host has root for its {}",
+                    subject_word(*namespace)
+                ),
+                Some(_) => format!(
+                    " after the directory is made before a COPY ahead of the packages, so a deployed host has root for its {}",
+                    subject_word(*namespace)
+                ),
+            }));
             row
         }
-        FirstLayerCause::LateAccount { namespace, name } => vec![
-            text(format!(
-                "the users block creates {} ",
-                namespace_word(*namespace)
-            )),
-            code(name.as_str()),
-            text(format!(
-                " after the directory is made, with no fixed id, so a deployed host has root for its {}",
-                subject_word(*namespace)
-            )),
+        FirstLayerCause::NotCompared { package } => vec![
+            text("package "),
+            code(package.as_str()),
+            text(
+                ", which the image installs, ships it, and the scan has no rpm -Va to compare \
+                 the host's owner and mode with the package's, so a deployed host keeps the \
+                 package's owner and mode",
+            ),
         ],
     }
 }

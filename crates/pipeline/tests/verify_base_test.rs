@@ -390,11 +390,35 @@ fn repo_dirs_listed_only_when_later_copy_writes() {
     assert!(dirs.contains(&"/opt/app".to_string()), "{dirs:?}");
 }
 
-/// The install `RUN` ends with the call, after the whole cleanup, and the
-/// line before the `RUN` copies the script in.
+/// `snap` with `/etc/myapp` recorded `0700 root:root`: nothing in the
+/// image creates it, so the install `RUN` makes it after the call.
+fn with_private_dir(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    let root = AccountRef::Named {
+        name: AccountName::parse("root").expect("a name"),
+        id: 0,
+    };
+    let mut ownership = snap.ownership.take().unwrap_or_default();
+    ownership.paths.insert(
+        Destination::new("/etc/myapp").expect("a path"),
+        PathRecord::Directory {
+            host: Ownership::Recorded {
+                owner: root.clone(),
+                group: root,
+                mode: Mode::new(0o700).expect("a mode"),
+            },
+            clamp: None,
+        },
+    );
+    snap.ownership = Some(ownership);
+    snap
+}
+
+/// The install `RUN` runs the call after the whole cleanup and before
+/// every directory command it ends with (spec § 7.2, § 7.4 Rendered), and
+/// the line before the `RUN` copies the script in.
 #[test]
 fn verify_base_call_ends_install_run() {
-    let snap = host(&["/etc/myapp/app.conf"], &[]);
+    let snap = with_private_dir(host(&["/etc/myapp/app.conf"], &[]));
     let out = export(&snap);
     let containerfile = containerfile(out.path());
     let lines: Vec<&str> = containerfile.lines().collect();
@@ -410,13 +434,18 @@ fn verify_base_call_ends_install_run() {
     let clean = body.find("dnf clean all").expect("the cleanup");
     let rm_rf = body.find("/var/log/rhsm").expect("the cleanup's last path");
     let call = body
-        .find("bash /tmp/verify-base.sh")
+        .find("bash /tmp/verify-base.sh && rm /tmp/verify-base.sh")
         .expect("the call in the install RUN");
+    let first_directory_command = ["install -d", "chown ", "chmod "]
+        .iter()
+        .filter_map(|c| body.find(c))
+        .min()
+        .unwrap_or_else(|| panic!("no directory command in the install RUN:\n{body}"));
     assert!(clean < rm_rf && rm_rf < call, "{body}");
-    assert_eq!(
-        lines[end].trim(),
-        "&& bash /tmp/verify-base.sh && rm /tmp/verify-base.sh",
-        "{containerfile}"
+    assert!(call < first_directory_command, "{body}");
+    assert!(
+        body.contains("install -d -o root -g root -m 00700 /etc/myapp"),
+        "{body}"
     );
     assert_eq!(
         containerfile.matches("verify-base.sh").count(),
