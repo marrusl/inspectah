@@ -13,9 +13,9 @@
 //!   now` is permissive, and a `SELINUX=` line that names no mode is
 //!   skipped.
 //! - **`SELINUXTYPE=`** is read by `init_selinux_config`: leading blanks
-//!   and comment lines skipped, the key in any case, the value to the end
-//!   of the line less trailing blanks, and every such line replacing the
-//!   last.
+//!   and comment lines skipped, the key in any case, the value from the
+//!   first non-blank after the `=` to the end of the line less trailing
+//!   blanks, and every such line replacing the last.
 
 use crate::types::selinux::{SelinuxMode, is_cil_name};
 
@@ -105,7 +105,11 @@ fn policy_type_of_line(line: &str) -> Option<&str> {
     if !key.eq_ignore_ascii_case(POLICY_TYPE_KEY) {
         return None;
     }
-    Some(line[POLICY_TYPE_KEY.len()..].trim_end_matches(|c: char| is_c_space(c) || c.is_control()))
+    Some(
+        line[POLICY_TYPE_KEY.len()..]
+            .trim_start_matches(is_c_space)
+            .trim_end_matches(|c: char| is_c_space(c) || c.is_control()),
+    )
 }
 
 #[cfg(test)]
@@ -238,6 +242,10 @@ mod tests {
         let policy_types: &[(&str, Option<&str>)] = &[
             ("SELINUXTYPE=targeted", Some("targeted")),
             ("  selinuxtype=mls  \r", Some("mls")),
+            // Blanks after the `=` are skipped, as libselinux skips them.
+            ("SELINUXTYPE= mls", Some("mls")),
+            ("SELINUXTYPE=\tmls", Some("mls")),
+            ("SELINUXTYPE= \t minimum \t", Some("minimum")),
             ("SELINUXTYPE=targeted\nSELINUXTYPE=minimum", Some("minimum")),
             ("# SELINUXTYPE=mls\nSELINUXTYPE=targeted", Some("targeted")),
             ("", None),
@@ -252,8 +260,9 @@ mod tests {
         for value in [
             format!("targeted # password={SECRET}"),
             format!("../{SECRET}"),
-            format!(" {SECRET}"),
+            format!(" ../{SECRET}"),
             String::new(),
+            " \t".to_string(),
         ] {
             let (config, warnings) =
                 parse_selinux_config(&format!("SELINUX=enforcing\nSELINUXTYPE={value}\n"));

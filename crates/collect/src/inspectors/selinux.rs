@@ -1,4 +1,4 @@
-use inspectah_core::cmdline::last_kernel_switch;
+use inspectah_core::cmdline::{last_kernel_switch, policy_loader_enforcing};
 use inspectah_core::selinux_config::{SelinuxConfig, parse_selinux_config};
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
@@ -22,8 +22,9 @@ use std::sync::LazyLock;
 /// leaves it to this section.
 pub(crate) const SELINUX_CONFIG_PATH: &str = "/etc/selinux/config";
 
-/// The kernel command line, whose `selinux=` and `enforcing=` override the
-/// configured mode at boot.
+/// The kernel command line, whose `selinux=` (read by the kernel) and
+/// `enforcing=` (read by the policy loader) override the configured mode
+/// at boot.
 const PROC_CMDLINE_PATH: &str = "/proc/cmdline";
 
 /// The policy type the store and file contexts are read under when the
@@ -135,16 +136,15 @@ impl Inspector for SelinuxInspector {
 // ---------------------------------------------------------------------------
 
 /// What decides the mode the host boots with: the configured mode and
-/// policy type from `config`, the last `selinux=` and `enforcing=` on
-/// `/proc/cmdline`, and the running mode from `getenforce`, falling back to
-/// `/sys/fs/selinux/enforce`.
+/// policy type from `config`, the last `selinux=` and the first
+/// `enforcing=` on `/proc/cmdline`, and the running mode from `getenforce`,
+/// falling back to `/sys/fs/selinux/enforce`.
 fn collect_selinux_mode(
     exec: &dyn Executor,
     config: SelinuxConfig,
     degraded_reasons: &mut Vec<String>,
 ) -> HostSelinuxMode {
     let cmdline = exec.read_file(Path::new(PROC_CMDLINE_PATH)).ok();
-    let kernel_switch = |name| last_kernel_switch(cmdline.as_deref()?, name);
     let running = running_mode(exec);
     if running.is_none() {
         degraded_reasons.push(
@@ -154,8 +154,10 @@ fn collect_selinux_mode(
     HostSelinuxMode {
         configured: config.mode,
         policy_type: config.policy_type,
-        kernel_selinux: kernel_switch("selinux"),
-        kernel_enforcing: kernel_switch("enforcing"),
+        kernel_selinux: cmdline
+            .as_deref()
+            .and_then(|cmdline| last_kernel_switch(cmdline, "selinux")),
+        kernel_enforcing: cmdline.as_deref().and_then(policy_loader_enforcing),
         running,
     }
 }

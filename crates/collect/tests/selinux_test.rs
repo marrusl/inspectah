@@ -237,8 +237,39 @@ fn config_parser_matches_libselinux() {
     assert!(!json.contains(SENTINEL), "{json}");
 }
 
-/// The last `enforcing=` and `selinux=` on /proc/cmdline are recorded, and
-/// override the configured mode at boot.
+/// Blanks after `SELINUXTYPE=` are skipped, as libselinux skips them, so
+/// `SELINUXTYPE= mls` reads the MLS policy store, not the targeted one.
+#[test]
+fn policy_type_after_blanks_selects_its_store() {
+    const MLS_MODULES: &str = "/var/lib/selinux/mls/active/modules";
+    const TARGETED_MODULES: &str = "/var/lib/selinux/targeted/active/modules";
+    for config in [
+        "SELINUX=enforcing\nSELINUXTYPE= mls\n",
+        "SELINUX=enforcing\nSELINUXTYPE=\tmls \n",
+    ] {
+        let exec = mode_host("Enforcing", Some(config), None)
+            .with_dir(MLS_MODULES, vec!["400"])
+            .with_dir(&format!("{MLS_MODULES}/400"), vec!["mls_local"])
+            .with_dir(TARGETED_MODULES, vec!["400"])
+            .with_dir(&format!("{TARGETED_MODULES}/400"), vec!["targeted_local"]);
+        let (section, warnings) = inspect(&exec);
+        assert_eq!(
+            host_mode(&section).policy_type.as_deref(),
+            Some("mls"),
+            "{config:?}"
+        );
+        assert_eq!(section.custom_modules, ["mls_local"], "{config:?}");
+        let refused = ConfigWarning::PolicyTypeNotCilName.to_string();
+        assert!(
+            !warnings.iter().any(|w| w.message == refused),
+            "{config:?}: {warnings:?}"
+        );
+    }
+}
+
+/// The first `enforcing=` (libselinux's policy loader) and the last
+/// `selinux=` (the kernel) on /proc/cmdline are recorded, and override the
+/// configured mode at boot.
 #[test]
 fn kernel_arguments_decide_the_boot_mode() {
     const CONFIG: &str = "SELINUX=enforcing\nSELINUXTYPE=targeted\n";
@@ -246,16 +277,28 @@ fn kernel_arguments_decide_the_boot_mode() {
         (
             "ro enforcing=0 enforcing=1",
             None,
-            Some(true),
-            SelinuxMode::Enforcing,
+            Some(false),
+            SelinuxMode::Permissive,
         ),
         (
             "ro enforcing=1 enforcing=0",
             None,
-            Some(false),
-            SelinuxMode::Permissive,
+            Some(true),
+            SelinuxMode::Enforcing,
         ),
         ("ro selinux=0", Some(false), None, SelinuxMode::Disabled),
+        (
+            "ro selinux=0 selinux=1",
+            Some(true),
+            None,
+            SelinuxMode::Enforcing,
+        ),
+        (
+            "ro selinux=1 selinux=0",
+            Some(false),
+            None,
+            SelinuxMode::Disabled,
+        ),
         ("ro quiet", None, None, SelinuxMode::Enforcing),
     ];
     for &(cmdline, kernel_selinux, kernel_enforcing, booted) in cases {

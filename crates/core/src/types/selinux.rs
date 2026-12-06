@@ -376,7 +376,9 @@ pub struct HostSelinuxMode {
     pub policy_type: Option<String>,
     /// The last `selinux=` on /proc/cmdline: `Some(false)` for `selinux=0`.
     pub kernel_selinux: Option<bool>,
-    /// The last `enforcing=` on /proc/cmdline.
+    /// The first `enforcing=` on /proc/cmdline, as libselinux's policy
+    /// loader reads it: it sets the mode at boot after the kernel's own
+    /// reading.
     pub kernel_enforcing: Option<bool>,
     /// `getenforce`, or /sys/fs/selinux/enforce, at scan time. `None` when
     /// neither could be read.

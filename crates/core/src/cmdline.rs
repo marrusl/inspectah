@@ -139,11 +139,15 @@ pub fn kernel_args(cmdline: &str) -> Vec<KernelArg<'_>> {
 }
 
 /// The switch the last `name=` on `cmdline` sets, read as the kernel's
-/// `__setup` handlers for `selinux=` and `enforcing=` read it: the value
-/// is an unsigned number (`kstrtoul` with base 0, so `0x` hexadecimal and
-/// leading-zero octal too), and nonzero is on. An argument whose value is
-/// not a number, or that has no `=`, leaves the switch as it was, and each
-/// later argument replaces the one before. `None` when no argument set it.
+/// `__setup` handler for `selinux=` reads it: the value is an unsigned
+/// number (`kstrtoul` with base 0, so `0x` hexadecimal and leading-zero
+/// octal too), and nonzero is on. An argument whose value is not a number,
+/// or that has no `=`, leaves the switch as it was, and each later
+/// argument replaces the one before. `None` when no argument set it.
+///
+/// Not for `enforcing=`: the kernel reads it this way too, but the mode
+/// a host boots with is the one the policy loader then sets, which
+/// [`policy_loader_enforcing`] reads.
 pub fn last_kernel_switch(cmdline: &str, name: &str) -> Option<bool> {
     kernel_args(cmdline)
         .iter()
@@ -151,6 +155,65 @@ pub fn last_kernel_switch(cmdline: &str, name: &str) -> Option<bool> {
         .filter(|arg| kernel_name_eq(arg.name(), name))
         .find_map(|arg| kernel_ulong(arg.value()?))
         .map(|n| n != 0)
+}
+
+/// The `enforcing=` the SELinux policy loader applies at boot, read from
+/// `cmdline` as libselinux's `selinux_init_load_policy` reads
+/// `/proc/cmdline` (libselinux 3.6, `load_policy.c`). systemd loads the
+/// policy through that function, which then sets the mode with
+/// `security_setenforce`, so its reading, not the kernel's, decides.
+///
+/// It takes the **first** `enforcing=` in the text (`strstr`), not the
+/// last argument: `enforcing=0 enforcing=1` boots permissive. That match
+/// counts only at the start of the line or after a blank; any other, such
+/// as `xenforcing=1` or a quoted `"enforcing=0"`, ends the search with no
+/// value. The value is read with `atoi`: leading blanks, an optional sign
+/// and decimal digits, so a value with no digits is `0`. A negative value
+/// leaves the mode to the config, zero is permissive and any other value
+/// enforcing. `None` when no `enforcing=` counts.
+///
+/// One divergence: glibc's `atoi` truncates a value past `i32` to its low
+/// bits, which this reading does not model; it reads such a value as on.
+pub fn policy_loader_enforcing(cmdline: &str) -> Option<bool> {
+    const KEY: &str = "enforcing=";
+    let at = cmdline.find(KEY)?;
+    let preceded_by_blank = cmdline[..at].bytes().last().is_none_or(is_kernel_space);
+    if !preceded_by_blank {
+        return None;
+    }
+    match c_atoi_sign(&cmdline[at + KEY.len()..]) {
+        Sign::Negative => None,
+        Sign::Zero => Some(false),
+        Sign::Positive => Some(true),
+    }
+}
+
+/// The sign of a number C's `atoi` reads.
+enum Sign {
+    Negative,
+    Zero,
+    Positive,
+}
+
+/// The sign of what C's `atoi` reads from the start of `text`: leading
+/// blanks (C's `isspace`, the same set as the kernel's), an optional `+`
+/// or `-`, then decimal digits up to the first non-digit. No digits reads
+/// as zero.
+fn c_atoi_sign(text: &str) -> Sign {
+    let text = text.trim_start_matches(|c: char| c.is_ascii() && is_kernel_space(c as u8));
+    let (negative, rest) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let nonzero = rest
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .any(|d| d != b'0');
+    match (nonzero, negative) {
+        (false, _) => Sign::Zero,
+        (true, true) => Sign::Negative,
+        (true, false) => Sign::Positive,
+    }
 }
 
 /// `value` as the kernel's `kstrtoul(value, 0, ..)` reads it: an optional
@@ -235,33 +298,63 @@ mod tests {
         }
     }
 
-    /// The last `selinux=` or `enforcing=` that the kernel reads as a
-    /// number decides; one it cannot read changes nothing.
+    /// Which duplicate wins: the last `selinux=` the kernel reads as a
+    /// number, and the first `enforcing=` in the text, read as the policy
+    /// loader reads it.
     #[test]
-    fn last_kernel_arg_wins() {
-        let cases: &[(&str, &str, Option<bool>)] = &[
-            ("enforcing=0 enforcing=1", "enforcing", Some(true)),
-            ("enforcing=1 enforcing=0", "enforcing", Some(false)),
-            ("ro quiet", "enforcing", None),
-            ("enforcing", "enforcing", None),
-            ("enforcing=0 enforcing=bogus", "enforcing", Some(false)),
-            ("enforcing=0 enforcing=", "enforcing", Some(false)),
-            ("\"enforcing=0\"", "enforcing", Some(false)),
-            ("enforcing=0x0 enforcing=+1", "enforcing", Some(true)),
-            ("enforcing=1 enforcing=0x0", "enforcing", Some(false)),
-            ("enforcing=1 enforcing=00", "enforcing", Some(false)),
-            ("enforcing=1 enforcing=09", "enforcing", Some(true)),
-            ("selinux=0", "selinux", Some(false)),
-            ("selinux=0 xselinux=1", "selinux", Some(false)),
-            ("selinux=2", "selinux", Some(true)),
-            ("enforcing=0", "selinux", None),
+    fn selinux_last_wins_enforcing_first_wins() {
+        // `selinux=`, through the kernel: the last readable one decides,
+        // and one it cannot read changes nothing.
+        let selinux: &[(&str, Option<bool>)] = &[
+            ("selinux=0 selinux=1", Some(true)),
+            ("selinux=1 selinux=0", Some(false)),
+            ("ro quiet", None),
+            ("selinux", None),
+            ("selinux=0 selinux=bogus", Some(false)),
+            ("selinux=0 selinux=", Some(false)),
+            ("\"selinux=0\"", Some(false)),
+            ("selinux=0x0 selinux=+1", Some(true)),
+            ("selinux=1 selinux=0x0", Some(false)),
+            ("selinux=1 selinux=00", Some(false)),
+            ("selinux=1 selinux=09", Some(true)),
+            ("selinux=0 xselinux=1", Some(false)),
+            ("selinux=2", Some(true)),
+            ("enforcing=0", None),
         ];
-        for (cmdline, name, want) in cases {
-            assert_eq!(
-                last_kernel_switch(cmdline, name),
-                *want,
-                "{cmdline:?} {name}"
-            );
+        for (cmdline, want) in selinux {
+            assert_eq!(last_kernel_switch(cmdline, "selinux"), *want, "{cmdline:?}");
+        }
+
+        // `enforcing=`, through libselinux's policy loader: the first one
+        // in the text decides, read with `atoi`.
+        let enforcing: &[(&str, Option<bool>)] = &[
+            ("enforcing=0 enforcing=1", Some(false)),
+            ("enforcing=1 enforcing=0", Some(true)),
+            ("ro enforcing=0", Some(false)),
+            ("ro\tenforcing=1", Some(true)),
+            ("ro quiet", None),
+            ("enforcing", None),
+            ("selinux=0", None),
+            // atoi: no digits is zero, decimal only, a sign, leading blanks.
+            ("enforcing=bogus enforcing=1", Some(false)),
+            ("enforcing=", Some(false)),
+            ("enforcing=0x1", Some(false)),
+            ("enforcing=09", Some(true)),
+            ("enforcing=00", Some(false)),
+            ("enforcing=+1", Some(true)),
+            ("enforcing=1abc", Some(true)),
+            ("enforcing= 1", Some(true)),
+            // A negative value leaves the mode to the config.
+            ("enforcing=-1", None),
+            ("enforcing=-0", Some(false)),
+            // The first match counts only after a blank or at the start,
+            // and a match that does not count ends the search.
+            ("xenforcing=1 enforcing=0", None),
+            ("\"enforcing=0\"", None),
+            ("rd.x=\"a enforcing=1\" enforcing=0", Some(true)),
+        ];
+        for (cmdline, want) in enforcing {
+            assert_eq!(policy_loader_enforcing(cmdline), *want, "{cmdline:?}");
         }
     }
 }
