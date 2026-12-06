@@ -388,9 +388,13 @@ Every account a carried path or a carried tmpfiles.d line names gets one plan en
 pub enum AccountPlan {
     /// The base image holds it. Nothing is written; files are chowned by name.
     InBase,
-    /// A package in the base or the install set creates it (decision 7).
-    /// Nothing is written; files are chowned by name.
-    PackageCreates { package: String },
+    /// A package in the base or the install set creates it (decision 7),
+    /// by `file`, its sysusers.d file in /usr/lib/sysusers.d. Nothing is
+    /// written; files are chowned by name. On a base whose rpm does not
+    /// apply sysusers.d at install (rpm before 4.19, as on RHEL 9, or no
+    /// rpm version in the base facts), the install RUN runs
+    /// `systemd-sysusers` on `file` after its packages (§ 7.4).
+    PackageCreates { package: String, file: String },
     /// The package that creates it on the source host does not reach the
     /// image (decision 14). Nothing is declared; paths it owns are copied
     /// root:root with a one-line comment.
@@ -541,7 +545,7 @@ pub struct FileLine {
 - **What is guaranteed.** For a directory inspectah makes or an installed package creates, every layer carries `final_metadata`, so podman, the ostree backend and the composefs backend agree, outside the cases § 7.11 lists. A base-held directory gets no such promise: `baseline.paths` is the container view, the base's last layer, and a deployed ostree host keeps the base's first layer, which can differ (`/etc/ssh/sshd_config.d` is `0755` in the RHEL base's container view and `0700` deployed, recorded in `process-docs/skills/carried-file-ownership.md`).
 - **Subjects** keep the existing resolver's rules: by name for `InBase`, `PackageCreates`, `Declare` and `ImageDelivered`, by number for `Provisioned` and `DirectoryService`, `root:root` for `CreatorNotInImage` and `Fallback`, clamps as today. A directory command runs before some accounts exist, so its subjects follow today's `block_account`: on a single host an `ImageDelivered` account, which the Users section creates after the packages, is written by the id that section guarantees (`useradd -u`, a fixed group line), or `root` with today's `LateAccount` row when it gives none; in a fleet the accounts phase has already created it, so it is written by name. A `PackageCreates` account named by a `MakeBeforeEarlyCopy` command does not exist yet and is written `root` there, with a row (§ 7.11). The `chown` after the last `COPY` names every account by name as above.
 
-**Rendered.** `FixAfterInstall` and `MakeAfterInstall` lines end the main `dnf install` `RUN`, after its cleanup and the `verify-base.sh` call (`&& chown root:root /etc/nginx/conf.d && chmod 00700 /etc/nginx/conf.d`, `&& install -d -o root -g root -m 00700 /opt/app && install -d -o appsvc -g appgrp -m 00750 /opt/app/data`); a `MakeBeforeEarlyCopy` directory's `package_differs` correction goes with them. With no install line they form one `RUN`, opened by the `verify-base.sh` call, before the first instruction that writes into them. `MakeBeforeEarlyCopy` lines form one `RUN` before the first early `COPY` (`RUN install -d -o root -g root -m 00700 /opt/vendor`). The ownership lines go in one `RUN` after the last `COPY` of carried content and after the Users section, so every account they name exists: a plain `chown` for each directory whose final owner is not `root:root`, then each file's `chown -h` and `chmod`:
+**Rendered.** On a base whose rpm does not apply sysusers.d at install (rpm before 4.19, or no rpm version in `baseline.packages`), a package's sysusers.d accounts do not exist until boot, so the main `dnf install` `RUN` runs `systemd-sysusers` on the sysusers.d file of every `PackageCreates` account, one line naming each file once, sorted, after the last package transaction and before the cleanup (`&& systemd-sysusers /usr/lib/sysusers.d/appsvc.conf`). On an account that exists the call changes nothing; on an rpm 4.19 base, such as RHEL 10, the line is not rendered. A file name no shell word can hold is left out. `FixAfterInstall` and `MakeAfterInstall` lines end the main `dnf install` `RUN`, after its cleanup and the `verify-base.sh` call (`&& chown root:root /etc/nginx/conf.d && chmod 00700 /etc/nginx/conf.d`, `&& install -d -o root -g root -m 00700 /opt/app && install -d -o appsvc -g appgrp -m 00750 /opt/app/data`); a `MakeBeforeEarlyCopy` directory's `package_differs` correction goes with them. With no install line they form one `RUN`, opened by the `verify-base.sh` call, before the first instruction that writes into them. `MakeBeforeEarlyCopy` lines form one `RUN` before the first early `COPY` (`RUN install -d -o root -g root -m 00700 /opt/vendor`). The ownership lines go in one `RUN` after the last `COPY` of carried content and after the Users section, so every account they name exists: a plain `chown` for each directory whose final owner is not `root:root`, then each file's `chown -h` and `chmod`:
 
 ```dockerfile
 # === Ownership ===

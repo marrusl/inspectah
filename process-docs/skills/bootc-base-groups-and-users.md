@@ -202,3 +202,21 @@ stage never passes a group's gid to `usermod`. `Provisioning` gives an
 empty plan, so its blueprint is unchanged. The kickstart fragment needs no
 change: Anaconda warns that the user exists and leaves it alone. Drop the
 workaround once a fixed osbuild ships in the builders.
+
+## A package's sysusers.d account exists at build time only on rpm 4.19
+
+rpm applies a package's `/usr/lib/sysusers.d` files when it installs the
+package only from 4.19. Measured in the bootc bases: `rpm -i` of a package
+whose only account declaration is a sysusers.d file leaves the account
+absent in `rhel9/rhel-bootc` (rpm 4.16.1.3) and creates it in
+`rhel10/rhel-bootc` (rpm 4.19.1.1). On RHEL 9 the account appears only when
+`systemd-sysusers` runs at boot, so an `install -d -o` or `chown` in the
+build that names it fails with `invalid user`, unless the package's own
+scriptlet happens to create it.
+
+So a `PackageCreates` account carries the file that declares it, and the
+install `RUN` runs `systemd-sysusers` on those files after the last package
+transaction whenever the base's rpm, read from `baseline.packages`, is
+older than 4.19 or not recorded (`base_rpm_applies_sysusers`). The call is
+a no-op for an account that already exists, which is why an unknown rpm
+version renders it rather than leaving it out.
