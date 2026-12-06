@@ -1,0 +1,3 @@
+(typeattributeset cil_gen_require httpd_t)
+(typeattributeset cil_gen_require http_port_t)
+(allow httpd_t http_port_t (tcp_socket (name_connect)))
