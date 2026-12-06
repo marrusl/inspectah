@@ -5506,17 +5506,6 @@ mod fleet_ownership {
                 ],
                 Some("b.conf"),
             ),
-            (
-                // a's and b's files once differed in the id they declared,
-                // which split their votes and let a.conf win the tie.
-                "files that differ only in declared id count together",
-                &[
-                    ("a", 980, Some("x.conf")),
-                    ("b", 980, Some("x.conf")),
-                    ("c", 980, Some("a.conf")),
-                ],
-                Some("x.conf"),
-            ),
         ];
         for (case, votes, want) in cases {
             let merged = merge(

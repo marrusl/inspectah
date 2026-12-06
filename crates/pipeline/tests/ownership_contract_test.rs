@@ -3501,3 +3501,52 @@ fn ownership_operands_listed() {
         assert!(listed.contains(&dir), "{dir} not in {listed:?}");
     }
 }
+
+/// Two hosts whose sysusers files share a name but declare `appsvc` at
+/// different ids merge to one declaration, at the collector boundary: the
+/// scan records only the declaring file's name, so their two votes count
+/// together and beat a third host's `a.conf`, which would win a split
+/// tie by name.
+#[test]
+fn same_sysusers_file_name_with_different_ids_is_one_declaration() {
+    use inspectah_core::aggregate::merge_snapshots;
+    use inspectah_core::types::ownership::UserLookup;
+
+    let host = |hostname: &str, file: &str, line: &str| {
+        dir_host(hostname)
+            .file(
+                &format!("/usr/lib/sysusers.d/{file}"),
+                line,
+                0o644,
+                ROOT,
+                ROOT,
+            )
+            .unmanaged("/opt/app/data.dat", 0o640, APPSVC, APPSVC)
+    };
+    let hosts = [
+        host("decl-a", "x.conf", "u appsvc 985 \"App service\"\n"),
+        host("decl-b", "x.conf", "u appsvc 975 \"App service\"\n"),
+        host("decl-c", "a.conf", "u appsvc 985 \"App service\"\n"),
+    ];
+    let declared_by = |snap: &InspectionSnapshot| {
+        let section = snap.ownership.as_ref().expect("an ownership section");
+        match section.users.get(&name("appsvc")) {
+            Some(UserLookup::Found(user)) => user.declared_by.clone(),
+            other => panic!("appsvc: {other:?}"),
+        }
+    };
+    let scans: Vec<InspectionSnapshot> = hosts.iter().map(scan_bundled).collect();
+    let recorded: Vec<Option<String>> = scans.iter().map(declared_by).collect();
+    assert_eq!(
+        recorded,
+        [
+            Some("x.conf".to_string()),
+            Some("x.conf".to_string()),
+            Some("a.conf".to_string())
+        ]
+    );
+    let (merged, _) =
+        merge_snapshots(scans, None, None).unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
+    let fleet = inspectah_pipeline::defaults::decide_fleet(merged);
+    assert_eq!(declared_by(&fleet).as_deref(), Some("x.conf"));
+}
