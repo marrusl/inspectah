@@ -1757,8 +1757,9 @@ use crate::types::nonrpm::NonRpmSoftwareSection;
 use crate::types::rpm::RpmSection;
 use crate::types::scheduled::ScheduledTaskSection;
 use crate::types::selinux::{
-    DisabledModule, FcontextRule, FcontextSource, LocalModule, ModuleOrigin, SelinuxBoolean,
-    SelinuxBooleanConflict, SelinuxModes, SelinuxSection,
+    CilDigest, DisabledModule, FcontextRule, FcontextSource, LocalModule, ModuleName, ModuleOrigin,
+    ModuleVariant, SelinuxBoolean, SelinuxBooleanConflict, SelinuxModes, SelinuxModuleConflict,
+    SelinuxSection,
 };
 use crate::types::storage::StorageSection;
 use crate::types::units::{
@@ -3204,7 +3205,21 @@ pub fn merge_selinux_sections(
         class,
     );
 
-    let custom_modules = dedup_modules_by_name(&sections);
+    let module_inputs: Vec<(Option<&str>, &SelinuxSection)> = sections
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, section)| {
+            let section = section.as_ref()?;
+            // A single host's modules are its own; an aggregate's name
+            // their hosts in their prevalence.
+            let host = match section.mode {
+                SelinuxModes::Host(_) => Some(hostnames.get(idx).map_or("", String::as_str)),
+                SelinuxModes::Fleet { .. } => None,
+            };
+            Some((host, section))
+        })
+        .collect();
+    let (custom_modules, module_conflicts) = merge_selinux_modules(&module_inputs);
     let fcontext_rules = merge_fcontext_rules(&sections, total_hosts, hostnames);
     let fcontext_source = if sections
         .iter()
@@ -3226,6 +3241,7 @@ pub fn merge_selinux_sections(
     Some(SelinuxSection {
         mode,
         custom_modules,
+        module_conflicts,
         disabled_modules,
         boolean_overrides,
         boolean_conflicts,
@@ -3236,17 +3252,124 @@ pub fn merge_selinux_sections(
     })
 }
 
-/// Every input's modules, one per name, the first input's copy, in name
-/// order. A stopgap: two hosts' different CIL under one name keeps only
-/// the first, until the modules merge by name and CIL digest.
-fn dedup_modules_by_name(sections: &[Option<SelinuxSection>]) -> Vec<LocalModule> {
-    let mut modules: BTreeMap<String, LocalModule> = BTreeMap::new();
-    for module in sections.iter().flatten().flat_map(|s| &s.custom_modules) {
-        modules
-            .entry(module.name.as_str().to_string())
-            .or_insert_with(|| module.clone());
+/// One CIL text of a module name across the fleet: the hosts holding it,
+/// and the text itself when an input carried it.
+#[derive(Default)]
+struct ModuleCopy {
+    hosts: BTreeSet<String>,
+    /// The text, from the first input that carried this digest. `None`
+    /// when the digest is known only from an input's conflict, which
+    /// keeps no text.
+    cil: Option<String>,
+    /// Redaction changed the text on some input.
+    redacted: bool,
+}
+
+/// A fleet's modules, merged by name and CIL digest (spec § 6.3, decision
+/// 27), as [`merge_selinux_booleans`] merges booleans.
+///
+/// Each input is a section and, for a single host, its name; `None` marks
+/// an aggregate, whose modules name their hosts in their prevalence. Every
+/// input's `custom_modules` and every variant of its `module_conflicts`
+/// feed one map of name to digest to hosts. A name with one digest is a
+/// module, carried once with its hosts; a name with more is a conflict
+/// with every variant, and is not carried. `redacted` holds for a merged
+/// module when it held on any input. Since a conflict's variants keep
+/// their hosts, `merge(merge(a, b), c)` gives what merging `a`, `b` and
+/// `c` directly gives. Both lists are in name order.
+pub fn merge_selinux_modules(
+    inputs: &[(Option<&str>, &SelinuxSection)],
+) -> (Vec<LocalModule>, Vec<SelinuxModuleConflict>) {
+    let mut by_name: BTreeMap<ModuleName, BTreeMap<CilDigest, ModuleCopy>> = BTreeMap::new();
+    // Every host the inputs cover, the prevalence's total.
+    let mut fleet: BTreeSet<&str> = BTreeSet::new();
+    for &(host, section) in inputs {
+        match (host, &section.mode) {
+            (Some(host), _) => {
+                fleet.insert(host);
+            }
+            (None, SelinuxModes::Fleet { hosts }) => fleet.extend(hosts.keys().map(String::as_str)),
+            (None, SelinuxModes::Host(_)) => {}
+        }
+        for module in &section.custom_modules {
+            let copy = by_name
+                .entry(module.name.clone())
+                .or_default()
+                .entry(module.digest())
+                .or_default();
+            match host {
+                Some(host) => {
+                    copy.hosts.insert(host.to_string());
+                }
+                None => copy.hosts.extend(
+                    module
+                        .aggregate
+                        .iter()
+                        .flat_map(|prevalence| prevalence.hosts.iter().cloned()),
+                ),
+            }
+            copy.cil.get_or_insert_with(|| module.cil.clone());
+            copy.redacted |= module.redacted;
+        }
+        for conflict in &section.module_conflicts {
+            let digests = by_name.entry(conflict.name.clone()).or_default();
+            for variant in &conflict.variants {
+                let copy = digests.entry(variant.digest.clone()).or_default();
+                copy.hosts.extend(variant.hosts.iter().cloned());
+            }
+        }
     }
-    modules.into_values().collect()
+
+    let total = fleet.len() as i32;
+    let mut modules = Vec::new();
+    let mut conflicts = Vec::new();
+    for (name, digests) in by_name {
+        let copies: Vec<(CilDigest, ModuleCopy)> = digests.into_iter().collect();
+        // One digest whose text an input carried is a module. A lone
+        // digest known only from a conflict has no text to carry, so it
+        // stays a conflict.
+        let copies = match <[(CilDigest, ModuleCopy); 1]>::try_from(copies) {
+            Ok(
+                [
+                    (
+                        _,
+                        ModuleCopy {
+                            hosts,
+                            cil: Some(cil),
+                            redacted,
+                        },
+                    ),
+                ],
+            ) => {
+                let hosts: Vec<String> = hosts.into_iter().collect();
+                modules.push(LocalModule {
+                    name,
+                    cil,
+                    redacted,
+                    aggregate: Some(AggregatePrevalence {
+                        count: hosts.len() as i32,
+                        total,
+                        hosts,
+                        ..Default::default()
+                    }),
+                });
+                continue;
+            }
+            Ok(lone) => Vec::from(lone),
+            Err(several) => several,
+        };
+        conflicts.push(SelinuxModuleConflict {
+            name,
+            variants: copies
+                .into_iter()
+                .map(|(digest, copy)| ModuleVariant {
+                    digest,
+                    hosts: copy.hosts.into_iter().collect(),
+                })
+                .collect(),
+        });
+    }
+    (modules, conflicts)
 }
 
 /// Every input host's mode facts, by host name. A single host's facts are

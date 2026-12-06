@@ -2461,6 +2461,214 @@ fn test_merge_selinux_fips_mode_most_prevalent_true() {
     assert!(result.fips_mode);
 }
 
+/// The fleet merge of SELinux modules by name and CIL digest (spec § 6.3,
+/// decision 27).
+mod module_merge {
+    use super::booted_as;
+    use inspectah_core::aggregate::merge::{
+        ClassPaths, merge_selinux_modules, merge_selinux_sections,
+    };
+    use inspectah_core::types::aggregate::AggregatePrevalence;
+    use inspectah_core::types::selinux::{
+        CilDigest, HostSelinuxMode, LocalModule, ModuleName, ModuleVariant, SelinuxMode,
+        SelinuxModes, SelinuxSection,
+    };
+    use std::collections::BTreeMap;
+
+    /// One host's local module `name` with `cil`.
+    fn module(name: &str, cil: &str) -> LocalModule {
+        LocalModule {
+            name: ModuleName::try_from(name.to_string()).expect("a module name"),
+            cil: cil.to_string(),
+            redacted: false,
+            aggregate: None,
+        }
+    }
+
+    /// One enforcing host holding `modules`.
+    fn host(modules: Vec<LocalModule>) -> SelinuxSection {
+        SelinuxSection {
+            mode: booted_as(SelinuxMode::Enforcing),
+            custom_modules: modules,
+            ..Default::default()
+        }
+    }
+
+    fn merge(sections: Vec<SelinuxSection>, hostnames: &[&str]) -> SelinuxSection {
+        let hostnames: Vec<String> = hostnames.iter().map(|h| h.to_string()).collect();
+        merge_selinux_sections(
+            sections.into_iter().map(Some).collect(),
+            hostnames.len(),
+            &hostnames,
+            &ClassPaths::default(),
+        )
+        .expect("a merged section")
+    }
+
+    fn hosts(names: &[&str]) -> Vec<String> {
+        names.iter().map(|h| h.to_string()).collect()
+    }
+
+    const V1: &str = "(type myapp_t)\n";
+    const V2: &str = "(type myapp_t)\n(type myapp_exec_t)\n";
+    const V3: &str = "(type myapp_t)\n(type myapp_log_t)\n";
+    /// A module every host holds alike, so each case also checks a carried
+    /// module's prevalence through the re-merge.
+    const SHARED: &str = "(type shared_t)\n";
+
+    /// `merge(merge(a, b), c)` equals the direct merge of the three, for
+    /// `myapp` held as `a`, `b` and `c` give it: A and B differ and C holds
+    /// A's variant; A and B differ and C holds a third; A and B agree and C
+    /// differs. The first two re-merge an aggregate that already holds a
+    /// conflict.
+    #[test]
+    fn module_merge_associative() {
+        let cases: [(&str, &str, &str, usize); 3] =
+            [(V1, V2, V1, 2), (V1, V2, V3, 3), (V1, V1, V2, 2)];
+        for (a, b, c, variants) in cases {
+            let section = |cil: &str| host(vec![module("myapp", cil), module("shared", SHARED)]);
+            let ab = merge(vec![section(a), section(b)], &["a", "b"]);
+            let remerged = merge(vec![ab, section(c)], &["fleet-ab", "c"]);
+            let direct = merge(vec![section(a), section(b), section(c)], &["a", "b", "c"]);
+
+            assert_eq!(
+                remerged.custom_modules, direct.custom_modules,
+                "{a:?} {b:?} {c:?}"
+            );
+            assert_eq!(
+                remerged.module_conflicts, direct.module_conflicts,
+                "{a:?} {b:?} {c:?}"
+            );
+
+            // `myapp` is a conflict, never a module, and `shared` is carried
+            // once on all three hosts.
+            assert_eq!(direct.module_conflicts.len(), 1);
+            assert_eq!(direct.module_conflicts[0].name.as_str(), "myapp");
+            assert_eq!(direct.module_conflicts[0].variants.len(), variants);
+            let names: Vec<&str> = direct
+                .custom_modules
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect();
+            assert_eq!(names, ["shared"]);
+            let prevalence = direct.custom_modules[0]
+                .aggregate
+                .as_ref()
+                .expect("prevalence");
+            assert_eq!(prevalence.count, 3);
+            assert_eq!(prevalence.total, 3);
+            assert_eq!(prevalence.hosts, hosts(&["a", "b", "c"]));
+        }
+    }
+
+    /// Two hosts with the same CIL under one name: one module, carried
+    /// once, naming both hosts. `redacted` holds when it held on any host.
+    #[test]
+    fn same_module_carried_once() {
+        let mut redacted = module("scrubbed", "(type REDACTED_PASSWORD_1)\n");
+        redacted.redacted = true;
+        let merged = merge(
+            vec![
+                host(vec![module("myapp", V1), redacted.clone()]),
+                host(vec![module("myapp", V1), module("scrubbed", &redacted.cil)]),
+            ],
+            &["h1", "h2"],
+        );
+
+        assert!(merged.module_conflicts.is_empty());
+        let expected_prevalence = AggregatePrevalence {
+            count: 2,
+            total: 2,
+            hosts: hosts(&["h1", "h2"]),
+            ..Default::default()
+        };
+        assert_eq!(
+            merged.custom_modules,
+            [
+                LocalModule {
+                    aggregate: Some(expected_prevalence.clone()),
+                    ..module("myapp", V1)
+                },
+                LocalModule {
+                    redacted: true,
+                    aggregate: Some(expected_prevalence),
+                    ..module("scrubbed", &redacted.cil)
+                },
+            ]
+        );
+    }
+
+    /// Two digests under one name: a conflict that keeps each variant's
+    /// digest with its hosts, sorted, and no module of that name.
+    #[test]
+    fn conflict_keeps_variants() {
+        let h3 = host(vec![module("myapp", V1)]);
+        let h1 = host(vec![module("myapp", V2)]);
+        let h2 = host(vec![module("myapp", V1)]);
+        let (modules, conflicts) =
+            merge_selinux_modules(&[(Some("h3"), &h3), (Some("h1"), &h1), (Some("h2"), &h2)]);
+
+        assert!(modules.is_empty());
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].name.as_str(), "myapp");
+        let mut expected = vec![
+            ModuleVariant {
+                digest: CilDigest::of(V1),
+                hosts: hosts(&["h2", "h3"]),
+            },
+            ModuleVariant {
+                digest: CilDigest::of(V2),
+                hosts: hosts(&["h1"]),
+            },
+        ];
+        expected.sort_by(|a, b| a.digest.cmp(&b.digest));
+        assert_eq!(conflicts[0].variants, expected);
+    }
+
+    /// Schema 37's SELinux types serialize and load back equal: the mode
+    /// facts as a host and as a fleet, a module, and a conflict's variant.
+    #[test]
+    fn selinux_37_round_trip() {
+        fn round_trip<T>(value: &T)
+        where
+            T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+        {
+            let json = serde_json::to_string(value).expect("serializes");
+            let back: T = serde_json::from_str(&json).expect("loads back");
+            assert_eq!(&back, value, "{json}");
+        }
+
+        let facts = HostSelinuxMode {
+            configured: Some(SelinuxMode::Permissive),
+            policy_type: Some("targeted".to_string()),
+            kernel_selinux: Some(true),
+            kernel_enforcing: Some(false),
+            running: Some(SelinuxMode::Enforcing),
+        };
+        round_trip(&SelinuxModes::Host(facts.clone()));
+        round_trip(&SelinuxModes::Fleet {
+            hosts: BTreeMap::from([
+                ("h1".to_string(), facts),
+                ("h2".to_string(), Default::default()),
+            ]),
+        });
+        round_trip(&LocalModule {
+            redacted: true,
+            aggregate: Some(AggregatePrevalence {
+                count: 1,
+                total: 2,
+                hosts: hosts(&["h1"]),
+                ..Default::default()
+            }),
+            ..module("myapp", V1)
+        });
+        round_trip(&ModuleVariant {
+            digest: CilDigest::of(V1),
+            hosts: hosts(&["h1", "h2"]),
+        });
+    }
+}
+
 // ===========================================================================
 // Section adapter: KernelBoot
 // ===========================================================================

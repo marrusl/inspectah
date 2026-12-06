@@ -656,6 +656,27 @@ pub struct SelinuxBooleanConflict {
     pub off_hosts: Vec<String>,
 }
 
+/// A module a fleet's hosts hold with different CIL under one name (spec
+/// decision 27). It is not carried: the image could hold only one of the
+/// variants. Each variant keeps its digest and hosts, so an aggregate
+/// merged again gives what merging its hosts directly gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelinuxModuleConflict {
+    pub name: ModuleName,
+    /// One entry per distinct CIL, in digest order.
+    pub variants: Vec<ModuleVariant>,
+}
+
+/// One CIL text of a [`SelinuxModuleConflict`] and the hosts holding it.
+/// It carries no CIL: a conflict is never carried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleVariant {
+    /// SHA-256 of the variant's CIL.
+    pub digest: CilDigest,
+    /// The hosts holding it, sorted.
+    pub hosts: Vec<String>,
+}
+
 /// Where a module turned off with `semodule -d` is installed in the
 /// policy store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -857,6 +878,10 @@ pub struct SelinuxSection {
     /// single host.
     #[serde(default)]
     pub boolean_conflicts: Vec<SelinuxBooleanConflict>,
+    /// The modules a fleet's hosts hold with different CIL under one
+    /// name, in name order. Empty for a single host. A name here is not in
+    /// `custom_modules`.
+    pub module_conflicts: Vec<SelinuxModuleConflict>,
     #[serde(default)]
     pub fcontext_rules: Vec<FcontextRule>,
     #[serde(default)]
@@ -922,6 +947,13 @@ mod tests {
                 cil: "(type myapp_t)\n".to_string(),
                 redacted: false,
                 aggregate: None,
+            }],
+            module_conflicts: vec![SelinuxModuleConflict {
+                name: ModuleName::try_from("otherapp".to_string()).unwrap(),
+                variants: vec![ModuleVariant {
+                    digest: CilDigest::of("(type otherapp_t)\n"),
+                    hosts: vec!["host-a".to_string()],
+                }],
             }],
             disabled_modules: vec![DisabledModule {
                 name: "apache".to_string(),
