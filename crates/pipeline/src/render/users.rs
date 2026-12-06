@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::comment::LINE_TERMINATORS;
 use super::fleet_notices::AccountComment;
 use super::language_packages::sanitize_for_comment;
-use super::ownership::{Namespace, base_holds};
+use super::ownership::{AccountPlan, Namespace, base_holds, base_ships_package, created_elsewhere};
 use super::safety::{AccountName, CryptHash, ExportPath, double_quoted_word_refusal};
 use super::var_dirs::EffectiveBacking;
 
@@ -474,8 +474,9 @@ impl<'a> ProvisioningDelivery<'a> {
             // users block creates (the osbuild workaround in
             // `render_blueprint_toml`), so that user's own group is not
             // written at a fixed id by both renderers.
-            // Accounts only: the home rules, the one part an upload
-            // changes, are not read here.
+            // With no uploads: a user a package installed from an upload
+            // creates reads here as one the users block creates, so the
+            // blueprint leaves out its gid too.
             let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
             let fleet = snap.aggregate_meta.is_some();
             for u in ug
@@ -701,8 +702,9 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
     // `usermod` for a user the image has and passes the gid as an int,
     // which `subprocess` rejects, so bootc-image-builder aborts. Seen on
     // osbuild 191; `useradd` in the same stage converts it with `str()`.
-    // Accounts only: the home rules, the one part an upload changes, are
-    // not read here.
+    // With no uploads: a user a package installed from an upload creates
+    // reads here as one the users block creates, which only leaves out
+    // its gid.
     let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
 
     // Groups first, then users, in the walk's order: the same accounts
@@ -849,8 +851,8 @@ pub(crate) const PRESERVED_HASH_NOTICE: &str = "Local user delivery is set to Im
 /// both audit reports and in refine, so a refused user, or one with no
 /// crypt hash, never draws it.
 pub fn preserved_hash_in_image(snap: &InspectionSnapshot) -> bool {
-    // The password choice only: the home rules, the one part an upload
-    // changes, are not read here.
+    // With no uploads: a user a package installed from an upload creates,
+    // which the users block then does not create, still counts here.
     ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new()).writes_preserved_hash()
 }
 
@@ -1015,8 +1017,36 @@ impl ContainerfileUserPlan {
         let mut var_rules: Option<HashSet<String>> = None;
 
         let directory = DirectoryNames::of(snap);
+        // An account a package the image gets creates is planned
+        // `PackageCreates` (spec § 7.3), so the block creates no user or
+        // group of that name: on a single host dnf has created it by now,
+        // and a `useradd` or group line for it would fail the build.
+        let install = std::cell::OnceCell::new();
+        let package_creates = |namespace, name: &str| {
+            AccountName::parse(name).is_ok_and(|name| {
+                matches!(
+                    created_elsewhere(snap, namespace, &name, |package| {
+                        install
+                            .get_or_init(|| {
+                                snap.rpm
+                                    .as_ref()
+                                    .map(|rpm| {
+                                        super::var_dirs::export_install_set(snap, rpm, uploads)
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .contains(package)
+                            || base_ships_package(snap, package)
+                    }),
+                    Some(AccountPlan::PackageCreates { .. })
+                )
+            })
+        };
         let users = match local_user_delivery(snap) {
-            LocalUserDelivery::Image => included_users(snap, &directory),
+            LocalUserDelivery::Image => included_users(snap, &directory)
+                .into_iter()
+                .filter(|u| !package_creates(Namespace::User, str_field(u, "name")))
+                .collect(),
             LocalUserDelivery::Provisioning => Vec::new(),
         };
         // At the selected ids, a user with a fixed uid first, so no
@@ -1059,10 +1089,17 @@ impl ContainerfileUserPlan {
             .iter()
             .flat_map(|u| u.supplementary.iter().map(AccountName::as_str))
             .collect();
+        let before_packages = snap.aggregate_meta.is_some();
         let mut groups: Vec<PlannedGroup> = Vec::new();
         for user in &accepted {
             for (group, gid) in &user.named_groups {
                 if groups.iter().any(|g| g.name == *group) {
+                    continue;
+                }
+                // A fleet's accounts phase runs before the packages, so a
+                // group a package creates is still made here for the user
+                // that names it; on a single host the package has made it.
+                if !before_packages && package_creates(Namespace::Group, group.as_str()) {
                     continue;
                 }
                 groups.push(PlannedGroup {
@@ -1075,7 +1112,6 @@ impl ContainerfileUserPlan {
         // A group with a fixed gid first, for the same reason.
         groups.sort_by_key(|g| g.gid == 0);
 
-        let before_packages = snap.aggregate_meta.is_some();
         Self {
             accepted,
             refused,

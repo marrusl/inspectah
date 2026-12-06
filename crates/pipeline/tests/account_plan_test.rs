@@ -1034,32 +1034,64 @@ fn directory_account_in_base_plans_in_base() {
 
 /// A local user and group whose names a package in the install set
 /// declares in its sysusers.d file plan `PackageCreates`: chowned by
-/// name, no numeric check.
+/// name, no numeric check. Under every delivery, and in a fleet as on a
+/// single host: when the Containerfile creates local users, it creates no
+/// account the package creates, since dnf creates it first and a later
+/// `useradd` or `groupadd` of that name fails the build.
 #[test]
 fn local_account_created_by_package_plans_package_creates() {
-    let e = Fixture::new()
-        .appuser()
-        .declared_by(true, "appuser", "appuser.conf")
-        .declared_by(false, "appgroup", "appuser.conf")
-        .package(
-            "appuser-server",
-            &["/usr/lib/sysusers.d/appuser.conf"],
-            Reach::Installed,
-        )
-        .file(
-            "/etc/appuser.conf",
-            named("appuser", APPUSER_ID),
-            named("appgroup", APPUSER_ID),
+    let cases: [(&str, Step); 3] = [
+        ("provisioning", |f| f),
+        ("image", Fixture::image_delivery),
+        ("fleet image", |f| f.image_delivery().fleet()),
+    ];
+    for (case, delivery) in cases {
+        let e = delivery(
+            Fixture::new()
+                .appuser()
+                .declared_by(true, "appuser", "appuser.conf")
+                .declared_by(false, "appgroup", "appuser.conf")
+                .package(
+                    "appuser-server",
+                    &["/usr/lib/sysusers.d/appuser.conf"],
+                    Reach::Installed,
+                )
+                .file(
+                    "/etc/appuser.conf",
+                    named("appuser", APPUSER_ID),
+                    named("appgroup", APPUSER_ID),
+                ),
         )
         .export();
-    e.assert_declares_nothing("local PackageCreates");
-    assert_eq!(
-        e.chown_of("/etc/appuser.conf").as_deref(),
-        Some("appuser:appgroup"),
-        "{}",
-        e.containerfile
-    );
-    assert!(!e.verify().contains("check_account "), "{}", e.verify());
+        e.assert_declares_nothing(case);
+        assert_eq!(
+            e.chown_of("/etc/appuser.conf").as_deref(),
+            Some("appuser:appgroup"),
+            "{case}: {}",
+            e.containerfile
+        );
+        assert!(
+            !e.verify().contains("check_account "),
+            "{case}: {}",
+            e.verify()
+        );
+        let creating: Vec<&str> = e
+            .containerfile
+            .lines()
+            .filter(|l| {
+                !l.trim_start().starts_with('#')
+                    && ["useradd", "groupadd", "sysusers"]
+                        .iter()
+                        .any(|c| l.contains(c))
+                    && ["appuser", "appgroup"].iter().any(|a| l.contains(a))
+            })
+            .collect();
+        assert!(
+            creating.is_empty(),
+            "{case}: {creating:?}\n{}",
+            e.containerfile
+        );
+    }
 }
 
 /// A builder step a case adds to its fixture.

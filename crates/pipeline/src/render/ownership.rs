@@ -372,6 +372,39 @@ pub fn base_holds(snap: &InspectionSnapshot, name: &AccountName, ns: Namespace) 
         })
 }
 
+/// The first steps of the account decision (spec § 7.3): `InBase` when
+/// the base holds `name`; then, when a package's sysusers.d file declares
+/// it, `PackageCreates` if `reaches_image` says that package is in the
+/// image and `CreatorNotInImage` if not. `None` when nothing the scan can
+/// see creates it. The resolver and the Containerfile's users block both
+/// ask this, so the users block creates no account a package creates.
+pub(crate) fn created_elsewhere(
+    snap: &InspectionSnapshot,
+    namespace: Namespace,
+    name: &AccountName,
+    reaches_image: impl FnOnce(&str) -> bool,
+) -> Option<AccountPlan> {
+    if base_holds(snap, name, namespace) {
+        return Some(AccountPlan::InBase);
+    }
+    match account_creator(snap, name, namespace) {
+        AccountCreator::Unknown => None,
+        AccountCreator::PackageSysusers { package } if reaches_image(&package) => {
+            Some(AccountPlan::PackageCreates { package })
+        }
+        AccountCreator::PackageSysusers { package } => {
+            Some(AccountPlan::CreatorNotInImage { package })
+        }
+    }
+}
+
+/// Whether the scanned base image holds `package`.
+pub(crate) fn base_ships_package(snap: &InspectionSnapshot, package: &str) -> bool {
+    snap.baseline
+        .as_ref()
+        .is_some_and(|base| base.packages.values().any(|p| p.name == package))
+}
+
 /// What creates account `name` on the source host: the package that ships
 /// the sysusers.d file the scan says declares it, by `rpm.file_ownership`.
 /// A package that only owns files under the account's name is not
@@ -2005,18 +2038,9 @@ impl<'a> Resolver<'a> {
     /// base holds it, or a package's sysusers.d file declares it. `None`
     /// when nothing the scan can see creates it.
     fn created_elsewhere(&self, namespace: Namespace, name: &AccountName) -> Option<AccountPlan> {
-        if base_holds(self.snap, name, namespace) {
-            return Some(AccountPlan::InBase);
-        }
-        match account_creator(self.snap, name, namespace) {
-            AccountCreator::Unknown => None,
-            AccountCreator::PackageSysusers { package } if self.reaches_image(&package) => {
-                Some(AccountPlan::PackageCreates { package })
-            }
-            AccountCreator::PackageSysusers { package } => {
-                Some(AccountPlan::CreatorNotInImage { package })
-            }
-        }
+        created_elsewhere(self.snap, namespace, name, |package| {
+            self.reaches_image(package)
+        })
     }
 
     /// Whether `package` is in the base or the install set.
@@ -2039,10 +2063,7 @@ impl<'a> Resolver<'a> {
 
     /// Whether the scanned base image holds `package`.
     fn in_base(&self, package: &str) -> bool {
-        self.snap
-            .baseline
-            .as_ref()
-            .is_some_and(|base| base.packages.values().any(|p| p.name == package))
+        base_ships_package(self.snap, package)
     }
 
     /// The account the scanned base gives `id` to, when that is not
