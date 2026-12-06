@@ -855,6 +855,39 @@ fn primary_group_from_package_falls_back() {
     );
 }
 
+/// `appsvc`'s primary group `appgrp` comes from `appgrp-server`, which the
+/// image does not install: nothing is declared, the file stays
+/// `root:root`, and the comment and the notice say the image lacks the
+/// package rather than recommend declaring after it.
+#[test]
+fn primary_group_creator_not_in_image_falls_back() {
+    let e = Fixture::new()
+        .appsvc()
+        .declared_by(false, "appgrp", "appgrp.conf")
+        .package(
+            "appgrp-server",
+            &["/usr/lib/sysusers.d/appgrp.conf"],
+            Reach::NotInImage,
+        )
+        .file(APPSVC_FILE, named("appsvc", APPSVC_UID), named("root", 0))
+        .export();
+    e.assert_declares_nothing("PrimaryGroupNotInImage");
+    assert_eq!(e.chown_of(APPSVC_FILE), None, "{}", e.containerfile);
+    assert_eq!(
+        e.comment_with("/etc/appsvc/app.conf: owned by appsvc"),
+        "/etc/appsvc/app.conf: owned by appsvc on the source host; its primary group \
+         appgrp comes from appgrp-server, which this image does not install."
+    );
+    let row = e
+        .audit
+        .lines()
+        .find(|l| l.contains("user `appsvc`") && l.contains("`appgrp-server`"))
+        .unwrap_or_else(|| panic!("no row for appsvc:\n{}", e.audit));
+    assert!(row.contains("which this image does not install"), "{row}");
+    assert!(!row.contains("after that package"), "{row}");
+    assert!(!e.containerfile.contains("after that package"));
+}
+
 // ── Decision order ──────────────────────────────────────────────────
 
 /// A local user and its group the base already holds plan `InBase`

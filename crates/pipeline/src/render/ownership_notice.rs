@@ -415,6 +415,13 @@ fn uncreatable_spans(why: &Uncreatable) -> Row {
                  in a sysusers.d file after that package if the image needs it",
             ),
         ],
+        Uncreatable::PrimaryGroupNotInImage { group, package } => vec![
+            text("its primary group "),
+            code(group.as_str()),
+            text(" comes from "),
+            code(package.as_str()),
+            text(", which this image does not install"),
+        ],
     }
 }
 

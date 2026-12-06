@@ -3376,7 +3376,8 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
 
 /// The comment for a carried path an account the image does not get owns
 /// (§ 7.3): its package does not reach the image, or only a package
-/// creates its primary group. The path stays `root:root`.
+/// creates its primary group, installed or not. The path stays
+/// `root:root`.
 fn not_declared_comment(path: &PlannedPath) -> Vec<String> {
     let p = path.path.as_str();
     let mut lines = Vec::new();
@@ -3405,6 +3406,16 @@ fn not_declared_comment(path: &PlannedPath) -> Vec<String> {
                 "{p}: {owned} {name} on the source host. Its primary group {} comes from {}, \
                  so {name} is not declared here; declare it in a sysusers.d file after that \
                  package if the image needs it.",
+                group.as_str(),
+                language_packages::sanitize_for_comment(package),
+                name = name.as_str()
+            ),
+            FallbackCause::Uncreatable {
+                name,
+                why: Uncreatable::PrimaryGroupNotInImage { group, package },
+            } => format!(
+                "{p}: {owned} {name} on the source host; its primary group {} comes from {}, \
+                 which this image does not install.",
                 group.as_str(),
                 language_packages::sanitize_for_comment(package),
                 name = name.as_str()

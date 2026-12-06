@@ -235,6 +235,9 @@ pub enum Uncreatable {
     /// declarations (decision 19): declaring the user after the packages
     /// instead would let a package take a declared id first.
     PrimaryGroupFromPackage { group: AccountName, package: String },
+    /// Only `package` creates the primary group, and the image does not
+    /// install it (decision 14): the group never exists in the image.
+    PrimaryGroupNotInImage { group: AccountName, package: String },
 }
 
 /// What creates an account on the source host, as far as the scan can
@@ -1929,9 +1932,14 @@ impl<'a> Resolver<'a> {
             }
         };
         match group_plan {
-            AccountPlan::PackageCreates { package }
-            | AccountPlan::CreatorNotInImage { package } => {
+            AccountPlan::PackageCreates { package } => {
                 return Err(Uncreatable::PrimaryGroupFromPackage {
+                    group: primary.clone(),
+                    package,
+                });
+            }
+            AccountPlan::CreatorNotInImage { package } => {
+                return Err(Uncreatable::PrimaryGroupNotInImage {
                     group: primary.clone(),
                     package,
                 });
