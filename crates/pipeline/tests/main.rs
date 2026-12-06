@@ -24,6 +24,7 @@ mod fleet_kernel_arguments_test;
 mod fleet_notices_test;
 mod fleet_payload_groups_test;
 mod instruction_injection_test;
+mod no_guard_invariant_test;
 mod not_carried_aggregate_test;
 mod ownership_contract_test;
 mod parallel_test;
