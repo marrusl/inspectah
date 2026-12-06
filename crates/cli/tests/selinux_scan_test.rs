@@ -209,28 +209,34 @@ fn both_exports_name_the_disabled_modules_apart_from_the_active_ones() {
 }
 
 /// A `modules/disabled/` that cannot be read is reported, not taken as
-/// "nothing disabled": the scan says the modules listed as custom may
-/// include disabled ones, and both exports still name those modules.
+/// "nothing disabled": a module turned off could read as on, so the scan
+/// withholds the custom modules and says why, and neither export names a
+/// module as custom.
 #[test]
 fn an_unreadable_disabled_directory_is_reported() {
     let disabled = format!("{STORE}/modules/disabled");
     let snap = reload(&scan_selinux(
         selinux_host().dir_error(&disabled, std::io::ErrorKind::PermissionDenied),
     ));
-    let warning = snap
-        .warnings
-        .iter()
-        .find(|w| w.message.contains("modules/disabled/ in"))
-        .unwrap_or_else(|| panic!("no warning names disabled/: {:?}", snap.warnings));
     assert!(
-        warning.message.contains("may include disabled ones"),
-        "{}",
-        warning.message
+        snap.warnings
+            .iter()
+            .any(|w| w.message.contains("modules/disabled/ in")),
+        "no warning names disabled/: {:?}",
+        snap.warnings
+    );
+    assert!(
+        snap.warnings
+            .iter()
+            .any(|w| w.message.contains("custom policy modules withheld")),
+        "no warning says the modules were withheld: {:?}",
+        snap.warnings
     );
     let scan_block = selinux_block(render_export(&snap).path());
     assert!(
-        scan_block.iter().any(|l| l
-            == "# FIXME: 3 custom SELinux policy module(s) not carried: myapp, oldapp, permissive_rhcd_t"),
+        !scan_block
+            .iter()
+            .any(|l| l.contains("custom SELinux policy module")),
         "{scan_block:#?}"
     );
     assert_eq!(

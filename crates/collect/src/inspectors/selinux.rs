@@ -417,7 +417,11 @@ pub(crate) fn modules_in_effect(
 /// warning naming the module, escaped.
 ///
 /// Every directory is read in full or reported: a listing cut short by an
-/// entry error would look like a complete one with modules missing. A
+/// entry error would look like a complete one with modules missing. When
+/// a priority directory or `disabled/` is not read in full, which copy of
+/// a module is in effect, and whether it is turned off, is not known, so
+/// no custom module is recorded and a warning says they were withheld;
+/// the names in a `disabled/` that was read are still recorded. A
 /// missing store is no finding on a host without SELinux; on a host with
 /// an SELinux config it is reported, since the modules could not be read.
 /// A store with no `disabled/` has nothing disabled.
@@ -449,31 +453,66 @@ fn collect_custom_modules(
     };
 
     let mut entries: Vec<(u16, String)> = Vec::new();
+    let mut every_priority_read = true;
     for (priority, dir) in dirs
         .iter()
         .filter_map(|d| d.parse::<u16>().ok().map(|p| (p, d)))
     {
         match exec.read_dir_strict(&modules_dir.join(dir)) {
             Ok(names) => entries.extend(names.into_iter().map(|name| (priority, name))),
-            Err(e) => warnings.push(selinux_warning(format!(
-                "SELinux custom policy modules not read: the priority {priority} modules in \
-                 {label}: {}",
-                e.kind()
-            ))),
+            Err(e) => {
+                every_priority_read = false;
+                warnings.push(selinux_warning(format!(
+                    "SELinux custom policy modules not read: the priority {priority} modules \
+                     in {label}: {}",
+                    e.kind()
+                )));
+            }
         }
     }
 
-    let disabled: BTreeSet<String> = match exec.read_dir_strict(&modules_dir.join(DISABLED_DIR)) {
-        Ok(names) => names.into_iter().collect(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
-        Err(e) => {
-            warnings.push(selinux_warning(format!(
-                "SELinux disabled policy modules not read: modules/{DISABLED_DIR}/ in {label}: \
-                 {}; the modules listed as custom may include disabled ones",
-                e.kind()
-            )));
-            BTreeSet::new()
-        }
+    let disabled: Option<BTreeSet<String>> =
+        match exec.read_dir_strict(&modules_dir.join(DISABLED_DIR)) {
+            Ok(names) => Some(names.into_iter().collect()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
+            Err(e) => {
+                warnings.push(selinux_warning(format!(
+                    "SELinux disabled policy modules not read: modules/{DISABLED_DIR}/ in \
+                     {label}: {}",
+                    e.kind()
+                )));
+                None
+            }
+        };
+
+    let local_copy = |name: &str| {
+        entries.iter().any(|(priority, entry)| {
+            entry == name && is_local_priority(*priority) && !is_policy_generated(*priority, entry)
+        })
+    };
+    if let Some(disabled) = &disabled {
+        section.disabled_modules = disabled
+            .iter()
+            .map(|name| DisabledModule {
+                name: name.clone(),
+                origin: if local_copy(name) {
+                    ModuleOrigin::Local
+                } else {
+                    ModuleOrigin::Packaged
+                },
+            })
+            .collect();
+    }
+
+    // Without every priority directory, a lower copy can read as the one
+    // in effect; without `disabled/`, a module turned off can read as on.
+    // Either way no module's status is known, so none is recorded.
+    let Some(disabled) = disabled.filter(|_| every_priority_read) else {
+        warnings.push(selinux_warning(format!(
+            "SELinux custom policy modules withheld: the module inventory of {label} was not \
+             read in full, so which modules are in effect is not known"
+        )));
+        return;
     };
 
     let effect = modules_in_effect(&entries, &disabled);
@@ -486,23 +525,6 @@ fn collect_custom_modules(
             )));
         }
     }
-
-    let local_copy = |name: &str| {
-        entries.iter().any(|(priority, entry)| {
-            entry == name && is_local_priority(*priority) && !is_policy_generated(*priority, entry)
-        })
-    };
-    section.disabled_modules = disabled
-        .iter()
-        .map(|name| DisabledModule {
-            name: name.clone(),
-            origin: if local_copy(name) {
-                ModuleOrigin::Local
-            } else {
-                ModuleOrigin::Packaged
-            },
-        })
-        .collect();
 
     section.custom_modules = effect
         .in_effect
@@ -1599,11 +1621,7 @@ mod tests {
         let cases: &[(String, &[&str], &str)] = &[
             (modules.to_string(), &[], "modules/ in"),
             (format!("{modules}/400"), &[], "the priority 400 modules in"),
-            (
-                format!("{modules}/disabled"),
-                &["myapp"],
-                "modules/disabled/ in",
-            ),
+            (format!("{modules}/disabled"), &[], "modules/disabled/ in"),
         ];
         for (dir, custom, place) in cases {
             let exec = module_host("targeted", None, layout)
@@ -1624,7 +1642,7 @@ mod tests {
             std::io::ErrorKind::PermissionDenied,
         );
         let (section, warnings) = inspect_with(&exec);
-        assert_eq!(module_names(&section), ["myapp"]);
+        assert!(section.custom_modules.is_empty());
         assert!(section.disabled_modules.is_empty());
         assert!(
             warnings
@@ -1632,6 +1650,82 @@ mod tests {
                 .any(|w| w.message.contains("modules/disabled/ in")),
             "{warnings:?}"
         );
+    }
+
+    /// A store inventory read only in part cannot say which copy of a
+    /// module is in effect, or whether the module is turned off, so no
+    /// custom module is recorded from it: with `myapp` at 400 and 500 and
+    /// the 500 directory unreadable, the 400 copy would read as the one in
+    /// effect; with `myapp` in an unreadable `disabled/`, it would read as
+    /// on. Each failure, an open or a listing cut short, withholds the
+    /// custom modules with one warning saying why. Names read from a
+    /// readable `disabled/` are still recorded.
+    #[test]
+    fn an_incomplete_store_inventory_withholds_custom_modules() {
+        let var = "/var/lib/selinux";
+        let modules = "/var/lib/selinux/targeted/active/modules";
+        let withheld = format!(
+            "SELinux custom policy modules withheld: the module inventory of {} was not \
+             read in full, so which modules are in effect is not known",
+            PolicyStore::LABEL
+        );
+        /// `(store_root, priority, module names)`, as [`module_host`] takes.
+        type Layout<'a> = &'a [(&'a str, &'a str, &'a [&'a str])];
+        let shadowed: Layout = &[
+            (var, "400", &["myapp", "other"]),
+            (var, "500", &["myapp"]),
+            (var, "disabled", &["gone"]),
+        ];
+        let turned_off: Layout = &[
+            (var, "400", &["myapp", "other"]),
+            (var, "disabled", &["myapp"]),
+        ];
+        // (case, layout, unreadable directory, disabled names still
+        // recorded)
+        let cases: [(&str, Layout, String, &[&str]); 2] = [
+            (
+                "a higher priority not read",
+                shadowed,
+                format!("{modules}/500"),
+                &["gone"],
+            ),
+            (
+                "disabled/ not read",
+                turned_off,
+                format!("{modules}/disabled"),
+                &[],
+            ),
+        ];
+        for (case, layout, dir, still_disabled) in cases {
+            let failing = [
+                module_host("targeted", None, layout)
+                    .with_dir_error(&dir, std::io::ErrorKind::PermissionDenied),
+                module_host("targeted", None, layout)
+                    .with_dir_iteration_error(&dir, std::io::ErrorKind::PermissionDenied),
+            ];
+            for exec in failing {
+                let (section, warnings) = inspect_with(&exec);
+                assert!(
+                    section.custom_modules.is_empty(),
+                    "{case}: {:?}",
+                    module_names(&section)
+                );
+                let disabled: Vec<&str> = section
+                    .disabled_modules
+                    .iter()
+                    .map(|m| m.name.as_str())
+                    .collect();
+                assert_eq!(disabled, still_disabled, "{case}");
+                assert!(
+                    warnings.iter().any(|w| w.message == withheld),
+                    "{case}: {warnings:?}"
+                );
+            }
+            // Read in full, the same store records `other`, and `myapp`
+            // unless it is turned off.
+            let (section, _) = inspect_with(&module_host("targeted", None, layout));
+            assert!(module_names(&section).contains(&"other"), "{case}");
+        }
     }
 
     // ---- Test 7d: the configured store path reaches no warning ----
@@ -1701,8 +1795,12 @@ mod tests {
                     ),
                     format!(
                         "SELinux disabled policy modules not read: modules/disabled/ in \
-                         {label}: permission denied; the modules listed as custom may \
-                         include disabled ones"
+                         {label}: permission denied"
+                    ),
+                    format!(
+                        "SELinux custom policy modules withheld: the module inventory of \
+                         {label} was not read in full, so which modules are in effect is \
+                         not known"
                     ),
                     format!(
                         "SELinux booleans.local lines not read in {label}: \

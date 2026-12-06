@@ -107,10 +107,16 @@ fn full_mock() -> MockExecutor {
             "/var/lib/selinux/targeted/active/modules",
             vec!["100", "200", "400", "disabled"],
         )
+        .with_dir("/var/lib/selinux/targeted/active/modules/100", vec!["base"])
+        .with_dir(
+            "/var/lib/selinux/targeted/active/modules/200",
+            vec!["container"],
+        )
         .with_dir(
             "/var/lib/selinux/targeted/active/modules/400",
             vec!["myapp", "custom_ports"],
         )
+        .with_dir("/var/lib/selinux/targeted/active/modules/disabled", vec![])
         .with_file_bytes(
             "/var/lib/selinux/targeted/active/modules/400/myapp/cil",
             MYAPP_CIL_BZ2,
