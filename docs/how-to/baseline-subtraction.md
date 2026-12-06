@@ -24,14 +24,15 @@ using this chain (first match wins):
 The os-release mapping reads the distribution ID and version and picks the
 matching bootc base:
 
-- **RHEL 9 and 10** resolve to the `rhel-bootc` image for the host's own
-  release, for example `registry.redhat.io/rhel9/rhel-bootc:9.8` on a RHEL 9.8
-  host. Releases older than the first one that ships a bootc image (9.6 on
-  RHEL 9) are raised to that release.
+- **RHEL 9 and 10** resolve to the `:latest` tag of the `rhel-bootc` image
+  for the host's major release, for example
+  `registry.redhat.io/rhel9/rhel-bootc:latest` on any RHEL 9 host. The tag
+  follows each new minor release. The host's minor release does not pick the
+  tag. To compare against one minor release, pass it with `--base-image`.
 - **CentOS Stream** resolves to `quay.io/centos-bootc/centos-bootc:stream9`
   (or `stream10`).
 - **RHEL 8 and CentOS Stream 8** have no bootc image, so they resolve to the
-  EL9 base by default: `registry.redhat.io/rhel9/rhel-bootc:9.6` and
+  EL9 base by default: `registry.redhat.io/rhel9/rhel-bootc:latest` and
   `quay.io/centos-bootc/centos-bootc:stream9`. Pass `--base-image` if you want
   a different target.
 
@@ -87,21 +88,27 @@ For disconnected or air-gapped environments, you have two options:
 1. **Pre-stage the base image:** Pull the image on a connected machine, save it
    as a tarball with `podman save`, transfer it to the target host, and load it
    with `podman load`. The image you load has to be the one the scan resolves.
-   Without `--base-image`, the scan resolves the image from the host's own
-   release, so a RHEL 9.8 host pulls `rhel-bootc:9.8` and ignores a loaded
-   `9.6`. Pass `--base-image` with the loaded reference to make the scan use
-   it. Because the image is already in local storage, the scan uses it and
-   does not contact the registry.
+   Without `--base-image`, a RHEL 9 host resolves to
+   `registry.redhat.io/rhel9/rhel-bootc:latest` (`rhel10` on RHEL 10), so stage
+   that reference. A loaded `rhel-bootc:9.6` or `9.8` is ignored, because the
+   scan looks for the `latest` tag. To stage a specific minor release instead,
+   load it and pass the same reference with `--base-image`. Because the image
+   is already in local storage, the scan uses it and does not contact the
+   registry.
 
    ```bash
    # On a connected machine:
-   podman pull registry.redhat.io/rhel9/rhel-bootc:9.6
-   podman save -o rhel9-bootc-9.6.tar registry.redhat.io/rhel9/rhel-bootc:9.6
+   podman pull registry.redhat.io/rhel9/rhel-bootc:latest
+   podman save -o rhel9-bootc-latest.tar registry.redhat.io/rhel9/rhel-bootc:latest
 
    # Transfer the tarball to the target host, then:
-   sudo podman load -i rhel9-bootc-9.6.tar
-   sudo inspectah scan --base-image registry.redhat.io/rhel9/rhel-bootc:9.6
+   sudo podman load -i rhel9-bootc-latest.tar
+   sudo inspectah scan
    ```
+
+   To stage and use a specific minor release, pull and save
+   `registry.redhat.io/rhel9/rhel-bootc:9.8` the same way, then run
+   `sudo inspectah scan --base-image registry.redhat.io/rhel9/rhel-bootc:9.8`.
 
 2. **Use a local or mirror registry:** Configure a mirror registry in your
    air-gapped environment and ensure the target base image is replicated there.
@@ -145,9 +152,9 @@ The scan output shows which image was resolved and how:
 
 ```
 Resolving target image...
-  registry.redhat.io/rhel9/rhel-bootc:9.8 (OsRelease)
-Preparing baseline image registry.redhat.io/rhel9/rhel-bootc:9.8...
-Pulled registry.redhat.io/rhel9/rhel-bootc:9.8 (sha256:173c055cc9c7)
+  registry.redhat.io/rhel9/rhel-bootc:latest (OsRelease)
+Preparing baseline image registry.redhat.io/rhel9/rhel-bootc:latest...
+Pulled registry.redhat.io/rhel9/rhel-bootc:latest (sha256:173c055cc9c7)
   Baseline extracted: 457 packages
   Resolved via: os-release (auto-detected)
 ```
@@ -156,8 +163,8 @@ When the image is already in local podman storage, no pull runs and the
 `Pulled` line is replaced by:
 
 ```
-Using local image registry.redhat.io/rhel9/rhel-bootc:9.8 (sha256:173c055cc9c7)
-  Not pulled. To refresh it, run podman pull registry.redhat.io/rhel9/rhel-bootc:9.8 or podman rmi registry.redhat.io/rhel9/rhel-bootc:9.8.
+Using local image registry.redhat.io/rhel9/rhel-bootc:latest (sha256:173c055cc9c7)
+  Not pulled. To refresh it, run podman pull registry.redhat.io/rhel9/rhel-bootc:latest or podman rmi registry.redhat.io/rhel9/rhel-bootc:latest.
 ```
 
 The resolution strategy tells you which step in the chain was used. The

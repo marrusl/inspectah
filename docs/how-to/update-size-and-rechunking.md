@@ -18,22 +18,21 @@ at update size. It assumes you have read
 
 ## Why a base update rebuilds your layers
 
-An image layer is stored under a digest that depends on its content and on
-the layer below it. When Red Hat publishes a new base image, the layers of
-the base change, and every layer your Containerfile adds on top of them is
-built on a different parent. Podman cannot reuse its cached layers, so
-the build runs every instruction again and produces new layers.
+Podman reuses a cached layer only when the instruction and every layer
+below it are unchanged. When Red Hat publishes a new base image, the layers
+of the base change, so the build cache is invalid for every instruction in
+your Containerfile and Podman runs each of them again.
 
-The rebuilt layers are new to every host that already holds your previous
-image, so a host that updates downloads them again, even when the files in a
-layer did not change.
+A layer is stored under a digest that is the hash of its own bytes. A rebuilt
+layer usually differs from the one it replaces, in file content (a newer
+package version) or in archive metadata (timestamps), so it gets a new digest
+and a host that updates downloads it again. A rebuilt layer that comes out
+byte-identical keeps its digest, and a host that already holds it does not
+download it. Do not count on that: a layer built against a new base usually differs.
 
-**Merging `RUN` lines does not change this.** The generated Containerfile
-groups its instructions by what they do, which gives fewer layers and
-removes duplicate copies of the SELinux policy store and the rpm database.
-That makes the image smaller. It does not change what a base update costs,
-because a new base forces your layers to rebuild whether there are 12 of them
-or 40.
+**Merging `RUN` lines does not change this.** A new base forces your layers
+to rebuild whether there are 12 of them or 40, and each rebuilt layer is
+downloaded again unless its bytes happen to match.
 
 ## What rechunking does
 
