@@ -633,12 +633,12 @@ const BASE_READS: &[(&str, &str, &str)] = &[
     (
         "find /etc",
         "find /etc /opt /usr/local -xdev ( -type d -o ( -type l -xtype d ) ) \
-         -printf %y\\t%m\\t%U\\t%G\\t%l\\t%p\\n",
+         -printf %y\\0%m\\0%U\\0%G\\0%l\\0%p\\0",
         "paths.tsv",
     ),
     (
         "find /",
-        "find / -mindepth 1 -maxdepth 1 -type l -printf %y\\t%m\\t%U\\t%G\\t%l\\t%p\\n",
+        "find / -mindepth 1 -maxdepth 1 -type l -printf %y\\0%m\\0%U\\0%G\\0%l\\0%p\\0",
         "toplevel.tsv",
     ),
     ("dnf.conf", "cat /etc/dnf/dnf.conf", "dnf.conf"),
@@ -739,6 +739,20 @@ fn fixture(release: &str, file: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// A recorded base read as the extraction receives it. The two `find`
+/// reads print NUL after every field and record, but their fixtures were
+/// captured with tab and newline framing; no name in them holds a tab or a
+/// newline, so mapping both to NUL gives exactly what the NUL-framed
+/// command prints.
+fn served(release: &str, file: &str) -> String {
+    let recorded = fixture(release, file);
+    if file.ends_with(".tsv") {
+        recorded.replace(['\t', '\n'], "\0")
+    } else {
+        recorded
+    }
+}
+
 /// The happy mock with every base read answered: from `release`'s
 /// fixtures, except the steps `answers` overrides.
 fn base_facts_mock(release: &str, answers: &[(&str, ExecResult)]) -> NamedContainerExecutor {
@@ -753,7 +767,7 @@ fn base_facts_mock(release: &str, answers: &[(&str, ExecResult)]) -> NamedContai
             .iter()
             .find(|(s, _)| s == step)
             .map(|(_, r)| r.clone())
-            .unwrap_or_else(|| ok_with_stdout(&fixture(release, file)));
+            .unwrap_or_else(|| ok_with_stdout(&served(release, file)));
         mock = mock.with_command(&exec_key(command), result);
     }
     NamedContainerExecutor(mock)
@@ -859,6 +873,59 @@ fn extraction_records_top_level_links() {
                 "{release}: {link}"
             );
         }
+    }
+}
+
+/// A directory whose name holds a newline is one NUL-framed record. Its
+/// path is refused as a whole: it creates no entry for the part after the
+/// newline and leaves the real `/etc/private` with its own metadata,
+/// whichever order `find` prints them in. A trailing partial record is
+/// left out the same way.
+#[test]
+fn a_newline_in_a_base_path_neither_aliases_nor_overwrites() {
+    let private = "d\x00755\x000\x000\x00\x00/etc/private\x00";
+    let newline = "d\x00700\x001\x002\x00\x00/etc/private\nsuffix\x00";
+    let partial = "d\x00700\x001\x002\x00";
+    for output in [
+        format!("{private}{newline}"),
+        format!("{newline}{private}"),
+        format!("{private}{partial}"),
+    ] {
+        let exec = base_facts_mock("rhel-10.2", &[("find /etc", ok_with_stdout(&output))]);
+        let normalized = NormalizedImageRef::from_validated(TEST_IMAGE.to_string());
+        let extracted = extract_baseline(&exec, &normalized, &mut |_| {}).unwrap();
+        let under_etc: Vec<_> = extracted
+            .data
+            .paths
+            .iter()
+            .filter(|(path, _)| path.as_str().starts_with("/etc"))
+            .collect();
+        assert_eq!(
+            under_etc,
+            [(
+                &dest("/etc/private"),
+                &BasePath::Directory {
+                    mode: Mode::new(0o755).unwrap(),
+                    uid: 0,
+                    gid: 0
+                }
+            )],
+            "{output:?}"
+        );
+        assert!(
+            !extracted
+                .data
+                .paths
+                .keys()
+                .any(|path| path.as_str().contains("suffix")),
+            "{output:?}"
+        );
+        assert_eq!(extracted.warnings.len(), 1, "{:?}", extracted.warnings);
+        assert!(
+            extracted.warnings[0].message.starts_with("1 path entries"),
+            "{:?}",
+            extracted.warnings
+        );
     }
 }
 

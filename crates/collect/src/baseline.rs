@@ -96,10 +96,16 @@ pub struct ExtractedBaseline {
     pub warnings: Vec<Warning>,
 }
 
-/// `find -printf` format for a base path row: type, octal mode, numeric
-/// uid and gid, link target (empty for a directory) and the path, tab
-/// separated. `find` expands the `\t` and `\n` escapes itself.
-const PATH_ROW_FORMAT: &str = "%y\\t%m\\t%U\\t%G\\t%l\\t%p\\n";
+/// `find -printf` format for a base path record: type, octal mode,
+/// numeric uid and gid, link target (empty for a directory) and the path,
+/// with a NUL after every field, the last included. `find` expands the
+/// `\0` escape itself. A path or link target can hold a tab or a newline
+/// but never a NUL, so NUL framing cannot split one name into two
+/// records.
+const PATH_RECORD_FORMAT: &str = "%y\\0%m\\0%U\\0%G\\0%l\\0%p\\0";
+
+/// Fields in one [`PATH_RECORD_FORMAT`] record.
+const PATH_RECORD_FIELDS: usize = 6;
 
 /// Directories and directory links under `/etc`, `/opt` and `/usr/local`,
 /// one file system each (spec § 6.2 row 3).
@@ -121,7 +127,7 @@ const FIND_BASE_DIRECTORIES: &[&str] = &[
     ")",
     ")",
     "-printf",
-    PATH_ROW_FORMAT,
+    PATH_RECORD_FORMAT,
 ];
 
 /// Every link directly under `/`, each recorded as a directory link
@@ -140,7 +146,7 @@ const FIND_TOP_LEVEL_LINKS: &[&str] = &[
     "-type",
     "l",
     "-printf",
-    PATH_ROW_FORMAT,
+    PATH_RECORD_FORMAT,
 ];
 
 /// The dnf configuration whose `[main]` section holds `install_weak_deps`.
@@ -419,46 +425,51 @@ fn parse_getent_ids(output: &str) -> (BTreeMap<AccountName, u32>, usize) {
     (ids, refused)
 }
 
-/// Base paths from [`PATH_ROW_FORMAT`] rows. A `d` row is a directory and
-/// an `l` row a link to one: under `/etc`, `/opt` and `/usr/local`
-/// `find -xtype d` kept only those, and every link directly under `/`
-/// leads to a directory once the system boots. Returns the
-/// paths and the count of rows left out: a path [`Destination`] refuses or
-/// a row that does not parse, such as the second line of a name holding a
-/// newline.
+/// Base paths from [`PATH_RECORD_FORMAT`] output. A `d` record is a
+/// directory and an `l` record a link to one: under `/etc`, `/opt` and
+/// `/usr/local` `find -xtype d` kept only those, and every link directly
+/// under `/` leads to a directory once the system boots. Returns the
+/// paths and the count of records left out: a path [`Destination`]
+/// refuses (such as one holding a newline), a record that does not parse,
+/// or a trailing partial record. A record left out never touches another
+/// entry.
 fn parse_path_rows(outputs: &[&str]) -> (BTreeMap<Destination, BasePath>, usize) {
     let mut paths = BTreeMap::new();
     let mut refused = 0;
-    for line in outputs
-        .iter()
-        .flat_map(|o| o.lines())
-        .filter(|l| !l.is_empty())
-    {
-        match parse_path_row(line) {
-            Some((path, base_path)) => {
-                paths.insert(path, base_path);
+    for output in outputs {
+        let mut fields: Vec<&str> = output.split('\0').collect();
+        // What follows the last NUL: empty when the output ends on a
+        // complete record, otherwise the start of a partial one.
+        let tail = fields.pop().unwrap_or_default();
+        let (records, partial) = fields.as_chunks::<PATH_RECORD_FIELDS>();
+        if !partial.is_empty() || !tail.is_empty() {
+            refused += 1;
+        }
+        for record in records {
+            match parse_path_record(record) {
+                Some((path, base_path)) => {
+                    paths.insert(path, base_path);
+                }
+                None => refused += 1,
             }
-            None => refused += 1,
         }
     }
     (paths, refused)
 }
 
-/// One [`PATH_ROW_FORMAT`] row, or `None` when it does not parse.
-fn parse_path_row(line: &str) -> Option<(Destination, BasePath)> {
-    // The path is last, so a tab inside it stays part of it.
-    let fields: Vec<&str> = line.splitn(6, '\t').collect();
-    let [kind, mode, uid, gid, target, path] = fields[..] else {
-        return None;
-    };
-    let base_path = match kind {
+/// One [`PATH_RECORD_FORMAT`] record's fields, or `None` when they do not
+/// parse.
+fn parse_path_record(
+    [kind, mode, uid, gid, target, path]: &[&str; PATH_RECORD_FIELDS],
+) -> Option<(Destination, BasePath)> {
+    let base_path = match *kind {
         "d" => BasePath::Directory {
             mode: Mode::new(u16::from_str_radix(mode, 8).ok()?).ok()?,
             uid: uid.parse().ok()?,
             gid: gid.parse().ok()?,
         },
         "l" => BasePath::DirectoryLink {
-            target: target.to_string(),
+            target: (*target).to_string(),
         },
         _ => return None,
     };
