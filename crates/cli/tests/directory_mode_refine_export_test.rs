@@ -33,14 +33,18 @@ const SCAN_PREFIX: &str = "scan";
 const EXPORT_PREFIX: &str = "export";
 
 /// Each staged directory, below the export root, with its final mode and
-/// the one file it holds.
-const DIRS: [(&str, u16, &str); 6] = [
+/// the one file it holds. A quoted name is one no build instruction may
+/// name, so the ownership plan refuses it; it is still staged, and keeps
+/// its mode.
+const DIRS: [(&str, u16, &str); 8] = [
     ("config/etc/dm-private", 0o700, "app.conf"),
     ("config/etc/dm-group", 0o750, "app.conf"),
     ("config/etc/dm-shared", 0o2775, "app.conf"),
+    ("config/etc/dm-app's", 0o700, "app.conf"),
     ("unmanaged/opt/dm-private", 0o700, "data.bin"),
     ("unmanaged/opt/dm-group", 0o750, "data.bin"),
     ("unmanaged/opt/dm-shared", 0o2775, "data.bin"),
+    ("unmanaged/opt/dm-app's", 0o700, "data.bin"),
 ];
 
 fn recorded(bits: u16) -> Ownership {

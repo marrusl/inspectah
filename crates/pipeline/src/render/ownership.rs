@@ -995,15 +995,27 @@ impl OwnershipPlan {
     }
 
     /// The mode each carried directory the scan recorded is staged with,
-    /// by image path: its image mode, setgid and sticky included, with no
-    /// widening. A staged directory with no entry is `0755`, which is
+    /// by image path: a planned one's image mode, setgid and sticky
+    /// included, with no widening, and a refused one's resolved mode,
+    /// which the staged copy is the only carrier of since no `chmod` can
+    /// name it. A staged directory with no entry is `0755`, which is
     /// what the host had for a carried directory the scan did not record.
     pub fn staged_directory_modes(&self) -> BTreeMap<&str, Mode> {
-        self.paths
+        let planned = self
+            .paths
             .iter()
             .filter(|p| p.kind == PlannedKind::Directory)
-            .map(|p| (p.path.as_str(), p.image_mode()))
-            .collect()
+            .map(|p| (p.path.as_str(), p.image_mode()));
+        let refused = self.rows.iter().filter_map(|row| match row {
+            NoticeRow::RefusedPath {
+                path,
+                kind: PlannedKind::Directory,
+                mode,
+                ..
+            } => Some((path.as_str(), *mode)),
+            _ => None,
+        });
+        planned.chain(refused).collect()
     }
 
     /// The export's ownership notice, built from this plan: one

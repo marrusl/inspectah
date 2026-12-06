@@ -34,18 +34,22 @@ use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
 const PREFIX: &str = "export";
 
 /// The carried directories and their final modes, one per mode the
-/// spec names: each holds one configuration file.
-const CONFIG_DIRS: [(&str, u16); 3] = [
+/// spec names: each holds one configuration file. The quoted name is one
+/// no build instruction may name, so the ownership plan refuses it; it is
+/// still staged, and keeps its mode.
+const CONFIG_DIRS: [(&str, u16); 4] = [
     ("/etc/dm-private", 0o700),
     ("/etc/dm-group", 0o750),
     ("/etc/dm-shared", 0o2775),
+    ("/etc/dm-app's", 0o700),
 ];
 
 /// The same modes on directories holding one unmanaged payload each.
-const UNMANAGED_DIRS: [(&str, u16); 3] = [
+const UNMANAGED_DIRS: [(&str, u16); 4] = [
     ("/opt/dm-private", 0o700),
     ("/opt/dm-group", 0o750),
     ("/opt/dm-shared", 0o2775),
+    ("/opt/dm-app's", 0o700),
 ];
 
 fn root() -> AccountRef {
