@@ -1874,8 +1874,9 @@ mod tests {
         assert!(lines.is_empty());
     }
 
-    /// Under `Image` every local user is created, `include: false` or
-    /// not, so each one's group is emitted.
+    /// Under `Image` every local user the base lacks and no package
+    /// creates is created, `include: false` or not, so each one's group
+    /// is emitted.
     #[test]
     fn containerfile_image_emits_groups_for_every_user() {
         let mut snap = InspectionSnapshot::new();

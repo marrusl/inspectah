@@ -290,8 +290,13 @@ pub enum AccountPlan {
     /// A package in the base or the install set creates it (decision 7),
     /// by `file`, its sysusers.d file in [`PACKAGE_SYSUSERS_DIR`].
     /// Nothing is written; files are chowned by name. Where the base's rpm
-    /// does not apply sysusers.d at install, the install `RUN` applies
-    /// `file` ([`base_rpm_applies_sysusers`]).
+    /// does not apply sysusers.d at install (before rpm 4.19), the first
+    /// `RUN` that follows the packages applies `file`
+    /// ([`base_rpm_applies_sysusers`]): the install `RUN`, or with no
+    /// install line the base-check `RUN` that stands in for it. A
+    /// directory made before an early `COPY` runs earlier, so it names
+    /// this account as `root` when the account does not exist yet (spec
+    /// § 7.2 to § 7.4).
     PackageCreates { package: String, file: String },
     /// The package that creates it on the source host does not reach the
     /// image (decision 14). Nothing is declared; paths it owns are copied

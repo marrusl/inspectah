@@ -440,12 +440,11 @@ fn crb_ids(rpm: &RpmSection) -> Vec<String> {
 /// transactions.
 ///
 /// Those five ask for it by name (the disabled-repo one through
-/// [`CrbFlags::with_repos`]). § 3.1's `RUN dnf install -y
-/// policycoreutils-python-utils` at the head of the SELinux block does
-/// not, and cannot: it is a `const` in `selinux.rs` that nothing here
-/// rewrites. Scoping by call site rather than by sweeping `dnf install`
-/// lines is what keeps that exclusion from regressing when a later
-/// transaction is added.
+/// [`CrbFlags::with_repos`]). `policycoreutils-python-utils` is not a
+/// sixth: it joins the main install line's plain package list, only when
+/// the base lacks it, so it rides that transaction's flags like any other
+/// package. Scoping by call site rather than by sweeping `dnf install`
+/// lines is what keeps a later transaction from being missed.
 struct CrbFlags {
     /// Appended straight after the `dnf` subcommand; empty when no CRB
     /// section is carried.

@@ -10,9 +10,9 @@ pub enum LocalUserDelivery {
     /// Kickstart and blueprint only. The production path.
     #[default]
     Provisioning,
-    /// Also `useradd` in the Containerfile for every local user whose
-    /// line the users block can prove. For testing; not recommended for
-    /// production.
+    /// Also `useradd` in the Containerfile for every local user the base
+    /// image does not already hold and no package in the image creates.
+    /// For testing; not recommended for production.
     Image,
 }
 
