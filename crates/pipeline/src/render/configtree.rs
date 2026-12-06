@@ -1500,9 +1500,14 @@ fn kargs_toml(kb: &inspectah_core::types::kernelboot::KernelBootSection) -> Opti
 /// The directories it makes keep their creation mode: an export gives
 /// them their final modes with [`set_staged_directory_modes`] once every
 /// writer into these trees has run.
+///
+/// `uploads` are the uploads the export proved, as the Containerfile's:
+/// a package that installs from one can create an account a carried
+/// file's mode depends on (§ 5.4).
 pub fn write_config_tree(
     snap: &InspectionSnapshot,
     output_dir: &Path,
+    uploads: &VerifiedUploads,
 ) -> Result<Vec<String>, RenderError> {
     let config_dir = output_dir.join("config");
     std::fs::create_dir_all(&config_dir)?;
@@ -1518,8 +1523,7 @@ pub fn write_config_tree(
     // file the staged copy's mode (spec § 5.2); generated content, which
     // the plan has no entry for, is 0644.
     let staged = staged_writes(snap);
-    // The staged file modes only, which no upload changes.
-    let plan = OwnershipPlan::from_snapshot(snap, &VerifiedUploads::new());
+    let plan = OwnershipPlan::from_snapshot(snap, uploads);
     let modes = plan.staged_file_modes();
     let mut stager = Stager::default();
     for (dest, write) in &staged.writes {
@@ -1649,12 +1653,13 @@ pub fn write_config_tree(
 /// after the last writer into those trees ([`write_config_tree`], then
 /// the `/var` fragment `write_tmpfiles_conf` puts under `config/`): a
 /// restrictive mode set before a later writer runs stops that writer
-/// for a non-root exporter.
+/// for a non-root exporter. `uploads` are the uploads the export proved.
 pub fn set_staged_directory_modes(
     snap: &InspectionSnapshot,
     output_dir: &Path,
+    uploads: &VerifiedUploads,
 ) -> std::io::Result<()> {
-    let directory_modes = DirectoryModes::of(snap);
+    let directory_modes = DirectoryModes::of(snap, uploads);
     for tree in [
         output_dir.join("config"),
         output_dir.join("drop-ins"),
@@ -1683,10 +1688,11 @@ pub const UNRECORDED_DIRECTORY_MODE: u32 = 0o755;
 pub struct DirectoryModes(BTreeMap<String, u32>);
 
 impl DirectoryModes {
-    /// The plan's staged directory modes for `snap`.
-    pub fn of(snap: &InspectionSnapshot) -> Self {
-        // The directory modes only, which no upload changes.
-        let plan = OwnershipPlan::from_snapshot(snap, &VerifiedUploads::new());
+    /// The plan's staged directory modes for `snap`, with the uploads
+    /// the export proved: a package that installs from one can create the
+    /// account a directory's mode depends on (§ 5.4).
+    pub fn of(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
+        let plan = OwnershipPlan::from_snapshot(snap, uploads);
         Self(
             plan.staged_directory_modes()
                 .into_iter()
@@ -1947,7 +1953,7 @@ mod tests {
     fn test_config_tree_materializes_etc() {
         let snap = snapshot_with_config("/etc/httpd/conf/httpd.conf", "ServerRoot /etc/httpd");
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(dir.path().join("config/etc/httpd/conf/httpd.conf").exists());
         let content =
             std::fs::read_to_string(dir.path().join("config/etc/httpd/conf/httpd.conf")).unwrap();
@@ -1961,7 +1967,7 @@ mod tests {
             "[epel]\nbaseurl=https://example.com",
         );
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(dir.path().join("config/etc/yum.repos.d/epel.repo").exists());
     }
 
@@ -1978,7 +1984,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(
             dir.path()
                 .join("config/etc/pki/rpm-gpg/RPM-GPG-KEY-test")
@@ -2002,7 +2008,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         assert!(
             dir.path()
@@ -2211,7 +2217,7 @@ mod tests {
             ],
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         assert_eq!(
             std::fs::read_to_string(dir.path().join("config/etc/modprobe.d/blacklist.conf"))
@@ -2242,7 +2248,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         // Must NOT exist in config/ (service-owned)
         assert!(
@@ -2324,7 +2330,7 @@ mod tests {
         });
 
         let before = s.outside();
-        let result = write_config_tree(&snap, &s.out());
+        let result = write_config_tree(&snap, &s.out(), &VerifiedUploads::new());
         s.assert_contained(&before, "unit names");
         result.expect("a refused name is skipped, not an error");
         for kept in [
@@ -2350,7 +2356,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(
             dir.path()
                 .join("config/etc/systemd/system/backup.timer")
@@ -2391,7 +2397,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(!dir.path().join("config/etc/systemd/system").exists());
         assert!(!dir.path().join("config/usr/lib/systemd/system").exists());
 
@@ -2408,7 +2414,7 @@ mod tests {
                 .collect(),
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         for file in ["myjob.timer", "myjob.service"] {
             assert!(
                 dir.path()
@@ -2435,7 +2441,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(
             !dir.path()
                 .join("config/etc/environment.d/99-custom.conf")
@@ -2486,7 +2492,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(
             dir.path()
                 .join("config/etc/firewalld/zones/public.xml")
@@ -2507,7 +2513,7 @@ mod tests {
             }],
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(!dir.path().join("config/etc/excluded.conf").exists());
     }
 
@@ -2532,7 +2538,7 @@ mod tests {
             }],
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(
             !dir.path()
                 .join("config/etc/NetworkManager/system-connections/eth0.nmconnection")
@@ -2556,7 +2562,7 @@ mod tests {
             }],
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(
             dir.path()
                 .join("config/etc/containers/systemd/myapp.container")
@@ -2643,7 +2649,7 @@ mod tests {
             }],
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         // Must NOT exist in config/
         assert!(
@@ -2696,7 +2702,7 @@ mod tests {
             ],
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         // Quadlet path must NOT exist in config/
         assert!(
@@ -2742,7 +2748,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         assert!(
             !dir.path().join("quadlet/excluded.container").exists(),
@@ -2765,7 +2771,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         assert!(
             dir.path().join("quadlet/app.container").exists(),
@@ -2799,7 +2805,7 @@ mod tests {
             ..Default::default()
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         assert!(
             !dir.path().join("flatpak").exists(),
@@ -2863,7 +2869,12 @@ mod tests {
         };
 
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snapshot_with(Disposition::excluded()), dir.path()).unwrap();
+        write_config_tree(
+            &snapshot_with(Disposition::excluded()),
+            dir.path(),
+            &VerifiedUploads::new(),
+        )
+        .unwrap();
         assert!(
             !dir.path()
                 .join("config/etc/sysctl.d/99-custom.conf")
@@ -2872,7 +2883,12 @@ mod tests {
         );
 
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snapshot_with(Disposition::included()), dir.path()).unwrap();
+        write_config_tree(
+            &snapshot_with(Disposition::included()),
+            dir.path(),
+            &VerifiedUploads::new(),
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.path().join("config/etc/sysctl.d/99-custom.conf"))
                 .expect("an included entry is materialized under config/"),
@@ -2912,7 +2928,7 @@ mod tests {
             ],
         });
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         assert_eq!(
             std::fs::read_to_string(dir.path().join("config/etc/tuned/my-profile/tuned.conf"))
@@ -2977,7 +2993,7 @@ mod tests {
         snap.preserved_subscription = true;
 
         let dir = tempfile::TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
         assert!(dir.path().join("subscription/entitlement/123.pem").exists());
         assert!(
@@ -2998,7 +3014,7 @@ mod tests {
     fn test_no_subscription_no_dir() {
         let snap = InspectionSnapshot::new();
         let dir = tempfile::TempDir::new().unwrap();
-        write_config_tree(&snap, dir.path()).unwrap();
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
         assert!(!dir.path().join("subscription").exists());
     }
 }

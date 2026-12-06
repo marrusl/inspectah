@@ -2226,3 +2226,146 @@ fn an_aggregate_counts_a_proved_upload_among_what_it_installs() {
         assert_eq!(exported_listed, !proved, "{what}: the export\n{cf}");
     }
 }
+
+/// The group the uploaded package's sysusers.d file declares.
+const UPLOAD_GROUP: &str = "appgrp";
+const UPLOAD_GROUP_GID: u32 = 970;
+/// The carried directory and file that group owns on the host.
+const UPLOAD_GROUP_DIR: &str = "/etc/appgrp";
+const UPLOAD_GROUP_FILE: &str = "/etc/appgrp/app.conf";
+
+/// [`repoless_snapshot`] where `epel-release` ships the sysusers.d file
+/// that declares `appgrp`, and a carried directory and file `appgrp`
+/// owns: the directory `2770 root:appgrp`, the file `0640 root:appgrp`.
+fn upload_creates_group_snapshot() -> InspectionSnapshot {
+    use inspectah_core::types::account_name::AccountName;
+    use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::ownership::{
+        AccountRef, AccountSource, GroupLookup, HostGroup, Mode, Ownership, OwnershipSection,
+        PathRecord,
+    };
+    use inspectah_core::types::rpm::FileOwnershipEntry;
+
+    let mut snap = repoless_snapshot();
+    snap.rpm
+        .as_mut()
+        .unwrap()
+        .file_ownership
+        .push(FileOwnershipEntry {
+            package_name: "epel-release".into(),
+            paths: vec![format!("/usr/lib/sysusers.d/{UPLOAD_GROUP}.conf")],
+        });
+    snap.config = Some(ConfigSection {
+        files: vec![ConfigFileEntry {
+            path: UPLOAD_GROUP_FILE.into(),
+            category: ConfigCategory::Other,
+            content: "key = value\n".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        withheld: Vec::new(),
+    });
+    let group = AccountName::parse(UPLOAD_GROUP).unwrap();
+    let recorded = |mode: u16| Ownership::Recorded {
+        owner: AccountRef::Named {
+            name: AccountName::parse("root").unwrap(),
+            id: 0,
+        },
+        group: AccountRef::Named {
+            name: group.clone(),
+            id: UPLOAD_GROUP_GID,
+        },
+        mode: Mode::new(mode).unwrap(),
+    };
+    let mut ownership = OwnershipSection::default();
+    ownership.groups.insert(
+        group.clone(),
+        GroupLookup::Found(HostGroup {
+            gid: UPLOAD_GROUP_GID,
+            source: AccountSource::LocalFiles,
+            declared_by: Some(format!("{UPLOAD_GROUP}.conf")),
+        }),
+    );
+    ownership.paths.insert(
+        Destination::new(UPLOAD_GROUP_DIR).unwrap(),
+        PathRecord::Directory {
+            host: recorded(0o2770),
+            clamp: None,
+        },
+    );
+    ownership.paths.insert(
+        Destination::new(UPLOAD_GROUP_FILE).unwrap(),
+        PathRecord::File {
+            host: recorded(0o640),
+            clamp: None,
+        },
+    );
+    snap.ownership = Some(ownership);
+    snap
+}
+
+/// The permission and special bits of every member of `path`, keyed by
+/// its path below the top-level directory, a directory's without its
+/// trailing `/`.
+fn member_modes(path: &Path) -> BTreeMap<String, u32> {
+    let file = std::fs::File::open(path).unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let mut out = BTreeMap::new();
+    for entry in archive.entries().unwrap() {
+        let entry = entry.unwrap();
+        let full = entry.path().unwrap().to_string_lossy().into_owned();
+        let Some((_, rel)) = full.split_once('/') else {
+            continue;
+        };
+        let rel = rel.trim_end_matches('/');
+        if rel.is_empty() {
+            continue;
+        }
+        out.insert(rel.to_owned(), entry.header().mode().unwrap() & 0o7777);
+    }
+    out
+}
+
+/// A package the export installs from a proved upload creates its
+/// account, so staging and the Containerfile both plan it
+/// `PackageCreates`: the staged file keeps `0640` and the staged directory
+/// `2770`, group bits and setgid, and the Containerfile gives both their
+/// group by name with no fallback comment. Staging read no upload, so it
+/// planned the group `CreatorNotInImage` and narrowed both modes while
+/// the Containerfile wrote only the `chown`, and nothing restored them.
+#[test]
+fn an_uploaded_account_creator_keeps_the_staged_modes_its_chown_needs() {
+    let mut h = Harness::with_snapshot(upload_creates_group_snapshot());
+    h.upload(EXACT_RPM, b"exact").unwrap();
+    h.include_all();
+
+    let (out, _) = h.export(None);
+    let cf = containerfile(&out);
+    let modes = member_modes(&out);
+    assert_eq!(
+        modes.get(&format!("config{UPLOAD_GROUP_FILE}")).copied(),
+        Some(0o640),
+        "{modes:?}\n{cf}"
+    );
+    assert_eq!(
+        modes.get(&format!("config{UPLOAD_GROUP_DIR}")).copied(),
+        Some(0o2770),
+        "{modes:?}\n{cf}"
+    );
+    for path in [UPLOAD_GROUP_DIR, UPLOAD_GROUP_FILE] {
+        assert!(
+            cf.lines().any(|l| l.contains("chown ")
+                && l.contains(&format!(" root:{UPLOAD_GROUP} "))
+                && l.split(' ').any(|w| w == path)),
+            "{path} is given its group by name\n{cf}"
+        );
+    }
+    assert!(!cf.contains("which this image does not install"), "{cf}");
+    assert!(
+        install_lines(EXACT_RPM)
+            .iter()
+            .all(|l| cf.lines().any(|c| c == l)),
+        "the upload installs\n{cf}"
+    );
+}

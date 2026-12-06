@@ -45,10 +45,11 @@ pub const PAYLOAD_MODE_BITS: u32 = 0o777;
 pub struct PayloadModes(BTreeMap<String, u32>);
 
 impl PayloadModes {
-    /// The plan's staged modes for `snap`.
-    pub fn of(snap: &InspectionSnapshot) -> Self {
-        // The staged file modes only, which no upload changes.
-        let plan = OwnershipPlan::from_snapshot(snap, &VerifiedUploads::new());
+    /// The plan's staged modes for `snap`, with the uploads the export
+    /// proved: a package that installs from one can create the account a
+    /// payload's mode depends on (§ 5.4).
+    pub fn of(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
+        let plan = OwnershipPlan::from_snapshot(snap, uploads);
         Self(
             plan.staged_file_modes()
                 .into_iter()
@@ -825,8 +826,10 @@ pub fn bundle_unmanaged_files(
 
     let redacting = !matches!(snap.redaction_state, Some(RedactionState::Raw));
     let twins = twins_by_key(snap);
-    let modes = PayloadModes::of(snap);
-    let directory_modes = DirectoryModes::of(snap);
+    // A scan stages no upload, so it proves none.
+    let no_uploads = VerifiedUploads::new();
+    let modes = PayloadModes::of(snap, &no_uploads);
+    let directory_modes = DirectoryModes::of(snap, &no_uploads);
     let Some(section) = snap.unmanaged_files.as_mut() else {
         return Ok(());
     };
@@ -997,10 +1000,14 @@ pub fn is_store_key(key: &str) -> bool {
 /// and on disk ([`create_confined_dir`]), and the leaf is created with
 /// `create_new`, so nothing outside `out/unmanaged/` is written or
 /// followed. `out` must be a directory this process alone writes.
+///
+/// `uploads` are the uploads the export proved, which the modes are
+/// planned with; the aggregate command proves none.
 pub fn stage_fleet_unmanaged(
     snapshot: &InspectionSnapshot,
     store: &Path,
     out: &Path,
+    uploads: &VerifiedUploads,
 ) -> Result<(), StageError> {
     use crate::build::extract::{confined_rel, create_confined_dir};
     use crate::fleet_payloads::printable;
@@ -1008,8 +1015,8 @@ pub fn stage_fleet_unmanaged(
     let Some(section) = snapshot.unmanaged_files.as_ref() else {
         return Ok(());
     };
-    let modes = PayloadModes::of(snapshot);
-    let directory_modes = DirectoryModes::of(snapshot);
+    let modes = PayloadModes::of(snapshot, uploads);
+    let directory_modes = DirectoryModes::of(snapshot, uploads);
     for item in section
         .items
         .iter()

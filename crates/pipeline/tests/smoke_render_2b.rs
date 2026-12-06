@@ -12,6 +12,7 @@
 //! Test  18:    Readme renderer
 //! Tests 19–20: Cross-cutting (empty/degraded)
 use inspectah_core::types::Disposition;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
@@ -230,7 +231,7 @@ fn containerfile_network_firewall_no_section() {
     // Render from the roots the config tree stager wrote, as the export
     // does: the zones are the only config content here.
     let dir = TempDir::new().unwrap();
-    let roots = configtree::write_config_tree(&snap, dir.path()).unwrap();
+    let roots = configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
     let output = containerfile::render_containerfile(&snap, Some(&roots), None);
 
     assert!(
@@ -425,7 +426,7 @@ fn configtree_firewall_zones_materialized() {
     let snap = snapshot_with_firewall();
     let dir = TempDir::new().unwrap();
 
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
     let public_path = dir.path().join("config/etc/firewalld/zones/public.xml");
     assert!(
@@ -455,7 +456,7 @@ fn configtree_quadlet_units_materialized() {
     let snap = snapshot_with_quadlets();
     let dir = TempDir::new().unwrap();
 
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
     let container_path = dir.path().join("quadlet/webapp.container");
     assert!(
@@ -495,7 +496,7 @@ fn configtree_flatpak_manifest_and_service() {
     let snap = snapshot_with_flatpaks();
     let dir = TempDir::new().unwrap();
 
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
     let manifest_path = dir.path().join("flatpak/flatpak-install.json");
     assert!(

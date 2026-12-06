@@ -929,6 +929,7 @@ mod manifest_parity {
             &merged,
             &tree.join(FLEET_PAYLOAD_STORE_DIR),
             &tree,
+            &inspectah_core::types::verified_upload::VerifiedUploads::new(),
         )
         .expect("the fleet stages");
         pack(&tree, dir, "aggregate-fleet")

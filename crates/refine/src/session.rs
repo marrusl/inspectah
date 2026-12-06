@@ -4885,6 +4885,7 @@ impl RefineSession {
         let materialized_roots = inspectah_pipeline::render::configtree::write_config_tree(
             &projected,
             preview_dir.path(),
+            &self.render_context().verified_uploads,
         )
         .unwrap_or_default();
         let containerfile_preview = render_containerfile_with_originals(
@@ -5041,7 +5042,7 @@ fn extract_payload_dirs_with_budget(
     };
 
     // The mode each extracted payload is staged with.
-    let modes = PayloadModes::of(snap);
+    let modes = PayloadModes::of(snap, verified);
     let fleet = snap.aggregate_meta.is_some();
 
     // Build set of included unmanaged paths for filtering.
@@ -5267,7 +5268,7 @@ fn extract_payload_dirs_with_budget(
     // every payload is written, as the scan's bundler sets it. A fleet's
     // `unmanaged/` is staged, and its modes set, by `stage_fleet_unmanaged`.
     if !fleet {
-        inspectah_pipeline::render::configtree::DirectoryModes::of(snap)
+        inspectah_pipeline::render::configtree::DirectoryModes::of(snap, verified)
             .apply(&out.join(UNMANAGED_DIR))
             .map_err(|e| {
                 RefineError::TarballError(format!(
@@ -5675,8 +5676,9 @@ pub fn render_refine_export(
 
     // 1. Materialize config tree FIRST -- gives us materialized_roots,
     //    the renderer's single source of truth for COPY lines.
-    let materialized_roots = inspectah_pipeline::render::configtree::write_config_tree(snap, out)
-        .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
+    let materialized_roots =
+        inspectah_pipeline::render::configtree::write_config_tree(snap, out, &verified)
+            .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
     // 2. Materialize env-files (conditional)
     inspectah_pipeline::render::configtree::write_env_files(snap, out)
@@ -5725,7 +5727,7 @@ pub fn render_refine_export(
     // 2h. Each directory staged under config/, drop-ins/ and base-links/
     //     gets its final mode, once nothing more is written below it, as
     //     the scan's render sets it.
-    inspectah_pipeline::render::configtree::set_staged_directory_modes(snap, out)
+    inspectah_pipeline::render::configtree::set_staged_directory_modes(snap, out, &verified)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
     // The not-carried notice reads the same list the Containerfile's
@@ -5813,6 +5815,7 @@ pub fn render_refine_export(
                 snap,
                 &out.join(FLEET_PAYLOAD_STORE_DIR),
                 out,
+                &verified,
             )
             .map_err(|e| {
                 RefineError::TarballError(format!("stage the fleet's unmanaged payloads: {e}"))

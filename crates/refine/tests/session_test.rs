@@ -1,4 +1,5 @@
 use inspectah_core::types::Disposition;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -2204,6 +2205,7 @@ fn full_shadow_is_staged(session: &RefineSession) -> bool {
     inspectah_pipeline::render::configtree::write_config_tree(
         &session.snapshot_projected(),
         out.path(),
+        &VerifiedUploads::new(),
     )
     .unwrap();
     out.path()

@@ -14,6 +14,7 @@
 //! Tests 22–23: Rendered-output absence proofs
 //! Tests 24–27: Negative contract tests
 use inspectah_core::types::Disposition;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
@@ -349,7 +350,7 @@ fn smoke_containerfile_env_fixme() {
 fn smoke_configtree_config_files() {
     let snap = snapshot_with_config_files();
     let dir = TempDir::new().unwrap();
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
     // Config files materialized under config/
     assert!(
         dir.path().join("config/etc/httpd/conf/httpd.conf").exists(),
@@ -365,7 +366,7 @@ fn smoke_configtree_config_files() {
 fn smoke_configtree_timers() {
     let snap = snapshot_with_scheduled_tasks();
     let dir = TempDir::new().unwrap();
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
     // Normal timer units under config/etc/systemd/system/
     assert!(
         dir.path()
@@ -420,7 +421,7 @@ fn smoke_env_files_materialized() {
 fn smoke_env_files_not_in_config() {
     let snap = snapshot_with_nonrpm();
     let dir = TempDir::new().unwrap();
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
     // .env files NOT under config/
     assert!(
         !dir.path().join("config/opt/app/.env").exists(),
@@ -699,7 +700,7 @@ fn configtree_cron_spool_not_materialized() {
         ..Default::default()
     });
     let dir = TempDir::new().unwrap();
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
     // Cron jobs are advisory metadata, not materialized files
     assert!(
         !dir.path().join("config/var/spool/cron/root").exists(),
@@ -741,7 +742,7 @@ fn pam_and_audit_travel_through_the_config_tree() {
     });
 
     let dir = TempDir::new().unwrap();
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
     assert!(
         !dir.path().join("config/etc/pam.d/custom-sshd").exists(),
         "an excluded PAM entry must stay out of the tarball"
@@ -792,7 +793,7 @@ fn pam_and_audit_travel_through_the_config_tree() {
         ],
     });
     let flipped_dir = TempDir::new().unwrap();
-    configtree::write_config_tree(&flipped, flipped_dir.path()).unwrap();
+    configtree::write_config_tree(&flipped, flipped_dir.path(), &VerifiedUploads::new()).unwrap();
     assert!(
         flipped_dir
             .path()
@@ -833,7 +834,7 @@ fn a_custom_tuned_profile_is_copied_as_plain_config() {
     });
 
     let dir = TempDir::new().unwrap();
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.path().join("config/etc/tuned/myapp/tuned.conf"))
             .expect("the profile must be written under config/"),

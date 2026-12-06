@@ -136,7 +136,7 @@ pub fn render_all(
 
     // 8. config/ tree — materialize FIRST so the Containerfile can use
     //    the actual directory list for its COPY lines (single source of truth).
-    let materialized_roots = configtree::write_config_tree(snap, output_dir)?;
+    let materialized_roots = configtree::write_config_tree(snap, output_dir, &no_uploads)?;
 
     // 8b. env-files/ — .env files go to a separate directory (not config/)
     configtree::write_env_files(snap, output_dir)?;
@@ -174,7 +174,7 @@ pub fn render_all(
 
     // 8h. Each directory staged under config/, drop-ins/ and base-links/
     //     gets its final mode, once nothing more is written below it.
-    configtree::set_staged_directory_modes(snap, output_dir)?;
+    configtree::set_staged_directory_modes(snap, output_dir, &no_uploads)?;
 
     // 1. Containerfile — COPY lines derived from materialized config tree roots
     //

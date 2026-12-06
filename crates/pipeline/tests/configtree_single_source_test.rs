@@ -21,6 +21,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use inspectah_pipeline::render::configtree::{
     Destination, PathError, StagedFileKind, WithheldWhy, staged_writes, write_config_tree,
@@ -75,7 +76,7 @@ fn snapshot_with(disposition: Disposition, content: &str) -> InspectionSnapshot 
 fn a_config_exclusion_is_not_overridden_by_a_kernel_list() {
     let snap = snapshot_with(Disposition::excluded(), SNIPPET_CONTENT);
     let dir = TempDir::new().unwrap();
-    let roots = write_config_tree(&snap, dir.path()).unwrap();
+    let roots = write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
     assert_eq!(
         (dir.path().join(SNIPPET_DEST).exists(), roots),
@@ -106,7 +107,7 @@ fn an_advisory_config_entry_is_not_written() {
         "",
     );
     let dir = TempDir::new().unwrap();
-    let roots = write_config_tree(&snap, dir.path()).unwrap();
+    let roots = write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
     assert_eq!(
         (dir.path().join(SNIPPET_DEST).exists(), roots),
@@ -120,7 +121,7 @@ fn an_advisory_config_entry_is_not_written() {
 fn an_included_config_entry_is_written() {
     let snap = snapshot_with(Disposition::included(), SNIPPET_CONTENT);
     let dir = TempDir::new().unwrap();
-    let roots = write_config_tree(&snap, dir.path()).unwrap();
+    let roots = write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
     let written = std::fs::read_to_string(dir.path().join(SNIPPET_DEST))
         .expect("an included kernel snippet is materialized under config/");
@@ -193,7 +194,8 @@ fn dest(path: &str) -> Destination {
 /// stager returned, as `render_all` does.
 fn export(snap: &InspectionSnapshot) -> (TempDir, String) {
     let dir = TempDir::new().unwrap();
-    let roots = write_config_tree(snap, dir.path()).expect("the config tree writes");
+    let roots = write_config_tree(snap, dir.path(), &VerifiedUploads::new())
+        .expect("the config tree writes");
     let containerfile = render_containerfile(snap, Some(&roots), None);
     (dir, containerfile)
 }
@@ -522,7 +524,7 @@ fn a_write_into_a_read_only_directory_fails_the_export() {
         return;
     }
 
-    let result = write_config_tree(&snap, dir.path());
+    let result = write_config_tree(&snap, dir.path(), &VerifiedUploads::new());
     std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o755)).unwrap();
     let err = result.expect_err("a write into a read-only directory fails the export");
     assert!(
@@ -1222,7 +1224,7 @@ fn a_file_where_the_stager_needs_a_directory_fails_the_export() {
     std::fs::create_dir_all(dir.path().join("config/etc")).unwrap();
     std::fs::write(dir.path().join("config/etc/app"), "in the way").unwrap();
 
-    let err = write_config_tree(&snap, dir.path())
+    let err = write_config_tree(&snap, dir.path(), &VerifiedUploads::new())
         .expect_err("a write whose parent is a file fails the export");
     assert!(
         err.to_string().contains("etc/app"),
@@ -1362,7 +1364,7 @@ fn two_paths_the_staging_filesystem_treats_as_one_never_overwrite() {
         assert!(staged.withheld.is_empty(), "{label}");
 
         let dir = TempDir::new().unwrap();
-        let result = write_config_tree(&snap, dir.path());
+        let result = write_config_tree(&snap, dir.path(), &VerifiedUploads::new());
         if case_insensitive(dir.path()) {
             let err = result.expect_err("an alias collision fails the export");
             let message = err.to_string();

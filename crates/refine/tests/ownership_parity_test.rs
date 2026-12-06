@@ -13,6 +13,7 @@
 //! stages its payloads from a store as the aggregate command does, and
 //! its refine side imports the same tarball.
 
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -47,8 +48,13 @@ fn cli_tarball(built: &Built, dir: &Path) -> PathBuf {
     }
     render_all(&snap, &RenderContext { target: None }, &out).expect("render");
     if built.host.is_none() && snap.aggregate_meta.is_some() {
-        stage_fleet_unmanaged(&snap, &out.join(FLEET_PAYLOAD_STORE_DIR), &out)
-            .expect("the fleet stages");
+        stage_fleet_unmanaged(
+            &snap,
+            &out.join(FLEET_PAYLOAD_STORE_DIR),
+            &out,
+            &VerifiedUploads::new(),
+        )
+        .expect("the fleet stages");
     }
     let tarball = dir.join("scan.tar.gz");
     create_tarball(&out, &tarball, "host").expect("pack");

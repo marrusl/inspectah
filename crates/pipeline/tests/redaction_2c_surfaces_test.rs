@@ -5,6 +5,7 @@
 //! Includes both detection proofs (individual surface) and absence proofs
 //! (secrets must not survive into any output artifact).
 use inspectah_core::types::Disposition;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
@@ -292,7 +293,7 @@ fn test_redaction_service_content_materialized() {
     redact(&mut snapshot, &RedactOptions::default());
 
     let dir = tempfile::TempDir::new().unwrap();
-    write_config_tree(&snapshot, dir.path()).unwrap();
+    write_config_tree(&snapshot, dir.path(), &VerifiedUploads::new()).unwrap();
 
     // Walk ALL files and assert the secret doesn't survive
     fn check_dir_recursive(path: &std::path::Path, secret: &str) {
@@ -578,7 +579,7 @@ fn test_planted_secret_absent_from_config_tree() {
     redact(&mut snapshot, &RedactOptions::default());
 
     let dir = tempfile::TempDir::new().unwrap();
-    write_config_tree(&snapshot, dir.path()).unwrap();
+    write_config_tree(&snapshot, dir.path(), &VerifiedUploads::new()).unwrap();
 
     // Walk ALL files under the output directory and check each one
     fn check_dir_recursive(path: &std::path::Path, secrets: &[&str]) {

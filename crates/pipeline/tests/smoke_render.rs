@@ -6,6 +6,7 @@
 //! inspector execution), calls the relevant renderer, and checks for key
 //! markers in the output.
 use inspectah_core::types::Disposition;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
@@ -165,7 +166,7 @@ fn services_dropins_in_config_tree() {
     let snap = snapshot_with_services();
     let dir = TempDir::new().unwrap();
 
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
     // Service-owned drop-in must NOT appear in config/ tree
     let config_path = dir
@@ -309,7 +310,7 @@ fn kernelboot_configs_in_config_tree() {
     });
     let dir = TempDir::new().unwrap();
 
-    configtree::write_config_tree(&snap, dir.path()).unwrap();
+    configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
     // modules-load.d
     let modules_path = dir

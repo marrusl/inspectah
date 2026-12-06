@@ -7,6 +7,7 @@
 //! `payload_not_in_inputs`. Refine's export of the aggregate carries the
 //! store and stages `unmanaged/` from it with the same function.
 
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::path::{Path, PathBuf};
 
 use crate::sysctl_hosts::SysctlHost;
@@ -308,7 +309,8 @@ fn force_include(snap: &mut InspectionSnapshot, path: &str) {
 /// aggregate command writes its tree.
 fn render_fleet(snap: &InspectionSnapshot, store: &Path) -> tempfile::TempDir {
     let tree = crate::sysctl_hosts::render_export(snap);
-    stage_fleet_unmanaged(snap, store, tree.path()).expect("the fleet stages");
+    stage_fleet_unmanaged(snap, store, tree.path(), &VerifiedUploads::new())
+        .expect("the fleet stages");
     tree
 }
 
@@ -856,22 +858,31 @@ fn stage_fleet_unmanaged_refuses_a_missing_or_mismatched_store_entry() {
     let out = sandbox.path().join("out");
     std::fs::create_dir(&out).unwrap();
 
-    let err = stage_fleet_unmanaged(&snapshot(TOOL), &store, &out).unwrap_err();
+    let err =
+        stage_fleet_unmanaged(&snapshot(TOOL), &store, &out, &VerifiedUploads::new()).unwrap_err();
     assert!(matches!(err, StageError::Missing { .. }), "{err}");
     assert!(err.to_string().contains(TOOL), "{err}");
 
     std::fs::write(store.join(&key), binary(b'Z')).unwrap();
-    let err = stage_fleet_unmanaged(&snapshot(TOOL), &store, &out).unwrap_err();
+    let err =
+        stage_fleet_unmanaged(&snapshot(TOOL), &store, &out, &VerifiedUploads::new()).unwrap_err();
     assert!(matches!(err, StageError::Mismatch { .. }), "{err}");
     assert!(err.to_string().contains(TOOL), "{err}");
     assert!(!shipped(&out, TOOL).exists());
 
     std::fs::write(store.join(&key), &x).unwrap();
-    let err = stage_fleet_unmanaged(&snapshot("/opt/../../escaped"), &store, &out).unwrap_err();
+    let err = stage_fleet_unmanaged(
+        &snapshot("/opt/../../escaped"),
+        &store,
+        &out,
+        &VerifiedUploads::new(),
+    )
+    .unwrap_err();
     assert!(matches!(err, StageError::Path { .. }), "{err}");
     assert!(!sandbox.path().join("escaped").exists());
 
-    stage_fleet_unmanaged(&snapshot(TOOL), &store, &out).expect("a held key stages");
+    stage_fleet_unmanaged(&snapshot(TOOL), &store, &out, &VerifiedUploads::new())
+        .expect("a held key stages");
     assert_eq!(std::fs::read(shipped(&out, TOOL)).unwrap(), x);
 }
 

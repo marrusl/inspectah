@@ -595,7 +595,12 @@ mod tests {
         ) -> BTreeMap<String, (u32, u64, u32)> {
             let dir = TempDir::new().unwrap();
             let out = dir.path().join("out");
-            write_config_tree(snap, &out).expect("the config tree stages");
+            write_config_tree(
+                snap,
+                &out,
+                &inspectah_core::types::verified_upload::VerifiedUploads::new(),
+            )
+            .expect("the config tree stages");
             for (path, bits) in payloads {
                 let copy = out.join("unmanaged").join(path.trim_start_matches('/'));
                 std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
@@ -770,7 +775,12 @@ mod tests {
 
             let dir = TempDir::new().unwrap();
             let out = dir.path().join("out");
-            write_config_tree(&host.snap, &out).unwrap();
+            write_config_tree(
+                &host.snap,
+                &out,
+                &inspectah_core::types::verified_upload::VerifiedUploads::new(),
+            )
+            .unwrap();
             let tarball = dir.path().join("export.tar.gz");
             create_tarball(&out, &tarball, "host").unwrap();
             let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(

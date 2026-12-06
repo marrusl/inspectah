@@ -13,6 +13,7 @@
 //! that poisons two fields only reaches the first one the renderer
 //! refuses.
 
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::collections::HashMap;
 
 use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
@@ -190,7 +191,8 @@ fn with_config_file(path: &str) -> InspectionSnapshot {
 /// the export renders it.
 fn materialized_containerfile(snap: &InspectionSnapshot) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
-    let roots = write_config_tree(snap, dir.path()).expect("write config tree");
+    let roots =
+        write_config_tree(snap, dir.path(), &VerifiedUploads::new()).expect("write config tree");
     render_containerfile(snap, Some(&roots), None)
 }
 
@@ -448,7 +450,7 @@ fn stager_writes_only_the_paths_it_accepts() {
         });
     }
     let dir = tempfile::tempdir().expect("tempdir");
-    write_config_tree(&snap, dir.path()).expect("write config tree");
+    write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).expect("write config tree");
     let repos = dir.path().join("config/etc/yum.repos.d");
     let mut names: Vec<String> = std::fs::read_dir(&repos)
         .expect("repo dir")
@@ -480,7 +482,7 @@ fn flatpak_unit(app: FlatpakApp) -> String {
         ..Default::default()
     });
     let dir = tempfile::tempdir().expect("tempdir");
-    write_config_tree(&snap, dir.path()).expect("write config tree");
+    write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).expect("write config tree");
     std::fs::read_to_string(dir.path().join("flatpak/flatpak-provision.service"))
         .expect("unit written")
 }

@@ -10,6 +10,7 @@
 //! One field per row, because a fixture that poisons two fields only
 //! reaches the first one the renderer refuses.
 
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::collections::HashMap;
 
 use inspectah_core::accounts::account_ref;
@@ -690,7 +691,7 @@ fn flatpak_unit_remote_comment_keeps_a_hostile_remote_inside_the_comment() {
             ..Default::default()
         });
         let dir = tempfile::tempdir().expect("tempdir");
-        write_config_tree(&snap, dir.path()).expect("config tree");
+        write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).expect("config tree");
         let unit = std::fs::read_to_string(dir.path().join("flatpak/flatpak-provision.service"))
             .expect("unit written");
 

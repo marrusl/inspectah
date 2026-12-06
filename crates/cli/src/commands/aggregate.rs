@@ -257,10 +257,12 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     store
         .write_fleet_rpms(&merged, render_dir.path())
         .context("failed to write the fleet's repo-less RPMs")?;
+    // The aggregate command stages no upload, so it proves none.
     stage_fleet_unmanaged(
         &merged,
         &render_dir.path().join(FLEET_PAYLOAD_STORE_DIR),
         render_dir.path(),
+        &inspectah_core::types::verified_upload::VerifiedUploads::new(),
     )
     .context("failed to stage the fleet's unmanaged payloads")?;
 
