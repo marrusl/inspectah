@@ -2533,6 +2533,40 @@ Step timings come from piping `--progress flat` through a loop that
 prefixes each line with `date +%s%N`: flat mode prints a step's lines
 when it ends, so the gap before them is the step's duration.
 
+### Measured, 2026-12-06: plain-line Containerfiles on real bases
+
+Task 15 of the Containerfile simplification plan, at `65e75707`, on RHEL
+9.8 and 10.2 guests. What a later run needs to know:
+
+- **`latest` is a newer minor than the guest.** The render now writes
+  `rhel9/rhel-bootc:latest` and `rhel10/rhel-bootc:latest`, which were
+  RHEL 9.9 and 10.3 (bootc 1.17.1, ostree 2026.4) on this date. The scan
+  extracts its base facts from that image, so `verify-base.sh` checks
+  against 9.9 or 10.3, not the guest's release.
+- **The 10.3 base uses gids 976 to 990** (981 `printadmin`, 982
+  `systemd-oom`, and so on; 9.9 left 981 and 982 free). A probe that
+  pins an id there collides on 10.3; pick ids below 970. `/srv` in both
+  bases is a link to the absent `var/srv`, so `mkdir -p /srv/x` fails.
+- **A package whose only account declaration is a sysusers.d file**
+  creates the account at install on RHEL 10 (rpm 4.19 runs it) and not
+  on RHEL 9 (rpm 4.16): there the account appears only when
+  `systemd-sysusers` runs. `rpm -i` of such a package in each base shows
+  it in seconds.
+- **`inspectah build` reuses layers** from an earlier `podman build` of
+  the same context, so a second build that took 2 s proved nothing. Pass
+  `-- --no-cache` for an independent build.
+- **Reading a `bootc install to-disk --composefs-backend --via-loopback`
+  disk.** Loop-mount partition 2 read-only (`losetup -P -r`, `mount -o
+  ro,norecovery`; `lsblk` showed no filesystem type, `blkid` did). There
+  is no `ostree/deploy`: the tree is `composefs/images/<digest>`, an
+  EROFS image (`mount -t erofs -o ro,loop`), and the deployment's `/etc`
+  copy is `state/deploy/<digest>/etc`. Stat with `%u:%g`, since the
+  guest resolves names with its own account map. The install took 18 to
+  25 s.
+- **The ownership fixture's `/opt/app/links` plants make `inspectah
+  build` refuse the export** (an absolute link target); move them aside
+  before the scan when the run needs that command.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
