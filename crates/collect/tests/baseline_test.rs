@@ -638,7 +638,7 @@ const BASE_READS: &[(&str, &str, &str)] = &[
     ),
     (
         "find /",
-        "find / -mindepth 1 -maxdepth 1 -type l -xtype d -printf %y\\t%m\\t%U\\t%G\\t%l\\t%p\\n",
+        "find / -mindepth 1 -maxdepth 1 -type l -printf %y\\t%m\\t%U\\t%G\\t%l\\t%p\\n",
         "toplevel.tsv",
     ),
     ("dnf.conf", "cat /etc/dnf/dnf.conf", "dnf.conf"),
@@ -815,7 +815,7 @@ fn extraction_reads_base_facts_rhel10() {
     );
     assert!(data.installs_weak_deps);
     // Every row of both finds, none dropped.
-    assert_eq!(data.paths.len(), 658 + 6);
+    assert_eq!(data.paths.len(), 658 + 10);
 }
 
 #[test]
@@ -838,27 +838,27 @@ fn extraction_reads_base_facts_rhel9() {
             target: "/etc/pki/tls/certs".into()
         }
     );
-    assert_eq!(data.paths.len(), 721 + 6);
+    assert_eq!(data.paths.len(), 721 + 10);
 }
 
-/// The fixtures' top-level links are `/sbin`, `/lib64`, `/lib`, `/bin`,
-/// `/root` and `/ostree` on both bases. `/srv` and `/home` point into
-/// `/var` directories the image does not ship, so `-xtype d` leaves them
-/// out of the recorded output.
+/// The fixtures' top-level links on both bases, `/srv -> var/srv` among
+/// them: its `/var` target does not exist in the image, and the link is
+/// still recorded.
 #[test]
 fn extraction_records_top_level_links() {
     for release in ["rhel-9.8", "rhel-10.2"] {
         let data = extract_with_fixture(release).unwrap().data;
-        assert!(
-            matches!(&data.paths[&dest("/root")],
-                BasePath::DirectoryLink { target } if target == "var/roothome"),
-            "{release}"
-        );
-        assert!(
-            matches!(&data.paths[&dest("/bin")],
-                BasePath::DirectoryLink { target } if target == "usr/bin"),
-            "{release}"
-        );
+        for (link, expected) in [
+            ("/srv", "var/srv"),
+            ("/root", "var/roothome"),
+            ("/bin", "usr/bin"),
+        ] {
+            assert!(
+                matches!(&data.paths[&dest(link)],
+                    BasePath::DirectoryLink { target } if target == expected),
+                "{release}: {link}"
+            );
+        }
     }
 }
 

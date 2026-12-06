@@ -124,7 +124,12 @@ const FIND_BASE_DIRECTORIES: &[&str] = &[
     PATH_ROW_FORMAT,
 ];
 
-/// The directory links directly under `/`.
+/// Every link directly under `/`, each recorded as a directory link
+/// (spec § 6.2 row 3). There is no `-xtype d` filter: a dangling link is
+/// kept, because its target is made at boot. In the base image `/var` and
+/// `/run` are nearly empty, so `/srv -> var/srv`, `/home -> var/home`,
+/// `/mnt -> var/mnt` and `/media -> run/media` dangle there, and tmpfiles
+/// creates each target as a directory when the system boots.
 const FIND_TOP_LEVEL_LINKS: &[&str] = &[
     "find",
     "/",
@@ -134,8 +139,6 @@ const FIND_TOP_LEVEL_LINKS: &[&str] = &[
     "1",
     "-type",
     "l",
-    "-xtype",
-    "d",
     "-printf",
     PATH_ROW_FORMAT,
 ];
@@ -417,7 +420,9 @@ fn parse_getent_ids(output: &str) -> (BTreeMap<AccountName, u32>, usize) {
 }
 
 /// Base paths from [`PATH_ROW_FORMAT`] rows. A `d` row is a directory and
-/// an `l` row a link to one (`find -xtype d` kept only those). Returns the
+/// an `l` row a link to one: under `/etc`, `/opt` and `/usr/local`
+/// `find -xtype d` kept only those, and every link directly under `/`
+/// leads to a directory once the system boots. Returns the
 /// paths and the count of rows left out: a path [`Destination`] refuses or
 /// a row that does not parse, such as the second line of a name holding a
 /// newline.

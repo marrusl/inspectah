@@ -1,6 +1,10 @@
+l	777	0	0	run/media	/media
 l	777	0	0	usr/sbin	/sbin
+l	777	0	0	var/home	/home
 l	777	0	0	usr/lib64	/lib64
+l	777	0	0	var/srv	/srv
 l	777	0	0	usr/lib	/lib
 l	777	0	0	usr/bin	/bin
 l	777	0	0	var/roothome	/root
+l	777	0	0	var/mnt	/mnt
 l	777	0	0	sysroot/ostree	/ostree
