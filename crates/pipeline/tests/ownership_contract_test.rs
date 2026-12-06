@@ -2004,8 +2004,10 @@ impl Export {
 }
 
 /// Every directory command in `text`: each `install -d`, `chown` and
-/// `chmod` with its operands, up to the next `&&`.
+/// `chmod` with its operands, up to the next `&&`. A joined `RUN`'s
+/// leading `RUN ` is dropped first, so its first command counts too.
 fn directory_commands(text: &str) -> Vec<&str> {
+    let text = text.strip_prefix("RUN ").unwrap_or(text);
     text.split("&&")
         .map(str::trim)
         .filter(|c| {
