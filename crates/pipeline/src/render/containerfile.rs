@@ -25,6 +25,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::os::SystemType;
+use inspectah_core::types::ownership::AccountRef;
 use inspectah_core::types::redaction::RedactionKind;
 use inspectah_core::types::repo::{LookupFailure, RepoAttribution, parse_repo_sections};
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
@@ -44,9 +45,9 @@ use super::fleet_notices::AccountComment;
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, named_unit_owners, not_carried_packages};
 use super::ownership::{
-    AccountPlan, CommandSubjects, DirectoryCommands, FallbackCause, InstallStep, Namespace,
-    NoticeRow, OwnershipPlan, PACKAGE_SYSUSERS_DIR, PlannedKind, PlannedPath, SnapshotScope,
-    Subject, Uncreatable, VarLine, VarLineKind,
+    AccountPlan, CommandSubjects, DirectoryCommands, FallbackCause, FirstLayer, InstallStep,
+    Metadata, Namespace, NoticeRow, OwnershipPlan, PACKAGE_SYSUSERS_DIR, PlannedKind, PlannedPath,
+    SnapshotScope, Subject, Uncreatable, VarLine, VarLineKind,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -3270,11 +3271,10 @@ fn accounts_phase_lines(
 
 // --- Ownership block (spec § 5.3, § 5.5) ---
 
-/// Why the ownership `RUN` is there, and why it is the place to fix it.
-const OWNERSHIP_COMMENT: [&str; 3] = [
-    "# Owner, group and special bits from the source host. Fix ownership here",
-    "# and rebuild: on a deployed host a chown freezes an /etc file against",
-    "# every later image, and /opt and /usr/local are read-only.",
+/// Why the ownership `RUN` is there (spec § 7.4).
+const OWNERSHIP_COMMENT: [&str; 2] = [
+    "# COPY writes every directory and file as root and drops special bits.",
+    "# These get the source host's owner and mode back.",
 ];
 
 /// The leading digit that makes a directory's `chmod` an exact
@@ -3292,21 +3292,6 @@ fn chown_field(subject: &Subject) -> Option<String> {
         Subject::ByName(name) => Some(name.as_str().to_string()),
         Subject::ByNumber { id, .. } => Some(id.to_string()),
     }
-}
-
-/// `items` grouped by key, each group in the order its first item comes,
-/// each group's paths in item order.
-fn group_paths<'a, K: PartialEq>(
-    items: impl Iterator<Item = (K, &'a str)>,
-) -> Vec<(K, Vec<&'a str>)> {
-    let mut groups: Vec<(K, Vec<&'a str>)> = Vec::new();
-    for (key, path) in items {
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, paths)) => paths.push(path),
-            None => groups.push((key, vec![path])),
-        }
-    }
-    groups
 }
 
 /// The `RUN` that stands where the install `RUN` would end when there is
@@ -3381,62 +3366,51 @@ fn install_directory_commands(plan: &OwnershipPlan) -> Vec<String> {
         .collect()
 }
 
-/// The ownership block, after the users block: one `RUN` of guards for
-/// the numeric owners, then one `RUN` of `chown -h` grouped by owner and group,
-/// directory `chmod`, then `chmod` for the file modes the staged tree
-/// cannot carry. Every line comes from the plan; a path the token set
-/// refuses is a `# FIXME:`.
+/// The ownership block, after the users block and the last `COPY` of
+/// carried content (spec § 7.4): a comment for each path an account the
+/// image does not get owns and for each base-held directory the source
+/// host had at other metadata, then one `RUN`: a plain `chown` for each
+/// directory whose final owner is not `root:root`, then each file's
+/// `chown -h` and its `chmod`. Every line comes from the plan; a path the
+/// token set refuses is a `# FIXME:`.
 fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     let mut body: Vec<String> = plan.paths.iter().flat_map(not_declared_comment).collect();
-
-    // A file's `COPY` writes it `root:root`, so a root file needs no
-    // `chown`. Every planned directory gets one, `root:root` included: a
-    // directory a package or the base made keeps its owner when the
-    // export copies only a file into it.
-    let chowns = group_paths(plan.paths.iter().filter_map(|p| {
-        let (owner, group) = (chown_field(&p.owner), chown_field(&p.group));
-        if owner.is_none() && group.is_none() && p.kind == PlannedKind::File {
+    body.extend(plan.directories().iter().filter_map(|(dest, dir)| {
+        let FirstLayer::InBase {
+            host_differs: Some(host),
+        } = &dir.first_layer
+        else {
             return None;
-        }
-        let root = || "root".to_string();
-        let pair = format!(
-            "{}:{}",
-            owner.unwrap_or_else(root),
-            group.unwrap_or_else(root)
-        );
-        Some((pair, p.path.as_str()))
+        };
+        Some(in_base_comment(dest.as_str(), host, &dir.final_metadata))
     }));
-    let chmod_of = |kind: PlannedKind| {
-        group_paths(
-            plan.paths
-                .iter()
-                .filter(|p| p.kind == kind && p.chmod_restores())
-                .map(|p| {
-                    let mode = match kind {
-                        PlannedKind::Directory => {
-                            format!("{DIRECTORY_MODE_PREFIX}{}", p.image_mode())
-                        }
-                        PlannedKind::File => p.image_mode().to_string(),
-                    };
-                    (mode, p.path.as_str())
-                }),
-        )
-    };
-    let chmods: Vec<_> = chmod_of(PlannedKind::Directory)
+
+    let mut commands: Vec<ShellCommand> = plan
+        .directory_chowns()
         .into_iter()
-        .chain(chmod_of(PlannedKind::File))
+        .map(|(path, subjects)| {
+            vec![format!(
+                "chown {}:{} {}",
+                subjects.owner,
+                subjects.group,
+                path.as_str()
+            )]
+        })
         .collect();
-    let mut commands: Vec<ShellCommand> = Vec::new();
-    commands.extend(
-        chowns
-            .into_iter()
-            .map(|(pair, paths)| vec![format!("chown -h {pair} {}", paths.join(" "))]),
-    );
-    commands.extend(
-        chmods
-            .into_iter()
-            .map(|(mode, paths)| vec![format!("chmod {mode} {}", paths.join(" "))]),
-    );
+    for (dest, line) in plan.files() {
+        let p = dest.as_str();
+        if let Some((owner, group)) = &line.chown {
+            let root = || "root".to_string();
+            commands.push(vec![format!(
+                "chown -h {}:{} {p}",
+                chown_field(owner).unwrap_or_else(root),
+                chown_field(group).unwrap_or_else(root)
+            )]);
+        }
+        if let Some(mode) = line.chmod {
+            commands.push(vec![format!("chmod {mode} {p}")]);
+        }
+    }
     if !commands.is_empty() {
         body.extend(OWNERSHIP_COMMENT.map(str::to_string));
         body.extend(run_chain(commands));
@@ -3467,6 +3441,30 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     }
     body.splice(0..0, counts);
     section("Ownership", body)
+}
+
+/// The one comment line for a base-held directory the source host had at
+/// other metadata (spec § 7.4): no line in a derived image changes it on
+/// a deployed host, so the image keeps the base's. Both modes, and both
+/// owners when they differ.
+fn in_base_comment(path: &str, host: &Metadata, base: &Metadata) -> String {
+    let same_owners = host.owner.id() == base.owner.id() && host.group.id() == base.group.id();
+    let describe = |m: &Metadata| {
+        if same_owners {
+            return m.mode.to_string();
+        }
+        let account = |a: &AccountRef| match a {
+            AccountRef::Named { name, .. } => name.as_str().to_string(),
+            AccountRef::Unnamed { id, .. } => id.to_string(),
+        };
+        format!("{}:{} {}", account(&m.owner), account(&m.group), m.mode)
+    };
+    format!(
+        "# {} is {} on the source host and {} in the base. A deployed host keeps the base's first layer, which no later layer can change.",
+        language_packages::sanitize_for_comment(path),
+        describe(host),
+        describe(base)
+    )
 }
 
 /// The comment for a carried path an account the image does not get owns
@@ -9598,14 +9596,16 @@ mod account_block_tests {
     mod ownership_block_tests {
         use super::*;
         use crate::render::ownership::{
-            NumericVia, PlannedKind, PlannedPath, SpecialBits, Subject,
+            DirectoryPlan, FileLine, FirstLayer, Metadata, NumericVia, PlannedKind, PlannedPath,
+            SpecialBits, Subject,
         };
         use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
         use inspectah_core::types::users::LocalUserDelivery;
         use serde_json::json;
 
         /// The comment the ownership `RUN` opens with.
-        const OWNERSHIP_MARKER: &str = "# Owner, group and special bits from the source host.";
+        const OWNERSHIP_MARKER: &str =
+            "# COPY writes every directory and file as root and drops special bits.";
 
         fn root() -> AccountRef {
             named("root", 0)
@@ -9715,20 +9715,24 @@ mod account_block_tests {
                 .unwrap_or_else(|| panic!("{needle:?} is not in:\n{}", lines.join("\n")))
         }
 
-        /// What every ownership render holds: each `chown` is `chown -h`,
-        /// and no `chown` or `chmod` operand ends in `/`, which would
-        /// resolve a link.
+        /// What every ownership render holds: a `chown` without `-h`
+        /// names one directory, and no `chown` or `chmod` operand ends in
+        /// `/`, which would resolve a link.
         fn assert_operands(output: &str) {
             for line in output.lines().filter(|l| !l.trim_start().starts_with('#')) {
                 let Some(at) = line.find("chown").or_else(|| line.find("chmod ")) else {
                     continue;
                 };
                 let command = &line[at..];
-                if command.starts_with("chown") {
-                    assert!(
-                        command.starts_with("chown -h "),
-                        "a chown without -h: {line:?}\n{output}"
-                    );
+                if command.starts_with("chown ") && !command.starts_with("chown -h ") {
+                    let operands = command
+                        .split("&&")
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end_matches(" \\")
+                        .split_whitespace()
+                        .count();
+                    assert_eq!(operands, 3, "a plain chown names one path: {line:?}");
                 }
                 for word in command.trim_end_matches(" \\").split_whitespace().skip(2) {
                     assert!(!word.ends_with('/'), "operand {word:?} ends in /: {line:?}");
@@ -9762,26 +9766,30 @@ mod account_block_tests {
             );
         }
 
+        /// The directory's plain `chown` comes before its file's
+        /// `chown -h`, and nothing sets the directory's mode: the staged
+        /// tree carries it.
         #[test]
-        fn t2_directory_chown_chmod() {
+        fn t2_directory_chown() {
             let output = render(&t1_t2_host());
             let run = ownership_run(&output);
-            let chown = position(
-                &run,
-                "chown -h appsvc:appsvc /etc/appsvc /etc/appsvc/secret.conf",
+            let directory = position(&run, "chown appsvc:appsvc /etc/appsvc");
+            let file = position(&run, "chown -h appsvc:appsvc /etc/appsvc/secret.conf");
+            assert!(directory < file, "{}", run.join("\n"));
+            assert!(
+                !run.iter().any(|l| l.contains("chmod")),
+                "{}",
+                run.join("\n")
             );
-            let chmod = position(&run, "chmod 00750 /etc/appsvc");
-            assert!(chown < chmod, "{}", run.join("\n"));
             // The block comes after the config COPY that stages the files.
             let copy = output.find("COPY config/etc/ /etc/").expect("config COPY");
             let block = output.find(OWNERSHIP_MARKER).expect("ownership block");
             assert!(copy < block, "{output}");
             assert!(
                 output.contains(
-                    "# Owner, group and special bits from the source host. Fix ownership here\n\
-                     # and rebuild: on a deployed host a chown freezes an /etc file against\n\
-                     # every later image, and /opt and /usr/local are read-only.\n\
-                     RUN chown -h"
+                    "# COPY writes every directory and file as root and drops special bits.\n\
+                     # These get the source host's owner and mode back.\n\
+                     RUN chown appsvc:appsvc /etc/appsvc"
                 ),
                 "the block comment:\n{output}"
             );
@@ -9917,7 +9925,7 @@ mod account_block_tests {
         }
 
         #[test]
-        fn t21_directory_chown_chmod_through_a_host_link() {
+        fn t21_directory_chown_through_a_host_link() {
             // The host's /etc/named is a link to a 0750 root:named
             // directory; the scan records the directory at the link's path.
             let output = render(
@@ -9933,9 +9941,14 @@ mod account_block_tests {
                     .group("named", 25),
             );
             let run = ownership_run(&output);
-            let chown = position(&run, "chown -h root:named /etc/named /etc/named/zones.conf");
-            let chmod = position(&run, "chmod 00750 /etc/named");
-            assert!(chown < chmod, "{}", run.join("\n"));
+            let directory = position(&run, "chown root:named /etc/named");
+            let file = position(&run, "chown -h root:named /etc/named/zones.conf");
+            assert!(directory < file, "{}", run.join("\n"));
+            assert!(
+                !run.iter().any(|l| l.contains("chmod")),
+                "{}",
+                run.join("\n")
+            );
         }
 
         #[test]
@@ -10042,40 +10055,24 @@ mod account_block_tests {
             );
             let run = ownership_run(&output);
             let joined = run.join("\n");
-            let chown = position(&run, "chown -h root:appgrp /opt/shared");
-            assert!(
-                chown < position(&run, "chmod 02775 /opt/shared"),
-                "{joined}"
-            );
-            assert!(chown < position(&run, "chmod 01777 /opt/drop"), "{joined}");
-            // The group falls back: setgid and the group bits go, and the
-            // five-digit form clears a setgid the image directory has.
-            // That GNU chmod clears it is checked on a real host, not here.
-            assert!(chown < position(&run, "chmod 00700 /opt/lost"), "{joined}");
-            assert!(
-                !run.iter().any(|l| l.contains("chmod 0700 ")),
-                "a directory mode is five digits: {joined}"
-            );
-            assert!(!joined.contains("2770"), "{joined}");
-            // Every planned directory is chowned, root:root and a
-            // fallback to root included; the root:root files are not.
-            let root_chown = position(&run, "chown -h root:root /opt/drop /opt/lost");
-            assert!(
-                root_chown < position(&run, "chmod 01777 /opt/drop"),
-                "{joined}"
-            );
-            for file in ["/opt/shared/a", "/opt/drop/b", "/opt/lost/c"] {
-                assert!(!joined.contains(file), "{file}: {joined}");
-            }
+            // Only the group that is not root comes back; the staged tree
+            // and the install `RUN` carry every mode, the special bits
+            // included, and a fallback group stays root.
+            assert_eq!(run, ["RUN chown root:appgrp /opt/shared"], "{joined}");
+            let tail = output
+                .lines()
+                .find(|l| l.contains("install -d") && l.contains("/opt/lost"))
+                .unwrap_or_else(|| panic!("/opt/lost is made:\n{output}"));
+            assert!(tail.contains("-m 00700 /opt/lost"), "{tail}");
+            assert!(!output.contains("2770"), "{output}");
         }
 
-        /// A planned `root:root` directory gets an explicit `chown -h`
-        /// before its `chmod`: a directory an installed package ships at
-        /// a non-root owner, holding one unmanaged file the export copies
-        /// on its own, keeps the package's owner otherwise. A root file
-        /// still needs none, since its `COPY` writes it `root:root`.
+        /// A planned `root:root` directory gets no ownership line, whatever
+        /// its first writer: the install `RUN` corrects a package's, and a
+        /// `COPY` writes it `root:root` (§ 7.4). A root file needs none
+        /// either, since its `COPY` writes it `root:root`.
         #[test]
-        fn root_owned_directory_chowned() {
+        fn root_owned_directory_not_chowned() {
             let mut host = Host::new()
                 .unmanaged("/opt/vendor/extra.conf", root(), root(), 0o644)
                 .dir("/opt/vendor", root(), root(), 0o750)
@@ -10097,15 +10094,13 @@ mod account_block_tests {
                 },
             );
             let output = render(&host);
-            let run = ownership_run(&output);
-            let joined = run.join("\n");
-            let chown = position(&run, "chown -h root:root /opt/lost /opt/vendor");
+            assert!(!output.contains(OWNERSHIP_MARKER), "{output}");
             assert!(
-                chown < position(&run, "chmod 00750 /opt/vendor"),
-                "{joined}"
+                !output.lines().any(|l| !l.starts_with('#')
+                    && l.contains("chown")
+                    && (l.contains("/opt/lost") || l.contains("/opt/vendor"))),
+                "{output}"
             );
-            assert!(chown < position(&run, "chmod 00700 /opt/lost"), "{joined}");
-            assert!(!joined.contains("extra.conf"), "{joined}");
         }
 
         /// T33: a provisioned user that a carried package may create at
@@ -10187,11 +10182,11 @@ mod account_block_tests {
             );
         }
 
-        /// Hand-built plans: lines group by owner and group and by mode in
-        /// path order, directories' chmod before files', and the refusal
-        /// lists every chmod operand once.
+        /// A hand-built plan: one command per path, every directory's
+        /// `chown` first, then each file's `chown -h` and its `chmod`, a
+        /// root-owned directory and a root file's `chown` left out.
         #[test]
-        fn grouping_from_the_plan() {
+        fn lines_from_the_plan() {
             let path = |p: &str, kind, owner, group, bits: u16, special: u16| PlannedPath {
                 path: ExportPath::parse(p).expect("path"),
                 kind,
@@ -10203,6 +10198,24 @@ mod account_block_tests {
                 host: None,
             };
             let by = |n: &str| Subject::ByName(name(n));
+            let dest = |p: &str| Destination::new(p).expect("path");
+            let directory = |owner: AccountRef, group: AccountRef| DirectoryPlan {
+                final_metadata: Metadata {
+                    owner,
+                    group,
+                    mode: Mode::new(0o750).expect("mode"),
+                },
+                first_layer: FirstLayer::AlreadyRight,
+            };
+            let file = |chown: Option<(Subject, Subject)>, chmod: Option<u16>| FileLine {
+                chown,
+                chmod: chmod.map(|bits| Mode::new(bits).expect("mode")),
+            };
+            let numeric = Subject::ByNumber {
+                id: 1001,
+                name: name("u"),
+                via: NumericVia::Provisioning,
+            };
             let plan = OwnershipPlan {
                 paths: vec![
                     path(
@@ -10214,14 +10227,6 @@ mod account_block_tests {
                         0,
                     ),
                     path(
-                        "/etc/a/f",
-                        PlannedKind::File,
-                        by("svc"),
-                        by("svc"),
-                        0o640,
-                        0,
-                    ),
-                    path(
                         "/etc/b",
                         PlannedKind::Directory,
                         Subject::Root,
@@ -10229,27 +10234,30 @@ mod account_block_tests {
                         0o750,
                         0,
                     ),
-                    path(
-                        "/opt/h",
-                        PlannedKind::File,
-                        by("svc"),
-                        by("grp"),
-                        0o750,
-                        0o4000,
-                    ),
-                    path(
-                        "/opt/n",
-                        PlannedKind::File,
-                        Subject::ByNumber {
-                            id: 1001,
-                            name: name("u"),
-                            via: NumericVia::Provisioning,
-                        },
-                        Subject::Root,
-                        0o040,
-                        0,
-                    ),
                 ],
+                directories: [
+                    (
+                        dest("/etc/a"),
+                        directory(named("svc", 900), named("svc", 900)),
+                    ),
+                    (dest("/etc/b"), directory(root(), root())),
+                ]
+                .into_iter()
+                .collect(),
+                files: [
+                    (dest("/etc/a/f"), file(Some((by("svc"), by("svc"))), None)),
+                    (dest("/etc/c"), file(None, None)),
+                    (
+                        dest("/opt/h"),
+                        file(Some((by("svc"), by("grp"))), Some(0o4750)),
+                    ),
+                    (
+                        dest("/opt/n"),
+                        file(Some((numeric, Subject::Root)), Some(0o040)),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
                 ..Default::default()
             };
             let body = ownership_section_lines(&plan);
@@ -10257,12 +10265,11 @@ mod account_block_tests {
             assert_eq!(
                 run,
                 vec![
-                    "RUN chown -h svc:svc /etc/a /etc/a/f \\",
-                    " && chown -h root:root /etc/b \\",
+                    "RUN chown svc:svc /etc/a \\",
+                    " && chown -h svc:svc /etc/a/f \\",
                     " && chown -h svc:grp /opt/h \\",
-                    " && chown -h 1001:root /opt/n \\",
-                    " && chmod 00750 /etc/a /etc/b \\",
                     " && chmod 4750 /opt/h \\",
+                    " && chown -h 1001:root /opt/n \\",
                     " && chmod 0040 /opt/n",
                 ]
             );

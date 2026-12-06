@@ -230,9 +230,10 @@ pub struct VerifyBase {
     /// The host, or the fleet, the Containerfile was written from.
     pub scanned_host: String,
     /// Every directory a `COPY` after the install writes into, a link-only
-    /// directory's `mkdir -p` makes, or an install `RUN` directory command
-    /// names, with each directory above it up to its carried root
-    /// ([`link_checked`]).
+    /// directory's `mkdir -p` makes, or an install `RUN` or Ownership `RUN`
+    /// directory command names, and every directory an Ownership `RUN`
+    /// file operand sits under, each with the directories above it up to
+    /// its carried root ([`link_checked`]).
     pub written_directories: BTreeSet<String>,
     /// The ids the script checks; no id section when empty.
     pub account_checks: AccountChecks,
@@ -260,6 +261,7 @@ impl VerifyBase {
             written_directories: written_directories(snap)
                 .into_iter()
                 .chain(install_operands(&plan))
+                .chain(ownership_operands(&plan))
                 .collect(),
             account_checks: AccountChecks::of(&plan, SnapshotScope::of(snap)),
         })
@@ -569,6 +571,24 @@ fn install_operands(plan: &OwnershipPlan) -> BTreeSet<String> {
             link_checked(&[path], &[path])
         })
         .collect()
+}
+
+/// The operands of the Ownership `RUN` after the last `COPY` (spec § 7.2
+/// check 1), with each directory above them ([`link_checked`]): each
+/// directory its `chown` names, and each directory above a file its
+/// `chown -h` or `chmod` names. `chown` and `chmod` act through a link at
+/// or above a directory operand, and through one above a file's.
+fn ownership_operands(plan: &OwnershipPlan) -> BTreeSet<String> {
+    let directories = plan.directory_chowns().into_iter().flat_map(|(path, _)| {
+        let path = path.as_str();
+        link_checked(&[path], &[path])
+    });
+    let files = plan
+        .files()
+        .iter()
+        .filter(|(_, line)| line.chown.is_some() || line.chmod.is_some())
+        .flat_map(|(dest, _)| link_checked(&[], &[dest.as_str()]));
+    directories.chain(files).collect()
 }
 
 /// The directories a command or `COPY` acts through when it writes

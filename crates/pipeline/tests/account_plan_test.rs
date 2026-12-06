@@ -464,13 +464,14 @@ impl Export {
         self.chowns_of(path).into_iter().next()
     }
 
-    /// The `chown -h` words of every line that names `path`: the
-    /// directory commands' and the ownership block's.
+    /// The `owner:group` of every `chown` or `chown -h` that names
+    /// `path`: the directory commands' and the ownership block's.
     fn chowns_of(&self, path: &str) -> Vec<String> {
         self.containerfile
             .lines()
             .filter_map(|line| {
-                let rest = line.split("chown -h ").nth(1)?;
+                let rest = line.split("chown ").nth(1)?;
+                let rest = rest.strip_prefix("-h ").unwrap_or(rest);
                 let mut words = rest.trim_end_matches(" \\").split(' ');
                 let pair = words.next()?;
                 words.any(|w| w == path).then(|| pair.to_string())

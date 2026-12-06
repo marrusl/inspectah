@@ -15,15 +15,16 @@
 use std::collections::BTreeSet;
 
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::{AccountRef, Detection, Ownership};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use serde::Serialize;
 
 use super::md_literal::{literal_text, md_code};
 use super::ownership::{
-    AccountPlan, DetectionKind, FallbackCause, FirstLayerCause, Namespace, NoticeRow, NumericVia,
-    OwnershipPlan, PathNote, PlannedKind, PlannedPath, SnapshotScope, SpecialBits, SpecialDrop,
-    Subject, Uncreatable, missing_tool_hosts,
+    AccountPlan, DetectionKind, FallbackCause, FirstLayer, FirstLayerCause, FirstWriter, Metadata,
+    Namespace, NoticeRow, NumericVia, OwnershipPlan, PathNote, PlannedKind, PlannedPath,
+    SnapshotScope, SpecialBits, SpecialDrop, Subject, Uncreatable, missing_tool_hosts,
 };
 use super::sysusers::{SYSUSERS_DIR, sysusers_files};
 use super::users::DeliveryGap;
@@ -168,6 +169,7 @@ impl OwnershipNotice {
             special_files(plan),
             world_writable(plan),
             first_layer_directories(plan),
+            first_writers(plan),
             detections(plan),
             image_users(plan),
         ];
@@ -1097,6 +1099,101 @@ fn first_layer_directories(plan: &OwnershipPlan) -> NoticeGroup {
              layer that holds it and drops a later layer's change. Each directory here may \
              get a different owner and mode on a deployed host than in the image, for the \
              reason given.",
+        ),
+        rows,
+    }
+}
+
+/// `owner:group mode`, each account as the scan or the base names it.
+fn metadata_text(m: &Metadata) -> String {
+    format!("{}:{} {}", scan_name(&m.owner), scan_name(&m.group), m.mode)
+}
+
+/// The instruction that writes a directory first, and what the
+/// Containerfile does for it in that layer (§ 7.4).
+fn first_writer_spans(writer: &FirstWriter, layer: Option<&FirstLayer>) -> Row {
+    let mut row = match writer {
+        FirstWriter::Base => vec![text("the base image")],
+        FirstWriter::EarlyCopy => vec![text("a COPY ahead of the packages")],
+        FirstWriter::Package { package } => vec![
+            text("package "),
+            code(package.as_str()),
+            text(", which the image installs"),
+        ],
+        FirstWriter::Build => vec![text(
+            "the build: nothing in the base or the packages creates it",
+        )],
+    };
+    row.push(text(match layer {
+        Some(FirstLayer::InBase {
+            host_differs: Some(_),
+        }) => {
+            "; a deployed host keeps the base's owner and mode, which no later layer can \
+             change, so the image does not carry the source host's"
+        }
+        Some(FirstLayer::InBase { host_differs: None }) => {
+            "; the base's owner and mode match the source host's"
+        }
+        Some(FirstLayer::MakeBeforeEarlyCopy { .. }) => {
+            "; a RUN before that COPY makes it with the image's owner and mode"
+        }
+        Some(FirstLayer::FixAfterInstall { .. }) => {
+            "; the package ships it with another owner or mode, and the install RUN sets the \
+             image's"
+        }
+        Some(FirstLayer::MakeAfterInstall) => {
+            "; the install RUN makes it with the image's owner and mode"
+        }
+        Some(FirstLayer::AlreadyRight) | None => {
+            "; that layer already has the image's owner and mode"
+        }
+    }));
+    row
+}
+
+/// Every carried directory the scan recorded, and each base-held one the
+/// source host had at other metadata, with the instruction that writes it
+/// first (§ 7.4), one row per directory.
+fn first_writers(plan: &OwnershipPlan) -> NoticeGroup {
+    let rows = plan
+        .rows
+        .iter()
+        .filter_map(|r| match r {
+            NoticeRow::DirectoryFirstWriter { path, writer } => Some((path, writer)),
+            _ => None,
+        })
+        .map(|(path, writer)| {
+            let dest = Destination::new(path.as_str()).ok();
+            let dir = dest.and_then(|d| plan.directories().get(&d));
+            let planned = plan.paths.iter().find(|p| p.path == *path);
+            let mut row = vec![code(path.as_str()), text(" (directory): ")];
+            match (planned, dir.map(|d| &d.first_layer)) {
+                (Some(p), _) => row.extend(host_spans(p.host.as_ref())),
+                (
+                    None,
+                    Some(FirstLayer::InBase {
+                        host_differs: Some(host),
+                    }),
+                ) => {
+                    row.push(text("host "));
+                    row.push(code(metadata_text(host)));
+                }
+                (None, _) => row.push(text("no host ownership recorded")),
+            }
+            if let Some(dir) = dir {
+                row.push(text("; the image gets "));
+                row.push(code(metadata_text(&dir.final_metadata)));
+            }
+            row.push(text("; first written by "));
+            row.extend(first_writer_spans(writer, dir.map(|d| &d.first_layer)));
+            row
+        })
+        .collect();
+    NoticeGroup {
+        title: "Carried Directories and Their First Writer",
+        lead: Some(
+            "Each carried directory and the instruction that writes it first. A deployed bootc \
+             host takes a directory's owner and mode from that first layer.",
         ),
         rows,
     }

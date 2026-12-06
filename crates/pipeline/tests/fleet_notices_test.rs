@@ -1019,12 +1019,17 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
         "svc-a at no fixed id:\n{containerfile}"
     );
     // The ownership block names it, once the users block made it.
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("chown -h svc-a:svc-a /etc/svc-a /etc/svc-a/app.conf")),
-        "{containerfile}"
-    );
+    for command in [
+        "chown svc-a:svc-a /etc/svc-a",
+        "chown -h svc-a:svc-a /etc/svc-a/app.conf",
+    ] {
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.trim_end_matches(" \\").ends_with(command)),
+            "{command}:\n{containerfile}"
+        );
+    }
     // Its directory is never owned by 3001. The accounts phase made
     // svc-a before any directory command runs (decision 58), so the
     // command names it, with no row saying it comes later.
@@ -1073,8 +1078,12 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
             .any(|l| l.contains("3001:3001") && l.contains("/etc/svc-b/app.conf")),
         "{containerfile}"
     );
+    // Root after the fallback is what its `COPY` writes: no ownership
+    // line names the directory.
     assert!(
-        containerfile.contains("chown -h root:root /etc/svc-a \\"),
+        !containerfile.lines().any(|l| !l.starts_with('#')
+            && l.contains("chown")
+            && l.trim_end_matches(" \\").ends_with(" /etc/svc-a")),
         "{containerfile}"
     );
     assert!(

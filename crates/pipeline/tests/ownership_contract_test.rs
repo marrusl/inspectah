@@ -166,14 +166,29 @@ impl Export {
         section_lines(&self.containerfile, "# === Ownership ===")
     }
 
-    /// The `owner:group` the ownership block's `chown -h` gives `path`.
+    /// The `owner:group` the ownership block gives `path`: a file's
+    /// `chown -h` or a directory's plain `chown`.
     fn chown(&self, path: &str) -> Option<String> {
-        operand_word(&self.ownership_block(), "chown -h ", path)
+        self.ownership_commands().into_iter().find_map(|c| {
+            let words: Vec<&str> = c.split_whitespace().collect();
+            match words.as_slice() {
+                ["chown", "-h", pair, last] | ["chown", pair, last] if *last == path => {
+                    Some(pair.to_string())
+                }
+                _ => None,
+            }
+        })
     }
 
     /// The mode the ownership block's `chmod` gives `path`.
     fn chmod(&self, path: &str) -> Option<String> {
-        operand_word(&self.ownership_block(), "chmod ", path)
+        self.ownership_commands().into_iter().find_map(|c| {
+            let words: Vec<&str> = c.split_whitespace().collect();
+            match words.as_slice() {
+                ["chmod", mode, last] if *last == path => Some(mode.to_string()),
+                _ => None,
+            }
+        })
     }
 
     /// The `owner:group` and the mode the install `RUN`'s directory
@@ -264,19 +279,6 @@ impl Export {
     fn account(&self, namespace: Namespace, name: &str) -> Option<&AccountPlan> {
         self.plan.accounts().get(&(namespace, self::name(name)))
     }
-}
-
-/// The word after `command` on the line of `lines` whose operands
-/// include `path`: a `chown -h` pair or a `chmod` mode.
-fn operand_word(lines: &[&str], command: &str, path: &str) -> Option<String> {
-    lines.iter().find_map(|line| {
-        let rest = line.split(command).nth(1)?;
-        let mut words = rest.trim_end_matches(" \\").split(' ');
-        let word = words.next()?;
-        words
-            .any(|w| w.trim_end_matches(';') == path)
-            .then(|| word.to_string())
-    })
 }
 
 /// The lines of the section `header` opens, up to the next blank line
@@ -414,7 +416,8 @@ fn t1(m: &Matrix) {
 
 /// T2: the system account its package creates, so nothing declares it;
 /// the directory made by a plain directory command at the end of the
-/// install `RUN`, and set again by the ownership block.
+/// install `RUN`, staged at its mode, and its owner given back by the
+/// ownership block after the `COPY`.
 fn t2(m: &Matrix) {
     let e = m.main();
     assert!(
@@ -424,7 +427,8 @@ fn t2(m: &Matrix) {
         e.containerfile
     );
     assert_eq!(e.chown("/etc/appsvc").as_deref(), Some("appsvc:appsvc"));
-    assert_eq!(e.chmod("/etc/appsvc").as_deref(), Some("00750"));
+    assert_eq!(e.chmod("/etc/appsvc"), None);
+    assert_eq!(e.staged_dir_mode("config/etc/appsvc"), 0o750);
     // Nothing in the base or the install set creates it: the install
     // `RUN` makes it at its owner and mode.
     assert_eq!(
@@ -448,8 +452,8 @@ fn t3(m: &Matrix) {
 }
 
 /// T4: `stat` failing on a file and a directory: `Unknown`; `root:root`
-/// `0600` and `0700`, the directory with an explicit `chown -h`; rows;
-/// never `0644`.
+/// `0600` and `0700`, the directory made at `0700` in the install `RUN`
+/// and staged so, with no ownership line; rows; never `0644`.
 fn t4(m: &Matrix) {
     let e = m.main();
     for path in ["/etc/t4-unread.conf", "/etc/t4-dir"] {
@@ -465,13 +469,19 @@ fn t4(m: &Matrix) {
         assert_eq!(planned.owner, Subject::Fallback(FallbackCause::StatFailed));
         assert_eq!(planned.group, Subject::Fallback(FallbackCause::StatFailed));
     }
-    // A file's COPY writes it root:root; a directory is chowned
-    // explicitly, so an image directory another layer made is reset.
+    // A COPY writes both root:root, the image's owner for each, so the
+    // ownership block names neither; the install `RUN` makes the
+    // directory at its mode, and staging carries it.
     assert_eq!(e.chown("/etc/t4-unread.conf"), None);
-    assert_eq!(e.chown("/etc/t4-dir").as_deref(), Some("root:root"));
+    assert_eq!(e.chown("/etc/t4-dir"), None);
     assert_eq!(e.mode("config/etc/t4-unread.conf"), 0o600);
     assert_eq!(e.chmod("/etc/t4-unread.conf"), None);
-    assert_eq!(e.chmod("/etc/t4-dir").as_deref(), Some("00700"));
+    assert_eq!(e.chmod("/etc/t4-dir"), None);
+    assert_eq!(
+        e.directory_set("/etc/t4-dir"),
+        (Some("root:root".into()), Some("00700".into()))
+    );
+    assert_eq!(e.staged_dir_mode("config/etc/t4-dir"), 0o700);
     let rows = [e.rows("/etc/t4-unread.conf"), e.rows("/etc/t4-dir")];
     assert!(
         rows[0].iter().any(|r| r.contains("`root:root 0600`")),
@@ -611,8 +621,10 @@ fn t8(m: &Matrix) {
         );
     }
     assert_eq!(e.mode("config/etc/foo.conf"), 0o664);
-    assert_eq!(e.chmod("/etc/drop").as_deref(), Some("00775"));
-    assert_eq!(e.chmod("/etc/spool").as_deref(), Some("01775"));
+    assert_eq!(e.staged_dir_mode("config/etc/drop"), 0o775);
+    assert_eq!(e.staged_dir_mode("config/etc/spool"), 0o1775);
+    assert_eq!(e.chmod("/etc/drop"), None);
+    assert_eq!(e.chmod("/etc/spool"), None);
     assert_eq!(e.mode("unmanaged/opt/foo"), 0o666);
     assert!(
         e.rows("/opt/foo")
@@ -994,7 +1006,8 @@ fn t21(m: &Matrix) {
         PathRecord::File { .. }
     ));
     assert_eq!(e.chown(path).as_deref(), Some("root:named"));
-    assert_eq!(e.chmod(path).as_deref(), Some("00750"));
+    assert_eq!(e.chmod(path), None);
+    assert_eq!(e.staged_dir_mode("config/etc/named-live"), 0o750);
     assert_eq!(
         e.directory_set(path),
         (Some("root:named".into()), Some("00750".into()))
@@ -1178,19 +1191,12 @@ fn t29(m: &Matrix) {
 }
 
 /// T30: a file with no owner read bit is staged `0440` and set to its
-/// host mode after the `chown` lines.
+/// host mode by its one ownership line, a `chmod` with no `chown`.
 fn t30(m: &Matrix) {
     let e = m.main();
     let path = "/opt/t30/odd";
     assert_eq!(e.mode(&format!("unmanaged{path}")), 0o440);
-    assert_eq!(e.chmod(path).as_deref(), Some("0040"));
-    let block = e.ownership_block();
-    let last_chown = block.iter().rposition(|l| l.contains("chown -h"));
-    let chmod = block
-        .iter()
-        .position(|l| l.contains("chmod 0040 "))
-        .expect("the chmod");
-    assert!(last_chown.is_none_or(|c| c < chmod), "{block:?}");
+    assert_eq!(commands_for(e, path), [format!("chmod 0040 {path}")]);
 }
 
 /// T31: ACL and capability detection on the host and in the aggregate.
@@ -1259,12 +1265,25 @@ fn detection_rows(audit: &str) -> Vec<String> {
 }
 
 /// T32: directory special bits, set where the directory is made, with
-/// an explicit `root:root`, and again by the ownership block.
+/// an explicit `root:root`, and staged so; the ownership block gives back
+/// only an owner or group that is not root and sets no mode.
 fn t32(m: &Matrix) {
     let e = m.main();
-    assert_eq!(e.chmod("/opt/t32/shared").as_deref(), Some("02775"));
-    assert_eq!(e.chmod("/opt/t32/tmp").as_deref(), Some("01777"));
-    assert_eq!(e.chmod("/opt/t32/lost").as_deref(), Some("00700"));
+    for (dir, staged) in [
+        ("/opt/t32/shared", 0o2775),
+        ("/opt/t32/tmp", 0o1777),
+        ("/opt/t32/lost", 0o700),
+    ] {
+        assert_eq!(
+            e.staged_dir_mode(&format!("unmanaged{dir}")),
+            staged,
+            "{dir}"
+        );
+        assert_eq!(e.chmod(dir), None, "{dir}");
+    }
+    assert_eq!(e.chown("/opt/t32/shared").as_deref(), Some("root:appgrp"));
+    assert_eq!(e.chown("/opt/t32/tmp"), None);
+    assert_eq!(e.chown("/opt/t32/lost"), None);
     assert_eq!(
         e.directory_set("/opt/t32/shared"),
         (Some("root:appgrp".into()), Some("02775".into()))
@@ -1584,8 +1603,9 @@ fn t39(m: &Matrix) {
 }
 
 /// T40: a recorded `0700` directory holding only an included link is
-/// made at the end of the install `RUN` at its host mode and set again by the
-/// ownership block; the link is recreated and never an operand.
+/// made at the end of the install `RUN` at its host mode; the ownership
+/// block, which gives back only an owner that is not root, does not name
+/// it; the link is recreated and never an operand.
 fn t40(m: &Matrix) {
     let e = m.main();
     assert!(matches!(e.record("/opt/t40"), PathRecord::Directory { .. }));
@@ -1594,7 +1614,7 @@ fn t40(m: &Matrix) {
         e.directory_set("/opt/t40"),
         (Some("root:root".into()), Some("00700".into()))
     );
-    assert_eq!(e.chmod("/opt/t40").as_deref(), Some("00700"));
+    assert!(!e.block_names("/opt/t40"));
     assert!(!e.is_planned("/opt/t40/current"));
     assert!(!e.block_names("/opt/t40/current"));
 }
@@ -1950,8 +1970,8 @@ impl Export {
             .collect()
     }
 
-    /// Every `RUN` outside the Ownership section, which still sets every
-    /// planned directory (containerfile simplification plan Task 10).
+    /// Every `RUN` outside the Ownership section, which gives back the
+    /// owner of every planned directory that is not root.
     fn runs_outside_ownership(&self) -> Vec<String> {
         let ownership: Vec<String> = {
             let block = self.ownership_block();
@@ -3027,4 +3047,457 @@ fn early_copy_dir_not_compared_on_image_source() {
         "{rows:?}\n{}",
         e.audit
     );
+}
+
+// ── The Ownership `RUN` (containerfile simplification spec § 7.4) ───
+
+/// The `sssd` group's gid in the fixtures that carry `/etc/sssd`.
+const SSSD: u32 = 995;
+
+/// The Ownership section's comment, both lines (§ 7.4).
+const OWNERSHIP_COMMENT: [&str; 2] = [
+    "# COPY writes every directory and file as root and drops special bits.",
+    "# These get the source host's owner and mode back.",
+];
+
+/// `host` with `getfacl` and `getcap` installed and finding nothing on
+/// every carried root, so the notice has no detection rows.
+fn clean_detections(host: Host) -> Host {
+    let clean = || Tool::Runs {
+        stdout: String::new(),
+        stderr: String::new(),
+        exit_code: 0,
+    };
+    ["/etc", "/opt", "/usr/local"]
+        .into_iter()
+        .fold(host, |host, root| {
+            host.getfacl(root, clean()).getcap(root, clean())
+        })
+}
+
+/// A host whose `sssd-common` package creates the `sssd` group through its
+/// sysusers.d file and ships `/etc/sssd`, held at the package's own
+/// `root:sssd 0750`, with a modified config file in it. `getfacl` and
+/// `getcap` run clean, so the notice reports nothing.
+fn sssd_host(name: &str) -> Host {
+    clean_detections(dir_host(name))
+        .file(
+            "/etc/group",
+            &format!("{GROUP}sssd:x:{SSSD}:\n"),
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .package(
+            "sssd-common-2.9.5-1.el9.x86_64",
+            &["/etc/sssd", "/usr/lib/sysusers.d/sssd.conf"],
+        )
+        .file(
+            "/usr/lib/sysusers.d/sssd.conf",
+            &format!("g sssd {SSSD}\n"),
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .dir("/etc/sssd", 0o750, ROOT, SSSD)
+        .file("/etc/sssd/sssd.conf", "[sssd]\n", 0o600, ROOT, ROOT)
+        .modified_config("/etc/sssd/sssd.conf")
+}
+
+impl Export {
+    /// The Ownership section's lines that are not blank.
+    fn ownership_lines(&self) -> Vec<&str> {
+        self.ownership_block()
+            .into_iter()
+            .filter(|l| !l.is_empty())
+            .collect()
+    }
+
+    /// The Ownership `RUN`, joined into one line; empty with none.
+    fn ownership_run(&self) -> String {
+        let block = self.ownership_block();
+        block
+            .iter()
+            .position(|l| l.starts_with("RUN "))
+            .map(|i| joined_run(&block, i))
+            .unwrap_or_default()
+    }
+
+    /// The Ownership `RUN`'s commands, in order.
+    fn ownership_commands(&self) -> Vec<String> {
+        let run = self.ownership_run();
+        run.strip_prefix("RUN ")
+            .unwrap_or(&run)
+            .split("&&")
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect()
+    }
+
+    /// The directories `verify-base.sh` lists.
+    fn listed_directories(&self) -> Vec<&str> {
+        self.verify
+            .lines()
+            .filter_map(|l| l.strip_prefix("    "))
+            .filter(|l| l.starts_with('/'))
+            .collect()
+    }
+}
+
+/// `/etc/sssd` at `root:sssd 0750`, its package's own owner and mode: the
+/// Ownership section is exactly § 7.10's after block, one plain `chown`,
+/// and the audit names the package as the directory's first writer.
+#[test]
+fn owned_dir_chowned_after_copy() {
+    let e = dir_export(sssd_host("sssd-owned"));
+    assert_eq!(
+        e.ownership_lines(),
+        [
+            OWNERSHIP_COMMENT[0],
+            OWNERSHIP_COMMENT[1],
+            "RUN chown root:sssd /etc/sssd"
+        ],
+        "{}",
+        e.containerfile
+    );
+    assert!(
+        !directory_commands(&e.install_run())
+            .iter()
+            .any(|c| c.ends_with(" /etc/sssd")),
+        "{}",
+        e.install_run()
+    );
+    let rows = e.rows("/etc/sssd");
+    assert!(
+        rows.iter().any(|r| r.contains(
+            "first written by package `sssd-common`, which the image installs; that layer \
+             already has the image's owner and mode"
+        )),
+        "{rows:?}\n{}",
+        e.audit
+    );
+}
+
+/// A host with one carried file per file row of the § 11.1 Ownership
+/// table, under directories nothing records.
+fn file_rows_host() -> Host {
+    dir_host("file-rows")
+        .package(
+            "appsvc-1.0-1.el9.x86_64",
+            &["/usr/lib/sysusers.d/appsvc.conf"],
+        )
+        .file(
+            "/usr/lib/sysusers.d/appsvc.conf",
+            APPSVC_SYSUSERS,
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .unmanaged("/usr/local/bin/root-helper", 0o4755, ROOT, ROOT)
+        .unmanaged("/opt/odd/file", 0o040, ROOT, ROOT)
+        .unmanaged("/opt/app/data.dat", 0o640, APPSVC, APPSVC)
+        .unmanaged("/opt/app/bin/helper", 0o4750, APPSVC, APPGRP)
+}
+
+/// The Ownership `RUN`'s commands that name `path`, in order.
+fn commands_for(e: &Export, path: &str) -> Vec<String> {
+    e.ownership_commands()
+        .into_iter()
+        .filter(|c| c.split_whitespace().last() == Some(path))
+        .collect()
+}
+
+/// A root-owned setuid file: `chmod 4755` and no `chown`.
+#[test]
+fn root_setuid_file_chmod_only() {
+    let e = dir_export(file_rows_host());
+    assert_eq!(
+        commands_for(&e, "/usr/local/bin/root-helper"),
+        ["chmod 4755 /usr/local/bin/root-helper"],
+        "{}",
+        e.ownership_run()
+    );
+}
+
+/// A root-owned `0040` file, staged with `u+r`: `chmod 0040` and no
+/// `chown`.
+#[test]
+fn root_0040_file_chmod_only() {
+    let e = dir_export(file_rows_host());
+    assert_eq!(
+        commands_for(&e, "/opt/odd/file"),
+        ["chmod 0040 /opt/odd/file"],
+        "{}",
+        e.ownership_run()
+    );
+}
+
+/// An account's `0640` file: `chown -h` and no `chmod`.
+#[test]
+fn account_0640_file_chown_only() {
+    let e = dir_export(file_rows_host());
+    assert_eq!(
+        commands_for(&e, "/opt/app/data.dat"),
+        ["chown -h appsvc:appsvc /opt/app/data.dat"],
+        "{}",
+        e.ownership_run()
+    );
+}
+
+/// An account's setuid file: `chown -h`, then the `chmod` that restores
+/// the bit the `chown` clears.
+#[test]
+fn account_setuid_file_chown_then_chmod() {
+    let e = dir_export(file_rows_host());
+    assert_eq!(
+        commands_for(&e, "/opt/app/bin/helper"),
+        [
+            "chown -h appsvc:appgrp /opt/app/bin/helper",
+            "chmod 4750 /opt/app/bin/helper"
+        ],
+        "{}",
+        e.ownership_run()
+    );
+}
+
+/// Directories come first in the Ownership `RUN`, then the files, and no
+/// command sets a directory's mode: the staged tree carries it.
+#[test]
+fn ownership_run_orders_directories_then_files() {
+    let e = dir_export(file_rows_host().dir("/opt/app", 0o750, APPSVC, APPSVC).dir(
+        "/opt/app/bin",
+        0o700,
+        ROOT,
+        ROOT,
+    ));
+    let commands = e.ownership_commands();
+    let first_file = commands
+        .iter()
+        .position(|c| c.starts_with("chown -h ") || c.starts_with("chmod "))
+        .unwrap_or(commands.len());
+    assert!(
+        commands[..first_file]
+            .iter()
+            .all(|c| c.starts_with("chown ") && !c.starts_with("chown -h ")),
+        "{commands:?}"
+    );
+    assert_eq!(
+        commands[..first_file],
+        ["chown appsvc:appsvc /opt/app"],
+        "{commands:?}"
+    );
+    assert!(
+        commands[first_file..]
+            .iter()
+            .all(|c| c.starts_with("chown -h ") || c.starts_with("chmod ")),
+        "{commands:?}"
+    );
+    for dir in ["/opt/app", "/opt/app/bin"] {
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.starts_with("chmod ") && c.ends_with(&format!(" {dir}"))),
+            "{commands:?}"
+        );
+    }
+}
+
+/// `/etc/sudoers.d` is `0700` on the host and `0750` in the base: one
+/// comment naming both modes, no command anywhere, and an audit row
+/// naming the base as its first writer.
+#[test]
+fn in_base_dir_differs_comment() {
+    let e = dir_export(
+        dir_host("in-base-differs")
+            .base_dir("/etc/sudoers.d", 0o750, ROOT, ROOT)
+            .dir("/etc/sudoers.d", 0o700, ROOT, ROOT)
+            .file(
+                "/etc/sudoers.d/admins",
+                "%wheel ALL=(ALL) ALL\n",
+                0o440,
+                ROOT,
+                ROOT,
+            ),
+    );
+    let comment = "# /etc/sudoers.d is 0700 on the source host and 0750 in the base. A \
+                   deployed host keeps the base's first layer, which no later layer can change.";
+    assert_eq!(
+        e.containerfile.lines().filter(|l| *l == comment).count(),
+        1,
+        "{}",
+        e.containerfile
+    );
+    assert!(
+        e.ownership_block().contains(&comment),
+        "{}",
+        e.containerfile
+    );
+    for run in e.runs() {
+        assert!(!names(&run, "/etc/sudoers.d"), "{run}");
+    }
+    let rows = e.rows("/etc/sudoers.d");
+    assert!(
+        rows.iter().any(|r| r.contains("mode `0700`")
+            && r.contains("the image gets `root:root 0750`")
+            && r.contains("first written by the base image; a deployed host keeps the base's")),
+        "{rows:?}\n{}",
+        e.audit
+    );
+}
+
+/// A base-held directory whose base owner is not root gets that owner
+/// back after the `COPY`, never the source host's.
+#[test]
+fn in_base_dir_owner_is_the_bases() {
+    let e = dir_export(
+        dir_host("in-base-owner")
+            .base_dir("/etc/appsvc", 0o750, ROOT, APPGRP)
+            .dir("/etc/appsvc", 0o750, APPSVC, APPSVC)
+            .file("/etc/appsvc/app.conf", "a = 1\n", 0o644, ROOT, ROOT),
+    );
+    assert_eq!(
+        commands_for(&e, "/etc/appsvc"),
+        [format!("chown root:{APPGRP} /etc/appsvc")],
+        "{}",
+        e.containerfile
+    );
+}
+
+/// `appsvc` comes from a package the export leaves out (decision 14): its
+/// file and directory are copied `root:root` with a comment, and no
+/// `chown` names either.
+#[test]
+fn creator_not_in_image_comment_no_chown() {
+    use inspectah_core::types::Disposition;
+
+    let host = dir_host("creator-not-in-image")
+        .package(
+            "appsvc-1.0-1.el9.x86_64",
+            &["/usr/lib/sysusers.d/appsvc.conf"],
+        )
+        .file(
+            "/usr/lib/sysusers.d/appsvc.conf",
+            APPSVC_SYSUSERS,
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .dir("/etc/appsvc", 0o750, APPSVC, APPSVC)
+        .file("/etc/appsvc/app.conf", "a = 1\n", 0o640, APPSVC, APPSVC);
+    let mut snapshot = scan(&host);
+    for pkg in &mut snapshot
+        .rpm
+        .as_mut()
+        .expect("an rpm section")
+        .packages_added
+    {
+        if pkg.name == "appsvc" {
+            pkg.disposition = Disposition::excluded();
+        }
+    }
+    let e = export(&Built {
+        name: "creator-not-in-image",
+        snapshot,
+        host: Some(host),
+    });
+    assert!(
+        matches!(
+            e.account(Namespace::User, "appsvc"),
+            Some(AccountPlan::CreatorNotInImage { .. })
+        ),
+        "{:?}",
+        e.plan.accounts()
+    );
+    let lines: Vec<&str> = e.containerfile.lines().collect();
+    assert!(
+        lines.windows(2).any(|w| w
+            == [
+                "# /etc/appsvc/app.conf: owned by appsvc on the source host; appsvc comes from",
+                "# appsvc, which this image does not install.",
+            ]),
+        "{}",
+        e.containerfile
+    );
+    for path in ["/etc/appsvc", "/etc/appsvc/app.conf"] {
+        assert!(commands_for(&e, path).is_empty(), "{}", e.ownership_run());
+    }
+    assert!(!e.creates("appsvc"), "{}", e.containerfile);
+}
+
+/// A package directory `rpm -V` flags, owned by an account: the install
+/// `RUN` corrects it, and the Ownership `RUN` gives the owner back after
+/// the configuration `COPY` writes it `root:root` (§ 11.1 Ownership
+/// table).
+#[test]
+fn package_dir_differs_chowned_after_copy_too() {
+    let e = dir_export(
+        sssd_host("sssd-differs")
+            .dir("/etc/sssd", 0o700, ROOT, SSSD)
+            .directory_differs("/etc/sssd", ".M.......")
+            .file("/etc/sssd/sssd.conf", "[sssd]\n", 0o600, ROOT, ROOT),
+    );
+    assert!(
+        e.install_tail()
+            .ends_with("&& chown root:sssd /etc/sssd && chmod 00700 /etc/sssd"),
+        "{}",
+        e.install_tail()
+    );
+    assert_eq!(
+        commands_for(&e, "/etc/sssd"),
+        ["chown root:sssd /etc/sssd"],
+        "{}",
+        e.ownership_run()
+    );
+}
+
+/// A root-owned directory gets no Ownership line, whatever its mode and
+/// first writer.
+#[test]
+fn root_owned_dirs_get_no_ownership_line() {
+    let e = dir_export(
+        dir_host("root-dirs")
+            .package("nginx-1.20-1.el9.x86_64", &["/etc/nginx/conf.d"])
+            .dir("/etc/nginx/conf.d", 0o700, ROOT, ROOT)
+            .file(
+                "/etc/nginx/conf.d/site.conf",
+                "server {}\n",
+                0o644,
+                ROOT,
+                ROOT,
+            )
+            .dir("/opt/app", 0o700, ROOT, ROOT)
+            .unmanaged("/opt/app/f", 0o644, ROOT, ROOT),
+    );
+    assert!(
+        e.ownership_run().is_empty(),
+        "{}",
+        e.ownership_block().join("\n")
+    );
+    for dir in ["/etc/nginx/conf.d", "/opt/app"] {
+        assert!(!e.block_names(dir), "{}", e.ownership_block().join("\n"));
+    }
+}
+
+/// Every Ownership `RUN` operand's directory is on `verify-base.sh`'s
+/// list: each directory a `chown` names, and each directory above a file
+/// a `chown -h` or `chmod` names, up to its carried root (§ 7.2 check 1).
+#[test]
+fn ownership_operands_listed() {
+    let e = dir_export(sssd_host("ownership-operands").unmanaged(
+        "/opt/app/bin/helper",
+        0o4755,
+        ROOT,
+        ROOT,
+    ));
+    assert!(
+        e.ownership_commands()
+            .iter()
+            .any(|c| c == "chmod 4755 /opt/app/bin/helper"),
+        "{}",
+        e.ownership_run()
+    );
+    let listed = e.listed_directories();
+    for dir in ["/etc/sssd", "/opt/app", "/opt/app/bin"] {
+        assert!(listed.contains(&dir), "{dir} not in {listed:?}");
+    }
 }

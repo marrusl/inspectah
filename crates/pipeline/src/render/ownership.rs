@@ -136,6 +136,21 @@ impl Subject {
         matches!(self, Self::Fallback(_))
     }
 
+    /// The image gets `root` for this subject: id 0, or a fallback.
+    pub fn is_root(&self) -> bool {
+        matches!(self, Self::Root | Self::Fallback(_))
+    }
+
+    /// This subject's field in a command that runs after every account
+    /// the image gets exists: `root`, the name, or the number.
+    fn command_account(&self) -> BlockAccount {
+        match self {
+            Self::Root | Self::Fallback(_) => BlockAccount::Root,
+            Self::ByName(name) => BlockAccount::Name(name.clone()),
+            Self::ByNumber { id, .. } => BlockAccount::Number(*id),
+        }
+    }
+
     /// How a numeric subject is placed; `None` for any other.
     pub fn numeric_via(&self) -> Option<NumericVia> {
         match self {
@@ -488,18 +503,20 @@ impl PlannedPath {
     }
 
     /// Whether the ownership block writes this path's [`image_mode`]
-    /// with `chmod`: every directory, which the ownership block still
-    /// writes whatever mode the tarball stages it at, and a file whose mode the staged tree cannot carry, a special bit
-    /// (restored after `chown`, which clears setuid and setgid) or no
-    /// owner read bit (staged with `u+r` so a rootless build can read
-    /// it). The block renders a `chmod` for exactly these paths, and
+    /// with `chmod`: a file whose mode the staged tree cannot carry, a
+    /// special bit (restored after `chown`, which clears setuid and
+    /// setgid) or no owner read bit (staged with `u+r` so a rootless
+    /// build can read it). Never a directory: the staged tree carries its
+    /// mode, setgid and sticky included, and a directory command sets it
+    /// where an earlier layer holds the directory first (§ 7.4). The
+    /// block renders a `chmod` for exactly these paths, and
     /// [`OwnershipPlan::staged_file_modes`] widens a staged mode only for
     /// them, so the two cannot disagree.
     ///
     /// [`image_mode`]: Self::image_mode
     pub fn chmod_restores(&self) -> bool {
         match self.kind {
-            PlannedKind::Directory => true,
+            PlannedKind::Directory => false,
             PlannedKind::File => !self.special.is_empty() || self.mode.bits() & OWNER_READ == 0,
         }
     }
@@ -651,6 +668,14 @@ pub enum NoticeRow {
         path: ExportPath,
         cause: FirstLayerCause,
     },
+    /// A carried directory the scan recorded, or one the base holds at
+    /// other metadata than the source host: the instruction that writes it
+    /// first (§ 7.4). The audit lists each, with what the Containerfile
+    /// does for it in that layer.
+    DirectoryFirstWriter {
+        path: ExportPath,
+        writer: FirstWriter,
+    },
     /// A carried path the export may not write into a build instruction:
     /// no `chown` or `chmod` names it, and it is staged at `mode`.
     RefusedPath {
@@ -787,6 +812,36 @@ pub enum FirstLayer {
     InBase { host_differs: Option<Metadata> },
 }
 
+/// The instruction that writes a carried directory first, in build order
+/// (§ 7.4): what the audit names for each directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FirstWriter {
+    /// The base image holds it.
+    Base,
+    /// A `COPY` before the packages writes it: the repository or key
+    /// `COPY`, or the `RUN` that makes the directory for it.
+    EarlyCopy,
+    /// A package the build installs ships it.
+    Package { package: String },
+    /// Nothing in the base or the install set creates it: the install
+    /// `RUN`'s `install -d`, or the `COPY` that carries it.
+    Build,
+}
+
+/// What the Containerfile writes for one carried file, after the `COPY`
+/// (§ 7.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileLine {
+    /// `chown -h` when the owner or group is not root. A
+    /// `CreatorNotInImage` owner stays root, with one comment line.
+    pub chown: Option<(Subject, Subject)>,
+    /// `chmod` to the image mode when [`PlannedPath::chmod_restores`]
+    /// holds, as before: a special bit (never staged, and `chown` clears
+    /// it) or no owner read bit (staged with `u+r` so a rootless build can
+    /// read it). After the `chown`.
+    pub chmod: Option<Mode>,
+}
+
 /// The owner and group a directory command writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandSubjects {
@@ -837,6 +892,9 @@ pub struct OwnershipPlan {
     /// The directory commands each planned directory needs, by image path,
     /// in path order so a parent comes before its children.
     pub(crate) directory_commands: BTreeMap<Destination, DirectoryCommands>,
+    /// What the ownership block writes for each planned file, by image
+    /// path.
+    pub(crate) files: BTreeMap<Destination, FileLine>,
     /// Rows not tied to one planned path; a planned path's own rows are
     /// its `notes`.
     pub rows: Vec<NoticeRow>,
@@ -982,6 +1040,7 @@ impl OwnershipPlan {
         resolver.tmpfiles_accounts(snap, &carried);
         plan.var_lines = resolver.var_lines(snap, uploads);
         (plan.directories, plan.directory_commands) = resolver.directory_plans(snap, &plan.paths);
+        plan.files = file_lines(&plan.paths);
 
         plan.accounts = resolver.accounts;
         plan.declared_users = resolver.declared_users;
@@ -1015,6 +1074,56 @@ impl OwnershipPlan {
     /// The directory commands, by image path, parents first.
     pub fn directory_commands(&self) -> &BTreeMap<Destination, DirectoryCommands> {
         &self.directory_commands
+    }
+
+    /// What the ownership block writes for each planned file, by image
+    /// path.
+    pub fn files(&self) -> &BTreeMap<Destination, FileLine> {
+        &self.files
+    }
+
+    /// The directories the ownership block gives their owner back after
+    /// the last `COPY` (§ 7.4), parents first, each with the owner and
+    /// group it writes: every carried directory whose final owner or group
+    /// is not root. A `COPY` writes each directory it carries `root:root`,
+    /// one a directory command set earlier included, so a directory the
+    /// install `RUN` already set still gets its `chown` here; the staged
+    /// tree carries the mode. A base-held directory gets the base's owner
+    /// and group, never the source host's, which no later layer can give
+    /// it on a deployed host.
+    pub fn directory_chowns(&self) -> Vec<(ExportPath, CommandSubjects)> {
+        let planned: BTreeMap<&str, &PlannedPath> = self
+            .paths
+            .iter()
+            .filter(|p| p.kind == PlannedKind::Directory)
+            .map(|p| (p.path.as_str(), p))
+            .collect();
+        self.directories
+            .iter()
+            .filter_map(|(dest, plan)| {
+                let planned = planned.get(dest.as_str());
+                let subjects = match (&plan.first_layer, planned) {
+                    (FirstLayer::InBase { .. }, _) => CommandSubjects {
+                        owner: base_account(&plan.final_metadata.owner),
+                        group: base_account(&plan.final_metadata.group),
+                    },
+                    (_, Some(p)) => CommandSubjects {
+                        owner: p.owner.command_account(),
+                        group: p.group.command_account(),
+                    },
+                    // Unrecorded and not in the base: `root:root 0755`.
+                    (_, None) => return None,
+                };
+                if subjects.owner == BlockAccount::Root && subjects.group == BlockAccount::Root {
+                    return None;
+                }
+                let path = match planned {
+                    Some(p) => p.path.clone(),
+                    None => ExportPath::parse(dest.as_str()).ok()?,
+                };
+                Some((path, subjects))
+            })
+            .collect()
     }
 
     /// Whether this is one host's plan or a fleet's.
@@ -2298,6 +2407,33 @@ impl<'a> Resolver<'a> {
                 FirstLayer::AlreadyRight
             };
 
+            // The audit names the first writer of every directory the scan
+            // recorded, and of one the base holds at other metadata.
+            if planned.is_some()
+                || matches!(
+                    first_layer,
+                    FirstLayer::InBase {
+                        host_differs: Some(_)
+                    }
+                )
+            {
+                let writer = if in_base {
+                    FirstWriter::Base
+                } else if early_made
+                    || early_copy_makes(early.get_or_insert_with(|| early_copies(snap)), dest)
+                {
+                    FirstWriter::EarlyCopy
+                } else if let Some(package) = installed.clone() {
+                    FirstWriter::Package { package }
+                } else {
+                    FirstWriter::Build
+                };
+                self.row(NoticeRow::DirectoryFirstWriter {
+                    path: path.clone(),
+                    writer,
+                });
+            }
+
             let mut subjects = |stage: CommandStage| match planned {
                 Some(p) => CommandSubjects {
                     owner: self.block_account(Namespace::User, &p.owner, path, stage),
@@ -2632,6 +2768,33 @@ fn root_default_metadata() -> Metadata {
         group: root_ref(),
         mode: mode_of(ROOT_DIRECTORY_MODE),
     }
+}
+
+/// A base account's field in a command: `root` for id 0, the name the
+/// base gives it, or the number when the base lists no name for it.
+fn base_account(account: &AccountRef) -> BlockAccount {
+    match account {
+        _ if account.id() == 0 => BlockAccount::Root,
+        AccountRef::Named { name, .. } => BlockAccount::Name(name.clone()),
+        AccountRef::Unnamed { id, .. } => BlockAccount::Number(*id),
+    }
+}
+
+/// Each planned file's ownership line (§ 7.4): `chown -h` when either
+/// subject is not root, and `chmod` when the staged tree cannot carry its
+/// mode.
+fn file_lines(paths: &[PlannedPath]) -> BTreeMap<Destination, FileLine> {
+    paths
+        .iter()
+        .filter(|p| p.kind == PlannedKind::File)
+        .filter_map(|p| {
+            let dest = Destination::new(p.path.as_str()).ok()?;
+            let chown = (!p.owner.is_root() || !p.group.is_root())
+                .then(|| (p.owner.clone(), p.group.clone()));
+            let chmod = p.chmod_restores().then(|| p.image_mode());
+            Some((dest, FileLine { chown, chmod }))
+        })
+        .collect()
 }
 
 /// `root`, id 0.
