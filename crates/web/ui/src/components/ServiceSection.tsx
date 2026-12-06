@@ -41,6 +41,7 @@ import {
 } from "./DispositionControl";
 import { UnitOutcomeFilter } from "./UnitOutcomeFilter";
 import { HostOwnership } from "./HostOwnership";
+import { RowNote } from "./RowNote";
 
 export interface ServiceSectionProps {
   services: ServiceDecisionDto[];
@@ -223,32 +224,6 @@ function CauseLabel({ text }: { text: string }) {
  */
 function ownId(base: string, ordinal: number, generated: string): string {
   return ordinal === 0 ? base : `${base}${generated}`;
-}
-
-/**
- * A reason the server wrote, under its row. The text is shown as given:
- * never composed, rephrased or parsed here.
- */
-function RowNote({
-  id,
-  testId,
-  className,
-  text,
-}: {
-  id: string;
-  testId: string;
-  className?: string;
-  text: string;
-}) {
-  return (
-    <div
-      id={id}
-      data-testid={testId}
-      className={`inspectah-decision-row__helper-text inspectah-unit-note${className ? ` ${className}` : ""}`}
-    >
-      {text}
-    </div>
-  );
 }
 
 interface DropInRowProps {

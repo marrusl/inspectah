@@ -1199,6 +1199,12 @@ export interface QuadletDecisionDto {
   /** The row's carry advisories: wire keys, sentences from the catalog. */
   advisories: CarryAdvisory[];
   content?: string | null;
+  /**
+   * Why the export does not copy this included unit: it sits under a
+   * base image directory link, or its path was refused. Absent when the
+   * unit is copied or the row is excluded. `text` is shown as given.
+   */
+  withheld?: WithheldView;
 }
 
 /** A classified flatpak app, projected for the view response. */
@@ -2002,6 +2008,12 @@ export interface AggregateItem {
    * an include, variant or edit op on such a row, so it offers none.
    */
   shadowed_by?: ConfigShadow;
+  /**
+   * Why the export does not copy this included row's file, as the
+   * single-host row carries it. Only quadlet rows set it. `text` is shown
+   * as given.
+   */
+  withheld?: WithheldView;
 }
 
 export interface AggregateZoneGroup {

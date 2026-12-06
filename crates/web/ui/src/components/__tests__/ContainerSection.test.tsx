@@ -88,6 +88,56 @@ describe("ContainerSection", () => {
     expect(screen.getByText("quay.io/org/myapp:latest")).toBeInTheDocument();
   });
 
+  // An included unit the export does not copy (it sits under a base
+  // directory link, or its path was refused) says why, with the server's
+  // text as given, and its hint no longer says it is image content.
+  const UNDER_LINK =
+    "/etc/containers/systemd is a symbolic link to /usr/share/containers/systemd in the base image, and a COPY into it would replace the link; the file is in the build context under base-links/ and is not copied";
+
+  it.each([
+    ["withheld", { outcome: "withheld", why: "UnderBaseLink", text: UNDER_LINK }],
+    ["refused", { outcome: "refused", rule: "Traversal", text: "path traversal detected" }],
+  ] as const)("a %s quadlet row shows why it is not copied", (_case, withheld) => {
+    render(
+      <ContainerSection
+        quadlets={[makeQuadlet({ withheld })]}
+        flatpaks={[]}
+        onViewUpdate={onViewUpdate}
+        onMutationError={onMutationError}
+      />,
+    );
+    const row = screen.getByTestId(
+      "quadlet-item-/etc/containers/systemd/myapp.container",
+    );
+    const note = screen.getByTestId(
+      "withheld-quadlet-/etc/containers/systemd/myapp.container",
+    );
+    expect(note.textContent).toBe(withheld.text);
+    expect(row.getAttribute("aria-describedby")).toBe(note.id);
+    expect(screen.getByRole("checkbox", { name: "Toggle myapp.container" })).toBeChecked();
+    expect(screen.queryByText("Image content")).not.toBeInTheDocument();
+    expect(screen.getByText("Not copied")).toBeInTheDocument();
+  });
+
+  it("a copied quadlet row has no withheld note", () => {
+    render(
+      <ContainerSection
+        quadlets={[makeQuadlet()]}
+        flatpaks={[]}
+        onViewUpdate={onViewUpdate}
+        onMutationError={onMutationError}
+      />,
+    );
+    const row = screen.getByTestId(
+      "quadlet-item-/etc/containers/systemd/myapp.container",
+    );
+    expect(row).not.toHaveAttribute("aria-describedby");
+    expect(
+      screen.queryByTestId("withheld-quadlet-/etc/containers/systemd/myapp.container"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Not copied")).not.toBeInTheDocument();
+  });
+
   it("renders flatpak with 'First boot' badge", () => {
     render(
       <ContainerSection

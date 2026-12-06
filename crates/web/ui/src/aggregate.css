@@ -44,6 +44,11 @@
   background-color: var(--pf-t--global--background--color--secondary--default);
 }
 
+/* A withheld row's reason takes a line of its own. */
+.aggregate-item-row .inspectah-unit-note {
+  flex-basis: 100%;
+}
+
 /* A row another section decides: nothing to expand or toggle. */
 .aggregate-item-row--readonly {
   cursor: default;

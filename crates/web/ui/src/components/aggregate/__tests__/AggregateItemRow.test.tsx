@@ -112,6 +112,40 @@ describe("AggregateItemRow", () => {
     expect(screen.getByTestId("disposition-fleet")).toHaveTextContent("on 20/20, included on 0");
   });
 
+  // A fleet quadlet row whose unit the export does not copy says why, as
+  // the single-host row does, with the server's text as given. No recorded
+  // fleet holds a quadlet, so the case gives a recorded row a quadlet's id.
+  describe("a withheld quadlet row", () => {
+    const UNDER_LINK =
+      "/etc/containers/systemd is a symbolic link to /usr/share/containers/systemd in the base image, and a COPY into it would replace the link; the file is in the build context under base-links/ and is not copied";
+    const quadlet = (withheld?: AggregateItem["withheld"]): AggregateItem => ({
+      ...network(),
+      item_id: { kind: "Quadlet", key: { path: "/etc/containers/systemd/app.container" } },
+      withheld,
+    });
+
+    it("shows the reason on the row, tied to it", () => {
+      renderRow(quadlet({ outcome: "withheld", why: "UnderBaseLink", text: UNDER_LINK }));
+      const row = screen.getByTestId("aggregate-item-row");
+      const note = within(row).getByTestId("aggregate-item-withheld");
+      expect(note.textContent).toBe(UNDER_LINK);
+      expect(row.getAttribute("aria-describedby")).toBe(note.id);
+    });
+
+    it("shows a refused path's text the same way", () => {
+      renderRow(quadlet({ outcome: "refused", rule: "Traversal", text: "path traversal detected" }));
+      expect(screen.getByTestId("aggregate-item-withheld").textContent).toBe(
+        "path traversal detected",
+      );
+    });
+
+    it("shows nothing on a row the export copies", () => {
+      renderRow(quadlet());
+      expect(screen.getByTestId("aggregate-item-row")).not.toHaveAttribute("aria-describedby");
+      expect(screen.queryByTestId("aggregate-item-withheld")).not.toBeInTheDocument();
+    });
+  });
+
   it("sets data-item-id attribute", () => {
     const item = httpd();
     renderRow(item);

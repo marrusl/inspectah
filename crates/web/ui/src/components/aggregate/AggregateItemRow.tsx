@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Button, Label } from "@patternfly/react-core";
 import type {
   AggregateItem,
@@ -9,6 +10,7 @@ import type {
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import { isLocked } from "../../api/disposition";
 import { DispositionControl } from "../DispositionControl";
+import { RowNote } from "../RowNote";
 import {
   CONTROLLED_IN_SYSTEMD_UNITS,
   DECIDED_UNDER_REPOSITORIES,
@@ -180,6 +182,7 @@ export function AggregateItemRow({
   const locked = isLocked(item.disposition);
   const opens = opensDetail(item);
   const shadow = item.shadowed_by;
+  const withheldId = useId();
   const owningRepo =
     shadow === "repositories" && item.item_id.kind === "Config"
       ? (repoOwners?.get(item.item_id.key.path) ?? null)
@@ -289,6 +292,7 @@ export function AggregateItemRow({
       data-item-id={JSON.stringify(item.item_id)}
       data-locked={locked ? "true" : undefined}
       data-shadowed-by={shadow}
+      aria-describedby={item.withheld ? withheldId : undefined}
       onClick={handleRowClick}
       onKeyDown={handleKeyDown}
       role="row"
@@ -359,6 +363,15 @@ export function AggregateItemRow({
         <span className="aggregate-item-row__variants aggregate-item-row__variants--readonly">
           {item.variants!.count} variants
         </span>
+      )}
+
+      {item.withheld && (
+        <RowNote
+          id={withheldId}
+          testId="aggregate-item-withheld"
+          className="inspectah-unit-note--withheld"
+          text={item.withheld.text}
+        />
       )}
     </div>
   );

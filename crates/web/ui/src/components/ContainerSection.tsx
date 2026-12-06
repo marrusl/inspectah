@@ -1,5 +1,5 @@
 import { isIncluded } from "../api/disposition";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useId } from "react";
 import { Label } from "@patternfly/react-core";
 import type {
   DeclinedView,
@@ -18,6 +18,7 @@ import {
   triageBucketToAttention,
   extractTriageBucket,
 } from "./attentionUtils";
+import { RowNote } from "./RowNote";
 
 export interface ContainerSectionProps {
   quadlets: QuadletDecisionDto[];
@@ -85,6 +86,10 @@ export function ContainerSection({
 }: ContainerSectionProps) {
   const { pendingKeys: pendingIds, runGuarded } = pendingGuard;
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
+  // `aria-describedby` is a list split on whitespace and a path can hold a
+  // space, so the withheld notes' ids are generated, never built from the
+  // path; the test ids keep the path.
+  const noteId = useId();
 
   const handleToggleQuadlet = useCallback(
     (path: string, currentInclude: boolean) => {
@@ -168,6 +173,7 @@ export function ContainerSection({
         const badge = badgeTextForTriage(q.triage);
         const level = triageBucketToAttention(q.triage);
         const isPending = pendingIds.has(quadletGuardKey(q.path));
+        const withheldId = `${noteId}-quadlet-withheld-${idx}`;
 
         return (
           <div
@@ -175,6 +181,7 @@ export function ContainerSection({
             role="row"
             aria-rowindex={idx + 1}
             aria-label={q.name}
+            aria-describedby={q.withheld ? withheldId : undefined}
             aria-expanded={q.content ? expandedPaths.has(q.path) : undefined}
             tabIndex={idx === 0 ? 0 : -1}
             data-testid={`quadlet-item-${q.path}`}
@@ -252,7 +259,7 @@ export function ContainerSection({
                     marginLeft: "var(--pf-t--global--spacer--xs)",
                   }}
                 >
-                  Image content
+                  {q.withheld ? "Not copied" : "Image content"}
                 </span>
               </div>
               {badge && (
@@ -275,6 +282,14 @@ export function ContainerSection({
                 </div>
               )}
             </div>
+            {q.withheld && (
+              <RowNote
+                id={withheldId}
+                testId={`withheld-quadlet-${q.path}`}
+                className="inspectah-unit-note--withheld"
+                text={q.withheld.text}
+              />
+            )}
             {q.content && expandedPaths.has(q.path) && (
               <pre
                 data-testid="quadlet-content"
