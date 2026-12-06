@@ -1,0 +1,6 @@
+l	777	0	0	usr/sbin	/sbin
+l	777	0	0	usr/lib64	/lib64
+l	777	0	0	usr/lib	/lib
+l	777	0	0	usr/bin	/bin
+l	777	0	0	var/roothome	/root
+l	777	0	0	sysroot/ostree	/ostree
