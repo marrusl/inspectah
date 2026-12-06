@@ -33,6 +33,9 @@
 //! The audit report's advisory lines and the HTML report's `/var` advisory
 //! have moved on purpose too: each leads with its advisory's catalog label,
 //! and the HTML one shows the stored rationale.
+//! The Containerfiles have moved once more on purpose: the link checks that
+//! opened the directory and ownership blocks are gone, since
+//! `verify-base.sh` checks those directories once.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;

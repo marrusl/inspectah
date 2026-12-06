@@ -312,6 +312,8 @@ fn export_exact_file_set() {
         "schema/snapshot.schema.json",
         // config tree materialized from the included config file:
         "config/etc/httpd/conf/httpd.conf",
+        // the snapshot has a baseline, so the base check is staged:
+        "verify-base.sh",
     ]
     .iter()
     .map(|s| s.to_string())

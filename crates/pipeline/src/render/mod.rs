@@ -34,6 +34,7 @@ pub mod sysctl_report;
 pub mod tarball;
 pub mod tmpfiles_accounts;
 pub mod var_dirs;
+pub mod verify_base;
 
 pub mod users;
 
@@ -160,6 +161,10 @@ pub fn render_all(
     // 8e. selinux/: the script the SELinux block's one `RUN` replays the
     //     file context rules with, staged on the condition it is copied.
     selinux::write_fcontext_script(snap, output_dir)?;
+
+    // 8f. verify-base.sh: the base check the install `RUN` copies in and
+    //     runs, staged whenever the snapshot has a baseline.
+    verify_base::write_verify_base(snap, &no_uploads, output_dir)?;
 
     // 1. Containerfile — COPY lines derived from materialized config tree roots
     //

@@ -24,10 +24,7 @@ RUN if ! getent group svcsys >/dev/null; then \
 # Carried directories, made with their owner and mode before any COPY
 # writes into them: a deployed bootc host keeps a directory's owner and
 # mode from the first image layer that holds it.
-RUN for p in /opt/app; do \
-      [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
-    done \
- && if [ ! -e /opt ]; then mkdir /opt && chown -h root:root /opt && chmod 00755 /opt; fi \
+RUN if [ ! -e /opt ]; then mkdir /opt && chown -h root:root /opt && chmod 00755 /opt; fi \
  && if [ -e /opt/app ]; then \
       echo "inspectah: /opt/app is already in the image, so a deployed host keeps the owner and mode of the layer that made it"; \
     else \
@@ -109,10 +106,7 @@ RUN useradd -M -u 1001 -g appsvc -G appgrp -s '/bin/bash' -d '/opt/app' appsvc
 # Owner, group and special bits from the source host. Fix ownership here
 # and rebuild: on a deployed host a chown freezes an /etc file against
 # every later image, and /opt and /usr/local are read-only.
-RUN for p in /opt/app /opt/app/helper; do \
-      [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
-    done \
- && chown -h svcsys:svcsys /opt/app /opt/app/spool.db \
+RUN chown -h svcsys:svcsys /opt/app /opt/app/spool.db \
  && chown -h root:appgrp /opt/app/app.conf \
  && chown -h appsvc:appsvc /opt/app/run.sh \
  && chmod 00750 /opt/app \

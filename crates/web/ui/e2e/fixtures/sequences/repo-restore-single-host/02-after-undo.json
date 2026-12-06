@@ -1,7 +1,7 @@
 {
   "baseline_summary": null,
   "config_files": [],
-  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n# Checked against (digest sha256:test). verify-base.sh, after the packages,\n# stops the build if the base no longer has what this file relies on, and\n# notes a different release.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n# Checked against (digest sha256:test). verify-base.sh, after the packages,\n# stops the build if the base no longer has what this file relies on, and\n# notes a different release.\n\n# === Base Image Check ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],

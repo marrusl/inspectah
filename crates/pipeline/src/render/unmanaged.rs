@@ -343,6 +343,26 @@ fn directory_copies<'a>(included: &[&'a UnmanagedFile]) -> Vec<DirectoryCopy<'a>
         .collect()
 }
 
+/// The directory `COPY` lines [`unmanaged_file_lines`] writes: each
+/// destination directory and the files it carries there, for
+/// `verify-base.sh`'s list.
+pub(crate) fn directory_copy_destinations(snap: &InspectionSnapshot) -> Vec<(String, Vec<&str>)> {
+    let Some(section) = &snap.unmanaged_files else {
+        return Vec::new();
+    };
+    let included = rendered_files(section);
+    directory_copies(&included)
+        .into_iter()
+        .filter_map(|copy| match copy.regular {
+            RegularCopy::Directory(Ok(dir), files) => Some((
+                dir.as_str().to_owned(),
+                files.iter().map(|f| f.path.as_str()).collect(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Render Containerfile lines for unmanaged files.
 ///
 /// Groups files by parent directory for readability.

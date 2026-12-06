@@ -377,6 +377,8 @@ fn repoless_active_lines(containerfile: &str) -> Vec<String> {
     active_lines(containerfile)
         .into_iter()
         .filter(|l| l.contains("repoless-packages/") || l.contains("/tmp/"))
+        // The base check copies itself to /tmp too; it is no repo-less line.
+        .filter(|l| !l.contains("verify-base.sh"))
         .map(str::to_string)
         .collect()
 }

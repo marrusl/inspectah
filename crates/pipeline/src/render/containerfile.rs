@@ -2,7 +2,8 @@
 //!
 //! Section order:
 //! 1. FROM, system accounts, repos + GPG + modules + packages (dnf install
-//!    -y), then the accounts' sysusers.d declarations
+//!    -y, ending with the `verify-base.sh` call), then the accounts'
+//!    sysusers.d declarations
 //! 2. Services (enable/disable)
 //! 3. Firewall zones
 //! 4. Scheduled tasks (timer COPYs)
@@ -20,7 +21,6 @@
 
 use inspectah_core::aggregate::notices::AccountNamespace;
 use inspectah_core::baseline::BaselineData;
-use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
@@ -36,8 +36,9 @@ use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 
 use super::comment::escape_comment_text;
 use super::configtree::{
-    Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, StagedWrites, UnstagedWhy, is_staged,
-    staged_count, staged_unit_file, staged_writes, unstaged_files, validate_path,
+    BASE_LINKS_DIR, Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, StagedWrites,
+    UnstagedWhy, WithheldWhy, is_staged, staged_count, staged_unit_file, staged_writes,
+    unstaged_files, validate_path,
 };
 use super::fleet_notices::AccountComment;
 use super::language_packages;
@@ -50,7 +51,6 @@ use super::repoless::PackageRoute;
 use super::safety::{
     BareWord, CopyToken, ExportPath, double_quoted_word_refusal, is_shell_operand,
     is_valid_tuned_profile, operand_refusal, sanitize_shell_value, shell_operand_refusal,
-    shell_word,
 };
 use super::unit_plan::{
     GeneratedSource, OmissionReason, declined_line, generated_unit_name, is_package_installable,
@@ -58,6 +58,7 @@ use super::unit_plan::{
 };
 use super::users::{ContainerfileUserPlan, CreationStep};
 use super::var_dirs::{EffectiveBacking, UnresolvedReason, VarDirOutcome, effective_var_backing};
+use super::verify_base::{VERIFY_BASE_CALL, VERIFY_BASE_COPY, renders_verify_base};
 
 /// Human-readable label for a `DegradationReason`.
 fn degradation_reason_label(reason: &DegradationReason) -> &'static str {
@@ -193,7 +194,21 @@ fn render_containerfile_inner(
         &users,
         &super::fleet_notices::account_comments(snap),
     ));
-    lines.extend(packages_section_lines(snap, original_includes, render_ctx));
+    let verify_base = renders_verify_base(snap);
+    let (package_lines, verified_in_install) =
+        packages_section_lines(snap, original_includes, render_ctx, verify_base);
+    lines.extend(package_lines);
+    // With no install line, `verify-base.sh` runs in a `RUN` of its own
+    // where the install would be, before any later COPY (spec § 7.2).
+    if verify_base && !verified_in_install {
+        lines.extend(section(
+            "Base Image Check",
+            vec![
+                VERIFY_BASE_COPY.to_string(),
+                format!("RUN {VERIFY_BASE_CALL}"),
+            ],
+        ));
+    }
     // The carried directories, after the packages so none of theirs is
     // claimed, and before the first COPY that writes into one (§ 5.3).
     lines.extend(directory_section_lines(&ownership));
@@ -898,16 +913,21 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     copies
 }
 
+/// The packages sections, and whether the package install `RUN` ends
+/// with the `verify-base.sh` call: it does when `verify_base` is set and
+/// there is an install line.
 fn packages_section_lines(
     snap: &InspectionSnapshot,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
-) -> Vec<String> {
+    verify_base: bool,
+) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
+    let mut verified_in_install = false;
 
     let rpm = match &snap.rpm {
         Some(rpm) => rpm,
-        None => return lines,
+        None => return (lines, verified_in_install),
     };
 
     // Partial leaf authority indicator for aggregate snapshots
@@ -931,8 +951,7 @@ fn packages_section_lines(
     let install_repos = super::repoless::InstallRepos::from_staged(snap, &staged, verified);
     let included_repos = install_repos.custom_count();
     if included_repos > 0 {
-        let mut body = copy_guard(&staged, &format!("/{REPO_DIR}"));
-        body.push(format!("COPY config/{REPO_DIR}/ /{REPO_DIR}/"));
+        let mut body = vec![format!("COPY config/{REPO_DIR}/ /{REPO_DIR}/")];
         let no_exclusions = std::collections::BTreeSet::new();
         let excluded = render_ctx.map_or(&no_exclusions, |c| &c.excluded_repos);
         body.extend(super::repo_owned::shared_file_lines(
@@ -978,7 +997,6 @@ fn packages_section_lines(
         // Standard-dir keys: single directory COPY, no rpm --import needed
         // (RPM automatically picks up keys in /etc/pki/rpm-gpg/)
         if !standard_keys.is_empty() {
-            gpg_body.extend(copy_guard(&staged, &format!("/{STANDARD_GPG_DIR}")));
             gpg_body.push(format!(
                 "COPY config/{STANDARD_GPG_DIR}/ /{STANDARD_GPG_DIR}/"
             ));
@@ -987,10 +1005,7 @@ fn packages_section_lines(
         // Non-standard directory keys: COPY parent dir + per-key rpm --import
         for (dir, safe) in &nonstandard_dirs {
             match safe {
-                Some(safe) => {
-                    gpg_body.extend(copy_guard(&staged, &format!("/{safe}")));
-                    gpg_body.push(format!("COPY config/{safe}/ /{safe}/"));
-                }
+                Some(safe) => gpg_body.push(format!("COPY config/{safe}/ /{safe}/")),
                 None => gpg_body.push(format!(
                     "# FIXME: GPG directory path contains unsafe characters: {}",
                     super::safety::html_escape(dir)
@@ -1489,7 +1504,20 @@ fn packages_section_lines(
         if let Some(banner) = crb.banner() {
             pkg_body.push(banner);
         }
-        pkg_body.extend(dnf_install_lines(&names, &crb));
+        if verify_base {
+            // After the packages and their cleanup, so the check sees what
+            // they added (spec § 7.2).
+            pkg_body.push(VERIFY_BASE_COPY.to_string());
+            let mut install = dnf_install_lines(&names, &crb);
+            if let Some(last) = install.last_mut() {
+                last.push_str(" \\");
+            }
+            install.push(format!("    && {VERIFY_BASE_CALL}"));
+            pkg_body.extend(install);
+            verified_in_install = true;
+        } else {
+            pkg_body.extend(dnf_install_lines(&names, &crb));
+        }
         lines.extend(section(
             &format!("Packages ({})", install_names.len()),
             pkg_body,
@@ -1555,7 +1583,7 @@ fn packages_section_lines(
         }
     }
 
-    lines
+    (lines, verified_in_install)
 }
 
 /// The `# Not carried:` block: a header with the reason and count, then
@@ -1667,9 +1695,6 @@ pub(crate) fn unit_state_section_lines(
 
 // --- Service Drop-ins section ---
 
-/// Where the drop-in `COPY` writes.
-const DROP_IN_DIR: &str = "/etc/systemd/system";
-
 fn drop_ins_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
     // Counted from what the stager writes under `drop-ins/`: a drop-in it
     // withholds is named in the config section's FIXME, and with none
@@ -1685,13 +1710,6 @@ fn drop_ins_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         "# {} unit drop-in(s): override snippets for systemd units",
         included_count
     ));
-    let files: Vec<&str> = staged
-        .writes
-        .iter()
-        .filter(|(_, w)| w.source == StagedFileKind::DropIn)
-        .map(|(d, _)| d.as_str())
-        .collect();
-    body.extend(guard_copy_of(DROP_IN_DIR, &files));
     body.push("COPY drop-ins/etc/systemd/system/ /etc/systemd/system/".into());
 
     section("Service Drop-ins", body)
@@ -1948,6 +1966,17 @@ fn config_section_lines(
         .into_iter()
         .filter(|u| !(u.kind == StagedFileKind::GpgKey && matches!(u.why, UnstagedWhy::Refused(_))))
         .collect();
+    // Files under a directory the base holds as a link are named once per
+    // link, not once per file (spec § 7.5).
+    let base_links: std::collections::BTreeMap<&Destination, &str> = unstaged
+        .iter()
+        .filter_map(|u| match &u.why {
+            UnstagedWhy::Withheld(_, WithheldWhy::UnderBaseLink { link, target }) => {
+                Some((link, target.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
 
     let has_config_content = !config_roots.is_empty()
         || !unstaged.is_empty()
@@ -1984,7 +2013,15 @@ fn config_section_lines(
 
         // A file the config tree stager refuses or withholds is never
         // written, so say so here.
-        for u in &unstaged {
+        for (link, target) in &base_links {
+            cfg_body.push(base_link_fixme(link, target));
+        }
+        for u in unstaged.iter().filter(|u| {
+            !matches!(
+                u.why,
+                UnstagedWhy::Withheld(_, WithheldWhy::UnderBaseLink { .. })
+            )
+        }) {
             cfg_body.push(format!(
                 "# FIXME: {} {} not copied: {}",
                 u.kind.label(),
@@ -1994,13 +2031,9 @@ fn config_section_lines(
         }
 
         // A root is a bare COPY argument, so it is a proved `CopyToken`.
-        let staged = staged_writes(snap);
         for root in &config_roots {
             match CopyToken::parse(root) {
-                Ok(root) => {
-                    cfg_body.extend(copy_guard(&staged, &format!("/{root}")));
-                    cfg_body.push(format!("COPY config/{root}/ /{root}/"));
-                }
+                Ok(root) => cfg_body.push(format!("COPY config/{root}/ /{root}/")),
                 Err(e) => cfg_body.push(format!(
                     "# FIXME: config directory /{} not copied: {e}",
                     language_packages::sanitize_for_comment(root)
@@ -2044,44 +2077,19 @@ fn config_section_lines(
     lines
 }
 
+/// The FIXME for the files carried under `link`, a directory the base
+/// image holds as a symbolic link to `target`: they are staged under
+/// [`BASE_LINKS_DIR`], where no `COPY` reads them (spec § 7.5).
+fn base_link_fixme(link: &Destination, target: &str) -> String {
+    let link = language_packages::sanitize_for_comment(link.as_str());
+    format!(
+        "# FIXME: {link} is a symbolic link to {} in the base image, so a COPY into it would replace the link with a directory holding only the copied files. The files carried under it are in the build context under {BASE_LINKS_DIR}{link}/ and are not copied: move them under the place the link points to and copy them there, or leave them out.",
+        language_packages::sanitize_for_comment(target)
+    )
+}
+
 /// Compute top-level directory roots from included config files in the snapshot.
 /// Used as a fallback when materialized roots aren't available (standalone rendering).
-/// What a directory `COPY`'s guard says when a directory it writes into
-/// is a link in the image: the `COPY` would replace the link with a
-/// directory holding only the carried files.
-const COPY_REPLACES_LINK: &str = "inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.";
-
-/// The guard before `COPY config/<dest>/ <dest>/` ([`guard_copy_of`]): a `RUN` refusing a link
-/// at `dest` or at any directory below it the staged config tree writes
-/// into ([`link_checked`]), placed before the first `COPY` that writes
-/// there, since a `COPY` replaces such a link with a directory and a
-/// later check would find the directory. Empty when the tree writes
-/// nothing under `dest`.
-fn copy_guard(staged: &StagedWrites<'_>, dest: &str) -> Vec<String> {
-    let prefix = format!("{dest}/");
-    let files: Vec<&str> = staged
-        .writes
-        .iter()
-        .filter(|(d, w)| w.source.in_config_tree() && d.as_str().starts_with(&prefix))
-        .map(|(d, _)| d.as_str())
-        .collect();
-    guard_copy_of(dest, &files)
-}
-
-/// The guard before a `COPY` into `dest` that writes `files`: a `RUN`
-/// refusing a link at `dest` or at any directory above a file below it
-/// ([`link_checked`]). Empty when `files` is.
-fn guard_copy_of(dest: &str, files: &[&str]) -> Vec<String> {
-    if files.is_empty() {
-        return Vec::new();
-    }
-    let checked = link_checked(&[dest], files);
-    if checked.is_empty() {
-        return Vec::new();
-    }
-    run_chain(vec![link_refusal(&checked, COPY_REPLACES_LINK)])
-}
-
 fn config_copy_roots_from_snapshot(snap: &InspectionSnapshot) -> Vec<String> {
     let config = match &snap.config {
         Some(c) => c,
@@ -2170,9 +2178,6 @@ fn containers_section_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads
 
     let mut body: Vec<String> = Vec::new();
     if included_quadlets > 0 {
-        let staged = super::configtree::staged_quadlets(snap);
-        let files: Vec<&str> = staged.keys().map(Destination::as_str).collect();
-        body.extend(guard_copy_of(super::configtree::QUADLET_DIR, &files));
         body.push("COPY quadlet/ /etc/containers/systemd/".into());
     }
     if included_flatpaks > 0 {
@@ -3488,61 +3493,6 @@ const DIRECTORY_COMMENT: [&str; 3] = [
 /// with no record had `0755 root:root` on the host.
 const ANCESTOR_DIRECTORY_MODE: &str = "00755";
 
-/// The paths a link refusal checks before commands act on `operands`:
-/// each of `finals`, the operands `chmod` (which has no `-h`) or `mkdir`
-/// would act through, and every directory above any operand, since
-/// `chown -h`, `chmod` and `mkdir` all follow a link in a directory above
-/// theirs. A carried root (`/etc`, `/opt`, `/usr/local`) and anything
-/// above it is the base's and is not checked; a path under none is
-/// checked up to `/`. Sorted, each once.
-fn link_checked(finals: &[&str], operands: &[&str]) -> Vec<String> {
-    let root_of = |path: &str| {
-        CARRIED_ROOTS
-            .iter()
-            .filter(|root| {
-                path.strip_prefix(**root)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            })
-            .max_by_key(|root| root.len())
-            .copied()
-            .unwrap_or("")
-    };
-    let mut checked: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for path in operands {
-        let root = root_of(path);
-        let mut dir = *path;
-        while let Some((parent, _)) = dir.rsplit_once('/') {
-            if parent.len() <= root.len() {
-                break;
-            }
-            checked.insert(parent.to_string());
-            dir = parent;
-        }
-    }
-    checked.extend(
-        finals
-            .iter()
-            .filter(|p| !CARRIED_ROOTS.contains(p))
-            .map(|p| p.to_string()),
-    );
-    checked.into_iter().collect()
-}
-
-/// What the ownership and directory blocks' guards say about a link.
-const LINK_IN_IMAGE: &str = "inspectah: $p is a symlink in the image";
-
-/// The `RUN` refusing a link at any of `paths` ([`link_checked`]), echoing
-/// `message`. Each path is one shell word, quoted when it needs it, so a
-/// staged directory name is never shell syntax.
-fn link_refusal(paths: &[String], message: &str) -> ShellCommand {
-    let words: Vec<String> = paths.iter().map(|p| shell_word(p)).collect();
-    vec![
-        format!("for p in {}; do \\", words.join(" ")),
-        format!("      [ ! -L \"$p\" ] || {{ echo \"{message}\" >&2; exit 1; }}; \\"),
-        "    done".to_string(),
-    ]
-}
-
 /// The command that makes one directory of the directory block. Every
 /// directory it makes gets `chown -h`, `root:root` included, since a
 /// directory made under a setgid parent takes the parent's group, and a
@@ -3581,8 +3531,7 @@ fn block_entry_command(entry: &BlockEntry) -> ShellCommand {
 }
 
 /// The directory block (§ 5.3), right after the packages: one `RUN` that
-/// refuses a link at any planned directory, then makes each directory
-/// the image lacks, parents first, with `chown -h` and a five-digit
+/// makes each directory the image lacks, parents first, with `chown -h` and a five-digit
 /// `chmod`, so this layer is the first to hold it. A planned directory
 /// the image already holds is named in the build output and left alone.
 /// Every line comes from the plan; a directory the token set refuses is a
@@ -3591,14 +3540,7 @@ fn directory_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     let block = &plan.directories;
     let mut body = Vec::new();
     if !block.entries.is_empty() {
-        // Every directory the block may make, and every one above it.
-        let made: Vec<&str> = block.entries.iter().map(|e| e.path().as_str()).collect();
-        let checked = link_checked(&made, &made);
-        let mut commands: Vec<ShellCommand> = Vec::new();
-        if !checked.is_empty() {
-            commands.push(link_refusal(&checked, LINK_IN_IMAGE));
-        }
-        commands.extend(block.entries.iter().map(block_entry_command));
+        let commands: Vec<ShellCommand> = block.entries.iter().map(block_entry_command).collect();
         body.extend(DIRECTORY_COMMENT.map(str::to_string));
         body.extend(run_chain(commands));
     }
@@ -3612,8 +3554,7 @@ fn directory_section_lines(plan: &OwnershipPlan) -> Vec<String> {
 }
 
 /// The ownership block, after the users block: one `RUN` of guards for
-/// the numeric owners, then one `RUN` that refuses any `chmod` operand
-/// that is a link in the image, `chown -h` grouped by owner and group,
+/// the numeric owners, then one `RUN` of `chown -h` grouped by owner and group,
 /// directory `chmod`, then `chmod` for the file modes the staged tree
 /// cannot carry. Every line comes from the plan; a path the token set
 /// refuses is a `# FIXME:`.
@@ -3664,26 +3605,7 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
         .into_iter()
         .chain(chmod_of(PlannedKind::File))
         .collect();
-    let chmod_operands: Vec<&str> = plan
-        .paths
-        .iter()
-        .filter(|p| p.chmod_restores())
-        .map(|p| p.path.as_str())
-        .collect();
-    let operands: Vec<&str> = chowns
-        .iter()
-        .flat_map(|(_, paths)| paths.iter().copied())
-        .chain(chmod_operands.iter().copied())
-        .collect();
-
     let mut commands: Vec<ShellCommand> = Vec::new();
-    // `chmod` has no `-h`, so a link at its operand stops the build rather
-    // than redirect it; `chown -h` acts on a link itself, but both follow
-    // a link in a directory above their operand.
-    let checked = link_checked(&chmod_operands, &operands);
-    if !checked.is_empty() {
-        commands.push(link_refusal(&checked, LINK_IN_IMAGE));
-    }
     commands.extend(
         chowns
             .into_iter()
@@ -6444,22 +6366,12 @@ RUN dnf install -y \
             .take_while(|l| !l.is_empty())
             .collect();
         assert!(gpg[0].contains("GPG Keys (3)"), "{output}");
-        // Each directory COPY follows the guard for the directories it
-        // writes into.
-        let guard = |dirs: &str| {
-            [
-                format!("RUN for p in {dirs}; do \\"),
-                format!(
-                    "      [ ! -L \"$p\" ] || {{ echo \"{COPY_REPLACES_LINK}\" >&2; exit 1; }}; \\"
-                ),
-                "    done".to_string(),
-            ]
-        };
-        let mut expected: Vec<String> = guard("/etc/pki /etc/pki/rpm-gpg").to_vec();
-        expected.push("COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/".into());
-        expected.extend(guard("/opt/custom /opt/custom/keys"));
-        expected.push("COPY config/opt/custom/keys/ /opt/custom/keys/".into());
-        expected.push("RUN rpm --import /opt/custom/keys/signing-key.asc".into());
+        // Each directory COPY is a plain line: no link check before it.
+        let expected = [
+            "COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/",
+            "COPY config/opt/custom/keys/ /opt/custom/keys/",
+            "RUN rpm --import /opt/custom/keys/signing-key.asc",
+        ];
         assert_eq!(gpg[1..], expected, "{output}");
         assert!(!output.contains("//"), "{output}");
         assert!(!output.contains("/./"), "{output}");
@@ -7268,74 +7180,6 @@ RUN dnf install -y \
                 "{what}:\n{output}"
             );
         }
-    }
-
-    /// The `RUN` lines just before `copy`: the guard every directory
-    /// `COPY` gets, up to its `done`.
-    fn guard_before<'a>(output: &'a str, copy: &str) -> Vec<&'a str> {
-        let lines: Vec<&str> = output.lines().collect();
-        let at = lines
-            .iter()
-            .position(|l| *l == copy)
-            .unwrap_or_else(|| panic!("no {copy:?}:\n{output}"));
-        assert!(at >= 3, "{output}");
-        lines[at - 3..at].to_vec()
-    }
-
-    /// The drop-in `COPY` writes into `/etc/systemd/system` and each
-    /// unit's `.d` directory there, so a guard before it refuses a link at
-    /// any of them, as the config tree's copies do.
-    #[test]
-    fn drop_in_copy_is_guarded_first() {
-        use inspectah_core::types::units::{SystemdDropIn, UnitSection};
-        let mut snap = InspectionSnapshot::new();
-        snap.units = Some(UnitSection {
-            drop_ins: vec![SystemdDropIn {
-                unit: "httpd.service".into(),
-                path: "etc/systemd/system/httpd.service.d/limits.conf".into(),
-                content: "[Service]\nLimitNOFILE=65535".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        let output = render_containerfile(&snap, None, None);
-        let guard = guard_before(
-            &output,
-            "COPY drop-ins/etc/systemd/system/ /etc/systemd/system/",
-        );
-        assert_eq!(
-            guard[0],
-            "RUN for p in /etc/systemd /etc/systemd/system \
-             /etc/systemd/system/httpd.service.d; do \\",
-            "{output}"
-        );
-        assert!(guard[1].contains(COPY_REPLACES_LINK), "{output}");
-    }
-
-    /// The quadlet `COPY` writes into `/etc/containers/systemd`, whatever
-    /// directory the scan read each unit from, so it gets the same guard.
-    #[test]
-    fn quadlet_copy_is_guarded_first() {
-        use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
-        let mut snap = InspectionSnapshot::new();
-        snap.containers = Some(ContainerSection {
-            quadlet_units: vec![QuadletUnit {
-                name: "app.container".into(),
-                path: "/usr/share/containers/systemd/app.container".into(),
-                content: "[Container]\nImage=quay.io/test:latest".into(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-        let output = render_containerfile(&snap, None, None);
-        let guard = guard_before(&output, "COPY quadlet/ /etc/containers/systemd/");
-        assert_eq!(
-            guard[0], "RUN for p in /etc/containers /etc/containers/systemd; do \\",
-            "{output}"
-        );
-        assert!(guard[1].contains(COPY_REPLACES_LINK), "{output}");
     }
 
     #[test]
@@ -10842,20 +10686,6 @@ mod account_block_tests {
             );
             let chmod = position(&run, "chmod 00750 /etc/appsvc");
             assert!(chown < chmod, "{}", run.join("\n"));
-            // The directory is a chmod operand, so the link refusal names it.
-            assert_eq!(
-                run[0],
-                "RUN for p in /etc/appsvc; do \\",
-                "{}",
-                run.join("\n")
-            );
-            assert!(
-                run.contains(
-                    &"      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\"
-                ),
-                "{}",
-                run.join("\n")
-            );
             // The block comes after the config COPY that stages the files.
             let copy = output.find("COPY config/etc/ /etc/").expect("config COPY");
             let block = output.find(OWNERSHIP_MARKER).expect("ownership block");
@@ -10865,97 +10695,10 @@ mod account_block_tests {
                     "# Owner, group and special bits from the source host. Fix ownership here\n\
                      # and rebuild: on a deployed host a chown freezes an /etc file against\n\
                      # every later image, and /opt and /usr/local are read-only.\n\
-                     RUN for p in"
+                     RUN chown -h"
                 ),
                 "the block comment:\n{output}"
             );
-        }
-
-        /// The guard a directory `COPY` gets: what it echoes when a
-        /// directory it writes into is a link in the image.
-        const COPY_GUARD_ECHO: &str = "[ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\";
-
-        /// The `RUN` lines of the guard that opens with `opening`, up to
-        /// its `done`.
-        fn guard_lines<'a>(output: &'a str, opening: &str) -> Vec<&'a str> {
-            let lines: Vec<&str> = output.lines().collect();
-            let start = lines
-                .iter()
-                .position(|l| l.starts_with(opening))
-                .unwrap_or_else(|| panic!("no guard {opening:?}:\n{output}"));
-            lines[start..=start + 2].to_vec()
-        }
-
-        /// `COPY config/etc/ /etc/` replaces a link in the image with the
-        /// directory the staged tree holds (measured on RHEL 9.8 and
-        /// 10.2 with `/etc/ssl/certs`), so the link check for every
-        /// directory under `/etc` the tree writes into runs before that
-        /// `COPY`, stops the build there, and says how to recover.
-        #[test]
-        fn config_copy_is_preceded_by_its_link_check() {
-            let output = render(&Host::new().config(
-                "/etc/ssl/certs/site-ca.pem",
-                "ca\n",
-                root(),
-                root(),
-                0o644,
-            ));
-            let copy = output.find("COPY config/etc/ /etc/").expect("config COPY");
-            let check = output
-                .find("RUN for p in /etc/ssl /etc/ssl/certs ")
-                .unwrap_or_else(|| panic!("no link check:\n{output}"));
-            assert!(check < copy, "{output}");
-            assert!(output[check..copy].contains(COPY_GUARD_ECHO), "{output}");
-        }
-
-        /// A staged directory name holding shell syntax or a space is one
-        /// quoted word in the guard's loop, never a command substitution
-        /// or two words.
-        #[test]
-        fn copy_guard_quotes_every_directory() {
-            let output = render(&Host::new().config(
-                "/etc/my app/$(id)/x.conf",
-                "x\n",
-                root(),
-                root(),
-                0o644,
-            ));
-            let guard = guard_lines(&output, "RUN for p in '/etc/my app'");
-            assert_eq!(
-                guard[0], "RUN for p in '/etc/my app' '/etc/my app/$(id)' /etc/yum.repos.d; do \\",
-                "{output}"
-            );
-        }
-
-        /// A key outside the standard directory is copied with its whole
-        /// staged directory before the packages, so that `COPY` is the
-        /// first to write into a directory below it: its guard comes
-        /// before it and names the nested directory, so a base link there
-        /// stops the build before any `COPY` can replace it.
-        #[test]
-        fn an_early_key_directory_copy_is_guarded_first() {
-            let mut host =
-                Host::new().config("/etc/ssl/certs/site-ca.pem", "ca\n", root(), root(), 0o644);
-            host.snap
-                .rpm
-                .as_mut()
-                .expect("rpm")
-                .gpg_keys
-                .push(RepoFile {
-                    path: "/etc/ssl/vendor.asc".into(),
-                    content: "key-data".into(),
-                    disposition: Disposition::included(),
-                    ..Default::default()
-                });
-            let output = render(&host);
-            let copy = output
-                .find("COPY config/etc/ssl/ /etc/ssl/")
-                .unwrap_or_else(|| panic!("no early key COPY:\n{output}"));
-            let check = output
-                .find("RUN for p in /etc/ssl /etc/ssl/certs; do \\")
-                .unwrap_or_else(|| panic!("no guard for the key directory:\n{output}"));
-            assert!(check < copy, "{output}");
-            assert!(output[check..copy].contains(COPY_GUARD_ECHO), "{output}");
         }
 
         #[test]
@@ -11013,10 +10756,6 @@ mod account_block_tests {
             let chown = position(&run, "chown -h appsvc:appgrp /opt/app/bin/helper");
             let chmod = position(&run, "chmod 4750 /opt/app/bin/helper");
             assert!(chown < chmod, "chown clears setuid:\n{}", run.join("\n"));
-            assert_eq!(
-                run[0],
-                "RUN for p in /opt/app /opt/app/bin /opt/app/bin/helper; do \\"
-            );
         }
 
         #[test]
@@ -11125,7 +10864,7 @@ mod account_block_tests {
         }
 
         #[test]
-        fn t21_link_refusal_names_directory() {
+        fn t21_directory_chown_chmod_through_a_host_link() {
             // The host's /etc/named is a link to a 0750 root:named
             // directory; the scan records the directory at the link's path.
             let output = render(
@@ -11141,15 +10880,9 @@ mod account_block_tests {
                     .group("named", 25),
             );
             let run = ownership_run(&output);
-            assert_eq!(
-                run[0],
-                "RUN for p in /etc/named; do \\",
-                "{}",
-                run.join("\n")
-            );
             let chown = position(&run, "chown -h root:named /etc/named /etc/named/zones.conf");
             let chmod = position(&run, "chmod 00750 /etc/named");
-            assert!(0 < chown && chown < chmod, "{}", run.join("\n"));
+            assert!(chown < chmod, "{}", run.join("\n"));
         }
 
         #[test]
@@ -11262,7 +10995,6 @@ mod account_block_tests {
             let chown = position(&run, "chown -h root:named /etc/app/key");
             let chmod = position(&run, "chmod 0040 /etc/app/key");
             assert!(chown < chmod, "{}", run.join("\n"));
-            assert_eq!(run[0], "RUN for p in /etc/app /etc/app/key; do \\");
         }
 
         #[test]
@@ -11287,10 +11019,6 @@ mod account_block_tests {
             );
             let run = ownership_run(&output);
             let joined = run.join("\n");
-            assert_eq!(
-                run[0], "RUN for p in /opt/drop /opt/lost /opt/shared; do \\",
-                "{joined}"
-            );
             let chown = position(&run, "chown -h root:appgrp /opt/shared");
             assert!(
                 chown < position(&run, "chmod 02775 /opt/shared"),
@@ -11355,75 +11083,6 @@ mod account_block_tests {
             );
             assert!(chown < position(&run, "chmod 00700 /opt/lost"), "{joined}");
             assert!(!joined.contains("extra.conf"), "{joined}");
-        }
-
-        /// The link refusal checks every directory above a mutated path,
-        /// below its carried root, as well as each `chmod` operand: `chown
-        /// -h`, `chmod` and `mkdir` all follow a link in a directory
-        /// above their operand. Executed, a directory link at
-        /// `/opt/alias` stops the build before any of them runs.
-        #[test]
-        fn link_refusal_covers_every_ancestor() {
-            let output = render(
-                &Host::new()
-                    .unmanaged(
-                        "/opt/alias/private/f",
-                        named("appsvc", 985),
-                        named("appsvc", 985),
-                        0o640,
-                    )
-                    .dir("/opt/alias/private", root(), root(), 0o700)
-                    .group("appsvc", 985)
-                    .user(
-                        "appsvc",
-                        985,
-                        named("appsvc", 985),
-                        "/var/lib/appsvc",
-                        "/sbin/nologin",
-                    ),
-            );
-            let ownership = ownership_run(&output);
-            assert_eq!(
-                ownership[0],
-                "RUN for p in /opt/alias /opt/alias/private; do \\",
-                "{}",
-                ownership.join("\n")
-            );
-            let directories = run_after(&output, "# === Carried Directories ===");
-            assert_eq!(
-                directories[0],
-                "RUN for p in /opt/alias /opt/alias/private; do \\",
-                "{}",
-                directories.join("\n")
-            );
-
-            if !shell_tools_present("link_refusal_covers_every_ancestor") {
-                return;
-            }
-            let root_dir = tempfile::tempdir().expect("temp dir");
-            let at = root_dir.path().display().to_string();
-            fs::create_dir_all(root_dir.path().join("opt/real/private")).expect("mkdir");
-            std::os::unix::fs::symlink("real", root_dir.path().join("opt/alias")).expect("symlink");
-            let refusal: Vec<&str> = ownership
-                .iter()
-                .take_while(|l| !l.starts_with("    done"))
-                .copied()
-                .chain(["    done"])
-                .collect();
-            let script = fold(&refusal).replace(" /opt/", &format!(" {at}/opt/"));
-            let out = Command::new("sh")
-                .arg("-c")
-                .arg(&script)
-                .output()
-                .expect("run sh");
-            assert!(!out.status.success(), "{script}");
-            assert!(
-                String::from_utf8_lossy(&out.stderr).contains(&format!(
-                    "inspectah: {at}/opt/alias is a symlink in the image"
-                )),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
         }
 
         #[test]
@@ -11591,10 +11250,7 @@ mod account_block_tests {
             assert_eq!(
                 run,
                 vec![
-                    "RUN for p in /etc/a /etc/b /opt/h /opt/n; do \\",
-                    "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\",
-                    "    done \\",
-                    " && chown -h svc:svc /etc/a /etc/a/f \\",
+                    "RUN chown -h svc:svc /etc/a /etc/a/f \\",
                     " && chown -h root:root /etc/b \\",
                     " && chown -h svc:grp /opt/h \\",
                     " && chown -h 1001:root /opt/n \\",
@@ -11721,26 +11377,25 @@ mod account_block_tests {
                 )
             }
 
-            /// `run` as rendered, with the last line's missing ` \` added,
-            /// so the expected lines can be built from the helpers above.
+            /// `run` as rendered, with the opening `RUN ` written as the
+            /// ` && ` of a continued command and the last line's missing
+            /// ` \` added, so the expected lines can be built from the
+            /// helpers above.
             fn continued(run: &[&str]) -> Vec<String> {
                 run.iter()
-                    .map(|l| {
+                    .enumerate()
+                    .map(|(i, l)| {
+                        let l = match l.strip_prefix("RUN ") {
+                            Some(rest) if i == 0 => format!(" && {rest}"),
+                            _ => l.to_string(),
+                        };
                         if l.ends_with('\\') {
-                            l.to_string()
+                            l
                         } else {
                             format!("{l} \\")
                         }
                     })
                     .collect()
-            }
-
-            fn link_refusal(paths: &str) -> Vec<String> {
-                vec![
-                    format!("RUN for p in {paths}; do \\"),
-                    "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\".to_string(),
-                    "    done \\".to_string(),
-                ]
             }
 
             fn certain_rows(host: &Host) -> Vec<NoticeRow> {
@@ -11783,8 +11438,7 @@ mod account_block_tests {
                         .dir("/opt/app/lost", root(), root(), 0o700),
                 );
                 let output = render(&host);
-                let mut expected = link_refusal("/etc/appsvc /opt/app /opt/app/lost");
-                expected.extend(planned("/etc/appsvc", "appsvc:appsvc", "00750"));
+                let mut expected = planned("/etc/appsvc", "appsvc:appsvc", "00750");
                 expected.push(ancestor("/opt/app"));
                 expected.extend(planned("/opt/app/lost", "root:root", "00700"));
                 assert_eq!(continued(&dir_run(&output)), expected, "{output}");
@@ -11842,10 +11496,10 @@ mod account_block_tests {
                     .dir("/opt/shared/a/b", root(), root(), 0o700)
                     .group("appgrp", 970);
                 let output = render(&host);
-                let mut expected =
-                    link_refusal("/opt/shared /opt/shared/a /opt/shared/a/b /opt/shared/priv");
-                expected.push(held("/opt/shared", "root:appgrp", "02775"));
-                expected.push(ancestor("/opt/shared/a"));
+                let mut expected = vec![
+                    held("/opt/shared", "root:appgrp", "02775"),
+                    ancestor("/opt/shared/a"),
+                ];
                 expected.extend(planned("/opt/shared/a/b", "root:root", "00700"));
                 expected.extend(planned("/opt/shared/priv", "root:root", "00750"));
                 assert_eq!(continued(&dir_run(&output)), expected, "{output}");
@@ -12053,8 +11707,7 @@ mod account_block_tests {
                     .dir("/etc/named/keys", root(), named("named", 25), 0o700)
                     .group("named", 25);
                 let output = render(&host);
-                let mut expected = link_refusal("/etc/named /etc/named/keys");
-                expected.push(held("/etc/named", "root:named", "00750"));
+                let mut expected = vec![held("/etc/named", "root:named", "00750")];
                 expected.extend(planned("/etc/named/keys", "root:named", "00700"));
                 assert_eq!(continued(&dir_run(&output)), expected, "{output}");
                 let ownership = ownership_run(&output);
@@ -12113,8 +11766,7 @@ mod account_block_tests {
                     .dir("/etc/named", root(), named("named", 25), 0o750)
                     .group("named", 25);
                 let output = render(&host);
-                let mut expected = link_refusal("/etc/named");
-                expected.push(held("/etc/named", "root:named", "00750"));
+                let expected = vec![held("/etc/named", "root:named", "00750")];
                 assert_eq!(continued(&dir_run(&output)), expected, "{output}");
             }
 
@@ -12177,8 +11829,7 @@ mod account_block_tests {
                     )
                     .dir("/etc/sudoers.d", root(), root(), 0o750);
                 let output = render(&host);
-                let mut expected = link_refusal("/etc/sudoers.d");
-                expected.push(ancestor("/etc"));
+                let mut expected = vec![ancestor("/etc")];
                 expected.extend(planned("/etc/sudoers.d", "root:root", "00750"));
                 assert_eq!(continued(&dir_run(&output)), expected, "{output}");
                 assert_eq!(

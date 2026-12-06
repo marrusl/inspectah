@@ -46,10 +46,15 @@ mod manifest_parity {
     /// Required in both, compared byte for byte.
     const REQUIRED_FILES: [&str; 3] = ["Containerfile", "audit-report.md", "secrets-review.md"];
     /// Compared byte for byte when either side writes them.
-    const OPTIONAL_FILES: [&str; 2] = ["inspectah-users.ks", "inspectah-users.toml"];
+    const OPTIONAL_FILES: [&str; 3] = [
+        "inspectah-users.ks",
+        "inspectah-users.toml",
+        render::verify_base::VERIFY_BASE,
+    ];
     /// Every member under each is compared byte for byte.
-    const COMPARED_DIRS: [&str; 13] = [
+    const COMPARED_DIRS: [&str; 14] = [
         "config",
+        render::configtree::BASE_LINKS_DIR,
         "drop-ins",
         "quadlet",
         "flatpak",
@@ -1170,6 +1175,79 @@ mod manifest_parity {
             );
         }
         assert_parity("single host with a file context rule", &scan, &export);
+    }
+
+    /// Containerfile simplification spec § 11.1 "Both export paths": the
+    /// scan tarball and the untouched export stage the same
+    /// `verify-base.sh`, which the Containerfile copies in, and the same
+    /// `base-links/` tree for a file under a directory the base holds as a
+    /// link.
+    #[test]
+    fn verify_base_staged_in_both_exports() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut snap, _cache) = defaults_scan();
+        snap.config.get_or_insert_with(Default::default).files.push(
+            inspectah_core::types::config::ConfigFileEntry {
+                path: "/etc/linked/app.conf".into(),
+                content: "key = value\n".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+        );
+        snap.baseline
+            .as_mut()
+            .expect("the scan has a baseline")
+            .paths
+            .insert(
+                inspectah_core::types::destination::Destination::new("/etc/linked")
+                    .expect("a path"),
+                inspectah_core::baseline::BasePath::DirectoryLink {
+                    target: "/usr/share/linked".into(),
+                },
+            );
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir.path());
+        let export = export_untouched(&open(&scan), dir.path());
+        let (scan_members, export_members) = (members(&scan), members(&export));
+        for (tarball, members) in [(&scan, &scan_members), (&export, &export_members)] {
+            let Some(Member::File {
+                bytes: containerfile,
+                ..
+            }) = members.get("Containerfile")
+            else {
+                panic!("no Containerfile in {}", tarball.display());
+            };
+            let containerfile = String::from_utf8_lossy(containerfile);
+            assert!(
+                containerfile
+                    .lines()
+                    .any(|l| l == "COPY verify-base.sh /tmp/verify-base.sh"),
+                "{}: the Containerfile copies the script:\n{containerfile}",
+                tarball.display()
+            );
+            assert!(
+                matches!(
+                    members.get(render::verify_base::VERIFY_BASE),
+                    Some(Member::File { bytes, .. })
+                        if String::from_utf8_lossy(bytes).starts_with("#!/bin/bash\n")
+                ),
+                "{}: the script is staged",
+                tarball.display()
+            );
+            assert!(
+                members.contains_key("base-links/etc/linked/app.conf"),
+                "{}: the file under the base link is staged outside config/",
+                tarball.display()
+            );
+            assert!(!members.contains_key("config/etc/linked/app.conf"));
+        }
+        assert_eq!(
+            scan_members.get(render::verify_base::VERIFY_BASE),
+            export_members.get(render::verify_base::VERIFY_BASE),
+            "the two scripts are byte-equal"
+        );
+        assert_parity("single host with a base link", &scan, &export);
     }
 
     /// Opening a fleet changes no disposition: every row of the session's

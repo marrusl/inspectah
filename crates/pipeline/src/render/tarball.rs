@@ -10,7 +10,7 @@ use std::path::{Component, Path};
 use std::sync::LazyLock;
 use tar::Header;
 
-use super::configtree::{QUADLET_STAGING_DIR, validate_tarball_entry};
+use super::configtree::{BASE_LINKS_DIR, QUADLET_STAGING_DIR, validate_tarball_entry};
 use super::unmanaged::{PAYLOAD_MODE_BITS, is_unmanaged_payload};
 
 /// Regex for unsafe filename characters — replaced during hostname sanitization.
@@ -52,9 +52,11 @@ fn output_stamp_at(hostname: &str, at: time::OffsetDateTime) -> String {
 }
 
 /// The export directories whose files are written with the mode the image
-/// file gets: the config tree's two roots and the quadlet units'.
-/// Unmanaged payloads are the fourth ([`is_unmanaged_payload`]).
-const MODE_CARRYING_ROOTS: [&str; 3] = ["config", "drop-ins", QUADLET_STAGING_DIR];
+/// file gets: the config tree's two roots, the quadlet units', and the
+/// files left out under a base link, which keep their mode for the `COPY`
+/// a user writes for them. Unmanaged payloads are the fifth
+/// ([`is_unmanaged_payload`]).
+const MODE_CARRYING_ROOTS: [&str; 4] = ["config", "drop-ins", QUADLET_STAGING_DIR, BASE_LINKS_DIR];
 
 /// Whether `rel`, a path relative to the export root, is a file a writer
 /// staged with the image file's mode: an unmanaged payload, or a file

@@ -15,6 +15,7 @@
 //! - Flatpak manifests + provisioning service
 //! - Non-RPM env files
 
+use inspectah_core::baseline::BasePath;
 use inspectah_core::machine_state;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderError;
@@ -55,6 +56,12 @@ pub(crate) const QUADLET_DIR: &str = "/etc/containers/systemd";
 
 /// The export directory quadlet units are staged under, by file name.
 pub(crate) const QUADLET_STAGING_DIR: &str = "quadlet";
+
+/// The export directory that holds the files carried under a directory the
+/// base image has as a symbolic link ([`WithheldWhy::UnderBaseLink`]), at
+/// their destination path. No `COPY` reads it: a directory `COPY` onto the
+/// link would replace it with a directory holding only the copied files.
+pub const BASE_LINKS_DIR: &str = "base-links";
 
 /// The comment the kargs file opens with. Fixed text: nothing from the
 /// snapshot reaches a comment there.
@@ -122,6 +129,13 @@ pub enum WithheldWhy {
     /// held ([`UnmanagedFile::payload_not_in_inputs`]): the aggregate has
     /// no copy to ship (convergence spec § 6.2).
     PayloadNotInInputs,
+    /// `link`, a directory above the destination, is a symbolic link to
+    /// `target` in the base image (`baseline.paths`), so a directory
+    /// `COPY` would replace the link. The file is staged under
+    /// [`BASE_LINKS_DIR`] instead of the copied tree (containerfile
+    /// simplification spec § 7.5). `target` is the link's text as the
+    /// scan recorded it, absolute or relative.
+    UnderBaseLink { link: Destination, target: String },
 }
 
 /// How the collected unit a generated unit's name collides with is known
@@ -151,6 +165,7 @@ impl WithheldWhy {
             Self::UncheckedPayload { .. } => "UncheckedPayload",
             Self::LinkTargetCredential => "LinkTargetCredential",
             Self::PayloadNotInInputs => "PayloadNotInInputs",
+            Self::UnderBaseLink { .. } => "UnderBaseLink",
         }
     }
 
@@ -205,6 +220,11 @@ impl WithheldWhy {
             ),
             Self::LinkTargetCredential => LINK_TARGET_CREDENTIAL.to_owned(),
             Self::PayloadNotInInputs => PAYLOAD_NOT_IN_INPUTS.to_owned(),
+            Self::UnderBaseLink { link, target } => format!(
+                "{link} is a symbolic link to {target} in the base image, and a COPY into it \
+                 would replace the link; the file is in the build context under \
+                 {BASE_LINKS_DIR}/ and is not copied"
+            ),
         }
     }
 }
@@ -338,6 +358,10 @@ pub struct StagedWrites<'a> {
     pub withheld: Vec<(Destination, StagedFileKind, WithheldWhy)>,
     /// Offered files whose path is not a [`Destination`], as offered.
     pub refused: Vec<(StagedFileKind, String, PathError)>,
+    /// The writes withheld as [`WithheldWhy::UnderBaseLink`], each also
+    /// in `withheld`: [`write_config_tree`] stages them under
+    /// [`BASE_LINKS_DIR`], where no `COPY` reads them.
+    pub under_base_links: BTreeMap<Destination, StagedWrite<'a>>,
 }
 
 /// Validate that a filesystem path is safe: no traversal, no NUL bytes,
@@ -1147,9 +1171,41 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
                 .push((dest, source, WithheldWhy::ZeroLengthUnitFile));
             continue;
         }
+        if let Some((link, target)) = base_link_above(snap, &dest) {
+            out.withheld.push((
+                dest.clone(),
+                source,
+                WithheldWhy::UnderBaseLink {
+                    link,
+                    target: target.to_owned(),
+                },
+            ));
+            out.under_base_links
+                .insert(dest, StagedWrite { source, content });
+            continue;
+        }
         out.writes.insert(dest, StagedWrite { source, content });
     }
     out
+}
+
+/// The highest directory above `dest` that the base image holds as a
+/// symbolic link, and the link's recorded text. `None` without a
+/// baseline.
+fn base_link_above<'s>(
+    snap: &'s InspectionSnapshot,
+    dest: &Destination,
+) -> Option<(Destination, &'s str)> {
+    let paths = &snap.baseline.as_ref()?.paths;
+    let ancestors: Vec<Destination> =
+        std::iter::successors(dest.parent(), Destination::parent).collect();
+    ancestors
+        .into_iter()
+        .rev()
+        .find_map(|dir| match paths.get(&dir) {
+            Some(BasePath::DirectoryLink { target }) => Some((dir, target.as_str())),
+            _ => None,
+        })
 }
 
 /// Why an offered file is not in the export.
@@ -1435,6 +1491,19 @@ pub fn write_config_tree(
             .get(dest.as_str())
             .map_or(GENERATED_FILE_MODE, |m| u32::from(m.bits()));
         stager.write(&root, &rel, &write.content, mode)?;
+    }
+    // A file under a base link is staged where no COPY reads it, so the
+    // Containerfile's FIXME can say where it is (spec § 7.5).
+    for (dest, write) in &staged.under_base_links {
+        let mode = modes
+            .get(dest.as_str())
+            .map_or(GENERATED_FILE_MODE, |m| u32::from(m.bits()));
+        stager.write(
+            &output_dir.join(BASE_LINKS_DIR),
+            Path::new(dest.relative()),
+            &write.content,
+            mode,
+        )?;
     }
 
     // The kernel boot files: the kargs file is an offer of the decision
