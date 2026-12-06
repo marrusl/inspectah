@@ -157,16 +157,15 @@ When `/etc/systemd/system/default.target` links to a target with a unit file the
 
 #### What the export does with each state change
 
-The Containerfile writes the commands in a `# === Systemd Unit State ===` section after the configuration `COPY`, so each command runs after the files it names are in place. The default target comes first, then each verb is one `RUN` (`enable`, then `disable`, then `mask`), with every unit after `--`. A unit name is single-quoted only when the shell would otherwise change it, as it would the `\` in an escaped name such as `backup\x2djob.service`:
+The Containerfile writes the commands in a `# === Systemd Unit State ===` section after the configuration `COPY`, so each command runs after the files it names are in place. The commands are one `RUN`, joined by `&&`: the default target first, then `enable`, `disable` and `mask`, with every unit after `--`. The commands are plain: there is no test that the unit file exists, so if dnf does not install a package the host had, the build fails at the `systemctl` line that names its unit. A unit name is single-quoted only when the shell would otherwise change it, as it would the `\` in an escaped name such as `backup\x2djob.service`:
 
 ```dockerfile
 # === Systemd Unit State ===
-RUN systemctl set-default -- multi-user.target
-RUN systemctl enable -- \
-    httpd.service \
-    cockpit.socket
-RUN systemctl mask -- \
-    kdump.service
+RUN systemctl set-default -- multi-user.target \
+ && systemctl enable -- \
+        httpd.service \
+        cockpit.socket \
+ && systemctl mask -- kdump.service
 ```
 
 A command the export cannot reproduce is left out with a `# Omitted:` line naming the unit and the reason, and `refine` shows the same reason on the unit row:
@@ -288,17 +287,18 @@ On a package-mode host, `/var` directories exist because something created them.
 3. **RPM ownership.** A package owns the directory.
 4. **Unbacked.** None of the above. These are grouped into one Unbacked `/var` directory advisory.
 
-**Outcome at export.** The scan records what created each directory on the source host. The export then asks whether that creator reaches the image, and the `/var` summary in `refine` reports one of three outcomes per directory:
+**Outcome at export.** The scan records what created each directory on the source host. The export then asks whether that creator reaches the image, and the `/var` summary in `refine` reports one of four outcomes per directory:
 
 | Outcome | Meaning |
 |:--------|:--------|
 | `backed: creator carried by this export` | The creator (a package, a unit, or a tmpfiles.d fragment the export carries) will make the directory on the image. The export adds nothing. |
 | `unbacked: provisioned by this export` | Nothing the image carries creates the directory, so the export does. This includes a directory whose source-host creator the export drops, such as a fragment under `/run`. |
 | `backing unconfirmed` | The export can neither place the creator nor rule it out, for example when no baseline is known or no package owns the declaring fragment or unit. The export writes a FIXME and a commented line instead of guessing. |
+| `not provisioned: this export writes no rule for caches, dnf state, or paths the build deletes` | The directory is under `/var/cache` or `/var/lib/dnf`, or is a path the install `RUN` removes (`/var/log/dnf*`, `/var/log/hawkey.log`, `/var/log/rhsm`). The build and the services that use these fill them on their own, so the export writes no `d` line for them, whatever created them on the source host. |
 
-The summary row reads `all backed by tmpfiles.d, unit directives, or package ownership` when every directory is backed, and otherwise counts `unbacked` and `unconfirmed` directories separately.
+The summary row reads `all backed by tmpfiles.d, unit directives, or package ownership` when every directory is backed, and otherwise counts `unbacked`, `unconfirmed` and `not provisioned` directories separately.
 
-**Provisioning.** The export writes `config/usr/lib/tmpfiles.d/migrated-var.conf` with one `d` entry (path, mode, owner, group) per unbacked directory, and the Containerfile copies it to `/usr/lib/tmpfiles.d/`. A directory whose owner and mode the scan could not read gets a create-only line in the same file instead (`d <path> :0700 :root :root -`, where the `:` prefix applies each field only when the line creates the directory), with a row in the ownership notice. The owner and group fields name the account when the image creates it, and carry the number only for a directory-service account. A backing-unconfirmed directory gets a FIXME comment and a commented-out `d` line in both places.
+**Provisioning.** The export writes `config/usr/lib/tmpfiles.d/migrated-var.conf` with one `d` entry (path, mode, owner, group) per unbacked directory, except those under `/var/cache` or `/var/lib/dnf` and the paths the install `RUN` removes, and the Containerfile copies it to `/usr/lib/tmpfiles.d/`. A directory whose owner and mode the scan could not read gets a create-only line in the same file instead (`d <path> :0700 :root :root -`, where the `:` prefix applies each field only when the line creates the directory), with a row in the ownership notice. The owner and group fields name the account when the image creates it, and carry the number only for a directory-service account. A backing-unconfirmed directory gets a FIXME comment and a commented-out `d` line in both places.
 
 ---
 
@@ -493,7 +493,7 @@ PAM files and audit rules are not read here. They are Configuration Files entrie
 The Containerfile replays the custom file context rules you include as `semanage fcontext` commands, in the order the source host held them, so the image's own policy store carries them.
 
 - **Rule order.** `file_contexts.local` and `file_contexts.subs` list rules in insertion order, which is also the order the policy resolves overlapping local expressions. `semanage fcontext -l -C` prints the same table sorted by expression, which can change which rule wins, so it is the fallback only.
-- **Install step.** `semanage` is not in the bootc base, so the block first runs `dnf install -y policycoreutils-python-utils` and cleans the dnf cache in the same layer.
+- **Install step.** `semanage` comes from `policycoreutils-python-utils`. The RHEL 10 base has it. When the scanned base lacks it, as on RHEL 9, the package joins the main `dnf install` line with a one-line comment, and the block installs nothing itself.
 - **Replay.** Each rule removes its own key from the local store if present, then adds it, or modifies it when the target policy defines the key. A rule whose path the target already maps as an equivalence is skipped with a FIXME in the build output, because deleting its key would delete that equivalence. A rule that cannot be rendered safely becomes a `FIXME` comment instead of a command.
 - **`/var/srv` equivalence.** `/srv` is a symlink to `/var/srv` on the base image and the policy has no `/var/srv` alias, so when a rule needs it the block adds a `/var/srv` equivalence for `/srv`. The Containerfile comment says it was synthesized.
 - **No `restorecon`.** The block emits no `restorecon`. Labels for image content are computed when bootc pulls the image, from the image's own policy, so a rule only needs to be in the policy store. Data you restore into `/var` after deployment (`/var/srv` included) keeps the labels it arrived with, so run `restorecon -R` on it before starting the services that use it.

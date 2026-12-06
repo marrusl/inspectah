@@ -83,6 +83,9 @@ and `/var/cache` to a depth of two, and works out what creates each one
 on the image. A directory with an owner and mode that nothing in the
 image creates is listed in `config/usr/lib/tmpfiles.d/migrated-var.conf`,
 and the Containerfile copies that file to `/usr/lib/tmpfiles.d/`. A
+directory under `/var/cache` or `/var/lib/dnf`, or one the install `RUN`
+removes (`/var/log/dnf*`, `/var/log/hawkey.log`, `/var/log/rhsm`), gets no line
+at all: the build and its services fill those on their own. A
 directory whose owner and mode the scan could not read gets a
 create-only line in the same file instead, `d <path> :0700 :root :root -`:
 the `:` prefix applies each field only when the line creates the directory,
@@ -91,13 +94,12 @@ a row for it.
 The first lines of a fragment look like this:
 
 ```
-d /var/lib/dnf/repos 0755 root root -
 d /var/lib/systemd/timers 0755 root root -
 d /var/lib/containers/storage 0700 root root -
 d /var/lib/containers/cache 0700 root root -
 ```
 
-*Sample output from a RHEL 9.8 test host: the first four lines of
+*Sample output from a RHEL 9.8 test host: three lines of
 `config/usr/lib/tmpfiles.d/migrated-var.conf` in the extracted refine
 export (`tar xzf export.tar.gz`).* Later lines in the same file carry
 comments naming the creator on the source host and whether the export
@@ -111,9 +113,10 @@ The Containerfile writes the state changes the scan found under
 lines: a mask, an enabled or disabled unit whose state differs from its preset,
 and an enabled local unit whatever its preset. A unit at its preset is recorded
 in the snapshot's inventory and gets no command, with the two exceptions named
-under Shadowed units below. Each verb (`enable`, `disable`, `mask`) is one
-`RUN systemctl <verb> --` with one unit per line, ordered by unit kind and then
-name. Every `systemctl` line in the Containerfile comes from this one plan. The
+under Shadowed units below. The commands are one `RUN`, joined by `&&`, in
+the order `set-default`, `enable`, `disable`, `mask`. A verb with one unit puts
+it on the command's line; a verb with more puts each unit on its own line,
+ordered by unit kind and then name. Every `systemctl` line in the Containerfile comes from this one plan. The
 rules below decide what a line says. Refine shows the same reason on the unit's
 row.
 
@@ -129,31 +132,27 @@ command that would fail or do something the source host did not:
   image installs may need. A local unit has no owning package, and a shadowed
   unit follows its staged file, as below.
 
-**Commands that wait for their unit file.** A command for a vendor unit is
-written plain when the image certainly has its package: the base image ships
-it, or a Containerfile install line names it. When dnf may or may not install
-the package, the command runs only if the unit file is in the image. That
-happens for every package the image gets only because another package needs
-it, since the base image may already provide what that package needs: one
-an installed package requires, one of several packages that provide
-something an installed package needs, a package only a conditional
-dependency brings, a package another package only recommends or supplements
-(dnf skips one it cannot install), a package you include by hand in refine
-and the packages it needs, and, on a fleet, the packages a package only some
-hosts have needs. A timer's `enable` also waits for the file of the unit it starts
-when that unit comes from such a package. These commands follow the others
-in one `RUN`, under one comment, and the audit report lists them under its
-unit state changes:
+**Commands are plain.** A command for a unit that is not left out is written
+as `systemctl <verb> -- <unit>`, with no test of the unit file. A package the
+source host had is assumed to reach the image: the base image ships it, a
+Containerfile install line names it, or dnf installs it because another
+package needs it. If dnf does not bring a package, the build fails at the
+`systemctl` line that names its unit, and you remove the line or add the
+package. When the base image turns weak dependencies off
+(`install_weak_deps=False`), a comment above the install `RUN` says that
+packages the host had as weak dependencies may not reach the image. No RHEL
+base does today.
 
 ```dockerfile
-# dnf may or may not install the packages these units come from, so each
-# command runs only if the unit files it tests are in the image.
-RUN if [ -e /usr/lib/systemd/system/alt.service ]; then systemctl disable -- alt.service; fi && \
-    if [ -e /etc/systemd/system/report.service ]; then systemctl enable -- report.timer; fi
+RUN systemctl set-default -- multi-user.target \
+ && systemctl enable -- \
+        httpd.service \
+        nginx.service \
+ && systemctl disable -- cockpit.socket \
+ && systemctl mask -- \
+        bluetooth.service \
+        kdump.service
 ```
-
-A `mask` is always plain, since `systemctl mask` succeeds whether or not the
-unit exists.
 
 **Units the image needs.** A `disable` or `mask` of `bootc-*`, `ostree-*` or
 `systemd-remount-fs.service`, and a `mask` of `tmp.mount`, are never carried;

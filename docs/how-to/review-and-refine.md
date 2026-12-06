@@ -543,9 +543,9 @@ moves focus to the first match.
 The Storage view lists the `/var` directories the scan found as one
 collapsed summary row, titled with the directory count. The row's state text
 counts the directories this export does not back with a creator: "N
-unbacked", "M unconfirmed", or both ("N unbacked, M unconfirmed"), or "all
-backed by tmpfiles.d, unit directives, or package ownership" when there are
-none. Expand the row to see one line per
+unbacked", "M unconfirmed", "K not provisioned", or any of them together ("N
+unbacked, M unconfirmed"), or "all backed by tmpfiles.d, unit directives, or
+package ownership" when there are none. Expand the row to see one line per
 directory. Each line gives, in order:
 
 - The path
@@ -555,7 +555,9 @@ directory. Each line gives, in order:
   with the declaring unit in parentheses, "package-owned" with the package
   in parentheses, or "nothing declares it"
 - What the export does about it: "backed: creator carried by this export",
-  "unbacked: provisioned by this export", or "backing unconfirmed"
+  "unbacked: provisioned by this export", "backing unconfirmed", or "not
+  provisioned: this export writes no rule for caches, dnf state, or paths
+  the build deletes"
 
 Directories that need attention are listed first. Each unbacked or
 unconfirmed directory also gets its own row under the summary, showing its

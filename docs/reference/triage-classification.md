@@ -244,7 +244,7 @@ but "can the user decide it, and if not, why not".
 |---|---|---|---|
 | **Decided** | `"kind": "decided"` with `include`, an optional `reason` and `edited` | The row has an include control. `reason` is why the default is what it is, when a rule set it. `edited` is set once an operator changed the row. | Included findings reach the Containerfile and the config tree. Excluded ones do not. |
 | **Locked** | `"kind": "locked"` with a `reason` | The row shows a lock badge with the reason. No control. The stats bar counts it as excluded. | The item is on the host and never ships. |
-| **Informational** | `"kind": "informational"` with an optional `advisory` | The row shows an "Informational" badge, or a badge naming the row that owns the decision, and its advisory when it has one. No control. The stats bar counts it as "N informational", omitted at zero. | Shown for reference only. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `migrated-var.conf`, or a create-only line when the owner and mode were not recorded. Listed under "Advisories" in the audit report. |
+| **Informational** | `"kind": "informational"` with an optional `advisory` | The row shows an "Informational" badge, or a badge naming the row that owns the decision, and its advisory when it has one. No control. The stats bar counts it as "N informational", omitted at zero. | Shown for reference only. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `migrated-var.conf`, or a create-only line when the owner and mode were not recorded, except caches, dnf state and paths the build deletes. Listed under "Advisories" in the audit report. |
 
 The field is named `disposition` on every item type, and `tuned_disposition` on
 the kernel and boot section. No type carries a bare `include` flag, a `locked`
@@ -432,7 +432,7 @@ The Containerfile action depends on the item type:
 |---|---|
 | RPM package | `RUN dnf install -y <names>`, followed by `dnf clean all` |
 | Config file | `COPY config/<root>/ /<root>/`, one per top-level directory of the included files (for example `COPY config/etc/ /etc/`) |
-| Unit enable/disable/mask | `RUN systemctl enable -- unit ...`, then `disable`, then `mask`, each unit single-quoted only when its name needs it (a name holding `\`), in the `Systemd Unit State` section after the configuration `COPY`. A command the export cannot reproduce is an `# Omitted:` line with the reason instead |
+| Unit enable/disable/mask | One `RUN` joining `systemctl enable -- unit ...`, `disable` and `mask` with `&&`, each unit single-quoted only when its name needs it (a name holding `\`), in the `Systemd Unit State` section after the configuration `COPY`. A command the export cannot reproduce is an `# Omitted:` line with the reason instead |
 | Unit drop-in or full unit shadow | `COPY drop-ins/etc/systemd/system/ /etc/systemd/system/` |
 | Administrator's mount, automount or swap unit | No instruction: an advisory comment in the `Systemd Unit State` section. Its unit file is a config file |
 | Quadlet unit | `COPY quadlet/ /etc/containers/systemd/` |
@@ -442,7 +442,8 @@ The Containerfile action depends on the item type:
 | Scheduled task: an existing timer | No instruction of its own: a description. Its file is a config file or a unit drop-in row, and its state a unit row in the `Systemd Unit State` section |
 
 Locked and Informational findings produce no Containerfile line, apart from
-the unbacked `/var` directories the export provisions. That includes
+the unbacked `/var` directories the export provisions, apart from caches, dnf state
+and paths the build deletes. That includes
 firewall zones, NetworkManager connections, and loaded kernel modules: the
 Containerfile never runs `firewall-offline-cmd`.
 

@@ -83,11 +83,14 @@ RUN dnf install -y \
 ```
 
 The RPM is installed from the copied file by `dnf install`, in the same
-step as any package from a repository the host keeps disabled (see
+command as any package from a repository the host keeps disabled (see
 [A package from a disabled repository](#a-package-from-a-disabled-repository)),
 so dnf resolves the two together whichever depends on the other. That
-step runs before the main `dnf install` list and before any
-`systemctl` line.
+command is one of the commands of the Containerfile's single install `RUN`,
+which ends with one cleanup. It runs before the main `dnf install` list in
+that `RUN` and before any `systemctl` line. When the Containerfile
+installs other packages, the `RUN` stands under the last package section,
+after every `COPY` it needs.
 
 The scan tarball, and refine before you include the package, show the
 lines commented out:
@@ -149,8 +152,8 @@ still holds in this export:
 - No repo file or key the package itself owns was dropped.
 
 When all of that holds, the package installs by name in its own
-`dnf install` step, ahead of the main package list, with a comment saying
-why. This is the block from the scan on the RHEL 9.8 host:
+`dnf install` command, ahead of the main package list in the install `RUN`,
+with a comment saying why. This is the block from the scan on the RHEL 9.8 host:
 
 ```dockerfile
 # === Repo-enabling packages (1) ===
@@ -316,15 +319,15 @@ the package was installed from it on purpose. When the export carries
 that `.repo` file, the disabled section in it defines a `baseurl`,
 `metalink` or `mirrorlist`, and the export carries every
 `gpgkey=file://` key the section names, the package installs from that
-repository in its own step, with the repository enabled for that step
-only. Packages from several disabled repositories share the step, which
-then enables each of those repositories, and so do the cached and
+repository in its own `dnf install` command, with the repository enabled for
+that command only. Packages from several disabled repositories share the
+command, which then enables each of those repositories, and so do the cached and
 uploaded RPMs installed from file, so a package in any of them can
 depend on a package in another:
 
 ```dockerfile
 # === Packages from repos disabled on the source host (1) ===
-# 'epel-cisco-openh264' is disabled on the source host (enabled=0); enabled for this install only.
+# 'epel-cisco-openh264' is disabled on the source host (enabled=0); the install RUN enables it for these packages only.
 RUN dnf install -y --enablerepo=epel-cisco-openh264 \
     openh264 \
     && dnf clean all \
@@ -332,15 +335,15 @@ RUN dnf install -y --enablerepo=epel-cisco-openh264 \
 ```
 
 When CodeReady Builder is carried, its `--enablerepo` flags are on this
-step too. The package does not appear in the main `dnf install` list,
+command too. The package does not appear in the main `dnf install` list,
 the repo-less block or the manual follow-up. A package that a package
 you installed yourself on the source host needed there is named in this
-step even when refine starts it excluded or you exclude it, because the
-step that installs the package needing it does not enable this
+command even when refine starts it excluded or you exclude it, because the
+command that installs the package needing it does not enable this
 repository. A package that was installed as a dependency and that you
 include in refine gets no such help: when what it needs comes only from
-this repository, the build cannot install it. The step runs before
-the `dnf group install` and the main `dnf install` list, so a package in
+this repository, the build cannot install it. The command runs before
+the `dnf group install` and the main `dnf install` list in the same `RUN`, so a package in
 either can depend on it. Refine treats it the same
 way: it is not pre-excluded, so an untouched export installs it exactly
 as the scan tarball does.

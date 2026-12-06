@@ -55,3 +55,20 @@ rows. How to take a time and what each row needs is in
 | 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 0.20 | Untouched export of the no-drift aggregate. Two runs, 0.20 and 0.19. Tarball 0.38 MB. |
 | 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 1.36 | Untouched export of the drifted aggregate. Two runs, 1.39 and 1.34. Tarball 11.8 MB. |
 | 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 1.26 | Untouched export of the drifted aggregate. Two runs, 1.27 and 1.25. Tarball 11.8 MB. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 79 | driftify `standard`. The scan read its base facts from `rhel9/rhel-bootc:latest`, which was RHEL 9.9, not the guest's 9.8. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 112 | driftify `standard` plus the gate B host A changes. Base facts from `rhel10/rhel-bootc:latest`, RHEL 10.3. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 78 | Ownership fixture (`testdata/real-host/ownership/apply.sh success` and extras), pass 1. Pass 2 took 80. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 49 | Ownership fixture, pass 1. Pass 2 took 50. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `base pull` | 52 | Cold pull of `rhel9/rhel-bootc:latest`. Two pulls, 52 and 75. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `base pull` | 18 | Cold pull of `rhel10/rhel-bootc:latest`. Two pulls, 18 and 24. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `podman build` | 436 | Containerfile from the `standard` scan above, as root, `--network=host`. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `podman build` | 364 | Containerfile from the gate B scan above, as root, `--network=host`. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `podman build` | 192 | Ownership fixture, pass 1. Pass 2, plain scan, took 171. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `podman build` | 154 | Ownership fixture, pass 1. Pass 2, plain scan, took 133. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `podman build` | 140 | Ownership fixture refined export with the package that declares its account only in sysusers.d included. The build failed: on a base whose rpm is older than 4.19 the Containerfile did not create that account. Fixed on main afterwards (the Containerfile now runs `systemd-sysusers` on the package's file). The time is to the failure. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `podman build` | 159 | Same refined export; it built. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `inspectah build` | 206 | `--no-cache`, plain ownership scan. The refined export was not built this way. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `inspectah build` | 161 | `--no-cache`, plain ownership scan. The refined export took 188. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `to-existing-root` | 84 | `bootc install to-existing-root` of the `standard` image, to a booted host. The ownership image took 47. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `to-existing-root` | 49 | Gate B image, same method. The ownership image took 30. |
+| 2026-12-06 | `65e75707` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `composefs to-disk` | 25 | `bootc install to-disk --composefs-backend --via-loopback` of the gate B image onto a sparse file. The ownership probe took 18. Read from the disk, not booted. |
