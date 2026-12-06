@@ -1581,18 +1581,29 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Resolve an account by name: a local account (step 4), a system
-    /// account (step 5), a directory account (step 6), or a name the host
-    /// did not know (step 7). `id` is the recorded id, when a path
-    /// records one. A recorded `Directory` source is read first, so a
-    /// directory account is never resolved as local (convergence spec
-    /// § 6.10, decision 16).
+    /// Resolve an account by name, in § 7.3's decision order: what the
+    /// base or a package creates comes first, for every account; then a
+    /// local account (step 4), a system account (step 5), a directory
+    /// account (step 6), or a name the host did not know (step 7). `id`
+    /// is the recorded id, when a path records one. A recorded
+    /// `Directory` source is read before the local arm, so a directory
+    /// account is never resolved as local (convergence spec § 6.10,
+    /// decision 16).
     fn resolve_name(
         &mut self,
         namespace: Namespace,
         name: &AccountName,
         id: Option<u32>,
     ) -> Subject {
+        // A non-root name a fleet left unpinned can keep 0 as its id; it
+        // is resolved by name, never as root.
+        let recorded = id.or_else(|| self.host_id(namespace, name));
+        if recorded == Some(0) && !self.unpinned(namespace, name) {
+            return Subject::Root;
+        }
+        if let Some(plan) = self.created_elsewhere(namespace, name) {
+            return self.note(namespace, name, plan);
+        }
         if self.is_local(namespace, name) {
             return self.resolve_local(namespace, name, id);
         }
@@ -1612,7 +1623,6 @@ impl<'a> Resolver<'a> {
                     let id = id.unwrap_or(user.uid);
                     let unpinned = section.user_unpinned(name);
                     match (id, user.source) {
-                        (0, _) if !unpinned => Subject::Root,
                         (_, AccountSource::Directory) if unpinned => self.note(
                             namespace,
                             name,
@@ -1636,7 +1646,6 @@ impl<'a> Resolver<'a> {
                     let id = id.unwrap_or(group.gid);
                     let unpinned = section.group_unpinned(name);
                     match (id, group.source) {
-                        (0, _) if !unpinned => Subject::Root,
                         (_, AccountSource::Directory) if unpinned => self.note(
                             namespace,
                             name,
@@ -1852,30 +1861,28 @@ impl<'a> Resolver<'a> {
         plan
     }
 
-    /// Plan a system user and the subject it places: the base, then its
-    /// creating package, then a declaration, which needs its primary
-    /// group to exist when `systemd-sysusers` runs.
+    /// Plan a system user nothing else creates ([`Self::resolve_name`]
+    /// has ruled out the base and a package) and the subject it places:
+    /// a declaration, which needs its primary group to exist when
+    /// `systemd-sysusers` runs.
     fn system_user(&mut self, name: &AccountName, user: &'a HostUser) -> Subject {
         if let Some(plan) = self.accounts.get(&(Namespace::User, name.clone())) {
             return plan.subject(name);
         }
-        let plan = match self.created_elsewhere(Namespace::User, name) {
-            Some(plan) => plan,
-            None => match self.declare_user(name, user) {
-                Ok(plan) => plan,
-                Err(why) => {
-                    self.row(NoticeRow::Uncreatable {
+        let plan = match self.declare_user(name, user) {
+            Ok(plan) => plan,
+            Err(why) => {
+                self.row(NoticeRow::Uncreatable {
+                    name: name.clone(),
+                    why: why.clone(),
+                });
+                AccountPlan::Fallback {
+                    cause: FallbackCause::Uncreatable {
                         name: name.clone(),
-                        why: why.clone(),
-                    });
-                    AccountPlan::Fallback {
-                        cause: FallbackCause::Uncreatable {
-                            name: name.clone(),
-                            why,
-                        },
-                    }
+                        why,
+                    },
                 }
-            },
+            }
         };
         self.note(Namespace::User, name, plan)
     }
@@ -1894,22 +1901,34 @@ impl<'a> Resolver<'a> {
         else {
             return Err(Uncreatable::PrimaryGroupUnnamed);
         };
-        if self.is_local(Namespace::Group, primary) {
-            return Err(Uncreatable::PrimaryGroupLocal {
-                group: primary.clone(),
-                scope: self.scope,
-            });
-        }
-        let group = self.section.and_then(|s| s.groups.get(primary));
-        let group_unpinned = self.unpinned(Namespace::Group, primary);
-        let gid = match group {
-            Some(GroupLookup::Found(g)) if g.source == AccountSource::Directory => {
-                return Err(Uncreatable::PrimaryGroupDirectory(primary.clone()));
+        // The group is planned in § 7.3's order too: the base or a
+        // package before the local and directory arms.
+        let group_plan = match self.created_elsewhere(Namespace::Group, primary) {
+            Some(plan) => self
+                .accounts
+                .entry((Namespace::Group, primary.clone()))
+                .or_insert(plan)
+                .clone(),
+            None => {
+                if self.is_local(Namespace::Group, primary) {
+                    return Err(Uncreatable::PrimaryGroupLocal {
+                        group: primary.clone(),
+                        scope: self.scope,
+                    });
+                }
+                let group = self.section.and_then(|s| s.groups.get(primary));
+                let group_unpinned = self.unpinned(Namespace::Group, primary);
+                let gid = match group {
+                    Some(GroupLookup::Found(g)) if g.source == AccountSource::Directory => {
+                        return Err(Uncreatable::PrimaryGroupDirectory(primary.clone()));
+                    }
+                    Some(GroupLookup::Found(g)) => (!group_unpinned).then_some(g.gid),
+                    Some(GroupLookup::NotFound) | None => Some(*primary_gid),
+                };
+                self.system_group(primary, gid)
             }
-            Some(GroupLookup::Found(g)) => (!group_unpinned).then_some(g.gid),
-            Some(GroupLookup::NotFound) | None => Some(*primary_gid),
         };
-        match self.system_group(primary, gid) {
+        match group_plan {
             AccountPlan::PackageCreates { package }
             | AccountPlan::CreatorNotInImage { package } => {
                 return Err(Uncreatable::PrimaryGroupFromPackage {
@@ -2161,7 +2180,14 @@ impl<'a> Resolver<'a> {
         match subject {
             Subject::Root | Subject::Fallback(_) => BlockAccount::Root,
             Subject::ByNumber { id, .. } => BlockAccount::Number(*id),
-            Subject::ByName(name) if self.image && self.is_local(namespace, name) => {
+            // Only an account the users block creates: a local name the
+            // base or a package already creates is in the image by name.
+            Subject::ByName(name)
+                if matches!(
+                    self.accounts.get(&(namespace, name.clone())),
+                    Some(AccountPlan::ImageDelivered)
+                ) =>
+            {
                 let (id, created) = match namespace {
                     Namespace::User => (
                         self.users_block.fixed_uid(name.as_str()),

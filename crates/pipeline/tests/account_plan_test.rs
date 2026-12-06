@@ -274,6 +274,19 @@ impl Fixture {
         self.config_owned(path, "key = value\n", recorded(owner, group, 0o640))
     }
 
+    /// A recorded directory `owner` and `group` own, at `0750`: a carried
+    /// file under it puts it in the plan.
+    fn dir(mut self, path: &str, owner: AccountRef, group: AccountRef) -> Self {
+        self.section().paths.insert(
+            Destination::new(path).expect("a path"),
+            PathRecord::Directory {
+                host: recorded(owner, group, 0o750),
+                clamp: None,
+            },
+        );
+        self
+    }
+
     /// The file `appsvc` and `appgrp` own.
     fn appsvc_file(self) -> Self {
         self.file(
@@ -449,12 +462,21 @@ impl Export {
 
     /// The `chown -h` words that name `path`.
     fn chown_of(&self, path: &str) -> Option<String> {
-        self.containerfile.lines().find_map(|line| {
-            let rest = line.split("chown -h ").nth(1)?;
-            let mut words = rest.trim_end_matches(" \\").split(' ');
-            let pair = words.next()?;
-            words.any(|w| w == path).then(|| pair.to_string())
-        })
+        self.chowns_of(path).into_iter().next()
+    }
+
+    /// The `chown -h` words of every line that names `path`: the
+    /// directory block's and the ownership block's.
+    fn chowns_of(&self, path: &str) -> Vec<String> {
+        self.containerfile
+            .lines()
+            .filter_map(|line| {
+                let rest = line.split("chown -h ").nth(1)?;
+                let mut words = rest.trim_end_matches(" \\").split(' ');
+                let pair = words.next()?;
+                words.any(|w| w == path).then(|| pair.to_string())
+            })
+            .collect()
     }
 
     /// No declaration anywhere: no `sysusers/`, no `COPY` of it, no
@@ -831,6 +853,155 @@ fn primary_group_from_package_falls_back() {
         "{}",
         e.audit
     );
+}
+
+// ── Decision order ──────────────────────────────────────────────────
+
+/// A local user and its group the base already holds plan `InBase`
+/// before the local arm: chowned by name everywhere, the directory block
+/// included, with no numeric check and no fallback, under either
+/// delivery.
+#[test]
+fn local_account_in_base_plans_in_base() {
+    for image in [false, true] {
+        let mut f = Fixture::new()
+            .appuser()
+            .base_user("appuser", APPUSER_ID)
+            .base_group("appgroup", APPUSER_ID)
+            .dir(
+                "/etc/appuser",
+                named("appuser", APPUSER_ID),
+                named("appgroup", APPUSER_ID),
+            )
+            .file(
+                "/etc/appuser/app.conf",
+                named("appuser", APPUSER_ID),
+                named("appgroup", APPUSER_ID),
+            );
+        if image {
+            f = f.image_delivery();
+        }
+        let e = f.export();
+        let case = if image { "image" } else { "provisioning" };
+        e.assert_declares_nothing(case);
+        for path in ["/etc/appuser", "/etc/appuser/app.conf"] {
+            let chowns = e.chowns_of(path);
+            assert!(
+                !chowns.is_empty() && chowns.iter().all(|c| c == "appuser:appgroup"),
+                "{case} {path}: {chowns:?}\n{}",
+                e.containerfile
+            );
+        }
+        assert!(
+            !e.verify().contains("check_account "),
+            "{case}: {}",
+            e.verify()
+        );
+        assert!(!e.audit.contains("not delivered"), "{case}: {}", e.audit);
+    }
+}
+
+/// A directory-service account the base holds plans `InBase`: chowned by
+/// name, never by number, and nothing checks its id.
+#[test]
+fn directory_account_in_base_plans_in_base() {
+    let e = Fixture::new()
+        .directory_user("diruser", "dirusers", DIRUSER_ID)
+        .base_user("diruser", DIRUSER_ID)
+        .base_group("dirusers", DIRUSER_ID)
+        .file(
+            "/etc/diruser.conf",
+            named("diruser", DIRUSER_ID),
+            named("dirusers", DIRUSER_ID),
+        )
+        .export();
+    e.assert_declares_nothing("directory InBase");
+    assert_eq!(
+        e.chown_of("/etc/diruser.conf").as_deref(),
+        Some("diruser:dirusers"),
+        "{}",
+        e.containerfile
+    );
+    assert!(!e.verify().contains("check_account "), "{}", e.verify());
+}
+
+/// A local user and group whose names a package in the install set
+/// declares in its sysusers.d file plan `PackageCreates`: chowned by
+/// name, no numeric check.
+#[test]
+fn local_account_created_by_package_plans_package_creates() {
+    let e = Fixture::new()
+        .appuser()
+        .declared_by(true, "appuser", "appuser.conf")
+        .declared_by(false, "appgroup", "appuser.conf")
+        .package(
+            "appuser-server",
+            &["/usr/lib/sysusers.d/appuser.conf"],
+            Reach::Installed,
+        )
+        .file(
+            "/etc/appuser.conf",
+            named("appuser", APPUSER_ID),
+            named("appgroup", APPUSER_ID),
+        )
+        .export();
+    e.assert_declares_nothing("local PackageCreates");
+    assert_eq!(
+        e.chown_of("/etc/appuser.conf").as_deref(),
+        Some("appuser:appgroup"),
+        "{}",
+        e.containerfile
+    );
+    assert!(!e.verify().contains("check_account "), "{}", e.verify());
+}
+
+/// A builder step a case adds to its fixture.
+type Step = fn(Fixture) -> Fixture;
+
+/// A system user's primary group is checked in the same order: a local
+/// or directory group the base holds is `InBase`, so the user is
+/// declared in it rather than falling back.
+#[test]
+fn primary_group_in_base_declares_user() {
+    let cases: [(&str, Step); 2] = [
+        ("local", |f| {
+            f.local_user("appuser", APPUSER_ID, "appgroup", APPUSER_ID)
+        }),
+        ("directory", |f| {
+            f.host_group("appgroup", APPUSER_ID, AccountSource::Directory)
+        }),
+    ];
+    for (case, group) in cases {
+        let e = group(Fixture::new())
+            .host_user(
+                "appsvc",
+                APPSVC_UID,
+                "appgroup",
+                APPUSER_ID,
+                AccountSource::LocalFiles,
+            )
+            .base_group("appgroup", APPUSER_ID)
+            .file(APPSVC_FILE, named("appsvc", APPSVC_UID), named("root", 0))
+            .export();
+        assert_eq!(
+            e.sysusers.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["00-appsvc.conf"],
+            "{case}: {}",
+            e.containerfile
+        );
+        assert!(
+            e.sysusers["00-appsvc.conf"]
+                .ends_with("u appsvc 975:appgroup \"appsvc\" /var/lib/appsvc\n"),
+            "{case}: {}",
+            e.sysusers["00-appsvc.conf"]
+        );
+        assert_eq!(
+            e.chown_of(APPSVC_FILE).as_deref(),
+            Some("appsvc:root"),
+            "{case}: {}",
+            e.containerfile
+        );
+    }
 }
 
 /// A provisioned user with a numeric `chown` is checked by id; one named
