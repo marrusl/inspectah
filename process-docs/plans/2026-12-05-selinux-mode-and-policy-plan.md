@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust (serde, insta, proptest), the mock executor, a pure-Rust bzip2 decoder.
 
-**Spec:** `process-docs/specs/proposed/2026-12-05-selinux-mode-and-policy.md`, approved by Mark Russell 2026-12-05 at `aea64c3e`. Section (§) and decision (1 to 27) numbers are the spec's. It builds on `process-docs/specs/proposed/2026-12-05-containerfile-simplification.md` ("the Containerfile spec"), and takes over from it where its § 2 table says. The symbol name is the identifier; line numbers were read at `aea64c3e`.
+**Spec:** `process-docs/specs/proposed/2026-12-05-selinux-mode-and-policy.md`, approved by Mark Russell 2026-12-05 at `aea64c3e`. Section (§) and decision (1 to 27) numbers are the spec's. It builds on `process-docs/specs/implemented/2026-12-05-containerfile-simplification.md` ("the Containerfile spec"), and takes over from it where its § 2 table says. The symbol name is the identifier; line numbers were read at `aea64c3e`.
 
 ## Order between the two plans
 

@@ -35,6 +35,7 @@ Implementers ran the work and never came back to tick them.
 | [2026-10-27-refine-ui-fixup-phase-0.md](2026-10-27-refine-ui-fixup-phase-0.md) | Executed (phase 0 only) | 2026-11-04 |
 | [2026-11-13-unified-systemd-units-plan.md](2026-11-13-unified-systemd-units-plan.md) | Executed (phases 1 to 5) | 2026-11-16 |
 | [2026-11-16-systemd-units-refine-section-plan.md](2026-11-16-systemd-units-refine-section-plan.md) | Executed | 2026-11-17 |
+| [2026-12-05-containerfile-simplification-plan.md](2026-12-05-containerfile-simplification-plan.md) | Executed | 2026-12-06 |
 | [crates-reorganization.md](crates-reorganization.md) | Executed | 2026-11-04 |
 
 ## Reading the classifications

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-05 |
-| Status | Proposed. The decisions in § 4.1 are Mark Russell's (2026-12-05). Each item in § 4.2 is proposed, for Mark to confirm. |
+| Status | Implemented on inspectah main: Landing A `4dcfc39f..1479159f`; Landing B `1479159f..65e75707`; the real-host fix for accounts declared only in sysusers.d `dc103b26..0bfa8ddc`; docs, CHANGELOG and skills `0bfa8ddc..314ea325`. The decisions in § 4.1 are Mark Russell's (2026-12-05). The items in § 4.2 were implemented as proposed. |
 | Release | 0.9.1-beta.1 (the tag waits on this spec, 2026-12-05). |
 | Scope | What the generated Containerfile writes for accounts, ownership, directory links, unit state, SELinux lines and the base image tag; the new facts the scan reads from the base image container it already starts, and the snapshot fields only the removed blocks read; one new build-context script, `verify-base.sh`; the readability rewrite of `selinux/apply-file-contexts.sh`; how `RUN` lines are grouped; a user docs page on update size and rechunking. |
 | Out of scope | The `--in-place` scan mode (§ 14.1). SELinux mode (§ 14.2). The target image chooser, presets, EUS and ELCP images (§ 14.3). Scan-time dnf resolution (decision 10). Any chunkah flag (decision 11). |
@@ -790,7 +790,7 @@ Rough counts from reading the files at `82a549ef`; test code changes at least as
 | `render/ownership.rs` | `SystemAccount` and the plan's `create` list, `declared`, `SysusersOverride`, `NumericGuard` and `guard`, `DirectoryHolder`, most of `FirstLayerCause`, `BlockDirectory`, `BlockEntry`, `DirectoryBlock`, `directory_block`, most of `Holders`. `EarlyCopies` and `early_copy_makes` stay for the first-writer order, and `block_account` with `BlockAccount` and the `LateAccount` row for directory commands that run before an account exists (§ 7.4). Replaced by `AccountPlan`, `DirectoryPlan` and `FileLine` | 850 out of 2,344 non-test, 270 in |
 | `render/ownership_notice.rs` | The `created_accounts`, `required_accounts` and `sysusers` notice groups, merged into one group reading `AccountPlan`; the `RefusedSysusersFile` row | 200 out, 80 in |
 | `core/src/types/ownership.rs`, `collect/src/accounts.rs`, `core/src/accounts.rs`, `core/src/aggregate/ownership.rs` | The schema removals of § 6.5: `SysusersDeclaration`, `SysusersFile`, `SysusersFileName`, `SysusersFileNameError`, `SysusersId`, `HostUser::shell`; the collector's id parse (`user_line_id`, `plain_id`) and its `Refused` branch; the id half of `declaration_key` | 150 out, 10 in |
-| `render/unit_plan.rs` | The guarded tier: `PresenceDecision`'s guarded outcome, `GUARDED_COMMANDS_COMMENT`, `guarded_command`, the `possible` set in `Presence`, the `guard` accessors; `trigger_presence` keeps only its decline cases | 250 |
+| `render/unit_plan.rs` | The guarded tier: `PresenceDecision`'s guarded outcome, `GUARDED_COMMANDS_COMMENT`, `guarded_command`, the `certain` set in `Presence`, the `guard` accessors; `trigger_presence` keeps only its decline cases | 250 |
 | `render/selinux.rs` | Unconditional `INSTALL_PRECONDITION`, `count_paragraph`, `replay_paragraph`, `symlink_paragraph`, `VAR_SYMLINKED_TOPLEVELS`, `BASE_VAR_SYMLINKS`. The script generator is rewritten | 150 out, similar in |
 | `core/src/baseline.rs` | `RHEL_BOOTC_MIN` and the RHEL clamp in `resolve_from_os_release` | 20 |
 | `core/src/types/system.rs` | `MigrationContext`, `MigrationKind`, `target_major_version` and their tests (§ 7.1) | 150 |

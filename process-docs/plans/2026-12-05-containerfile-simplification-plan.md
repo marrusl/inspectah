@@ -1,5 +1,14 @@
 # Containerfile Simplification Implementation Plan
 
+> ## Executed (2026-12-06)
+>
+> **Checkbox state below is not evidence.** Classified from the tree:
+> - Merged to `main`: Landing A `4dcfc39f..1479159f`; Landing B
+>   `1479159f..65e75707`; the real-host fix for accounts declared only in
+>   sysusers.d `dc103b26..0bfa8ddc`; docs, CHANGELOG and skills
+>   `0bfa8ddc..314ea325`.
+> - The spec is in `process-docs/specs/implemented/`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every code task is test-first: write the failing test the task names, run it and see it fail for the stated reason, then implement.
 
 **Goal:** the scan reads the base image's release, accounts, directories and weak-dependency setting in the baseline container it already starts, and the Containerfile uses those facts to write plain lines: no guard loops, no `awk`, no account, sysusers or directory block, with one `verify-base.sh` that checks the few facts a changed base would break silently.
@@ -8,7 +17,7 @@
 
 **Tech Stack:** Rust (serde, insta, proptest), the mock executor, bash for the rendered script and its stub-root tests.
 
-**Spec:** `process-docs/specs/proposed/2026-12-05-containerfile-simplification.md`, approved by Mark Russell 2026-12-05 at `ebe2bc03`. The spec is the contract: section (§), decision (1 to 19) and proposal (A to L) numbers are the spec's. Read it with `process-docs/specs/proposed/2026-12-05-selinux-mode-and-policy.md`, which replaces part of it (below). The symbol name is the identifier; line numbers were read at `aea64c3e`.
+**Spec:** `process-docs/specs/implemented/2026-12-05-containerfile-simplification.md`, approved by Mark Russell 2026-12-05 at `ebe2bc03`. The spec is the contract: section (§), decision (1 to 19) and proposal (A to L) numbers are the spec's. Read it with `process-docs/specs/proposed/2026-12-05-selinux-mode-and-policy.md`, which replaces part of it (below). The symbol name is the identifier; line numbers were read at `aea64c3e`.
 
 ## Order between the two plans
 
@@ -557,7 +566,7 @@ Hosts: the rhel9 (9.8) and rhel10 (10.2) test VMs, reverted to their clean snaps
 
 ### Task 18: Move the spec to implemented
 
-- [ ] **Step 1:** `git mv process-docs/specs/proposed/2026-12-05-containerfile-simplification.md process-docs/specs/implemented/`; set its Status to implemented with the landing commits; replace `in this directory` in the SELinux spec's Inputs row with the new path; `grep -rn "specs/proposed/2026-12-05-containerfile" process-docs docs` returns nothing.
+- [ ] **Step 1:** `git mv` the spec from `process-docs/specs/proposed/` to `process-docs/specs/implemented/`; set its Status to implemented with the landing commits; replace `in this directory` in the SELinux spec's Inputs row with the new path; a recursive grep of `process-docs` and `docs` for the old proposed path returns nothing.
 - [ ] **Step 2:** Add this plan's marker and a row to `process-docs/plans/README.md`, in the existing marker form.
 - [ ] **Step 3: Commit** (docs-only) `docs(specs): move the Containerfile simplification spec to implemented`.
 
