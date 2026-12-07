@@ -378,6 +378,33 @@ lists in `crates/core/src/aggregate/mod.rs`:
   engine and the web adapter see nothing from the new section until you
   wire it into each.
 
+### Host counts: tell "read nothing" from "found nothing"
+
+A fleet's section coverage counts a host only when its section read
+something. The check is the host's entry in `section_checkers`, in
+`compute_section_host_counts` in `crates/core/src/aggregate/mod.rs`.
+Your section has to give that check something true to test, in one of
+two ways:
+
+- **Store no section unless the primary read succeeded.** The collector
+  returns `None` when it could read nothing, and the plain
+  `s.firewall.is_some()` entry is correct.
+- **Keep the section after failed reads, and say so in its data.** Add an
+  `any_read()` method to the section type that is false when every
+  primary read failed, and make the entry
+  `s.firewall.as_ref().is_some_and(|s| s.any_read())`.
+  `SelinuxSection::any_read` in `crates/core/src/types/selinux.rs` and
+  `KernelBootSection::any_read` in `crates/core/src/types/kernelboot.rs`
+  are the models.
+
+Do not keep an empty section after failed reads that looks the same as a
+successful read that found nothing. A few existing sections do: their
+failed-read section holds the same data as a host with nothing of that
+kind, so the check has nothing to tell them apart by, and they are always
+counted. The doc comment on `compute_section_host_counts` lists them and
+explains each. That list records a known gap to close, not a pattern to
+follow, so a new section does not join it.
+
 ## Step 8: Write tests
 
 Use the `MockExecutor` to test your inspector without running real
@@ -469,7 +496,8 @@ Before submitting your PR:
 - [ ] Snapshot field added, and the `route_section` arm added
 - [ ] `merge_*_sections` added and called for aggregation, and the
       section added to `section_checkers` in
-      `compute_section_host_counts`
+      `compute_section_host_counts`, with an `any_read()` check if the
+      section is kept after failed reads (Step 7)
 - [ ] Tests written using `MockExecutor`
 - [ ] `cargo test --workspace` passes
 - [ ] `cargo clippy --workspace --all-targets -- -D clippy::all` clean
