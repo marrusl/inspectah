@@ -7,6 +7,7 @@
 //! returns. The comment text is the spec's, written out here rather than
 //! read from the renderer.
 
+use inspectah_core::aggregate::merge::merge_selinux_modules;
 use inspectah_core::baseline::{BaseModule, BasePath, BaseSelinux, PortLabelKey};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
@@ -14,7 +15,7 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::selinux::{
     CilDigest, DisabledModule, FcontextFileType, FcontextSource, HostSelinuxMode, LocalModule,
     ModuleName, ModuleOrigin, ModuleVariant, SelinuxBoolean, SelinuxBooleanConflict,
-    SelinuxContext, SelinuxMode, SelinuxModes, SelinuxModuleConflict,
+    SelinuxContext, SelinuxMode, SelinuxModes, SelinuxModuleConflict, SelinuxSection,
 };
 use inspectah_pipeline::render::containerfile::render_containerfile;
 use inspectah_pipeline::render::render_all;
@@ -1215,6 +1216,98 @@ fn redacted_module_not_loaded() {
             name: "myapp".into()
         }]
     );
+}
+
+/// R18 on imported snapshots: hosts whose module CIL holds a redaction
+/// placeholder, each flagged `redacted: false`, merge into a conflict
+/// whose variants are all redacted, directly and through a re-merge. The
+/// render then gives the redaction comment, not a fleet conflict FIXME.
+#[test]
+fn imported_redacted_conflict_renders_as_redacted() {
+    // (case, CIL on web1, web2, web3), every module flagged `redacted: false`
+    let cases = [
+        (
+            "numbered token",
+            [
+                "(type a_t)\n; password=REDACTED_PASSWORD_1\n",
+                "(type a_t)\n; password=REDACTED_PASSWORD_2\n",
+                "(type a_t)\n; password=REDACTED_PASSWORD_3\n",
+            ],
+        ),
+        (
+            "URL mask",
+            [
+                "(type a_t)\n; https://deploy:[REDACTED]@web1.example.com\n",
+                "(type a_t)\n; https://deploy:[REDACTED]@web2.example.com\n",
+                "(type a_t)\n; https://deploy:[REDACTED]@web3.example.com\n",
+            ],
+        ),
+    ];
+    for (case, cils) in cases {
+        let host_sections: Vec<SelinuxSection> = cils
+            .iter()
+            .map(|cil| SelinuxSection {
+                custom_modules: vec![permissive_module("myapp", cil)],
+                ..Default::default()
+            })
+            .collect();
+        let [web1, web2, web3] = &host_sections[..] else {
+            unreachable!("three hosts")
+        };
+
+        let direct = merge_selinux_modules(
+            &[
+                (Some("web1"), web1),
+                (Some("web2"), web2),
+                (Some("web3"), web3),
+            ],
+            3,
+        )
+        .1;
+        let (modules, conflicts) =
+            merge_selinux_modules(&[(Some("web1"), web1), (Some("web2"), web2)], 2);
+        assert!(
+            conflicts[0].variants.iter().all(|v| v.redacted),
+            "{case}: two-host merge {conflicts:?}"
+        );
+        let web12 = SelinuxSection {
+            custom_modules: modules,
+            module_conflicts: conflicts,
+            ..Default::default()
+        };
+        let remerged = merge_selinux_modules(&[(None, &web12), (Some("web3"), web3)], 3).1;
+        assert_eq!(remerged, direct, "{case}: re-merge");
+
+        for (how, conflicts) in [("direct", direct), ("re-merge", remerged)] {
+            assert_eq!(conflicts.len(), 1, "{case}, {how}");
+            assert!(
+                conflicts[0].variants.iter().all(|v| v.redacted),
+                "{case}, {how}: {conflicts:?}"
+            );
+            let snap = on_gate_b_base(|snap| {
+                snap.selinux.as_mut().unwrap().module_conflicts = conflicts;
+            });
+            let lines = section(&snap);
+            assert!(
+                lines.contains(&redacted_line("myapp")),
+                "{case}, {how}:\n{}",
+                text(&snap)
+            );
+            assert!(
+                !lines.iter().any(|l| l.starts_with("# FIXME: module myapp")),
+                "{case}, {how}:\n{}",
+                text(&snap)
+            );
+            assert!(staged_modules(&snap).is_empty(), "{case}, {how}");
+            assert_eq!(
+                rows(&snap),
+                vec![SelinuxRow::ModuleRedacted {
+                    name: "myapp".into()
+                }],
+                "{case}, {how}"
+            );
+        }
+    }
 }
 
 #[test]

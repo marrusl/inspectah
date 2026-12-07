@@ -1760,7 +1760,7 @@ use crate::types::scheduled::ScheduledTaskSection;
 use crate::types::selinux::{
     CilDigest, DisabledModule, FcontextRule, FcontextSource, LocalModule, ModuleName, ModuleOrigin,
     ModuleVariant, SelinuxBoolean, SelinuxBooleanConflict, SelinuxModes, SelinuxModuleConflict,
-    SelinuxSection,
+    SelinuxSection, module_is_redacted,
 };
 use crate::types::storage::StorageSection;
 use crate::types::units::{
@@ -3271,7 +3271,9 @@ struct ModuleCopy {
     /// when the digest is known only from an input's conflict, which
     /// keeps no text.
     cil: Option<String>,
-    /// Redaction changed the text on some input.
+    /// Redaction changed the text on some input: its flag says so, or
+    /// its text holds a placeholder ([`module_is_redacted`]), as in a
+    /// snapshot redacted elsewhere and imported with the flag false.
     redacted: bool,
 }
 
@@ -3284,10 +3286,10 @@ struct ModuleCopy {
 /// feed one map of name to digest to hosts. A name with one digest is a
 /// module, carried once with its hosts; a name with more is a conflict
 /// with every variant, and is not carried. `redacted` holds for a merged
-/// module or a variant when it held on any input, a conflict's variant
-/// included. Since a conflict's variants keep
-/// their hosts, `merge(merge(a, b), c)` gives what merging `a`, `b` and
-/// `c` directly gives. Both lists are in name order.
+/// module or a variant when [`module_is_redacted`] held on any input, or
+/// a conflict's variant on any input was redacted. Since a conflict's
+/// variants keep their hosts, `merge(merge(a, b), c)` gives what merging
+/// `a`, `b` and `c` directly gives. Both lists are in name order.
 ///
 /// `fleet_hosts` is every host of the fleet, those with no SELinux section
 /// included, and is each module's prevalence total: a module on part of
@@ -3316,7 +3318,7 @@ pub fn merge_selinux_modules(
                 ),
             }
             copy.cil.get_or_insert_with(|| module.cil.clone());
-            copy.redacted |= module.redacted;
+            copy.redacted |= module_is_redacted(module);
         }
         for conflict in &section.module_conflicts {
             let digests = by_name.entry(conflict.name.clone()).or_default();
