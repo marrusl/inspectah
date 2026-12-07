@@ -2,98 +2,118 @@
 
 ## What's new in v0.9.1-beta.1
 
-This release makes the image a closer copy of the host and makes fleets honest
-about what they merge. Carried files keep their owner, group, mode and special
-bits, users and system accounts are carried one by one instead of by copying
-`/etc/passwd`, and hand-built SELinux policy modules reach the image. A fleet
-now follows every host: defaults need every host to agree, differing files keep
-each version with its hosts, and ownership, accounts, kernel arguments and
-unmanaged files are merged and reported per host. Refine shows why each row is
-in or out, refuses changes the scan locked, and asks before it includes a row
-that needs confirmation. The Containerfile checks its base once, with one
-`verify-base.sh` run. The snapshot schema is now 38.
+**Re-scan your hosts and aggregate fleets again.** The snapshot schema is now
+38, and snapshots, saved refine sessions and aggregates from earlier releases do
+not load.
+
+This release carries file ownership, accounts and hand-built SELinux policy
+modules into the image, and makes a fleet follow every host: defaults need every
+host to agree, differing files keep each version with its hosts, and ownership,
+accounts, kernel arguments and unmanaged files are merged and reported per host.
+Refine shows why each row is in or out, refuses changes the scan locked, and
+asks before it includes a row that needs confirmation. The Containerfile checks
+its base once, with one `verify-base.sh` run.
 
 ### Breaking changes
 
 inspectah has no backwards-compatibility promise before 1.0. Each item below
 means: re-scan the host, and aggregate again for a fleet.
 
-- **Snapshot schema 38.** An earlier snapshot no longer loads in `refine` or
-  `aggregate`. The snapshot now records each carried file's owner, group and
-  mode, the base image's release, accounts, directories and locale, the host's
-  system accounts, locale settings, boot mode, policy modules and whether its
-  policy store was read in full. The
-  snapshot schema reference, `docs/reference/snapshot-schema.md`, lists the
-  changes.
+- **Snapshot schema 38.** A snapshot from an earlier release, and a saved
+  refine session or aggregate made from one, no longer loads in `refine` or
+  `aggregate`. The
+  [snapshot schema reference](https://github.com/marrusl/inspectah/blob/main/docs/reference/snapshot-schema.md)
+  lists what the snapshot now records.
 - **The default base image is `:latest`.** The Containerfile builds `FROM` the
   `latest` tag for the host's major release, such as `rhel10/rhel-bootc:latest`,
   in place of a pinned minor. A comment names the release and digest it was
   checked against. Name a minor with `--base-image` to pin it.
 - **A scan's defaults match an untouched refine export.** The scan tarball
-  leaves out what refine left out on opening a scan: a package that is not a
-  leaf, one nothing installed needs, one from no repo, one marked for review,
-  anaconda's installer defaults, a configuration file left by a removed package
-  and a low-confidence language environment. Each says why. Without a base
-  image every added package is marked for review.
+  leaves out what refine leaves out on opening a scan: a package that is not a
+  leaf, one nothing installed needs, one from no repo until you include it, one
+  marked for review, anaconda's installer defaults, a configuration file left by
+  a removed package and a low-confidence language environment. Each says why.
 - **Package groups install only what the host has.** A `dnf group install` line
   appears only when the scan read the group's definition completely and every
   mandatory and default package is installed and included. Any other group is
   installed package by package, with a comment saying why.
+- **Plainer Containerfile lines.** Unit-state commands are written plain in one
+  `RUN`, `policycoreutils-python-utils` is installed only when the base lacks
+  it, and `migrated-var.conf` leaves out caches and dnf state.
+- **The Containerfile has no Static Routes or Firewall Configuration
+  section.** They only listed route file names and counted the firewall zone
+  files, which the configuration `COPY` already carries and still copies. The
+  kickstart and audit report still list route files.
+- **The `/var` tmpfiles.d file is `migrated-var.conf`.** The export ships its
+  `/var` directory lines as `/usr/lib/tmpfiles.d/migrated-var.conf`, in place of
+  `inspectah-var.conf`.
+- **Account files are no longer copied whole.** A host's edited `/etc/passwd`,
+  `/etc/shadow`, `/etc/group`, `/etc/gshadow`, `/etc/subuid` or `/etc/subgid`
+  replaced the base image's accounts. The users section now carries local users,
+  hand-added system accounts, shell, home and group changes, subordinate ids and
+  group administrators; the audit report lists what it does not carry. The
+  Containerfile writes the host's `LANG` and `LC_*` where they differ from the
+  base.
+- **Every local user is delivered by the kickstart and blueprint.** The per-user
+  Containerfile strategy and the per-user include on a single host are gone. One
+  switch on the users section, Provisioning by default, can create every local
+  user in the Containerfile instead, for testing; it warns this is not for
+  production.
 - **Files under a directory link are carried only at their real path.** A file
   found through a linked directory in `/etc` is exported once, where it lives,
-  and an administrator's own directory link is not recreated. The scan names
-  each such link; add it to the Containerfile if an application reads through
-  it.
-- **Links and bind mounts of machine-state files no longer carry content.** A
-  symlink, hard link or bind mount of a file such as `/etc/hostname`, and the
-  file such a link points to, was exported as an ordinary file holding that
-  content. Each is now a withheld row of that file and is never exported.
+  and an administrator's own directory link is not recreated in the image. The
+  scan names each such link; add it to the Containerfile if an application reads
+  through it. The system TLS bundle stays at `/etc/ssl/certs`.
+- **A link, hard link or bind mount of a machine-state file no longer carries
+  its content.** A link, hard link or bind mount of a file such as
+  `/etc/hostname` or `/etc/authselect/switchable-auth` under another name, and
+  the file such a link points to, were exported as ordinary files holding that
+  content. Each is now a withheld row of that file, never exported, so
+  `authselect select` on RHEL 10 no longer prints `[error]` lines.
 - **DER private keys and PKCS#12 archives are withheld.** With
   `--include-unmanaged`, a private key in DER or BER form (PKCS#8, PKCS#1 RSA,
   DSA, SEC1 EC) or a PKCS#12 archive was copied into the export and the image.
   Each is now withheld by its structure, also under `--no-redaction`. Every
-  PKCS#12 archive is withheld, truststores included, because encryption hides
-  whether it holds a key; supply it at deploy time. DER certificates and public
-  keys still ship.
+  PKCS#12 archive is withheld, truststores included; supply it at deploy time.
+  DER certificates and public keys still ship.
 - **Every URL user name is masked.** The user name in any URL reads
-  `[REDACTED]` in the snapshot and both exports, whatever it looks like, so
-  `ssh://git@host/` reads `ssh://[REDACTED]@host/`. A kernel argument holding a
-  URL with a user name is withheld and listed as owed, and so is a symlink whose
-  target holds one. `--no-redaction` keeps them.
+  `[REDACTED]` in the snapshot and both exports, so `ssh://git@host/` reads
+  `ssh://[REDACTED]@host/`. A kernel argument holding a URL with a user name is
+  withheld and listed as owed, and so is a symlink whose target holds one.
+  `--no-redaction` keeps them.
 - **Only enabling an incompatible package-manager service is locked.** A
   disable or mask of `dnf-makecache.service`, `dnf-makecache.timer` or
   `packagekit.service`, and a drop-in for one, is an ordinary row, carried by
-  default. A row that would enable one stays locked.
-- **The `/var` tmpfiles.d file is `migrated-var.conf`.** The export ships its
-  `/var` directory lines as `/usr/lib/tmpfiles.d/migrated-var.conf`, in place of
-  `inspectah-var.conf`.
+  default. Such a service keeps its inventory entry, so a fleet counts a host
+  that leaves it enabled by preset.
 - **Refine refuses what contradicts the scan's locks.** Refine no longer
-  re-decides defaults or re-locks rows when it opens a snapshot; it shows what
-  the scan or `aggregate` wrote. It refuses to open, resume or export a snapshot
+  re-decides a host's or a fleet's defaults when it opens a snapshot; it shows
+  what the scan or `aggregate` wrote. It refuses to open or export a snapshot
   whose locks are not the scan's, and refuses every change to a locked row.
   `/etc/fstab` and `/etc/crypttab` are never configuration rows.
 - **Including a row that needs confirmation carries an acknowledgement.**
   Refine's API refuses, with 422 `warn_unacknowledged`, any change to what such
   a row ships unless the request sets `acknowledged: true`. The rows are a
   package with no repo source, a host-identity file, and a fleet's differing
-  machine-state file or file-context rule. A saved session holding such a
-  change, or an include batch, no longer resumes.
-- **Saved refine sessions with some changes no longer resume.** This covers a
-  change to the tuned profile row, and a change to a non-RPM item. A non-RPM
-  item is now named by its path, so two binaries called `tool` at different
-  paths are two rows, its switch changes only it, and an excluded binary loses
-  its Containerfile stub.
+  machine-state file or file-context rule. A repo or group switch that includes
+  skips and lists them.
+- **Refine switches non-RPM items one at a time.** A non-RPM item's switch, and
+  "Exclude all" on Software, did not change it, and two items with one name at
+  different paths, such as two binaries called `tool`, shared one id. Each is now
+  named by its path, its switch changes only it, and an excluded binary loses its
+  Containerfile stub.
+- **Refine's bulk menu offers "Exclude all" only.** "Include all", its Ctrl or
+  Cmd+Shift+A shortcut and the unmanaged file list's "Reset to All" are removed,
+  because they included rows that need confirmation with no prompt.
 - **Fleet refine's API uses the groups' section ids.** `/api/aggregate/view`
   names its sections, their `stats` and the banner's items by the ids
   `/api/groups` lists: `configs` is now `config`, `scheduled` is
   `scheduled_tasks` and `nonrpm` is `non_rpm_software`, and the `compose`
-  section is gone, its rows sent in `containers`. The summary's
-  `variant_count_without_picker` becomes `variants_without_picker`, a count per
-  section. Update anything that reads the old fields.
+  section is gone, its rows sent in `containers`.
 - **Fleet changes.** Each of these changes what an aggregate carries:
   - Defaults follow every host: a row is included only when every host has it
     and every deciding host included it. A differing config, default target or
-    tuned profile carries its most common value.
+    tuned profile carries its most common value, and refine offers the others.
   - A package is included only when it is explicit on every host. One installed
     as a dependency on some hosts keeps its row, excluded.
   - A unit takes the state most hosts have, with a tie going to enabled, then
@@ -112,54 +132,39 @@ means: re-scan the host, and aggregate again for a fleet.
   - `/etc/hosts` is an ordinary configuration file, so the kickstart no longer
     lists every host's lines.
   - An aggregate keeps one metadata record per host. The HTML report and the
-    refined export are named after the fleet's label, and the README and
-    kickstart name no single host.
+    refined export are named after the fleet's label.
   - Fleet tarballs carry each input's unmanaged files and repo-less RPMs,
     checked and kept once.
-  - Fleet refine lists each unit state with its hosts, in place of one combined
-    "another state" list.
-  - An enabled incompatible service keeps its inventory entry, so a fleet counts
-    a host that leaves `dnf-makecache.timer` enabled by preset.
 
 ### Users, accounts and ownership
 
-- **Account files are no longer copied whole.** A host's edited `/etc/passwd`,
-  `/etc/shadow`, `/etc/group`, `/etc/gshadow`, `/etc/subuid` or `/etc/subgid`
-  replaced the base image's accounts. The users section now carries local users,
-  hand-added system accounts, shell, home and group changes, subordinate ids and
-  group administrators. The audit report lists what it does not carry, such as a
-  system account's password. The Containerfile writes the host's `LANG` and
-  `LC_*` where they differ from the base.
-- **Every local user is delivered by the kickstart and blueprint.** The per-user
-  Containerfile strategy and the per-user include on a single host are gone. One
-  switch on the users section, Provisioning by default, can also create every
-  local user in the Containerfile, for testing; it warns that this is not for
-  production.
 - **System accounts that carried files need get a sysusers file.** An account
   nothing creates is declared in `sysusers/00-<name>.conf` at the source host's
   id, applied before the packages, with the host's login shell or
   `/usr/sbin/nologin`. An account a package creates is left to the package.
-- **Carried files keep their owner, group, mode and special bits.** Carried
-  `/etc` files, repository files, GPG keys, firewall zones, drop-ins and
-  quadlets were all staged at `0644` and owned by root, so a `0600`
-  `sshd_config` or a `0640` `named.conf` reached the image readable by
-  everyone. Each now keeps the source host's mode, and the Containerfile
-  restores owners and special bits with plain `chown` and `chmod` lines. A file
+- **Carried files keep their mode, owner, group and special bits.** `/etc`
+  files were staged at `0644` and owned by root, so a `0600` `sshd_config`
+  reached the image readable by everyone, and unmanaged files and directories
+  lost their owner, group, setuid, setgid and sticky bits. Each now keeps the
+  source host's value, restored with plain `chown` and `chmod` lines. A file
   whose mode the scan did not record is staged at `0600`. A carried directory
-  keeps its mode, setgid included.
+  keeps its mode, setgid included, in the export tarball and in
+  `inspectah build`.
 - **One ownership notice.** The beta.8 list of unmanaged files that lose their
   owner becomes an ownership notice in both audit reports, the refine export's
-  warnings and the scan's output. A file owned by a local user the kickstart and
-  blueprint create is owned by number; one owned by a user they do not create
-  falls back to `root`, and the notice names it.
+  warnings and the scan's output, with a count line in the Containerfile. A file
+  owned by a local user the kickstart and blueprint do not create falls back to
+  `root`, and the notice names it.
 - **`/var` directory lines name their accounts.** The export's `/var`
   tmpfiles.d file names each directory's owner and group instead of the host's
-  ids, with numbers only for directory-service accounts. A parent such as
+  ids, with numbers only for directory-service accounts. An owner the image
+  cannot create falls back to `root`, with a notice. A parent such as
   `/var/lib/pgsql` owned by `postgres` at `0700` now gets its own line instead
   of being provisioned as root.
 - **`tmpfiles.d` lines get their accounts.** A system account a carried line
-  names is created at the source host's id. The notice names only a line whose
-  account the image cannot get.
+  names is created at the source host's id, and a local user the kickstart and
+  blueprint create is no longer listed as missing. The notice names only a line
+  whose account the image cannot get.
 - **The scan names package links an administrator repointed.** When `rpm -Va`
   reports that the target of a link a package ships was changed, the scan says
   so, with the host's target when it can read it. The image gets the package's
@@ -173,10 +178,10 @@ means: re-scan the host, and aggregate again for a fleet.
 
 - **Hand-built SELinux policy modules and permissive domains are carried.** The
   export holds each module's text in `selinux/modules/`, and the Containerfile
-  loads them with `semodule -i`. A module the base already has, one redaction
-  changed, and one a fleet's hosts disagree on are named in a comment instead. A
-  host whose policy store was not read in full carries no module, and a warning
-  names the hosts.
+  loads it with `semodule -i`. A module the base already has, one redaction
+  changed, or one a fleet's hosts disagree on is named in a comment instead. A
+  host whose policy store was not read in full carries no module, nor does a
+  fleet holding it; a warning names the hosts.
 - **An image from a host that was not enforcing boots permissive.** The scan
   records the mode a host boots with. A permissive or disabled host gets a `sed`
   on `SELINUX=` in `/etc/selinux/config`, under a comment on finding denials and
@@ -184,15 +189,18 @@ means: re-scan the host, and aggregate again for a fleet.
   hosts get nothing.
 - **SELinux settings the base already has are not written.** The scan reads the
   base image's SELinux store, and booleans, equivalences, port labels and
-  modules it already holds are left out. A line that would silently replace or
-  never apply is a comment instead.
+  modules it already holds are left out; file-context rules are all written. The
+  section is plain `semanage` and `setsebool` lines in one policy `RUN`, with the
+  mode `sed` on its own `RUN` line. A line that would silently replace or never
+  apply is a comment instead.
 - **The policy store is never copied as configuration.** On a host whose store
   lives under `/etc/selinux`, the scan collected the store's `active/`,
-  `policy/` and `tmp/` files as configuration, which would have replaced the
-  image's own policy until its next rebuild.
+  `policy/` and `tmp/` files and its lock files as configuration, which would
+  have replaced the image's own policy until its next rebuild.
 - **Port labels are read on hosts without `semanage`**, from the policy store's
   `ports.local`, and excluding a port label in refine now removes it from the
-  export.
+  export. Compose files, module streams and version locks follow their switch
+  too.
 - **The kernel arguments file no longer copies `selinux=0` or `enforcing=0`.**
   Either would have booted every host from the image with SELinux off or
   permissive, whatever its config said.
@@ -200,37 +208,48 @@ means: re-scan the host, and aggregate again for a fleet.
 ### Fleets and refine
 
 - **Fleets warn about host changes they drop.** When an aggregate's image leaves
-  out a host's own version of a file, `inspectah aggregate` and refine's export
-  count them by reason and name the first few. The audit report lists each with
-  its hosts, so a hardened host in a minority is not dropped silently.
-- **The reports list a fleet's advisories and accounts whose ids differ.** For
-  each account whose ids differ, the audit report, a Containerfile comment,
-  `inspectah aggregate`, refine's export and its Users & Groups give its pinned
-  id, other ids and directories. On a host keeping its own state, files there
-  keep the old id; neither the pinned id nor a tmpfiles.d `d` line re-owns them.
-  No repair is generated.
-- **A fleet keeps every version and value with its hosts.** Repo files keep one
-  row per version, offered in the Repositories bar with their hosts and a diff,
-  and the export ships the chosen one. The default target, the active tuned
-  profile, each SELinux file-context rule and each kernel argument keep every
-  value the hosts set, listed in refine with their hosts.
-- **A fleet compares what ships.** Two hosts whose cron job, flatpak or other
-  row differs only in what someone decided about it hold one version, and a tie
-  between versions goes to the lower content hash, not to the first host by
-  name. `aggregate` warns when some hosts were scanned with redaction off and
-  others with it on.
-- **Fleet refine matches single-host refine.** The sidebar uses the same groups
-  and names, each row has its switch, and each row and the fleet package list
-  show how many hosts have it, how many included it and how many by an edit,
-  with its advisories. Unmanaged files, language environments and non-RPM items
-  appear once, with their versions in the chooser. Choosing a variant of a
-  configuration file, drop-in or quadlet now changes the exported file.
+  out a host's own version of a file (not on every host, not included on every
+  host, differing per host, or outvoted), `inspectah aggregate` and refine's
+  export count them by reason and name the first few. The audit report lists
+  each with its hosts.
+- **The reports list a fleet's advisories and accounts whose ids differ.** Both
+  reports list every fleet advisory. For each account whose ids differ, the audit
+  report, a Containerfile comment, `inspectah aggregate` and refine's export give
+  its pinned id, other ids and directories. Files already on a host keep the old
+  id; no repair is generated.
+- **A fleet compares what ships and keeps every version with its hosts.** Two
+  hosts whose cron job or other row differs only in what someone decided about it
+  hold one version, and a tie goes to the lower content hash, not the first host
+  by name. Repo files keep one row per version, with a chooser and diff in
+  refine; the default target, tuned profile, file-context rules and kernel
+  arguments list every value with their hosts.
+- **Fleet refine matches single-host refine.** The sidebar lists its sections
+  under the same groups and names, and compose files are listed under
+  Containers. A fleet row that offers a decision has its switch in every section,
+  and each row and the fleet package list show how many hosts have it, how many
+  included it and how many of those by an edit, with its advisories. Each unit
+  state is listed with its hosts.
+- **Fleet refine lists an unmanaged file or language environment once**, with
+  its versions in the chooser, and an entry that cannot be chosen, such as a
+  link, is listed with its target and hosts. It offers a diff only where it can
+  show one, and the banner counts the section on screen.
+- **Choosing a variant in fleet refine changes the exported file.** For a
+  configuration file, drop-in or quadlet whose content differs across hosts, the
+  export carries the variant you pick. Picking a language environment's variant
+  leaves other ecosystems' environments in that directory alone.
+- **The fleet Export dialog counts excluded configs**, and fleet refine's diff
+  lines are readable in both themes.
+- **A cross-tree symlink no longer counts as an empty file in a fleet.** The
+  symlink's host counts as having the path but casts no vote for its content.
 - **Refine shows why each row is in or out.** Package, configuration, unit and
   machine-state rows show their lock or default reason, such as "Unknown
-  provenance", and their advisories in one list headed "Advisories".
-- **Refine's bulk menu offers "Exclude all" only.** "Include all", its shortcut
-  and the unmanaged file list's "Reset to All" are removed, because they
-  included rows that need confirmation with no prompt.
+  provenance", and their advisories in one list headed "Advisories". Both reports
+  name each advisory by its label and give each row's default reason as a
+  sentence. The audit report also lists the packages and configuration files left
+  out.
+- **Refine counts informational rows as informational.** The stats bar's third
+  count reads "informational" instead of "advisory", and the Export dialog says
+  these rows are listed in the audit report.
 - **Turning a repo back on in refine restores its packages.** The package
   selection it had when it was turned off comes back, your earlier choices
   included, instead of every package from it.
@@ -239,38 +258,27 @@ means: re-scan the host, and aggregate again for a fleet.
   `/opt/webapp`, and turning one off removes it from the export.
 - **Excluding an unmanaged file in refine takes it out of the export.** The
   file used to reach the image anyway.
+- **Refine's small fixes.** A default repo's files are no longer struck through,
+  and third-party repository names in the package list are readable.
 
 ### The Containerfile and the export
 
-- **The Containerfile checks its base once.** It drops its account, sysusers,
-  directory, link-check and id-guard blocks. One `verify-base.sh` run after the
+- **The Containerfile checks its base once.** One `verify-base.sh` run after the
   packages stops the build only on a fact that would go wrong without an error,
-  such as a directory that is a link in the base or an account id another
-  account holds. A different release prints a note and the build goes on.
-- **Plainer lines.** Unit-state commands are written plain,
-  `policycoreutils-python-utils` is installed only when the base lacks it, and
-  `migrated-var.conf` leaves out caches and dnf state. The Static Routes and
-  Firewall Configuration sections, which only listed what other lines already
-  carry, are gone.
+  such as a directory that is a link in the base or an account id another account
+  holds. A different release prints a note and the build goes on.
 - **Fewer false follow-ups.** The Containerfile no longer asks for an RPM it
   already installs from `repoless-packages/`, no longer lists excluded packages
-  under "Manual Follow-up Required", and an upload refine cannot verify no
-  longer leaves `systemctl` commands for units whose dependencies are missing.
-- **An untouched refine export matches the scan tarball.** Both carry the
-  `schema/` placeholder and `compose/` files, and a repo-less package left
-  excluded keeps its cached RPM in the export.
-- **The system TLS bundle stays at `/etc/ssl/certs`.** A CA file added through
-  that path was also exported under it, and the build replaced the image's link
-  with a directory holding only that file. The file is now carried only at
-  `/etc/pki/tls/certs`.
-- **No `[error]` lines from `authselect select` on RHEL 10.** The export no
-  longer copies `/etc/pam.d/switchable-auth` as a regular file.
+  under "Manual Follow-up Required", and an upload refine cannot verify no longer
+  leaves `systemctl` commands for units whose dependencies are missing.
 - **Modified package files are carried whatever `rpm -Va` marks them.** A
   changed `/etc` file its package marks as documentation, license or readme, or
   whose name ends in a space, was not carried.
 - **Kernel arguments in `kargs.d` keep the next one apart.** An argument the
   host wrote with an unclosed quote is now written closed, and one no spelling
   can close is left out, with a notice.
+- **A commented-out or invalid unit directive no longer marks a `/var`
+  directory as created by the unit.** The export now provisions it.
 - **`inspectah-users.ks` ends with a newline**, and
   **`kickstart-suggestion.ks` names the scanned release** in its `#version=`
   header instead of `RHEL9` on every host.
@@ -282,21 +290,17 @@ means: re-scan the host, and aggregate again for a fleet.
   refreshes dnf metadata once, for up to two minutes. Offline, groups and
   repository checks are reported unknown with a warning, and a package whose
   source lookup fails is marked unknown, not repo-less.
-- **Scans are faster on hosts with large `/opt` and home trees.** Looking for
-  unpackaged programs took minutes on a host with Python environments or
-  rootless podman storage. Only programs and libraries are examined now, and the
-  scan reports the same ones.
-- **Reports name each advisory by its label** and give each row's default reason
-  as a sentence. The audit report also lists the packages and configuration
-  files left out.
+- **Scans are faster on hosts with large `/opt` and home trees.** Only programs
+  and libraries are examined now, and the scan reports the same ones.
 - **FIPS mode reads "not read" when the scan could not read it**, with a warning,
-  instead of reporting FIPS off.
+  instead of reporting FIPS off. A fleet's Section Coverage leaves out hosts
+  whose kernel data was not read.
 - **A stock iproute2 README is no longer a static route.** Every stock RHEL 9
   and 10 scan reported `/etc/iproute2/README` as a static route file.
 - **NVMe host ids are a provisioning step on a RHEL 9 base.** Every machine
   built from the RHEL 9 bootc base shares the NVMe host identity the base ships.
-  The Containerfile now lists regenerating `/etc/nvme/hostnqn` and `hostid` on
-  each machine as a provisioning step, and no longer counts them as recreated.
+  The Containerfile lists regenerating `/etc/nvme/hostnqn` and `hostid` on each
+  machine as a provisioning step.
 - **Tool errors are quoted only for a failed pull, redacted.** A failed base
   image pull quotes the last three lines of podman's error with registry
   credentials removed. Other failed steps name how the tool ended without
@@ -304,6 +308,9 @@ means: re-scan the host, and aggregate again for a fleet.
 - **Base image pulls are sturdier.** A pull no longer crashes on non-ASCII
   output in a terminal, and a dropped download is no longer reported as an
   authentication failure.
+- **Redaction placeholders are numbered within each file**, so
+  `REDACTED_PASSWORD_1` in one file says nothing about another, and one file
+  redacted on two hosts reads alike on both.
 
 ### Security
 
@@ -311,11 +318,8 @@ means: re-scan the host, and aggregate again for a fleet.
   `--include-unmanaged`, the snapshot kept a SHA-256 of each file as read on the
   host, so anyone who knew the rest of a redacted or withheld file could test
   guesses of its secret. The hash now covers only the copy the export ships.
-  Snapshots and tarballs from earlier releases may hold such a hash: treat them
-  as sensitive and re-scan the host.
-- **Redaction placeholders are numbered within each file**, so
-  `REDACTED_PASSWORD_1` in one file says nothing about another, and one file
-  redacted on two hosts reads alike on both.
+  Treat snapshots and tarballs from earlier releases as sensitive and re-scan the
+  host.
 
 ### Known limitations
 
