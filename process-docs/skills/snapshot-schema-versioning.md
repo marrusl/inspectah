@@ -262,7 +262,8 @@ Fourteen bumps, two different arguments, all landing on "reject":
   with a field error rather than the version message.
   `baseline.accounts.logins` (each base user's shell and home),
   `baseline.accounts.members` (each base group's members) and
-  `users_groups.system_users` / `system_groups` ride the unreleased 38,
+  `users_groups.system_users` / `system_groups` (with each group's
+  `gshadow_members`) ride the unreleased 38,
   required with no `serde(default)`: an absent list would read as a host
   with no system account edits, so nothing would be carried or reported.
 

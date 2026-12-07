@@ -5,28 +5,88 @@
 //!
 //! An account nothing in the image creates is declared by the ownership
 //! plan ([`OwnershipPlan::hand_added`]) in `sysusers/`, with the host's
-//! id, home and shell. An account the base image holds keeps the base's
-//! id; its shell, home and group memberships follow the host's. An
-//! account a package creates is the package's, and is not compared. No
-//! system account's password hash is recorded or written anywhere.
+//! id, home, shell and subordinate ids. An account the base image holds
+//! keeps the base's id; its shell, home and group memberships follow the
+//! host's. An account a package creates is the package's: it is not
+//! compared, and the audit report says so. No system account's password
+//! hash is recorded or written anywhere.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use inspectah_core::aggregate::notices::AccountNamespace;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::{AccountChange, AccountField, SystemUser, UserGroupSection};
 
-use super::ownership::{AccountPlan, Namespace, OwnershipPlan, SnapshotScope};
+use super::ownership::{AccountPlan, DeclaredValue, Namespace, OwnershipPlan, SnapshotScope};
 use super::safety::{AccountName, ExportPath};
-use super::users::ContainerfileUserPlan;
+use super::users::{ContainerfileUserPlan, SubidFix, subid_fixes, subid_run_lines};
 
-/// The comment above the lines.
+/// The comment above the `usermod` lines.
 const EDITS_COMMENT: &str = "# The host changed these accounts, which the image already has.";
+/// The comment above the declared accounts' subordinate id lines.
+const SUBIDS_COMMENT: &str = "# Give these system accounts the host's subordinate ids.";
+
+/// The one account the RHEL bases keep in `/etc/passwd`; every other
+/// base account is in `/usr/lib/passwd` only, where `usermod` cannot
+/// reach it until its line is copied into `/etc/passwd`.
+const ETC_PASSWD_ACCOUNT: &str = "root";
+
+/// The top-level directories a merged `/usr` makes links, each with the
+/// directory it points to: a path through one names the same file as
+/// the path under `/usr`, as on RHEL 9 and 10.
+const USR_MERGED: [(&str, &str); 4] = [
+    ("/bin", "/usr/bin"),
+    ("/sbin", "/usr/sbin"),
+    ("/lib", "/usr/lib"),
+    ("/lib64", "/usr/lib64"),
+];
+
+/// `path` with a merged top-level directory spelled under `/usr`, so
+/// `/sbin/nologin` and `/usr/sbin/nologin` compare equal.
+fn usr_merged(path: &str) -> Cow<'_, str> {
+    for (link, target) in USR_MERGED {
+        if let Some(rest) = path.strip_prefix(link)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            return Cow::Owned(format!("{target}{rest}"));
+        }
+    }
+    Cow::Borrowed(path)
+}
+
+/// A passwd field a line writes as a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoginField {
+    Shell,
+    Home,
+}
+
+impl LoginField {
+    /// The field, as the audit report names it.
+    fn account_field(self) -> AccountField {
+        match self {
+            Self::Shell => AccountField::Shell,
+            Self::Home => AccountField::Home,
+        }
+    }
+
+    /// The field, as a FIXME names it.
+    fn words(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::Home => "home directory",
+        }
+    }
+}
 
 /// One account the image has, and what its `usermod` line sets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UserEdit {
     name: AccountName,
+    /// Whether the line first copies the account's entry into
+    /// `/etc/passwd`: a base account other than [`ETC_PASSWD_ACCOUNT`].
+    copy_passwd: bool,
     shell: Option<ExportPath>,
     home: Option<ExportPath>,
     groups: Vec<AccountName>,
@@ -40,6 +100,10 @@ pub(crate) struct SystemAccountEdits {
     /// `/etc/group` first, since the base may keep it in `/usr/lib/group`
     /// only, where `usermod -G` cannot reach it.
     copied_groups: BTreeSet<AccountName>,
+    /// The shells and homes no line may write, each a FIXME.
+    refused: Vec<(AccountName, LoginField)>,
+    /// The declared accounts' subordinate ids.
+    subids: Vec<SubidFix>,
     pub(crate) changes: Vec<AccountChange>,
 }
 
@@ -99,8 +163,9 @@ fn host_gids(ug: &UserGroupSection) -> BTreeMap<String, u32> {
 }
 
 impl SystemAccountEdits {
-    /// The edits for `snap`: one host with base facts. A fleet carries no
-    /// system account change; a host with no base facts gets one
+    /// The edits for `snap`: one host with base facts. A fleet gets one
+    /// [`AccountChange::FleetAccountsNotCompared`] and carries no system
+    /// account change; a host with no base facts gets one
     /// [`AccountChange::SystemAccountsNotCompared`].
     pub(crate) fn from_snapshot(
         snap: &InspectionSnapshot,
@@ -112,8 +177,10 @@ impl SystemAccountEdits {
             return out;
         };
         if SnapshotScope::of(snap) == SnapshotScope::Fleet {
+            out.changes.push(AccountChange::FleetAccountsNotCompared);
             return out;
         }
+        out.not_carried(ug);
         let Some(base) = &snap.baseline else {
             if !ug.system_users.is_empty() || !ug.system_groups.is_empty() {
                 out.changes.push(AccountChange::SystemAccountsNotCompared);
@@ -143,6 +210,24 @@ impl SystemAccountEdits {
             out.changes
                 .push(AccountChange::UserNotDeclared { name: name.clone() });
         }
+        // The accounts a package creates: the image takes the package's
+        // values, which the scan does not know.
+        for ((ns, name), account) in plan.package_accounts() {
+            out.changes.push(if account.in_image {
+                AccountChange::PackageAccountNotCompared {
+                    namespace: namespace_of(*ns),
+                    name: name.clone(),
+                    id: account.id,
+                    package: account.package.clone(),
+                }
+            } else {
+                AccountChange::AccountCreatorNotInImage {
+                    namespace: namespace_of(*ns),
+                    name: name.clone(),
+                    package: account.package.clone(),
+                }
+            });
+        }
 
         // A group the image has when the Containerfile's users section
         // runs, and whether it must be copied into `/etc/group` first.
@@ -167,7 +252,8 @@ impl SystemAccountEdits {
             let is_declared = declared(Namespace::User, &user.name);
             let base_login = base.accounts.logins.get(&user.name);
             if !is_declared && base_login.is_none() {
-                // A package's account, or one the image does not get.
+                // A package's account, or one the image does not get:
+                // each is listed above.
                 continue;
             }
             if let Some(base_uid) = base.accounts.users.get(&user.name)
@@ -180,21 +266,27 @@ impl SystemAccountEdits {
                     image_id: *base_uid,
                 });
             }
-            if user.password_set {
-                out.changes.push(AccountChange::PasswordNotCarried {
-                    name: user.name.clone(),
-                });
-            }
             let mut edit = UserEdit {
                 name: user.name.clone(),
+                copy_passwd: base_login.is_some() && user.name.as_str() != ETC_PASSWD_ACCOUNT,
                 shell: None,
                 home: None,
                 groups: Vec::new(),
             };
-            // A declared account's `u` line already has its shell and home.
+            // A declared account's `u` line already has its shell and
+            // home, unless the plan refused one.
             if let Some(login) = base_login {
-                edit.shell = out.field(user, AccountField::Shell, &login.shell, &user.shell);
-                edit.home = out.field(user, AccountField::Home, &login.home, &user.home);
+                edit.shell = out.field(user, LoginField::Shell, &login.shell, &user.shell);
+                edit.home = out.field(user, LoginField::Home, &login.home, &user.home);
+            } else if let Some(declared) = plan.declared_user(&user.name) {
+                for (field, value) in [
+                    (LoginField::Shell, &declared.shell),
+                    (LoginField::Home, &declared.home),
+                ] {
+                    if *value == DeclaredValue::Refused {
+                        out.refuse(&user.name, field);
+                    }
+                }
             }
             out.memberships(user, &mut edit, &members, &gids, base, &in_image);
             if edit.shell.is_some() || edit.home.is_some() || !edit.groups.is_empty() {
@@ -203,11 +295,6 @@ impl SystemAccountEdits {
         }
 
         for group in &ug.system_groups {
-            if !declared(Namespace::Group, &group.name)
-                && !base.accounts.groups.contains_key(&group.name)
-            {
-                continue;
-            }
             if let Some(base_gid) = base.accounts.groups.get(&group.name)
                 && *base_gid != group.gid
             {
@@ -218,45 +305,95 @@ impl SystemAccountEdits {
                     image_id: *base_gid,
                 });
             }
+        }
+
+        // A declared account gets the host's subordinate ids the way a
+        // local user the Containerfile creates does.
+        let declared_users: Vec<AccountName> = ug
+            .system_users
+            .iter()
+            .filter(|u| declared(Namespace::User, &u.name))
+            .map(|u| u.name.clone())
+            .collect();
+        let (subids, refused) = subid_fixes(snap, &declared_users);
+        for fix in &subids {
+            out.changes.push(AccountChange::SubidsInImage {
+                name: fix.name.clone(),
+            });
+        }
+        for name in refused {
+            out.changes.push(AccountChange::ValueRefused {
+                name,
+                field: AccountField::SubordinateIds,
+            });
+        }
+        out.subids = subids;
+        out
+    }
+
+    /// What no route carries for any system account, base or not: a
+    /// password, a group password, a system group's administrators, and
+    /// a group member list `/etc/gshadow` holds apart from `/etc/group`.
+    fn not_carried(&mut self, ug: &UserGroupSection) {
+        for user in ug.system_users.iter().filter(|u| u.password_set) {
+            self.changes.push(AccountChange::PasswordNotCarried {
+                name: user.name.clone(),
+            });
+        }
+        let listed = |list: &[String]| list.iter().cloned().collect::<BTreeSet<String>>();
+        for group in &ug.system_groups {
             if group.password_set {
-                out.changes.push(AccountChange::GroupPasswordNotCarried {
+                self.changes.push(AccountChange::GroupPasswordNotCarried {
                     group: group.name.clone(),
                 });
             }
             if !group.administrators.is_empty() {
-                out.changes.push(AccountChange::AdministratorsNotCarried {
+                self.changes.push(AccountChange::AdministratorsNotCarried {
+                    group: group.name.clone(),
+                });
+            }
+            if let Some(gshadow) = &group.gshadow_members
+                && listed(gshadow) != listed(&group.members)
+            {
+                self.changes.push(AccountChange::GshadowMembersNotCarried {
                     group: group.name.clone(),
                 });
             }
         }
-        out
     }
 
-    /// The host's value of one field when it differs from the base's and
-    /// a line may write it, with its audit entry.
+    /// A shell or home no line may write: its audit entry and its FIXME.
+    fn refuse(&mut self, name: &AccountName, field: LoginField) {
+        self.changes.push(AccountChange::ValueRefused {
+            name: name.clone(),
+            field: field.account_field(),
+        });
+        self.refused.push((name.clone(), field));
+    }
+
+    /// The host's value of one field when it differs from the base's,
+    /// once a merged `/usr` is allowed for, and a line may write it, with
+    /// its audit entry.
     fn field(
         &mut self,
         user: &SystemUser,
-        field: AccountField,
+        field: LoginField,
         base: &str,
         host: &str,
     ) -> Option<ExportPath> {
-        if base == host {
+        if usr_merged(base) == usr_merged(host) {
             return None;
         }
         let Ok(path) = ExportPath::parse(host) else {
-            self.changes.push(AccountChange::ValueRefused {
-                name: user.name.clone(),
-                field,
-            });
+            self.refuse(&user.name, field);
             return None;
         };
         self.changes.push(match field {
-            AccountField::Home => AccountChange::HomeCarried {
+            LoginField::Home => AccountChange::HomeCarried {
                 name: user.name.clone(),
                 home: host.to_string(),
             },
-            _ => AccountChange::ShellCarried {
+            LoginField::Shell => AccountChange::ShellCarried {
                 name: user.name.clone(),
                 shell: host.to_string(),
             },
@@ -323,24 +460,27 @@ impl SystemAccountEdits {
         }
     }
 
-    /// The Containerfile lines: each base group an edit names copied into
-    /// `/etc/group`, then one `usermod` per account. Empty when the host
-    /// changed nothing the image can take.
+    /// The Containerfile lines: a FIXME for each value no line may write;
+    /// each base group an edit names copied into `/etc/group`, then one
+    /// `usermod` per account, after copying a base account's entry into
+    /// `/etc/passwd`; then the declared accounts' subordinate ids. Empty
+    /// when the host changed nothing the image can take.
     pub(crate) fn lines(&self) -> Vec<String> {
-        if self.edits.is_empty() {
-            return Vec::new();
+        let mut lines: Vec<String> = self
+            .refused
+            .iter()
+            .map(|(name, field)| refused_fixme(name, *field))
+            .collect();
+        if !self.edits.is_empty() {
+            lines.push(EDITS_COMMENT.to_string());
         }
-        let mut lines = vec![EDITS_COMMENT.to_string()];
         for group in &self.copied_groups {
-            let name = group.as_str();
-            // `.` is the only regular-expression character `AccountName`
-            // admits.
-            let pattern = format!("'^{}:'", name.replace('.', "\\."));
-            lines.push(format!(
-                "RUN grep -q {pattern} /etc/group || getent group {name} >> /etc/group"
-            ));
+            lines.push(copy_line("group", group));
         }
         for edit in &self.edits {
+            if edit.copy_passwd {
+                lines.push(copy_line("passwd", &edit.name));
+            }
             let mut cmd = "RUN usermod".to_string();
             if let Some(shell) = &edit.shell {
                 cmd.push_str(&format!(" -s '{}'", shell.as_str()));
@@ -355,14 +495,37 @@ impl SystemAccountEdits {
             cmd.push_str(&format!(" {}", edit.name.as_str()));
             lines.push(cmd);
         }
+        if !self.subids.is_empty() {
+            lines.push(SUBIDS_COMMENT.to_string());
+            lines.extend(subid_run_lines(&self.subids));
+        }
         lines
     }
 }
 
+/// The line that copies `name`'s entry of the `database` (`passwd` or
+/// `group`) into its `/etc` file when only `/usr/lib` holds it.
+fn copy_line(database: &str, name: &AccountName) -> String {
+    let name = name.as_str();
+    // `.` is the only regular-expression character `AccountName` admits.
+    let pattern = format!("'^{}:'", name.replace('.', "\\."));
+    format!("RUN grep -q {pattern} /etc/{database} || getent {database} {name} >> /etc/{database}")
+}
+
+/// The FIXME for a shell or home no line may write.
+fn refused_fixme(name: &AccountName, field: LoginField) -> String {
+    format!(
+        "# FIXME: {} of {} not carried: the host's value is not a plain path",
+        field.words(),
+        name.as_str()
+    )
+}
+
 /// Every account change of `snap` the audit report lists, carried or
 /// not: the system accounts' first, then the local users' subordinate
-/// ids and the local groups' administrators and passwords. `uploads` are
-/// the uploads the export proved.
+/// ids and the local groups' administrators and passwords, then each
+/// account with subordinate ids the export does not create. `uploads`
+/// are the uploads the export proved.
 pub fn account_changes(
     snap: &InspectionSnapshot,
     uploads: &inspectah_core::types::verified_upload::VerifiedUploads,
@@ -371,5 +534,43 @@ pub fn account_changes(
     let plan = OwnershipPlan::from_snapshot(snap, uploads);
     let mut changes = SystemAccountEdits::from_snapshot(snap, &plan, &users_block).changes;
     changes.extend(super::users::local_account_changes(snap, &users_block));
+    let not_carried = subids_not_carried(snap, &changes);
+    changes.extend(not_carried);
     changes
+}
+
+/// A [`AccountChange::SubidsNotCarried`] for each name the host's
+/// `/etc/subuid` or `/etc/subgid` lists that `changes` neither carries
+/// nor refuses: an account the base or a package creates, one the export
+/// does not create, or a name no account has. A fleet's are not
+/// compared.
+fn subids_not_carried(snap: &InspectionSnapshot, changes: &[AccountChange]) -> Vec<AccountChange> {
+    let Some(ug) = &snap.users_groups else {
+        return Vec::new();
+    };
+    if SnapshotScope::of(snap) == SnapshotScope::Fleet {
+        return Vec::new();
+    }
+    let handled: BTreeSet<&str> = changes
+        .iter()
+        .filter_map(|change| match change {
+            AccountChange::SubidsInImage { name }
+            | AccountChange::SubidsAtProvisioning { name }
+            | AccountChange::ValueRefused {
+                name,
+                field: AccountField::SubordinateIds,
+            } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut listed = BTreeSet::new();
+    ug.subuid_entries
+        .iter()
+        .chain(&ug.subgid_entries)
+        .filter_map(|line| line.split(':').next())
+        .filter(|name| !name.is_empty() && !handled.contains(name) && listed.insert(*name))
+        .map(|name| AccountChange::SubidsNotCarried {
+            name: name.to_string(),
+        })
+        .collect()
 }

@@ -192,12 +192,12 @@ fn line_text(plan: &OwnershipPlan, line: &Declared<'_>) -> String {
             let user = plan
                 .declared_user(line.name)
                 .expect("every declared user has its line fields");
-            let home = user.home.as_ref().map_or(UNPINNED_ID, |home| home.as_str());
+            let home = user.home.path().map_or(UNPINNED_ID, |home| home.as_str());
             let mut line = format!(
                 "u {name} {id}:{} \"{name}\" {home}",
                 user.primary_group.as_str()
             );
-            if let Some(shell) = &user.shell {
+            if let Some(shell) = user.shell.path() {
                 line.push(' ');
                 line.push_str(shell.as_str());
             }

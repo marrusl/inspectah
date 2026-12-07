@@ -366,13 +366,40 @@ impl AccountPlan {
 pub struct DeclaredUser {
     /// The group the `u` line names, declared or held by the base.
     pub primary_group: AccountName,
-    /// The home directory, or `None` when the host's is not a path the
-    /// line may write: `systemd-sysusers` then picks its default.
-    pub home: Option<ExportPath>,
-    /// The host's shell, or `None` for a nologin shell, a shell the users
-    /// section does not record, or one no line may write: the
-    /// `systemd-sysusers` default then applies.
-    pub shell: Option<ExportPath>,
+    /// The home directory.
+    pub home: DeclaredValue,
+    /// The login shell.
+    pub shell: DeclaredValue,
+}
+
+/// What a declared user's `u` line writes for its home or shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeclaredValue {
+    /// The host's value, written on the line.
+    Host(ExportPath),
+    /// Nothing written, and nothing lost: a nologin shell, or a shell the
+    /// users section does not record. The `systemd-sysusers` default
+    /// applies.
+    Default,
+    /// The host's value is not a plain path, so nothing is written and
+    /// the `systemd-sysusers` default applies. The audit report and the
+    /// Containerfile say so.
+    Refused,
+}
+
+impl DeclaredValue {
+    /// The host's value of `raw`: written when it is a plain path.
+    fn of(raw: &str) -> Self {
+        ExportPath::parse(raw).map_or(Self::Refused, Self::Host)
+    }
+
+    /// The path the line writes, if any.
+    pub fn path(&self) -> Option<&ExportPath> {
+        match self {
+            Self::Host(path) => Some(path),
+            Self::Default | Self::Refused => None,
+        }
+    }
 }
 
 /// The shells `systemd-sysusers` gives a declared user with no shell
@@ -380,19 +407,43 @@ pub struct DeclaredUser {
 const NOLOGIN_SHELLS: [&str; 2] = ["/sbin/nologin", "/usr/sbin/nologin"];
 
 /// The shell a declared user's `u` line writes for `name`: the host's,
-/// from the users section, unless it is a nologin shell or not a plain
-/// path.
-fn declared_shell(snap: &InspectionSnapshot, name: &AccountName) -> Option<ExportPath> {
+/// from the users section, unless it is a nologin shell.
+fn declared_shell(snap: &InspectionSnapshot, name: &AccountName) -> DeclaredValue {
     let user = snap
         .users_groups
-        .as_ref()?
-        .system_users
-        .iter()
-        .find(|u| u.name == *name)?;
-    if NOLOGIN_SHELLS.contains(&user.shell.as_str()) {
-        return None;
+        .as_ref()
+        .and_then(|ug| ug.system_users.iter().find(|u| u.name == *name));
+    match user {
+        Some(user) if !NOLOGIN_SHELLS.contains(&user.shell.as_str()) => {
+            DeclaredValue::of(&user.shell)
+        }
+        _ => DeclaredValue::Default,
     }
-    ExportPath::parse(&user.shell).ok()
+}
+
+/// What [`Resolver::hand_added_accounts`] finds among one host's system
+/// accounts.
+#[derive(Debug, Default)]
+struct HostSystemAccounts {
+    /// The accounts declared because nothing in the image creates them.
+    declared: BTreeSet<(Namespace, AccountName)>,
+    /// The users that could not be declared.
+    undeclared: Vec<AccountName>,
+    /// The accounts a package creates.
+    packaged: BTreeMap<(Namespace, AccountName), PackageAccount>,
+}
+
+/// A host system account a package creates, which the plan neither
+/// declares nor compares: the package sets its id and settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PackageAccount {
+    /// The host's id.
+    pub(crate) id: u32,
+    /// The package whose sysusers.d file declares it on the host.
+    pub(crate) package: String,
+    /// Whether that package reaches the image, so the image has the
+    /// account at all.
+    pub(crate) in_image: bool,
 }
 
 /// Whether the base image holds account `name`, so its plan is
@@ -1003,6 +1054,9 @@ pub struct OwnershipPlan {
     /// The host's system users nothing creates that cannot be declared,
     /// because their primary group cannot exist first.
     pub(crate) undeclared: Vec<AccountName>,
+    /// A single host's system accounts a package creates
+    /// ([`OwnershipPlan::package_accounts`]).
+    pub(crate) package_accounts: BTreeMap<(Namespace, AccountName), PackageAccount>,
     /// One host's plan or a fleet's.
     pub(crate) scope: SnapshotScope,
     /// Mode, owner and group for each `migrated-var.conf` line, active
@@ -1159,7 +1213,10 @@ impl OwnershipPlan {
             }
         }
         resolver.tmpfiles_accounts(snap, &carried);
-        (plan.hand_added, plan.undeclared) = resolver.hand_added_accounts(snap);
+        let host_accounts = resolver.hand_added_accounts(snap);
+        plan.hand_added = host_accounts.declared;
+        plan.undeclared = host_accounts.undeclared;
+        plan.package_accounts = host_accounts.packaged;
         plan.var_lines = resolver.var_lines(snap, uploads);
         (plan.directories, plan.directory_commands) = resolver.directory_plans(snap, &plan.paths);
         plan.files = file_lines(&plan.paths);
@@ -1280,6 +1337,12 @@ impl OwnershipPlan {
     /// declare, since their primary group cannot exist before them.
     pub fn undeclared(&self) -> &[AccountName] {
         &self.undeclared
+    }
+
+    /// The host's system accounts a package creates, whose host values
+    /// the export does not compare: the image takes the package's.
+    pub(crate) fn package_accounts(&self) -> &BTreeMap<(Namespace, AccountName), PackageAccount> {
+        &self.package_accounts
     }
 
     /// The mode each carried file is staged with, by image path: every
@@ -2296,7 +2359,7 @@ impl<'a> Resolver<'a> {
             name.clone(),
             DeclaredUser {
                 primary_group: primary.clone(),
-                home: ExportPath::parse(&user.home).ok(),
+                home: DeclaredValue::of(&user.home),
                 shell: declared_shell(self.snap, name),
             },
         );
@@ -2310,20 +2373,18 @@ impl<'a> Resolver<'a> {
     /// creates and no carried path names: the base lacks it, no package
     /// declares it, and the users section does not deliver it. Groups
     /// first, so a user's primary group is planned before it. Returns the
-    /// accounts declared and the users that could not be: an account
-    /// that resolves to anything but a declaration leaves no trace in
-    /// the plan. Needs the base's accounts; a fleet carries no system
-    /// account change.
-    fn hand_added_accounts(
-        &mut self,
-        snap: &'a InspectionSnapshot,
-    ) -> (BTreeSet<(Namespace, AccountName)>, Vec<AccountName>) {
+    /// accounts declared, the users that could not be, and the accounts
+    /// a package creates: an account that resolves to anything but a
+    /// declaration leaves no trace in the plan. Needs the base's
+    /// accounts; a fleet carries no system account change.
+    fn hand_added_accounts(&mut self, snap: &'a InspectionSnapshot) -> HostSystemAccounts {
         let mut declared = BTreeSet::new();
         let mut undeclared = Vec::new();
+        let mut packaged = BTreeMap::new();
         let (Some(ug), Some(_), SnapshotScope::Host) =
             (&snap.users_groups, &snap.baseline, self.scope)
         else {
-            return (declared, undeclared);
+            return HostSystemAccounts::default();
         };
         let candidates = ug
             .system_groups
@@ -2338,6 +2399,25 @@ impl<'a> Resolver<'a> {
             );
         for (namespace, name, id) in candidates {
             let key = (namespace, name.clone());
+            let creator = match self.accounts.get(&key) {
+                Some(plan) => Some(plan.clone()),
+                None => self.created_elsewhere(namespace, name),
+            };
+            let package = match creator {
+                Some(AccountPlan::PackageCreates { package, .. }) => Some((package, true)),
+                Some(AccountPlan::CreatorNotInImage { package }) => Some((package, false)),
+                _ => None,
+            };
+            if let Some((package, in_image)) = package {
+                packaged.insert(
+                    key.clone(),
+                    PackageAccount {
+                        id,
+                        package,
+                        in_image,
+                    },
+                );
+            }
             if self.accounts.contains_key(&key)
                 || base_holds(snap, name, namespace)
                 || self.created_elsewhere(namespace, name).is_some()
@@ -2365,7 +2445,11 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        (declared, undeclared)
+        HostSystemAccounts {
+            declared,
+            undeclared,
+            packaged,
+        }
     }
 
     /// The accounts each carried tmpfiles.d fragment's lines name, each
@@ -4222,8 +4306,8 @@ mod tests {
             plan.declared_user(&name("appsvc")),
             Some(&DeclaredUser {
                 primary_group: name("appgrp"),
-                home: Some(ExportPath::parse("/var/lib/appsvc").expect("path")),
-                shell: None,
+                home: DeclaredValue::Host(ExportPath::parse("/var/lib/appsvc").expect("path")),
+                shell: DeclaredValue::Default,
             })
         );
         for (p, user, why) in [

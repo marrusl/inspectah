@@ -315,7 +315,12 @@ fn account_change_variant(c: &AccountChange) -> (&'static str, &'static [&'stati
             MembershipNotCarried,
             ValueRefused,
             UserNotDeclared,
+            PackageAccountNotCompared,
+            AccountCreatorNotInImage,
+            GshadowMembersNotCarried,
+            SubidsNotCarried,
             SystemAccountsNotCompared,
+            FleetAccountsNotCompared,
         }
     )
 }
@@ -334,6 +339,17 @@ fn account_change_examples() -> Vec<AccountChange> {
             name: name("adm"),
             host_id: 4,
             image_id: 3,
+        });
+        out.push(AccountChange::PackageAccountNotCompared {
+            namespace,
+            name: name("nginx"),
+            id: 995,
+            package: "nginx".into(),
+        });
+        out.push(AccountChange::AccountCreatorNotInImage {
+            namespace,
+            name: name("appsvc"),
+            package: "appsvc-server".into(),
         });
     }
     out.extend([
@@ -377,12 +393,20 @@ fn account_change_examples() -> Vec<AccountChange> {
             group: "devs".into(),
         },
         AccountChange::UserNotDeclared { name: name("svc") },
+        AccountChange::GshadowMembersNotCarried {
+            group: name("wheel"),
+        },
+        AccountChange::SubidsNotCarried {
+            name: "containers".into(),
+        },
         AccountChange::SystemAccountsNotCompared,
+        AccountChange::FleetAccountsNotCompared,
     ]);
     for field in every_unit_variant!(AccountField {
         Shell,
         Home,
-        Administrators
+        Administrators,
+        SubordinateIds
     }) {
         out.push(AccountChange::ValueRefused {
             name: name("root"),

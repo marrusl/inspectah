@@ -123,6 +123,9 @@ pub struct SystemGroup {
     pub members: Vec<String>,
     /// The administrator list of `/etc/gshadow`, as the host has it.
     pub administrators: Vec<String>,
+    /// The member list of `/etc/gshadow`, as the host has it, or `None`
+    /// when `/etc/gshadow` has no line for the group or was not read.
+    pub gshadow_members: Option<Vec<String>>,
     /// Whether `/etc/gshadow` holds a crypt hash for the group. The hash
     /// itself is never recorded.
     pub password_set: bool,
@@ -186,7 +189,8 @@ pub enum AccountChange {
     /// when the Containerfile runs.
     MembershipNotCarried { name: AccountName, group: String },
     /// A value no build line may hold: a shell or home that is not a
-    /// plain path, or an administrator that is not an account name.
+    /// plain path, an administrator that is not an account name, or a
+    /// subordinate id range that is malformed, empty or past the last id.
     ValueRefused {
         name: AccountName,
         field: AccountField,
@@ -194,9 +198,34 @@ pub enum AccountChange {
     /// A system user nothing in the image creates whose primary group
     /// cannot be created before it, so the image does not have it.
     UserNotDeclared { name: AccountName },
+    /// A package in the image creates the account, so the image takes the
+    /// package's id and settings: the host's (`id` and the rest) are not
+    /// compared or carried.
+    PackageAccountNotCompared {
+        namespace: AccountNamespace,
+        name: AccountName,
+        id: u32,
+        package: String,
+    },
+    /// The package that creates the account on the host does not reach
+    /// the image, so the image does not have the account.
+    AccountCreatorNotInImage {
+        namespace: AccountNamespace,
+        name: AccountName,
+        package: String,
+    },
+    /// The group's member list in `/etc/gshadow` differs from the one in
+    /// `/etc/group`: only the `/etc/group` list is carried.
+    GshadowMembersNotCarried { group: AccountName },
+    /// The host gives the account subordinate id ranges, and the export
+    /// does not create it, so they are not carried.
+    SubidsNotCarried { name: String },
     /// The scan read no base image, so nothing says which system accounts
     /// the image already has.
     SystemAccountsNotCompared,
+    /// A fleet: system accounts, subordinate ids and group administrators
+    /// are not compared across hosts, so no change to them is carried.
+    FleetAccountsNotCompared,
 }
 
 /// The account field an [`AccountChange::ValueRefused`] names.
@@ -206,6 +235,8 @@ pub enum AccountField {
     Shell,
     Home,
     Administrators,
+    /// The `/etc/subuid` and `/etc/subgid` ranges.
+    SubordinateIds,
 }
 
 #[cfg(test)]
@@ -289,6 +320,7 @@ mod tests {
                 gid: 10,
                 members: vec!["testuser".to_string()],
                 administrators: vec![],
+                gshadow_members: Some(vec!["testuser".to_string()]),
                 password_set: false,
             }],
         };

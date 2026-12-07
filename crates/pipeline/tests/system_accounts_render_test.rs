@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use inspectah_collect::accounts::index_host_accounts;
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::users::{UserGroupOptions, UsersGroupsInspector};
-use inspectah_core::baseline::{BaseAccounts, BaseLogin, BaselineData};
+use inspectah_core::baseline::{BaseAccounts, BaseLogin, BaselineData, BaselinePackageEntry};
 use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -19,8 +19,11 @@ use inspectah_core::traits::executor::ExecResult;
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError};
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::account_name::AccountName;
+use inspectah_core::types::aggregate::AggregateSnapshotMeta;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::os::OsRelease;
+use inspectah_core::types::ownership::{GroupLookup, UserLookup};
+use inspectah_core::types::rpm::{FileOwnershipEntry, RpmSection};
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -298,21 +301,25 @@ fn root_password_hash_is_never_written() {
     }
 }
 
-/// Requirement 4 at provisioning: the installer's order is not known, so
-/// each local user gets the host's ranges in the kickstart's `%post`; the
-/// blueprint says it cannot.
+/// The deletion that drops whatever ranges `useradd` gave an account:
+/// every id a range may hold, whatever the image's `/etc/login.defs`.
+const DROP_EVERY_RANGE: &str = "--del-subuids 0-4294967294 --del-subgids 0-4294967294";
+
+/// Requirement 4 at provisioning: each local user with ranges on the host
+/// gets them back in the kickstart's `%post`; the blueprint says it
+/// cannot.
 #[test]
 fn subids_carried_at_provisioning() {
     let snap = scan(LocalUserDelivery::Provisioning);
     let ks = users::render_kickstart(&snap);
     assert!(
-        ks.contains(
+        ks.contains(&format!(
             "%post\n\
-             usermod --del-subuids 100000-600100000 --del-subgids 100000-600100000 alice\n\
+             usermod {DROP_EVERY_RANGE} alice\n\
              usermod --add-subuids 100000-165535 --add-subgids 100000-165535 alice\n\
-             usermod --del-subuids 100000-600100000 --del-subgids 100000-600100000 bob\n\
+             usermod {DROP_EVERY_RANGE} bob\n\
              usermod --add-subuids 300000-365535 --add-subgids 300000-365535 bob\n"
-        ),
+        )),
         "{ks}"
     );
     let toml = users::render_blueprint_toml(&snap);
@@ -327,24 +334,121 @@ fn subids_carried_at_provisioning() {
     );
 }
 
-/// Requirement 4 in the image: `useradd` runs in a known order, so only
-/// `bob`, whose range is not the one it gets, is changed.
+/// Requirement 4 in the image: every created user with ranges on the host
+/// gets them back, `alice` too, whose range is the one a stock RHEL 9
+/// `useradd` would give her first: what it gives depends on the image's
+/// `/etc/login.defs` (RHEL 10 starts at 524288) and on ranges the image
+/// already handed out, neither of which the scan knows.
 #[test]
-fn subids_carried_in_the_image_only_where_they_differ() {
+fn subids_restored_for_every_image_user_with_ranges() {
     let snap = scan(LocalUserDelivery::Image);
     let cf = containerfile(&snap);
-    assert!(
-        cf.contains(
-            "RUN usermod --del-subuids 100000-600100000 --del-subgids 100000-600100000 bob && \\\n    \
-             usermod --add-subuids 300000-365535 --add-subgids 300000-365535 bob"
-        ),
-        "{cf}"
-    );
-    assert!(!cf.contains("subgids 100000-600100000 alice"), "{cf}");
+    for (user, range) in [("alice", "100000-165535"), ("bob", "300000-365535")] {
+        assert!(
+            cf.contains(&format!(
+                "RUN usermod {DROP_EVERY_RANGE} {user} && \\\n    \
+                 usermod --add-subuids {range} --add-subgids {range} {user}"
+            )),
+            "{user}: {cf}"
+        );
+    }
     assert!(
         !users::render_kickstart(&snap).contains("%post"),
         "the image sets them"
     );
+}
+
+/// Requirement 4: a user with ranges in `/etc/subuid` only gets those
+/// back and keeps whatever `/etc/subgid` gives it: no deletion without
+/// the host's ranges to add.
+#[test]
+fn subids_restored_only_in_the_file_that_lists_them() {
+    let exec = host().with_file("/etc/subgid", "alice:100000:65536\n");
+    let snap = scan_with(
+        &exec,
+        UserGroupOptions::default(),
+        LocalUserDelivery::Provisioning,
+    );
+    let ks = users::render_kickstart(&snap);
+    assert!(
+        ks.contains(
+            "usermod --del-subuids 0-4294967294 bob\n\
+             usermod --add-subuids 300000-365535 bob\n"
+        ),
+        "{ks}"
+    );
+}
+
+/// Requirement 4: a range that is malformed, holds no id or passes the
+/// last id is refused: no line drops or adds the user's ranges, rendering
+/// does not panic, and the audit report says the list is not carried.
+/// The other user's ranges still are.
+#[test]
+fn malformed_subid_ranges_are_refused() {
+    for (what, line) in [
+        ("overflow", "bob:18446744073709551615:2"),
+        ("past the last id", "bob:4294967295:1"),
+        ("zero count", "bob:300000:0"),
+        ("not a number", "bob:abc:65536"),
+        ("missing count", "bob:300000"),
+        ("extra field", "bob:300000:65536:1"),
+    ] {
+        let subids = format!("alice:100000:65536\n{line}\n");
+        let exec = host()
+            .with_file("/etc/subuid", &subids)
+            .with_file("/etc/subgid", &subids);
+        for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
+            let snap = scan_with(&exec, UserGroupOptions::default(), delivery);
+            let out = [users::render_kickstart(&snap), containerfile(&snap)].join("\n");
+            assert!(!out.contains("subgids 0-4294967294 bob"), "{what}: {out}");
+            assert!(!out.contains("-subuids 300000"), "{what}: {out}");
+            assert!(out.contains("subgids 0-4294967294 alice"), "{what}: {out}");
+            let audit = render_audit(&snap, &VerifiedUploads::new());
+            assert!(
+                audit.contains("The subordinate id list of `bob` on the host is not a value"),
+                "{what}: {audit}"
+            );
+        }
+    }
+}
+
+/// Requirement 4 for system accounts: `appsvc`, which the image declares,
+/// gets the host's ranges in the image under either delivery; `root`,
+/// which the base has, and `containers`, which names no account, are
+/// listed as not carried.
+#[test]
+fn declared_system_account_subids_are_carried() {
+    let subids = "appsvc:975000:65536\nroot:300000:65536\ncontainers:2147483647:2147483648\n";
+    let exec = host()
+        .with_file("/etc/subuid", subids)
+        .with_file("/etc/subgid", subids);
+    for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
+        let snap = scan_with(&exec, UserGroupOptions::default(), delivery);
+        let cf = containerfile(&snap);
+        assert!(
+            cf.contains(&format!(
+                "# Give these system accounts the host's subordinate ids.\n\
+                 RUN usermod {DROP_EVERY_RANGE} appsvc && \\\n    \
+                 usermod --add-subuids 975000-1040535 --add-subgids 975000-1040535 appsvc"
+            )),
+            "{cf}"
+        );
+        assert!(!cf.contains(" root &&"), "{cf}");
+        assert!(!users::render_kickstart(&snap).contains("appsvc"));
+        let audit = render_audit(&snap, &VerifiedUploads::new());
+        assert!(
+            audit.contains("The Containerfile gives `appsvc` the host's subordinate"),
+            "{audit}"
+        );
+        for name in ["root", "containers"] {
+            assert!(
+                audit.contains(&format!(
+                    "The host gives `{name}` subordinate user or group ids. The export does not create"
+                )),
+                "{name}: {audit}"
+            );
+        }
+    }
 }
 
 /// Requirement 5: `devs`'s administrators from `/etc/gshadow` are set
@@ -364,6 +468,210 @@ fn gshadow_administrators_are_carried() {
     let audit = render_audit(&image, &VerifiedUploads::new());
     assert!(
         audit.contains("The Containerfile makes `alice` the administrators of group `devs`"),
+        "{audit}"
+    );
+}
+
+/// Requirement 5: a group whose `/etc/gshadow` member list differs from
+/// its `/etc/group` list is reported, a system group and a local one; the
+/// `/etc/group` list is the one carried.
+#[test]
+fn gshadow_member_list_that_differs_is_reported() {
+    let exec = host().with_file(
+        "/etc/gshadow",
+        "root:::\nwheel:::alice\ndevs:!:alice:alice\n",
+    );
+    let snap = scan_with(
+        &exec,
+        UserGroupOptions::default(),
+        LocalUserDelivery::Provisioning,
+    );
+    let audit = render_audit(&snap, &VerifiedUploads::new());
+    for group in ["wheel", "devs"] {
+        assert!(
+            audit.contains(&format!(
+                "Group `{group}` lists other members in /etc/gshadow than in /etc/group"
+            )),
+            "{group}: {audit}"
+        );
+    }
+    assert!(!audit.contains("Group `root` lists other"), "{audit}");
+    assert!(
+        containerfile(&snap).contains("RUN usermod -a -G wheel appsvc"),
+        "the /etc/group list is carried"
+    );
+}
+
+/// A host whose account was made by a package the image installs: the
+/// package's sysusers.d file is shipped by `nginx`, which the base has.
+fn with_package_account(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    let section = snap.ownership.as_mut().expect("an ownership section");
+    if let Some(UserLookup::Found(user)) = section.users.get_mut(&name("nginx")) {
+        user.declared_by = Some("nginx.conf".into());
+    }
+    if let Some(GroupLookup::Found(group)) = section.groups.get_mut(&name("nginx")) {
+        group.declared_by = Some("nginx.conf".into());
+    }
+    snap.rpm = Some(RpmSection {
+        file_ownership: vec![FileOwnershipEntry {
+            package_name: "nginx".into(),
+            paths: vec!["/usr/lib/sysusers.d/nginx.conf".into()],
+        }],
+        ..Default::default()
+    });
+    snap.baseline.as_mut().expect("base facts").packages.insert(
+        "nginx.x86_64".into(),
+        BaselinePackageEntry {
+            name: "nginx".into(),
+            epoch: None,
+            version: "1.20".into(),
+            release: "1.el9".into(),
+            arch: "x86_64".into(),
+        },
+    );
+    snap
+}
+
+/// An account a package in the image creates is the package's: its host
+/// id and changed shell are not carried, no `usermod` or declaration
+/// names it, and the audit report lists it with the host's id, so an id
+/// the package picks differently is visible.
+#[test]
+fn package_created_account_is_reported_not_compared() {
+    let exec = host()
+        .with_file(
+            "/etc/passwd",
+            &format!("{PASSWD}nginx:x:995:995:Nginx:/var/lib/nginx:/bin/bash\n"),
+        )
+        .with_file("/etc/group", &format!("{GROUP}nginx:x:995:\n"))
+        .with_command(
+            "getent passwd",
+            ok(&format!(
+                "{PASSWD}nginx:x:995:995:Nginx:/var/lib/nginx:/bin/bash\n"
+            )),
+        )
+        .with_command("getent group", ok(&format!("{GROUP}nginx:x:995:\n")));
+    let snap = with_package_account(scan_with(
+        &exec,
+        UserGroupOptions::default(),
+        LocalUserDelivery::Provisioning,
+    ));
+    let cf = containerfile(&snap);
+    assert!(!cf.contains("nginx"), "{cf}");
+    assert!(sysusers_file(&snap, "nginx").is_none());
+    let audit = render_audit(&snap, &VerifiedUploads::new());
+    for namespace in ["user", "group"] {
+        assert!(
+            audit.contains(&format!(
+                "In the image the package `nginx` creates the {namespace} `nginx`, so the \
+                 host's id 995 and its other settings are not compared or carried"
+            )),
+            "{namespace}: {audit}"
+        );
+    }
+}
+
+/// A declared account whose shell or home no line may write gets the
+/// `systemd-sysusers` default for it, a FIXME in the Containerfile and an
+/// audit entry, as a base account's refused value does.
+#[test]
+fn refused_shell_or_home_of_a_declared_account_is_reported() {
+    for (field, line, sentence) in [
+        (
+            "shell",
+            "appsvc:x:975:975:appsvc:/var/lib/appsvc:bin/bash",
+            "The shell of `appsvc` on the host is not a value",
+        ),
+        (
+            "home directory",
+            "appsvc:x:975:975:appsvc:var/lib/appsvc:/bin/bash",
+            "The home directory of `appsvc` on the host is not a value",
+        ),
+    ] {
+        let passwd = PASSWD.replace("appsvc:x:975:975:appsvc:/var/lib/appsvc:/bin/bash", line);
+        let exec = host()
+            .with_file("/etc/passwd", &passwd)
+            .with_command("getent passwd", ok(&passwd));
+        let snap = scan_with(
+            &exec,
+            UserGroupOptions::default(),
+            LocalUserDelivery::Provisioning,
+        );
+        let file = sysusers_file(&snap, "appsvc").expect("appsvc is declared");
+        assert!(
+            !file.contains("bin/bash") || field == "home directory",
+            "{file}"
+        );
+        assert!(!file.contains(" var/lib"), "{file}");
+        let cf = containerfile(&snap);
+        assert!(
+            cf.contains(&format!(
+                "# FIXME: {field} of appsvc not carried: the host's value is not a plain path"
+            )),
+            "{field}: {cf}"
+        );
+        let audit = render_audit(&snap, &VerifiedUploads::new());
+        assert!(audit.contains(sentence), "{field}: {audit}");
+    }
+}
+
+/// A base account's edit copies its entry into `/etc/passwd` first: the
+/// RHEL bases keep every account but root in `/usr/lib/passwd`, where
+/// `usermod` cannot find it. A shell or home that differs only by the
+/// merged `/usr` is the same file, so no edit is written for it.
+#[test]
+fn base_account_edits_copy_the_passwd_entry_and_ignore_the_usr_merge() {
+    for (host_bin, edited) in [
+        ("bin:x:1:1:bin:/bin:/bin/bash", true),
+        ("bin:x:1:1:bin:/usr/bin:/usr/sbin/nologin", false),
+    ] {
+        let passwd = PASSWD.replace("bin:x:1:1:bin:/bin:/sbin/nologin", host_bin);
+        let exec = host()
+            .with_file("/etc/passwd", &passwd)
+            .with_command("getent passwd", ok(&passwd));
+        let snap = scan_with(
+            &exec,
+            UserGroupOptions::default(),
+            LocalUserDelivery::Provisioning,
+        );
+        let cf = containerfile(&snap);
+        let copy = "RUN grep -q '^bin:' /etc/passwd || getent passwd bin >> /etc/passwd\n\
+                    RUN usermod -s '/bin/bash' bin";
+        assert_eq!(cf.contains(copy), edited, "{host_bin}: {cf}");
+        assert_eq!(cf.contains(" bin"), edited, "{host_bin}: {cf}");
+        assert!(
+            !cf.contains("'^root:' /etc/passwd"),
+            "root is in /etc/passwd: {cf}"
+        );
+    }
+}
+
+/// A fleet compares no system account: the audit report says so once,
+/// and no line edits one.
+#[test]
+fn fleet_reports_system_accounts_not_compared() {
+    let mut snap = scan(LocalUserDelivery::Image);
+    // As the merge leaves a fleet's users section.
+    let ug = snap.users_groups.as_mut().expect("users");
+    ug.system_users.clear();
+    ug.system_groups.clear();
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "fleet".into(),
+        host_count: 2,
+        hostnames: vec!["host0".into(), "host1".into()],
+        merged_at: "2026-12-07T00:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: Default::default(),
+        hosts: Vec::new(),
+    });
+    let cf = containerfile(&snap);
+    assert!(!cf.contains("usermod"), "{cf}");
+    let audit = render_audit(&snap, &VerifiedUploads::new());
+    assert_eq!(
+        audit
+            .matches("This is a fleet, so system accounts, subordinate ids and group administrators were not compared")
+            .count(),
+        1,
         "{audit}"
     );
 }

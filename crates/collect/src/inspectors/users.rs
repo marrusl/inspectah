@@ -213,18 +213,8 @@ impl Inspector for UsersGroupsInspector {
         // -------------------------------------------------------------------
         // /etc/subuid and /etc/subgid
         // -------------------------------------------------------------------
-        parse_subid_file(
-            exec,
-            SUBUID_PATH,
-            &mut section.subuid_entries,
-            &non_system_users,
-        );
-        parse_subid_file(
-            exec,
-            SUBGID_PATH,
-            &mut section.subgid_entries,
-            &non_system_users,
-        );
+        parse_subid_file(exec, SUBUID_PATH, &mut section.subuid_entries);
+        parse_subid_file(exec, SUBGID_PATH, &mut section.subgid_entries);
 
         // -------------------------------------------------------------------
         // /etc/sudoers and /etc/sudoers.d/*
@@ -469,6 +459,7 @@ fn parse_group(
                     gid,
                     members: split_list(parts.get(3).copied().unwrap_or_default()),
                     administrators: Vec::new(),
+                    gshadow_members: None,
                     password_set: false,
                 });
             }
@@ -527,6 +518,7 @@ fn parse_gshadow(
                 .find(|g| g.name.as_str() == group_name)
             {
                 group.administrators = split_list(parts[2]);
+                group.gshadow_members = Some(split_list(parts[3]));
                 group.password_set = password_set;
             }
             continue;
@@ -557,13 +549,10 @@ fn split_list(list: &str) -> Vec<String> {
         .collect()
 }
 
-/// Reads a subuid or subgid file, appending entries for non-system users.
-fn parse_subid_file(
-    exec: &dyn Executor,
-    path: &str,
-    entries: &mut Vec<String>,
-    non_system_users: &HashMap<String, bool>,
-) {
+/// Reads a subuid or subgid file, appending every entry: local users',
+/// system accounts' and those naming no account, which the audit report
+/// lists as not carried.
+fn parse_subid_file(exec: &dyn Executor, path: &str, entries: &mut Vec<String>) {
     let text = match exec.read_file(Path::new(path)) {
         Ok(t) => t,
         Err(_) => return,
@@ -573,13 +562,7 @@ fn parse_subid_file(
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let username = match line.split(':').next() {
-            Some(u) => u,
-            None => continue,
-        };
-        if non_system_users.contains_key(username) {
-            entries.push(line.to_string());
-        }
+        entries.push(line.to_string());
     }
 }
 
@@ -1450,20 +1433,18 @@ nobody:x:65534:
             )
             .with_file("/etc/subgid", "alice:100000:65536\ncharlie:231072:65536\n");
 
-        let non_system = HashMap::from([
-            ("alice".to_string(), true),
-            ("bob".to_string(), true),
-            ("charlie".to_string(), true),
-        ]);
-
         let mut subuid = Vec::new();
         let mut subgid = Vec::new();
-        parse_subid_file(&exec, "/etc/subuid", &mut subuid, &non_system);
-        parse_subid_file(&exec, "/etc/subgid", &mut subgid, &non_system);
+        parse_subid_file(&exec, "/etc/subuid", &mut subuid);
+        parse_subid_file(&exec, "/etc/subgid", &mut subgid);
 
-        assert_eq!(subuid.len(), 2); // alice and bob, not root
-        assert_eq!(subgid.len(), 2); // alice and charlie
-        assert!(subuid.iter().all(|e| !e.starts_with("root:")));
+        // Every entry, a system account's included: the export decides
+        // which it carries and lists the rest.
+        assert_eq!(
+            subuid,
+            ["alice:100000:65536", "bob:165536:65536", "root:0:65536"]
+        );
+        assert_eq!(subgid, ["alice:100000:65536", "charlie:231072:65536"]);
     }
 
     #[test]
@@ -1485,7 +1466,11 @@ nobody:x:65534:
             true,
         );
         parse_group("audio:x:63:root\n", &mut section, &mut groups);
-        parse_gshadow(&format!("audio:{hash}:root:root\n"), &mut section, &groups);
+        parse_gshadow(
+            &format!("audio:{hash}:root:root,lp\n"),
+            &mut section,
+            &groups,
+        );
 
         assert_eq!(section.system_users.len(), 1, "invalid names are skipped");
         let root = &section.system_users[0];
@@ -1497,6 +1482,10 @@ nobody:x:65534:
         let audio = &section.system_groups[0];
         assert_eq!(audio.members, ["root"]);
         assert_eq!(audio.administrators, ["root"]);
+        assert_eq!(
+            audio.gshadow_members,
+            Some(vec!["root".into(), "lp".into()])
+        );
         assert!(audio.password_set);
         let json = serde_json::to_string(&section).unwrap();
         assert!(!json.contains("systemhashvalue"), "no hash is ever stored");

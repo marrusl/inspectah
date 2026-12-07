@@ -651,7 +651,8 @@
       "field": {
         "shell": "shell",
         "home": "home directory",
-        "administrators": "administrator list"
+        "administrators": "administrator list",
+        "subordinate_ids": "subordinate id list"
       }
     }
   },
@@ -662,5 +663,37 @@
   "system_accounts_not_compared": {
     "label": "System accounts not compared",
     "sentence": "The scan read no base image, so the host's system accounts were not compared with the image's and no change to them is carried."
+  },
+  "package_account_not_compared": {
+    "label": "Package account not compared",
+    "sentence": "In the image the package {package} creates the {namespace} {name}, so the host's id {id} and its other settings are not compared or carried: the image takes the package's.",
+    "variants": {
+      "namespace": {
+        "user": "user",
+        "group": "group"
+      }
+    }
+  },
+  "account_creator_not_in_image": {
+    "label": "Account not in the image",
+    "sentence": "On the host the package {package} creates the {namespace} {name}. The image does not install that package, so it does not have the account.",
+    "variants": {
+      "namespace": {
+        "user": "user",
+        "group": "group"
+      }
+    }
+  },
+  "gshadow_members_not_carried": {
+    "label": "Group member list not carried",
+    "sentence": "Group {group} lists other members in /etc/gshadow than in /etc/group on the host. The image takes the /etc/group list; the /etc/gshadow list is not carried."
+  },
+  "subids_not_carried": {
+    "label": "Subordinate ids not carried",
+    "sentence": "The host gives {name} subordinate user or group ids. The export does not create that account, so they are not carried."
+  },
+  "fleet_accounts_not_compared": {
+    "label": "System accounts not compared",
+    "sentence": "This is a fleet, so system accounts, subordinate ids and group administrators were not compared across hosts and no change to them is carried. Scan a host on its own to carry them."
   }
 }

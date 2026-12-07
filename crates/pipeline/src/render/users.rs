@@ -285,123 +285,140 @@ fn local_user_delivery(snap: &InspectionSnapshot) -> LocalUserDelivery {
 // Subordinate ids and group administrators
 // ---------------------------------------------------------------------------
 
-/// The first subordinate id `useradd` hands out: `SUB_UID_MIN` and
-/// `SUB_GID_MIN` in the RHEL bases' `/etc/login.defs`.
-const SUB_ID_MIN: u64 = 100_000;
-/// The size of each range `useradd` hands out (`SUB_UID_COUNT`).
-const SUB_ID_COUNT: u64 = 65_536;
-/// The last subordinate id `useradd` hands out (`SUB_UID_MAX`).
-const SUB_ID_MAX: u64 = 600_100_000;
+/// The last id a subordinate range may reach: `uid_t`'s largest value
+/// less one, since `(uid_t)-1` means no id.
+const SUBORDINATE_ID_LAST: u64 = u32::MAX as u64 - 1;
 
-/// One `name:start:count` range of `/etc/subuid` or `/etc/subgid`.
+/// One `name:start:count` range of `/etc/subuid` or `/etc/subgid`,
+/// proved to hold at least one id and to end by [`SUBORDINATE_ID_LAST`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct IdRange {
-    start: u64,
-    count: u64,
+pub(crate) struct IdRange {
+    first: u64,
+    last: u64,
 }
 
+/// Every id a range may hold. Dropping it drops whatever ranges `useradd`
+/// gave an account, wherever the image's `/etc/login.defs` puts its pool
+/// (RHEL 9 starts it at 100000, RHEL 10 at 524288).
+const EVERY_SUBORDINATE_ID: IdRange = IdRange {
+    first: 0,
+    last: SUBORDINATE_ID_LAST,
+};
+
 impl IdRange {
-    /// The range `useradd` gives the `index`-th user it creates on an
-    /// image whose `/etc/subuid` is empty, as the `setup` package ships it.
-    fn allocated(index: u64) -> Self {
-        Self {
-            start: SUB_ID_MIN + index * SUB_ID_COUNT,
-            count: SUB_ID_COUNT,
-        }
+    /// The range `start` and `count` name, or `None` when either is not a
+    /// number, the count is 0, or the range passes the last id.
+    fn parse(start: &str, count: &str) -> Option<Self> {
+        let first: u64 = start.parse().ok()?;
+        let count: u64 = count.parse().ok()?;
+        let last = first.checked_add(count.checked_sub(1)?)?;
+        (last <= SUBORDINATE_ID_LAST).then_some(Self { first, last })
     }
 
     /// `first-last`, as `usermod --add-subuids` reads it.
     fn text(self) -> String {
-        format!("{}-{}", self.start, self.start + self.count - 1)
+        format!("{}-{}", self.first, self.last)
     }
 }
 
-/// A local user whose subordinate ids the export sets to the host's:
-/// the range `useradd` picked is dropped, and the host's added.
+/// An account whose subordinate ids the export sets to the host's. For
+/// each file where the host gives it ranges, every range it has is
+/// dropped and the host's are added; a file where the host gives it none
+/// is left as `useradd` made it. At least one list is not empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SubidFix {
-    name: AccountName,
+    pub(crate) name: AccountName,
     uids: Vec<IdRange>,
     gids: Vec<IdRange>,
 }
 
 impl SubidFix {
-    /// The commands, one per line: drop every range in `useradd`'s pool,
-    /// then, when the host has any, add the host's.
-    fn commands(&self) -> Vec<String> {
+    /// The two commands: drop the account's ranges, then add the host's.
+    fn commands(&self) -> [String; 2] {
         let name = self.name.as_str();
-        let pool = IdRange {
-            start: SUB_ID_MIN,
-            count: SUB_ID_MAX - SUB_ID_MIN + 1,
+        let every = EVERY_SUBORDINATE_ID.text();
+        let mut drops = Vec::new();
+        let mut adds = Vec::new();
+        for (flag, ranges) in [("subuids", &self.uids), ("subgids", &self.gids)] {
+            if ranges.is_empty() {
+                continue;
+            }
+            drops.push(format!("--del-{flag} {every}"));
+            adds.extend(ranges.iter().map(|r| format!("--add-{flag} {}", r.text())));
         }
-        .text();
-        let mut out = vec![format!(
-            "usermod --del-subuids {pool} --del-subgids {pool} {name}"
-        )];
-        let adds: Vec<String> = self
-            .uids
-            .iter()
-            .map(|r| format!("--add-subuids {}", r.text()))
-            .chain(
-                self.gids
-                    .iter()
-                    .map(|r| format!("--add-subgids {}", r.text())),
-            )
-            .collect();
-        if !adds.is_empty() {
-            out.push(format!("usermod {} {name}", adds.join(" ")));
-        }
-        out
+        [
+            format!("usermod {} {name}", drops.join(" ")),
+            format!("usermod {} {name}", adds.join(" ")),
+        ]
     }
 }
 
-/// The ranges of `entries` that name `user`, in file order.
-fn ranges_of(entries: &[String], user: &str) -> Vec<IdRange> {
-    entries
+/// The Containerfile lines for `fixes`: one `RUN` per account.
+pub(crate) fn subid_run_lines(fixes: &[SubidFix]) -> Vec<String> {
+    fixes
         .iter()
-        .filter_map(|line| {
-            let mut fields = line.split(':');
-            if fields.next() != Some(user) {
-                return None;
-            }
-            let start = fields.next()?.parse().ok()?;
-            let count: u64 = fields.next()?.parse().ok()?;
-            (count > 0).then_some(IdRange { start, count })
+        .flat_map(|fix| {
+            let [drop, add] = fix.commands();
+            [format!("RUN {drop} && \\"), format!("    {add}")]
         })
         .collect()
 }
 
-/// The users of `created`, in the order `useradd` creates them, whose
-/// host ranges are not the ones `useradd` gives them. `ordered` says
-/// whether that order is known: the Containerfile's is, the installer's
-/// is not, so with more than one user each gets the host's ranges.
-/// Nothing when the host recorded no range at all, which cannot be told
-/// from an unread file. A fleet carries none.
-fn subid_fixes(snap: &InspectionSnapshot, created: &[AccountName], ordered: bool) -> Vec<SubidFix> {
-    let Some(ug) = &snap.users_groups else {
-        return Vec::new();
-    };
-    if snap.aggregate_meta.is_some()
-        || (ug.subuid_entries.is_empty() && ug.subgid_entries.is_empty())
-    {
-        return Vec::new();
-    }
-    let known = ordered || created.len() <= 1;
-    let mut fixes = Vec::new();
-    for (index, name) in created.iter().enumerate() {
-        let uids = ranges_of(&ug.subuid_entries, name.as_str());
-        let gids = ranges_of(&ug.subgid_entries, name.as_str());
-        let allocated = [IdRange::allocated(index as u64)];
-        if known && uids == allocated && gids == allocated {
+/// The host's ranges for `user` in `entries`, in file order: empty when
+/// it has none, `None` when any of its lines is malformed, empty or
+/// passes the last id. A refused line leaves the account's ranges as the
+/// image gives them, never dropped without the host's added.
+fn ranges_of(entries: &[String], user: &str) -> Option<Vec<IdRange>> {
+    let mut out = Vec::new();
+    for line in entries {
+        let mut fields = line.split(':');
+        if fields.next() != Some(user) {
             continue;
         }
-        fixes.push(SubidFix {
-            name: name.clone(),
-            uids,
-            gids,
-        });
+        let range = match (fields.next(), fields.next(), fields.next()) {
+            (Some(start), Some(count), None) => IdRange::parse(start, count),
+            _ => None,
+        };
+        out.push(range?);
     }
-    fixes
+    Some(out)
+}
+
+/// The subordinate id fixes for `accounts`, each of which the export
+/// creates, and the accounts whose host ranges no line may write. Every
+/// account with a range on the host gets its ranges back: what `useradd`
+/// allocates depends on the image's settings and on the ranges already
+/// given out, which the scan does not know. A fleet carries none.
+pub(crate) fn subid_fixes(
+    snap: &InspectionSnapshot,
+    accounts: &[AccountName],
+) -> (Vec<SubidFix>, Vec<AccountName>) {
+    let mut fixes = Vec::new();
+    let mut refused = Vec::new();
+    let Some(ug) = &snap.users_groups else {
+        return (fixes, refused);
+    };
+    if snap.aggregate_meta.is_some() {
+        return (fixes, refused);
+    }
+    for name in accounts {
+        match (
+            ranges_of(&ug.subuid_entries, name.as_str()),
+            ranges_of(&ug.subgid_entries, name.as_str()),
+        ) {
+            (Some(uids), Some(gids)) => {
+                if !uids.is_empty() || !gids.is_empty() {
+                    fixes.push(SubidFix {
+                        name: name.clone(),
+                        uids,
+                        gids,
+                    });
+                }
+            }
+            _ => refused.push(name.clone()),
+        }
+    }
+    (fixes, refused)
 }
 
 /// A local group whose administrators the export sets to the host's.
@@ -467,15 +484,45 @@ fn admin_fixes(
     (fixes, refused)
 }
 
+/// The subordinate id and administrator changes for the local accounts
+/// the export creates, and the values it refuses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LocalFixes {
+    subids: Vec<SubidFix>,
+    refused_subids: Vec<AccountName>,
+    admins: Vec<AdminFix>,
+    refused_admins: Vec<AccountName>,
+}
+
+impl LocalFixes {
+    /// The changes for `users` and `groups`, the accounts the export
+    /// creates.
+    fn of(snap: &InspectionSnapshot, users: &[AccountName], groups: &[AccountName]) -> Self {
+        let (subids, refused_subids) = subid_fixes(snap, users);
+        let (admins, refused_admins) = admin_fixes(snap, groups);
+        Self {
+            subids,
+            refused_subids,
+            admins,
+            refused_admins,
+        }
+    }
+
+    /// Whether there is no command to run.
+    fn is_empty(&self) -> bool {
+        self.subids.is_empty() && self.admins.is_empty()
+    }
+}
+
 /// The subordinate id and administrator changes provisioning applies:
 /// the kickstart's `%post` runs them after the installer creates the
 /// accounts. Empty under `Image`, where the Containerfile applies them.
 fn provisioning_fixes(
     snap: &InspectionSnapshot,
     delivery: &ProvisioningDelivery<'_>,
-) -> (Vec<SubidFix>, Vec<AdminFix>, Vec<AccountName>) {
+) -> LocalFixes {
     if local_user_delivery(snap) != LocalUserDelivery::Provisioning {
-        return (Vec::new(), Vec::new(), Vec::new());
+        return LocalFixes::default();
     }
     let mut users = Vec::new();
     let mut groups = Vec::new();
@@ -486,35 +533,49 @@ fn provisioning_fixes(
             Provisioned::RefusedGroup { .. } | Provisioned::RefusedUser { .. } => {}
         }
     }
-    let (admins, refused) = admin_fixes(snap, &groups);
-    (subid_fixes(snap, &users, false), admins, refused)
+    LocalFixes::of(snap, &users, &groups)
+}
+
+/// The members `/etc/gshadow` lists for `group` in `gshadow_entries`
+/// (`name:!:admins:members`, as the collector stores them), or `None`
+/// when it has no line for the group.
+fn gshadow_members<'a>(gshadow_entries: &'a [String], group: &str) -> Option<BTreeSet<&'a str>> {
+    gshadow_entries.iter().find_map(|line| {
+        let fields: Vec<&str> = line.split(':').collect();
+        (fields.first() == Some(&group)).then(|| {
+            fields
+                .get(3)
+                .copied()
+                .unwrap_or_default()
+                .split(',')
+                .filter(|m| !m.is_empty())
+                .collect()
+        })
+    })
 }
 
 /// What the export does with the local accounts' subordinate ids,
-/// group administrators and group passwords, for the audit report.
+/// group administrators, group passwords and `/etc/gshadow` member
+/// lists, for the audit report.
 pub(crate) fn local_account_changes(
     snap: &InspectionSnapshot,
     users_block: &ContainerfileUserPlan,
 ) -> Vec<AccountChange> {
     let mut changes = Vec::new();
     let image = local_user_delivery(snap) == LocalUserDelivery::Image;
-    let (subids, admins, refused) = if image {
-        (
-            users_block.subids.clone(),
-            users_block.admins.clone(),
-            users_block.refused_admins.clone(),
-        )
+    let fixes = if image {
+        users_block.fixes.clone()
     } else {
         provisioning_fixes(snap, &ProvisioningDelivery::from_snapshot(snap))
     };
-    for fix in subids {
+    for fix in fixes.subids {
         changes.push(if image {
             AccountChange::SubidsInImage { name: fix.name }
         } else {
             AccountChange::SubidsAtProvisioning { name: fix.name }
         });
     }
-    for fix in admins {
+    for fix in fixes.admins {
         let administrators = fix
             .administrators
             .iter()
@@ -532,17 +593,38 @@ pub(crate) fn local_account_changes(
             }
         });
     }
-    for group in refused {
+    for name in fixes.refused_subids {
+        changes.push(AccountChange::ValueRefused {
+            name,
+            field: AccountField::SubordinateIds,
+        });
+    }
+    for group in fixes.refused_admins {
         changes.push(AccountChange::ValueRefused {
             name: group,
             field: AccountField::Administrators,
         });
     }
     if let Some(ug) = &snap.users_groups {
+        let fleet = snap.aggregate_meta.is_some();
         for g in &ug.groups {
-            let set = g.get("password_set").and_then(|v| v.as_bool()) == Some(true);
-            if set && let Ok(group) = AccountName::parse(str_field(g, "name")) {
-                changes.push(AccountChange::GroupPasswordNotCarried { group });
+            let Ok(group) = AccountName::parse(str_field(g, "name")) else {
+                continue;
+            };
+            if g.get("password_set").and_then(|v| v.as_bool()) == Some(true) {
+                changes.push(AccountChange::GroupPasswordNotCarried {
+                    group: group.clone(),
+                });
+            }
+            let members: BTreeSet<&str> = g
+                .get("members")
+                .and_then(|v| v.as_array())
+                .map(|list| list.iter().filter_map(|m| m.as_str()).collect())
+                .unwrap_or_default();
+            let differs = gshadow_members(&ug.gshadow_entries, group.as_str())
+                .is_some_and(|listed| listed != members);
+            if !fleet && differs {
+                changes.push(AccountChange::GshadowMembersNotCarried { group });
             }
         }
     }
@@ -943,14 +1025,14 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
 
     // Subordinate ids and group administrators the installer's own
     // `useradd` and `groupadd` do not set, after it creates the accounts.
-    let (subids, admins, _) = provisioning_fixes(snap, &delivery);
-    if !subids.is_empty() || !admins.is_empty() {
+    let fixes = provisioning_fixes(snap, &delivery);
+    if !fixes.is_empty() {
         lines.push(
             "# Give these accounts the host's subordinate ids and group administrators.".into(),
         );
         lines.push("%post".into());
-        lines.extend(subids.iter().flat_map(SubidFix::commands));
-        lines.extend(admins.iter().map(AdminFix::command));
+        lines.extend(fixes.subids.iter().flat_map(SubidFix::commands));
+        lines.extend(fixes.admins.iter().map(AdminFix::command));
         lines.push("%end".into());
     }
 
@@ -1092,14 +1174,14 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
         lines.push(String::new());
     }
 
-    let (subids, admins, _) = provisioning_fixes(snap, &delivery);
-    for fix in &subids {
+    let fixes = provisioning_fixes(snap, &delivery);
+    for fix in &fixes.subids {
         lines.push(format!(
             "# NOTE: a blueprint cannot set the subordinate ids of {}; inspectah-users.ks does.",
             fix.name.as_str()
         ));
     }
-    for fix in &admins {
+    for fix in &fixes.admins {
         lines.push(format!(
             "# NOTE: a blueprint cannot set the administrators of group {}; inspectah-users.ks does.",
             fix.group.as_str()
@@ -1202,13 +1284,9 @@ pub(crate) struct ContainerfileUserPlan {
     /// either delivery: the users block skips them, and the image has
     /// them all the same.
     package_users: HashSet<String>,
-    /// The accepted users whose subordinate ids the block sets to the
-    /// host's after creating every user.
-    subids: Vec<SubidFix>,
-    /// The groups the block creates whose administrators it sets.
-    admins: Vec<AdminFix>,
-    /// The groups the block creates whose administrator list it refuses.
-    refused_admins: Vec<AccountName>,
+    /// The subordinate ids and administrators the block sets on the
+    /// accounts it creates, after creating every user.
+    fixes: LocalFixes,
 }
 
 /// How the image comes to have a local user the blueprint also lists.
@@ -1438,12 +1516,9 @@ impl ContainerfileUserPlan {
         // A group with a fixed gid first, for the same reason.
         groups.sort_by_key(|g| g.gid == 0);
 
-        // The users in the order their `useradd` lines run, which is the
-        // order `useradd` hands out subordinate ids in.
         let created: Vec<AccountName> = accepted.iter().map(|u| u.name.clone()).collect();
-        let subids = subid_fixes(snap, &created, true);
         let group_names: Vec<AccountName> = groups.iter().map(|g| g.name.clone()).collect();
-        let (admins, refused_admins) = admin_fixes(snap, &group_names);
+        let fixes = LocalFixes::of(snap, &created, &group_names);
 
         Self {
             accepted,
@@ -1451,9 +1526,7 @@ impl ContainerfileUserPlan {
             groups,
             before_packages,
             package_users,
-            subids,
-            admins,
-            refused_admins,
+            fixes,
         }
     }
 
@@ -1623,24 +1696,16 @@ impl ContainerfileUserPlan {
     /// the host has them, once every user exists.
     fn subid_and_admin_lines(&self) -> Vec<String> {
         let mut body = Vec::new();
-        if self.subids.is_empty() && self.admins.is_empty() {
+        if self.fixes.is_empty() {
             return body;
         }
         body.push(
             "# Give these accounts the host's subordinate ids and group administrators.".into(),
         );
-        for fix in &self.subids {
-            match fix.commands().as_slice() {
-                [only] => body.push(format!("RUN {only}")),
-                [first, rest @ ..] => {
-                    body.push(format!("RUN {first} && \\"));
-                    body.extend(rest.iter().map(|c| format!("    {c}")));
-                }
-                [] => {}
-            }
-        }
+        body.extend(subid_run_lines(&self.fixes.subids));
         body.extend(
-            self.admins
+            self.fixes
+                .admins
                 .iter()
                 .map(|fix| format!("RUN {}", fix.command())),
         );

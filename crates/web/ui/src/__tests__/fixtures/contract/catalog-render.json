@@ -1489,6 +1489,72 @@
         "field": "administrators"
       },
       "sentence": "The administrator list of root on the host is not a value inspectah writes into a build line, so it is not carried."
+    },
+    {
+      "message": {
+        "kind": "package_account_not_compared",
+        "namespace": "user",
+        "name": "nginx",
+        "id": 995,
+        "package": "nginx"
+      },
+      "sentence": "In the image the package nginx creates the user nginx, so the host's id 995 and its other settings are not compared or carried: the image takes the package's."
+    },
+    {
+      "message": {
+        "kind": "account_creator_not_in_image",
+        "namespace": "user",
+        "name": "appsvc",
+        "package": "appsvc-server"
+      },
+      "sentence": "On the host the package appsvc-server creates the user appsvc. The image does not install that package, so it does not have the account."
+    },
+    {
+      "message": {
+        "kind": "package_account_not_compared",
+        "namespace": "group",
+        "name": "nginx",
+        "id": 995,
+        "package": "nginx"
+      },
+      "sentence": "In the image the package nginx creates the group nginx, so the host's id 995 and its other settings are not compared or carried: the image takes the package's."
+    },
+    {
+      "message": {
+        "kind": "account_creator_not_in_image",
+        "namespace": "group",
+        "name": "appsvc",
+        "package": "appsvc-server"
+      },
+      "sentence": "On the host the package appsvc-server creates the group appsvc. The image does not install that package, so it does not have the account."
+    },
+    {
+      "message": {
+        "kind": "gshadow_members_not_carried",
+        "group": "wheel"
+      },
+      "sentence": "Group wheel lists other members in /etc/gshadow than in /etc/group on the host. The image takes the /etc/group list; the /etc/gshadow list is not carried."
+    },
+    {
+      "message": {
+        "kind": "subids_not_carried",
+        "name": "containers"
+      },
+      "sentence": "The host gives containers subordinate user or group ids. The export does not create that account, so they are not carried."
+    },
+    {
+      "message": {
+        "kind": "fleet_accounts_not_compared"
+      },
+      "sentence": "This is a fleet, so system accounts, subordinate ids and group administrators were not compared across hosts and no change to them is carried. Scan a host on its own to carry them."
+    },
+    {
+      "message": {
+        "kind": "value_refused",
+        "name": "root",
+        "field": "subordinate_ids"
+      },
+      "sentence": "The subordinate id list of root on the host is not a value inspectah writes into a build line, so it is not carried."
     }
   ],
   "lists": [
