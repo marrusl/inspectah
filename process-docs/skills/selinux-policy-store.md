@@ -296,7 +296,9 @@ policy until its next refresh. `selinux::is_policy_store_path` claims
 `/etc/selinux/<type>/active/`, `policy/`, `tmp/` and the lock files for
 this section, and the config collector's `is_section_file` refuses them on
 every branch, the ostree `/usr/etc` diff included
-(`selinux_policy_store_is_never_a_config_row`). `/etc/selinux/config` is
+(`selinux_policy_store_is_never_a_config_row`). That ostree branch does not
+run in a scan yet (`ConfigInspector::applicable_to` is package-based only),
+so there the test is a guard for when it does. `/etc/selinux/config` is
 claimed by name; `semanage.conf` stays ordinary configuration.
 
 ## Testing
