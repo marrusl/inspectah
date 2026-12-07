@@ -1,6 +1,8 @@
 //! `decide_host`: a scan's defaults.
 
-use inspectah_core::defaults::leaves::leaf_facts;
+use std::collections::{BTreeSet, HashMap};
+
+use inspectah_core::defaults::leaves::{LeafFacts, leaf_facts};
 use inspectah_core::defaults::rules::{
     AutoCarriageFact, ConfigFacts, LanguageEnvFacts, PackageFacts, RepoFileFacts, UnitFacts,
     UnitOwnerFact, decide_config, decide_language_env, decide_package, decide_repo_file,
@@ -14,6 +16,7 @@ use crate::classify::{TriageBucket, TriageReason, classify_configs, classify_pac
 use crate::render::language_packages::is_language_env;
 use crate::render::not_carried::{AutoCarriage, classify_auto_carriage, unit_owner_holds};
 use crate::render::repoless::{InstallRepos, PackageRoute, route_for};
+use crate::render::unit_plan::pulled_in_by_carried_owners;
 
 /// The confidence at which a language environment is included.
 const HIGH_CONFIDENCE: &str = "high";
@@ -147,6 +150,7 @@ pub(super) fn package_facts(snapshot: &InspectionSnapshot) -> Vec<PackageFacts> 
     let classes = classify_auto_carriage(snapshot, &uploads);
     let owners = unit_owner_holds(snapshot, &uploads);
     let leaves = leaf_facts(rpm);
+    let owner_pullers = pulled_in_by_carried_owners(snapshot, &repos);
     classify_packages(snapshot)
         .into_iter()
         .zip(&rpm.packages_added)
@@ -156,10 +160,7 @@ pub(super) fn package_facts(snapshot: &InspectionSnapshot) -> Vec<PackageFacts> 
             let anaconda = tag.primary_reason.anaconda_class();
             PackageFacts {
                 explicit: leaves.as_ref().map(|l| l.is_explicit(id.as_str())),
-                parents: leaves
-                    .as_ref()
-                    .map(|l| l.parents_of(id.as_str()))
-                    .unwrap_or_default(),
+                parents: parents(leaves.as_ref(), &owner_pullers, id.as_str()),
                 in_base_image: anaconda.is_none() && tag.bucket() == TriageBucket::Baseline,
                 repo_less: !matches!(
                     route_for(rpm, &repos, pkg),
@@ -181,6 +182,24 @@ pub(super) fn package_facts(snapshot: &InspectionSnapshot) -> Vec<PackageFacts> 
             }
         })
         .collect()
+}
+
+/// The packages that pull `id` in: the leaves whose recorded tree names
+/// it and the carried unit owners that may install it, sorted. The class
+/// counts both kinds of root (`pulled_in_by_default_roots`), so a package
+/// it keeps because an owner pulls it in names that owner.
+fn parents(
+    leaves: Option<&LeafFacts<'_>>,
+    owner_pullers: &HashMap<String, BTreeSet<String>>,
+    id: &str,
+) -> Vec<String> {
+    let mut parents: BTreeSet<String> = leaves
+        .map(|l| l.parents_of(id))
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    parents.extend(owner_pullers.get(id).into_iter().flatten().cloned());
+    parents.into_iter().collect()
 }
 
 /// The auto-carriage class in core terms. A package the class has no

@@ -153,6 +153,32 @@ fn scan_defaults_follow_section_5_1() {
     );
 }
 
+/// A package only a carried unit owner pulls in names that owner, not an
+/// empty list: the owner is what keeps it out of `not_needed`.
+#[test]
+fn a_carried_unit_owners_dependency_names_the_owner() {
+    let snap = scan_finished(
+        UnitHost::new()
+            .base_package("glibc")
+            .preset("disable *")
+            .enabled_repos(&["appstream", "baseos"])
+            .package("httpd")
+            .userinstalled(&["httpd"])
+            .package("firewalld")
+            .package("firewalld-filesystem")
+            .requires("firewalld", &["firewalld-filesystem"])
+            .unit("firewalld.service", "enabled")
+            .vendor_unit("firewalld.service", SERVICE, Some("firewalld")),
+    );
+    assert_eq!(package(&snap, "firewalld"), &Disposition::included());
+    assert_eq!(
+        package(&snap, "firewalld-filesystem"),
+        &excluded(DefaultReason::InstalledWith {
+            parents: vec!["firewalld.x86_64".into()],
+        })
+    );
+}
+
 /// An Orphaned config: a file whose name holds a package `dnf history`
 /// shows removed, which the unowned walk left out (rpm's `.rpmsave` copy
 /// of the removed package's config).

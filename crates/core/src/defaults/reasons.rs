@@ -33,8 +33,13 @@ pub enum DefaultReason {
     UnknownProvenance,
     /// A package the classifier puts in its investigate bucket.
     NeedsReview { cause: NeedsReviewCause },
-    /// A package that is not explicit, pulled in by `parents`.
-    InstalledWith { parents: Vec<String> },
+    /// A package that is not explicit, pulled in by `parents`. The field
+    /// is omitted when no puller is known, and the catalog then says only
+    /// that it was installed as a dependency.
+    InstalledWith {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parents: Vec<String>,
+    },
     /// An auto package nothing included pulls in.
     NotNeeded,
     /// An auto package that owns an enabled unit and is held.

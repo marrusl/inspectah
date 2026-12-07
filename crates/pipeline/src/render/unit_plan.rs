@@ -284,14 +284,34 @@ pub(crate) fn pulled_in_by_default_roots(
         return std::collections::HashSet::new();
     };
     let mut pulled_in = pulled_in_by_installed_leaves_reaching(rpm, repos, Reach::Possible);
+    pulled_in.extend(pulled_in_by_carried_owners(snap, repos).into_keys());
+    pulled_in
+}
+
+/// The owners part of [`pulled_in_by_default_roots`], per package: each
+/// package a carried unit owner the export installs may pull in, by
+/// `name.arch`, with those owners, sorted. `decide_host` names them as the
+/// package's parents, so a row the class keeps because an owner pulls it
+/// in says which owner.
+pub(crate) fn pulled_in_by_carried_owners(
+    snap: &InspectionSnapshot,
+    repos: &InstallRepos,
+) -> std::collections::HashMap<String, std::collections::BTreeSet<String>> {
+    let mut pullers: std::collections::HashMap<String, std::collections::BTreeSet<String>> =
+        std::collections::HashMap::new();
+    let Some(rpm) = snap.rpm.as_ref() else {
+        return pullers;
+    };
     let owners = default_carried_unit_owners(snap, repos.uploads());
     for pkg in &rpm.packages_added {
         let id = format!("{}.{}", pkg.name, pkg.arch);
         if owners.contains(&id) && installs_on_its_own_route(rpm, repos, pkg) {
-            pulled_in.extend(closure_of(rpm, &id, Reach::Possible));
+            for dep in closure_of(rpm, &id, Reach::Possible) {
+                pullers.entry(dep).or_default().insert(id.clone());
+            }
         }
     }
-    pulled_in
+    pullers
 }
 
 /// The part of [`pulled_in_by_included`] the installed leaves certainly

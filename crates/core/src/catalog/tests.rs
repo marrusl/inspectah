@@ -223,6 +223,7 @@ fn default_reason_examples() -> Vec<DefaultReason> {
     out.push(DefaultReason::InstalledWith {
         parents: hosts(&["httpd", "php"]),
     });
+    out.push(DefaultReason::InstalledWith { parents: vec![] });
     out.push(DefaultReason::NotNeeded);
     let holds = every_unit_variant!(OwnerHold {
         DisabledRepo,
@@ -1132,6 +1133,11 @@ fn sentence_with_escapes_only_substituted_values() {
     assert_eq!(
         super::sentence_with(&parents, &bracket),
         "Installed as a dependency of [a*b] and [c]."
+    );
+    assert_eq!(
+        super::sentence_with(&DefaultReason::InstalledWith { parents: vec![] }, &bracket),
+        "Installed as a dependency.",
+        "a package with no puller to name never renders an empty list"
     );
     let member = DefaultReason::MachineState {
         member: CarriableMember::Hostname,

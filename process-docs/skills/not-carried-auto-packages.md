@@ -137,8 +137,13 @@ is what the leaf pulled in on the host (`RpmDepGraph::held`: each `or`
 by its first operand present, each conditional evaluated there), auto
 packages only: within the auto part of the leaf's two entries joined,
 never wider. The routing reads it, and `decide_host` reads it for a
-package's leaves (`installed_with { parents }`) and treats a leaf listed
-in it as a dependency of another leaf as no leaf. Pulled-in membership is transitive in the closures
+package's leaves and treats a leaf listed in it as a dependency of
+another leaf as no leaf. A package's `installed_with { parents }` are
+those leaves plus the carried owners whose possible closure holds it
+(`unit_plan::pulled_in_by_carried_owners`, the owners part of the class
+below): the tree records leaves only, so a dependency only an owner pulls
+in had no parent to name. A row with no puller to name omits `parents`,
+and the catalog says only "Installed as a dependency." Pulled-in membership is transitive in the closures
 already, so a pulled-in package's own closure adds nothing.
 
 The class (`pulled_in_by_default_roots`) reads `Reach::Possible`, as it

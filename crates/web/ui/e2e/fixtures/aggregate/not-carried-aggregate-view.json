@@ -114,8 +114,7 @@
                   "nc-a.example.com"
                 ],
                 "reason": {
-                  "kind": "installed_with",
-                  "parents": []
+                  "kind": "installed_with"
                 }
               }
             ],

@@ -198,6 +198,12 @@
     },
     {
       "message": {
+        "kind": "installed_with"
+      },
+      "sentence": "Installed as a dependency."
+    },
+    {
+      "message": {
         "kind": "not_needed"
       },
       "sentence": "Installed as a dependency, and nothing the image includes brings it in."

@@ -153,7 +153,9 @@ pub struct PackageFacts {
     /// Whether it is a leaf: user-installed and pulled in by no other leaf.
     /// `None` when the scan has no leaf data.
     pub explicit: Option<bool>,
-    /// The leaves whose recorded dependencies name it, by `name.arch`.
+    /// The packages that pull it in, by `name.arch`: the leaves whose
+    /// recorded dependencies name it and the carried unit owners that may
+    /// install it. Empty when no puller is known.
     pub parents: Vec<String>,
     /// Whether the classifier matched it to the base image.
     pub in_base_image: bool,

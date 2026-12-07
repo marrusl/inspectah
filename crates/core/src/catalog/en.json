@@ -67,7 +67,10 @@
   },
   "installed_with": {
     "label": "Installed with another package",
-    "sentence": "Installed as a dependency of {parents}."
+    "sentence": "Installed as a dependency of {parents}.",
+    "without": {
+      "parents": "Installed as a dependency."
+    }
   },
   "not_needed": {
     "label": "Not needed",
