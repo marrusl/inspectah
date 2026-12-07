@@ -105,6 +105,16 @@ pub fn base_configured(snap: &InspectionSnapshot) -> BaseConfigured {
     }
 }
 
+/// Whether the base's own kargs.d sets a SELinux kernel argument
+/// (`selinux=` or `enforcing=`). The image keeps those (decision 14), and
+/// they decide the mode whatever `/etc/selinux/config` says, so no text
+/// claims the image boots the mode its config sets.
+pub fn base_kernel_args_decide(snap: &InspectionSnapshot) -> bool {
+    snap.baseline
+        .as_ref()
+        .is_some_and(|base| !base.selinux.kernel_args.is_empty())
+}
+
 /// The mode lines of the Containerfile's SELinux section: the comments
 /// and the `sed` that sets the image's mode.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -202,6 +212,29 @@ const DISABLED_PARAGRAPH: [&str; 9] = [
     "# to enforcing may not be practical.",
 ];
 
+/// The permissive paragraph's first line on a base whose own kernel
+/// arguments decide the mode ([`base_kernel_args_decide`]): the image's
+/// config is what the `sed` sets, not the mode it boots.
+const PERMISSIVE_OPENING_UNDER_BASE_ARGS: [&str; 2] = [
+    "# SELinux mode: the source host booted permissive, so this image's config",
+    "# sets permissive too. This base's kernel arguments, below, can override it.",
+];
+
+/// The disabled paragraph's first three lines on a base whose own kernel
+/// arguments decide the mode: the relabel it asks for needs permissive,
+/// so the reader checks the mode first.
+const DISABLED_OPENING_UNDER_BASE_ARGS: [&str; 5] = [
+    "# SELinux mode: the source host booted with SELinux disabled. This image's",
+    "# config sets permissive instead. This base's kernel arguments, below, can",
+    "# override it, so check getenforce before relabeling. Never set it to",
+    "# disabled: bootc then stores the image's own files without labels, and a",
+    "# host cannot relabel /usr.",
+];
+
+/// The lines of [`DISABLED_PARAGRAPH`] that [`DISABLED_OPENING_UNDER_BASE_ARGS`]
+/// stands in for.
+const DISABLED_OPENING_LINES: usize = 3;
+
 /// How a paragraph's first line names the host; a fleet's names "a source
 /// host" in its place.
 const SINGLE_HOST_SUBJECT: &str = "the source host";
@@ -214,6 +247,16 @@ const DISABLED_BASE_PARAGRAPH: [&str; 4] = [
     "# configured disabled, so this image boots permissive. Never set it to",
     "# disabled: bootc then stores the image's own files without labels, and a",
     "# host cannot relabel /usr.",
+];
+
+/// [`DISABLED_BASE_PARAGRAPH`] on a base whose own kernel arguments decide
+/// the mode.
+const DISABLED_BASE_PARAGRAPH_UNDER_BASE_ARGS: [&str; 5] = [
+    "# SELinux mode: the source host's mode was not read and this base is",
+    "# configured disabled, so this image's config sets permissive. This base's",
+    "# kernel arguments, below, can override it. Never set it to disabled: bootc",
+    "# then stores the image's own files without labels, and a host cannot",
+    "# relabel /usr.",
 ];
 
 /// The mode lines for `mode` (§ 7.1, § 7.3, decisions 14, 16 and 24).
@@ -233,6 +276,7 @@ pub fn mode_lines(snap: &InspectionSnapshot, mode: ImageMode) -> ModeLines {
     let fleet = hosts.iter().any(|(name, _)| name.is_some());
     let any_read = hosts.iter().any(|(_, host)| host.booted().is_some());
     let base = base_configured(snap);
+    let base_args = base_kernel_args_decide(snap);
 
     if let Some(word) = mode.word() {
         match base {
@@ -253,9 +297,14 @@ pub fn mode_lines(snap: &InspectionSnapshot, mode: ImageMode) -> ModeLines {
                     ));
                 }
                 if !any_read {
+                    let paragraph: &[&str] = if base_args {
+                        &DISABLED_BASE_PARAGRAPH_UNDER_BASE_ARGS
+                    } else {
+                        &DISABLED_BASE_PARAGRAPH
+                    };
                     lines
                         .comments
-                        .extend(DISABLED_BASE_PARAGRAPH.map(String::from));
+                        .extend(paragraph.iter().map(|line| line.to_string()));
                 } else if mode == ImageMode::Enforcing {
                     if sed {
                         let subject = if fleet {
@@ -274,6 +323,7 @@ pub fn mode_lines(snap: &InspectionSnapshot, mode: ImageMode) -> ModeLines {
                         mode,
                         fleet,
                         Recovery::of(sed, configured),
+                        base_args,
                     ));
                     lines
                         .comments
@@ -304,16 +354,29 @@ pub fn mode_lines(snap: &InspectionSnapshot, mode: ImageMode) -> ModeLines {
 
 /// The teaching paragraph for a non-enforcing image: the permissive one,
 /// opened by the disabled one after a disabled host, ending with the way
-/// back to enforcing `recovery` gives.
-fn teaching_paragraph(mode: ImageMode, fleet: bool, recovery: Recovery) -> Vec<String> {
+/// back to enforcing `recovery` gives. With `base_args` the base's own
+/// kernel arguments decide the mode, and the opening says the config is
+/// set rather than that the image boots the mode.
+fn teaching_paragraph(
+    mode: ImageMode,
+    fleet: bool,
+    recovery: Recovery,
+    base_args: bool,
+) -> Vec<String> {
     let subject = if fleet {
         FLEET_HOST_SUBJECT
     } else {
         SINGLE_HOST_SUBJECT
     };
-    let opening: &[&str] = match mode {
-        ImageMode::PermissiveAfterDisabled => &DISABLED_PARAGRAPH,
-        _ => &PERMISSIVE_PARAGRAPH[..1],
+    let opening: Vec<&str> = match (mode, base_args) {
+        (ImageMode::PermissiveAfterDisabled, false) => DISABLED_PARAGRAPH.to_vec(),
+        (ImageMode::PermissiveAfterDisabled, true) => DISABLED_OPENING_UNDER_BASE_ARGS
+            .iter()
+            .chain(&DISABLED_PARAGRAPH[DISABLED_OPENING_LINES..])
+            .copied()
+            .collect(),
+        (_, false) => PERMISSIVE_PARAGRAPH[..1].to_vec(),
+        (_, true) => PERMISSIVE_OPENING_UNDER_BASE_ARGS.to_vec(),
     };
     let mut out: Vec<String> = opening
         .iter()

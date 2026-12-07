@@ -635,14 +635,32 @@ fn selinux_mode_disabled_base_unread_host() {
 }
 
 /// A base whose kargs.d sets `enforcing=1` gets a comment naming it and
-/// an audit row, for an enforcing host too.
+/// an audit row, for an enforcing host too. The image keeps that argument
+/// (decision 14), and it decides the mode over the config the `sed` sets,
+/// so neither the comments nor the audit claim the image boots the
+/// config's mode or follows a host's boot mode: each says the config is
+/// set and the base's kernel arguments can override it.
 #[test]
 fn selinux_mode_base_kernel_arguments() {
-    for host_mode in [
-        host(Some(Enforcing), None, None, Some(Enforcing)),
-        host(Some(Permissive), None, None, Some(Permissive)),
+    for (host_mode, base_mode) in [
+        (
+            host(Some(Enforcing), None, None, Some(Enforcing)),
+            Enforcing,
+        ),
+        (
+            host(Some(Permissive), None, None, Some(Permissive)),
+            Enforcing,
+        ),
+        // Running enforcing, booting permissive: the running-mode row.
+        (
+            host(Some(Permissive), None, None, Some(Enforcing)),
+            Enforcing,
+        ),
+        (host(Some(Disabled), None, None, Some(Disabled)), Enforcing),
+        // Nothing read on a base configured disabled.
+        (HostSelinuxMode::default(), Disabled),
     ] {
-        let mut base = base_selinux(Base::Configured(Enforcing)).expect("a base");
+        let mut base = base_selinux(Base::Configured(base_mode)).expect("a base");
         base.kernel_args = vec!["enforcing=1".into()];
         let snap = snapshot(SelinuxModes::Host(host_mode.clone()), PLAIN, Some(base));
         let export = Export::of(&snap);
@@ -658,6 +676,44 @@ fn selinux_mode_base_kernel_arguments() {
             audit.contains("- **Base kernel arguments:** `enforcing=1`"),
             "{host_mode:?}: {audit}"
         );
+
+        // No boot claim the inherited argument contradicts.
+        let comments = security.join("\n");
+        for claim in [
+            "so this image does too",
+            "This image\n# boots permissive",
+            "this image boots permissive",
+        ] {
+            assert!(
+                !comments.contains(claim),
+                "{host_mode:?}: comments claim {claim:?}:\n{comments}"
+            );
+        }
+        for claim in ["the image boots", "the image follows the boot mode"] {
+            assert!(
+                !audit.contains(claim),
+                "{host_mode:?}: audit claims {claim:?}:\n{audit}"
+            );
+        }
+        // What the image's config sets, qualified.
+        let word = if host_mode.booted() == Some(Enforcing) {
+            "enforcing"
+        } else {
+            "permissive"
+        };
+        assert!(
+            audit.contains(&format!(
+                "the image's config sets {word}, and this base's kernel arguments can override it"
+            )),
+            "{host_mode:?}: {audit}"
+        );
+        if word == "permissive" {
+            assert!(
+                comments.contains("This base's kernel arguments, below, can")
+                    || comments.contains("This base's\n# kernel arguments, below, can"),
+                "{host_mode:?}: {comments}"
+            );
+        }
     }
 }
 

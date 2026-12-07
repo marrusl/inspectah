@@ -1027,6 +1027,9 @@ fn selinux_policy_row(row: &selinux::SelinuxRow) -> String {
 /// section and nothing about the image's mode needs saying.
 fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
     let image = selinux::image_mode(snap);
+    // The base's own SELinux kernel arguments stay in the image and decide
+    // its mode over the config the `sed` sets.
+    let base_args = selinux::base_kernel_args_decide(snap);
     // A base whose config names no mode gets no `sed`, so the image's mode
     // is whatever the base boots: the row says what the hosts call for.
     let image_text = match (image.word(), selinux::base_configured(snap)) {
@@ -1034,6 +1037,9 @@ fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
         (Some(word), selinux::BaseConfigured::NotSet) => {
             format!("the hosts call for {word}, and the image's mode is not set")
         }
+        (Some(word), selinux::BaseConfigured::Mode(_)) if base_args => format!(
+            "the image's config sets {word}, and this base's kernel arguments can override it"
+        ),
         (Some(word), selinux::BaseConfigured::Mode(_)) => format!("the image boots {word}"),
     };
     let hosts: Vec<(Option<&str>, &HostSelinuxMode)> = snap
@@ -1063,12 +1069,15 @@ fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
                 format!("Running mode on {}", md_code(n))
             });
             // The image follows the boot mode only where the base's config
-            // names a mode for the `sed` to set and the image boots this
-            // host's mode; otherwise, as for a mixed fleet's enforcing host
-            // in a permissive image, the row says what the Mode row says
-            // about the image.
+            // names a mode for the `sed` to set, no base kernel argument
+            // overrides it, and the image boots this host's mode;
+            // otherwise, as for a mixed fleet's enforcing host in a
+            // permissive image, the row says what the Mode row says about
+            // the image.
             let image_follows = match (image.word(), selinux::base_configured(snap)) {
-                (Some(word), selinux::BaseConfigured::Mode(_)) if word == booted.word() => {
+                (Some(word), selinux::BaseConfigured::Mode(_))
+                    if word == booted.word() && !base_args =>
+                {
                     ", and the image follows the boot mode".to_string()
                 }
                 _ => format!("; {image_text}"),
