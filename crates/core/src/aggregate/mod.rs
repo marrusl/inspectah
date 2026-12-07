@@ -392,6 +392,13 @@ fn redaction_state_differs(
 type SectionChecker = (&'static str, fn(&InspectionSnapshot) -> bool);
 
 /// Count how many hosts have each section present.
+///
+/// A SELinux section in which nothing was read
+/// ([`SelinuxSection::any_read`](crate::types::selinux::SelinuxSection::any_read))
+/// is not counted: an aggregate of hosts with no SELinux data keeps one
+/// only to name them, and a host whose reads all failed has one too. No
+/// other section's merge keeps a section its inputs lack, and an empty
+/// section of another kind is a read that found nothing.
 fn compute_section_host_counts(snapshots: &[InspectionSnapshot]) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
 
@@ -406,7 +413,9 @@ fn compute_section_host_counts(snapshots: &[InspectionSnapshot]) -> BTreeMap<Str
         ("non_rpm_software", |s| s.non_rpm_software.is_some()),
         ("unmanaged_files", |s| s.unmanaged_files.is_some()),
         ("kernel_boot", |s| s.kernel_boot.is_some()),
-        ("selinux", |s| s.selinux.is_some()),
+        ("selinux", |s| {
+            s.selinux.as_ref().is_some_and(|s| s.any_read())
+        }),
         ("users_groups", |s| s.users_groups.is_some()),
     ];
 
@@ -618,6 +627,25 @@ mod tests {
         assert_eq!(counts.get("config"), Some(&1));
         assert_eq!(counts.get("units"), Some(&1));
         assert!(!counts.contains_key("services"));
+    }
+
+    /// An input whose SELinux section reads nothing, such as an aggregate
+    /// of hosts with no SELinux data, which keeps a section only to name
+    /// them, is not a host with the section.
+    #[test]
+    fn section_host_counts_skip_a_selinux_section_that_read_nothing() {
+        use crate::types::selinux::SelinuxSection;
+        let mut unread = InspectionSnapshot::new();
+        unread.selinux = Some(SelinuxSection::default());
+        let mut read = InspectionSnapshot::new();
+        read.selinux = Some(SelinuxSection {
+            fips_mode: Some(false),
+            ..Default::default()
+        });
+        let counts = compute_section_host_counts(&[unread.clone(), read]);
+        assert_eq!(counts.get("selinux"), Some(&1));
+        let counts = compute_section_host_counts(&[unread]);
+        assert!(!counts.contains_key("selinux"), "{counts:?}");
     }
 
     #[test]
