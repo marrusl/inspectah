@@ -187,7 +187,7 @@ Artifact generators invoked after triage decisions finalized:
 
 **Build execution:** `crates/pipeline/src/build/`: tarball extraction (`extract.rs`, which applies each directory member's mode after every member, deepest first), RHEL pass-through detection, podman command construction
 
-**Redaction engine:** `crates/pipeline/src/redaction/` — secret scrubbing patterns
+**Redaction engine:** `crates/pipeline/src/redaction/` — secret scrubbing patterns. The placeholders it writes are defined once in `crates/core/src/redaction.rs`: the numbered token `REDACTED_<KIND>_<N>` (`redaction_token` builds it, `redaction_tokens` is the one recognizer, `holds_redaction_token` its yes-or-no form) and the URL credential mask `[REDACTED]` (`URL_CREDENTIAL_MASK`). The engine, the kargs file in `render/configtree.rs`, `module_is_redacted` in core's SELinux types and the secrets review all read them from there, so the writer and its readers cannot drift.
 
 ## Refine web UI
 

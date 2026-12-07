@@ -1,7 +1,7 @@
 use inspectah_core::machine_state::CLOSED_KEY_MATERIAL_MIN;
 use inspectah_core::redaction::{
-    URL_USERINFO_PLACEHOLDER, is_compose_file_name, repo_credential_spans, scrub_compose_secrets,
-    scrub_repo_credentials,
+    URL_CREDENTIAL_MASK, URL_USERINFO_PLACEHOLDER, is_compose_file_name, redaction_token,
+    redaction_tokens, repo_credential_spans, scrub_compose_secrets, scrub_repo_credentials,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::redaction::{
@@ -329,7 +329,7 @@ impl CounterRegistry {
     fn token_for(&mut self, kind_label: &str, secret_value: &str) -> String {
         let key = (kind_label.to_string(), secret_value.to_string());
         if let Some(&n) = self.seen.get(&key) {
-            format!("REDACTED_{}_{}", kind_label.to_uppercase(), n)
+            redaction_token(kind_label, n)
         } else {
             let counter = self
                 .type_counters
@@ -338,7 +338,7 @@ impl CounterRegistry {
             *counter += 1;
             let n = *counter;
             self.seen.insert(key, n);
-            let token = format!("REDACTED_{}_{}", kind_label.to_uppercase(), n);
+            let token = redaction_token(kind_label, n);
             self.issued.insert(token.clone());
             token
         }
@@ -1361,9 +1361,6 @@ fn keyword_survives_with_its_value(
     })
 }
 
-/// What a URL credential masker writes in place of the credential.
-const URL_CREDENTIAL_MASK: &str = "[REDACTED]";
-
 /// One credential a URL credential masker found in a line: the bytes of
 /// the credential alone, which [`URL_CREDENTIAL_MASK`] replaces, and its
 /// finding.
@@ -2052,10 +2049,19 @@ fn redact_snapshot_text(
     findings
 }
 
-/// A placeholder's number, which depends on what else the snapshot holds.
-static TOKEN_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(REDACTED_[A-Z0-9]+)_[0-9]+").expect("the token number pattern compiles")
-});
+/// `text` with each placeholder token's number taken off,
+/// `REDACTED_<KIND>`: a number depends on what else the snapshot holds.
+fn without_token_numbers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for token in redaction_tokens(text.bytes()) {
+        // The byte before the number is the `_` that ends the kind.
+        out.push_str(&text[cursor..token.number.start - 1]);
+        cursor = token.range.end;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
 
 /// Whether `copy`, a `kind` field `redact` redacted for the file at
 /// `path`, is `original` as that pass redacts it: the snapshot read the
@@ -2064,7 +2070,7 @@ static TOKEN_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
 pub fn is_redacted_copy_of(kind: SnapshotText, path: &str, copy: &str, original: &str) -> bool {
     let mut redacted = original.to_owned();
     redact_snapshot_text(kind, &mut redacted, path, &mut CounterRegistry::default());
-    TOKEN_NUMBER.replace_all(&redacted, "$1") == TOKEN_NUMBER.replace_all(copy, "$1")
+    without_token_numbers(&redacted) == without_token_numbers(copy)
 }
 
 /// The index in [`PATTERNS`] of the PEM private-key block pattern.
@@ -6252,8 +6258,8 @@ baseurl = https://cdn.redhat.com
         redact(&mut snap, &RedactOptions::default());
         let shipped = &snap.kernel_boot.as_ref().unwrap().cmdline;
         assert_eq!(
-            TOKEN_NUMBER.replace_all(shipped, "$1"),
-            TOKEN_NUMBER.replace_all(&redacted, "$1"),
+            without_token_numbers(shipped),
+            without_token_numbers(&redacted),
         );
         assert!(
             shipped.contains("inst.stage2=https://mirror.example/os/"),

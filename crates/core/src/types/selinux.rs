@@ -1,6 +1,7 @@
 use super::aggregate::{AggregatePrevalence, ValueEntry};
 use super::finding::Disposition;
 use super::warnings::{WARNING_CODE_KEY, Warning};
+use crate::redaction::{URL_CREDENTIAL_MASK, holds_redaction_token};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -408,14 +409,6 @@ pub struct LocalModule {
     pub aggregate: Option<AggregatePrevalence>,
 }
 
-/// The mask the URL credential pass writes over a URL's user name or
-/// password.
-const URL_CREDENTIAL_MASK: &str = "[REDACTED]";
-
-/// The start of the numbered token the pattern pass writes,
-/// `REDACTED_<KIND>_<N>`.
-const REDACTION_TOKEN_PREFIX: &str = "REDACTED_";
-
 /// Whether `module`'s CIL is not the host's policy (spec decision 26):
 /// redaction changed it (`redacted`), or it holds either placeholder
 /// redaction writes, a numbered `REDACTED_<KIND>_<N>` token or the URL
@@ -426,61 +419,6 @@ pub fn module_is_redacted(module: &LocalModule) -> bool {
     module.redacted
         || module.cil.contains(URL_CREDENTIAL_MASK)
         || holds_redaction_token(module.cil.bytes())
-}
-
-/// Whether `bytes` hold a match of `REDACTED_[A-Z0-9_]+_[0-9]+`, the
-/// token the redaction engine's `token_for` builds and the pattern of
-/// `REDACTION_TOKEN_RE` in the pipeline's configtree render. Change both
-/// together.
-///
-/// One forward pass that reads each byte once, so the work stays linear
-/// in the text however densely hostile CIL repeats the prefix. It takes
-/// an iterator rather than `&str` so it cannot go back over the text.
-///
-/// Every byte of a match is in `[A-Z0-9_]`, the prefix's included, so a
-/// match lies inside one run of those bytes. In a run, the first prefix
-/// is the only one to test: a later prefix's kind and number lie in the
-/// first one's run too. After it, the run must hold a `_` that is not the
-/// kind's first byte, followed by a digit.
-fn holds_redaction_token(bytes: impl IntoIterator<Item = u8>) -> bool {
-    /// Where the scan stands in the current run.
-    enum Scan {
-        /// This many leading bytes of the prefix were just read.
-        Prefix(usize),
-        /// The run holds a whole prefix, followed by the kind so far.
-        Kind {
-            /// The kind has at least one byte.
-            started: bool,
-            /// The last byte read is a `_` after the kind's first byte,
-            /// so a digit now completes a token.
-            underscore: bool,
-        },
-    }
-
-    let prefix = REDACTION_TOKEN_PREFIX.as_bytes();
-    let mut scan = Scan::Prefix(0);
-    for b in bytes {
-        let in_run = b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
-        scan = match scan {
-            Scan::Prefix(read) if b == prefix[read] && read + 1 == prefix.len() => Scan::Kind {
-                started: false,
-                underscore: false,
-            },
-            Scan::Prefix(read) if b == prefix[read] => Scan::Prefix(read + 1),
-            // The prefix's first byte does not recur in it, so after a
-            // mismatch the only partial match left is a new first byte.
-            Scan::Prefix(_) => Scan::Prefix(usize::from(b == prefix[0])),
-            Scan::Kind { .. } if !in_run => Scan::Prefix(0),
-            Scan::Kind {
-                underscore: true, ..
-            } if b.is_ascii_digit() => return true,
-            Scan::Kind { started, .. } => Scan::Kind {
-                started: true,
-                underscore: started && b == b'_',
-            },
-        };
-    }
-    false
 }
 
 /// The prefix of the module `semanage permissive -a T` writes.
@@ -1023,6 +961,7 @@ impl SelinuxSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::redaction::REDACTION_TOKEN_PREFIX;
     use crate::types::Disposition;
 
     /// Every variant's `semanage fcontext -f` letter.
@@ -1257,13 +1196,5 @@ mod tests {
             assert_eq!(holds_redaction_token(counted), expected, "{case}");
             assert!(reads.get() <= cil.len(), "{case}: {} reads", reads.get());
         }
-    }
-
-    /// The one-pass scan restarts a partial prefix match only at a new
-    /// `R`, which is right only while `R` does not recur in the prefix.
-    #[test]
-    fn redaction_token_prefix_has_no_repeated_first_byte() {
-        let (first, rest) = REDACTION_TOKEN_PREFIX.split_at(1);
-        assert!(!rest.contains(first), "{REDACTION_TOKEN_PREFIX}");
     }
 }

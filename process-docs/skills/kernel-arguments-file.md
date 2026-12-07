@@ -154,8 +154,9 @@ Redaction rewrites `/proc/cmdline` in the snapshot, so an argument such
 as `rd.iscsi.password=secret` arrives as
 `rd.iscsi.password=REDACTED_PASSWORD_1`. A placeholder is not a usable
 value, and on an iSCSI root it can stop the machine booting. So
-`split_operator_kargs` sets aside every argument whose raw text matches
-`REDACTION_TOKEN_RE` (`REDACTED_<KIND>_<N>`, as `token_for` writes it):
+`split_operator_kargs` sets aside every argument whose raw text holds a
+placeholder token (`REDACTED_<KIND>_<N>`, as `token_for` writes it), found
+by core's `holds_redaction_token`, the one recognizer of the format:
 the file never holds one, and when all operator arguments are redacted
 no file is written at all.
 
@@ -182,5 +183,5 @@ words no export holds otherwise: the report's stylesheet contains
 `alpha`.
 
 A new redaction form on the command line (a marker other than
-`REDACTED_<KIND>_<N>`) needs `REDACTION_TOKEN_RE` widened, or its
-placeholder lands in the image.
+`REDACTED_<KIND>_<N>`) needs the recognizer in `crates/core/src/redaction.rs`
+widened, or its placeholder lands in the image.

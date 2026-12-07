@@ -574,9 +574,235 @@ pub fn scrub_reference_userinfo(reference: &str) -> Cow<'_, str> {
     }
 }
 
+/// The mask a URL credential pass writes over a URL's user name or
+/// password: `https://[REDACTED]@host`.
+pub const URL_CREDENTIAL_MASK: &str = "[REDACTED]";
+
+/// The start of the numbered placeholder the pattern pass writes,
+/// `REDACTED_<KIND>_<N>` ([`redaction_token`]).
+pub const REDACTION_TOKEN_PREFIX: &str = "REDACTED_";
+
+/// The placeholder for the secret numbered `number` of `kind` in one
+/// stored text: `REDACTED_<KIND>_<N>`, the kind upper-cased. A kind label
+/// is lower-case ASCII letters, digits and `_`, so the token is all
+/// `[A-Z0-9_]` and [`redaction_tokens`] finds it. `number` is the
+/// counter, or `<N>` where a report shows the token's form only.
+pub fn redaction_token(kind: &str, number: impl std::fmt::Display) -> String {
+    format!(
+        "{REDACTION_TOKEN_PREFIX}{}_{number}",
+        kind.to_ascii_uppercase()
+    )
+}
+
+/// One placeholder token found in text by [`redaction_tokens`], as byte
+/// offsets into it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedactionToken {
+    /// The whole token, `REDACTED_<KIND>_<N>`.
+    pub range: Range<usize>,
+    /// Its number, `<N>`, which depends on what else its text holds. The
+    /// byte before it is the `_` that ends the kind.
+    pub number: Range<usize>,
+}
+
+/// Every placeholder token in `bytes`, in order: each match of
+/// `REDACTED_[A-Z0-9_]+_[0-9]+`, the token [`redaction_token`] builds.
+/// The one recognizer of the format: everything that looks for a token
+/// in text reads it from here, so the writer and the readers cannot
+/// drift apart. Lower-case kinds, a kind with no number, and the prefix
+/// alone are not tokens.
+///
+/// One forward pass that reads each byte once, so the work stays linear
+/// in the text however densely hostile input repeats the prefix. It takes
+/// an iterator rather than `&str` so it cannot go back over the text.
+///
+/// Every byte of a match is in `[A-Z0-9_]`, the prefix's included, so a
+/// match lies inside one run of those bytes. In a run, the first prefix
+/// is the only one to test: a later prefix's kind and number lie in the
+/// first one's run too. The number is the digits after the run's last
+/// `_` that is not the kind's first byte and is followed by a digit, as
+/// the pattern's greedy kind takes everything before it.
+pub fn redaction_tokens<I: IntoIterator<Item = u8>>(bytes: I) -> RedactionTokens<I::IntoIter> {
+    RedactionTokens {
+        bytes: bytes.into_iter().enumerate(),
+        scan: TokenScan::Prefix(0),
+    }
+}
+
+/// Whether `bytes` hold a placeholder token ([`redaction_tokens`]).
+pub fn holds_redaction_token(bytes: impl IntoIterator<Item = u8>) -> bool {
+    redaction_tokens(bytes).next().is_some()
+}
+
+/// The iterator [`redaction_tokens`] returns.
+pub struct RedactionTokens<I> {
+    bytes: std::iter::Enumerate<I>,
+    scan: TokenScan,
+}
+
+/// Where a [`RedactionTokens`] scan stands in the current run.
+enum TokenScan {
+    /// This many leading bytes of the prefix were just read.
+    Prefix(usize),
+    /// The run holds a whole prefix, starting at `start`, followed by the
+    /// kind so far.
+    Kind {
+        start: usize,
+        /// The kind has at least one byte.
+        started: bool,
+        /// The last byte read is a `_` after the kind's first byte, so a
+        /// digit now starts a number.
+        underscore: bool,
+        /// The token the run holds so far: its last number's range.
+        number: Option<Range<usize>>,
+    },
+}
+
+impl<I: Iterator<Item = u8>> Iterator for RedactionTokens<I> {
+    type Item = RedactionToken;
+
+    fn next(&mut self) -> Option<RedactionToken> {
+        let prefix = REDACTION_TOKEN_PREFIX.as_bytes();
+        loop {
+            let Some((at, b)) = self.bytes.next() else {
+                // The text ends the run.
+                return match std::mem::replace(&mut self.scan, TokenScan::Prefix(0)) {
+                    TokenScan::Kind {
+                        start,
+                        number: Some(number),
+                        ..
+                    } => Some(RedactionToken {
+                        range: start..number.end,
+                        number,
+                    }),
+                    _ => None,
+                };
+            };
+            let in_run = b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_';
+            let scan = std::mem::replace(&mut self.scan, TokenScan::Prefix(0));
+            self.scan = match scan {
+                TokenScan::Prefix(read) if b == prefix[read] && read + 1 == prefix.len() => {
+                    TokenScan::Kind {
+                        start: at + 1 - prefix.len(),
+                        started: false,
+                        underscore: false,
+                        number: None,
+                    }
+                }
+                TokenScan::Prefix(read) if b == prefix[read] => TokenScan::Prefix(read + 1),
+                // The prefix's first byte does not recur in it, so after a
+                // mismatch the only partial match left is a new first byte.
+                TokenScan::Prefix(_) => TokenScan::Prefix(usize::from(b == prefix[0])),
+                TokenScan::Kind { start, number, .. } if !in_run => {
+                    // A byte outside the run cannot start a prefix.
+                    if let Some(number) = number {
+                        return Some(RedactionToken {
+                            range: start..number.end,
+                            number,
+                        });
+                    }
+                    TokenScan::Prefix(0)
+                }
+                TokenScan::Kind {
+                    start,
+                    started,
+                    underscore,
+                    number,
+                } => {
+                    let number = match number {
+                        _ if underscore && b.is_ascii_digit() => Some(at..at + 1),
+                        Some(n) if n.end == at && b.is_ascii_digit() => Some(n.start..at + 1),
+                        number => number,
+                    };
+                    TokenScan::Kind {
+                        start,
+                        started: true,
+                        underscore: started && b == b'_',
+                        number,
+                    }
+                }
+            };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What [`redaction_token`] builds, [`redaction_tokens`] finds, whole
+    /// and with its number where it is; near misses are not tokens.
+    #[test]
+    fn redaction_tokens_find_what_redaction_token_builds() {
+        for (kind, number) in [("password", 1), ("mount_password", 12), ("githubtoken", 3)] {
+            let token = redaction_token(kind, number);
+            let text = format!("key = {token}\n");
+            let found: Vec<RedactionToken> = redaction_tokens(text.bytes()).collect();
+            assert_eq!(found.len(), 1, "{text}");
+            assert_eq!(&text[found[0].range.clone()], token, "{text}");
+            assert_eq!(&text[found[0].number.clone()], number.to_string(), "{text}");
+            assert_eq!(&text[found[0].number.start - 1..][..1], "_", "{text}");
+        }
+        assert_eq!(redaction_token("password", "<N>"), "REDACTED_PASSWORD_<N>");
+
+        // (case, text, the tokens in it)
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("prefix alone", "REDACTED_", &[]),
+            ("prefix and number, no kind", "REDACTED_1", &[]),
+            ("kind with no number", "REDACTED_PASSWORD", &[]),
+            ("kind and `_`, no number", "REDACTED_PASSWORD_", &[]),
+            ("lower-case kind", "REDACTED_password_1", &[]),
+            ("lower-case prefix", "redacted_PASSWORD_1", &[]),
+            ("`_` as the kind's first byte", "REDACTED__1", &[]),
+            ("the URL mask", URL_CREDENTIAL_MASK, &[]),
+            (
+                "a token",
+                "a=REDACTED_PASSWORD_1;",
+                &["REDACTED_PASSWORD_1"],
+            ),
+            ("inside a word", "xREDACTED_A_1x", &["REDACTED_A_1"]),
+            ("digits after a letter", "REDACTED_A_1B2", &["REDACTED_A_1"]),
+            (
+                "the last number wins",
+                "REDACTED_A_1_22",
+                &["REDACTED_A_1_22"],
+            ),
+            (
+                "two tokens",
+                "REDACTED_A_1 REDACTED_B_2",
+                &["REDACTED_A_1", "REDACTED_B_2"],
+            ),
+            (
+                "a prefix inside a run",
+                "REDACTED_REDACTED_X_1",
+                &["REDACTED_REDACTED_X_1"],
+            ),
+            (
+                "text ends in the number",
+                "REDACTED_KIND_10",
+                &["REDACTED_KIND_10"],
+            ),
+        ];
+        for (case, text, expected) in cases {
+            let found: Vec<&str> = redaction_tokens(text.bytes())
+                .map(|t| &text[t.range])
+                .collect();
+            assert_eq!(&found, expected, "{case}");
+            assert_eq!(
+                holds_redaction_token(text.bytes()),
+                !expected.is_empty(),
+                "{case}"
+            );
+        }
+    }
+
+    /// The one-pass scan restarts a partial prefix match only at a new
+    /// `R`, which is right only while `R` does not recur in the prefix.
+    #[test]
+    fn redaction_token_prefix_has_no_repeated_first_byte() {
+        let (first, rest) = REDACTION_TOKEN_PREFIX.split_at(1);
+        assert!(!rest.contains(first), "{REDACTION_TOKEN_PREFIX}");
+    }
 
     /// Every character RFC 3986 allows in userinfo stays inside it, so
     /// the whole credential is replaced, in a single-URL option and in

@@ -17,6 +17,7 @@
 
 use inspectah_core::baseline::BasePath;
 use inspectah_core::machine_state;
+use inspectah_core::redaction::holds_redaction_token;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderError;
 use inspectah_core::types::config::AUTHSELECT_CONF_PATH;
@@ -25,12 +26,10 @@ use inspectah_core::types::machine_state::MachineStateMember;
 use inspectah_core::types::nonrpm::{FileType, PayloadRedaction, UncheckedPayload, UnmanagedFile};
 use inspectah_core::types::units::{UNIT_TYPE_SUFFIXES, UnitName};
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use super::ownership::{OwnershipPlan, withheld_file_mode};
 use super::safety::{
@@ -83,12 +82,6 @@ pub const BASE_LINKS_DIR: &str = "base-links";
 /// The comment the kargs file opens with. Fixed text: nothing from the
 /// snapshot reaches a comment there.
 const KARGS_HEADER: &str = "# Migrated from kernel cmdline by inspectah\n";
-
-/// A placeholder redaction writes, `REDACTED_<KIND>_<N>`, as the
-/// redaction engine's `token_for` builds it.
-static REDACTION_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"REDACTED_[A-Z0-9_]+_[0-9]+").expect("the token pattern is a valid regex")
-});
 
 /// What an owed kernel argument shows in place of its redacted value.
 const KARGS_VALUE_HOLE: &str = "<value>";
@@ -1519,9 +1512,9 @@ pub(crate) fn split_operator_kargs(cmdline: &str) -> (Vec<KernelArg<'_>>, Vec<Ke
     operator_kargs(cmdline)
         .into_iter()
         .filter(|karg| {
-            REDACTION_TOKEN_RE.is_match(karg.raw()) || standalone_spelling(karg).is_some()
+            holds_redaction_token(karg.raw().bytes()) || standalone_spelling(karg).is_some()
         })
-        .partition(|karg| !REDACTION_TOKEN_RE.is_match(karg.raw()))
+        .partition(|karg| !holds_redaction_token(karg.raw().bytes()))
 }
 
 /// How many of `snap`'s operator kernel arguments the kargs.d file leaves
@@ -1534,7 +1527,7 @@ pub fn unwritable_kernel_arguments(snap: &InspectionSnapshot) -> usize {
         operator_kargs(&kb.cmdline)
             .iter()
             .filter(|karg| {
-                !REDACTION_TOKEN_RE.is_match(karg.raw()) && standalone_spelling(karg).is_none()
+                !holds_redaction_token(karg.raw().bytes()) && standalone_spelling(karg).is_none()
             })
             .count()
     })
@@ -1555,7 +1548,7 @@ pub fn owed_kernel_arguments(snap: &InspectionSnapshot) -> Vec<String> {
         .1
         .iter()
         .map(|karg| match karg.value() {
-            Some(_) if !REDACTION_TOKEN_RE.is_match(karg.name()) => {
+            Some(_) if !holds_redaction_token(karg.name().bytes()) => {
                 format!("{}={KARGS_VALUE_HOLE}", karg.name())
             }
             _ => KARGS_VALUE_HOLE.to_string(),

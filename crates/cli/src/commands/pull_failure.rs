@@ -15,6 +15,7 @@ use std::fmt;
 use std::ops::Range;
 
 use inspectah_collect::baseline::{ExtractionError, ImageSource};
+use inspectah_core::redaction::URL_CREDENTIAL_MASK;
 
 /// Classified pull failure categories, ordered by diagnostic priority.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,8 +283,9 @@ fn json_string_end(s: &str, start: usize, quoting: Quoting) -> usize {
     line_end
 }
 
-/// Placeholder that replaces a redacted credential.
-const REDACTED: &str = "[REDACTED]";
+/// Placeholder that replaces a redacted credential: the mask redaction
+/// writes over a URL credential.
+const REDACTED: &str = URL_CREDENTIAL_MASK;
 
 /// The byte range of the value after every case-insensitive match of the
 /// ASCII `keyword` in `s`, in `s`'s offsets.

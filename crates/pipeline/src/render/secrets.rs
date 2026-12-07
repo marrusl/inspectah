@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use inspectah_core::redaction::{URL_CREDENTIAL_MASK, redaction_token};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::machine_state::{ProvisioningNotice, ProvisioningStep};
 use inspectah_core::types::redaction::{DetectionMethod, RedactionFinding, RedactionKind};
@@ -558,6 +559,9 @@ fn handling_cell(f: &RedactionFinding) -> String {
     }
 }
 
+/// What a token's number reads in [`replaced_with`]: the number is per run.
+const TOKEN_NUMBER_HOLE: &str = "<N>";
+
 /// What stands in the export where the secret was, by the pass that
 /// recorded the finding. Only the form: the token's number is per run.
 fn replaced_with(f: &RedactionFinding) -> String {
@@ -568,11 +572,11 @@ fn replaced_with(f: &RedactionFinding) -> String {
     }
     match f.source.as_str() {
         "pattern" if !f.pattern.is_empty() => {
-            md_code_cell(&format!("REDACTED_{}_<N>", f.pattern.to_uppercase()))
+            md_code_cell(&redaction_token(&f.pattern, TOKEN_NUMBER_HOLE))
         }
-        "shadow" => "`REDACTED_SHADOWHASH_<N>`".into(),
-        "mount_options" => "`REDACTED_MOUNT_PASSWORD_<N>`".into(),
-        "proxy_credential" | "url_user_name" => "`[REDACTED]`".into(),
+        "shadow" => format!("`{}`", redaction_token("shadowhash", TOKEN_NUMBER_HOLE)),
+        "mount_options" => format!("`{}`", redaction_token("mount_password", TOKEN_NUMBER_HOLE)),
+        "proxy_credential" | "url_user_name" => format!("`{URL_CREDENTIAL_MASK}`"),
         "repo_url_credential" | "manifest_auth" => "`REDACTED` in the URL".into(),
         "compose_env" => "`<REDACTED>`".into(),
         _ => "a `REDACTED` placeholder".into(),
