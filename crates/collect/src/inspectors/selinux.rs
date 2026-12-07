@@ -29,6 +29,48 @@ pub(crate) const SELINUX_CONFIG_PATH: &str = "/etc/selinux/config";
 /// spec decisions 15 and 24).
 pub(crate) const OWNED_ETC_FILES: &[&str] = &[SELINUX_CONFIG_PATH];
 
+/// The SELinux configuration directory a policy store may live under,
+/// `/etc/selinux/<type>/`, when `semanage.conf` sets `store-root` there
+/// (every bootc image does).
+const ETC_SELINUX_DIR: &str = "/etc/selinux/";
+
+/// The subtrees of `/etc/selinux/<type>/` that hold the policy store and
+/// its build output: `active/` (the store this section reads), `policy/`
+/// (the compiled kernel policy) and `tmp/` (a transaction in progress).
+const POLICY_STORE_SUBTREES: &[&str] = &["active", "policy", "tmp"];
+
+/// The lock files libsemanage leaves directly in `/etc/selinux/<type>/`.
+const POLICY_STORE_LOCKS: &[&str] = &["semanage.read.LOCK", "semanage.trans.LOCK"];
+
+/// Whether `path` is part of an SELinux policy store under
+/// `/etc/selinux/<type>/`: a file below `active/`, `policy/` or `tmp/`, or
+/// a `semanage.*.LOCK` file. This section claims the store: it renders
+/// the store's local content (modules, booleans, ports, file contexts) as
+/// policy lines, and the config inspector records none of it on any
+/// branch. ostree rewrites the store on every deployment (`semodule -N
+/// --refresh` after the `/etc` merge), so on a bootc host `commit_num`,
+/// and after a module-changing image `policy.kern` and `policy.<N>`,
+/// always differ from `/usr/etc`; copied into an image they would
+/// override its own policy until the next refresh. `/etc/selinux/config`
+/// is claimed by name ([`OWNED_ETC_FILES`]); `semanage.conf` and the
+/// `contexts/` tree are not part of the store.
+pub(crate) fn is_policy_store_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(ETC_SELINUX_DIR) else {
+        return false;
+    };
+    let mut parts = rest.splitn(3, '/');
+    let (Some(policy_type), Some(entry)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    if policy_type.is_empty() {
+        return false;
+    }
+    match parts.next() {
+        Some(below) => !below.is_empty() && POLICY_STORE_SUBTREES.contains(&entry),
+        None => POLICY_STORE_LOCKS.contains(&entry),
+    }
+}
+
 /// The kernel command line, whose `selinux=` (read by the kernel) and
 /// `enforcing=` (read by the policy loader) override the configured mode
 /// at boot.
@@ -1201,6 +1243,36 @@ mod tests {
 
     fn empty_rpm_state() -> RpmState {
         RpmState::default()
+    }
+
+    /// The policy store under `/etc/selinux/<type>/` is claimed by rule;
+    /// the configuration beside it is not.
+    #[test]
+    fn policy_store_paths() {
+        for (path, claimed) in [
+            ("/etc/selinux/targeted/active/commit_num", true),
+            ("/etc/selinux/targeted/active/policy.kern", true),
+            ("/etc/selinux/targeted/active/modules/400/app/cil", true),
+            ("/etc/selinux/targeted/policy/policy.33", true),
+            ("/etc/selinux/mls/policy/policy.34", true),
+            ("/etc/selinux/targeted/tmp/modules/400/app/cil", true),
+            ("/etc/selinux/targeted/semanage.read.LOCK", true),
+            ("/etc/selinux/targeted/semanage.trans.LOCK", true),
+            ("/etc/selinux/config", false),
+            ("/etc/selinux/semanage.conf", false),
+            ("/etc/selinux/targeted/active", false),
+            ("/etc/selinux/targeted/setrans.conf", false),
+            (
+                "/etc/selinux/targeted/contexts/files/file_contexts.local",
+                false,
+            ),
+            ("/etc/selinux/targeted/active.bak/commit_num", false),
+            ("/etc/selinux/semanage.read.LOCK", false),
+            ("/etc/selinux//active/commit_num", false),
+            ("/var/lib/selinux/targeted/active/commit_num", false),
+        ] {
+            assert_eq!(is_policy_store_path(path), claimed, "{path}");
+        }
     }
 
     // ---- Test 1: test_selinux_mode_enforcing ----

@@ -71,6 +71,12 @@ path just because `rpm -Va` named it.
     refuse every file in it on every branch, an edited RPM config
     `rpm -Va` reports, an unowned file and the ostree diff included, so a
     claim keeps the file out whatever its rpm state, not only as a ghost.
+    The SELinux section also claims its policy store by rule
+    (`selinux::is_policy_store_path`: `/etc/selinux/<type>/active/`,
+    `policy/`, `tmp/` and the `semanage.*.LOCK` files). It is in
+    `OWNED_BY_RULE_ELSEWHERE` for the ghost branch and checked by name in
+    `is_section_file`, so it holds on every branch; the repos rule is not
+    an admission claim. The stager does not guard the store.
     The stager's `owned_elsewhere` (`configtree.rs`) guards only part of
     that table in its own list, since the pipeline cannot read collect's
     constants: the users section's account files (`ACCOUNT_FILES`),

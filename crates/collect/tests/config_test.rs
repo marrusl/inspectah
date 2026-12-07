@@ -666,6 +666,149 @@ fn account_and_locale_files_are_never_config_rows() {
     }
 }
 
+/// The SELinux policy store under `/etc/selinux/<type>/` is never a
+/// configuration row. After any `bootc switch` or upgrade, ostree's
+/// deploy-time `semodule -N --refresh` leaves `active/commit_num`, and
+/// after a module-changing image `active/policy.kern` and
+/// `policy/policy.<N>`, differing from `/usr/etc`, and the two
+/// `semanage.*.LOCK` files present only in `/etc` (measured on RHEL 9.8
+/// and 10.2). Copied into the image, a compiled policy or the store
+/// counter would override the image's own policy until the next refresh;
+/// the SELinux section carries the store's local content as policy lines.
+/// Checked on the ostree branch, and on both package-mode branches with
+/// the same files. `/etc/selinux/semanage.conf` beside it stays ordinary
+/// configuration, as does a control file.
+#[test]
+fn selinux_policy_store_is_never_a_config_row() {
+    const CONTROL: &str = "/etc/app.conf";
+    const SEMANAGE_CONF: &str = "/etc/selinux/semanage.conf";
+    const STORE_MODIFIED: [&str; 3] = [
+        "/etc/selinux/targeted/active/commit_num",
+        "/etc/selinux/targeted/active/policy.kern",
+        "/etc/selinux/targeted/policy/policy.33",
+    ];
+    const STORE_ETC_ONLY: [&str; 3] = [
+        "/etc/selinux/targeted/semanage.read.LOCK",
+        "/etc/selinux/targeted/semanage.trans.LOCK",
+        "/etc/selinux/targeted/tmp/modules/400/h2a/cil",
+    ];
+
+    let host = |exec: MockExecutor| {
+        exec.with_dir("/etc", vec!["selinux", "app.conf"])
+            .with_dir("/etc/selinux", vec!["targeted", "semanage.conf"])
+            .with_dir(
+                "/etc/selinux/targeted",
+                vec![
+                    "active",
+                    "policy",
+                    "tmp",
+                    "semanage.read.LOCK",
+                    "semanage.trans.LOCK",
+                ],
+            )
+            .with_dir(
+                "/etc/selinux/targeted/active",
+                vec!["commit_num", "policy.kern"],
+            )
+            .with_dir("/etc/selinux/targeted/policy", vec!["policy.33"])
+            .with_dir("/etc/selinux/targeted/tmp", vec!["modules"])
+            .with_dir("/etc/selinux/targeted/tmp/modules", vec!["400"])
+            .with_dir("/etc/selinux/targeted/tmp/modules/400", vec!["h2a"])
+            .with_dir("/etc/selinux/targeted/tmp/modules/400/h2a", vec!["cil"])
+            .with_file(STORE_MODIFIED[0], "7")
+            .with_file(STORE_MODIFIED[1], "host policy bytes")
+            .with_file(STORE_MODIFIED[2], "host policy bytes")
+            .with_file(STORE_ETC_ONLY[0], "")
+            .with_file(STORE_ETC_ONLY[1], "")
+            .with_file(STORE_ETC_ONLY[2], "(type h2a_t)\n")
+            .with_file(SEMANAGE_CONF, "store-root=/etc/selinux\nexpand-check=1\n")
+            .with_file(CONTROL, "k=v\n")
+    };
+    let rpm_exec = host(with_ghosts(MockExecutor::new(), ""));
+    let ostree_exec = host(MockExecutor::new())
+        .with_dir("/usr/etc", vec!["selinux"])
+        .with_dir("/usr/etc/selinux", vec!["targeted", "semanage.conf"])
+        .with_dir("/usr/etc/selinux/targeted", vec!["active", "policy"])
+        .with_dir(
+            "/usr/etc/selinux/targeted/active",
+            vec!["commit_num", "policy.kern"],
+        )
+        .with_dir("/usr/etc/selinux/targeted/policy", vec!["policy.33"])
+        .with_file("/usr/etc/selinux/targeted/active/commit_num", "3")
+        .with_file(
+            "/usr/etc/selinux/targeted/active/policy.kern",
+            "image policy bytes",
+        )
+        .with_file(
+            "/usr/etc/selinux/targeted/policy/policy.33",
+            "image policy bytes",
+        )
+        .with_file(
+            "/usr/etc/selinux/semanage.conf",
+            "store-root=/etc/selinux\n",
+        );
+    let ostree_source = SourceSystem::Bootc {
+        os_release: OsRelease {
+            name: "Red Hat Enterprise Linux".into(),
+            version_id: "9.8".into(),
+            id: "rhel".into(),
+            ..Default::default()
+        },
+        booted_image: "quay.io/example/os:latest".into(),
+        staged_image: None,
+    };
+    let verified: String = STORE_MODIFIED
+        .iter()
+        .map(|p| format!("S.5....T.    {p}\n"))
+        .collect();
+
+    for (branch, exec, source, state) in [
+        (
+            "rpm, verified",
+            &rpm_exec,
+            pkg_source(),
+            RpmState {
+                verification_results: Some(parse_rpm_va(&verified, &[])),
+                owned_paths: STORE_MODIFIED.iter().map(PathBuf::from).collect(),
+                ..Default::default()
+            },
+        ),
+        ("rpm, unowned", &rpm_exec, pkg_source(), RpmState::default()),
+        ("ostree", &ostree_exec, ostree_source, RpmState::default()),
+    ] {
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            rpm_state: Some(&state),
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let output = ConfigInspector::new()
+            .inspect(&ctx, &NullProgress)
+            .expect("the inspector succeeds");
+        let SectionData::Config(section) = &output.section else {
+            panic!("{branch}: expected a config section");
+        };
+        let paths: Vec<&str> = section.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&CONTROL), "{branch}: the control: {paths:?}");
+        assert!(
+            paths.contains(&SEMANAGE_CONF),
+            "{branch}: {SEMANAGE_CONF} is ordinary config: {paths:?}"
+        );
+        let admitted: Vec<&str> = STORE_MODIFIED
+            .iter()
+            .chain(&STORE_ETC_ONLY)
+            .copied()
+            .filter(|p| paths.contains(p) || section.withheld.iter().any(|w| w.path == *p))
+            .collect();
+        assert!(
+            admitted.is_empty(),
+            "{branch}: policy store files admitted: {admitted:?}"
+        );
+    }
+}
+
 /// An edited `/etc/anacrontab` with a job of its own is an ordinary
 /// modified config, included by default: the image's anacron reads it as
 /// the host's did, so the edit is carried, not held back as an advisory

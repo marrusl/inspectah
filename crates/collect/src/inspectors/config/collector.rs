@@ -15,6 +15,7 @@ use super::admit;
 use super::classify::classify_config_path;
 use super::ghost::OWNED_ELSEWHERE;
 use super::{CaptureFailure, read_config_content};
+use crate::inspectors::selinux;
 use inspectah_core::machine_state::{
     RuleTarget, Screened, ScreenedExecutor, classify_path, normal_path,
 };
@@ -326,12 +327,16 @@ fn key(path: &str) -> String {
 /// (spec § 5.3); the users and groups section's account databases; the
 /// SELinux section's `/etc/selinux/config`, whose mode the image's mode
 /// lines set (SELinux mode and policy spec decisions 15 and 24); and the
-/// kernel and boot section's `/etc/locale.conf`. Checked here, at the
-/// one admission point, so no branch can add one.
+/// kernel and boot section's `/etc/locale.conf`. The SELinux section
+/// also claims its policy store under `/etc/selinux/<type>/` by rule
+/// ([`selinux::is_policy_store_path`]). Checked here, at the one
+/// admission point, so no branch can add one.
 fn is_section_file(c: &Candidate<'_>, requested: &str) -> bool {
     [c.path, c.read, requested].iter().any(|p| {
-        OWNED_ELSEWHERE
-            .iter()
-            .any(|(files, _)| files.contains(&key(p).as_str()))
+        let k = key(p);
+        selinux::is_policy_store_path(&k)
+            || OWNED_ELSEWHERE
+                .iter()
+                .any(|(files, _)| files.contains(&k.as_str()))
     })
 }

@@ -257,8 +257,10 @@ pub(super) const OWNED_ELSEWHERE: &[(&[&str], InspectorId)] = &[
 /// the claiming inspector. Each rule is the predicate that inspector reads
 /// by, so the claim covers exactly what it reads: a file the rule leaves
 /// out stays general configuration.
-const OWNED_BY_RULE_ELSEWHERE: &[(PathClaim, InspectorId)] =
-    &[(repos::is_repo_file_path, InspectorId::Rpm)];
+const OWNED_BY_RULE_ELSEWHERE: &[(PathClaim, InspectorId)] = &[
+    (repos::is_repo_file_path, InspectorId::Rpm),
+    (selinux::is_policy_store_path, InspectorId::Selinux),
+];
 
 /// Whether a section claims a path, by the rule it reads files by.
 type PathClaim = fn(&str) -> bool;
@@ -875,6 +877,11 @@ setup cn '/etc/hosts'
             ("/etc/selinux/config", OwnedBy(InspectorId::Selinux)),
             ("/etc/locale.conf", OwnedBy(InspectorId::KernelBoot)),
             ("/etc/yum.repos.d/redhat.repo", OwnedBy(InspectorId::Rpm)),
+            (
+                "/etc/selinux/targeted/active/commit_num",
+                OwnedBy(InspectorId::Selinux),
+            ),
+            ("/etc/selinux/semanage.conf", Config),
             ("/etc/yum.repos.d/sub/x.repo", Config),
             ("/etc/yum.repos.d/redhat.repo.bak", Config),
             ("/etc/yum.repos.d/repos.conf", Config),

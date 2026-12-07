@@ -270,6 +270,31 @@ policy `RUN`; `setsebool -P` succeeds in a `rhel-bootc:10.3` container
 usually lists those too; the render leaves out a boolean the base already
 sets to the same value.
 
+## The store on a bootc host after a deploy
+
+ostree runs `semodule -N --refresh` inside every new deployment, right
+after the `/etc` merge, when the deployment has a merge deployment and
+`semodule` has `--refresh` (`sysroot_finalize_selinux_policy()` in
+`ostree-sysroot-deploy.c`). So after any `bootc switch` or upgrade,
+measured on RHEL 9.8 and 10.2 (2026-12-07):
+
+- `active/commit_num` differs from `/usr/etc`: `--refresh` always
+  increments it.
+- After an image whose policy came from `semodule -i`, `active/policy.kern`
+  and `policy/policy.<N>` differ too: same policy content, different bytes.
+- `semanage.read.LOCK` and `semanage.trans.LOCK` exist in `/etc` only.
+
+The refresh rebuilds the policy from the merged store, so the host runs
+the new image's modules and port labels; these differences need no action.
+**A scan must not carry any of it.** A compiled `policy.kern` or a
+`commit_num` copied into an image's `/etc` would override the image's own
+policy until its next refresh. `selinux::is_policy_store_path` claims
+`/etc/selinux/<type>/active/`, `policy/`, `tmp/` and the lock files for
+this section, and the config collector's `is_section_file` refuses them on
+every branch, the ostree `/usr/etc` diff included
+(`selinux_policy_store_is_never_a_config_row`). `/etc/selinux/config` is
+claimed by name; `semanage.conf` stays ordinary configuration.
+
 ## Testing
 
 Mock the store at its real path through the collector (see
