@@ -223,6 +223,8 @@ means: re-scan the host, and aggregate again for a fleet.
   by name. Repo files keep one row per version, with a chooser and diff in
   refine; the default target, tuned profile, file-context rules and kernel
   arguments list every value with their hosts.
+  `inspectah aggregate` warns when inputs were scanned with redaction both off
+  and on.
 - **Fleet refine matches single-host refine.** The sidebar lists its sections
   under the same groups and names, and compose files are listed under
   Containers. A fleet row that offers a decision has its switch in every section,
