@@ -50,7 +50,7 @@ This spec lands in the same release and the same schema change (§ 6.4). It take
 - **Mode and labeling** (source reading, bootc `fb3813d`, ostree `91a4ea8`): ostree loads the image's policy when the image's `/etc/selinux/config` says `enforcing` or `permissive`, and bootc labels the derived layers from it on import. Permissive and enforcing label identically. An image whose config says `disabled` has no policy for ostree, so its derived layers are committed unlabeled, and a host cannot relabel `/usr`. `/etc/selinux/config` is `%config(noreplace)` and flows through the `/etc` three-way merge; a host that edited it keeps its own copy whole.
 - **Kernel arguments.** `selinux=0` disables SELinux whatever the config says; `enforcing=0` or `enforcing=1` overrides the config's mode at policy load (recalled, libselinux `selinux_init_load_policy`). A kargs.d argument is image-tracked, comes from the base's files as well as the derived image's, and silently overrides a host admin's later edit of the config. Kernel arguments set on the machine survive an update or a switch, and so does an `/etc/selinux/config` the host changed locally.
 - **Relabeling on these bases** (source reading and image file reads): `/` is a read-only composefs mount, so `touch /.autorelabel` fails; the stock `selinux-autorelabel-mark.service` swallows that failure. bootc has no first-boot `/var` relabel. `restorecon` and `fixfiles` work on `/etc` and `/var`.
-- **The `rhc` packaging gap.** `rhc`'s `%post` runs `semanage permissive --add rhcd_t` only when `/var/lib/selinux/targeted` exists. On a package-mode host it does; on a bootc base the store is under `/etc/selinux`, so the 10.3 base, which ships `rhc`, has `rhcd_t` enforcing, and so does any RHEL 9 image that installs `rhc`. A package-mode host with `rhc` has `permissive_rhcd_t`. This is a fact about the package, not something inspectah acts on; carrying the host's permissive domain (decision 5) restores the package-mode behavior.
+- **The `rhc` packaging gap.** `rhc`'s `%post` runs `semanage permissive --add rhcd_t` only when `/var/lib/selinux/targeted` exists. On a package-mode host it does; on a bootc base the store is under `/etc/selinux`, so a bootc base can have `rhcd_t` enforcing. Measured 2026-12-06, the release decides it: the RHEL 10.2 base already holds `permissive_rhcd_t` (10.2's `rhc` adds it in `%post`), and the RHEL 10.3 base, which ships `rhc`, does not, so it has `rhcd_t` enforcing. So does any RHEL 9 image that installs `rhc`. A package-mode host with `rhc` has `permissive_rhcd_t`. This is a fact about the package, not something inspectah acts on; carrying the host's permissive domain (decision 5) restores the package-mode behavior.
 - **Today's mode field is runtime state, and the README check on it never fires.** `collect_selinux_mode` stores `getenforce`'s output, `Enforcing` on gate B, which `setenforce` changes for one boot. `render/readme.rs` adds `--enforce-container-sigpolicy` when `sel.mode == "enforcing"`, lower case, so it has never printed for a real scan.
 - **Today's kargs.d carry would copy `selinux=0` and `enforcing=0`.** Neither is in `KARGS_BOOTLOADER_NAMES` (`render/safety.rs`), so `operator_kargs` passes both into `inspectah-migrated.toml`.
 
@@ -244,8 +244,10 @@ pub struct SelinuxSection {
     // disabled_modules, boolean_overrides, boolean_conflicts,
     // fcontext_rules, fcontext_source, port_labels: unchanged types;
     // port_labels now read from ports.local (decision 18).
-    // fips_mode is now Option<bool>: null when not read, and the reports
-    // say "not read", never "off".
+    // fips_mode is now Option<bool>: null when the section or the fleet
+    // aggregate did not collect it, and the reports say "not read", never
+    // "off". On a single host the collector records false when
+    // /proc/sys/crypto/fips_enabled cannot be read.
 }
 
 /// A module name libsemanage accepts (`is_module_name`). Deserializes only

@@ -211,8 +211,10 @@ impl InspectionSnapshot {
     /// the command line's `enforcing=` values conflict), each hand-built
     /// module's CIL (`selinux.custom_modules`, with `redacted`, and
     /// `selinux.module_conflicts` for a fleet's disagreements, each variant
-    /// with its `redacted` flag), `selinux.fips_mode` as `None` when not
-    /// read, and the base's SELinux configuration and local policy store in
+    /// with its `redacted` flag), `selinux.fips_mode` as `None` when the
+    /// section or the fleet aggregate did not collect it (a single host
+    /// whose `/proc/sys/crypto/fips_enabled` cannot be read records
+    /// `false`), and the base's SELinux configuration and local policy store in
     /// `baseline.selinux`, required whenever `baseline` is present.
     const MIN_SCHEMA: u32 = 37;
 
