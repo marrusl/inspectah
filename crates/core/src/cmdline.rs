@@ -157,11 +157,16 @@ pub fn last_kernel_switch(cmdline: &str, name: &str) -> Option<bool> {
         .map(|n| n != 0)
 }
 
-/// The `enforcing=` the SELinux policy loader applies at boot, read from
-/// `cmdline` as libselinux's `selinux_init_load_policy` reads
-/// `/proc/cmdline` (libselinux 3.6, `load_policy.c`). systemd loads the
-/// policy through that function, which then sets the mode with
+/// The `enforcing=` the SELinux policy loader applies at boot on RHEL 9,
+/// read from `cmdline` as libselinux 3.6's `selinux_init_load_policy`
+/// reads `/proc/cmdline` (`load_policy.c`, read from source). systemd
+/// loads the policy through that function, which then sets the mode with
 /// `security_setenforce`, so its reading, not the kernel's, decides.
+///
+/// RHEL 10.2 ships libselinux 3.10, and its reader was not traced. A
+/// real-host run (2026-12-07) measured it taking the last of duplicate
+/// `enforcing=` and reading the value text with `atoi`: an escaped
+/// `enforcing=\"1\"` booted permissive.
 ///
 /// It takes the **first** `enforcing=` in the text (`strstr`), not the
 /// last argument: `enforcing=0 enforcing=1` boots permissive. That match
@@ -176,8 +181,9 @@ pub fn last_kernel_switch(cmdline: &str, name: &str) -> Option<bool> {
 /// bits, which this reading does not model; it reads such a value as on.
 ///
 /// First-wins was measured on RHEL 9.8; RHEL 10.2 booted the last
-/// `enforcing=` instead (real-host run, 2026-12-06). [`boot_enforcing`]
-/// therefore reads no value at all when the arguments disagree.
+/// `enforcing=` instead (real-host runs, 2026-12-06 and 2026-12-07).
+/// [`boot_enforcing`] therefore reads no value at all when the arguments
+/// disagree.
 pub fn policy_loader_enforcing(cmdline: &str) -> Option<bool> {
     loader_enforcing_at(cmdline, cmdline.find(ENFORCING_KEY)?)
 }

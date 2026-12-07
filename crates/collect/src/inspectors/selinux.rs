@@ -141,12 +141,15 @@ impl Inspector for SelinuxInspector {
 // SELinux mode
 // ---------------------------------------------------------------------------
 
-/// The warning for a command line whose `enforcing=` arguments disagree.
-/// It names the key only: the command line can hold anything.
-const CONFLICTING_ENFORCING_WARNING: &str = "/proc/cmdline sets enforcing= more than once with \
-     different values, and RHEL releases differ on which one applies, so the scan reads none. \
-     The boot mode is taken from SELINUX= in /etc/selinux/config, or the running mode when \
-     that is not set.";
+/// The warning for a command line whose `enforcing=` text reads
+/// differently in two places ([`BootEnforcing::Conflicting`]): two
+/// arguments, or one argument and the policy loader's text match inside
+/// another, such as `xenforcing=`. It names the key only: the command line
+/// can hold anything.
+const CONFLICTING_ENFORCING_WARNING: &str = "/proc/cmdline has enforcing= in more than one \
+     place, reading differently, and RHEL releases differ on which one applies, so the scan \
+     reads none. The boot mode is taken from SELINUX= in /etc/selinux/config, or the running \
+     mode when that is not set.";
 
 /// What decides the mode the host boots with: the configured mode and
 /// policy type from `config`, the last `selinux=` and the first

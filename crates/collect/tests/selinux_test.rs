@@ -344,13 +344,14 @@ fn kernel_arguments_decide_the_boot_mode() {
     }
 }
 
-/// `enforcing=` arguments that disagree are read as none, with a warning
-/// naming the key: RHEL 9 boots the first and RHEL 10 the last, so the
+/// `enforcing=` text that reads differently in two places is read as
+/// none, with a warning naming the key: RHEL 9 boots the first and RHEL
+/// 10 the last `enforcing=` argument, so the
 /// boot mode falls through to the configured mode, then the running one.
 /// A single `enforcing=0` is still read.
 #[test]
 fn conflicting_enforcing_arguments_are_not_read() {
-    const CONFLICT_WARNING: &str = "enforcing= more than once";
+    const CONFLICT_WARNING: &str = "enforcing= in more than one place";
     let conflict_warnings = |warnings: &[Warning]| -> Vec<String> {
         warnings
             .iter()
@@ -380,6 +381,9 @@ fn conflicting_enforcing_arguments_are_not_read() {
         // `atoi`, and `enforcing= 1` is one.
         "ro enforcing=\"1\" enforcing=1",
         "ro enforcing= 1 enforcing=0",
+        // One `enforcing=` argument, but the loader's text match lands on
+        // `xenforcing=` first.
+        "ro xenforcing=1 enforcing=0",
     ] {
         for (config, configured) in configs {
             for (getenforce, running) in runnings {
