@@ -908,9 +908,14 @@ fn render_system_config_sections(
 /// section and nothing about the image's mode needs saying.
 fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
     let image = selinux::image_mode(snap);
-    let image_text = match image.word() {
-        None => "the image keeps the base's mode".to_string(),
-        Some(word) => format!("the image boots {word}"),
+    // A base whose config names no mode gets no `sed`, so the image's mode
+    // is whatever the base boots: the row says what the hosts call for.
+    let image_text = match (image.word(), selinux::base_configured(snap)) {
+        (None, _) => "the image keeps the base's mode".to_string(),
+        (Some(word), selinux::BaseConfigured::NotSet) => {
+            format!("the hosts call for {word}, and the image's mode is not set")
+        }
+        (Some(word), selinux::BaseConfigured::Mode(_)) => format!("the image boots {word}"),
     };
     let hosts: Vec<(Option<&str>, &HostSelinuxMode)> = snap
         .selinux

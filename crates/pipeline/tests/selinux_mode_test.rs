@@ -423,8 +423,11 @@ fn mode_rows() -> Vec<Row> {
                 "# the image's mode is not set here. The scanned hosts call for permissive.",
             ],
             kargs: &["nosmt=force"],
-            audit: &["- **Base mode not set:**"],
-            audit_absent: &[NOT_READ],
+            audit: &[
+                "- **Base mode not set:**",
+                "the hosts call for permissive, and the image's mode is not set",
+            ],
+            audit_absent: &[NOT_READ, "the image boots"],
         },
         Row {
             label: "host permissive, base permissive",
