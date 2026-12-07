@@ -362,7 +362,7 @@ fn written_and_read(snap: &InspectionSnapshot) -> InspectionSnapshot {
 fn fleet(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
     let hosts = hosts.iter().map(written_and_read).collect();
     let (facts, _) =
-        inspectah_core::aggregate::merge_snapshots(hosts, None, None).expect("the hosts merge");
+        inspectah_pipeline::defaults::merge_fleet(hosts, None, None).expect("the hosts merge");
     let mut merged = inspectah_pipeline::defaults::decide_fleet(facts);
     merged
         .aggregate_meta

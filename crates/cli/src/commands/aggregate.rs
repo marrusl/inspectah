@@ -6,7 +6,6 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use std::path::{Path, PathBuf};
 
-use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::aggregate::validate::{
     AggregateValidationError, AggregateWarning, HostIdentity,
 };
@@ -14,7 +13,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use inspectah_pipeline::defaults::decide_fleet;
+use inspectah_pipeline::defaults::{decide_fleet, merge_fleet};
 use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
@@ -177,7 +176,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         .collect();
 
     // --- Step 3.6: Merge snapshots ---
-    let (facts, warnings) = merge_snapshots(snapshots, Some(&label), args.target_image.as_deref())
+    let (facts, warnings) = merge_fleet(snapshots, Some(&label), args.target_image.as_deref())
         .map_err(|errors| format_validation_errors(&errors))?;
     // Both output paths, the JSON and the tarball, write exactly what the
     // fleet pass returns.
@@ -1067,7 +1066,7 @@ mod tests {
                 .iter()
                 .map(|t| load_snapshot_from_tarball(t).unwrap())
                 .collect();
-            let (facts, _) = merge_snapshots(hosts, Some("aggregate"), None).unwrap();
+            let (facts, _) = merge_fleet(hosts, Some("aggregate"), None).unwrap();
             decide_fleet(facts)
         };
         let vim = |snapshot: &InspectionSnapshot| {

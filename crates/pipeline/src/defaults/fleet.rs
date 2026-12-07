@@ -16,8 +16,9 @@ use std::collections::BTreeMap;
 use inspectah_core::aggregate::advisories::ItemTally;
 use inspectah_core::aggregate::facts::{RowKind, RowVisitorMut, visit_rows_mut};
 use inspectah_core::aggregate::merge::AggregateMergeable;
+use inspectah_core::aggregate::validate::{AggregateValidationError, AggregateWarning};
 use inspectah_core::aggregate::{Contribution, Contributions, HostContribution, ItemKey};
-use inspectah_core::aggregate::{MergedFacts, MergedRows};
+use inspectah_core::aggregate::{MergedFacts, MergedRows, merge_snapshots_with};
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::defaults::rules::{
     ArgumentValue, Candidate, ConfigFacts, ContentFacts, PackageFacts, PackageFile, RepoFileFacts,
@@ -38,8 +39,26 @@ use super::reconcile::exclude_timers_of_excluded_cron_jobs;
 use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
 use crate::render::safety::{KernelArg, kernel_name_eq, operator_kargs, standalone_spelling};
-use crate::render::unit_plan::{etc_unit_path, export_installs};
+use crate::render::unit_plan::{etc_unit_path, export_installs, pulled_in_by_carried_owners};
 use inspectah_core::types::verified_upload::VerifiedUploads;
+
+/// Merge `snapshots` into a fleet's facts, as `merge_snapshots` does,
+/// with each host's `installed_with` contributions also naming the
+/// carried unit owners that pull a package in: the same per-owner
+/// closures `decide_host` names on one host
+/// ([`pulled_in_by_carried_owners`]), read from the host as collected so
+/// they never depend on its own defaults. The aggregate command merges
+/// through this.
+pub fn merge_fleet(
+    snapshots: Vec<InspectionSnapshot>,
+    label: Option<&str>,
+    target_image_override: Option<&str>,
+) -> Result<(MergedFacts, Vec<AggregateWarning>), Vec<AggregateValidationError>> {
+    merge_snapshots_with(snapshots, label, target_image_override, &|host| {
+        let host = as_collected(host);
+        pulled_in_by_carried_owners(&host, &InstallRepos::of(&host, &VerifiedUploads::new()))
+    })
+}
 
 /// Decide a fleet's defaults on the merge's facts, and return the
 /// aggregate snapshot. This is the merge's one conversion to an

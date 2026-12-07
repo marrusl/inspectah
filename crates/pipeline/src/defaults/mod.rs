@@ -6,6 +6,8 @@
 //! result.
 //!
 //! - [`decide_host`]: a scan's defaults, run by `finish_scan`.
+//! - [`merge_fleet`]: the merge the aggregate command runs, naming each
+//!   host's carried unit owners beside its leaves as dependency parents.
 //! - [`decide_fleet`]: a fleet's defaults, run by the aggregate command on
 //!   the merge's facts; the merge's one conversion to a snapshot.
 //! - [`exclude_timers_of_excluded_cron_jobs`]: the generated-timer
@@ -20,7 +22,7 @@ mod host;
 mod locks;
 mod reconcile;
 
-pub use fleet::decide_fleet;
+pub use fleet::{decide_fleet, merge_fleet};
 pub use host::decide_host;
 pub use locks::{LockViolation, LockedRow, check_locks};
 pub use reconcile::exclude_timers_of_excluded_cron_jobs;

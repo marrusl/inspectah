@@ -9,7 +9,7 @@ pub use facts::{
     Contribution, Contributions, HostContribution, ItemKey, MergedFacts, MergedRows, RowKind,
 };
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::baseline::{ResolutionStrategy, TargetImageIdentity};
 use crate::snapshot::{HOSTNAME_OVERRIDE_SOURCE, InspectionSnapshot, SCHEMA_VERSION};
@@ -85,6 +85,25 @@ fn host_records(
         .collect()
 }
 
+/// The packages beyond its recorded leaves that pull each package in on
+/// one host, by `name.arch`, with those pullers: what only pipeline
+/// computes, the closures of the host's carried unit owners. The merge
+/// names them beside the leaves in the host's `installed_with`
+/// contribution.
+pub type HostPullers<'a> = &'a dyn Fn(&InspectionSnapshot) -> HashMap<String, BTreeSet<String>>;
+
+/// [`merge_snapshots_with`] with no puller beyond each host's leaves: an
+/// `installed_with` row names its leaf parents only.
+/// `inspectah_pipeline::defaults::merge_fleet`, which the aggregate
+/// command runs, also names the carried unit owners.
+pub fn merge_snapshots(
+    snapshots: Vec<InspectionSnapshot>,
+    label: Option<&str>,
+    target_image_override: Option<&str>,
+) -> Result<(MergedFacts, Vec<AggregateWarning>), Vec<AggregateValidationError>> {
+    merge_snapshots_with(snapshots, label, target_image_override, &|_| HashMap::new())
+}
+
 /// Merge multiple host snapshots into the facts of one fleet.
 ///
 /// Validates inputs first — returns hard errors if validation fails.
@@ -95,10 +114,12 @@ fn host_records(
 ///
 /// - `label`: Optional label for the aggregate (defaults to `"aggregate"`).
 /// - `target_image_override`: If provided, overrides auto-detected target image with `CliOverride` strategy.
-pub fn merge_snapshots(
+/// - `pullers`: each host's pullers beyond its leaves ([`HostPullers`]).
+pub fn merge_snapshots_with(
     snapshots: Vec<InspectionSnapshot>,
     label: Option<&str>,
     target_image_override: Option<&str>,
+    pullers: HostPullers<'_>,
 ) -> Result<(MergedFacts, Vec<AggregateWarning>), Vec<AggregateValidationError>> {
     let validation = validate::validate_snapshots(&snapshots);
     if !validation.errors.is_empty() {
@@ -360,7 +381,7 @@ pub fn merge_snapshots(
         }
     }
 
-    let contributions = facts::record_contributions(&sorted_snapshots, &hostnames, &class);
+    let contributions = facts::record_contributions(&sorted_snapshots, &hostnames, &class, pullers);
     facts::write_tallies(&mut merged, &contributions);
 
     let mut warnings = validation.warnings;
