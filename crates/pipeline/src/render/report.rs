@@ -3798,7 +3798,7 @@ mod tests {
                     ..Default::default()
                 },
             ),
-            // A scanned host's FIPS state is always read.
+            // This host's FIPS state was read, as off.
             fips_mode: Some(false),
             ..Default::default()
         });

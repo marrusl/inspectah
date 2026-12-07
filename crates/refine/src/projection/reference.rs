@@ -3151,7 +3151,7 @@ mod tests {
     #[test]
     fn test_selinux_pam_and_audit_point_at_configuration_files() {
         let snap = InspectionSnapshot {
-            // A scanned host's section: its FIPS state is always read.
+            // A scanned host's section, its FIPS state read as off.
             selinux: Some(SelinuxSection {
                 fips_mode: Some(false),
                 ..Default::default()
