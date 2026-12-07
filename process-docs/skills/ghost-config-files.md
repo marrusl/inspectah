@@ -71,9 +71,12 @@ path just because `rpm -Va` named it.
     refuse every file in it on every branch, an edited RPM config
     `rpm -Va` reports, an unowned file and the ostree diff included, so a
     claim keeps the file out whatever its rpm state, not only as a ghost.
-    The stager's `owned_elsewhere` keeps the same paths in its own list
-    (the pipeline cannot read collect's constants), so a snapshot that
-    already holds such a row still never stages it.
+    The stager's `owned_elsewhere` (`configtree.rs`) guards only part of
+    that table in its own list, since the pipeline cannot read collect's
+    constants: the users section's account files (`ACCOUNT_FILES`),
+    `/etc/locale.conf` and `/etc/selinux/config`. A snapshot that already
+    holds a row for one of those still never stages it. `/etc/fstab` and
+    `/etc/crypttab` are not in it.
   - `Generated`: written on the host from input the image has or writes
     again (`GHOST_GENERATED_EXACT`, `GHOST_GENERATED_PREFIX`, authselect's
     generated files), or on the unowned walk's path lists
