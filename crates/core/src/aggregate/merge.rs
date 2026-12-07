@@ -3886,6 +3886,10 @@ pub fn merge_usersgroups_sections(
         gshadow_entries,
         subuid_entries,
         subgid_entries,
+        // A fleet carries no system account change: hosts that differ
+        // have no one value to carry, so each is scanned on its own.
+        system_users: Vec::new(),
+        system_groups: Vec::new(),
     })
 }
 

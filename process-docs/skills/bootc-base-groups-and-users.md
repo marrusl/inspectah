@@ -73,11 +73,23 @@ export declares it (`Declare`).
   named later in it; a single host's lines all carry the host's id, and a
   fleet runs one call per `CreationStep`, with a same-named user's `u` line
   in `01-<name>.conf`.
-- **The shell is the `systemd-sysusers` default.** A `u` line sets no
-  shell, so a declared account gets `/usr/sbin/nologin` for a nonzero id,
-  whatever shell the source host gave it (decision 18; measured on RHEL
-  9.8 and 10.2, 2026-12-05). The snapshot no longer records the host's
-  shell for these accounts. Local users keep the users section's own shell.
+- **The shell is the host's login shell, or the `systemd-sysusers`
+  default.** A `u` line appends the host's shell (`DeclaredUser::shell`,
+  from `users_groups.system_users`) unless it is `/sbin/nologin` or
+  `/usr/sbin/nologin`; a line with no shell gets `/usr/sbin/nologin` for
+  a nonzero id (measured on RHEL 9.8 and 10.2, 2026-12-05). This replaces
+  decision 18, which dropped the host's shell. Local users keep the users
+  section's own shell.
+- **Hand-added system accounts are declared too.** With a baseline, every
+  host system account (uid or gid below the local range, or the overflow
+  ids) that the base lacks, that nothing in the image creates and that
+  is not local or directory is planned by `Resolver::hand_added_accounts`
+  even when no carried file names it. A resolve that does not end in
+  `Declare` is rolled back; the user is listed in `undeclared()` and
+  reported as not declared. `fill_ownership_accounts` adds these names
+  to the ownership section, so the resolver sees their creator. On RHEL
+  9, an account a package creates only from a scriptlet looks
+  hand-added and is declared at the host's id.
 - **The plan closes over primary groups.** A user's primary group is
   planned with it. A user whose primary group is unnamed, a local group, a
   directory group, or one only a package the image installs creates
@@ -105,6 +117,41 @@ export declares it (`Declare`).
   `/etc/sysusers.d`, checked 2026-11-25 and 2026-11-26), so a hand edit
   there starts with `mkdir -p`.
 - **Home** is an `ExportPath`; one that refuses falls back to `/`.
+
+## Edits to accounts the image has are `usermod` lines, never a file copy
+
+`render/system_accounts.rs` (`SystemAccountEdits`) compares each host system
+account the base holds, or the plan declares, with `baseline.accounts`
+(`logins` gives the base's shell and home, `members` its supplementary
+groups). A different shell or home, or added supplementary groups, becomes
+one `RUN usermod -s .. -d .. -a -G ..` per user at the end of the Users and
+Groups section, after the packages. A group the base keeps in
+`/usr/lib/group` is first copied to `/etc/group` with `getent group g >>
+/etc/group`, because `usermod -G` reads only `/etc/group`. Everything else
+is an `AccountChange` row in the audit report's Account changes list, with
+its sentence in the catalog: a different uid or gid, a removed base
+membership, a membership in a group the image does not create, any system
+account or group password, and system group administrators. A fleet carries
+no system account change: the merge empties `system_users` and
+`system_groups`.
+
+Passwords: the collector records only `password_set` for system accounts
+and every group; no hash of either is stored, rendered or reported. Human
+users keep their own policy (kickstart `--iscrypted`, blueprint
+`password`, Image `chpasswd -e`).
+
+## Subordinate ids and group administrators follow the delivery
+
+`useradd` gives each new user `100000 + 65536 * n` (count 65536, pool up
+to `600100000`), so the host's ranges are carried only where they differ.
+The fix deletes the whole pool from the user (`usermod --del-subuids
+100000-600100000 --del-subgids ...`) and adds the host's ranges. Under
+`Image` the Containerfile creates users in a known order, so a user whose
+ranges match the prediction gets nothing. Under `Provisioning` the
+installer's order is unknown, so every user with ranges gets the fix in a
+kickstart `%post` when more than one user is delivered. Administrators
+from `gshadow_entries` are `gpasswd -A`. A blueprint has no route for
+either; it gets a `# NOTE` naming the kickstart.
 
 `COPY --chown=<name>` reads only the image's `/etc/passwd` and
 `/etc/group`, so it fails the build ("looking up UID/GID") for any account

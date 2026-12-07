@@ -147,6 +147,20 @@ pub struct BaseAccounts {
     pub users: BTreeMap<AccountName, u32>,
     /// `getent group`: group name to gid.
     pub groups: BTreeMap<AccountName, u32>,
+    /// `getent passwd`: user name to the shell and home the base gives it,
+    /// for every name in `users`.
+    pub logins: BTreeMap<AccountName, BaseLogin>,
+    /// `getent group`: group name to the members it lists, for every
+    /// name in `groups`.
+    pub members: BTreeMap<AccountName, Vec<String>>,
+}
+
+/// The shell and home the base gives a user, as `getent passwd` prints
+/// them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaseLogin {
+    pub shell: String,
+    pub home: String,
 }
 
 /// One path in the base. A path is a real directory or a link to one,

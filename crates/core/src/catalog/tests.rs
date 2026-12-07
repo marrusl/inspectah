@@ -25,6 +25,7 @@ use crate::types::ownership::{AccountRef, AccountSource, Mode};
 use crate::types::rpm::{CommandFailure, DnfMetadataQuery, DnfMetadataWarning, QueryFailure};
 use crate::types::units::UnitAction;
 use crate::types::units::UnitState;
+use crate::types::users::{AccountChange, AccountField};
 
 /// The UI's copy of the catalog, held byte-equal to the core copy.
 const UI_CATALOG: &str = include_str!("../../../web/ui/src/catalog/en.json");
@@ -292,6 +293,103 @@ fn input_warning_variant(w: &InputWarning) -> (&'static str, &'static [&'static 
             RedactionStateDiffers
         }
     )
+}
+
+fn account_change_variant(c: &AccountChange) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        c,
+        AccountChange {
+            AccountDeclared,
+            ShellCarried,
+            HomeCarried,
+            GroupsCarried,
+            SubidsAtProvisioning,
+            SubidsInImage,
+            AdministratorsAtProvisioning,
+            AdministratorsInImage,
+            IdNotCarried,
+            PasswordNotCarried,
+            GroupPasswordNotCarried,
+            AdministratorsNotCarried,
+            MembershipRemovalNotCarried,
+            MembershipNotCarried,
+            ValueRefused,
+            UserNotDeclared,
+            SystemAccountsNotCompared,
+        }
+    )
+}
+
+/// Every `AccountChange` variant, with both namespaces and every field.
+fn account_change_examples() -> Vec<AccountChange> {
+    let mut out = Vec::new();
+    for namespace in [AccountNamespace::User, AccountNamespace::Group] {
+        out.push(AccountChange::AccountDeclared {
+            namespace,
+            name: name("appsvc"),
+            id: 975,
+        });
+        out.push(AccountChange::IdNotCarried {
+            namespace,
+            name: name("adm"),
+            host_id: 4,
+            image_id: 3,
+        });
+    }
+    out.extend([
+        AccountChange::ShellCarried {
+            name: name("root"),
+            shell: "/bin/zsh".into(),
+        },
+        AccountChange::HomeCarried {
+            name: name("ftp"),
+            home: "/srv/ftp".into(),
+        },
+        AccountChange::GroupsCarried {
+            name: name("apache"),
+            groups: hosts(&["wheel", "adm"]),
+        },
+        AccountChange::SubidsAtProvisioning {
+            name: name("alice"),
+        },
+        AccountChange::SubidsInImage {
+            name: name("alice"),
+        },
+        AccountChange::AdministratorsAtProvisioning {
+            group: name("devs"),
+            administrators: hosts(&["alice"]),
+        },
+        AccountChange::AdministratorsInImage {
+            group: name("devs"),
+            administrators: hosts(&["alice", "bob"]),
+        },
+        AccountChange::PasswordNotCarried { name: name("root") },
+        AccountChange::GroupPasswordNotCarried {
+            group: name("devs"),
+        },
+        AccountChange::AdministratorsNotCarried { group: name("adm") },
+        AccountChange::MembershipRemovalNotCarried {
+            name: name("adm"),
+            group: "sys".into(),
+        },
+        AccountChange::MembershipNotCarried {
+            name: name("apache"),
+            group: "devs".into(),
+        },
+        AccountChange::UserNotDeclared { name: name("svc") },
+        AccountChange::SystemAccountsNotCompared,
+    ]);
+    for field in every_unit_variant!(AccountField {
+        Shell,
+        Home,
+        Administrators
+    }) {
+        out.push(AccountChange::ValueRefused {
+            name: name("root"),
+            field,
+        });
+    }
+    out
 }
 
 fn input_warning_examples() -> Vec<InputWarning> {
@@ -730,6 +828,7 @@ fn every_message() -> Vec<Value> {
     out.extend(lock_reason_examples().iter().map(json));
     out.extend(carry_advisory_examples().iter().map(json));
     out.extend(input_warning_examples().iter().map(json));
+    out.extend(account_change_examples().iter().map(json));
     out.extend(dnf_metadata_warning_examples().iter().map(json));
     out.extend(fleet_notice_examples().iter().map(json));
     out.extend(fleet_counts_examples().iter().map(json));
@@ -800,6 +899,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = input_warning_variant(&w);
         seen.insert(("InputWarning", variant, all));
         names.push(wire_name(&w));
+    }
+    for c in account_change_examples() {
+        let (variant, all) = account_change_variant(&c);
+        seen.insert(("AccountChange", variant, all));
+        names.push(wire_name(&c));
     }
     for w in dnf_metadata_warning_examples() {
         let (variant, all) = dnf_metadata_warning_variant(&w);
@@ -1066,6 +1170,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<LockReason>(message.clone()).is_ok()
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
+            || serde_json::from_value::<AccountChange>(message.clone()).is_ok()
             || serde_json::from_value::<DnfMetadataWarning>(message.clone()).is_ok()
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()
             || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()

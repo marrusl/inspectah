@@ -1,4 +1,6 @@
+use super::account_name::AccountName;
 use super::finding::Disposition;
+use crate::aggregate::notices::AccountNamespace;
 use serde::{Deserialize, Serialize};
 
 /// Where the export creates the host's local users. The kickstart and
@@ -85,6 +87,125 @@ pub struct UserGroupSection {
     pub subuid_entries: Vec<String>,
     #[serde(default)]
     pub subgid_entries: Vec<String>,
+    /// Every user of the host's `/etc/passwd` outside the local range
+    /// (uid 1000 to 59999), `root` included, in file order. Required: a
+    /// snapshot without it was taken before system accounts were read.
+    pub system_users: Vec<SystemUser>,
+    /// Every group of the host's `/etc/group` outside the local range
+    /// (gid 1000 to 59999), in file order.
+    pub system_groups: Vec<SystemGroup>,
+}
+
+/// A host user outside the local range, as the host's `/etc/passwd` and
+/// `/etc/shadow` hold it. A name `AccountName` refuses is not recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemUser {
+    pub name: AccountName,
+    pub uid: u32,
+    /// The primary gid.
+    pub gid: u32,
+    /// As the host has it; proved before any line writes it.
+    pub shell: String,
+    /// As the host has it; proved before any line writes it.
+    pub home: String,
+    /// Whether `/etc/shadow` holds a crypt hash for the user. The hash
+    /// itself is never recorded for a system account.
+    pub password_set: bool,
+}
+
+/// A host group outside the local range, as the host's `/etc/group` and
+/// `/etc/gshadow` hold it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemGroup {
+    pub name: AccountName,
+    pub gid: u32,
+    /// The member list of `/etc/group`, as the host has it.
+    pub members: Vec<String>,
+    /// The administrator list of `/etc/gshadow`, as the host has it.
+    pub administrators: Vec<String>,
+    /// Whether `/etc/gshadow` holds a crypt hash for the group. The hash
+    /// itself is never recorded.
+    pub password_set: bool,
+}
+
+/// What the export does with one host change to an account outside what
+/// the users block creates: a system account, or a local user's
+/// subordinate ids and a local group's administrators. Computed at
+/// render, never stored; the audit report words each through the catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AccountChange {
+    /// No base image or package creates the account, so `sysusers/`
+    /// declares it at the host's id.
+    AccountDeclared {
+        namespace: AccountNamespace,
+        name: AccountName,
+        id: u32,
+    },
+    /// The Containerfile sets the shell of an account the image has.
+    ShellCarried { name: AccountName, shell: String },
+    /// The Containerfile sets the home of an account the image has.
+    HomeCarried { name: AccountName, home: String },
+    /// The Containerfile adds an account the image has to groups.
+    GroupsCarried {
+        name: AccountName,
+        groups: Vec<String>,
+    },
+    /// The kickstart fragment gives a local user the host's subordinate
+    /// ids after the installer creates it; the blueprint cannot.
+    SubidsAtProvisioning { name: AccountName },
+    /// The Containerfile gives a local user the host's subordinate ids.
+    SubidsInImage { name: AccountName },
+    /// The kickstart fragment sets a local group's administrators; the
+    /// blueprint cannot.
+    AdministratorsAtProvisioning {
+        group: AccountName,
+        administrators: Vec<String>,
+    },
+    /// The Containerfile sets a local group's administrators.
+    AdministratorsInImage {
+        group: AccountName,
+        administrators: Vec<String>,
+    },
+    /// The host gives an account the base image has another id.
+    IdNotCarried {
+        namespace: AccountNamespace,
+        name: AccountName,
+        host_id: u32,
+        image_id: u32,
+    },
+    /// A system account has a password on the host.
+    PasswordNotCarried { name: AccountName },
+    /// A group has a password in `/etc/gshadow` on the host.
+    GroupPasswordNotCarried { group: AccountName },
+    /// A system group has administrators in `/etc/gshadow` on the host.
+    AdministratorsNotCarried { group: AccountName },
+    /// The base image lists the account in a group the host does not.
+    MembershipRemovalNotCarried { name: AccountName, group: String },
+    /// The host lists the account in a group the image does not have
+    /// when the Containerfile runs.
+    MembershipNotCarried { name: AccountName, group: String },
+    /// A value no build line may hold: a shell or home that is not a
+    /// plain path, or an administrator that is not an account name.
+    ValueRefused {
+        name: AccountName,
+        field: AccountField,
+    },
+    /// A system user nothing in the image creates whose primary group
+    /// cannot be created before it, so the image does not have it.
+    UserNotDeclared { name: AccountName },
+    /// The scan read no base image, so nothing says which system accounts
+    /// the image already has.
+    SystemAccountsNotCompared,
+}
+
+/// The account field an [`AccountChange::ValueRefused`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountField {
+    Shell,
+    Home,
+    Administrators,
 }
 
 #[cfg(test)]
@@ -108,8 +229,15 @@ mod tests {
 
     #[test]
     fn local_user_delivery_defaults_to_provisioning_when_absent() {
-        let section: UserGroupSection = serde_json::from_str("{}").unwrap();
+        let section: UserGroupSection =
+            serde_json::from_str(r#"{"system_users": [], "system_groups": []}"#).unwrap();
         assert_eq!(section.local_user_delivery, LocalUserDelivery::Provisioning);
+    }
+
+    #[test]
+    fn system_accounts_are_required() {
+        let missing = serde_json::from_str::<UserGroupSection>("{}").unwrap_err();
+        assert!(missing.to_string().contains("system_users"), "{missing}");
     }
 
     #[test]
@@ -148,6 +276,21 @@ mod tests {
             gshadow_entries: vec![],
             subuid_entries: vec![],
             subgid_entries: vec![],
+            system_users: vec![SystemUser {
+                name: AccountName::parse("root").unwrap(),
+                uid: 0,
+                gid: 0,
+                shell: "/bin/zsh".to_string(),
+                home: "/root".to_string(),
+                password_set: true,
+            }],
+            system_groups: vec![SystemGroup {
+                name: AccountName::parse("wheel").unwrap(),
+                gid: 10,
+                members: vec!["testuser".to_string()],
+                administrators: vec![],
+                password_set: false,
+            }],
         };
 
         let json = serde_json::to_string(&section).unwrap();

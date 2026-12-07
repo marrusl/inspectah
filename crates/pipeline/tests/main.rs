@@ -39,6 +39,7 @@ mod selinux_policy_run_test;
 mod smoke_render;
 mod smoke_render_2b;
 mod smoke_render_2c;
+mod system_accounts_render_test;
 mod unit_plan_test;
 mod users_build_test;
 mod users_render_test;

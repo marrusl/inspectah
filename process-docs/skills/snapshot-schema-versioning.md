@@ -260,6 +260,11 @@ Fourteen bumps, two different arguments, all landing on "reject":
   `module_inventory` above, this did not ride the unreleased 37: the
   field changed type, and a dev snapshot holding the string would fail
   with a field error rather than the version message.
+  `baseline.accounts.logins` (each base user's shell and home),
+  `baseline.accounts.members` (each base group's members) and
+  `users_groups.system_users` / `system_groups` ride the unreleased 38,
+  required with no `serde(default)`: an absent list would read as a host
+  with no system account edits, so nothing would be carried or reported.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

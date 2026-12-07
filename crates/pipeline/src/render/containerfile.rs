@@ -3084,14 +3084,22 @@ fn sysusers_call<'a>(files: impl IntoIterator<Item = &'a StagedSysusersFile>) ->
 /// pins one, and the `01-` file only when a fleet splits a same-named
 /// pair.
 fn declarations_comment(plan: &OwnershipPlan) -> Vec<String> {
-    let mut names: Vec<&str> = Vec::new();
+    // Accounts a carried path names, then those declared only because the
+    // source host has them.
+    let mut owners: Vec<&str> = Vec::new();
+    let mut hand_added: Vec<&str> = Vec::new();
     for namespace in [Namespace::User, Namespace::Group] {
         for ((ns, name), account) in plan.accounts() {
-            if *ns == namespace
-                && matches!(account, AccountPlan::Declare { .. })
-                && !names.contains(&name.as_str())
-            {
-                names.push(name.as_str());
+            if *ns != namespace || !matches!(account, AccountPlan::Declare { .. }) {
+                continue;
+            }
+            let list = if plan.hand_added(*ns, name) {
+                &mut hand_added
+            } else {
+                &mut owners
+            };
+            if !list.contains(&name.as_str()) {
+                list.push(name.as_str());
             }
         }
     }
@@ -3111,20 +3119,45 @@ fn declarations_comment(plan: &OwnershipPlan) -> Vec<String> {
         .accounts()
         .values()
         .all(|account| !matches!(account, AccountPlan::Declare { id: None, .. }));
-    let (subject, verb, object, each) = match names.as_slice() {
-        [one] => (one.to_string(), "owns", "it", "It is"),
-        [rest @ .., last] => (
-            format!("{} and {last}", rest.join(", ")),
-            "own",
-            "them",
-            "Each is",
-        ),
-        [] => return Vec::new(),
+    // `names` joined as a sentence subject, and whether it is plural.
+    let subject = |names: &[&str]| match names {
+        [one] => Some((one.to_string(), false)),
+        [rest @ .., last] => Some((format!("{} and {last}", rest.join(", ")), true)),
+        [] => None,
     };
-    let mut lines = comment_paragraph_to(
-        &format!("{subject} {verb} files this image carries, and nothing creates {object}."),
-        ACCOUNTS_COMMENT_WIDTH,
-    );
+    let mut lines = Vec::new();
+    if let Some((names, plural)) = subject(&owners) {
+        let (verb, object) = if plural {
+            ("own", "them")
+        } else {
+            ("owns", "it")
+        };
+        lines.extend(comment_paragraph_to(
+            &format!("{names} {verb} files this image carries, and nothing creates {object}."),
+            ACCOUNTS_COMMENT_WIDTH,
+        ));
+    }
+    if let Some((names, plural)) = subject(&hand_added) {
+        let (verb, object) = if plural {
+            ("are", "them")
+        } else {
+            ("is", "it")
+        };
+        lines.extend(comment_paragraph_to(
+            &format!(
+                "{names} {verb} on the source host, and nothing in the image creates {object}."
+            ),
+            ACCOUNTS_COMMENT_WIDTH,
+        ));
+    }
+    let each = if owners.len() + hand_added.len() == 1 {
+        "It is"
+    } else {
+        "Each is"
+    };
+    if lines.is_empty() {
+        return lines;
+    }
     let files = if split_pair {
         format!(
             "under {SYSUSERS_DIR}/ in 00-<name>.conf, or 01-<name>.conf for a user that shares \

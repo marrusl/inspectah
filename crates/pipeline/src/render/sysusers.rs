@@ -130,13 +130,14 @@ fn file(
     prefix: &str,
     lines: &[Declared<'_>],
 ) -> StagedSysusersFile {
-    let mut text: Vec<String> = comment_paragraph_to(
-        &format!(
-            "{} owns files this image carries, and nothing creates it.",
-            name.as_str()
-        ),
-        COMMENT_WIDTH,
-    );
+    let hand_added = lines.iter().all(|l| plan.hand_added(l.namespace, l.name));
+    let why = if hand_added {
+        "is on the source host, and nothing in the image creates it."
+    } else {
+        "owns files this image carries, and nothing creates it."
+    };
+    let mut text: Vec<String> =
+        comment_paragraph_to(&format!("{} {why}", name.as_str()), COMMENT_WIDTH);
     let pinned = lines.iter().filter(|l| l.id.is_some()).count();
     text.push(
         match (pinned, lines.len()) {
@@ -177,9 +178,9 @@ fn file(
     }
 }
 
-/// A `g` or `u` line. A `u` line sets no shell, so a declared user gets
-/// the `systemd-sysusers` default (decision 18), and its GECOS is its
-/// name.
+/// A `g` or `u` line. A `u` line carries the host's shell when it is
+/// not a nologin shell; otherwise it sets none and the declared user gets
+/// the `systemd-sysusers` default. Its GECOS is its name.
 fn line_text(plan: &OwnershipPlan, line: &Declared<'_>) -> String {
     let name = line.name.as_str();
     let id = line
@@ -192,10 +193,15 @@ fn line_text(plan: &OwnershipPlan, line: &Declared<'_>) -> String {
                 .declared_user(line.name)
                 .expect("every declared user has its line fields");
             let home = user.home.as_ref().map_or(UNPINNED_ID, |home| home.as_str());
-            format!(
+            let mut line = format!(
                 "u {name} {id}:{} \"{name}\" {home}",
                 user.primary_group.as_str()
-            )
+            );
+            if let Some(shell) = &user.shell {
+                line.push(' ');
+                line.push_str(shell.as_str());
+            }
+            line
         }
     }
 }

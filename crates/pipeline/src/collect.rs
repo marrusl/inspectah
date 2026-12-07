@@ -395,6 +395,22 @@ fn fill_ownership_accounts(
         }
     });
 
+    // Step 2b: each system account of the host the base image lacks, so
+    // the render can declare one nothing creates. Without base facts nothing says which the base
+    // has, so none is added.
+    if let (Some(base), Some(ug)) = (&snapshot.baseline, &snapshot.users_groups) {
+        for user in &ug.system_users {
+            if user.uid != 0 && !base.accounts.users.contains_key(&user.name) {
+                named.users.insert(user.name.clone());
+            }
+        }
+        for group in &ug.system_groups {
+            if group.gid != 0 && !base.accounts.groups.contains_key(&group.name) {
+                named.groups.insert(group.name.clone());
+            }
+        }
+    }
+
     section.users = named
         .users
         .into_iter()

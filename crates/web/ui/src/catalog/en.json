@@ -575,5 +575,92 @@
       "other": "{count} items in other sections have versions, read-only there."
     },
     "plural_on": "count"
+  },
+  "account_declared": {
+    "label": "Account declared",
+    "sentence": "The image creates the {namespace} {name} at id {id} from sysusers/, since the host has it and nothing in the image creates it.",
+    "variants": {
+      "namespace": {
+        "user": "user",
+        "group": "group"
+      }
+    }
+  },
+  "shell_carried": {
+    "label": "Shell carried",
+    "sentence": "The Containerfile sets the shell of {name} to {shell}, as the host has it."
+  },
+  "home_carried": {
+    "label": "Home carried",
+    "sentence": "The Containerfile sets the home of {name} to {home}, as the host has it."
+  },
+  "groups_carried": {
+    "label": "Group membership carried",
+    "sentence": "The Containerfile adds {name} to {groups}, as the host has it."
+  },
+  "subids_at_provisioning": {
+    "label": "Subordinate ids carried at provisioning",
+    "sentence": "The kickstart fragment gives {name} the host's subordinate user and group ids after the installer creates it. A blueprint cannot set them."
+  },
+  "subids_in_image": {
+    "label": "Subordinate ids carried",
+    "sentence": "The Containerfile gives {name} the host's subordinate user and group ids."
+  },
+  "administrators_at_provisioning": {
+    "label": "Group administrators carried at provisioning",
+    "sentence": "The kickstart fragment makes {administrators} the administrators of group {group}, as on the host. A blueprint cannot set them."
+  },
+  "administrators_in_image": {
+    "label": "Group administrators carried",
+    "sentence": "The Containerfile makes {administrators} the administrators of group {group}, as on the host."
+  },
+  "id_not_carried": {
+    "label": "Account id not carried",
+    "sentence": "The host gives the {namespace} {name} id {host_id}, and the base image gives it {image_id}. The image keeps {image_id}: renumbering an account the image already has would change who owns its files.",
+    "variants": {
+      "namespace": {
+        "user": "user",
+        "group": "group"
+      }
+    }
+  },
+  "password_not_carried": {
+    "label": "Password not carried",
+    "sentence": "The host sets a password for the system account {name}. inspectah never records or writes a system account's password: set it at provisioning, for root with the kickstart rootpw command."
+  },
+  "group_password_not_carried": {
+    "label": "Group password not carried",
+    "sentence": "Group {group} has a password in /etc/gshadow on the host. inspectah never records or writes a group password."
+  },
+  "administrators_not_carried": {
+    "label": "Group administrators not carried",
+    "sentence": "The system group {group} has administrators in /etc/gshadow on the host. They are not carried: set them with gpasswd -A in the Containerfile if the image needs them."
+  },
+  "membership_removal_not_carried": {
+    "label": "Membership removal not carried",
+    "sentence": "The base image lists {name} in group {group}, and the host does not. The image keeps the base's membership."
+  },
+  "membership_not_carried": {
+    "label": "Membership not carried",
+    "sentence": "The host lists {name} in group {group}, which the image does not have when the Containerfile adds members, so the membership is not carried."
+  },
+  "value_refused": {
+    "label": "Account value not carried",
+    "sentence": "The {field} of {name} on the host is not a value inspectah writes into a build line, so it is not carried.",
+    "variants": {
+      "field": {
+        "shell": "shell",
+        "home": "home directory",
+        "administrators": "administrator list"
+      }
+    }
+  },
+  "user_not_declared": {
+    "label": "System account not created",
+    "sentence": "The system user {name} is on the host and nothing in the image creates it, but its primary group cannot be created before it, so the image does not have it."
+  },
+  "system_accounts_not_compared": {
+    "label": "System accounts not compared",
+    "sentence": "The scan read no base image, so the host's system accounts were not compared with the image's and no change to them is carried."
   }
 }

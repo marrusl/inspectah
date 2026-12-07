@@ -1,4 +1,5 @@
-//! Users/Groups inspector: non-system users and groups, sudoers, SSH key refs.
+//! Users/Groups inspector: non-system users and groups, sudoers, SSH key refs,
+//! and the system accounts outside the local range, which carry no hash.
 //!
 //! Parses passwd/group/shadow/gshadow/subuid/subgid under host_root.
 //! Classifies users by login shell:
@@ -13,9 +14,10 @@ use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
 };
 use inspectah_core::traits::progress::ProgressSink;
+use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::redaction::RedactionHint;
-use inspectah_core::types::users::UserGroupSection;
+use inspectah_core::types::users::{SystemGroup, SystemUser, UserGroupSection};
 use inspectah_core::types::warnings::Warning;
 use std::collections::HashMap;
 use std::path::Path;
@@ -306,6 +308,18 @@ fn parse_passwd(
             Err(_) => continue,
         };
         if !(NON_SYSTEM_UID_MIN..NON_SYSTEM_UID_MAX).contains(&uid) {
+            // A system account: kept typed, and only under a name the
+            // export may write.
+            if let (Ok(name), Ok(gid)) = (AccountName::parse(parts[0]), parts[3].parse()) {
+                section.system_users.push(SystemUser {
+                    name,
+                    uid,
+                    gid,
+                    shell: parts[6].to_string(),
+                    home: parts[5].to_string(),
+                    password_set: false,
+                });
+            }
             continue;
         }
         let username = parts[0];
@@ -351,6 +365,14 @@ fn parse_shadow(
         }
         let username = parts[0];
         if !non_system_users.contains_key(username) {
+            // A system account records only whether a hash is set.
+            if let Some(user) = section
+                .system_users
+                .iter_mut()
+                .find(|u| u.name.as_str() == username)
+            {
+                user.password_set = parts[1].starts_with('$');
+            }
             continue;
         }
 
@@ -441,6 +463,15 @@ fn parse_group(
             Err(_) => continue,
         };
         if !(NON_SYSTEM_GID_MIN..NON_SYSTEM_GID_MAX).contains(&gid) {
+            if let Ok(name) = AccountName::parse(parts[0]) {
+                section.system_groups.push(SystemGroup {
+                    name,
+                    gid,
+                    members: split_list(parts.get(3).copied().unwrap_or_default()),
+                    administrators: Vec::new(),
+                    password_set: false,
+                });
+            }
             continue;
         }
         let group_name = parts[0];
@@ -488,8 +519,27 @@ fn parse_gshadow(
             continue;
         }
         let group_name = parts[0];
+        let password_set = parts[1].starts_with('$');
         if !non_system_groups.contains_key(group_name) {
+            if let Some(group) = section
+                .system_groups
+                .iter_mut()
+                .find(|g| g.name.as_str() == group_name)
+            {
+                group.administrators = split_list(parts[2]);
+                group.password_set = password_set;
+            }
             continue;
+        }
+        // Whether a hash is set, never the hash: the audit report says a
+        // group password is not carried.
+        if password_set
+            && let Some(serde_json::Value::Object(map)) = section
+                .groups
+                .iter_mut()
+                .find(|g| g.get("name").and_then(|v| v.as_str()) == Some(group_name))
+        {
+            map.insert("password_set".to_string(), serde_json::Value::Bool(true));
         }
 
         // Build safe gshadow entry: replace password field with !
@@ -497,6 +547,14 @@ fn parse_gshadow(
         let safe_entry = format!("{}:!:{}:{}", parts[0], parts[2], parts[3]);
         section.gshadow_entries.push(safe_entry);
     }
+}
+
+/// The names of a comma-separated account list, empty ones left out.
+fn split_list(list: &str) -> Vec<String> {
+    list.split(',')
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Reads a subuid or subgid file, appending entries for non-system users.
@@ -1406,6 +1464,42 @@ nobody:x:65534:
         assert_eq!(subuid.len(), 2); // alice and bob, not root
         assert_eq!(subgid.len(), 2); // alice and charlie
         assert!(subuid.iter().all(|e| !e.starts_with("root:")));
+    }
+
+    #[test]
+    fn system_accounts_recorded_without_hashes() {
+        let hash = "$6$salt$systemhashvalue";
+        let mut section = UserGroupSection::default();
+        let mut users = HashMap::new();
+        let mut groups = HashMap::new();
+        parse_passwd(
+            "root:x:0:0:root:/root:/bin/zsh\nbad name:x:5:5::/:/bin/sh\n",
+            &mut section,
+            &mut users,
+        );
+        parse_shadow(
+            &format!("root:{hash}:19000:0:99999:7:::\n"),
+            &mut section,
+            &users,
+            &mut Vec::new(),
+            true,
+        );
+        parse_group("audio:x:63:root\n", &mut section, &mut groups);
+        parse_gshadow(&format!("audio:{hash}:root:root\n"), &mut section, &groups);
+
+        assert_eq!(section.system_users.len(), 1, "invalid names are skipped");
+        let root = &section.system_users[0];
+        assert_eq!(
+            (root.shell.as_str(), root.home.as_str()),
+            ("/bin/zsh", "/root")
+        );
+        assert!(root.password_set);
+        let audio = &section.system_groups[0];
+        assert_eq!(audio.members, ["root"]);
+        assert_eq!(audio.administrators, ["root"]);
+        assert!(audio.password_set);
+        let json = serde_json::to_string(&section).unwrap();
+        assert!(!json.contains("systemhashvalue"), "no hash is ever stored");
     }
 
     // -----------------------------------------------------------------------

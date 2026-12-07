@@ -369,6 +369,30 @@ pub struct DeclaredUser {
     /// The home directory, or `None` when the host's is not a path the
     /// line may write: `systemd-sysusers` then picks its default.
     pub home: Option<ExportPath>,
+    /// The host's shell, or `None` for a nologin shell, a shell the users
+    /// section does not record, or one no line may write: the
+    /// `systemd-sysusers` default then applies.
+    pub shell: Option<ExportPath>,
+}
+
+/// The shells `systemd-sysusers` gives a declared user with no shell
+/// field: writing one adds nothing.
+const NOLOGIN_SHELLS: [&str; 2] = ["/sbin/nologin", "/usr/sbin/nologin"];
+
+/// The shell a declared user's `u` line writes for `name`: the host's,
+/// from the users section, unless it is a nologin shell or not a plain
+/// path.
+fn declared_shell(snap: &InspectionSnapshot, name: &AccountName) -> Option<ExportPath> {
+    let user = snap
+        .users_groups
+        .as_ref()?
+        .system_users
+        .iter()
+        .find(|u| u.name == *name)?;
+    if NOLOGIN_SHELLS.contains(&user.shell.as_str()) {
+        return None;
+    }
+    ExportPath::parse(&user.shell).ok()
 }
 
 /// Whether the base image holds account `name`, so its plan is
@@ -972,6 +996,13 @@ pub struct OwnershipPlan {
     pub(crate) accounts: BTreeMap<(Namespace, AccountName), AccountPlan>,
     /// The `u` line fields of each user planned [`AccountPlan::Declare`].
     pub(crate) declared_users: BTreeMap<AccountName, DeclaredUser>,
+    /// The declared accounts no carried path or tmpfiles.d line names: a
+    /// single host's system accounts nothing in the image creates
+    /// ([`OwnershipPlan::hand_added`]).
+    pub(crate) hand_added: BTreeSet<(Namespace, AccountName)>,
+    /// The host's system users nothing creates that cannot be declared,
+    /// because their primary group cannot exist first.
+    pub(crate) undeclared: Vec<AccountName>,
     /// One host's plan or a fleet's.
     pub(crate) scope: SnapshotScope,
     /// Mode, owner and group for each `migrated-var.conf` line, active
@@ -1128,6 +1159,7 @@ impl OwnershipPlan {
             }
         }
         resolver.tmpfiles_accounts(snap, &carried);
+        (plan.hand_added, plan.undeclared) = resolver.hand_added_accounts(snap);
         plan.var_lines = resolver.var_lines(snap, uploads);
         (plan.directories, plan.directory_commands) = resolver.directory_plans(snap, &plan.paths);
         plan.files = file_lines(&plan.paths);
@@ -1236,6 +1268,18 @@ impl OwnershipPlan {
     /// The `u` line fields of a user planned [`AccountPlan::Declare`].
     pub fn declared_user(&self, name: &AccountName) -> Option<&DeclaredUser> {
         self.declared_users.get(name)
+    }
+
+    /// Whether the account is declared only because the host has it and
+    /// nothing in the image creates it: no carried path names it.
+    pub fn hand_added(&self, namespace: Namespace, name: &AccountName) -> bool {
+        self.hand_added.contains(&(namespace, name.clone()))
+    }
+
+    /// The host's system users nothing creates and the plan cannot
+    /// declare, since their primary group cannot exist before them.
+    pub fn undeclared(&self) -> &[AccountName] {
+        &self.undeclared
     }
 
     /// The mode each carried file is staged with, by image path: every
@@ -1404,7 +1448,14 @@ impl OwnershipPlan {
                 "tmpfiles.d lines naming an account that falls back to root",
             ),
             (
-                self.count_accounts(|p| matches!(p, AccountPlan::Declare { .. })),
+                // Only those a carried path names: an account declared
+                // because the host has it owns nothing carried.
+                self.accounts
+                    .iter()
+                    .filter(|(key, p)| {
+                        matches!(p, AccountPlan::Declare { .. }) && !self.hand_added.contains(key)
+                    })
+                    .count(),
                 "account declared in sysusers/ because nothing creates it",
                 "accounts declared in sysusers/ because nothing creates them",
             ),
@@ -2246,12 +2297,75 @@ impl<'a> Resolver<'a> {
             DeclaredUser {
                 primary_group: primary.clone(),
                 home: ExportPath::parse(&user.home).ok(),
+                shell: declared_shell(self.snap, name),
             },
         );
         Ok(AccountPlan::Declare {
             id,
             base_holder: self.base_holder(Namespace::User, name, id),
         })
+    }
+
+    /// Declare each system account of one host that nothing in the image
+    /// creates and no carried path names: the base lacks it, no package
+    /// declares it, and the users section does not deliver it. Groups
+    /// first, so a user's primary group is planned before it. Returns the
+    /// accounts declared and the users that could not be: an account
+    /// that resolves to anything but a declaration leaves no trace in
+    /// the plan. Needs the base's accounts; a fleet carries no system
+    /// account change.
+    fn hand_added_accounts(
+        &mut self,
+        snap: &'a InspectionSnapshot,
+    ) -> (BTreeSet<(Namespace, AccountName)>, Vec<AccountName>) {
+        let mut declared = BTreeSet::new();
+        let mut undeclared = Vec::new();
+        let (Some(ug), Some(_), SnapshotScope::Host) =
+            (&snap.users_groups, &snap.baseline, self.scope)
+        else {
+            return (declared, undeclared);
+        };
+        let candidates = ug
+            .system_groups
+            .iter()
+            .filter(|g| g.gid != 0)
+            .map(|g| (Namespace::Group, &g.name, g.gid))
+            .chain(
+                ug.system_users
+                    .iter()
+                    .filter(|u| u.uid != 0)
+                    .map(|u| (Namespace::User, &u.name, u.uid)),
+            );
+        for (namespace, name, id) in candidates {
+            let key = (namespace, name.clone());
+            if self.accounts.contains_key(&key)
+                || base_holds(snap, name, namespace)
+                || self.created_elsewhere(namespace, name).is_some()
+                || self.is_local(namespace, name)
+                || self.is_directory(namespace, name)
+            {
+                continue;
+            }
+            let saved = self.checkpoint();
+            self.resolve_name(namespace, name, Some(id));
+            if let Some(AccountPlan::Declare { .. }) = self.accounts.get(&key) {
+                // A user's primary group declared with it is hand-added
+                // too, unless a path already named it.
+                for (k, plan) in &self.accounts {
+                    if matches!(plan, AccountPlan::Declare { .. })
+                        && !saved.accounts.contains_key(k)
+                    {
+                        declared.insert(k.clone());
+                    }
+                }
+            } else {
+                self.rollback(saved);
+                if namespace == Namespace::User {
+                    undeclared.push(name.clone());
+                }
+            }
+        }
+        (declared, undeclared)
     }
 
     /// The accounts each carried tmpfiles.d fragment's lines name, each
@@ -4109,6 +4223,7 @@ mod tests {
             Some(&DeclaredUser {
                 primary_group: name("appgrp"),
                 home: Some(ExportPath::parse("/var/lib/appsvc").expect("path")),
+                shell: None,
             })
         );
         for (p, user, why) in [

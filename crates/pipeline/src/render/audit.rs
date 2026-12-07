@@ -413,7 +413,7 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
                 render_services_sections(snap, uploads, &mut group_lines);
             }
             SectionGroup::Identity => {
-                render_identity_section(snap, &mut group_lines);
+                render_identity_section(snap, uploads, &mut group_lines);
             }
             SectionGroup::Network => {
                 render_network_section(snap, &mut group_lines);
@@ -1747,7 +1747,11 @@ fn render_quadlets_not_copied(snap: &InspectionSnapshot, lines: &mut Vec<String>
 }
 
 /// Render Identity section (users_groups).
-fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
+fn render_identity_section(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    lines: &mut Vec<String>,
+) {
     if let Some(ug) = &snap.users_groups {
         // The uid shown is the one the creation lines write: a fleet's
         // selected id (convergence spec § 6.10).
@@ -1812,7 +1816,31 @@ fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
             lines.push(format!("**Warning:** {PRESERVED_HASH_NOTICE}"));
             lines.push(String::new());
         }
+        lines.extend(account_change_rows(snap, uploads));
     }
+}
+
+/// The account changes outside the users table, each carried or not,
+/// in the catalog's words.
+fn account_change_rows(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
+    let changes = super::system_accounts::account_changes(snap, uploads);
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec!["### Account changes".to_string(), String::new()];
+    for change in &changes {
+        let wire = serde_json::to_value(change)
+            .ok()
+            .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
+            .unwrap_or_default();
+        rows.push(format!(
+            "- **{}:** {}",
+            inspectah_core::catalog::label(&wire).unwrap_or_default(),
+            inspectah_core::catalog::sentence_with(change, &md_code)
+        ));
+    }
+    rows.push(String::new());
+    rows
 }
 
 /// Render Storage section.

@@ -154,7 +154,8 @@ Artifact generators invoked after triage decisions finalized:
 - `md_literal.rs`: host values as literal Markdown text (`literal_text`, code spans, table-cell pipe escapes); the HTML report shares `literal_text`
 - `secrets.rs` — Redacted secrets summary
 - `tarball.rs`: snapshot archive packaging; each directory member keeps its staged mode, setgid included, and the walk stops with an error naming a path it cannot read
-- `users.rs` — User/group materialization (passwd/group entries)
+- `users.rs` — User/group materialization (passwd/group entries), and the subordinate id and group administrator fixes for each delivery (`SubidFix`, `AdminFix`)
+- `system_accounts.rs`: `SystemAccountEdits`, the `usermod` lines for host edits to system accounts the image has, and `account_changes`, the `AccountChange` rows the audit report lists for what is carried or not
 - `not_carried.rs`: the not-carried class (`classify_auto_carriage`, `unit_owner_holds`, `not_carried_packages`); the one decider of which auto packages the image leaves out, read by the Containerfile, the audit report and `unit_plan.rs`; `var_dirs.rs` asks `unit_plan::pulled_in_by_included` directly
 - `unit_plan.rs`: `plan_units`, every `systemctl` line for a collected unit and the default target, checked against `staged_writes` (see `service-omission-model.md`); `declined_line`, the one source of a declined command's text; `mount_advisory_lines` for mount findings; `manual_link_lines`, `undetermined_install_lines` and `also_advisory_lines` for link findings and rule 7; `unit_state_lines` writes the `# === Systemd Unit State ===` section
 - `language_packages.rs` — Tier 1 pip/npm/gem Containerfile rendering

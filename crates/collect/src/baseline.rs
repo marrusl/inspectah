@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use base64::Engine;
 use inspectah_core::baseline::{
-    BaseAccounts, BaseModule, BasePath, BaseSelinux, BaselineData, BaselinePackageEntry,
+    BaseAccounts, BaseLogin, BaseModule, BasePath, BaseSelinux, BaselineData, BaselinePackageEntry,
     NormalizedImageRef, PortLabelKey,
 };
 use inspectah_core::cmdline::{kernel_args, kernel_name_eq};
@@ -382,6 +382,8 @@ pub fn extract_baseline(
 
     let (users, refused_users) = parse_getent_ids(&passwd);
     let (groups, refused_groups) = parse_getent_ids(&group);
+    let logins = parse_getent_logins(&passwd);
+    let members = parse_getent_members(&group);
     let refused_accounts = refused_users + refused_groups;
     if refused_accounts > 0 {
         warnings.push(baseline_warning(format!(
@@ -416,7 +418,12 @@ pub fn extract_baseline(
             packages,
             extracted_at,
             release,
-            accounts: BaseAccounts { users, groups },
+            accounts: BaseAccounts {
+                users,
+                groups,
+                logins,
+                members,
+            },
             paths,
             installs_weak_deps,
             selinux,
@@ -767,6 +774,61 @@ fn parse_getent_ids(output: &str) -> (BTreeMap<AccountName, u32>, usize) {
         }
     }
     (ids, refused)
+}
+
+/// The fields of each `getent` line whose name [`parse_getent_ids`]
+/// keeps, the first line for a name listed twice, as that function keeps
+/// the first id.
+fn getent_fields(output: &str) -> BTreeMap<AccountName, Vec<&str>> {
+    let mut entries = BTreeMap::new();
+    for line in output.lines().filter(|l| !l.is_empty()) {
+        let fields: Vec<&str> = line.split(':').collect();
+        let id_parses = fields.get(2).is_some_and(|id| id.parse::<u32>().is_ok());
+        if let Some(name) = fields.first().and_then(|n| AccountName::parse(n).ok())
+            && id_parses
+        {
+            entries.entry(name).or_insert(fields);
+        }
+    }
+    entries
+}
+
+/// The shell and home of each user in `getent passwd` output: fields 7
+/// and 6. A line short of seven fields gives empty values.
+fn parse_getent_logins(output: &str) -> BTreeMap<AccountName, BaseLogin> {
+    getent_fields(output)
+        .into_iter()
+        .map(|(name, fields)| {
+            let field = |i: usize| fields.get(i).copied().unwrap_or_default().to_string();
+            (
+                name,
+                BaseLogin {
+                    shell: field(6),
+                    home: field(5),
+                },
+            )
+        })
+        .collect()
+}
+
+/// The members each group in `getent group` output lists: field 4,
+/// split on commas.
+fn parse_getent_members(output: &str) -> BTreeMap<AccountName, Vec<String>> {
+    getent_fields(output)
+        .into_iter()
+        .map(|(name, fields)| {
+            let members = fields
+                .get(3)
+                .map(|list| {
+                    list.split(',')
+                        .filter(|m| !m.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            (name, members)
+        })
+        .collect()
 }
 
 /// Base paths from [`PATH_RECORD_FORMAT`] output. A `d` record is a

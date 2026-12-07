@@ -181,6 +181,9 @@ fn schema_31_refused() {
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_31_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
     crate::current_dispositions::current_dispositions(&mut current);
+    // The system account lists came later and are required.
+    current["users_groups"]["system_users"] = serde_json::json!([]);
+    current["users_groups"]["system_groups"] = serde_json::json!([]);
     let loaded = InspectionSnapshot::load(&current.to_string())
         .expect("the same payload loads at the current version");
     assert_eq!(
@@ -359,6 +362,11 @@ fn current_baseline() -> serde_json::Value {
     baseline["accounts"] = serde_json::json!({
         "users": {"root": 0, "nfsnobody": 65534},
         "groups": {"root": 0, "sssd": 993},
+        "logins": {
+            "root": {"shell": "/bin/bash", "home": "/root"},
+            "nfsnobody": {"shell": "/sbin/nologin", "home": "/var/lib/nfs"},
+        },
+        "members": {"root": [], "sssd": []},
     });
     baseline["paths"] = serde_json::json!({
         "/etc/sssd": {"kind": "directory", "mode": "0750", "uid": 0, "gid": 993},

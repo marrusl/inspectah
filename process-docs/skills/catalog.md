@@ -23,7 +23,9 @@ Edit the core file, then copy it over the UI one:
 ## Adding a key
 
 A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType`,
-`CarryAdvisory`, `InputWarning`, `FleetNotice`
+`CarryAdvisory`, `InputWarning`, `AccountChange`
+(`crates/core/src/types/users.rs`, each system account edit the audit
+report lists as carried or not), `FleetNotice`
 (`crates/core/src/aggregate/notices.rs`), `FleetCounts`
 (`crates/core/src/types/aggregate.rs`, the fleet row's host counts or
 percents the UI builds from the row's prevalence) or `VariantDetail`

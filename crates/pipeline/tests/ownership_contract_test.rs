@@ -841,7 +841,9 @@ const MAIN_DECLARED: [(&str, &str); 6] = [
     ),
     (
         "00-postgres.conf",
-        "g postgres 26\nu postgres 26:postgres \"postgres\" /var/lib/pgsql",
+        // The host's login shell is carried; a nologin one is left to
+        // the `systemd-sysusers` default.
+        "g postgres 26\nu postgres 26:postgres \"postgres\" /var/lib/pgsql /bin/bash",
     ),
     ("00-tmpgrp.conf", "g tmpgrp 982"),
     (

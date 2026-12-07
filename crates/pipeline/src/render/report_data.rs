@@ -372,6 +372,8 @@ mod tests {
             gshadow_entries: vec![],
             subuid_entries: vec![],
             subgid_entries: vec![],
+            system_users: vec![],
+            system_groups: vec![],
         });
 
         let filter = build_filter_data(&snap);

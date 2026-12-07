@@ -3615,7 +3615,9 @@
   "group_entries": ["opsadmin:x:1000:", "appgroup:x:1001:", "dbuser:x:1002:", "developers:x:1050:appuser,dbuser"],
   "gshadow_entries": ["opsadmin:!::", "appgroup:!::", "dbuser:!::", "developers:!::appuser,dbuser"],
   "subuid_entries": ["opsadmin:524288:65536", "appuser:589824:65536", "dbuser:655360:65536"],
-  "subgid_entries": ["opsadmin:524288:65536", "appuser:589824:65536", "dbuser:655360:65536"]
+  "subgid_entries": ["opsadmin:524288:65536", "appuser:589824:65536", "dbuser:655360:65536"],
+  "system_users": [],
+  "system_groups": []
  },
  "ownership": {
   "paths": {
@@ -4351,7 +4353,9 @@
     "wheel": 10,
     "yggdrasil": 985,
     "yggdrasil-worker": 984
-   }
+   },
+   "logins": {},
+   "members": {}
   },
   "paths": {
    "/bin": {"kind": "directory_link", "target": "usr/bin"},

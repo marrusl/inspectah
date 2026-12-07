@@ -31,6 +31,7 @@ pub mod safety;
 pub mod secrets;
 pub mod selinux;
 pub mod sysctl_report;
+pub mod system_accounts;
 pub mod sysusers;
 pub mod tarball;
 pub mod tmpfiles_accounts;
@@ -706,6 +707,8 @@ mod tests {
             gshadow_entries: _, // written with `!` for the password
             subuid_entries: _,  // name and id ranges
             subgid_entries: _,  // name and id ranges
+            system_users: _,    // names, ids, shell, home; whether a hash is set, never the hash
+            system_groups: _,   // names, ids, members, administrators; never the hash
         } = UserGroupSection::default();
 
         // `ownership`: no file content is read into it.

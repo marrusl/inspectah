@@ -443,7 +443,9 @@ fn generated(
             "extracted_at": "2026-12-05T00:00:00Z",
             "release": {"name": "Red Hat Enterprise Linux", "version_id": "10.2", "version": "10.2 (Coughlan)",
                         "id": "rhel", "id_like": "centos fedora", "pretty_name": "Red Hat Enterprise Linux 10.2 (Coughlan)", "variant_id": ""},
-            "accounts": {"users": {"root": 0}, "groups": {"root": 0, "wheel": 10}},
+            "accounts": {"users": {"root": 0}, "groups": {"root": 0, "wheel": 10},
+                         "logins": {"root": {"shell": "/bin/bash", "home": "/root"}},
+                         "members": {"root": [], "wheel": []}},
             "paths": base_paths,
             "installs_weak_deps": true,
             "locale": {},
@@ -476,7 +478,9 @@ fn generated(
             "users": [{"name": "appuser", "uid": 1001, "gid": 1001, "home": "/home/appuser", "shell": "/bin/bash",
                        "include": true, "primary_group": "appgroup", "supplementary_groups": ["wheel"],
                        "group_gids": {"appgroup": 1001, "wheel": 10}, "password_choice": "none"}],
-            "groups": [{"name": "appgroup", "gid": 1001, "include": true, "members": [], "source": "custom"}]
+            "groups": [{"name": "appgroup", "gid": 1001, "include": true, "members": [], "source": "custom"}],
+            "system_users": [],
+            "system_groups": []
         },
         "ownership": {
             "paths": paths,

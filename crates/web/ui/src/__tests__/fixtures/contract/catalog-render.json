@@ -1315,6 +1315,180 @@
         "count": 3
       },
       "sentence": "3 items in other sections have versions, read-only there."
+    },
+    {
+      "message": {
+        "kind": "account_declared",
+        "namespace": "user",
+        "name": "appsvc",
+        "id": 975
+      },
+      "sentence": "The image creates the user appsvc at id 975 from sysusers/, since the host has it and nothing in the image creates it."
+    },
+    {
+      "message": {
+        "kind": "id_not_carried",
+        "namespace": "user",
+        "name": "adm",
+        "host_id": 4,
+        "image_id": 3
+      },
+      "sentence": "The host gives the user adm id 4, and the base image gives it 3. The image keeps 3: renumbering an account the image already has would change who owns its files."
+    },
+    {
+      "message": {
+        "kind": "account_declared",
+        "namespace": "group",
+        "name": "appsvc",
+        "id": 975
+      },
+      "sentence": "The image creates the group appsvc at id 975 from sysusers/, since the host has it and nothing in the image creates it."
+    },
+    {
+      "message": {
+        "kind": "id_not_carried",
+        "namespace": "group",
+        "name": "adm",
+        "host_id": 4,
+        "image_id": 3
+      },
+      "sentence": "The host gives the group adm id 4, and the base image gives it 3. The image keeps 3: renumbering an account the image already has would change who owns its files."
+    },
+    {
+      "message": {
+        "kind": "shell_carried",
+        "name": "root",
+        "shell": "/bin/zsh"
+      },
+      "sentence": "The Containerfile sets the shell of root to /bin/zsh, as the host has it."
+    },
+    {
+      "message": {
+        "kind": "home_carried",
+        "name": "ftp",
+        "home": "/srv/ftp"
+      },
+      "sentence": "The Containerfile sets the home of ftp to /srv/ftp, as the host has it."
+    },
+    {
+      "message": {
+        "kind": "groups_carried",
+        "name": "apache",
+        "groups": [
+          "wheel",
+          "adm"
+        ]
+      },
+      "sentence": "The Containerfile adds apache to wheel and adm, as the host has it."
+    },
+    {
+      "message": {
+        "kind": "subids_at_provisioning",
+        "name": "alice"
+      },
+      "sentence": "The kickstart fragment gives alice the host's subordinate user and group ids after the installer creates it. A blueprint cannot set them."
+    },
+    {
+      "message": {
+        "kind": "subids_in_image",
+        "name": "alice"
+      },
+      "sentence": "The Containerfile gives alice the host's subordinate user and group ids."
+    },
+    {
+      "message": {
+        "kind": "administrators_at_provisioning",
+        "group": "devs",
+        "administrators": [
+          "alice"
+        ]
+      },
+      "sentence": "The kickstart fragment makes alice the administrators of group devs, as on the host. A blueprint cannot set them."
+    },
+    {
+      "message": {
+        "kind": "administrators_in_image",
+        "group": "devs",
+        "administrators": [
+          "alice",
+          "bob"
+        ]
+      },
+      "sentence": "The Containerfile makes alice and bob the administrators of group devs, as on the host."
+    },
+    {
+      "message": {
+        "kind": "password_not_carried",
+        "name": "root"
+      },
+      "sentence": "The host sets a password for the system account root. inspectah never records or writes a system account's password: set it at provisioning, for root with the kickstart rootpw command."
+    },
+    {
+      "message": {
+        "kind": "group_password_not_carried",
+        "group": "devs"
+      },
+      "sentence": "Group devs has a password in /etc/gshadow on the host. inspectah never records or writes a group password."
+    },
+    {
+      "message": {
+        "kind": "administrators_not_carried",
+        "group": "adm"
+      },
+      "sentence": "The system group adm has administrators in /etc/gshadow on the host. They are not carried: set them with gpasswd -A in the Containerfile if the image needs them."
+    },
+    {
+      "message": {
+        "kind": "membership_removal_not_carried",
+        "name": "adm",
+        "group": "sys"
+      },
+      "sentence": "The base image lists adm in group sys, and the host does not. The image keeps the base's membership."
+    },
+    {
+      "message": {
+        "kind": "membership_not_carried",
+        "name": "apache",
+        "group": "devs"
+      },
+      "sentence": "The host lists apache in group devs, which the image does not have when the Containerfile adds members, so the membership is not carried."
+    },
+    {
+      "message": {
+        "kind": "user_not_declared",
+        "name": "svc"
+      },
+      "sentence": "The system user svc is on the host and nothing in the image creates it, but its primary group cannot be created before it, so the image does not have it."
+    },
+    {
+      "message": {
+        "kind": "system_accounts_not_compared"
+      },
+      "sentence": "The scan read no base image, so the host's system accounts were not compared with the image's and no change to them is carried."
+    },
+    {
+      "message": {
+        "kind": "value_refused",
+        "name": "root",
+        "field": "shell"
+      },
+      "sentence": "The shell of root on the host is not a value inspectah writes into a build line, so it is not carried."
+    },
+    {
+      "message": {
+        "kind": "value_refused",
+        "name": "root",
+        "field": "home"
+      },
+      "sentence": "The home directory of root on the host is not a value inspectah writes into a build line, so it is not carried."
+    },
+    {
+      "message": {
+        "kind": "value_refused",
+        "name": "root",
+        "field": "administrators"
+      },
+      "sentence": "The administrator list of root on the host is not a value inspectah writes into a build line, so it is not carried."
     }
   ],
   "lists": [
