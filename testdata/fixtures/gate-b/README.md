@@ -1,0 +1,1 @@
+The baseline in rhel10-single.json is labeled as the RHEL 10.3 base (rhel-bootc 10.3) because its SELinux module inventory, extra_varrun alone, is that base's: the real-host run of 2026-12-06 measured it, and found the 10.2 base also holds permissive_rhcd_t.

@@ -3,7 +3,7 @@ source: crates/pipeline/tests/gate_b_golden_test.rs
 expression: "read(&export(), \"Containerfile\")"
 ---
 FROM registry.redhat.io/rhel10/rhel-bootc:latest
-# Checked against RHEL 10.2 (digest sha256:c31402d782de). latest moves to each
+# Checked against RHEL 10.3 (digest sha256:cfd3b010eab1). latest moves to each
 # new RHEL 10 minor release. verify-base.sh, after the packages, stops the
 # build if the base no longer has what this file relies on, and notes a
 # different release.

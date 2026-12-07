@@ -8,8 +8,8 @@ expression: "read(&export(), VERIFY_BASE)"
 # example-host and checked it against this base:
 #
 #   image    registry.redhat.io/rhel10/rhel-bootc:latest
-#   release  Red Hat Enterprise Linux 10.2
-#   digest   sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870
+#   release  Red Hat Enterprise Linux 10.3
+#   digest   sha256:cfd3b010eab11182c653e106970ca641564e34f0d482031101c4e9ea5eec0304
 #
 # It runs after the packages are installed, so it sees what they added. It
 # checks only facts that would go wrong without an error if the base
@@ -21,7 +21,7 @@ expression: "read(&export(), VERIFY_BASE)"
 set -euo pipefail
 
 checked_distribution=rhel
-checked_release=10.2
+checked_release=10.3
 
 problems_found=0
 
@@ -33,7 +33,7 @@ report_problem() {
 # Release
 #
 # Package names, accounts and paths in the Containerfile come from a RHEL
-# 10.2 base. Another release can differ in any of them.
+# 10.3 base. Another release can differ in any of them.
 source /etc/os-release
 if [ "$ID" != "$checked_distribution" ] || [ "$VERSION_ID" != "$checked_release" ]; then
     echo "verify-base.sh: note: this base is $PRETTY_NAME; the Containerfile was checked against RHEL $checked_release. Package names, accounts and paths can differ between releases."
