@@ -19,6 +19,7 @@ use crate::types::aggregate::{
 };
 use crate::types::completeness::{Completeness, InspectorId};
 use crate::types::redaction::RedactionState;
+use crate::types::selinux::FLEET_MODULES_WITHHELD_CODE;
 
 use self::merge::{
     VendorUnitOwners, merge_config_sections, merge_container_sections, merge_kernelboot_sections,
@@ -318,6 +319,17 @@ pub fn merge_snapshots(
         merge_unmanaged_file_sections(unmanaged_sections, total, &hostnames, &class);
     merged.kernel_boot = merge_kernelboot_sections(kernelboot_sections, total, &hostnames, &class);
     merged.selinux = merge_selinux_sections(selinux_sections, total, &hostnames, &class);
+    // One warning for the fleet's withheld modules: an input aggregate's
+    // copy names fewer hosts or modules than this merge's.
+    merged
+        .warnings
+        .retain(|w| w.code() != Some(FLEET_MODULES_WITHHELD_CODE));
+    merged.warnings.extend(
+        merged
+            .selinux
+            .as_ref()
+            .and_then(|s| s.module_inventory.fleet_warning()),
+    );
     let ownership_sections: Vec<Option<_>> = sorted_snapshots
         .iter()
         .map(|s| s.ownership.as_ref())
@@ -1331,6 +1343,69 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|w| w.inspector == "network" && w.message == "no DNS configured")
+        );
+    }
+
+    /// A fleet with a host whose SELinux module inventory was not read in
+    /// full carries no custom module, and one warning names that host and
+    /// the modules withheld. Merged again, the fleet keeps one such
+    /// warning, for the whole fleet, not one per merge.
+    #[test]
+    fn an_incomplete_module_inventory_warns_once_for_the_fleet() {
+        use crate::types::selinux::{
+            FLEET_MODULES_WITHHELD_CODE, LocalModule, ModuleInventory, ModuleName, SelinuxSection,
+        };
+        use crate::types::warnings::Warning;
+        let module = |name: &str| LocalModule {
+            name: ModuleName::try_from(name.to_string()).expect("a module name"),
+            cil: format!("(type {name}_t)\n"),
+            redacted: false,
+            aggregate: None,
+        };
+        let mut a = valid_snap("host-a");
+        a.selinux = Some(SelinuxSection {
+            module_inventory: ModuleInventory::Incomplete,
+            ..Default::default()
+        });
+        let mut b = valid_snap("host-b");
+        b.selinux = Some(SelinuxSection {
+            custom_modules: vec![module("myapp")],
+            ..Default::default()
+        });
+        let mut c = valid_snap("host-c");
+        c.selinux = Some(SelinuxSection {
+            custom_modules: vec![module("other")],
+            ..Default::default()
+        });
+        let coded = |warnings: &[Warning]| -> Vec<String> {
+            warnings
+                .iter()
+                .filter(|w| w.code() == Some(FLEET_MODULES_WITHHELD_CODE))
+                .map(|w| w.message.clone())
+                .collect()
+        };
+
+        let (ab, _) = merge_snapshots(vec![a, b], None, None).expect("merge should succeed");
+        let ab = ab.rows().clone();
+        let selinux = ab.selinux.clone().expect("a section");
+        assert!(selinux.custom_modules.is_empty());
+        let messages = coded(&ab.warnings);
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(
+            messages[0].contains("(host-a)") && messages[0].ends_with("not carried: myapp"),
+            "{messages:?}"
+        );
+
+        // The aggregate as an input: its section and warnings.
+        let mut fleet = valid_snap("fleet-ab");
+        fleet.selinux = Some(selinux);
+        fleet.warnings = ab.warnings.clone();
+        let (abc, _) = merge_snapshots(vec![fleet, c], None, None).expect("merge should succeed");
+        let messages = coded(&abc.rows().warnings);
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(
+            messages[0].contains("(host-a)") && messages[0].ends_with("not carried: myapp, other"),
+            "{messages:?}"
         );
     }
 

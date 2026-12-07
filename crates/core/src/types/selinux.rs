@@ -1,5 +1,6 @@
 use super::aggregate::{AggregatePrevalence, ValueEntry};
 use super::finding::Disposition;
+use super::warnings::{WARNING_CODE_KEY, Warning};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -854,6 +855,78 @@ impl SelinuxModes {
 /// How a summary names a mode nothing decided.
 const MODE_NOT_READ: &str = "not read";
 
+/// Whether the custom modules come from a policy store inventory read in
+/// full.
+///
+/// libsemanage builds the policy from the highest-priority copy of each
+/// module name not listed in `modules/disabled/`. A host whose priority
+/// directories or `disabled/` were not all read, or were read across a
+/// store commit, does not say which copy of a module is in effect, so its
+/// `custom_modules` holds none. That is not a host with no custom module:
+/// merged with another host's copy of a name, it would let that copy be
+/// carried for the whole fleet. So a fleet with any such host carries no
+/// custom module.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ModuleInventory {
+    /// Every priority directory and `disabled/` was read, from one store
+    /// generation; on a fleet, on every host.
+    #[default]
+    Complete,
+    /// This host's inventory was not read in full: no custom module is
+    /// recorded, and a warning says why.
+    Incomplete,
+    /// A fleet with hosts whose inventory was not read in full. No custom
+    /// module and no module conflict is carried for the fleet.
+    FleetIncomplete {
+        /// The hosts whose inventory was not read in full, in name order.
+        hosts: Vec<String>,
+        /// The names the fleet's other hosts hold as custom modules or
+        /// module conflicts, none of them carried, in name order.
+        withheld: Vec<ModuleName>,
+    },
+}
+
+/// The stable code of the warning a fleet merge records when it withholds
+/// the custom modules ([`ModuleInventory::FleetIncomplete`]), stored in
+/// [`Warning::extra`] under [`WARNING_CODE_KEY`]. A merge again drops the
+/// inputs' copies and writes one for the whole fleet.
+pub const FLEET_MODULES_WITHHELD_CODE: &str = "selinux_fleet_modules_withheld";
+
+impl ModuleInventory {
+    /// Whether the inventory was read in full.
+    pub fn is_complete(&self) -> bool {
+        matches!(self, Self::Complete)
+    }
+
+    /// The warning naming the hosts whose inventory was not read in full
+    /// and the modules withheld for that reason; `None` unless this is
+    /// [`Self::FleetIncomplete`].
+    pub fn fleet_warning(&self) -> Option<Warning> {
+        let Self::FleetIncomplete { hosts, withheld } = self else {
+            return None;
+        };
+        let noun = if hosts.len() == 1 { "host" } else { "hosts" };
+        let mut message = format!(
+            "SELinux custom policy modules withheld for the fleet: the module inventory of \
+             {} {noun} ({}) was not read in full, so which modules are in effect there is not \
+             known",
+            hosts.len(),
+            hosts.join(", ")
+        );
+        if !withheld.is_empty() {
+            let names: Vec<&str> = withheld.iter().map(ModuleName::as_str).collect();
+            message.push_str(&format!("; not carried: {}", names.join(", ")));
+        }
+        Some(Warning {
+            inspector: "selinux".into(),
+            message,
+            extra: [(WARNING_CODE_KEY.into(), FLEET_MODULES_WITHHELD_CODE.into())].into(),
+            ..Default::default()
+        })
+    }
+}
+
 /// Security & access control section (SELinux and FIPS).
 ///
 /// PAM configs and audit rules are not here: they are `config.files`
@@ -871,6 +944,11 @@ pub struct SelinuxSection {
     /// CIL, in name order.
     #[serde(default)]
     pub custom_modules: Vec<LocalModule>,
+    /// Whether `custom_modules` comes from a store inventory read in full.
+    /// When it does not, `custom_modules` is empty because the modules
+    /// were withheld, not because there are none.
+    #[serde(default)]
+    pub module_inventory: ModuleInventory,
     /// The modules turned off with `semodule -d`, by name, local ones
     /// included. A disabled local module is here and not in
     /// `custom_modules`.
@@ -914,6 +992,7 @@ impl SelinuxSection {
         let Self {
             mode,
             custom_modules,
+            module_inventory,
             disabled_modules,
             boolean_overrides,
             boolean_conflicts,
@@ -926,6 +1005,7 @@ impl SelinuxSection {
         mode.any_read()
             || fips_mode.is_some()
             || !custom_modules.is_empty()
+            || !module_inventory.is_complete()
             || !disabled_modules.is_empty()
             || !boolean_overrides.is_empty()
             || !boolean_conflicts.is_empty()
@@ -991,6 +1071,7 @@ mod tests {
                 redacted: false,
                 aggregate: None,
             }],
+            module_inventory: ModuleInventory::Complete,
             module_conflicts: vec![SelinuxModuleConflict {
                 name: ModuleName::try_from("otherapp".to_string()).unwrap(),
                 variants: vec![ModuleVariant {

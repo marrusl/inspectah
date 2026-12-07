@@ -723,6 +723,7 @@ mod tests {
         let SelinuxSection {
             mode: _,              // exempt: enforcing, permissive or disabled
             custom_modules: _,    // each module classified below
+            module_inventory: _,  // exempt: a state, host names and module names
             module_conflicts: _,  // exempt: module names, digests and host names
             disabled_modules: _,  // exempt: module names and an origin
             boolean_overrides: _, // exempt: boolean names and values

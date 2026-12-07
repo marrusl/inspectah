@@ -10,8 +10,8 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::selinux::{
     DisabledModule, FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, LocalModule,
-    MAX_MODULE_CIL_BYTES, ModuleName, ModuleOrigin, SelinuxBoolean, SelinuxContext, SelinuxMode,
-    SelinuxModes, SelinuxPortLabel, SelinuxSection, is_boolean_name,
+    MAX_MODULE_CIL_BYTES, ModuleInventory, ModuleName, ModuleOrigin, SelinuxBoolean,
+    SelinuxContext, SelinuxMode, SelinuxModes, SelinuxPortLabel, SelinuxSection, is_boolean_name,
 };
 use inspectah_core::types::warnings::Warning;
 use regex::Regex;
@@ -495,7 +495,9 @@ pub(crate) fn modules_in_effect(
 /// the names in a `disabled/` that was read are still recorded. A
 /// missing store is no finding on a host without SELinux; on a host with
 /// an SELinux config it is reported, since the modules could not be read.
-/// A store with no `disabled/` has nothing disabled.
+/// A store with no `disabled/` has nothing disabled. Whenever the modules
+/// were not read, `module_inventory` says so, so that a fleet merge does
+/// not read the host as one with no custom module.
 ///
 /// A warning names a directory by its place in the store and an error by
 /// its kind only: an I/O error's text can carry the path (see
@@ -518,6 +520,7 @@ fn collect_custom_modules(
                     "SELinux custom policy modules not read: modules/ in {label}: {}",
                     e.kind()
                 )));
+                section.module_inventory = ModuleInventory::Incomplete;
             }
             return;
         }
@@ -583,6 +586,7 @@ fn collect_custom_modules(
             "SELinux custom policy modules withheld: the module inventory of {label} was not \
              read in full, so which modules are in effect is not known"
         )));
+        section.module_inventory = ModuleInventory::Incomplete;
         return;
     };
 
@@ -1746,6 +1750,13 @@ mod tests {
                 .with_dir_iteration_error(dir, std::io::ErrorKind::PermissionDenied);
             let (section, warnings) = inspect_with(&exec);
             assert_eq!(module_names(&section), *custom, "{dir}");
+            // The modules on this host are not known: a fleet merge must
+            // not read that as none.
+            assert_eq!(
+                section.module_inventory,
+                ModuleInventory::Incomplete,
+                "{dir}"
+            );
             assert!(
                 warnings
                     .iter()
@@ -1828,6 +1839,11 @@ mod tests {
                     "{case}: {:?}",
                     module_names(&section)
                 );
+                assert_eq!(
+                    section.module_inventory,
+                    ModuleInventory::Incomplete,
+                    "{case}"
+                );
                 let disabled: Vec<&str> = section
                     .disabled_modules
                     .iter()
@@ -1843,6 +1859,11 @@ mod tests {
             // unless it is turned off.
             let (section, _) = inspect_with(&module_host("targeted", None, layout));
             assert!(module_names(&section).contains(&"other"), "{case}");
+            assert_eq!(
+                section.module_inventory,
+                ModuleInventory::Complete,
+                "{case}"
+            );
         }
     }
 

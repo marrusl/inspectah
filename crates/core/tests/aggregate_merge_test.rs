@@ -2488,8 +2488,8 @@ mod module_merge {
     };
     use inspectah_core::types::aggregate::AggregatePrevalence;
     use inspectah_core::types::selinux::{
-        CilDigest, HostSelinuxMode, LocalModule, ModuleName, ModuleVariant, SelinuxMode,
-        SelinuxModes, SelinuxSection,
+        CilDigest, HostSelinuxMode, LocalModule, ModuleInventory, ModuleName, ModuleVariant,
+        SelinuxMode, SelinuxModes, SelinuxSection,
     };
     use std::collections::BTreeMap;
 
@@ -2783,6 +2783,100 @@ mod module_merge {
         );
     }
 
+    /// A host whose store inventory was not read in full records no module,
+    /// and that must not read as a host with none: merged with B's `myapp`,
+    /// A's own copy of it is not known, so B's copy is not carried for the
+    /// fleet, and neither is anything else. The aggregate names A and the
+    /// modules it withheld, and keeps doing so merged again: `merge(merge(a,
+    /// b), c)` equals the direct merge of the three, a conflict between the
+    /// complete hosts included. A complete fleet carries its modules.
+    #[test]
+    fn an_incomplete_host_withholds_the_fleet_modules() {
+        let names = |list: &[&str]| -> Vec<ModuleName> {
+            list.iter()
+                .map(|n| ModuleName::try_from(n.to_string()).expect("a module name"))
+                .collect()
+        };
+        let a = SelinuxSection {
+            module_inventory: ModuleInventory::Incomplete,
+            ..host(vec![])
+        };
+        let b = host(vec![module("myapp", V1), module("shared", SHARED)]);
+        let c = host(vec![module("myapp", V2), module("other", V3)]);
+
+        let ab = merge(vec![a.clone(), b.clone()], &["a", "b"]);
+        assert!(ab.custom_modules.is_empty(), "{:?}", ab.custom_modules);
+        assert!(ab.module_conflicts.is_empty());
+        assert_eq!(
+            ab.module_inventory,
+            ModuleInventory::FleetIncomplete {
+                hosts: hosts(&["a"]),
+                withheld: names(&["myapp", "shared"]),
+            }
+        );
+
+        let remerged = merge(vec![ab.clone(), c.clone()], &["fleet-ab", "c"]);
+        let direct = merge(vec![a.clone(), b.clone(), c.clone()], &["a", "b", "c"]);
+        assert_eq!(remerged, direct);
+        assert!(direct.custom_modules.is_empty());
+        assert!(direct.module_conflicts.is_empty());
+        assert_eq!(
+            direct.module_inventory,
+            ModuleInventory::FleetIncomplete {
+                hosts: hosts(&["a"]),
+                withheld: names(&["myapp", "other", "shared"]),
+            }
+        );
+
+        // The incomplete host merged last, after a conflict formed.
+        let bc = merge(vec![b.clone(), c.clone()], &["b", "c"]);
+        assert_eq!(bc.module_conflicts.len(), 1);
+        let late = merge(vec![bc, a.clone()], &["fleet-bc", "a"]);
+        assert_eq!(late.custom_modules, direct.custom_modules);
+        assert_eq!(late.module_conflicts, direct.module_conflicts);
+        assert_eq!(late.module_inventory, direct.module_inventory);
+
+        // Two aggregates, each with an incomplete host: both are named.
+        let d = SelinuxSection {
+            module_inventory: ModuleInventory::Incomplete,
+            ..host(vec![])
+        };
+        let cd = merge(vec![c.clone(), d], &["c", "d"]);
+        let both = merge(vec![ab, cd], &["fleet-ab", "fleet-cd"]);
+        assert_eq!(
+            both.module_inventory,
+            ModuleInventory::FleetIncomplete {
+                hosts: hosts(&["a", "d"]),
+                withheld: names(&["myapp", "other", "shared"]),
+            }
+        );
+
+        let complete = merge(vec![b, c], &["b", "c"]);
+        assert_eq!(complete.module_inventory, ModuleInventory::Complete);
+        assert_eq!(complete.custom_modules.len(), 2);
+    }
+
+    /// The fleet warning names the hosts and the withheld modules and
+    /// carries its code; a complete inventory, or one host's, has none.
+    #[test]
+    fn the_fleet_withholding_warning_names_hosts_and_modules() {
+        use inspectah_core::types::selinux::FLEET_MODULES_WITHHELD_CODE;
+        let inventory = ModuleInventory::FleetIncomplete {
+            hosts: hosts(&["a", "d"]),
+            withheld: vec![ModuleName::try_from("myapp".to_string()).expect("a name")],
+        };
+        let warning = inventory.fleet_warning().expect("a warning");
+        assert_eq!(warning.code(), Some(FLEET_MODULES_WITHHELD_CODE));
+        assert_eq!(
+            warning.message,
+            "SELinux custom policy modules withheld for the fleet: the module inventory of 2 \
+             hosts (a, d) was not read in full, so which modules are in effect there is not \
+             known; not carried: myapp"
+        );
+        assert!(ModuleInventory::Complete.fleet_warning().is_none());
+        assert!(ModuleInventory::Incomplete.fleet_warning().is_none());
+    }
+
     /// Schema 37's SELinux types serialize and load back equal: the mode
     /// facts as a host and as a fleet, a module, and a conflict's variant.
     #[test]
@@ -2824,6 +2918,11 @@ mod module_merge {
             digest: CilDigest::of(V1),
             hosts: hosts(&["h1", "h2"]),
             redacted: true,
+        });
+        round_trip(&ModuleInventory::Incomplete);
+        round_trip(&ModuleInventory::FleetIncomplete {
+            hosts: hosts(&["h1"]),
+            withheld: vec![ModuleName::try_from("myapp".to_string()).expect("a name")],
         });
     }
 }

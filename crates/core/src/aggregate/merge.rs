@@ -1758,9 +1758,9 @@ use crate::types::nonrpm::NonRpmSoftwareSection;
 use crate::types::rpm::RpmSection;
 use crate::types::scheduled::ScheduledTaskSection;
 use crate::types::selinux::{
-    CilDigest, DisabledModule, FcontextRule, FcontextSource, LocalModule, ModuleName, ModuleOrigin,
-    ModuleVariant, SelinuxBoolean, SelinuxBooleanConflict, SelinuxModes, SelinuxModuleConflict,
-    SelinuxSection, module_is_redacted,
+    CilDigest, DisabledModule, FcontextRule, FcontextSource, LocalModule, ModuleInventory,
+    ModuleName, ModuleOrigin, ModuleVariant, SelinuxBoolean, SelinuxBooleanConflict, SelinuxModes,
+    SelinuxModuleConflict, SelinuxSection, module_is_redacted,
 };
 use crate::types::storage::StorageSection;
 use crate::types::units::{
@@ -3231,6 +3231,8 @@ pub fn merge_selinux_sections(
     // prevalence counts hosts with no SELinux section too.
     let (custom_modules, module_conflicts) =
         merge_selinux_modules(&module_inputs, mode.hosts().len());
+    let (custom_modules, module_conflicts, module_inventory) =
+        withhold_unknown_modules(&module_inputs, custom_modules, module_conflicts);
     let fcontext_rules = merge_fcontext_rules(&sections, total_hosts, hostnames);
     let fcontext_source = if sections
         .iter()
@@ -3251,6 +3253,7 @@ pub fn merge_selinux_sections(
     Some(SelinuxSection {
         mode,
         custom_modules,
+        module_inventory,
         module_conflicts,
         disabled_modules,
         boolean_overrides,
@@ -3381,6 +3384,58 @@ pub fn merge_selinux_modules(
         });
     }
     (modules, conflicts)
+}
+
+/// The fleet's modules once each input's inventory is weighed: as merged
+/// when every input read its inventory in full, and otherwise none.
+///
+/// A host whose inventory was not read in full ([`ModuleInventory`])
+/// records no module, though it may hold any. Its copy of a name another
+/// host carries is not known, so carrying that copy could hide a conflict;
+/// no custom module and no conflict is carried, and the result names the
+/// hosts not read in full and every name withheld. Each input's own
+/// withheld names count, so `merge(merge(a, b), c)` withholds what merging
+/// `a`, `b` and `c` directly withholds, wherever the host not read in full
+/// sits.
+fn withhold_unknown_modules(
+    inputs: &[(Option<&str>, &SelinuxSection)],
+    modules: Vec<LocalModule>,
+    conflicts: Vec<SelinuxModuleConflict>,
+) -> (
+    Vec<LocalModule>,
+    Vec<SelinuxModuleConflict>,
+    ModuleInventory,
+) {
+    let mut hosts: BTreeSet<String> = BTreeSet::new();
+    let mut withheld: BTreeSet<ModuleName> = BTreeSet::new();
+    for &(host, section) in inputs {
+        match &section.module_inventory {
+            ModuleInventory::Complete => {}
+            ModuleInventory::Incomplete => {
+                hosts.insert(host.unwrap_or_default().to_string());
+            }
+            ModuleInventory::FleetIncomplete {
+                hosts: fleet,
+                withheld: names,
+            } => {
+                hosts.extend(fleet.iter().cloned());
+                withheld.extend(names.iter().cloned());
+            }
+        }
+    }
+    if hosts.is_empty() {
+        return (modules, conflicts, ModuleInventory::Complete);
+    }
+    withheld.extend(modules.into_iter().map(|module| module.name));
+    withheld.extend(conflicts.into_iter().map(|conflict| conflict.name));
+    (
+        Vec::new(),
+        Vec::new(),
+        ModuleInventory::FleetIncomplete {
+            hosts: hosts.into_iter().collect(),
+            withheld: withheld.into_iter().collect(),
+        },
+    )
 }
 
 /// Every input host's mode facts, by host name. A single host's facts are
