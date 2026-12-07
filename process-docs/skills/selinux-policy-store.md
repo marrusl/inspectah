@@ -70,11 +70,14 @@ with `%03u` (`semanage_module_get_path` in `modules.c`), and its listing
 (`semanage_direct_list_all` in `direct_api.c`, SELinux 3.6, read in
 source) passes over hidden names and `disabled`, reads every other name
 with `strtoul` as a priority it accepts only from 1 to 999, then opens the
-directory at the `%03u` name. So only `001` to `999`, zero-padded to three
-digits, are priorities; `000`, `1000`, `50` and `0400` are not, and any
-such entry, or any other non-hidden name, fails libsemanage's whole
-listing. `modules_entry` in the collector encodes this for the host and
-the base. On the host such an entry withholds the custom modules with a
+directory at the `%03u` name. So the only directories it reads modules
+from are `001` to `999`, zero-padded to three digits. Other names do not
+all fail its listing: `0400` parses as 400 and reopens `400`, so the
+listing can succeed when `400` exists. inspectah does not follow
+libsemanage name by name. Its own rule is conservative: only `001` to
+`999` are priorities, and `000`, `1000`, `50`, `0400` and any other
+non-hidden name are not. `modules_entry` in the collector encodes this
+for the host and the base. On the host such an entry withholds the custom modules with a
 warning naming it; in the base its entries are counted as left out. Do
 not read a directory name with a plain `parse::<u16>()`: `000/ghost` then
 reads as a local module at priority 0 and is carried. The recorded base
@@ -131,6 +134,11 @@ simulates a commit).
 The base image's store gets no `commit_num` check: it is read by
 `podman exec` in a container inspectah created from the image and runs
 nothing else in, so no transaction can commit to it during the read.
+`extract_baseline` in `crates/collect/src/baseline.rs` creates it with
+`sleep infinity` as its entrypoint and no network, and every command it
+then runs there (`rpm -qa`, `cat`, `getent`, `find`, `base64`) only
+reads. A command that writes to the store added there would need the
+check.
 
 Module names are directory entries, or arrive in an imported snapshot,
 so they can hold anything. The collector keeps every name as inventory;

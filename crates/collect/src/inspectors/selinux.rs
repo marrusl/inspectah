@@ -422,9 +422,12 @@ pub(crate) enum ModulesEntry {
     Disabled,
     /// A name starting with `.`, which libsemanage's listing passes over.
     Hidden,
-    /// Anything else. libsemanage reads it as a priority and fails its
-    /// whole module listing, so no policy was built from a store that
-    /// holds one.
+    /// Anything else. libsemanage never reads modules from it: it reads
+    /// the name as a number and opens the directory [`priority_dir`]
+    /// names, so `0400` reopens `400`, and whether its listing then
+    /// succeeds depends on the name. inspectah does not follow that name
+    /// by name: reading only `001` to `999` is its own conservative rule,
+    /// and any other entry leaves the inventory not read in full.
     NotAPriority,
 }
 
@@ -432,10 +435,11 @@ pub(crate) enum ModulesEntry {
 /// (`semanage_direct_list_all` in `libsemanage/src/direct_api.c`) passes
 /// over hidden names and `disabled`, reads every other name as a priority
 /// from 1 to 999 (`semanage_string_to_priority`), and opens that priority's
-/// directory at the name [`priority_dir`] gives it. So a name is a
-/// priority only when it is that name: `400`, and `050` for 50; `50`,
-/// `0400` and `000` are not. For the host's store and the base image's
-/// alike.
+/// directory at the name [`priority_dir`] gives it. So the directory it
+/// reads a priority's modules from is always that name: `400`, and `050`
+/// for 50. inspectah reads only those names as priorities; `50`, `0400`
+/// and `000` are [`ModulesEntry::NotAPriority`]. For the host's store and
+/// the base image's alike.
 pub(crate) fn modules_entry(name: &str) -> ModulesEntry {
     if name == DISABLED_DIR {
         return ModulesEntry::Disabled;
@@ -552,9 +556,10 @@ pub(crate) fn modules_in_effect(
 /// commit replaced the store part way through, and reads that all
 /// succeeded may mix two generations. No lock is taken. An entry of
 /// `modules/` that libsemanage would not read as a priority
-/// ([`modules_entry`]) is never read as one: libsemanage builds no policy
-/// from a store that holds one, so it too leaves the inventory not read
-/// in full. A missing store
+/// ([`modules_entry`]) is never read as one, and leaves the inventory not
+/// read in full: what libsemanage makes of a store holding one depends on
+/// the name, and inspectah reads only `001` to `999`, a conservative rule
+/// ([`ModulesEntry::NotAPriority`]). A missing store
 /// is no finding on a host without SELinux; on a host with an SELinux
 /// config it is reported, since the modules could not be read. A store
 /// whose listing names no `disabled/` has nothing disabled; one it names
@@ -2081,13 +2086,14 @@ mod tests {
     }
 
     /// libsemanage reads a priority directory's name as a number from 1 to
-    /// 999 and builds its path back with `%03u`, so the only names it
-    /// reads are `001` to `999`; it fails its whole listing on any other
-    /// entry of `modules/` but `disabled` and hidden ones. A store holding
-    /// one is not a store libsemanage built the host's policy from: `000`
-    /// is no local priority, so `000/ghost` must not be carried. Such an
-    /// entry withholds the custom modules, with a warning naming it,
-    /// escaped. A hidden entry is passed over.
+    /// 999 and builds its path back with `%03u`, so the only directories
+    /// it reads modules from are `001` to `999`. inspectah reads only those
+    /// as priorities, a conservative rule: libsemanage reads `0400` as 400
+    /// and reopens `400`, so its listing can succeed, but `000` is no local
+    /// priority, and `000/ghost` must not be carried either way. Any other
+    /// entry of `modules/` but `disabled` and hidden ones withholds the
+    /// custom modules, with a warning naming it, escaped. A hidden entry is
+    /// passed over.
     #[test]
     fn a_priority_libsemanage_does_not_read_withholds_custom_modules() {
         let var = "/var/lib/selinux";
