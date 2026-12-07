@@ -1006,6 +1006,7 @@ dependencies = [
  "libc",
  "open",
  "predicates",
+ "proptest",
  "reqwest",
  "serde_json",
  "sha2",

@@ -46,6 +46,9 @@ toml = "0.8"
 # Computes the digests a host's `sha256sum` prints, independently of the
 # code under test.
 sha2 = "0.10"
+# Generates SELinux mode facts for the never-disabled invariant, which
+# runs both export paths. Already in the workspace through inspectah-core.
+proptest = "1"
 
 [[bin]]
 name = "inspectah"

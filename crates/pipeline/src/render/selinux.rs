@@ -113,8 +113,9 @@ pub struct ModeLines {
     pub sed: Option<String>,
 }
 
-/// The path the `sed` edits.
-const SELINUX_CONFIG: &str = "/etc/selinux/config";
+/// The path the `sed` edits. The SELinux section claims it: no config row
+/// is staged there ([`super::configtree`]'s `owned_elsewhere`).
+pub(crate) const SELINUX_CONFIG: &str = "/etc/selinux/config";
 
 /// § 7.3 "Permissive host". A fleet's first line says "a source host".
 const PERMISSIVE_PARAGRAPH: [&str; 9] = [

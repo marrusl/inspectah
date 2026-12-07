@@ -33,6 +33,7 @@ mod read_only_directory_open_test;
 mod refine_e2e_test;
 mod repo_ownership_test;
 mod secrets_review_test;
+mod selinux_never_disabled_test;
 mod selinux_scan_test;
 mod staged_writes_parity_test;
 mod staging_cleanup_test;

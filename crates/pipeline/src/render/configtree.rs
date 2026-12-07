@@ -36,6 +36,7 @@ use super::ownership::{OwnershipPlan, withheld_file_mode};
 use super::safety::{
     BareWord, KernelArg, has_line_break_or_control, operator_kargs, standalone_spelling,
 };
+use super::selinux::SELINUX_CONFIG;
 use super::users::toml_string;
 use crate::build::extract::is_single_normal_component;
 
@@ -447,11 +448,14 @@ pub fn validate_symlink_target(target: &str, _root: &str) -> Result<(), PathErro
 ///   not collected) is configuration, because nothing else carries it;
 /// - every NetworkManager connection that uses DHCP (`method=auto`);
 /// - authselect's [`AUTHSELECT_CONF_PATH`]: the Containerfile carries the
-///   selection as an `authselect select` line ([`super::authselect`]).
+///   selection as an `authselect select` line ([`super::authselect`]);
+/// - the SELinux section's [`SELINUX_CONFIG`]: the image's mode comes from
+///   the mode lines alone ([`super::selinux::mode_lines`]), never from the
+///   host's file, even in a snapshot that holds it as a config row.
 ///
 /// A path that is not a [`Destination`] matches nothing.
 fn owned_elsewhere(snap: &InspectionSnapshot) -> HashSet<Destination> {
-    let mut paths: Vec<&str> = vec![AUTHSELECT_CONF_PATH];
+    let mut paths: Vec<&str> = vec![AUTHSELECT_CONF_PATH, SELINUX_CONFIG];
     if let Some(units) = &snap.units {
         paths.extend(units.drop_ins.iter().map(|d| d.path.as_str()));
     }

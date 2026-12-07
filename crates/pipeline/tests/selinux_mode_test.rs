@@ -1,24 +1,23 @@
 //! The image's SELinux mode (SELinux mode and policy spec § 7.1, § 7.3,
-//! decisions 13 to 17, 23 and 24; § 9.1 "Mode table" and "Never
-//! disabled").
+//! decisions 13 to 17, 23 and 24; § 9.1 "Mode table").
 //!
 //! Each row is rendered as `inspectah scan` writes it (`render_all`) and
 //! checked on the output contract: the Containerfile's SELinux section,
 //! the kargs.d file and the audit report. The comment text is the spec's,
-//! written out here rather than read from the renderer.
+//! written out here rather than read from the renderer. "Never disabled",
+//! which runs both export paths, is in the CLI crate's
+//! `selinux_never_disabled_test.rs`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use inspectah_core::baseline::{BaseSelinux, BaselineData};
-use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION};
+use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::selinux::{HostSelinuxMode, SelinuxMode, SelinuxModes, SelinuxSection};
 use inspectah_pipeline::render::configtree::{owed_kernel_arguments, unwritable_kernel_arguments};
 use inspectah_pipeline::render::render_all;
-use proptest::prelude::*;
 use tempfile::TempDir;
 
 use SelinuxMode::{Disabled, Enforcing, Permissive};
@@ -692,201 +691,4 @@ fn selinux_mode_kargs_leave_out_selinux_arguments() {
         "{}",
         export.audit()
     );
-}
-
-// ---------------------------------------------------------------------------
-// Never disabled
-// ---------------------------------------------------------------------------
-
-/// The text no exported file may hold (decision 15).
-const DISABLED_LINE: &str = "SELINUX=disabled";
-
-/// Names no kargs.d file may set (decision 16).
-const KARGS_SELINUX_NAMES: [&str; 3] = ["selinux=", "enforcing=", "autorelabel"];
-
-/// Every file under `root`.
-// Walks the export this test just rendered.
-#[allow(clippy::disallowed_methods)]
-fn walk(root: &Path) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("the export tree reads") {
-            let path = entry.expect("a directory entry").path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else {
-                out.push(path);
-            }
-        }
-    }
-    out
-}
-
-/// The never-disabled violations in one export, one line each.
-// Reads the export this test just rendered.
-#[allow(clippy::disallowed_methods)]
-fn never_disabled_violations(label: &str, export: &Export) -> Vec<String> {
-    let mut out = Vec::new();
-    for path in walk(export.dir.path()) {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let rel = path
-            .strip_prefix(export.dir.path())
-            .expect("under the export");
-        if text.contains(DISABLED_LINE) {
-            out.push(format!("{label}: {} holds {DISABLED_LINE}", rel.display()));
-        }
-        if rel.starts_with("config/usr/lib/bootc/kargs.d") {
-            for name in KARGS_SELINUX_NAMES {
-                if text.contains(name) {
-                    out.push(format!("{label}: {} holds {name}", rel.display()));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Every snapshot fixture at the current schema, by path.
-// Reads the repository's recorded fixtures, not host files.
-#[allow(clippy::disallowed_methods)]
-fn renderable_fixtures() -> Vec<(String, InspectionSnapshot)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/fixtures");
-    let mut pending = vec![root.clone()];
-    let mut found = Vec::new();
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).expect("a fixture directory") {
-            let path = entry.expect("a directory entry").path();
-            if path.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
-            }
-            let json = std::fs::read_to_string(&path).expect("a fixture");
-            let version = serde_json::from_str::<serde_json::Value>(&json)
-                .ok()
-                .and_then(|v| v.get("schema_version").and_then(|v| v.as_u64()));
-            if version != Some(u64::from(SCHEMA_VERSION)) {
-                continue;
-            }
-            let name = path
-                .strip_prefix(&root)
-                .expect("under the fixture directory")
-                .to_string_lossy()
-                .into_owned();
-            let snap = InspectionSnapshot::load(&json)
-                .unwrap_or_else(|e| panic!("{name} does not load: {e}"));
-            found.push((name, snap));
-        }
-    }
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    found
-}
-
-/// Every fixture, as recorded and with its host booted disabled by
-/// `selinux=0` on a base configured disabled: no file says
-/// `SELINUX=disabled`, and no kargs.d file sets an SELinux argument.
-#[test]
-fn selinux_mode_never_disabled_over_fixtures() {
-    let fixtures = renderable_fixtures();
-    assert!(!fixtures.is_empty(), "no fixture at the current schema");
-    let mut failures = Vec::new();
-    for (name, snap) in fixtures {
-        let mut worst = snap.clone();
-        worst.selinux.get_or_insert_with(Default::default).mode =
-            SelinuxModes::Host(host(Some(Disabled), Some(false), Some(false), None));
-        let kb = worst.kernel_boot.get_or_insert_with(Default::default);
-        kb.cmdline.push_str(" selinux=0 enforcing=0 autorelabel=1");
-        if let Some(base) = worst.baseline.as_mut() {
-            base.selinux.configured = Some(Disabled);
-        }
-        for (variant, snap) in [("as recorded", &snap), ("booted disabled", &worst)] {
-            failures.extend(never_disabled_violations(
-                &format!("{name} ({variant})"),
-                &Export::of(snap),
-            ));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-fn mode() -> impl Strategy<Value = Option<SelinuxMode>> {
-    prop_oneof![
-        Just(None),
-        Just(Some(Enforcing)),
-        Just(Some(Permissive)),
-        Just(Some(Disabled)),
-    ]
-}
-
-fn host_mode() -> impl Strategy<Value = HostSelinuxMode> {
-    (
-        mode(),
-        proptest::option::of(any::<bool>()),
-        proptest::option::of(any::<bool>()),
-        mode(),
-    )
-        .prop_map(|(configured, sel, enf, running)| host(configured, sel, enf, running))
-}
-
-fn base() -> impl Strategy<Value = Base> {
-    prop_oneof![
-        Just(Base::Unread),
-        Just(Base::Lineless),
-        mode().prop_map(|m| m.map_or(Base::Lineless, Base::Configured)),
-    ]
-}
-
-/// The kernel arguments a generated host may carry.
-const KARG_POOL: [&str; 7] = [
-    "selinux=0",
-    "selinux=1",
-    "enforcing=0",
-    "enforcing=1",
-    "autorelabel=1",
-    "autorelabel",
-    "nosmt=force",
-];
-
-proptest! {
-    // No regression file: a failure prints its minimal input instead.
-    #![proptest_config(ProptestConfig {
-        cases: 48,
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    })]
-
-    /// Generated hosts and fleets, over every base: no file says
-    /// `SELINUX=disabled`, and no kargs.d file sets an SELinux argument.
-    #[test]
-    fn selinux_mode_never_disabled_over_generated_snapshots(
-        hosts in proptest::collection::vec(host_mode(), 1..4),
-        fleet in any::<bool>(),
-        karg_mask in proptest::collection::vec(any::<bool>(), KARG_POOL.len()),
-        base in base(),
-    ) {
-        let modes = if fleet {
-            SelinuxModes::Fleet {
-                hosts: hosts
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, h)| (format!("host{i}"), h))
-                    .collect(),
-            }
-        } else {
-            SelinuxModes::Host(hosts.into_iter().next().expect("one host"))
-        };
-        let cmdline: Vec<&str> = KARG_POOL
-            .iter()
-            .zip(karg_mask)
-            .filter_map(|(arg, keep)| keep.then_some(*arg))
-            .collect();
-        let snap = snapshot(modes, &cmdline.join(" "), base_selinux(base));
-        let violations = never_disabled_violations("generated", &Export::of(&snap));
-        prop_assert!(violations.is_empty(), "{}", violations.join("\n"));
-    }
 }
