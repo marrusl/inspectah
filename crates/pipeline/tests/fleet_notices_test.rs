@@ -6,7 +6,7 @@
 //! audit report).
 
 use inspectah_core::aggregate::merge_snapshots;
-use inspectah_core::baseline::{BaselineData, ResolutionStrategy, TargetImageIdentity};
+use inspectah_core::baseline::{BaseModule, BaselineData, ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::account_name::AccountName;
@@ -20,7 +20,7 @@ use inspectah_core::types::ownership::{
 };
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::selinux::{
-    HostSelinuxMode, LocalModule, ModuleName, SelinuxMode, SelinuxModes, SelinuxSection,
+    CilDigest, HostSelinuxMode, LocalModule, ModuleName, SelinuxMode, SelinuxModes, SelinuxSection,
 };
 use inspectah_core::types::storage::{StorageSection, VarDirectory};
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
@@ -1563,4 +1563,40 @@ fn fleet_selinux_mode_and_permissive_domain_rows() {
     let audit = audit_of(&single);
     assert!(!audit.contains("Permissive domain"), "{audit}");
     assert!(!audit.contains("Hosts that booted"), "{audit}");
+}
+
+/// A fleet's permissive domain whose module the base already holds with
+/// the same CIL: the image is permissive for it on every host without a
+/// `semanage permissive -a`, and the audit report still names the hosts
+/// it ran permissive on, once.
+#[test]
+fn fleet_base_held_permissive_domain_names_its_hosts() {
+    const TARGET: &str = "registry.redhat.io/rhel10/rhel-bootc:latest";
+    const RHCD: (&str, &str) = ("permissive_rhcd_t", "(typepermissive rhcd_t)");
+    let host = |label| Host::new(label).base(TARGET, "2026-12-01T10:00:00Z", "sha256:base", "10.2");
+    let mut snap = fleet(vec![
+        host("web-1").selinux(HostSelinuxMode::default(), &[]),
+        host("web-2").selinux(HostSelinuxMode::default(), &[RHCD]),
+    ]);
+    snap.baseline
+        .as_mut()
+        .expect("the fleet has a base")
+        .selinux
+        .modules
+        .insert(RHCD.0.into(), BaseModule::Local(CilDigest::of(RHCD.1)));
+
+    let audit = audit_of(&snap);
+    for row in [
+        "- **Permissive domain:** `rhcd_t` ran permissive on `web-2`; the image makes it \
+         permissive on every host",
+        "- **SELinux module the base already has:** `permissive_rhcd_t`; not written",
+    ] {
+        let found = audit.lines().filter(|l| *l == row).count();
+        assert_eq!(found, 1, "{row:?} {found} times:\n{audit}");
+    }
+    let containerfile = render_containerfile(&snap, None, None);
+    assert!(
+        !containerfile.contains("semanage permissive"),
+        "{containerfile}"
+    );
 }

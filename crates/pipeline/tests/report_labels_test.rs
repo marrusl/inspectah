@@ -855,6 +855,47 @@ fn audit_running_differs_row() {
         )],
         "{md}"
     );
+
+    // In a mixed fleet the image boots permissive, so a host that boots
+    // enforcing is not followed: its row says what the image boots.
+    let mixed = InspectionSnapshot {
+        selinux: Some(SelinuxSection {
+            mode: SelinuxModes::Fleet {
+                hosts: [
+                    (
+                        "web-1".to_string(),
+                        HostSelinuxMode {
+                            configured: Some(SelinuxMode::Enforcing),
+                            running: Some(SelinuxMode::Permissive),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "web-2".to_string(),
+                        HostSelinuxMode {
+                            configured: Some(SelinuxMode::Permissive),
+                            running: Some(SelinuxMode::Permissive),
+                            ..Default::default()
+                        },
+                    ),
+                ]
+                .into(),
+            },
+            ..Default::default()
+        }),
+        ..InspectionSnapshot::new()
+    };
+    let md = audit_of(&mixed);
+    let rows: Vec<&str> = md.lines().filter(|l| l.starts_with(RUNNING)).collect();
+    assert_eq!(
+        rows,
+        vec![format!(
+            "- **Running mode on {}:** permissive at scan time; the host boots enforcing; the \
+             image boots permissive",
+            md_code("web-1")
+        )],
+        "{md}"
+    );
 }
 
 /// The HTML report shows the mode each host boots with where it showed
