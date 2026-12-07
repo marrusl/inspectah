@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Plainer Containerfile lines**: unit-state commands are written plain, `policycoreutils-python-utils` is installed only when the base lacks it, and `migrated-var.conf` leaves out caches and dnf state.
 
 ### Fixed
+- **A base image pull no longer crashes on non-ASCII output**: in a terminal, inspectah could stop mid-pull when a line of podman's output carrying an accented letter or other multibyte character was shortened to fit the progress box.
 - **A dropped download is no longer reported as an authentication failure**: a pull that failed because the registry's download server closed the connection could say "authentication required". It now says the connection dropped and to try again.
 - **FIPS mode reads "not read" when the scan could not read it**: a host whose `/proc/sys/crypto/fips_enabled` exists but could not be read was reported with FIPS off. The reports now say "not read", with a scan warning. A host without the file is still off.
 - **A fleet's Section Coverage leaves out hosts whose kernel data was not read**: the audit and HTML reports counted a host as having `kernel_boot` when its kernel command line, modules and sysctl settings could not be read.

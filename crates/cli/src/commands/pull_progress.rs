@@ -144,14 +144,17 @@ fn short_digest(digest: &str) -> &str {
     }
 }
 
-/// Truncate a string to `max_len` characters, appending `...` if truncated.
+/// Truncate a string to `max_len` characters, ending in `…` if truncated.
+///
+/// Counts and cuts by `char`, never by byte: podman's output can carry
+/// localized text or non-ASCII names, and a byte cut inside a multibyte
+/// character panics.
 fn truncate_line(s: &str, max_len: usize) -> String {
-    if s.len() <= max_len {
+    if s.chars().count() <= max_len {
         s.to_string()
-    } else if max_len > 1 {
-        format!("{}…", &s[..max_len - 1])
     } else {
-        "…".to_string()
+        let kept: String = s.chars().take(max_len.saturating_sub(1)).collect();
+        format!("{kept}…")
     }
 }
 
@@ -400,6 +403,33 @@ mod tests {
         let result = truncate_line("hello world", 6);
         assert!(result.ends_with('\u{2026}'));
         assert_eq!(result.chars().count(), 6);
+    }
+
+    #[test]
+    fn truncate_line_cuts_on_char_boundaries() {
+        // (input, width, expected): the cut lands inside a multibyte character
+        // when counted in bytes, so a byte slice panics on each of these.
+        let cases = [
+            ("aé", 1, "\u{2026}"),
+            ("aéb", 2, "a\u{2026}"),
+            ("aéxy", 3, "aé\u{2026}"),
+            ("aéé", 2, "a\u{2026}"),
+            ("a🦀bc", 2, "a\u{2026}"),
+            ("a🦀bc", 3, "a🦀\u{2026}"),
+            ("éééé", 3, "éé\u{2026}"),
+        ];
+        for (input, width, expected) in cases {
+            let result = truncate_line(input, width);
+            assert_eq!(result, expected, "{input:?} at {width}");
+            assert!(result.chars().count() <= width, "{input:?} at {width}");
+        }
+    }
+
+    #[test]
+    fn truncate_line_keeps_multibyte_lines_that_fit() {
+        // Four characters but eight bytes: fits a width of four.
+        assert_eq!(truncate_line("éééé", 4), "éééé");
+        assert_eq!(truncate_line("a🦀", 2), "a🦀");
     }
 
     #[test]
