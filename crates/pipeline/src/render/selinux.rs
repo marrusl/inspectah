@@ -130,16 +130,60 @@ const PERMISSIVE_PARAGRAPH: [&str; 9] = [
     "# or set enforcing=0 themselves, so check getenforce after the reboot.",
 ];
 
-/// How many lines of [`PERMISSIVE_PARAGRAPH`] stand when the base already
-/// boots permissive and there is no `sed` line to delete: the paragraph
-/// ends with [`NO_SED_TAIL`] instead.
-const PERMISSIVE_LINES_BEFORE_SED: usize = 6;
+/// The line of [`PERMISSIVE_PARAGRAPH`] that says how to return to
+/// enforcing; [`Recovery`] decides what stands in its place.
+const RECOVERY_LINE: usize = 6;
 
 /// The end of the permissive paragraph with no `sed` line below it.
 const NO_SED_TAIL: [&str; 2] = [
     "# context or a policy module, then set SELINUX=enforcing in",
     "# /etc/selinux/config and rebuild.",
 ];
+
+/// The recovery instruction above a `sed` on a base not configured
+/// enforcing, in place of [`RECOVERY_LINE`].
+const EDIT_SED_RECOVERY: [&str; 2] = [
+    "# context or a policy module, then change the sed line below to set",
+    "# SELINUX=enforcing and rebuild.",
+];
+
+/// How the teaching paragraph says to return to enforcing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    /// A `sed` on a base configured enforcing: deleting it leaves the
+    /// image the base's enforcing mode.
+    DeleteSed,
+    /// A `sed` on a base configured otherwise (disabled; a base configured
+    /// permissive gets no `sed` to permissive): deleting it would give the
+    /// image the base's mode, so the instruction is to make it set
+    /// enforcing.
+    EditSed,
+    /// No `sed`, the base already configured permissive: the instruction
+    /// is to set enforcing in the config.
+    EditConfig,
+}
+
+impl Recovery {
+    /// The recovery for an image whose `sed` is written or not, on a base
+    /// configured `base`.
+    fn of(sed: bool, base: SelinuxMode) -> Self {
+        match (sed, base) {
+            (false, _) => Self::EditConfig,
+            (true, SelinuxMode::Enforcing) => Self::DeleteSed,
+            (true, _) => Self::EditSed,
+        }
+    }
+
+    /// The paragraph's lines from [`RECOVERY_LINE`] on.
+    fn tail(self) -> Vec<&'static str> {
+        let after = &PERMISSIVE_PARAGRAPH[RECOVERY_LINE + 1..];
+        match self {
+            Self::DeleteSed => PERMISSIVE_PARAGRAPH[RECOVERY_LINE..].to_vec(),
+            Self::EditSed => EDIT_SED_RECOVERY.iter().chain(after).copied().collect(),
+            Self::EditConfig => NO_SED_TAIL.to_vec(),
+        }
+    }
+}
 
 /// § 7.3 "Disabled host": it replaces the permissive paragraph's first line.
 const DISABLED_PARAGRAPH: [&str; 9] = [
@@ -222,7 +266,11 @@ pub fn mode_lines(snap: &InspectionSnapshot, mode: ImageMode) -> ModeLines {
                         ));
                     }
                 } else {
-                    lines.comments.extend(teaching_paragraph(mode, fleet, sed));
+                    lines.comments.extend(teaching_paragraph(
+                        mode,
+                        fleet,
+                        Recovery::of(sed, configured),
+                    ));
                     lines
                         .comments
                         .extend(kernel_argument_sentence(&hosts, fleet));
@@ -251,9 +299,9 @@ pub fn mode_lines(snap: &InspectionSnapshot, mode: ImageMode) -> ModeLines {
 }
 
 /// The teaching paragraph for a non-enforcing image: the permissive one,
-/// opened by the disabled one after a disabled host, ending at the `sed`
-/// line below it or, with none, at the config edit that replaces it.
-fn teaching_paragraph(mode: ImageMode, fleet: bool, sed: bool) -> Vec<String> {
+/// opened by the disabled one after a disabled host, ending with the way
+/// back to enforcing `recovery` gives.
+fn teaching_paragraph(mode: ImageMode, fleet: bool, recovery: Recovery) -> Vec<String> {
     let subject = if fleet {
         FLEET_HOST_SUBJECT
     } else {
@@ -263,16 +311,10 @@ fn teaching_paragraph(mode: ImageMode, fleet: bool, sed: bool) -> Vec<String> {
         ImageMode::PermissiveAfterDisabled => &DISABLED_PARAGRAPH,
         _ => &PERMISSIVE_PARAGRAPH[..1],
     };
-    let body: &[&str] = if sed {
-        &PERMISSIVE_PARAGRAPH[1..]
-    } else {
-        &PERMISSIVE_PARAGRAPH[1..PERMISSIVE_LINES_BEFORE_SED]
-    };
-    let tail: &[&str] = if sed { &[] } else { &NO_SED_TAIL };
     let mut out: Vec<String> = opening
         .iter()
-        .chain(body)
-        .chain(tail)
+        .chain(&PERMISSIVE_PARAGRAPH[1..RECOVERY_LINE])
+        .chain(&recovery.tail())
         .map(|line| line.to_string())
         .collect();
     out[0] = out[0].replacen(SINGLE_HOST_SUBJECT, subject, 1);

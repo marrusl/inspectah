@@ -20,6 +20,7 @@ use inspectah_pipeline::render::configtree::{owed_kernel_arguments, unwritable_k
 use inspectah_pipeline::render::render_all;
 use tempfile::TempDir;
 
+use Recovery::{DeleteSed, EditSed};
 use SelinuxMode::{Disabled, Enforcing, Permissive};
 
 /// The banner of the section the mode lines are written in.
@@ -214,12 +215,48 @@ fn relabel_paragraph() -> Vec<&'static str> {
         .collect()
 }
 
+/// The line of the permissive paragraph that says how to return to
+/// enforcing.
+const RECOVERY_LINE: usize = 6;
+
+/// The recovery instruction on a base not configured enforcing, in place
+/// of [`RECOVERY_LINE`]: deleting the `sed` there would give the image the
+/// base's own mode, disabled on a base configured disabled.
+const EDIT_SED_RECOVERY: [&str; 2] = [
+    "# context or a policy module, then change the sed line below to set",
+    "# SELINUX=enforcing and rebuild.",
+];
+
+/// How a teaching paragraph says to return to enforcing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Recovery {
+    /// "delete the sed line below": the base is configured enforcing.
+    DeleteSed,
+    /// "change the sed line below to set SELINUX=enforcing": any other
+    /// base.
+    EditSed,
+}
+
+/// `paragraph` with its recovery line as `recovery` says it.
+fn with_recovery(paragraph: &[&'static str], recovery: Recovery) -> Vec<&'static str> {
+    let at = paragraph.len() - PERMISSIVE_PARAGRAPH.len() + RECOVERY_LINE;
+    match recovery {
+        Recovery::DeleteSed => paragraph.to_vec(),
+        Recovery::EditSed => paragraph[..at]
+            .iter()
+            .chain(&EDIT_SED_RECOVERY)
+            .chain(&paragraph[at + 1..])
+            .copied()
+            .collect(),
+    }
+}
+
 /// Which teaching paragraph a row expects.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Paragraph {
     None,
-    Permissive,
-    Relabel,
+    Permissive(Recovery),
+    Relabel(Recovery),
 }
 
 /// One row of the mode table.
@@ -283,7 +320,7 @@ fn mode_rows() -> Vec<Row> {
             cmdline: PLAIN,
             base: Base::Configured(Enforcing),
             sed: Some("permissive"),
-            paragraph: Paragraph::Permissive,
+            paragraph: Paragraph::Permissive(DeleteSed),
             comments: &[],
             kargs: &["nosmt=force"],
             audit: &["- **Mode:** permissive"],
@@ -295,7 +332,7 @@ fn mode_rows() -> Vec<Row> {
             cmdline: "BOOT_IMAGE=/vmlinuz ro quiet enforcing=0 nosmt=force",
             base: Base::Configured(Enforcing),
             sed: Some("permissive"),
-            paragraph: Paragraph::Permissive,
+            paragraph: Paragraph::Permissive(DeleteSed),
             comments: &[ENFORCING_0_SENTENCE],
             kargs: &["nosmt=force"],
             audit: &["- **Mode:** permissive", "enforcing=0"],
@@ -307,7 +344,7 @@ fn mode_rows() -> Vec<Row> {
             cmdline: "BOOT_IMAGE=/vmlinuz ro quiet selinux=0 nosmt=force",
             base: Base::Configured(Enforcing),
             sed: Some("permissive"),
-            paragraph: Paragraph::Relabel,
+            paragraph: Paragraph::Relabel(DeleteSed),
             comments: &[SELINUX_0_SENTENCE],
             kargs: &["nosmt=force"],
             audit: &["- **Mode:** disabled"],
@@ -319,7 +356,7 @@ fn mode_rows() -> Vec<Row> {
             cmdline: PLAIN,
             base: Base::Configured(Enforcing),
             sed: Some("permissive"),
-            paragraph: Paragraph::Relabel,
+            paragraph: Paragraph::Relabel(DeleteSed),
             comments: &[],
             kargs: &["nosmt=force"],
             audit: &["- **Mode:** disabled"],
@@ -406,12 +443,36 @@ fn mode_rows() -> Vec<Row> {
             audit_absent: &[NOT_READ],
         },
         Row {
+            label: "host permissive, base disabled",
+            host: host(Some(Permissive), None, None, Some(Permissive)),
+            cmdline: PLAIN,
+            base: Base::Configured(Disabled),
+            sed: Some("permissive"),
+            paragraph: Paragraph::Permissive(EditSed),
+            comments: &[],
+            kargs: &["nosmt=force"],
+            audit: &["- **Mode:** permissive"],
+            audit_absent: &[NOT_READ],
+        },
+        Row {
+            label: "host disabled, base disabled",
+            host: host(Some(Disabled), None, None, Some(Disabled)),
+            cmdline: PLAIN,
+            base: Base::Configured(Disabled),
+            sed: Some("permissive"),
+            paragraph: Paragraph::Relabel(EditSed),
+            comments: &[],
+            kargs: &["nosmt=force"],
+            audit: &["- **Mode:** disabled"],
+            audit_absent: &[NOT_READ],
+        },
+        Row {
             label: "no baseline, config permissive",
             host: host(Some(Permissive), None, None, Some(Permissive)),
             cmdline: PLAIN,
             base: Base::Unread,
             sed: Some("permissive"),
-            paragraph: Paragraph::Permissive,
+            paragraph: Paragraph::Permissive(DeleteSed),
             comments: &[],
             kargs: &["nosmt=force"],
             audit: &["- **Mode:** permissive"],
@@ -446,17 +507,40 @@ fn mode_table() {
             None if !seds.is_empty() => failures.push(format!("{label}: unexpected {seds:?}")),
             None => {}
         }
-        let has_permissive = holds_block(&security, PERMISSIVE_PARAGRAPH);
-        let has_relabel = holds_block(&security, &relabel_paragraph());
-        let paragraph = match (has_permissive, has_relabel) {
-            (true, false) => Paragraph::Permissive,
-            (false, true) => Paragraph::Relabel,
-            (false, false) => Paragraph::None,
-            (true, true) => {
-                failures.push(format!("{label}: both paragraphs:\n{show}"));
+        let found: Vec<Paragraph> = [DeleteSed, EditSed]
+            .into_iter()
+            .flat_map(|recovery| {
+                [
+                    (
+                        Paragraph::Permissive(recovery),
+                        with_recovery(PERMISSIVE_PARAGRAPH, recovery),
+                    ),
+                    (
+                        Paragraph::Relabel(recovery),
+                        with_recovery(&relabel_paragraph(), recovery),
+                    ),
+                ]
+            })
+            .filter(|(_, block)| holds_block(&security, block))
+            .map(|(paragraph, _)| paragraph)
+            .collect();
+        let paragraph = match found.as_slice() {
+            [] => Paragraph::None,
+            [one] => *one,
+            more => {
+                failures.push(format!("{label}: paragraphs {more:?}:\n{show}"));
                 Paragraph::None
             }
         };
+        if matches!(
+            row.paragraph,
+            Paragraph::Permissive(EditSed) | Paragraph::Relabel(EditSed)
+        ) && security.iter().any(|l| l.contains("delete the sed line"))
+        {
+            failures.push(format!(
+                "{label}: deleting the sed line gives the image the base's mode:\n{show}"
+            ));
+        }
         if paragraph != row.paragraph {
             failures.push(format!(
                 "{label}: want {:?}, got {paragraph:?}:\n{show}",
