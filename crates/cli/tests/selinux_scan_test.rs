@@ -98,29 +98,45 @@ fn custom_modules_are_collected_from_the_policy_store() {
     assert_eq!(names, ["myapp", "permissive_rhcd_t"]);
 }
 
-/// Both export paths name every module the image does not carry, with
-/// the commands that carry it, and render the same block.
+/// The `COPY` of the staged module files.
+const MODULES_COPY: &str = "COPY selinux/modules/ /tmp/selinux-modules/";
+
+/// The policy `RUN`'s first line on [`selinux_host`]: both local modules,
+/// in name order.
+const SEMODULE_RUN: &str =
+    "RUN semodule -i /tmp/selinux-modules/myapp.cil /tmp/selinux-modules/permissive_rhcd_t.cil \\";
+
+/// Both export paths stage each local module's CIL, as the snapshot holds
+/// it, and load it in the policy `RUN`, rendering the same block. The
+/// store's `permissive_rhcd_t` holds no `typepermissive`, so it is no
+/// permissive domain and loads under its own name.
 #[test]
-fn both_exports_name_the_modules_they_cannot_carry() {
+fn both_exports_stage_and_load_the_custom_modules() {
     let snap = scanned();
     let scan_tree = render_export(&snap);
     let refine_tree = export_session(&session(&snap));
 
     let scan_block = selinux_block(scan_tree.path());
-    assert!(
-        scan_block.contains(
-            &"# FIXME: 2 custom SELinux policy module(s) not carried: myapp, permissive_rhcd_t"
-                .to_string()
-        ),
-        "{scan_block:#?}"
-    );
-    assert!(
-        scan_block
-            .iter()
-            .any(|l| l == "# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/"),
-        "{scan_block:#?}"
-    );
+    let copy_at = scan_block
+        .iter()
+        .position(|l| l == MODULES_COPY)
+        .unwrap_or_else(|| panic!("no COPY: {scan_block:#?}"));
+    assert_eq!(scan_block[copy_at + 1], SEMODULE_RUN, "{scan_block:#?}");
     assert_eq!(selinux_block(refine_tree.path()), scan_block);
+
+    let modules = &snap.selinux.as_ref().expect("selinux").custom_modules;
+    assert_eq!(modules.len(), 2);
+    for tree in [scan_tree.path(), refine_tree.path()] {
+        for module in modules {
+            let staged = tree.join(format!("selinux/modules/{}.cil", module.name));
+            assert_eq!(
+                std::fs::read_to_string(&staged).expect("the module file is staged"),
+                module.cil,
+                "{}",
+                staged.display()
+            );
+        }
+    }
 }
 
 /// The collector reads the persistent booleans from `booleans.local`, off
@@ -162,7 +178,7 @@ fn both_exports_set_the_persistent_booleans() {
         .collect();
     assert_eq!(
         setsebool,
-        ["RUN setsebool -P httpd_can_network_connect=on virt_use_nfs=off"],
+        [" && setsebool -P httpd_can_network_connect=on virt_use_nfs=off"],
         "{scan_block:#?}"
     );
     assert_eq!(refine_block, scan_block);
@@ -188,7 +204,6 @@ fn both_exports_name_the_disabled_modules_apart_from_the_active_ones() {
     let refine_block = selinux_block(export_session(&session(&snap)).path());
 
     for expected in [
-        "# FIXME: 2 custom SELinux policy module(s) not carried: myapp, permissive_rhcd_t",
         "# FIXME: 2 SELinux policy module(s) disabled on the host with `semodule -d`, not carried: apache, oldapp",
         "# Custom, so install it first (`semodule -c -E <name>` on the host writes <name>.cil): oldapp",
         "# RUN semodule -d apache -d oldapp",
@@ -199,8 +214,10 @@ fn both_exports_name_the_disabled_modules_apart_from_the_active_ones() {
         );
     }
     assert!(
-        !commands(&scan_block).iter().any(|l| l.contains("semodule")),
-        "a module command is executable: {scan_block:#?}"
+        !commands(&scan_block)
+            .iter()
+            .any(|l| l.contains("semodule -d") || l.contains("oldapp") || l.contains("apache")),
+        "a disabled module's command is executable: {scan_block:#?}"
     );
     assert_eq!(refine_block, scan_block);
 }
@@ -233,7 +250,7 @@ fn an_unreadable_disabled_directory_is_reported() {
     assert!(
         !scan_block
             .iter()
-            .any(|l| l.contains("custom SELinux policy module")),
+            .any(|l| l.contains("semodule -i") || l.contains("selinux/modules")),
         "{scan_block:#?}"
     );
     assert_eq!(
@@ -278,7 +295,7 @@ fn a_fleet_boolean_set_differently_is_not_carried() {
         .collect();
     assert_eq!(
         setsebool,
-        ["RUN setsebool -P virt_use_nfs=on"],
+        [" && setsebool -P virt_use_nfs=on"],
         "{scan_block:#?}"
     );
     assert!(
@@ -451,8 +468,6 @@ fn a_module_name_libsemanage_refuses_gets_no_command_suggestion() {
     let refine_block = selinux_block(export_session(&session(&snap)).path());
 
     for expected in [
-        "# FIXME: 2 custom SELinux policy module(s) not carried: myapp, permissive_rhcd_t",
-        "# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/",
         "# FIXME: 2 SELinux policy module(s) disabled on the host with `semodule -d`, \
          not carried: apache, oldapp",
         "# FIXME: 3 SELinux policy module(s) disabled on the host whose name libsemanage \
@@ -475,7 +490,12 @@ fn a_module_name_libsemanage_refuses_gets_no_command_suggestion() {
     }
     assert_eq!(
         commands(&scan_block),
-        ["RUN setsebool -P httpd_can_network_connect=on virt_use_nfs=off"],
+        [
+            MODULES_COPY,
+            SEMODULE_RUN,
+            " && rm -rf /tmp/selinux-modules \\",
+            " && setsebool -P httpd_can_network_connect=on virt_use_nfs=off",
+        ],
         "a module name escaped its comment: {scan_block:#?}"
     );
     assert_eq!(refine_block, scan_block);

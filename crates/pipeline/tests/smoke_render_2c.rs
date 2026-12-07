@@ -275,20 +275,23 @@ fn smoke_containerfile_config() {
 fn smoke_containerfile_selinux() {
     let snap = snapshot_with_selinux();
     let output = containerfile::render_containerfile(&snap, None, None);
-    // Custom modules trigger a FIXME naming each + commented semodule lines
+    // Custom modules are copied in and loaded, each file named
     assert!(
-        output.contains("custom SELinux policy module(s) not carried: myapp, webapp"),
-        "must name the custom policy modules"
+        output
+            .lines()
+            .any(|l| l == "COPY selinux/modules/ /tmp/selinux-modules/"),
+        "must copy the custom policy modules in:\n{output}"
     );
     assert!(
-        output.contains("semodule"),
-        "must contain semodule instruction"
+        output
+            .contains("semodule -i /tmp/selinux-modules/myapp.cil /tmp/selinux-modules/webapp.cil"),
+        "must load each custom policy module:\n{output}"
     );
     // Persistent booleans are set again, off as well as on, in one
     // setsebool command
     let setsebool = output
         .lines()
-        .find(|l| l.starts_with("RUN setsebool -P "))
+        .find(|l| l.contains("setsebool -P "))
         .expect("a setsebool command");
     assert!(
         setsebool.contains(" httpd_can_network_connect=on"),

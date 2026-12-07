@@ -7,15 +7,18 @@
 //! returns. The comment text is the spec's, written out here rather than
 //! read from the renderer.
 
-use inspectah_core::baseline::{BasePath, BaseSelinux, PortLabelKey};
+use inspectah_core::baseline::{BaseModule, BasePath, BaseSelinux, PortLabelKey};
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::selinux::{
-    FcontextFileType, FcontextSource, HostSelinuxMode, LocalModule, ModuleName, SelinuxBoolean,
-    SelinuxBooleanConflict, SelinuxContext, SelinuxMode, SelinuxModes,
+    CilDigest, DisabledModule, FcontextFileType, FcontextSource, HostSelinuxMode, LocalModule,
+    ModuleName, ModuleOrigin, ModuleVariant, SelinuxBoolean, SelinuxBooleanConflict,
+    SelinuxContext, SelinuxMode, SelinuxModes, SelinuxModuleConflict,
 };
 use inspectah_pipeline::render::containerfile::render_containerfile;
-use inspectah_pipeline::render::selinux::{SelinuxRow, policy_run};
+use inspectah_pipeline::render::render_all;
+use inspectah_pipeline::render::selinux::{SelinuxRow, policy_run, write_selinux_modules};
 
 use crate::selinux_support as sel;
 
@@ -649,7 +652,8 @@ fn hostile_values_never_reach_instructions() {
 
     // A valid module name over an invalid CIL name is no permissive
     // domain: no `semanage permissive` line, and no FIXME names the module
-    // or its type. Task 9 loads it as a module.
+    // or its type. It loads as a module
+    // (`unsafe_permissive_type_loads_as_module`).
     for (name, cil) in [
         ("permissive_-x", "(typepermissive -x)"),
         ("permissive_9x", "(typepermissive 9x)"),
@@ -704,12 +708,15 @@ fn policy_run_order() {
         sel.custom_modules = vec![
             permissive_module("permissive_rhcd_t", "(typepermissive rhcd_t)"),
             permissive_module("permissive_httpd_t", "(typepermissive httpd_t)\n"),
+            permissive_module("myapp", "(type myapp_t)\n"),
         ];
     });
     assert_eq!(
         commands(&snap),
         vec![
             "sed -i 's/^SELINUX=.*/SELINUX=permissive/' /etc/selinux/config",
+            "semodule -i /tmp/selinux-modules/myapp.cil",
+            MODULES_RM,
             "setsebool -P httpd_can_network_connect=on httpd_use_nfs=off",
             SRV_EQUIVALENCE,
             "semanage fcontext -a -e /data /data2",
@@ -729,9 +736,10 @@ fn policy_run_order() {
         .iter()
         .position(|l| l.starts_with("RUN "))
         .expect("a RUN");
+    assert_eq!(lines[run_at - 1], MODULES_COPY, "{}", text(&snap));
     assert!(
-        lines[..run_at].iter().all(|l| l.starts_with('#')),
-        "one comment block, then the RUN:\n{}",
+        lines[..run_at - 1].iter().all(|l| l.starts_with('#')),
+        "one comment block, then the COPY and the RUN:\n{}",
         text(&snap)
     );
     // The teaching comments in § 7.3's order: mode, local policy, `/srv`,
@@ -874,4 +882,503 @@ fn base_unknown_policy_run() {
         "{:?}",
         rows(&snap)
     );
+}
+
+// ---------------------------------------------------------------------------
+// Modules (decisions 7, 19, 20, 21, 26, 27; § 7.2 part 2 and "Modules")
+// ---------------------------------------------------------------------------
+
+/// The `COPY` that brings the staged module files into the build.
+const MODULES_COPY: &str = "COPY selinux/modules/ /tmp/selinux-modules/";
+
+/// The part 2 command that removes the copied module files.
+const MODULES_RM: &str = "rm -rf /tmp/selinux-modules";
+
+/// The comment for a module the base holds with other CIL.
+fn base_holds_other_line(name: &str) -> String {
+    format!(
+        "# Module {name} is not loaded: this base has its own {name}, which semodule -i would \
+         replace without an error."
+    )
+}
+
+/// The comment for a module the base turned off.
+fn base_turned_off_line(name: &str) -> String {
+    format!(
+        "# Module {name} is not loaded: this base turned its own {name} off, so semodule -i \
+         would install it turned off."
+    )
+}
+
+/// The comment for a module whose text redaction changed.
+fn redacted_line(name: &str) -> String {
+    format!(
+        "# Module {name} is not loaded: redaction changed its text. semodule -c -E {name} on \
+         the host writes it."
+    )
+}
+
+/// `semodule -i` naming each staged file, in the order given.
+fn semodule_install(names: &[&str]) -> String {
+    let files: Vec<String> = names
+        .iter()
+        .map(|n| format!("/tmp/selinux-modules/{n}.cil"))
+        .collect();
+    format!("semodule -i {}", files.join(" "))
+}
+
+/// The files `write_selinux_modules` stages for `snap`, by path under the
+/// export root, with their bytes.
+fn staged_modules(snap: &InspectionSnapshot) -> Vec<(String, Vec<u8>)> {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    write_selinux_modules(snap, dir.path()).expect("staging");
+    staged_under(dir.path())
+}
+
+/// Every file under `<root>/selinux/modules`, sorted.
+fn staged_under(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let modules = root.join("selinux/modules");
+    let Ok(entries) = std::fs::read_dir(&modules) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, Vec<u8>)> = entries
+        .map(|e| {
+            let path = e.expect("an entry").path();
+            let rel = path
+                .strip_prefix(root)
+                .expect("under the root")
+                .to_string_lossy()
+                .into_owned();
+            (rel, std::fs::read(&path).expect("readable"))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Whether any instruction line of the section holds `needle`.
+fn in_instruction(snap: &InspectionSnapshot, needle: &str) -> bool {
+    section(snap)
+        .iter()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .any(|l| l.contains(needle))
+}
+
+#[test]
+fn modules_staged_and_loaded() {
+    const ZETA: &str = "(type zeta_t)\n(typeattributeset domain (zeta_t))\n";
+    const ALPHA: &str = "(type alpha_t)\n";
+    let snap = on_gate_b_base(|snap| {
+        let sel = snap.selinux.as_mut().unwrap();
+        sel.mode = SelinuxModes::Host(HostSelinuxMode {
+            configured: Some(SelinuxMode::Permissive),
+            policy_type: Some("targeted".into()),
+            ..Default::default()
+        });
+        sel.custom_modules = vec![
+            permissive_module("alpha", ALPHA),
+            permissive_module("zeta", ZETA),
+        ];
+        sel.boolean_overrides = vec![boolean("httpd_can_network_connect", true)];
+    });
+
+    // Part 1, part 2 naming each file in name order, then the rm, then
+    // part 3.
+    assert_eq!(
+        commands(&snap),
+        vec![
+            "sed -i 's/^SELINUX=.*/SELINUX=permissive/' /etc/selinux/config".to_string(),
+            semodule_install(&["alpha", "zeta"]),
+            MODULES_RM.to_string(),
+            "setsebool -P httpd_can_network_connect=on".to_string(),
+        ],
+        "{}",
+        text(&snap)
+    );
+    // The one COPY sits directly before the RUN.
+    let lines = section(&snap);
+    let run_at = lines
+        .iter()
+        .position(|l| l.starts_with("RUN "))
+        .expect("a RUN");
+    assert_eq!(lines[run_at - 1], MODULES_COPY, "{}", text(&snap));
+    assert_eq!(
+        lines.iter().filter(|l| l.starts_with("COPY ")).count(),
+        1,
+        "{}",
+        text(&snap)
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("# SELinux settings from the source host")),
+        "the local policy paragraph:\n{}",
+        text(&snap)
+    );
+    // No module is named as not carried.
+    assert!(!text(&snap).contains("not carried"), "{}", text(&snap));
+
+    // The scan's export stages each file byte-equal to the snapshot's CIL.
+    let expected = vec![
+        (
+            "selinux/modules/alpha.cil".to_string(),
+            ALPHA.as_bytes().to_vec(),
+        ),
+        (
+            "selinux/modules/zeta.cil".to_string(),
+            ZETA.as_bytes().to_vec(),
+        ),
+    ];
+    let out = tempfile::tempdir().expect("a temp dir");
+    render_all(&snap, &RenderContext { target: None }, out.path()).expect("render");
+    assert_eq!(staged_under(out.path()), expected);
+    let containerfile =
+        std::fs::read_to_string(out.path().join("Containerfile")).expect("a Containerfile");
+    assert!(
+        containerfile.lines().any(|l| l == MODULES_COPY),
+        "{containerfile}"
+    );
+
+    // No module, no COPY and no staged directory.
+    let none = on_gate_b_base(|snap| {
+        snap.selinux.as_mut().unwrap().boolean_overrides =
+            vec![boolean("httpd_can_network_connect", true)];
+    });
+    assert!(policy_run(&none).copy.is_none());
+    assert!(staged_modules(&none).is_empty());
+}
+
+#[test]
+fn inventory_collision_not_carried() {
+    const HOST_CIL: &str = "(type myapp_t)\n";
+    const PERMISSIVE_HTTPD: &str = "(typepermissive httpd_t)";
+    const NOT_PERMISSIVE_HTTPD: &str = "(typepermissive httpd_t)\n(type extra_t)\n";
+    let local = |cil: &str| BaseModule::Local(CilDigest::of(cil));
+
+    // (case, host module name, host CIL, base entry, expected comment)
+    let cases: Vec<(&str, &str, &str, BaseModule, String)> = vec![
+        (
+            "other CIL",
+            "myapp",
+            HOST_CIL,
+            local("(type other_t)\n"),
+            base_holds_other_line("myapp"),
+        ),
+        (
+            "base permissive domain, host not",
+            "permissive_httpd_t",
+            NOT_PERMISSIVE_HTTPD,
+            local(PERMISSIVE_HTTPD),
+            base_holds_other_line("permissive_httpd_t"),
+        ),
+        (
+            "host permissive domain, base not",
+            "permissive_httpd_t",
+            PERMISSIVE_HTTPD,
+            local(NOT_PERMISSIVE_HTTPD),
+            base_holds_other_line("permissive_httpd_t"),
+        ),
+        (
+            "generated extra_varrun at 400, host's at 500",
+            "extra_varrun",
+            "(type host_varrun_t)\n",
+            local("(type base_varrun_t)\n"),
+            base_holds_other_line("extra_varrun"),
+        ),
+        (
+            "base turned it off",
+            "myapp",
+            HOST_CIL,
+            BaseModule::Disabled,
+            base_turned_off_line("myapp"),
+        ),
+    ];
+    for (case, name, cil, entry, comment) in cases {
+        let snap = on_gate_b_base(|snap| {
+            snap.selinux.as_mut().unwrap().custom_modules = vec![permissive_module(name, cil)];
+            base(snap).modules.insert(name.into(), entry.clone());
+        });
+        let lines = section(&snap);
+        assert!(lines.contains(&comment), "{case}:\n{}", text(&snap));
+        assert!(commands(&snap).is_empty(), "{case}:\n{}", text(&snap));
+        assert!(!in_instruction(&snap, "semodule"), "{case}");
+        assert!(!in_instruction(&snap, "semanage permissive"), "{case}");
+        assert!(policy_run(&snap).copy.is_none(), "{case}");
+        assert!(staged_modules(&snap).is_empty(), "{case}");
+        let expected_row = match entry {
+            BaseModule::Disabled => SelinuxRow::ModuleBaseTurnedOff { name: name.into() },
+            BaseModule::Local(_) => SelinuxRow::ModuleBaseHoldsOther { name: name.into() },
+        };
+        assert_eq!(rows(&snap), vec![expected_row], "{case}");
+    }
+
+    // Same name and same CIL, a module or a permissive domain: nothing
+    // written, a row.
+    for (name, cil) in [
+        ("myapp", HOST_CIL),
+        ("permissive_httpd_t", PERMISSIVE_HTTPD),
+    ] {
+        let snap = on_gate_b_base(|snap| {
+            snap.selinux.as_mut().unwrap().custom_modules = vec![permissive_module(name, cil)];
+            base(snap).modules.insert(name.into(), local(cil));
+        });
+        assert!(section(&snap).is_empty(), "{name}:\n{}", text(&snap));
+        assert!(staged_modules(&snap).is_empty(), "{name}");
+        assert_eq!(
+            rows(&snap),
+            vec![SelinuxRow::BaseHoldsModule { name: name.into() }],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn redacted_module_not_loaded() {
+    // (case, CIL, `redacted`)
+    let cases = [
+        (
+            "numbered token",
+            "(type a_t)\n; password=REDACTED_PASSWORD_1\n",
+            true,
+        ),
+        (
+            "URL mask only",
+            "(type a_t)\n; https://deploy:[REDACTED]@repo.example.com\n",
+            true,
+        ),
+        (
+            "imported, numbered token",
+            "(type a_t)\n; password=REDACTED_PASSWORD_1\n",
+            false,
+        ),
+        (
+            "imported, URL mask",
+            "(type a_t)\n; https://deploy:[REDACTED]@repo.example.com\n",
+            false,
+        ),
+    ];
+    for (case, cil, redacted) in cases {
+        let snap = on_gate_b_base(|snap| {
+            snap.selinux.as_mut().unwrap().custom_modules = vec![LocalModule {
+                redacted,
+                ..permissive_module("myapp", cil)
+            }];
+        });
+        assert!(
+            section(&snap).contains(&redacted_line("myapp")),
+            "{case}:\n{}",
+            text(&snap)
+        );
+        assert!(!in_instruction(&snap, "semodule"), "{case}");
+        assert!(policy_run(&snap).copy.is_none(), "{case}");
+        assert!(staged_modules(&snap).is_empty(), "{case}");
+        assert_eq!(
+            rows(&snap),
+            vec![SelinuxRow::ModuleRedacted {
+                name: "myapp".into()
+            }],
+            "{case}"
+        );
+    }
+
+    // A fleet conflict with a redacted variant is a redaction, not a
+    // conflict: per-host token numbers make variants differ even from one
+    // source.
+    let snap = on_gate_b_base(|snap| {
+        snap.selinux.as_mut().unwrap().module_conflicts = vec![SelinuxModuleConflict {
+            name: ModuleName::try_from("myapp".to_string()).unwrap(),
+            variants: vec![
+                ModuleVariant {
+                    digest: CilDigest::of("(type a_t)\n; REDACTED_PASSWORD_1\n"),
+                    hosts: vec!["web1".into()],
+                    redacted: true,
+                },
+                ModuleVariant {
+                    digest: CilDigest::of("(type a_t)\n; REDACTED_PASSWORD_2\n"),
+                    hosts: vec!["web2".into()],
+                    redacted: true,
+                },
+            ],
+        }];
+    });
+    let lines = section(&snap);
+    assert!(lines.contains(&redacted_line("myapp")), "{}", text(&snap));
+    assert!(
+        !lines.iter().any(|l| l.starts_with("# FIXME: module myapp")),
+        "{}",
+        text(&snap)
+    );
+    assert!(staged_modules(&snap).is_empty());
+    assert_eq!(
+        rows(&snap),
+        vec![SelinuxRow::ModuleRedacted {
+            name: "myapp".into()
+        }]
+    );
+}
+
+#[test]
+fn fleet_module_conflict_fixme() {
+    let snap = on_gate_b_base(|snap| {
+        snap.selinux.as_mut().unwrap().module_conflicts = vec![SelinuxModuleConflict {
+            name: ModuleName::try_from("myapp".to_string()).unwrap(),
+            variants: vec![
+                ModuleVariant {
+                    digest: CilDigest::of("(type a_t)\n"),
+                    hosts: vec!["web1".into(), "web2".into()],
+                    redacted: false,
+                },
+                ModuleVariant {
+                    digest: CilDigest::of("(type b_t)\n"),
+                    hosts: vec!["web3".into()],
+                    redacted: false,
+                },
+            ],
+        }];
+    });
+    assert!(
+        section(&snap).contains(
+            &"# FIXME: module myapp differs across hosts, not carried: one version on web1, \
+              web2; another on web3"
+                .to_string()
+        ),
+        "{}",
+        text(&snap)
+    );
+    assert!(commands(&snap).is_empty(), "{}", text(&snap));
+    assert!(policy_run(&snap).copy.is_none());
+    assert!(staged_modules(&snap).is_empty());
+    assert_eq!(
+        rows(&snap),
+        vec![SelinuxRow::ModuleConflict {
+            name: "myapp".into(),
+            hosts: vec![vec!["web1".into(), "web2".into()], vec!["web3".into()]],
+        }]
+    );
+}
+
+#[test]
+fn permissive_effects_sentences() {
+    let snap = on_gate_b_base(|snap| {
+        snap.selinux.as_mut().unwrap().custom_modules =
+            vec![permissive_module("myperm", "(typepermissive sshd_t)")];
+    });
+    assert_eq!(
+        commands(&snap),
+        vec![semodule_install(&["myperm"]), MODULES_RM.into()]
+    );
+    assert!(
+        section(&snap).contains(&"# Module myperm also makes sshd_t permissive.".to_string()),
+        "{}",
+        text(&snap)
+    );
+    assert!(!in_instruction(&snap, "semanage permissive"));
+    assert_eq!(
+        rows(&snap),
+        vec![SelinuxRow::ModulePermissiveEffects {
+            name: "myperm".into(),
+            types: vec!["sshd_t".into()],
+            hosts: Vec::new(),
+        }]
+    );
+
+    // A nested `typepermissive`: the not-resolved sentence and row, no type
+    // named.
+    let nested = on_gate_b_base(|snap| {
+        snap.selinux.as_mut().unwrap().custom_modules = vec![permissive_module(
+            "healthd",
+            "(block healthd (type process) (typepermissive process))",
+        )];
+    });
+    assert_eq!(
+        commands(&nested),
+        vec![semodule_install(&["healthd"]), MODULES_RM.into()]
+    );
+    assert!(
+        lines_contain(
+            &section(&nested),
+            &[
+                "# Module healthd has typepermissive statements inside other statements;",
+                "# which domains they make permissive was not worked out, so read them.",
+            ]
+        ),
+        "{}",
+        text(&nested)
+    );
+    assert!(!text(&nested).contains("also makes"), "{}", text(&nested));
+    assert_eq!(
+        rows(&nested),
+        vec![SelinuxRow::ModulePermissiveUnresolved {
+            name: "healthd".into(),
+            hosts: Vec::new(),
+        }]
+    );
+}
+
+#[test]
+fn unsafe_permissive_type_loads_as_module() {
+    for (name, cil) in [
+        ("permissive_-x", "(typepermissive -x)"),
+        ("permissive_9x", "(typepermissive 9x)"),
+    ] {
+        let snap = on_gate_b_base(|snap| {
+            snap.selinux.as_mut().unwrap().custom_modules = vec![permissive_module(name, cil)];
+        });
+        assert_eq!(
+            commands(&snap),
+            vec![semodule_install(&[name]), MODULES_RM.into()],
+            "{name}:\n{}",
+            text(&snap)
+        );
+        assert_eq!(
+            staged_modules(&snap),
+            vec![(
+                format!("selinux/modules/{name}.cil"),
+                cil.as_bytes().to_vec()
+            )],
+            "{name}"
+        );
+        assert!(!in_instruction(&snap, "semanage permissive"), "{name}");
+        // The type stands in no instruction as an operand of its own; it is
+        // part of the module's file name only.
+        let type_ = name.trim_start_matches("permissive_");
+        for line in section(&snap)
+            .iter()
+            .filter(|l| !l.trim_start().starts_with('#'))
+        {
+            assert!(
+                !line.split_whitespace().any(|word| word == type_),
+                "{name}: {line:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn disabled_modules_unchanged() {
+    let snap = on_gate_b_base(|snap| {
+        snap.selinux.as_mut().unwrap().disabled_modules = vec![
+            DisabledModule {
+                name: "apache".into(),
+                origin: ModuleOrigin::Packaged,
+            },
+            DisabledModule {
+                name: "oldapp".into(),
+                origin: ModuleOrigin::Local,
+            },
+        ];
+    });
+    assert_eq!(
+        section(&snap),
+        vec![
+            "# FIXME: 2 SELinux policy module(s) disabled on the host with `semodule -d`, not \
+             carried: apache, oldapp",
+            "# Custom, so install it first (`semodule -c -E <name>` on the host writes \
+             <name>.cil): oldapp",
+            "# RUN semodule -d apache -d oldapp",
+        ],
+        "{}",
+        text(&snap)
+    );
+    assert!(policy_run(&snap).copy.is_none());
 }

@@ -675,6 +675,10 @@ pub struct ModuleVariant {
     pub digest: CilDigest,
     /// The hosts holding it, sorted.
     pub hosts: Vec<String>,
+    /// Redaction changed the variant's text on some host. Per-host token
+    /// numbers make redacted copies of one module differ, so the render
+    /// reports such a conflict as a redaction.
+    pub redacted: bool,
 }
 
 /// Where a module turned off with `semodule -d` is installed in the
@@ -989,6 +993,7 @@ mod tests {
                 variants: vec![ModuleVariant {
                     digest: CilDigest::of("(type otherapp_t)\n"),
                     hosts: vec!["host-a".to_string()],
+                    redacted: false,
                 }],
             }],
             disabled_modules: vec![DisabledModule {

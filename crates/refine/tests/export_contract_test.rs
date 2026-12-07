@@ -1818,3 +1818,63 @@ fn excluding_one_same_name_binary_changes_only_its_export() {
     b.disposition = before_items[1].disposition.clone();
     assert_eq!(b, before_items[1], "only /opt/b/tool's disposition changed");
 }
+
+/// A hand-built SELinux module is staged at `selinux/modules/<name>.cil`
+/// byte-equal to the snapshot's CIL in refine's download and in the scan's
+/// export, and the download's Containerfile copies it in and loads it
+/// (SELinux mode and policy spec § 7.2 "Modules").
+#[test]
+fn export_stages_selinux_modules() {
+    use inspectah_core::types::selinux::{LocalModule, ModuleName, SelinuxSection};
+
+    const CIL: &str = "(type myapp_t)\n(typeattributeset domain (myapp_t))\n";
+    const MEMBER: &str = "selinux/modules/myapp.cil";
+    let mut snap = test_snapshot();
+    snap.selinux = Some(SelinuxSection {
+        custom_modules: vec![LocalModule {
+            name: ModuleName::try_from("myapp".to_string()).unwrap(),
+            cil: CIL.into(),
+            redacted: false,
+            aggregate: None,
+        }],
+        ..Default::default()
+    });
+
+    let session = RefineSession::new(snap.clone());
+    let tempdir = tempfile::tempdir().unwrap();
+    let tarball_path = tempdir.path().join("output.tar.gz");
+    session
+        .export_plan(session.generation())
+        .expect("the generation matches")
+        .render(&tarball_path)
+        .unwrap();
+    assert_eq!(
+        tarball_read_file(&tarball_path, MEMBER).as_deref(),
+        Some(CIL)
+    );
+    let containerfile = tarball_read_file(&tarball_path, "Containerfile").unwrap();
+    assert!(
+        containerfile
+            .lines()
+            .any(|l| l == "COPY selinux/modules/ /tmp/selinux-modules/"),
+        "{containerfile}"
+    );
+    assert!(
+        containerfile
+            .lines()
+            .any(|l| l == "RUN semodule -i /tmp/selinux-modules/myapp.cil \\"),
+        "{containerfile}"
+    );
+
+    let scan = tempfile::tempdir().unwrap();
+    inspectah_pipeline::render::render_all(
+        &snap,
+        &inspectah_core::traits::renderer::RenderContext { target: None },
+        scan.path(),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(scan.path().join(MEMBER)).unwrap(),
+        CIL
+    );
+}

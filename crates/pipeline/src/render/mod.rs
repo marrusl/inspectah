@@ -168,6 +168,10 @@ pub fn render_all(
     //     repositories.
     sysusers::write_sysusers_files(snap, &no_uploads, output_dir)?;
 
+    // 8g'. selinux/modules/: the module files the policy RUN copies in
+    //     and loads.
+    selinux::write_selinux_modules(snap, output_dir)?;
+
     // 8h. Each directory staged under config/, drop-ins/ and base-links/
     //     gets its final mode, once nothing more is written below it.
     configtree::set_staged_directory_modes(snap, output_dir, &no_uploads)?;

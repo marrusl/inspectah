@@ -905,6 +905,15 @@ fn render_system_config_sections(
     render_fcontext_rules(snap, lines);
 }
 
+/// `; on <hosts>` naming a fleet's hosts, or nothing for a single host.
+fn hosts_suffix(hosts: &[String]) -> String {
+    if hosts.is_empty() {
+        String::new()
+    } else {
+        format!("; on {}", md_code(&hosts.join(", ")))
+    }
+}
+
 /// One audit row for a setting the policy `RUN` leaves out, or a base fact
 /// it does not act on (SELinux mode and policy spec § 7.2, § 7.4).
 fn selinux_policy_row(row: &selinux::SelinuxRow) -> String {
@@ -955,6 +964,50 @@ fn selinux_policy_row(row: &selinux::SelinuxRow) -> String {
         SelinuxRow::BaseLabelRules { count } => format!(
             "- **Base file context rules:** this base has {count} local label rule(s) of its \
              own; where one and a carried rule match the same path, which wins was not planned"
+        ),
+        SelinuxRow::BaseHoldsModule { name } => format!(
+            "- **SELinux module the base already has:** {}; not written",
+            md_code(name)
+        ),
+        SelinuxRow::ModuleBaseHoldsOther { name } => format!(
+            "- **SELinux module not carried:** {}; this base has its own module of that name, \
+             which semodule -i would replace without an error",
+            md_code(name)
+        ),
+        SelinuxRow::ModuleBaseTurnedOff { name } => format!(
+            "- **SELinux module not carried:** {}; this base turned its own module of that name \
+             off, so semodule -i would install it turned off",
+            md_code(name)
+        ),
+        SelinuxRow::ModuleRedacted { name } => format!(
+            "- **SELinux module not carried:** {}; redaction changed its text, and {} on the \
+             host writes it",
+            md_code(name),
+            md_code(&format!("semodule -c -E {name}"))
+        ),
+        SelinuxRow::ModuleConflict { name, hosts } => {
+            let groups: Vec<String> = hosts
+                .iter()
+                .map(|group| md_code(&group.join(", ")))
+                .collect();
+            format!(
+                "- **SELinux module not carried:** {}; the hosts hold different versions, one \
+                 per group: {}",
+                md_code(name),
+                groups.join("; ")
+            )
+        }
+        SelinuxRow::ModulePermissiveEffects { name, types, hosts } => format!(
+            "- **SELinux module makes domains permissive:** {} also makes {} permissive{}",
+            md_code(name),
+            md_code(&types.join(", ")),
+            hosts_suffix(hosts)
+        ),
+        SelinuxRow::ModulePermissiveUnresolved { name, hosts } => format!(
+            "- **SELinux module with nested typepermissive:** {}; which domains it makes \
+             permissive was not worked out, so read it{}",
+            md_code(name),
+            hosts_suffix(hosts)
         ),
     }
 }

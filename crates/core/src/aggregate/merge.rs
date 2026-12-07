@@ -3284,7 +3284,8 @@ struct ModuleCopy {
 /// feed one map of name to digest to hosts. A name with one digest is a
 /// module, carried once with its hosts; a name with more is a conflict
 /// with every variant, and is not carried. `redacted` holds for a merged
-/// module when it held on any input. Since a conflict's variants keep
+/// module or a variant when it held on any input, a conflict's variant
+/// included. Since a conflict's variants keep
 /// their hosts, `merge(merge(a, b), c)` gives what merging `a`, `b` and
 /// `c` directly gives. Both lists are in name order.
 ///
@@ -3322,6 +3323,7 @@ pub fn merge_selinux_modules(
             for variant in &conflict.variants {
                 let copy = digests.entry(variant.digest.clone()).or_default();
                 copy.hosts.extend(variant.hosts.iter().cloned());
+                copy.redacted |= variant.redacted;
             }
         }
     }
@@ -3371,6 +3373,7 @@ pub fn merge_selinux_modules(
                 .map(|(digest, copy)| ModuleVariant {
                     digest,
                     hosts: copy.hosts.into_iter().collect(),
+                    redacted: copy.redacted,
                 })
                 .collect(),
         });

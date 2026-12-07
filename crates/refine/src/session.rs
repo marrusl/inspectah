@@ -5748,6 +5748,10 @@ pub fn render_refine_export(
     inspectah_pipeline::render::sysusers::write_sysusers_files(snap, &verified, out)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
+    // 2g'. Stage the module files the policy RUN copies in and loads.
+    inspectah_pipeline::render::selinux::write_selinux_modules(snap, out)
+        .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
+
     // 2h. Each directory staged under config/, drop-ins/ and base-links/
     //     gets its final mode, once nothing more is written below it, as
     //     the scan's render sets it.

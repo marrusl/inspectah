@@ -2732,14 +2732,55 @@ mod module_merge {
             ModuleVariant {
                 digest: CilDigest::of(V1),
                 hosts: hosts(&["h2", "h3"]),
+                redacted: false,
             },
             ModuleVariant {
                 digest: CilDigest::of(V2),
                 hosts: hosts(&["h1"]),
+                redacted: false,
             },
         ];
         expected.sort_by(|a, b| a.digest.cmp(&b.digest));
         assert_eq!(conflicts[0].variants, expected);
+    }
+
+    /// A conflict keeps whether a variant was redacted, so the render can
+    /// report it as a redaction, and an aggregate merged again keeps it.
+    #[test]
+    fn module_conflict_variant_keeps_redacted() {
+        let redacted = |cil: &str| LocalModule {
+            redacted: true,
+            ..module("myapp", cil)
+        };
+        let a = host(vec![redacted("(type a_t)\n; REDACTED_PASSWORD_1\n")]);
+        let b = host(vec![module("myapp", "(type a_t)\n")]);
+        let c = host(vec![module("myapp", "(type c_t)\n")]);
+        let flags = |section: &SelinuxSection| -> Vec<(Vec<String>, bool)> {
+            let mut flags: Vec<(Vec<String>, bool)> = section.module_conflicts[0]
+                .variants
+                .iter()
+                .map(|v| (v.hosts.clone(), v.redacted))
+                .collect();
+            flags.sort();
+            flags
+        };
+
+        let ab = merge(vec![a.clone(), b.clone()], &["a", "b"]);
+        assert_eq!(
+            flags(&ab),
+            vec![(hosts(&["a"]), true), (hosts(&["b"]), false)]
+        );
+        let remerged = merge_selinux_modules(&[(None, &ab), (Some("c"), &c)], 3).1;
+        let direct = merge(vec![a, b, c], &["a", "b", "c"]);
+        assert_eq!(remerged, direct.module_conflicts);
+        assert_eq!(
+            flags(&direct),
+            vec![
+                (hosts(&["a"]), true),
+                (hosts(&["b"]), false),
+                (hosts(&["c"]), false)
+            ]
+        );
     }
 
     /// Schema 37's SELinux types serialize and load back equal: the mode
@@ -2782,6 +2823,7 @@ mod module_merge {
         round_trip(&ModuleVariant {
             digest: CilDigest::of(V1),
             hosts: hosts(&["h1", "h2"]),
+            redacted: true,
         });
     }
 }

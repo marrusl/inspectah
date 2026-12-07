@@ -3,23 +3,26 @@
 //! The scan reads the base image's SELinux store as well as the host's,
 //! so the render decides everything once and writes plain lines: the
 //! image's mode ([`mode_lines`]), then one policy `RUN` ([`policy_run`])
-//! holding the host's booleans, file contexts, port labels and permissive
-//! domains that the base does not already hold. The two cases a plain line
+//! holding the host's modules, booleans, file contexts, port labels and
+//! permissive domains that the base does not already hold. The module
+//! files the `RUN` loads are staged by [`write_selinux_modules`]. The two cases a plain line
 //! gets silently wrong (§ 7.2 Hazards) are decided here and written as a
 //! comment instead of the line. [`fcontext_summaries`] gives the audit and
 //! HTML reports the same decisions the Containerfile writes.
 
 use super::advisory::{no_escape, reason_sentence};
 use super::safety::shell_word;
-use inspectah_core::baseline::{BasePath, BaseSelinux, PortLabelKey};
+use inspectah_core::baseline::{BaseModule, BasePath, BaseSelinux, PortLabelKey};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::AggregatePrevalence;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::selinux::{
-    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, LocalModule, ModuleOrigin,
-    SelinuxContext, SelinuxMode, SelinuxSection, is_boolean_name, is_module_name,
+    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, LocalModule, ModuleName,
+    ModuleOrigin, SelinuxContext, SelinuxMode, SelinuxModuleConflict, SelinuxSection,
+    is_boolean_name, is_module_name, module_is_redacted,
 };
+use std::path::Path;
 
 /// The image's SELinux mode (SELinux mode and policy spec § 7.1). Decided
 /// once from the snapshot and the base; read by the Containerfile and the
@@ -595,12 +598,161 @@ pub enum SelinuxRow {
     },
     /// The base has `count` local label rules of its own.
     BaseLabelRules { count: usize },
+    /// The base already holds this module with the same CIL.
+    BaseHoldsModule { name: String },
+    /// The base holds a module of this name with other CIL, so it is not
+    /// carried.
+    ModuleBaseHoldsOther { name: String },
+    /// The base turned a module of this name off, so it is not carried.
+    ModuleBaseTurnedOff { name: String },
+    /// Redaction changed the module's text, so it is not carried.
+    ModuleRedacted { name: String },
+    /// A fleet's hosts hold the module with different CIL: the hosts of
+    /// each variant, in the conflict's order.
+    ModuleConflict {
+        name: String,
+        hosts: Vec<Vec<String>>,
+    },
+    /// A carried module whose top-level `typepermissive` statements make
+    /// `types` permissive. `hosts` names a fleet's hosts holding it.
+    ModulePermissiveEffects {
+        name: String,
+        types: Vec<String>,
+        hosts: Vec<String>,
+    },
+    /// A carried module with a `typepermissive` inside another statement,
+    /// whose domain was not resolved.
+    ModulePermissiveUnresolved { name: String, hosts: Vec<String> },
+}
+
+/// Where an export stages the module files the policy `RUN` loads, one
+/// `<name>.cil` each.
+pub const MODULES_EXPORT_DIR: &str = "selinux/modules";
+
+/// Where the `COPY` puts the module files in the build.
+const MODULES_BUILD_DIR: &str = "/tmp/selinux-modules";
+
+/// What the policy `RUN` does with one of the host's local modules (§ 7.2
+/// "Modules"; decisions 19, 20, 26, 27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarriedModule<'a> {
+    /// Staged at `selinux/modules/<name>.cil` and loaded with
+    /// `semodule -i`.
+    Load(&'a LocalModule),
+    /// A permissive domain, written `semanage permissive -a T`, which
+    /// installs the same module.
+    Permissive(&'a str),
+    /// The base already holds the module with the same CIL: nothing is
+    /// written, and the audit report says so.
+    BaseHolds(&'a ModuleName),
+    /// Not staged or loaded: one comment line naming it and why, and an
+    /// audit row.
+    NotCarried {
+        name: &'a ModuleName,
+        why: NotCarriedWhy<'a>,
+    },
+}
+
+/// Why a module is not carried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotCarriedWhy<'a> {
+    /// The base's module of that name has other CIL, which `semodule -i`
+    /// would replace without an error.
+    BaseHoldsOther,
+    /// The base turned its module of that name off, so `semodule -i` would
+    /// install the host's turned off.
+    BaseTurnedOff,
+    /// A fleet's hosts hold different CIL under the name.
+    FleetConflict(&'a SelinuxModuleConflict),
+    /// Its text is not the host's policy ([`module_is_redacted`]), or a
+    /// fleet conflict has a redacted variant: per-host token numbers make
+    /// redacted copies of one module differ.
+    Redacted,
+}
+
+/// Every module the snapshot names, its custom modules then its fleet
+/// conflicts, each in the snapshot's order, with what the policy `RUN` does
+/// with it.
+///
+/// The base inventory checks run first, on the name the image would
+/// install, whether that is a permissive domain or not (decision 20):
+/// only a module that passes them becomes a `semanage permissive -a` or a
+/// `semodule -i`. A module laid out like a permissive domain whose type is
+/// no CIL name is loaded with `semodule -i` under its own name.
+pub fn carried_modules(snap: &InspectionSnapshot) -> Vec<CarriedModule<'_>> {
+    let Some(sel) = snap.selinux.as_ref() else {
+        return Vec::new();
+    };
+    let base = snap.baseline.as_ref().map(|b| &b.selinux.modules);
+    let mut carried: Vec<CarriedModule<'_>> = sel
+        .custom_modules
+        .iter()
+        .map(
+            |module| match base.and_then(|base| base.get(module.name.as_str())) {
+                Some(BaseModule::Local(digest)) if *digest == module.digest() => {
+                    CarriedModule::BaseHolds(&module.name)
+                }
+                Some(BaseModule::Local(_)) => not_carried(module, NotCarriedWhy::BaseHoldsOther),
+                Some(BaseModule::Disabled) => not_carried(module, NotCarriedWhy::BaseTurnedOff),
+                None if module_is_redacted(module) => not_carried(module, NotCarriedWhy::Redacted),
+                None => match module.permissive_type() {
+                    Some(domain) => CarriedModule::Permissive(domain),
+                    None => CarriedModule::Load(module),
+                },
+            },
+        )
+        .collect();
+    carried.extend(sel.module_conflicts.iter().map(|conflict| {
+        let why = if conflict.variants.iter().any(|v| v.redacted) {
+            NotCarriedWhy::Redacted
+        } else {
+            NotCarriedWhy::FleetConflict(conflict)
+        };
+        CarriedModule::NotCarried {
+            name: &conflict.name,
+            why,
+        }
+    }));
+    carried
+}
+
+fn not_carried<'a>(module: &'a LocalModule, why: NotCarriedWhy<'a>) -> CarriedModule<'a> {
+    CarriedModule::NotCarried {
+        name: &module.name,
+        why,
+    }
+}
+
+/// Stage `selinux/modules/<name>.cil` under `out` for every module the
+/// policy `RUN` loads, holding the snapshot's CIL as it is. Both exports
+/// call this, so the files the `COPY` names are the same in each.
+///
+/// A [`ModuleName`] holds no `/` and never starts with `.`, so each file
+/// stays in the directory.
+pub fn write_selinux_modules(snap: &InspectionSnapshot, out: &Path) -> std::io::Result<()> {
+    let loaded: Vec<&LocalModule> = carried_modules(snap)
+        .into_iter()
+        .filter_map(|carried| match carried {
+            CarriedModule::Load(module) => Some(module),
+            _ => None,
+        })
+        .collect();
+    if loaded.is_empty() {
+        return Ok(());
+    }
+    let dir = out.join(MODULES_EXPORT_DIR);
+    std::fs::create_dir_all(&dir)?;
+    for module in loaded {
+        std::fs::write(dir.join(format!("{}.cil", module.name)), &module.cil)?;
+    }
+    Ok(())
 }
 
 /// The policy `RUN` for this snapshot and base (§ 7.2): the mode `sed`
-/// first, then booleans, equivalences, label rules, port labels and
-/// permissive domains, each part only when it has something to say, with
-/// the comments § 7.3 puts above it.
+/// first, then modules, booleans, equivalences, label rules, port labels
+/// and permissive domains, each part only when it has something to say,
+/// with the comments § 7.3 puts above it and the module files' `COPY`
+/// directly before it.
 pub fn policy_run(snap: &InspectionSnapshot) -> PolicyRun {
     let mode = mode_lines(snap, image_mode(snap));
     let policy = local_policy(snap);
@@ -623,9 +775,20 @@ pub fn policy_run(snap: &InspectionSnapshot) -> PolicyRun {
         ));
         comments.push("# instead of blocking them. Delete its line to enforce it.".into());
     }
+    comments.extend(policy.module_sentences);
     comments.extend(policy.notes);
 
     let mut commands: Vec<String> = mode.sed.into_iter().collect();
+    let copy = (!policy.modules.is_empty()).then(|| {
+        let files: Vec<String> = policy
+            .modules
+            .iter()
+            .map(|name| format!("{MODULES_BUILD_DIR}/{name}.cil"))
+            .collect();
+        commands.push(format!("semodule -i {}", files.join(" ")));
+        commands.push(format!("rm -rf {MODULES_BUILD_DIR}"));
+        format!("COPY {MODULES_EXPORT_DIR}/ {MODULES_BUILD_DIR}/")
+    });
     if !policy.booleans.is_empty() {
         commands.push(format!("setsebool -P {}", policy.booleans.join(" ")));
     }
@@ -641,7 +804,7 @@ pub fn policy_run(snap: &InspectionSnapshot) -> PolicyRun {
 
     PolicyRun {
         comments,
-        copy: None,
+        copy,
         commands,
         audit_rows: policy.rows,
     }
@@ -657,6 +820,11 @@ fn is_fleet(snap: &InspectionSnapshot) -> bool {
 /// The host's local policy as the policy `RUN` writes it, parts 2 to 7.
 #[derive(Debug, Default)]
 struct LocalPolicy {
+    /// The names of the modules `semodule -i` loads, in name order.
+    modules: Vec<String>,
+    /// § 7.3's sentences on the `typepermissive` statements of loaded
+    /// modules.
+    module_sentences: Vec<String>,
     /// `name=on|off`, for one `setsebool -P`.
     booleans: Vec<String>,
     /// `semanage fcontext -a -e` commands, the render's `/srv` one first.
@@ -685,10 +853,11 @@ impl LocalPolicy {
             && self.permissive.is_empty())
     }
 
-    /// Whether the `RUN` sets a boolean, file context or port label: what
-    /// the local policy paragraph is about.
+    /// Whether the `RUN` loads a module or sets a boolean, file context or
+    /// port label: what the local policy paragraph is about.
     fn carries_settings(&self) -> bool {
-        !(self.booleans.is_empty()
+        !(self.modules.is_empty()
+            && self.booleans.is_empty()
             && self.equivalences.is_empty()
             && self.labels.is_empty()
             && self.ports.is_empty())
@@ -702,65 +871,125 @@ fn local_policy(snap: &InspectionSnapshot) -> LocalPolicy {
     };
     let base = snap.baseline.as_ref().map(|b| &b.selinux);
 
-    module_notes(sel, &mut out.notes);
+    modules(snap, &mut out);
+    disabled_module_notes(sel, &mut out.notes);
     booleans(sel, base, &mut out);
     fcontexts(snap, sel, base, &mut out);
     ports(sel, base, &mut out);
-    out.permissive = sel
-        .custom_modules
-        .iter()
-        .filter_map(|m| m.permissive_type().map(String::from))
-        .collect();
     out
 }
 
-/// The prefix of the module `semanage permissive -a T` writes.
-const PERMISSIVE_MODULE_PREFIX: &str = "permissive_";
-
-/// The CIL statement that makes a domain permissive.
-const TYPEPERMISSIVE: &str = "typepermissive";
-
-/// Whether `module` is laid out like the one `semanage permissive -a T`
-/// writes, `permissive_T` holding exactly `(typepermissive T)`, but `T` is
-/// no CIL name, so it is not a permissive domain (decision 20, § 7.2
-/// Command safety). It gets no `semanage permissive` line and no FIXME;
-/// loading it with `semodule -i` under its own name is not written yet.
-fn permissive_layout_without_domain(module: &LocalModule) -> bool {
-    module.permissive_type().is_none()
-        && module
-            .name
-            .as_str()
-            .strip_prefix(PERMISSIVE_MODULE_PREFIX)
-            .is_some_and(|type_| module.cil.trim() == format!("({TYPEPERMISSIVE} {type_})"))
+/// Part 2 and part 7's modules ([`carried_modules`]): the names to load,
+/// the permissive domains, and a comment line and audit row for each
+/// module not carried; a carried module's `typepermissive` statements get
+/// § 7.3's sentences.
+fn modules(snap: &InspectionSnapshot, out: &mut LocalPolicy) {
+    for carried in carried_modules(snap) {
+        match carried {
+            CarriedModule::Load(module) => {
+                out.modules.push(module.name.to_string());
+                permissive_effect_notes(module, out);
+            }
+            CarriedModule::Permissive(domain) => out.permissive.push(domain.to_string()),
+            CarriedModule::BaseHolds(name) => out.rows.push(SelinuxRow::BaseHoldsModule {
+                name: name.to_string(),
+            }),
+            CarriedModule::NotCarried { name, why } => {
+                let (line, row) = not_carried_note(name, why);
+                out.notes.push(line);
+                out.rows.push(row);
+            }
+        }
+    }
+    out.modules.sort();
 }
 
-/// The modules this render does not carry: every custom module that is
-/// neither a permissive domain nor laid out like one
-/// ([`permissive_layout_without_domain`]), and those turned off with
-/// `semodule -d`.
-fn module_notes(sel: &SelinuxSection, notes: &mut Vec<String>) {
-    // Every custom module's name is one libsemanage accepts: `ModuleName`
-    // loads no other, so each can stand in a command suggestion.
-    let custom: Vec<&str> = sel
-        .custom_modules
-        .iter()
-        .filter(|m| m.permissive_type().is_none() && !permissive_layout_without_domain(m))
-        .map(|m| m.name.as_str())
-        .collect();
-    if !custom.is_empty() {
-        notes.push(format!(
-            "# FIXME: {} custom SELinux policy module(s) not carried: {}",
-            custom.len(),
-            custom.join(", ")
-        ));
-        notes.push(
-            "# On the host, `semodule -c -E <name>` writes <name>.cil. Put each file in".into(),
-        );
-        notes.push("# config/selinux/ and uncomment the two lines below.".into());
-        notes.push("# COPY config/selinux/ /tmp/selinux/".into());
-        notes.push("# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/".into());
+/// The comment line and audit row for a module not carried.
+fn not_carried_note(name: &ModuleName, why: NotCarriedWhy<'_>) -> (String, SelinuxRow) {
+    let name_ = name.to_string();
+    match why {
+        NotCarriedWhy::BaseHoldsOther => (
+            format!(
+                "# Module {name} is not loaded: this base has its own {name}, which semodule -i \
+                 would replace without an error."
+            ),
+            SelinuxRow::ModuleBaseHoldsOther { name: name_ },
+        ),
+        NotCarriedWhy::BaseTurnedOff => (
+            format!(
+                "# Module {name} is not loaded: this base turned its own {name} off, so \
+                 semodule -i would install it turned off."
+            ),
+            SelinuxRow::ModuleBaseTurnedOff { name: name_ },
+        ),
+        NotCarriedWhy::Redacted => (
+            format!(
+                "# Module {name} is not loaded: redaction changed its text. semodule -c -E \
+                 {name} on the host writes it."
+            ),
+            SelinuxRow::ModuleRedacted { name: name_ },
+        ),
+        NotCarriedWhy::FleetConflict(conflict) => {
+            let groups: Vec<String> = conflict
+                .variants
+                .iter()
+                .enumerate()
+                .map(|(idx, variant)| {
+                    let which = if idx == 0 { "one version" } else { "another" };
+                    format!("{which} on {}", variant.hosts.join(", "))
+                })
+                .collect();
+            (
+                format!(
+                    "# FIXME: module {name} differs across hosts, not carried: {}",
+                    groups.join("; ")
+                ),
+                SelinuxRow::ModuleConflict {
+                    name: name_,
+                    hosts: conflict.variants.iter().map(|v| v.hosts.clone()).collect(),
+                },
+            )
+        }
     }
+}
 
+/// § 7.3: a loaded module whose `typepermissive` statements make a domain
+/// permissive says so, by type for a top-level statement and as not
+/// resolved for a nested one. The module is carried as it is either way.
+fn permissive_effect_notes(module: &LocalModule, out: &mut LocalPolicy) {
+    let effects = module.permissive_effects();
+    let name = module.name.as_str();
+    let hosts: Vec<String> = module
+        .aggregate
+        .as_ref()
+        .map(|prevalence| prevalence.hosts.clone())
+        .unwrap_or_default();
+    if !effects.types.is_empty() {
+        out.module_sentences.push(format!(
+            "# Module {name} also makes {} permissive.",
+            effects.types.join(", ")
+        ));
+        out.rows.push(SelinuxRow::ModulePermissiveEffects {
+            name: name.to_string(),
+            types: effects.types.iter().map(|t| t.to_string()).collect(),
+            hosts: hosts.clone(),
+        });
+    }
+    if effects.unresolved {
+        out.module_sentences.push(format!(
+            "# Module {name} has typepermissive statements inside other statements;"
+        ));
+        out.module_sentences
+            .push("# which domains they make permissive was not worked out, so read them.".into());
+        out.rows.push(SelinuxRow::ModulePermissiveUnresolved {
+            name: name.to_string(),
+            hosts,
+        });
+    }
+}
+
+/// The modules turned off with `semodule -d` (decision 21: unchanged).
+fn disabled_module_notes(sel: &SelinuxSection, notes: &mut Vec<String>) {
     // Modules turned off with `semodule -d`. Named, with the command
     // commented out rather than run: a module the target's policy does not
     // ship fails the build, disabling a base module changes confinement
