@@ -1,6 +1,6 @@
 ---
 name: selinux-policy-store
-description: Where an SELinux host keeps its local modules, disabled modules and persistent booleans, how semanage.conf's store-root is lexed, why warnings never name the store's path, which module names may reach a command suggestion, and why the collector reads the policy store rather than /etc/selinux/<type> or semanage boolean -l.
+description: Where an SELinux host keeps its local modules (and their CIL), disabled modules, port labels and persistent booleans, what the base's store holds, how semanage.conf's store-root is lexed, why warnings never name the store's path, which module names may reach a command suggestion, and why the collector reads the policy store rather than /etc/selinux/<type> or semanage boolean -l.
 ---
 
 # The SELinux policy store
@@ -101,13 +101,128 @@ also escapes terminators in every comment line. A suggestion is a
 comment, but an operator who uncomments `# RUN semodule -d apache;id`
 runs `id`.
 
-A name at two local priorities is listed once. The snapshot holds names,
-not module content, so the Containerfile cannot carry a module: it names
-each one and comments out the lines that would. `semodule -c -E <name>`
-on the host writes `<name>.cil` from the highest priority, and `semodule
--i /tmp/selinux/*.cil` installs it in a build (both checked in a
-`rhel-bootc:10.3` container, 2026-11-21). An RPM that runs plain
-`semodule -i` in its scriptlet lands at 400 and is reported as local.
+The snapshot holds each local module's CIL (`LocalModule.cil`), so the
+Containerfile carries the module: both export paths stage it at
+`selinux/modules/<name>.cil` and the policy `RUN` loads it with
+`semodule -i`. `ModuleName` deserializes only from a name `is_module_name()`
+accepts, so no other name reaches a file name or a command. Two names that
+differ only in case are two modules to libsemanage and one file on a
+case-insensitive filesystem, so staging opens each file with `create_new`
+and stops the export with an error naming both modules.
+
+### Reading a module's CIL
+
+`collect_custom_modules` walks every priority directory, not only the local
+ones, so it can choose each name's copy in effect before it records
+anything. Of all the copies of one name, at 100, 200 and any local priority,
+the highest priority is the one the policy is built from (source reading,
+libsemanage `semanage_store.c`). A name in `disabled/` has none. Only a copy
+in effect at a local priority, and not generated, is recorded. A local copy
+below the one in effect does nothing on the host, so it is a scan warning
+naming the module and both priorities and is not carried. `semodule -i`
+installs at 400, which sits above the base's own copies at 100 and 200.
+
+`active/modules/<priority>/<name>/cil` is bzip2-compressed by default;
+`bzip-blocksize=0` in `semanage.conf` stores it plain. The collector reads
+the file as bytes through `PolicyStore::join` and decompresses it when it
+starts with the bzip2 magic (`BZh`), so it assumes no tool in the base
+image beyond coreutils. libsemanage keeps a `cil` for every module, whatever
+language it was installed from. The read is capped at
+`MAX_MODULE_CIL_BYTES`, compressed and decompressed; a module over the cap,
+unreadable, or with a name that fails `is_module_name()` is a scan warning
+naming the module and never the store's path.
+
+A module's text goes through the file-content redaction pass
+(`selinux/modules/<name>.cil` is its key). `module_is_redacted` answers for
+staging and the render alike: the flag, or a CIL holding a `REDACTED_<KIND>_<N>`
+token or the URL mask `[REDACTED]`. Such a module is not staged and not
+loaded; a placeholder is not policy, and `[REDACTED]` inside a `filecon`
+path is still a valid regex.
+
+### Permissive domains are modules
+
+`semanage permissive -a T` writes the module `permissive_T` at priority 400,
+whose whole decompressed CIL is `(typepermissive T)`. The render recognizes
+that exact content, trimmed, under the name `permissive_T` with `T` a valid
+CIL name (`LocalModule::permissive_type`), and writes `semanage permissive -a
+T` for it, which stores the same module. Any other module, including a
+hand-named one holding only a `typepermissive`, is loaded with `semodule -i`
+under its own name. A top-level `typepermissive` in a carried module is named
+in the Containerfile comment and the audit report
+(`permissive_effects().types`); one nested in a `block`, `in`, `macro` or
+`optional` may name a scoped type, so it is reported as not resolved. inspectah
+does not evaluate CIL. `semanage permissive -a` on a domain already permissive
+exits 0 with no change; on a type the policy lacks it exits 1.
+
+## Port labels
+
+`semanage port -a` writes `active/ports.local`: `portcon <protocol> <port or
+low-high> <context>` lines. The collector reads that file
+(`collect_port_labels`), so a host without `semanage` still reports its port
+labels. The earlier `chroot semanage port -l -C` reported nothing, silently,
+on such a host (a package-mode RHEL 9 host without `policycoreutils-python-utils`).
+An unreadable file is a scan warning and an absent one means none.
+
+## The base's store
+
+The scan reads the same files in the baseline container, into
+`baseline.selinux` (`BaseSelinux`, `crates/core/src/baseline.rs`), so the
+render can leave out what the base already holds: `booleans.local`,
+`file_contexts.local` and `.subs`, `file_contexts.subs_dist` (the policy's own
+equivalences), `ports.local`, and the module inventory, by name, of every copy
+in effect at a local priority (the generated `extra_varrun` included) and every
+name in `disabled/`. The base's `/etc/selinux/config` goes through
+`parse_selinux_config` in `crates/core/src/selinux_config.rs`, the one parser
+the host and the base share, and the `kargs` of every file in
+`/usr/lib/bootc/kargs.d/*.toml` supply `kernel_args`. A read that fails fails
+the extraction and leaves no `baseline`; an absent file is none, and an absent
+or incomplete config is `None` in the field it would fill.
+
+What the bases hold (measured 2026-12-05): `booleans.local` with
+`virt_use_nfs=1` and `virt_sandbox_use_all_caps=1` (set by `container-selinux`'s
+`%post`) on RHEL 9.8, 9.9 and 10.3; no `file_contexts.local`, `.subs` or
+`ports.local` content; at priority 400 nothing on RHEL 9 and only
+`extra_varrun` on 10.3; nothing in `disabled/`, no file in `kargs.d`;
+`SELINUX=enforcing` and `SELINUXTYPE=targeted`. On all three the store root is
+`/etc/selinux`, and `/var/lib/selinux` does not exist.
+
+Two things differ by minor release, measured on a real host on 2026-12-06:
+
+- **RHEL 10.2's base holds `permissive_rhcd_t`; 10.3's does not.** On 10.2 the
+  `rhc` package adds it in `%post`, so the render leaves a host's `rhcd_t` to
+  the base there; on 10.3 it carries `semanage permissive -a rhcd_t`. Read the
+  base's module inventory, not the packaging, to know what a base holds.
+- **The `enforcing=` the policy loader takes.** With two `enforcing=` on the
+  command line, RHEL 9.8 takes the first and RHEL 10.2 the last. The scan
+  reads each with the loader's rules (`boot_enforcing`, `crates/core/src/cmdline.rs`);
+  when they read differently it records `kernel_enforcing: null` with a scan
+  warning, and the boot mode falls back to the configured mode, then the
+  running one. Identical repeats keep their value.
+
+## Mode and kernel arguments
+
+`HostSelinuxMode` records `SELINUX=` and `SELINUXTYPE=` (from
+`parse_selinux_config`), `selinux=` and `enforcing=` from `/proc/cmdline`
+(`crates/core/src/cmdline.rs`, which parses as the kernel does), and the running
+mode. `booted()` is the one place that reads them as the next boot does. The
+image writes `SELINUX=permissive` with a `sed` on its own `RUN` line ahead of the
+policy `RUN`, so deleting that one line, as the comment says, leaves a valid
+Containerfile; a base whose own `kargs.d` sets `selinux=` or `enforcing=` can
+override it, and the comment says so. The kargs.d file inspectah writes never
+carries `selinux=`, `enforcing=` or `autorelabel` (`KARGS_SELINUX_NAMES`).
+inspectah never writes `SELINUX=disabled`: bootc would then store the derived
+layers unlabeled, and a host could not relabel `/usr`.
+
+Measured on real hosts, 2026-12-06 (RHEL 9.8 and 10.2):
+
+- **auditd keeps AVC records out of the journal.** With auditd running,
+  `journalctl -b -g 'avc: +denied'` finds nothing on either base, so the comment
+  names `ausearch -m AVC -ts boot` only.
+- **Data moved from a `selinux=0` root reads `default_t`, not `unlabeled_t`,**
+  until `restorecon -RF` relabels it.
+- **`/.autorelabel` cannot be created on the image:** the root is a read-only
+  composefs mount, so the stock autorelabel service's failure is swallowed.
+  `restorecon` works on `/etc` and `/var`.
 
 ## Booleans
 
@@ -148,11 +263,12 @@ each side, and the renderer names it in a FIXME instead of emitting both
 commands (host order would pick the value). Agreed booleans stay in
 `boolean_overrides`. A host that names one twice holds the last value.
 
-The renderer emits `RUN setsebool -P <name> on|off` per boolean;
-`setsebool -P` succeeds in a `rhel-bootc:10.3` container (2026-11-21).
-The bootc base image itself carries `virt_use_nfs=1` and
+The renderer writes one `setsebool -P <name>=on|off ...` command in the
+policy `RUN`; `setsebool -P` succeeds in a `rhel-bootc:10.3` container
+(2026-11-21). The bootc base image itself carries `virt_use_nfs=1` and
 `virt_sandbox_use_all_caps=1` in its `booleans.local`, so a RHEL 10 host
-usually lists those too; setting them again is harmless.
+usually lists those too; the render leaves out a boolean the base already
+sets to the same value.
 
 ## Testing
 

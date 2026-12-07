@@ -72,7 +72,7 @@ system did not have the relevant configuration.
 | `unmanaged/` | `--include-unmanaged` was used and `unmanaged_files` has included entries | Files from `/opt`, `/srv`, `/usr/local` not owned by RPM or language packages. Symlinks preserved as tar symlink entries. Findings under `/srv` are bundled here too, but the Containerfile emits no `COPY` for them: it carries a comment block, and `audit-report.md` a note, saying to carry them with your `/var` strategy (restore them into `/var/srv` after deployment, or give them their own mount). |
 | `repoless-packages/` | Repo-less RPMs detected with cached or uploaded `.rpm` files | RPM files for packages with no repository source. Used by `dnf localinstall` in the Containerfile. |
 | `compose/` | `containers.compose_files` has included entries with captured content | Each compose file at its host path, for the Containerfile's compose note. A fleet writes the selected version of each path and keeps the others under `aggregate/variants/`. |
-| `selinux/apply-file-contexts.sh` | `selinux.fcontext_rules` has an included rule that renders as a command | Script that replays the file context rules into the image's policy store. The Containerfile's SELinux block copies it in and runs it once. |
+| `selinux/modules/` | `selinux.custom_modules` has a module the Containerfile loads | One `<name>.cil` file for each hand-built policy module carried into the image, the module's text as the host's policy store held it. The Containerfile copies the directory to `/tmp/selinux-modules/`, installs the files with one `semodule -i` line and deletes the copies. A module the base already holds, one redacted and one that differs across a fleet's hosts are not staged. Two names that differ only in case stop the export with an error naming both. |
 | `verify-base.sh` | The snapshot has a `baseline`, that is, the scan read the base image | Script that checks, once, that the base image in `FROM` still has what the Containerfile relies on: the directories it writes into are not links, and each account an id depends on has that id. A different release prints a note and the build goes on. The Containerfile copies it to `/tmp` and runs it at the end of the package install `RUN`. See [Check the base image](../how-to/build-bootc-image.md#check-the-base-image). |
 | `sysusers/` | The export declares a system account that nothing in the image creates | One `00-<name>.conf` file per account name, holding its `g` and `u` lines at the source host's ids. The Containerfile copies the directory to `/usr/lib/sysusers.d/` and runs `systemd-sysusers` on the files. An aggregate can add `01-<name>.conf` for a user that shares a group's name. A declared account gets the `systemd-sysusers` default shell, not the source host's. See [Stating an account's id](../how-to/build-bootc-image.md#stating-an-accounts-id). |
 
@@ -361,7 +361,7 @@ Same conditions as scan:
 | `aggregate/unmanaged/` | A fleet export only: the aggregate tarball's payload store, carried unchanged, so a re-opened export can select another version. |
 | `repoless-packages/` | Repo-less RPMs detected (cached or uploaded). |
 | `compose/` | Included compose files exist. |
-| `selinux/apply-file-contexts.sh` | An included file context rule renders as a command. |
+| `selinux/modules/` | The Containerfile loads a hand-built policy module, as in scan. |
 | `verify-base.sh` | The projected snapshot has a `baseline`. |
 | `sysusers/` | The export declares a system account that nothing in the image creates, as in scan. |
 

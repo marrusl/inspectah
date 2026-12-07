@@ -204,6 +204,16 @@ impl InspectionSnapshot {
     /// older baseline holds packages only, so a schema-36 payload does not
     /// deserialize at this version; the facts were read in the base's
     /// container at scan time, and only a re-scan records them.
+    ///
+    /// Schema 37 also records the SELinux mode as the facts that decide it
+    /// (`selinux.mode`: the config, kernel arguments and running mode, one
+    /// host's or a fleet's by host name, with `kernel_enforcing` `None` when
+    /// the command line's `enforcing=` values conflict), each hand-built
+    /// module's CIL (`selinux.custom_modules`, with `redacted`, and
+    /// `selinux.module_conflicts` for a fleet's disagreements, each variant
+    /// with its `redacted` flag), `selinux.fips_mode` as `None` when not
+    /// read, and the base's SELinux configuration and local policy store in
+    /// `baseline.selinux`, required whenever `baseline` is present.
     const MIN_SCHEMA: u32 = 37;
 
     /// Loads a snapshot of exactly this schema version.

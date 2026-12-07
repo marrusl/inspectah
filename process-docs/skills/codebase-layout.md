@@ -97,6 +97,8 @@ Each module defines the data model for a snapshot section:
 **Repo ownership:** `crates/core/src/repo_ownership.rs` (`repo_ownership`, who owns each `.repo` file and key; `settle_repo_ownership`, run by the collector, `finish_scan` and `decide_fleet`; `check_repo_ownership`, run at load); `crates/pipeline/src/render/repo_owned.rs` writes the Containerfile lines and export notices about them; refine's `RepoIndex` reads its owner maps from it
 
 **Core helper modules:** `crates/core/src/`
+- `selinux_config.rs`: `parse_selinux_config`, the one reader of `/etc/selinux/config` (`SELINUX=` and `SELINUXTYPE=`, as libselinux reads them) for the scanned host and the base image
+- `cmdline.rs`: the kernel command line parser (`kernel_args`) and the SELinux readings built on it: `last_kernel_switch` for `selinux=`, `policy_loader_enforcing` and `boot_enforcing` for `enforcing=`, which is `Conflicting` when RHEL 9 and 10 would disagree
 - `rpm_filename.rs` — RPM filename parsing (`RpmFilename::parse_untrusted`) and the staged-upload filename allowlist (`validate_staged_name`)
 
 ## Inspectors
@@ -167,7 +169,7 @@ Artifact generators invoked after triage decisions finalized:
 - `baseline_fmt.rs` — Baseline comparison formatting
 - `readme.rs` — Auto-generated README for output directory
 - `advisory.rs`: the reports' advisories and reasons, all text from the catalog: `config_advisories`, `unit_advisories` (every units advisory, stored or computed, the full shadow's with its `FileCarriage` from `staged_writes`), `catalog_label`, `reason_sentence`; `repo_enabling.rs`: repository enablement
-- `selinux.rs` — SELinux file context rule rendering into the staged script `selinux/apply-file-contexts.sh` (`fcontext_script`, `write_fcontext_script`, which both export paths call), and the build-time equivalence table (`selinux_equivalences`)
+- `selinux.rs`: the SELinux section's render decisions. `image_mode` and `mode_lines` (the image's mode and its `sed`), `policy_run` (the comments, the module `COPY` and the one policy `RUN`, with the hazard and base-held decisions and the audit rows), `write_selinux_modules` (stages `selinux/modules/<name>.cil`, which both export paths call), and `fcontext_summaries` for the reports
 - `sysusers.rs`: `sysusers/`, one `00-<name>.conf` per account name the plan declares because nothing else creates it (a fleet's same-named user goes in `01-<name>.conf`); `sysusers_files` gives each file's text and creation step, read by the Containerfile's System Accounts section and `verify-base.sh`; `write_sysusers_files`, which both export paths call
 - `verify_base.rs`: `verify-base.sh`, the base check both export paths stage (`write_verify_base`) when the snapshot has a `baseline`, and the install `RUN` copies in and runs: the release note, the directories later `COPY` lines write into (`written_directories`, by `link_checked`'s walk), and the id section (`AccountChecks`): each pinned `sysusers/` file and each id a `chown` or an active `/var` line writes by number
 - `var_dirs.rs` — Effective `/var` directory backing at export time (`VarDirOutcome`, `EffectiveBacking`)

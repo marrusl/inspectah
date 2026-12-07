@@ -184,7 +184,7 @@ The extracted directory contains:
 | `config/` | Configuration files to layer into the image |
 | `verify-base.sh` | The check the Containerfile runs against the base image. Present when the scan read the base image. See [Check the base image](#check-the-base-image) |
 | `sysusers/` | One `sysusers.d` file for each system account the image declares. Present only when the export declares one. See [Stating an account's id](#stating-an-accounts-id) |
-| `selinux/` | `apply-file-contexts.sh`, when the host had SELinux file context rules to replay |
+| `selinux/` | `modules/`, one CIL file for each policy module the image loads. Present only when the host had hand-built modules to carry |
 | `subscription/` | RHEL subscription certificates and config (when the scan used `--preserve subscription`) |
 | `audit-report.md` | Storage, drift, and configuration audit |
 | `README.md` | Build/deploy commands and FIXME checklist (scan tarball only) |
@@ -204,31 +204,68 @@ Look for:
 - **FIXME comments:** inspectah flags items that need manual review. Search for `FIXME` and resolve each one before building.
 - **Configuration files:** `COPY` lines should reference files present in the `config/` directory.
 - **Repo-enabling packages:** a package that enables a repository, such as `epel-release`, installs by name only when the repository that serves it is carried in the export. Otherwise the Containerfile has no install line for it, and a `FIXME` names the repository to re-include or the RPM to upload (see [Handle Repo-less RPMs](repoless-rpms.md)). When the source host had CodeReady Builder enabled, the package, group, module-stream, repo-enabling and disabled-repo `dnf` transactions carry `--enablerepo=<id>` for it, with one comment that says why. When it is repo-less, the scan excludes it by default, so it has no install line unless you include it in refine.
-- **SELinux block:** the Containerfile runs each boolean as `setsebool -P`, copies in and runs `selinux/apply-file-contexts.sh`, and adds each port label with `semanage port`. The script replays each file context rule from the source host as a `semanage fcontext` command and adds a `/var/srv` equivalence when `/srv` is a symlink to `/var/srv`. Each step checks the image's own local rules first, which is why it lives in a script; read it before building. `semanage` comes from `policycoreutils-python-utils`. The RHEL 10 base has it. When the scanned base lacks it, as on RHEL 9, the package joins the main `dnf install` line, with a one-line comment, and the SELinux block installs nothing itself. Nothing runs `restorecon`: the rules are applied against the target base image's policy at build time, and labels are computed from that policy when bootc pulls the image. Here is the start of that block:
+- **SELinux block:** the Containerfile sets the image's SELinux mode when the source host was not enforcing, then writes the host's SELinux settings that the base image does not already have as plain lines in one `RUN`. Both are described below. `semanage` comes from `policycoreutils-python-utils`. The RHEL 10 base has it. When the scanned base lacks it, as on RHEL 9, the package joins the main `dnf install` line, with a one-line comment, and the SELinux block installs nothing itself.
+
+**SELinux mode.** inspectah teaches the mode and does not copy it. The scan records what decides the mode a host boots with: `SELINUX=` in `/etc/selinux/config`, `selinux=` and `enforcing=` on the kernel command line, and what `getenforce` said. A host that boots enforcing gets nothing about mode, and the image keeps the base's. A host that booted permissive or with SELinux disabled gets an image that boots permissive: a `RUN sed` on `SELINUX=` in `/etc/selinux/config`, on its own line, under a comment that says why. Enforcing is the default on RHEL and Fedora, so the comment explains how to get back to it: run the workload on the image, list its denials with `ausearch -m AVC -ts boot` (from the `audit` package), fix each with a boolean, a file context or a policy module, then delete the `sed` line and rebuild. A host that already edited its own `/etc/selinux/config`, or set `enforcing=0` itself, keeps its own setting, so check `getenforce` after the reboot.
+
+A host that booted with SELinux disabled gets the same line and one more paragraph. Files written while SELinux was off have no labels, and inspectah never writes `SELINUX=disabled` into an image, because bootc would then store the image's own files without labels and a host could not relabel `/usr`. Relabel the data you bring from that host, under `/var` or restored from backup, while the image runs permissive: `restorecon -RF /var`, or only the restored paths. Touching `/.autorelabel` does not work here, because the root filesystem is read-only. The longer the host ran with SELinux disabled, the more there is to relabel, and returning to enforcing may not be practical.
+
+A fleet follows the same rule: if any host boots permissive or disabled, the image boots permissive, and a comment and the audit report name those hosts. A host whose mode the scan could not read does not count, and the audit report names it. When no host's mode was read, the image keeps the base's mode. A difference that exists only at runtime, such as `setenforce 0` on a host configured enforcing, leaves the image enforcing and gets an audit report row.
+
+The kernel arguments file, `inspectah-migrated.toml`, never carries `selinux=`, `enforcing=` or `autorelabel`: the config line is the one place the mode is set. When the base image's own `kargs.d` sets `selinux=` or `enforcing=`, a comment names them and says they override the config line on every host the image installs, and the audit report has a row. inspectah leaves the base's arguments alone, so check `getenforce` after the reboot there too, and before relabeling on a host that booted disabled. When the kernel command line sets `enforcing=` more than once with values that read differently, the scan cannot say which one the host boots with, because RHEL 9.8's policy loader takes the first and RHEL 10.2's the last. It records the argument as unknown with a scan warning, and the host's mode comes from its config, then from its running mode. A base whose `/etc/selinux/config` names no mode gets a comment and no `sed`. A host whose policy type is not the base's (`mls` or `minimum` against `targeted`) gets a `FIXME` naming both; its settings are still written and fail the build if the base's policy lacks them.
+
+**Local policy.** The settings follow the order an administrator would write them: modules, booleans, equivalences, file context rules, port labels, then permissive domains. One `COPY` brings in the module files, and one `RUN` holds every command, so the policy is stored once. Each part is written only when the host has something the base lacks:
+
+- **Booleans** are one `setsebool -P` line. A boolean the base already sets to the same value is left out.
+- **Equivalences and port labels** are `semanage fcontext -a -e` and `semanage port -a` lines. One the base already holds, same subject and target or same protocol, port and type, is left out. When `/srv` is a link to `/var/srv` on the base and the host has a rule under `/srv`, the Containerfile adds `/var/srv = /srv` so those rules apply there.
+- **File context rules** are `semanage fcontext -a` lines, all of the host's, in the host's order. They are never compared against the base, because no RHEL base holds local file context rules. A base that does gets one comment saying which rule wins where two match the same path was not planned, and an audit report row.
+- **Policy modules** the host built with `semodule -i` are carried. The export holds each module's CIL in `selinux/modules/<name>.cil`, and the `RUN` loads them with one `semodule -i` line, then deletes the copies. A module that does not fit the target policy fails the build at that line. The text is scrubbed like any carried file: a module whose text redaction changed is not carried, and its comment says `semodule -c -E <name>` on the host writes it. Two modules whose names differ only in case stop the export with an error naming both.
+- **Permissive domains** made with `semanage permissive -a` are carried as `semanage permissive -a <type>` lines, last, with a comment saying SELinux logged that domain's denials on the host instead of blocking them and that deleting the line enforces it. They are stored as modules, so a hand-built module with other content that also holds a `typepermissive` is loaded with `semodule -i` instead, and a comment and an audit row name the domains it makes permissive. A `typepermissive` nested inside another statement is flagged as not resolved: inspectah does not evaluate CIL, so read it.
+
+Some cases are written as a comment instead of a line, because the plain line would go wrong without an error:
+
+- A module whose name the base already holds with different text is not carried, since `semodule -i` would replace the base's module.
+- A module whose name the base turned off with `semodule -d` is not carried, since it would install turned off.
+- A fleet whose hosts hold different text under one module name is not carried, with a `FIXME` naming the hosts on each side.
+- An equivalence whose subject the base already maps to another target, such as `/var/srv`, is not added, since it would replace that mapping.
+- A file context rule whose path starts with an equivalence subject, such as `/var/srv(/.*)?`, is not added, since it would never apply. The comment says to write it for the same path under `/srv`.
+
+The audit report has a row for each of these, and for each setting left out because the base already has it.
+
+Nothing here runs `restorecon`: the settings are written into the image's policy store, and labels are computed from that policy when bootc pulls the image. Data you restore into `/var` keeps the labels it arrived with; run `restorecon -R` on it before starting the services that use it. Here is the start of the section for a permissive host with a hand-built module, a permissive domain, file context rules and a port label:
 
 ```
 # === Security & Access Control ===
-# 4 SELinux boolean(s) set persistently on the host
-RUN setsebool -P virt_use_nfs on
-RUN setsebool -P virt_sandbox_use_all_caps on
-RUN setsebool -P httpd_can_network_connect on
-RUN setsebool -P httpd_can_network_relay on
-# SELinux file contexts (1 custom rule). Labels for image content are computed
-# when bootc pulls the image, from the image's own policy under /etc/selinux, so
-# a rule only needs to be in the policy store: no restorecon at build time. Each
-# rule is a step of selinux/apply-file-contexts.sh or a FIXME below saying why
-# it could not be one. Data you restore into /var (/var/srv included) keeps the
-# labels it arrived with; run restorecon -R on it before starting the services
-# that use it.
-# selinux/apply-file-contexts.sh replays these rules; read it for what each step does.
-COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh
-RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh
+# SELinux mode: the source host booted permissive, so this image does too.
+# Enforcing is the default on RHEL and Fedora. Permissive logs what SELinux
+# would deny and allows it, so an application that needs a denied access
+# keeps working. To return to enforcing, run the workload on this image and
+# list its denials with `ausearch -m AVC -ts boot` (audit package).
+# Fix each with a boolean, a file
+# context or a policy module, then delete the sed line below and rebuild.
+# That reaches only hosts that have not edited their own /etc/selinux/config
+# or set enforcing=0 themselves, so check getenforce after the reboot.
+RUN sed -i 's/^SELINUX=.*/SELINUX=permissive/' /etc/selinux/config
+# SELinux settings from the source host that this base does not already
+# have, in one RUN: every RUN that changes the policy stores a full copy of
+# it. bootc labels the image's files when it pulls the image, so nothing
+# here runs restorecon. Data you restore into /var keeps the labels it
+# arrived with; run restorecon -R on it.
+# /srv is a link to /var/srv on this base; the equivalence makes /srv rules
+# apply there.
+# rhcd_t ran permissive on the source host: SELinux logged its denials
+# instead of blocking them. Delete its line to enforce it.
+COPY selinux/modules/ /tmp/selinux-modules/
+RUN semodule -i /tmp/selinux-modules/myapp.cil \
+ && rm -rf /tmp/selinux-modules \
+ && setsebool -P httpd_can_network_connect=on httpd_can_network_relay=on \
+ && semanage fcontext -a -e /srv /var/srv \
+ && semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?' \
+ && semanage port -a -t http_port_t -p tcp 8081 \
+ && semanage permissive -a rhcd_t
 ```
 
-The Containerfile is longer than the block above; this listing is shortened to
-the start of the SELinux section and shows its lines unchanged. After the
-build, `semanage fcontext -l -C` inside the image lists the replayed rule and
-the equivalence:
+The Containerfile is longer than the block above; this listing shows the SELinux section only. A base image that already holds `rhcd_t` as a permissive domain, as the RHEL 10.2 base does, gets no `semanage permissive` line for it. After the build, `semanage fcontext -l -C` inside the image lists the replayed rule and the equivalence:
 
 ```bash
 podman run --rm localhost/rhel9-refined:v1 semanage fcontext -l -C

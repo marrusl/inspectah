@@ -71,7 +71,7 @@ This spec lands in the same release and the same schema change (§ 6.4). It take
 11. **Every host-derived token the policy `RUN` writes is a checked value** (§ 7.2), at the render for every kind and, for module names, at deserialization too (Mark Russell, 2026-12-05).
 12. **Record what decides the boot mode**, as an enum, not a string: `SELINUX=` and `SELINUXTYPE=` from `/etc/selinux/config`, `selinux=` and `enforcing=` from `/proc/cmdline`, and `getenforce`. § 6.1 (Mark Russell, 2026-12-05).
 13. **The decision follows the mode the host boots with** (config plus kernel arguments, § 6.1's table). A runtime-only difference, such as `setenforce 0` on a host configured enforcing, leaves the image enforcing and is an audit row (Mark Russell, 2026-12-05).
-14. **Mode lines.** An enforcing host gets nothing about mode. A permissive or disabled host gets one `sed` on `SELINUX=` in `/etc/selinux/config`, first in the policy `RUN`, with the teaching comment; disabled adds the relabel paragraph (data under `/var`, `restorecon -RF`, done while permissive, `/.autorelabel` does not work here). The config file rather than a kernel argument, because it is the line a person writes and deleting it is the obvious way back. The `sed` is written whenever the mode the hosts call for differs from the base's `SELINUX=`, so a base that ever ships permissive gets `SELINUX=enforcing` for an enforcing host by the same line. A base with no `SELINUX=` line gets no `sed`: a comment says the image's mode is not set and which mode the hosts call for, and an audit row. A base whose own kargs.d sets `selinux=` or `enforcing=` gets a comment naming them, since they override the config line, and an audit row; inspectah does not remove them (Mark Russell, 2026-12-05).
+14. **Mode lines.** An enforcing host gets nothing about mode. A permissive or disabled host gets one `sed` on `SELINUX=` in `/etc/selinux/config`, as a `RUN` line of its own ahead of the policy `RUN`, with the teaching comment; disabled adds the relabel paragraph (data under `/var`, `restorecon -RF`, done while permissive, `/.autorelabel` does not work here). The config file rather than a kernel argument, because it is the line a person writes and deleting it is the obvious way back. The `sed` is written whenever the mode the hosts call for differs from the base's `SELINUX=`, so a base that ever ships permissive gets `SELINUX=enforcing` for an enforcing host by the same line. A base with no `SELINUX=` line gets no `sed`: a comment says the image's mode is not set and which mode the hosts call for, and an audit row. A base whose own kargs.d sets `selinux=` or `enforcing=` gets a comment naming them, since they override the config line, and an audit row; inspectah does not remove them (Mark Russell, 2026-12-05).
 15. **Never write `SELINUX=disabled` or `selinux=0` into an image.** A disabled image leaves the derived layers unlabeled and the host cannot repair `/usr` (§ 3) (Mark Russell, 2026-12-05).
 16. **The kargs.d file leaves out `selinux=`, `enforcing=` and `autorelabel`.** The mode is expressed once, by the config line: a carried `enforcing=0` would silently override both that line and an admin's later edit, a carried `selinux=0` would boot every host disabled, against decision 15, and a persistent `autorelabel` relabels and reboots on every boot. When the host had `selinux=` or `enforcing=`, the mode comment says the image does not carry it; `autorelabel` gets an audit row (Mark Russell, 2026-12-05).
 17. **Fleet.** If any host boots non-enforcing, the image boots permissive, and the audit report names those hosts; if any boots disabled, the comment carries the relabel paragraph (Mark Russell, 2026-12-05). Mark accepts this rule for now; he expects fleet mode to become majority rule, with an override in refine (§ 12.4) (Mark Russell, 2026-12-05).
@@ -126,7 +126,11 @@ pub struct HostSelinuxMode {
     pub policy_type: Option<String>,
     /// The last `selinux=` on /proc/cmdline: `Some(false)` for `selinux=0`.
     pub kernel_selinux: Option<bool>,
-    /// The last `enforcing=` on /proc/cmdline.
+    /// The `enforcing=` the policy loader applies, each occurrence read
+    /// with the loader's rules. `None` when none counts, and also when two
+    /// occurrences read differently: RHEL 9.8's loader takes the first and
+    /// RHEL 10.2's the last (measured 2026-12-06), so the scan records it as
+    /// unknown with a scan warning. Identical repeats keep their value.
     pub kernel_enforcing: Option<bool>,
     /// `getenforce`, or /sys/fs/selinux/enforce, at scan time. `None` when
     /// neither could be read.
@@ -158,6 +162,8 @@ pub enum SelinuxModes {
 | other | `Some(_)` | `Some(true)` / `Some(false)` | `Enforcing` / `Permissive` |
 | other | `Some(m)` | `None` | `m` |
 | other | `None` | any | `running` |
+
+When `kernel_enforcing` is `None` because the occurrences disagreed, the rows read it as absent: the booted mode is the configured mode, then the running mode.
 
 `/proc/cmdline` is parsed as the kernel parses it (`kernel_args`, today in `render/safety.rs`). `/etc/selinux/config` is parsed as libselinux parses it (§ 3), by one parser the host and the base share: `configured` is the first `SELINUX=` line that names a mode, whatever follows the word. A config with no such line, or a `SELINUXTYPE=` value that fails the CIL name rule, records `None` with a scan warning that names the key, never the value (as `selinux-policy-store.md` requires of the store root).
 
@@ -236,8 +242,10 @@ pub struct SelinuxSection {
     /// A fleet's modules whose CIL differs between hosts. Empty for a host.
     pub module_conflicts: Vec<SelinuxModuleConflict>,
     // disabled_modules, boolean_overrides, boolean_conflicts,
-    // fcontext_rules, fcontext_source, fips_mode, port_labels: unchanged
-    // types; port_labels now read from ports.local (decision 18).
+    // fcontext_rules, fcontext_source, port_labels: unchanged types;
+    // port_labels now read from ports.local (decision 18).
+    // fips_mode is now Option<bool>: null when not read, and the reports
+    // say "not read", never "off".
 }
 
 /// A module name libsemanage accepts (`is_module_name`). Deserializes only
@@ -323,9 +331,9 @@ No host read gives `KeepBase`, or `Permissive` on a base configured disabled. `S
 
 ### 7.2 The policy `RUN`
 
-Order, each part only when it has something to say:
+Order, each part only when it has something to say. The mode `sed` (§ 7.1) is its own `RUN` line ahead of the policy block, so deleting that one line, as the teaching comment says, leaves a valid Containerfile; it costs one layer only when a `sed` is written. The policy `RUN` then holds:
 
-1. `sed` on `SELINUX=` (§ 7.1).
+1. (The `sed` above, not part of the policy `RUN`.)
 2. `semodule -i` naming each carried module file, then `rm -rf` of the copied directory: a later line may use a type a module defines.
 3. One `setsebool -P` (approved § 7.7).
 4. Equivalences, the render's `/srv` one first, then the host's in store order.
@@ -333,7 +341,7 @@ Order, each part only when it has something to say:
 6. `semanage port -a`, in store order.
 7. `semanage permissive -a`, one per domain (decision 20): last, because a domain can come from a module.
 
-**Modules.** Each carried module is the copy in effect on the host (§ 6.3), so plain `semodule -i` installs it at 400, where it is in effect in the image too: above the base's own copies at 100 and 200; any name in the base's inventory (§ 6.2) is caught by decision 19 first. This is read from libsemanage's selection rule, not measured. Module files are staged by both export paths at `selinux/modules/<name>.cil` and copied by one `COPY selinux/modules/ /tmp/selinux-modules/` directly before the `RUN`. A module that is not carried (a name in the base's inventory with different CIL, a name the base turned off, a fleet conflict, `module_is_redacted`) is not staged, and gets one comment line naming it and why, and an audit row; for the last, the comment says `semodule -c -E <name>` on the host writes it. Disabled modules keep today's lines (decision 21).
+**Modules.** Each carried module is the copy in effect on the host (§ 6.3), so plain `semodule -i` installs it at 400, where it is in effect in the image too: above the base's own copies at 100 and 200; any name in the base's inventory (§ 6.2) is caught by decision 19 first. This is read from libsemanage's selection rule, not measured. Module files are staged by both export paths at `selinux/modules/<name>.cil` and copied by one `COPY selinux/modules/ /tmp/selinux-modules/` directly before the `RUN`. A module that is not carried (a name in the base's inventory with different CIL, a name the base turned off, a fleet conflict, `module_is_redacted`) is not staged, and gets one comment line naming it and why, and an audit row; for the last, the comment says `semodule -c -E <name>` on the host writes it. Two carried names that differ only in case would stage one file on a case-insensitive filesystem, so staging refuses to overwrite and stops the export with an error naming both modules. Disabled modules keep today's lines (decision 21).
 
 **Command safety** (decision 11). Every comment line goes through `join_lines`, which escapes what could end a comment, so host names, module names and types in comments are inert. A host-derived token in an instruction is checked, never escaped (`containerfile-value-quoting.md`), at render, where an imported snapshot passes as well as a collected one:
 
@@ -384,12 +392,14 @@ Above the `COPY` and `RUN`, in this order. Within the voice rules; the builder m
 # Enforcing is the default on RHEL and Fedora. Permissive logs what SELinux
 # would deny and allows it, so an application that needs a denied access
 # keeps working. To return to enforcing, run the workload on this image and
-# list its denials with `ausearch -m AVC -ts boot` (audit package) or
-# `journalctl -b -g 'avc: +denied'`. Fix each with a boolean, a file
+# list its denials with `ausearch -m AVC -ts boot` (audit package).
+# Fix each with a boolean, a file
 # context or a policy module, then delete the sed line below and rebuild.
 # That reaches only hosts that have not edited their own /etc/selinux/config
 # or set enforcing=0 themselves, so check getenforce after the reboot.
 ```
+
+Denials are listed with `ausearch` only: with auditd running, AVC records never reach the journal on either base (measured 2026-12-06), so a `journalctl` alternative would find nothing.
 
 When the host's mode came from a kernel argument, one more sentence: "The host set enforcing=0 on its kernel command line; this image does not carry it."
 
@@ -407,7 +417,9 @@ When the host's mode came from a kernel argument, one more sentence: "The host s
 # to enforcing may not be practical.
 ```
 
-followed by the permissive paragraph from "Enforcing is the default". A fleet names the hosts in one line: "Hosts that booted permissive: web1, web2."
+followed by the permissive paragraph from "Enforcing is the default".
+
+When the base image's kargs.d sets an SELinux kernel argument, the permissive paragraph says what the image's config sets and that the base's kernel argument can override it, and the disabled paragraph says to check `getenforce` before relabeling. Base kernel arguments are still left alone (decision 14). A fleet names the hosts in one line: "Hosts that booted permissive: web1, web2."
 
 **Local policy** (the approved spec's § 7.7 paragraph, without the script sentence), then the `/srv` sentence when that equivalence is written, then one sentence per permissive domain list:
 
@@ -420,7 +432,7 @@ A carried module whose `permissive_effects` names types gets one more sentence: 
 
 ### 7.4 Elsewhere
 
-- **Audit report:** the Mode row gives the booted mode, how it was set (config, kernel argument) and the image's mode; a row when `running` differs from `booted`; a row for mode not read (in a fleet, naming the hosts), another policy type, a left-out `autorelabel`, a base with no `SELINUX=` line, the base's own SELinux kernel arguments, the base's own label rules, each hazard, each base-held setting left out (by name), each module not carried, each carried module that makes a type permissive or whose permissive effects were not resolved; in a fleet, the hosts by booted mode and each permissive domain's hosts. A local module copy not in effect on the host is a scan warning, listed with the others.
+- **Audit report:** the Mode row gives the booted mode, how it was set (config, kernel argument) and the image's mode; a row when `running` differs from `booted`; a row for mode not read (in a fleet, naming the hosts), another policy type, a left-out `autorelabel`, a base with no `SELINUX=` line, the base's own SELinux kernel arguments, the base's own label rules, each hazard, each base-held setting left out (by name), each module not carried, each carried module that makes a type permissive or whose permissive effects were not resolved; in a fleet, the hosts by booted mode and each permissive domain's hosts. A local module copy not in effect on the host is a scan warning, listed with the others. With no SELinux section in the scan, a base configured disabled still gets a "Mode not read" row for the permissive correction. A fleet permissive domain gets a hosts row, including one the base already holds; a single host gets none for a domain the base holds.
 - **HTML report:** shows the booted mode where it shows `getenforce`'s string today.
 - **README:** the `--enforce-container-sigpolicy` branch goes (decision 25).
 - **Refine:** no new control. The Containerfile and audit views show the new output.
@@ -429,7 +441,7 @@ A carried module whose `permissive_effects` names types gets one more sentence: 
 
 **Gate B RHEL 10.2 export** (host enforcing, no SELinux kernel arguments). Before, lines 345 to 393: the header; the module FIXME and its four instruction lines for `permissive_rhcd_t`; a count comment and four `RUN setsebool -P`; a 6-line count paragraph; the 8-line `dnf install policycoreutils-python-utils` and its 2-line comment; a 5-line replay paragraph; a 4-line equivalence paragraph; two guarded `semanage fcontext` `RUN` lines of 4 and 7 lines; a port comment and `RUN semanage port`: 49 lines, 8 layers. The approved spec alone makes it about 14 lines, 2 layers and a 75-line script.
 
-After (the 10.2 base has `semanage` and both virt booleans):
+After, as a 10.3 base renders it (the 10.3 base has `semanage` and both virt booleans, and no permissive `rhcd_t`):
 
 ```dockerfile
 # === Security & Access Control ===
@@ -449,7 +461,7 @@ RUN setsebool -P httpd_can_network_connect=on httpd_can_network_relay=on \
  && semanage permissive -a rhcd_t
 ```
 
-15 lines, 1 layer, no script. The whole Containerfile: about 238 lines and 27 layers (12 `RUN`, 15 `COPY`), against the approved spec's 237 and 28.
+15 lines, 1 layer, no script. A real 10.2 base already holds `permissive_rhcd_t` (10.2's `rhc` package adds it in `%post`), so on 10.2 the `rhcd_t` sentences and the last line are absent: 12 lines, still 1 layer. The gate B golden in the repo is that 10.2 record: the whole Containerfile is 232 lines and 27 layers, against the approved spec's 237 and 28.
 
 **Stock no-drift RHEL 10.2 host.** Before, lines 91 to 99: the header, the module FIXME with its four instruction lines for `permissive_rhcd_t`, a count comment, `RUN setsebool -P virt_use_nfs on` and `RUN setsebool -P virt_sandbox_use_all_caps on`: 9 lines, 2 layers. After:
 
@@ -460,7 +472,7 @@ RUN setsebool -P httpd_can_network_connect=on httpd_can_network_relay=on \
 RUN semanage permissive -a rhcd_t
 ```
 
-4 lines, 1 layer. On a RHEL 9 base the install line also gains `policycoreutils-python-utils`.
+4 lines, 1 layer, as a 10.3 base renders it. On a real 10.2 base nothing renders, since it already holds `permissive_rhcd_t`. On a RHEL 9 base the install line also gains `policycoreutils-python-utils`.
 
 ## 8. Code that goes and comes
 
@@ -530,7 +542,7 @@ Read in inspectah-team `workflow/backlog/inspectah/`. This spec does not edit th
 
 **Docs.** The build how-to's SELinux part: the image mode, the teaching paragraphs, the relabel steps, carried modules and permissive domains, what the base already holds, the two hazard comments, and the base label rule comment. The output-artifacts reference: `selinux/modules/` in, `selinux/apply-file-contexts.sh` out. `process-docs/skills/selinux-policy-store.md`: `ports.local`, the CIL read and decompression, choosing the module copy in effect, permissive recognition, the base store and its kargs.d.
 
-**CHANGELOG `[Unreleased]`.** The schema 37 `**Breaking:**` line as § 6.4 extends it. Added: hand-built SELinux policy modules and permissive domains are carried into the image. Changed: an image from a host that was not enforcing boots permissive, with instructions for returning to enforcing; SELinux settings the base image already has are not written, except file-context label rules; the SELinux section is plain lines and `selinux/apply-file-contexts.sh` is gone. Fixed: port labels are read on hosts without `semanage`; the kernel arguments file no longer copies `selinux=0` or `enforcing=0`.
+**CHANGELOG `[Unreleased]`.** The schema 37 `**Breaking:**` line as § 6.4 extends it. Added: hand-built SELinux policy modules and permissive domains are carried into the image. Changed: an image from a host that was not enforcing boots permissive, with instructions for returning to enforcing; SELinux settings the base image already has are not written, except file-context label rules; the SELinux section is plain lines in one policy `RUN`, with the mode `sed` on its own `RUN` line. The `[Unreleased]` entry for the script describes something that never shipped, so it is rewritten to this end state and no entry says the script is gone (Mark Russell, 2026-12-05). Fixed: port labels are read on hosts without `semanage`; the kernel arguments file no longer copies `selinux=0` or `enforcing=0`.
 
 **Left to the builder:** how the base reads are grouped into `podman exec` calls and how the CIL bytes leave the container; the bzip2 crate (justified per the dependency rule); the CIL read cap, as a named constant; exact comment wording within the voice rules; the HTML report's presentation; where `kernel_args` lives so `collect` can reach it.
 
