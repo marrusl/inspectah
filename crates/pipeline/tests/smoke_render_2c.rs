@@ -284,9 +284,20 @@ fn smoke_containerfile_selinux() {
         output.contains("semodule"),
         "must contain semodule instruction"
     );
-    // Persistent booleans are set again, off as well as on
-    assert!(output.contains("RUN setsebool -P httpd_can_network_connect on"));
-    assert!(output.contains("RUN setsebool -P container_manage_cgroup off"));
+    // Persistent booleans are set again, off as well as on, in one
+    // setsebool command
+    let setsebool = output
+        .lines()
+        .find(|l| l.starts_with("RUN setsebool -P "))
+        .expect("a setsebool command");
+    assert!(
+        setsebool.contains(" httpd_can_network_connect=on"),
+        "{setsebool}"
+    );
+    assert!(
+        setsebool.contains(" container_manage_cgroup=off"),
+        "{setsebool}"
+    );
     // Port labels trigger semanage port
     assert!(
         output.contains("semanage port"),

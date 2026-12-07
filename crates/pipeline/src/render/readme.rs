@@ -284,20 +284,19 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
         lines.push(String::new());
         if fcontext_rules.iter().any(selinux::is_included) {
             lines.push(
-                "The Containerfile replays the file context rules you included into the \
-                 image's own policy store. Labels for image content are computed when bootc \
-                 pulls the image, so the rules need no `restorecon` at build time. A rule \
-                 that could not be replayed is a `FIXME` comment in the Containerfile: \
-                 search for `FIXME` and resolve each one before you build. Each rule also \
-                 checks the target's own policy as it runs, so the build output can print \
-                 FIXMEs the Containerfile does not contain: read it too."
+                "The Containerfile writes the file context rules you included into the \
+                 image's own policy store, as plain `semanage fcontext` lines in its SELinux \
+                 `RUN`. Labels for image content are computed when bootc pulls the image, so \
+                 the rules need no `restorecon` at build time. A rule that could not be \
+                 written is a comment in the Containerfile saying why: search for `FIXME` and \
+                 for \"is not added\", and resolve each one before you build."
                     .into(),
             );
         } else {
             // The section renders on collected rules, not included ones, so
             // that an operator who excluded all of them still learns the
-            // export has none. Saying the Containerfile "replays this host's
-            // rules" here would describe a block that replays nothing.
+            // export has none. Saying the Containerfile "writes the rules"
+            // here would describe a RUN that writes none.
             lines.push(
                 "None of this host's custom file context rules are in the export, so the \
                  Containerfile carries no `semanage` file context command. The audit report \
@@ -370,13 +369,6 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
                     .into(),
             );
         }
-    }
-
-    if super::selinux::fcontext_script(snap).is_some() {
-        lines.push(format!(
-            "| `{}` | SELinux file context rules, run once by the Containerfile |",
-            super::selinux::FCONTEXT_SCRIPT
-        ));
     }
 
     lines.push("| `audit-report.md` | Full findings (markdown) |".into());

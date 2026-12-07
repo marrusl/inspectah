@@ -204,28 +204,20 @@ RUN echo "throughput-performance" > /etc/tuned/active_profile \
     && echo "manual" > /etc/tuned/profile_mode
 
 # === Security & Access Control ===
-# FIXME: 1 custom SELinux policy module(s) not carried: permissive_rhcd_t
-# On the host, `semodule -c -E <name>` writes <name>.cil. Put each file in
-# config/selinux/ and uncomment the two lines below.
-# COPY config/selinux/ /tmp/selinux/
-# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/
-# 4 SELinux boolean(s) set persistently on the host
-RUN setsebool -P virt_use_nfs on
-RUN setsebool -P virt_sandbox_use_all_caps on
-RUN setsebool -P httpd_can_network_connect on
-RUN setsebool -P httpd_can_network_relay on
-# SELinux file contexts (1 custom rule). Labels for image content are computed
-# when bootc pulls the image, from the image's own policy under /etc/selinux, so
-# a rule only needs to be in the policy store: no restorecon at build time. Each
-# rule is a step of selinux/apply-file-contexts.sh or a FIXME below saying why
-# it could not be one. Data you restore into /var (/var/srv included) keeps the
-# labels it arrived with; run restorecon -R on it before starting the services
-# that use it.
-# selinux/apply-file-contexts.sh replays these rules; read it for what each step does.
-COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh
-RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh
-# 1 custom SELinux port label(s) detected
-RUN semanage port -a -t http_port_t -p tcp 8081
+# SELinux settings from the source host that this base does not already
+# have, in one RUN: every RUN that changes the policy stores a full copy of
+# it. bootc labels the image's files when it pulls the image, so nothing
+# here runs restorecon. Data you restore into /var keeps the labels it
+# arrived with; run restorecon -R on it.
+# /srv is a link to /var/srv on this base; the equivalence makes /srv rules
+# apply there.
+# rhcd_t ran permissive on the source host: SELinux logged its denials
+# instead of blocking them. Delete its line to enforce it.
+RUN setsebool -P httpd_can_network_connect=on httpd_can_network_relay=on \
+ && semanage fcontext -a -e /srv /var/srv \
+ && semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?' \
+ && semanage port -a -t http_port_t -p tcp 8081 \
+ && semanage permissive -a rhcd_t
 
 # === /etc/hosts Additions ===
 # FIXME: These /etc/hosts entries need to be added to the image:

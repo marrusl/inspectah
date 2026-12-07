@@ -147,8 +147,8 @@ fn persistent_booleans_are_collected_from_the_policy_store() {
     );
 }
 
-/// Both export paths set each persistent boolean again with the command
-/// that set it on the host, and nothing for the runtime-only one.
+/// Both export paths set each persistent boolean again, all of them in one
+/// `setsebool -P` command, and nothing for the runtime-only one.
 #[test]
 fn both_exports_set_the_persistent_booleans() {
     let snap = scanned();
@@ -162,10 +162,7 @@ fn both_exports_set_the_persistent_booleans() {
         .collect();
     assert_eq!(
         setsebool,
-        [
-            "RUN setsebool -P httpd_can_network_connect on",
-            "RUN setsebool -P virt_use_nfs off",
-        ],
+        ["RUN setsebool -P httpd_can_network_connect=on virt_use_nfs=off"],
         "{scan_block:#?}"
     );
     assert_eq!(refine_block, scan_block);
@@ -281,7 +278,7 @@ fn a_fleet_boolean_set_differently_is_not_carried() {
         .collect();
     assert_eq!(
         setsebool,
-        ["RUN setsebool -P virt_use_nfs on"],
+        ["RUN setsebool -P virt_use_nfs=on"],
         "{scan_block:#?}"
     );
     assert!(
@@ -478,10 +475,7 @@ fn a_module_name_libsemanage_refuses_gets_no_command_suggestion() {
     }
     assert_eq!(
         commands(&scan_block),
-        [
-            "RUN setsebool -P httpd_can_network_connect on",
-            "RUN setsebool -P virt_use_nfs off",
-        ],
+        ["RUN setsebool -P httpd_can_network_connect=on virt_use_nfs=off"],
         "a module name escaped its comment: {scan_block:#?}"
     );
     assert_eq!(refine_block, scan_block);

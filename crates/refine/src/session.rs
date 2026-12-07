@@ -5740,11 +5740,6 @@ pub fn render_refine_export(
     inspectah_pipeline::render::language_packages::write_language_package_manifests(snap, out)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
-    // 2e. Stage the SELinux file context script the Containerfile's
-    //     SELinux block copies and runs.
-    inspectah_pipeline::render::selinux::write_fcontext_script(snap, out)
-        .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
-
     // 2f. Stage the base check the install `RUN` copies in and runs.
     inspectah_pipeline::render::verify_base::write_verify_base(snap, &verified, out)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;

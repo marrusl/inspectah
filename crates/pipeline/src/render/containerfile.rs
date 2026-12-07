@@ -29,7 +29,6 @@ use inspectah_core::types::ownership::AccountRef;
 use inspectah_core::types::redaction::RedactionKind;
 use inspectah_core::types::repo::{LookupFailure, RepoAttribution, parse_repo_sections};
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
-use inspectah_core::types::selinux::{ModuleOrigin, is_boolean_name, is_module_name};
 use inspectah_core::types::units::UnitAction;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -2683,178 +2682,29 @@ pub(crate) fn port_label_renders(pl: &inspectah_core::types::selinux::SelinuxPor
         && super::selinux::bare_token_fault(&pl.label_type).is_none()
 }
 
-/// `names` as Rust string literals, comma-separated: each reads as one
-/// value, and a line terminator or control in it is written as an escape,
-/// so it cannot end the comment it is in.
-fn quoted_list(names: &[&str]) -> String {
-    names
-        .iter()
-        .map(|n| format!("{n:?}"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
+/// The Security & Access Control section: one comment block, then the
+/// policy `RUN` (SELinux mode and policy spec § 7.2), each command on its
+/// own line.
 fn selinux_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
-    // Compute all sub-section content first, then only emit the
-    // outer header if there's actual content to show.
-    let mut body = Vec::new();
-
-    // The image's mode first (SELinux mode and policy spec § 7.3). A base
-    // configured disabled gets its `sed` with no SELinux section at all.
-    // The `sed` is its own `RUN` until the policy `RUN` takes it in as its
-    // first command.
-    let mode = super::selinux::mode_lines(snap, super::selinux::image_mode(snap));
-    body.extend(mode.comments);
-    if let Some(sed) = mode.sed {
-        body.push(format!("RUN {sed}"));
-    }
-
-    let Some(sel) = &snap.selinux else {
-        return section("Security & Access Control", body);
-    };
-
-    // Every custom module's name is one libsemanage accepts: `ModuleName`
-    // loads no other, so each can stand in a command suggestion.
-    let custom: Vec<&str> = sel.custom_modules.iter().map(|m| m.name.as_str()).collect();
-
-    // The snapshot names the modules but does not hold them, so the export
-    // cannot carry them: name each and say how to get it from the host.
-    if !custom.is_empty() {
-        body.push(format!(
-            "# FIXME: {} custom SELinux policy module(s) not carried: {}",
-            custom.len(),
-            custom.join(", ")
-        ));
-    }
-    if !custom.is_empty() {
-        body.push(
-            "# On the host, `semodule -c -E <name>` writes <name>.cil. Put each file in".into(),
-        );
-        body.push("# config/selinux/ and uncomment the two lines below.".into());
-        body.push("# COPY config/selinux/ /tmp/selinux/".into());
-        body.push("# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/".into());
-    }
-
-    // Modules turned off with `semodule -d`. Named, with the command
-    // commented out rather than run: a module the target's policy does not
-    // ship fails the build, disabling a base module changes confinement
-    // for everything it covers, and a fleet aggregate does not record
-    // which hosts disabled it. A custom one is not in the image at all
-    // until it is carried, so it has to be installed first.
-    let (disabled, disabled_refused): (Vec<_>, Vec<_>) = sel
-        .disabled_modules
-        .iter()
-        .partition(|m| is_module_name(&m.name));
-    if !disabled.is_empty() {
-        let names: Vec<&str> = disabled.iter().map(|m| m.name.as_str()).collect();
-        body.push(format!(
-            "# FIXME: {} SELinux policy module(s) disabled on the host with `semodule -d`, \
-             not carried: {}",
-            names.len(),
-            names.join(", ")
-        ));
-    }
-    if !disabled_refused.is_empty() {
-        let names: Vec<&str> = disabled_refused.iter().map(|m| m.name.as_str()).collect();
-        body.push(format!(
-            "# FIXME: {} SELinux policy module(s) disabled on the host whose name libsemanage \
-             does not accept, no command suggested: {}",
-            names.len(),
-            quoted_list(&names)
-        ));
-    }
-    if !disabled.is_empty() {
-        let local: Vec<&str> = disabled
-            .iter()
-            .filter(|m| m.origin == ModuleOrigin::Local)
-            .map(|m| m.name.as_str())
-            .collect();
-        if !local.is_empty() {
-            body.push(format!(
-                "# Custom, so install it first (`semodule -c -E <name>` on the host writes \
-                 <name>.cil): {}",
-                local.join(", ")
-            ));
-        }
-        let flags: Vec<String> = disabled.iter().map(|m| format!("-d {}", m.name)).collect();
-        body.push(format!("# RUN semodule {}", flags.join(" ")));
-    }
-
-    // Booleans set persistently on the host. `setsebool -P` writes the
-    // image's policy store at build time (it succeeds in a container
-    // build), so each one is carried as the command that set it. A name
-    // outside the policy's boolean grammar is never a boolean the target
-    // defines and could be a shell glob, so it is named instead. A boolean
-    // a fleet's hosts set differently is named with the hosts on each
-    // side and not set: running both values would let host order choose.
-    let booleans = sel.boolean_overrides.len() + sel.boolean_conflicts.len();
-    if booleans > 0 {
-        body.push(format!(
-            "# {booleans} SELinux boolean(s) set persistently on the host"
-        ));
-        for b in &sel.boolean_overrides {
-            if is_boolean_name(&b.name) {
-                body.push(format!("RUN setsebool -P {} {}", b.name, b.value_word()));
-            } else {
-                body.push(format!(
-                    "# FIXME: boolean name is not an SELinux boolean name, skipped: {:?}={}",
-                    b.name,
-                    b.value_word()
-                ));
-            }
-        }
-        for c in &sel.boolean_conflicts {
-            body.push(format!(
-                "# FIXME: boolean {} is set differently across hosts, not carried: \
-                 on on {}; off on {}",
-                c.name,
-                c.on_hosts.join(", "),
-                c.off_hosts.join(", ")
-            ));
-        }
-    }
-
-    // The fcontext rules. The main install `RUN` installs the `semanage`
-    // these and the port label commands need when the base may lack it
-    // (`packages_section_lines`, containerfile simplification spec § 7.7).
-    let fcontext = super::selinux::render_fcontext_rules(snap);
-    // Only the port labels the operator kept in refine: an excluded label
-    // renders no command.
-    let port_labels: Vec<_> = sel
-        .port_labels
-        .iter()
-        .filter(|pl| pl.disposition.is_included())
-        .collect();
-    body.extend(fcontext.preamble);
-    body.extend(fcontext.rules);
-
-    if !port_labels.is_empty() {
-        body.push(format!(
-            "# {} custom SELinux port label(s) detected",
-            port_labels.len()
-        ));
-        for pl in &port_labels {
-            if port_label_renders(pl) {
-                body.push(format!(
-                    "RUN semanage port -a -t {} -p {} {}",
-                    pl.label_type, pl.protocol, pl.port
-                ));
-            } else {
-                body.push(format!(
-                    "# FIXME: port label is not one semanage port takes, skipped: {:?} {:?} {:?}",
-                    pl.label_type, pl.protocol, pl.port
-                ));
-            }
-        }
-    }
-
-    if sel.fips_mode == Some(true) {
+    let run = super::selinux::policy_run(snap);
+    let mut body = run.comments;
+    if snap
+        .selinux
+        .as_ref()
+        .is_some_and(|sel| sel.fips_mode == Some(true))
+    {
         body.push(
             "# FIXME: host has FIPS mode enabled — enable FIPS in the bootc image via fips-mode-setup"
                 .into(),
         );
     }
-
+    body.extend(run.copy);
+    let last = run.commands.len().saturating_sub(1);
+    for (idx, command) in run.commands.iter().enumerate() {
+        let lead = if idx == 0 { "RUN" } else { " &&" };
+        let tail = if idx == last { "" } else { " \\" };
+        body.push(format!("{lead} {command}{tail}"));
+    }
     section("Security & Access Control", body)
 }
 

@@ -91,7 +91,6 @@ const INVENTORIES: &[Inventory] = &[Inventory {
         "COPY unmanaged/opt/myapp/ /opt/myapp/",
         "COPY unmanaged/usr/local/bin/ /usr/local/bin/",
         "COPY quadlet/ /etc/containers/systemd/",
-        "COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh",
         "COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf",
     ],
     systemctl: &[

@@ -522,88 +522,46 @@ fn credential_refs_in_secrets_review() {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// SELinux file context rules — spec § 3.1, § 5.1, § 8.9 render half
+// SELinux file context rules — the policy `RUN` (SELinux mode and policy
+// spec § 7.2)
 //
-// These are not smoke tests. The emitted commands are the whole of the
-// decision the renderer makes about the target system, so every one of them is
-// compared whole against the § 3.1 template with its placeholders filled
-// (§ 8.9), never by substring.
+// These are not smoke tests. The written commands are the whole of the
+// decision the renderer makes about the target system, so every one of them
+// is compared whole against the command a person would write, never by
+// substring.
 // ---------------------------------------------------------------------------
 
 use crate::selinux_support as sel;
 use inspectah_core::types::selinux::{FcontextFileType, FcontextSource};
 
-/// § 5.1's "After" text for the host's own rule, quoted whole. The fixture is
-/// the one the spec rendered it from: one `Label` on `/srv/www(/.*)?` and the
-/// pre-existing `ssh_port_t` port label.
-const AFTER_TEXT: &str = r#"# SELinux file contexts (1 custom rule). Labels for image content are computed
-# when bootc pulls the image, from the image's own policy under /etc/selinux, so
-# a rule only needs to be in the policy store: no restorecon at build time. Each
-# rule is a step of selinux/apply-file-contexts.sh or a FIXME below saying why
-# it could not be one. Data you restore into /var (/var/srv included) keeps the
-# labels it arrived with; run restorecon -R on it before starting the services
-# that use it.
-# selinux/apply-file-contexts.sh replays these rules; read it for what each step does.
-COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh
-RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh
-# 1 custom SELinux port label(s) detected
-RUN semanage port -a -t ssh_port_t -p tcp 2222"#;
-
-/// The script the host's own rule stages, quoted whole: the header, the
-/// replay paragraph, the `/var/srv` equivalence the `/srv` rule needs, then
-/// the rule. The equivalence and the rule are the § 3.1 forms as script
-/// steps; the per-step templates pin them separately.
-const AFTER_SCRIPT: &str = r#"#!/bin/bash
-# Replays the source host's custom SELinux file context rules into this
-# image's policy store. inspectah wrote it from the scan; the Containerfile
-# copies it in and runs it once.
-#
-# Each step reads the image's own local rules before it changes anything,
-# because the export cannot see the base image's policy. A step that cannot
-# proceed safely prints a FIXME and either skips its rule or stops the build.
-#
-# Labels are computed when bootc pulls the image, so nothing here runs
-# restorecon.
-set -euo pipefail
-
-# Each rule removes its own key from the local store if present, then adds it, or
-# modifies it when the target policy defines the key; the rules end the local
-# list in the order the source host held them. A rule whose path the target
-# already maps as an equivalence is skipped with a FIXME in the build output,
-# because deleting its key would delete that equivalence.
-
-# /srv is a symlink to /var/srv on this base and the policy has no /var/srv alias;
-# this makes every /srv rule, stock and custom, apply to the real path. The
-# equivalence is added when absent and left alone when identical; a different
-# target mapping stops the build with an instruction.
-eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '/var/srv' >&2; exit 1; }
-eq="$(printf '%s\n' "$eqs" | awk -v s='/var/srv' '$2 == "=" && $1 == s { print $3 }')"
-if [ -z "$eq" ]; then
-  semanage fcontext -a -e '/srv' '/var/srv'
-elif [ "$eq" != '/srv' ]; then
-  printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '/var/srv' "$eq" '/srv' "$eq" '/var/srv' >&2
-  exit 1
-fi
-
-# /srv/www(/.*)? -> httpd_sys_content_t
-spec='/srv/www(/.*)?'
-eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }
-subjects="$(printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }')"
-if grep -qxF -- "$spec" <<<"$subjects"; then
-  printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2
-else
-  semanage fcontext -d "$spec" 2>/dev/null || true
-  semanage fcontext -a -t httpd_sys_content_t "$spec" \
-    || semanage fcontext -m -t httpd_sys_content_t "$spec"
-fi
-"#;
+/// The section for the host's own rule, quoted whole: the local policy
+/// paragraph, the `/srv` sentence, then one `RUN` holding the render's
+/// `/srv` equivalence, the rule and the pre-existing `ssh_port_t` port
+/// label.
+const AFTER_TEXT: &str = r#"# SELinux settings from the source host that this base does not already
+# have, in one RUN: every RUN that changes the policy stores a full copy of
+# it. bootc labels the image's files when it pulls the image, so nothing
+# here runs restorecon. Data you restore into /var keeps the labels it
+# arrived with; run restorecon -R on it.
+# /srv is a link to /var/srv on this base; the equivalence makes /srv rules
+# apply there.
+RUN semanage fcontext -a -e /srv /var/srv \
+ && semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?' \
+ && semanage port -a -t ssh_port_t -p tcp 2222"#;
 
 const HTTPD_TYPE: &str = "httpd_sys_content_t";
 const HTTPD_ARGS: &str = "-t httpd_sys_content_t";
+const SRV_EQUIVALENCE: &str = "semanage fcontext -a -e /srv /var/srv";
 
-/// The host rule's snapshot: § 5.1's "Before" and "After" are both this one.
+/// A spec as the shell reads it in a label command: quoted, since every
+/// spec here holds a byte the shell would read.
+fn quoted(spec: &str) -> String {
+    format!("'{spec}'")
+}
+
+/// The host rule's snapshot, on a base whose `/srv` links to `/var/srv`.
 fn host_snapshot() -> inspectah_core::snapshot::InspectionSnapshot {
-    sel::snapshot(
+    sel::on_srv_base(sel::snapshot(
         vec![sel::label(
             "/srv/www(/.*)?",
             FcontextFileType::All,
@@ -611,26 +569,17 @@ fn host_snapshot() -> inspectah_core::snapshot::InspectionSnapshot {
         )],
         FcontextSource::PolicyStore,
         vec![sel::port_label("ssh_port_t", "tcp", "2222")],
-    )
+    ))
 }
 
-/// The block as a build runs it: the Containerfile's lines with the file
-/// context script's `RUN` replaced by the script's steps and comments.
-fn render_block_text(snap: &inspectah_core::snapshot::InspectionSnapshot) -> String {
-    sel::expanded_block(snap).join("\n")
-}
-
-/// The block exactly as the Containerfile carries it.
+/// The section exactly as the Containerfile carries it.
 fn containerfile_block_text(snap: &inspectah_core::snapshot::InspectionSnapshot) -> String {
     let output = containerfile::render_containerfile(snap, None, None);
     sel::selinux_block(&output).join("\n")
 }
 
 fn rendered_runs(snap: &inspectah_core::snapshot::InspectionSnapshot) -> Vec<String> {
-    sel::block_runs(snap)
-        .into_iter()
-        .map(|r| r.rendered)
-        .collect()
+    sel::block_commands(snap)
 }
 
 #[test]
@@ -638,40 +587,8 @@ fn selinux_block_renders_the_spec_after_text() {
     assert_eq!(containerfile_block_text(&host_snapshot()), AFTER_TEXT);
 }
 
-/// The logic the block once carried inline is the staged script's, and it
-/// reads on its own: a header saying what and why, strict mode, then plain
-/// steps.
 #[test]
-fn selinux_script_renders_whole_for_the_host_rule() {
-    assert_eq!(
-        inspectah_pipeline::render::selinux::fcontext_script(&host_snapshot()).as_deref(),
-        Some(AFTER_SCRIPT)
-    );
-}
-
-/// A block whose rules all render as FIXMEs, and a block of port labels
-/// alone, stage no script and copy none.
-#[test]
-fn selinux_no_script_without_a_replayed_rule() {
-    for snap in [
-        sel::snapshot(
-            Vec::new(),
-            FcontextSource::PolicyStore,
-            vec![sel::port_label("ssh_port_t", "tcp", "2222")],
-        ),
-        sel::snapshot_rules(vec![sel::unparsed("garbage line")]),
-    ] {
-        assert_eq!(
-            inspectah_pipeline::render::selinux::fcontext_script(&snap),
-            None
-        );
-        let block = containerfile_block_text(&snap);
-        assert!(!block.contains("apply-file-contexts.sh"), "{block}");
-    }
-}
-
-#[test]
-fn selinux_two_rules_render_two_guarded_forms_in_collected_order() {
+fn selinux_two_rules_render_two_commands_in_collected_order() {
     let snap = sel::snapshot_rules(vec![
         sel::label("/opt/alpha(/.*)?", FcontextFileType::All, HTTPD_TYPE),
         sel::label("/opt/beta(/.*)?", FcontextFileType::All, HTTPD_TYPE),
@@ -679,51 +596,56 @@ fn selinux_two_rules_render_two_guarded_forms_in_collected_order() {
     assert_eq!(
         rendered_runs(&snap),
         vec![
-            sel::rule1_rendered("/opt/alpha(/.*)?", "", HTTPD_ARGS),
-            sel::rule1_rendered("/opt/beta(/.*)?", "", HTTPD_ARGS),
+            sel::label_command(&quoted("/opt/alpha(/.*)?"), HTTPD_ARGS),
+            sel::label_command(&quoted("/opt/beta(/.*)?"), HTTPD_ARGS),
         ]
     );
 }
 
 #[test]
-fn selinux_directory_rule_carries_f_d_on_all_three_commands() {
+fn selinux_directory_rule_carries_f_d() {
     let snap = sel::snapshot_rules(vec![sel::label(
         "/opt/dir(/.*)?",
         FcontextFileType::Directory,
         HTTPD_TYPE,
     )]);
-    let expected = sel::rule1_rendered("/opt/dir(/.*)?", " -f d", "-f d -t httpd_sys_content_t");
-    // The three commands are the `-d`, the `-a`, and the `-m`; the whole-body
-    // comparison below pins each, and this count says so in one line.
-    assert_eq!(expected.matches("-f d").count(), 3);
-    assert_eq!(rendered_runs(&snap), vec![expected]);
+    assert_eq!(
+        rendered_runs(&snap),
+        vec![sel::label_command(
+            &quoted("/opt/dir(/.*)?"),
+            "-f d -t httpd_sys_content_t"
+        )]
+    );
 }
 
 #[test]
-fn selinux_unlabel_renders_none_inside_the_same_guard() {
+fn selinux_unlabel_renders_none() {
     let snap = sel::snapshot_rules(vec![sel::unlabel("/opt/none(/.*)?", FcontextFileType::All)]);
     assert_eq!(
         rendered_runs(&snap),
-        vec![sel::rule1_rendered("/opt/none(/.*)?", "", "-t '<<none>>'"),]
+        vec![sel::label_command(
+            &quoted("/opt/none(/.*)?"),
+            "-t '<<none>>'"
+        )]
     );
 }
 
 /// The only reachable pattern where `-f` meets a `-t` that did not come from
 /// a context: `Unlabel` carries no context field at all, so `-t '<<none>>'` is
-/// a literal. § 5.1 states both halves and never crosses them.
+/// a literal.
 #[test]
 fn selinux_unlabel_with_a_file_type_carries_both_flags() {
     let spec = "/opt/none(/.*)?";
     let snap = sel::snapshot_rules(vec![sel::unlabel(spec, FcontextFileType::Directory)]);
     assert_eq!(
         rendered_runs(&snap),
-        vec![sel::rule1_rendered(spec, " -f d", "-f d -t '<<none>>'"),]
+        vec![sel::label_command(&quoted(spec), "-f d -t '<<none>>'")]
     );
 }
 
 /// `-r` is suppressed for `None` and for `Some("s0")` alike. Every other
 /// fixture in this file uses `Some(..)`, so `None` is a branch nothing else
-/// reaches — the shape an `unwrap_or` gets wrong.
+/// reaches.
 #[test]
 fn selinux_level_none_suppresses_the_range_flag() {
     let spec = "/opt/level(/.*)?";
@@ -731,14 +653,14 @@ fn selinux_level_none_suppresses_the_range_flag() {
         ("level None", None, "-t httpd_sys_content_t"),
         ("level s0", Some("s0"), "-t httpd_sys_content_t"),
         // Paired positive, in this test rather than another, so the two
-        // suppressions above are read against a case that does emit `-r`.
+        // suppressions above are read against a case that does write `-r`.
         (
             "level s0-s0:c0",
             Some("s0-s0:c0"),
             "-r s0-s0:c0 -t httpd_sys_content_t",
         ),
     ];
-    for (case, level, am_args) in cases {
+    for (case, level, args) in cases {
         let snap = sel::snapshot_rules(vec![sel::label_with(
             spec,
             FcontextFileType::All,
@@ -751,25 +673,23 @@ fn selinux_level_none_suppresses_the_range_flag() {
         )]);
         assert_eq!(
             rendered_runs(&snap),
-            vec![sel::rule1_rendered(spec, "", am_args)],
+            vec![sel::label_command(&quoted(spec), args)],
             "{case}"
         );
     }
 }
 
-/// `-f`, `-r`, `-s`, `-t`, in that order on the `-a` and the `-m`, with the
-/// `-d` carrying only `-f` and the spec. No spec section fixes the order; it
-/// is a ruling, recorded at `sel::FLAG_ORDER`.
+/// `-f`, `-r`, `-s`, `-t`, in that order. No spec section fixes the order;
+/// it is recorded at `sel::FLAG_ORDER`.
 #[test]
 fn selinux_optional_context_flags_render_in_canonical_order() {
-    let cases: &[(&str, &str, &str, FcontextFileType, &str, &str)] = &[
-        // case, user, level, file type, expected -d extra, expected -a/-m args
+    let cases: &[(&str, &str, &str, FcontextFileType, &str)] = &[
+        // case, user, level, file type, expected args
         (
             "non-default user",
             "user_u",
             "s0",
             FcontextFileType::All,
-            "",
             "-s user_u -t httpd_sys_content_t",
         ),
         (
@@ -777,7 +697,6 @@ fn selinux_optional_context_flags_render_in_canonical_order() {
             "system_u",
             "s0-s0:c0",
             FcontextFileType::All,
-            "",
             "-r s0-s0:c0 -t httpd_sys_content_t",
         ),
         (
@@ -785,12 +704,11 @@ fn selinux_optional_context_flags_render_in_canonical_order() {
             "user_u",
             "s0-s0:c0",
             FcontextFileType::Directory,
-            " -f d",
             "-f d -r s0-s0:c0 -s user_u -t httpd_sys_content_t",
         ),
     ];
 
-    for (case, user, level, file_type, d_args, am_args) in cases {
+    for (case, user, level, file_type, args) in cases {
         let spec = "/opt/flags(/.*)?";
         let snap = sel::snapshot_rules(vec![sel::label_with(
             spec,
@@ -804,7 +722,7 @@ fn selinux_optional_context_flags_render_in_canonical_order() {
         )]);
         assert_eq!(
             rendered_runs(&snap),
-            vec![sel::rule1_rendered(spec, d_args, am_args)],
+            vec![sel::label_command(&quoted(spec), args)],
             "{case}"
         );
     }
@@ -827,41 +745,11 @@ fn selinux_optional_context_flags_render_in_canonical_order() {
 }
 
 #[test]
-fn selinux_no_run_line_contains_echo() {
-    // Every form the block can emit, in one fixture, so the ban is checked
-    // against a block that actually holds each of them.
-    let snap = sel::snapshot(
-        vec![
-            sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-            sel::unlabel("/opt/none(/.*)?", FcontextFileType::Directory),
-            sel::equivalence("/home1", "/home"),
-        ],
-        FcontextSource::SemanageList,
-        vec![sel::port_label("ssh_port_t", "tcp", "2222")],
-    );
-    let runs = sel::block_runs(&snap);
-    // The ban is on the diagnostic form, so prove the fixture rendered a
-    // diagnostic. Without this the loop below passes over a block whose rules
-    // all came out as comments, which is not the thing being banned.
-    assert!(
-        runs.iter().any(|r| r.rendered.contains("printf 'FIXME:")),
-        "the fixture rendered no build-time diagnostic, so the echo ban is vacuous"
-    );
-    for run in &runs {
-        assert!(
-            !run.rendered.contains("echo"),
-            "a RUN of the block uses echo:\n{}",
-            run.rendered
-        );
-    }
-}
-
-#[test]
 fn selinux_no_restorecon_outside_the_comment_sentence() {
-    let block = render_block_text(&host_snapshot());
+    let block = containerfile_block_text(&host_snapshot());
     assert!(
-        block.contains("run restorecon -R on"),
-        "the block must keep the § 5.1 sentence about data restored into /var"
+        block.contains("run restorecon -R on it."),
+        "the section must keep the sentence about data restored into /var"
     );
     for line in block.lines() {
         if line.trim_start().starts_with('#') {
@@ -876,170 +764,71 @@ fn selinux_no_restorecon_outside_the_comment_sentence() {
 
 #[test]
 fn selinux_no_line_contains_dash_m_dash_e() {
-    // `-m -e` is the form semanage has no handler for; the equivalence path is
-    // add-or-refuse, never modify.
-    let snap = sel::snapshot_rules(vec![
-        sel::equivalence("/var/srv", "/srv"),
+    // `-m -e` is the form semanage has no handler for; an equivalence is
+    // only ever added.
+    let snap = sel::on_srv_base(sel::snapshot_rules(vec![
         sel::equivalence("/home1", "/home"),
         sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-    ]);
-    let block = render_block_text(&snap);
+    ]));
+    let block = containerfile_block_text(&snap);
     assert!(
         block.contains("-a -e"),
         "the fixture must render at least one equivalence, or the ban below is vacuous"
     );
     assert!(
         !block.contains("-m -e"),
-        "the block emits `-m -e`:\n{block}"
+        "the section writes `-m -e`:\n{block}"
     );
 }
 
 #[test]
-fn selinux_equivalence_run_appears_once_for_two_srv_rules_and_never_for_opt() {
-    let srv = sel::snapshot_rules(vec![
+fn selinux_equivalence_appears_once_for_two_srv_rules_and_never_for_opt() {
+    let srv = sel::on_srv_base(sel::snapshot_rules(vec![
         sel::label("/srv/alpha(/.*)?", FcontextFileType::All, HTTPD_TYPE),
         sel::label("/srv/beta(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-    ]);
+    ]));
     assert_eq!(
         rendered_runs(&srv),
         vec![
-            sel::rule2_rendered("/var/srv", "/srv"),
-            sel::rule1_rendered("/srv/alpha(/.*)?", "", HTTPD_ARGS),
-            sel::rule1_rendered("/srv/beta(/.*)?", "", HTTPD_ARGS),
+            SRV_EQUIVALENCE.to_string(),
+            sel::label_command(&quoted("/srv/alpha(/.*)?"), HTTPD_ARGS),
+            sel::label_command(&quoted("/srv/beta(/.*)?"), HTTPD_ARGS),
         ]
     );
 
-    let opt = sel::snapshot_rules(vec![sel::label(
+    let opt = sel::on_srv_base(sel::snapshot_rules(vec![sel::label(
         "/opt/alpha(/.*)?",
         FcontextFileType::All,
         HTTPD_TYPE,
-    )]);
+    )]));
     assert_eq!(
         rendered_runs(&opt),
-        vec![sel::rule1_rendered("/opt/alpha(/.*)?", "", HTTPD_ARGS),]
+        vec![sel::label_command(&quoted("/opt/alpha(/.*)?"), HTTPD_ARGS)]
     );
 }
 
+/// A host that maps `/var/srv` itself decides it: the render adds no
+/// equivalence of its own, whatever the host's target.
 #[test]
-fn selinux_collected_srv_equivalence_and_the_synthesis_emit_one_run() {
-    let snap = sel::snapshot_rules(vec![
-        sel::equivalence("/var/srv", "/srv"),
-        sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-    ]);
-    let runs = sel::block_runs(&snap);
-    let equivalences: Vec<&String> = runs
-        .iter()
-        .map(|r| &r.rendered)
-        .filter(|r| r.contains("-a -e"))
-        .collect();
-    assert_eq!(
-        equivalences,
-        vec![&sel::rule2_rendered("/var/srv", "/srv")],
-        "the collected row and the synthesized one are one equivalence, emitted once"
-    );
-}
-
-#[test]
-fn selinux_conflicting_collected_equivalence_emits_no_run_and_a_fixme_naming_both() {
-    // The collected target shares no suffix with `/var/srv` or `/srv`, so
-    // naming it in the FIXME is a fact a test can check on its own. An earlier
-    // `/opt/srv` could not be told apart from the synthesized `/srv`.
-    const COLLECTED_TARGET: &str = "/mnt/data";
-    let snap = sel::snapshot_rules(vec![
-        sel::equivalence("/var/srv", COLLECTED_TARGET),
-        sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-    ]);
-    let block = render_block_text(&snap);
-    for run in sel::block_runs(&snap) {
+fn selinux_a_host_var_srv_equivalence_replaces_the_renders_own() {
+    for target in ["/srv", "/mnt/data"] {
+        let snap = sel::on_srv_base(sel::snapshot_rules(vec![
+            sel::equivalence("/var/srv", target),
+            sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
+        ]));
+        assert_eq!(
+            rendered_runs(&snap),
+            vec![
+                sel::equivalence_command("/var/srv", target),
+                sel::label_command(&quoted("/srv/www(/.*)?"), HTTPD_ARGS),
+            ],
+            "{target}"
+        );
         assert!(
-            !run.rendered.contains("-a -e"),
-            "a conflicting equivalence pair must emit no equivalence RUN:\n{}",
-            run.rendered
+            !containerfile_block_text(&snap).contains("# /srv is a link to /var/srv"),
+            "{target}: the /srv sentence is for the render's own equivalence"
         );
     }
-    assert!(
-        block.contains(sel::UNRENDERABLE_FIXME_INSTRUCTION),
-        "the conflict must render the two-line FIXME, imperative first:\n{block}"
-    );
-    let cause = block
-        .lines()
-        .find(|l| l.starts_with(sel::UNRENDERABLE_FIXME_CAUSE_PREFIX))
-        .unwrap_or_else(|| panic!("no cause line under the FIXME instruction:\n{block}"));
-    // Byte-specified now, where it was two `contains` before. The sentence
-    // names which row is the renderer's own: "exclude the other" otherwise
-    // points at an action the operator does not have for one of the two,
-    // and cannot tell which.
-    assert_eq!(
-        cause,
-        format!(
-            "{}these equivalences conflict: \"/var/srv\" = \"{COLLECTED_TARGET}\" and \
-             \"/var/srv\" = \"/srv\" (inspectah adds this one itself); exclude the other \
-             and rebuild",
-            sel::UNRENDERABLE_FIXME_CAUSE_PREFIX
-        )
-    );
-}
-
-/// The attribution is only for the collected-versus-synthesized case. Two
-/// collected rows are both the operator's, both excludable, and "keep one
-/// and exclude the other" already tells them everything; a note about the
-/// renderer there is noise in a build log.
-#[test]
-fn selinux_conflict_between_two_collected_rows_carries_no_attribution() {
-    let block = render_block_text(&sel::snapshot_rules(vec![
-        sel::equivalence("/opt/a", "/x"),
-        sel::equivalence("/opt/a", "/y"),
-    ]));
-    let cause = block
-        .lines()
-        .find(|l| l.starts_with(sel::UNRENDERABLE_FIXME_CAUSE_PREFIX))
-        .unwrap_or_else(|| panic!("no cause line under the FIXME instruction:\n{block}"));
-    assert_eq!(
-        cause,
-        format!(
-            "{}these equivalences conflict: \"/opt/a\" = \"/x\" and \"/opt/a\" = \"/y\"; \
-             keep one and exclude the other, then rebuild",
-            sel::UNRENDERABLE_FIXME_CAUSE_PREFIX
-        )
-    );
-}
-
-/// § 4: the Containerfile's header count is decision-bearing rules only.
-/// `Unparsed` carries no disposition and is not a decision, so it does not
-/// count. Today `containerfile.rs:1446-1449` counts `fcontext_rules.len()`.
-#[test]
-fn selinux_header_count_excludes_unparsed_rules() {
-    const UNPARSED_RAW: &str = "this is not a file_contexts line";
-    const HEADER: &str = "# SELinux file contexts (1 custom rule).";
-
-    let with_unparsed = render_block_text(&sel::snapshot_rules(vec![
-        sel::label("/opt/a(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-        sel::unparsed(UNPARSED_RAW),
-    ]));
-    // The Unparsed rule must actually have reached the block, or the count
-    // below is 1 because the fixture was dropped rather than because the
-    // count excludes it.
-    assert!(
-        with_unparsed.contains(UNPARSED_RAW),
-        "the Unparsed rule never reached the block:\n{with_unparsed}"
-    );
-    assert!(
-        with_unparsed.contains(HEADER),
-        "one decision-bearing rule and one Unparsed must count 1:\n{with_unparsed}"
-    );
-
-    // Paired: the same count from a fixture with the decision-bearing rule
-    // alone, so the assertion above is about the Unparsed rule and not about
-    // the header's wording.
-    let without = render_block_text(&sel::snapshot_rules(vec![sel::label(
-        "/opt/a(/.*)?",
-        FcontextFileType::All,
-        HTTPD_TYPE,
-    )]));
-    assert!(
-        without.contains(HEADER),
-        "the one-rule header is not the text this test thinks:\n{without}"
-    );
 }
 
 #[test]
@@ -1053,22 +842,22 @@ fn selinux_semanage_list_renders_the_order_caveat_and_policy_store_does_not() {
     };
 
     let listed = sel::snapshot(rules(), FcontextSource::SemanageList, Vec::new());
-    let block = render_block_text(&listed);
+    let block = containerfile_block_text(&listed);
     let note_at = block
         .lines()
         .position(|l| l == sel::SEMANAGE_LIST_NOTE)
         .unwrap_or_else(|| panic!("a SemanageList snapshot must carry the caveat:\n{block}"));
-    let first_rule_at = block
+    let run_at = block
         .lines()
-        .position(|l| l.starts_with("spec="))
+        .position(|l| l.starts_with("RUN "))
         .unwrap_or_else(|| panic!("no rule rendered in:\n{block}"));
     assert!(
-        note_at < first_rule_at,
-        "the caveat must precede the first rule:\n{block}"
+        note_at < run_at,
+        "the caveat must precede the RUN:\n{block}"
     );
 
     let stored = sel::snapshot(rules(), FcontextSource::PolicyStore, Vec::new());
-    let stored_block = render_block_text(&stored);
+    let stored_block = containerfile_block_text(&stored);
     assert!(
         !stored_block.contains("# NOTE:"),
         "a PolicyStore snapshot must carry no order caveat:\n{stored_block}"
@@ -1077,8 +866,8 @@ fn selinux_semanage_list_renders_the_order_caveat_and_policy_store_does_not() {
 
 // --- Operand validation: one case per forbidden byte per operand kind -------
 
-/// The three bytes single quotes do not make inert (Global Constraints,
-/// § 3.1 rule 4). Named so the three cases below read as one rule.
+/// The three bytes single quotes do not make inert (§ 3.1 rule 4). Named so
+/// the three cases below read as one rule.
 const UNQUOTABLE_BYTES: &[(&str, &str)] = &[("apostrophe", "'"), ("newline", "\n"), ("nul", "\0")];
 
 #[test]
@@ -1086,19 +875,16 @@ fn selinux_unquotable_bytes_reject_every_operand_kind() {
     for (name, byte) in UNQUOTABLE_BYTES {
         let spec = format!("/tmp/a{byte}b");
 
-        // A label `spec`.
         assert_rejected(
             &sel::snapshot_rules(vec![sel::label(&spec, FcontextFileType::All, HTTPD_TYPE)]),
             &spec,
             &format!("label spec with {name}"),
         );
-        // An equivalence `subject`.
         assert_rejected(
             &sel::snapshot_rules(vec![sel::equivalence(&spec, "/srv")]),
             &spec,
             &format!("equivalence subject with {name}"),
         );
-        // An equivalence `labeled_like`.
         assert_rejected(
             &sel::snapshot_rules(vec![sel::equivalence("/var/other", &spec)]),
             &spec,
@@ -1122,25 +908,22 @@ fn selinux_spec_without_a_leading_slash_is_rejected() {
     );
 }
 
-/// A rejected rule renders the two-line FIXME, imperative first, and no
-/// command of any kind.
+/// A rejected rule renders its one-line FIXME and no command of any kind.
 fn assert_rejected(
     snap: &inspectah_core::snapshot::InspectionSnapshot,
     offending: &str,
     case: &str,
 ) {
-    let block = render_block_text(snap);
-    let expected = sel::unrenderable_fixme(offending);
-    let joined = expected.join("\n");
+    let block = containerfile_block_text(snap);
+    let expected = sel::fcontext_fixme(offending);
     assert!(
-        block.contains(&joined),
-        "{case}: the two-line FIXME is missing or out of order.\nexpected:\n{joined}\ngot:\n{block}"
+        block.lines().any(|l| l.starts_with(&expected)),
+        "{case}: the FIXME is missing.\nexpected a line starting:\n{expected}\ngot:\n{block}"
     );
-    for run in sel::block_runs(snap) {
+    for command in sel::block_commands(snap) {
         assert!(
-            !run.command.contains("semanage fcontext"),
-            "{case}: a rejected rule rendered a command:\n{}",
-            run.rendered
+            !command.contains("semanage fcontext"),
+            "{case}: a rejected rule rendered a command:\n{command}"
         );
     }
 }
@@ -1151,10 +934,10 @@ fn selinux_shell_looking_operands_reach_only_comment_lines() {
         sel::equivalence("/tmp/$(id)", "/tmp"),
         sel::equivalence("/srv;rm -rf /", "/srv"),
     ]);
-    let block = render_block_text(&snap);
+    let block = containerfile_block_text(&snap);
     // Both operands fail § 3.1 rule 4 for an equivalence — `(`/`)` on the
     // first, whitespace on the second — so each must reach the Containerfile
-    // through the two-line FIXME and nothing else.
+    // through the FIXME and nothing else.
     for operand in ["/tmp/$(id)", "/srv;rm -rf /"] {
         assert_rejected(&snap, operand, operand);
     }
@@ -1162,7 +945,7 @@ fn selinux_shell_looking_operands_reach_only_comment_lines() {
         let carriers: Vec<&str> = block.lines().filter(|l| l.contains(operand)).collect();
         assert!(
             !carriers.is_empty(),
-            "the block must report {operand:?} somewhere:\n{block}"
+            "the section must report {operand:?} somewhere:\n{block}"
         );
         for line in carriers {
             assert!(
@@ -1171,45 +954,13 @@ fn selinux_shell_looking_operands_reach_only_comment_lines() {
             );
         }
     }
-    for run in sel::block_runs(&snap) {
-        assert!(
-            !run.command.contains(";rm"),
-            "a RUN carries a command separator from an operand:\n{}",
-            run.rendered
-        );
-    }
-}
-
-// --- § 8.9's self-check on the whole-body comparison ------------------------
-
-#[test]
-fn selinux_whole_body_comparison_rejects_the_round_2_echo_diagnostic() {
-    let snap = sel::snapshot_rules(vec![sel::equivalence("/var/srv", "/srv")]);
-    let rendered = sel::block_runs(&snap)
-        .into_iter()
-        .map(|r| r.rendered)
-        .find(|r| r.contains("-a -e"))
-        .unwrap_or_else(|| panic!("the fixture rendered no equivalence RUN"));
-
-    let expected = sel::rule2_rendered("/var/srv", "/srv");
-    let round2 = sel::rule2_rendered_round2_echo("/var/srv", "/srv");
-
-    // The positive half: the renderer emits the printf form.
-    assert_eq!(rendered, expected);
-    // The self-check: the comparison above is one a double-quoted `echo`
-    // diagnostic fails, so passing it says something.
-    assert_ne!(
-        expected, round2,
-        "the substitution left the body unchanged, so the comparison proves nothing"
-    );
-    assert_ne!(rendered, round2);
 }
 
 // --- semanage on the main install line ------------------------------------
 //
 // None of these fixtures has a baseline, so the base may lack
 // `policycoreutils-python-utils` and the main install `RUN` names it whenever
-// the block emits a `semanage` command. `selinux_install_line_test.rs` covers
+// the `RUN` writes a `semanage` command. `selinux_install_line_test.rs` covers
 // a base that has it and one that lacks it.
 
 #[test]
@@ -1219,13 +970,11 @@ fn selinux_semanage_installed_for_an_fcontext_rule_alone() {
         FcontextFileType::All,
         HTTPD_TYPE,
     )]);
-    assert_semanage_installed(&snap, "RUN bash /tmp/apply-file-contexts.sh");
+    assert_semanage_installed(&snap, "RUN semanage fcontext -a");
 }
 
 #[test]
 fn selinux_semanage_installed_for_a_port_label_alone() {
-    // `RUN semanage port -a` shipped at 6e8a52b1 with the identical defect,
-    // so a snapshot with no fcontext rule at all still needs the package.
     let snap = sel::snapshot(
         Vec::new(),
         FcontextSource::PolicyStore,
@@ -1252,7 +1001,7 @@ fn selinux_port_label_disposition_gates_the_line_and_the_install() {
             None,
         )
     };
-    const EXCLUDED_LINE: &str = "RUN semanage port -a -t http_port_t -p tcp 8443";
+    const EXCLUDED_LINE: &str = "semanage port -a -t http_port_t -p tcp 8443";
     const INCLUDED_LINE: &str = "RUN semanage port -a -t ssh_port_t -p tcp 2222";
 
     // Included: the line and the install both render.
@@ -1260,7 +1009,7 @@ fn selinux_port_label_disposition_gates_the_line_and_the_install() {
     assert!(included.contains(INCLUDED_LINE), "{included}");
     assert!(included.contains(sel::SEMANAGE_PACKAGE), "{included}");
 
-    // Excluded alone: no port line, no install, no port-label count.
+    // Excluded alone: no port line, no install.
     let excluded = render(vec![excluded_label()]);
     assert!(
         !excluded.contains("semanage port"),
@@ -1270,13 +1019,9 @@ fn selinux_port_label_disposition_gates_the_line_and_the_install() {
         !excluded.contains(sel::SEMANAGE_PACKAGE),
         "an excluded port label pulled in the install:\n{excluded}"
     );
-    assert!(
-        !excluded.contains("port label(s) detected"),
-        "an excluded port label was counted:\n{excluded}"
-    );
 
     // Mixed: the included label renders with its install; the excluded one
-    // does not, and the count names only what the block carries.
+    // does not.
     let mixed = render(vec![
         sel::port_label("ssh_port_t", "tcp", "2222"),
         excluded_label(),
@@ -1296,10 +1041,6 @@ fn selinux_port_label_disposition_gates_the_line_and_the_install() {
             ],
         ),
         "RUN semanage port -a",
-    );
-    assert!(
-        mixed.contains("# 1 custom SELinux port label(s) detected"),
-        "{mixed}"
     );
 }
 
@@ -1366,9 +1107,7 @@ fn selinux_port_label_operands_are_validated_before_rendering() {
 
 /// A rejected label beside a valid one, in either order and with no
 /// fcontext rule: the valid label renders its command after exactly one
-/// install, the rejected one renders its FIXME and no command. A check
-/// that looked only at the first label would install nothing for
-/// `[rejected, valid]`.
+/// install, the rejected one renders its FIXME and no command.
 #[test]
 fn selinux_mixed_valid_and_rejected_port_labels_render_each_on_its_own_path() {
     const VALID: &str = "RUN semanage port -a -t ssh_port_t -p tcp 2222";
@@ -1401,8 +1140,7 @@ fn selinux_mixed_valid_and_rejected_port_labels_render_each_on_its_own_path() {
 
 #[test]
 fn selinux_semanage_not_installed_without_rules_or_port_labels() {
-    // The fixture `containerfile.rs`'s section-ordering test uses: a block
-    // that renders for FIPS alone, with no rule and no port label.
+    // A section that renders for FIPS alone, with no rule and no port label.
     let mut snap = inspectah_core::snapshot::InspectionSnapshot::new();
     snap.selinux = Some(inspectah_core::types::selinux::SelinuxSection {
         fips_mode: Some(true),
@@ -1418,15 +1156,15 @@ fn selinux_semanage_not_installed_without_rules_or_port_labels() {
         FcontextFileType::All,
         HTTPD_TYPE,
     )]);
-    assert_semanage_installed(&with_rule, "RUN bash /tmp/apply-file-contexts.sh");
+    assert_semanage_installed(&with_rule, "RUN semanage fcontext -a");
     assert!(
         !output.contains(sel::SEMANAGE_PACKAGE),
-        "a block with neither a rule nor a port label installed semanage:\n{output}"
+        "a section with neither a rule nor a port label installed semanage:\n{output}"
     );
 }
 
-/// The package is installed for the commands that need it. A block whose
-/// every rule failed validation emits comments and no command, so there is
+/// The package is installed for the commands that need it. A section whose
+/// every rule failed validation writes comments and no command, so there is
 /// nothing to install for.
 #[test]
 fn selinux_semanage_not_installed_when_every_rule_is_unrenderable() {
@@ -1434,22 +1172,19 @@ fn selinux_semanage_not_installed_when_every_rule_is_unrenderable() {
         sel::label("/tmp/it's", FcontextFileType::All, HTTPD_TYPE),
         sel::equivalence("/srv;rm -rf /", "/srv"),
     ]);
-    let block = render_block_text(&unrenderable);
+    let block = containerfile_block_text(&unrenderable);
     assert!(
-        block.contains(sel::UNRENDERABLE_FIXME_INSTRUCTION),
+        block.contains(sel::FCONTEXT_FIXME),
         "the fixture must actually reject its rules, or this proves nothing:\n{block}"
     );
-    for run in sel::block_runs(&unrenderable) {
-        assert!(
-            !run.command.contains("semanage fcontext"),
-            "a rejected rule rendered a command:\n{}",
-            run.rendered
-        );
-    }
+    assert!(
+        sel::block_commands(&unrenderable).is_empty(),
+        "a rejected rule rendered a command:\n{block}"
+    );
     let output = containerfile::render_containerfile(&unrenderable, None, None);
     assert!(
         !output.contains(sel::SEMANAGE_PACKAGE),
-        "a block with no emitted semanage command installed semanage:\n{output}"
+        "a section with no semanage command installed semanage:\n{output}"
     );
 
     // Paired positive: one of the same rules made renderable, same renderer.
@@ -1458,12 +1193,12 @@ fn selinux_semanage_not_installed_when_every_rule_is_unrenderable() {
         FcontextFileType::All,
         HTTPD_TYPE,
     )]);
-    assert_semanage_installed(&renderable, "RUN bash /tmp/apply-file-contexts.sh");
+    assert_semanage_installed(&renderable, "RUN semanage fcontext -a");
 }
 
 /// The package is named once, in the main install `RUN`, and that `RUN`
-/// comes before the block's first command that needs `semanage`. The block
-/// itself installs nothing.
+/// comes before the section's first command that needs `semanage`. The
+/// section itself installs nothing.
 fn assert_semanage_installed(
     snap: &inspectah_core::snapshot::InspectionSnapshot,
     first_semanage_prefix: &str,
@@ -1497,14 +1232,14 @@ fn assert_semanage_installed(
         install_at < first_semanage_at,
         "the install must precede the first semanage command:\n{output}"
     );
-    let block = render_block_text(snap);
+    let block = containerfile_block_text(snap);
     assert!(
         !block.contains("dnf install"),
-        "the SELinux block installs nothing itself:\n{block}"
+        "the SELinux section installs nothing itself:\n{block}"
     );
 }
 
-// --- Fix round 1: the operand positions and paths the first suite missed ----
+// --- Operand positions and paths ---------------------------------------------
 
 use inspectah_core::types::selinux::{FcontextRule, SelinuxContext};
 
@@ -1517,10 +1252,9 @@ fn context_of(type_: &str, user: &str, level: Option<&str>) -> SelinuxContext {
     }
 }
 
-/// `-t`, `-s` and `-r` are the only operands the emitted command carries
+/// `-t`, `-s` and `-r` are the only operands a label command carries
 /// **unquoted**, so the bare-token check, and no quoting, is what keeps them
-/// inert. Nothing in the first suite reached it: every fixture's context was
-/// `httpd_sys_content_t` / `system_u` / `s0`, all of which pass.
+/// inert.
 #[test]
 fn selinux_hostile_context_tokens_reject_the_rule() {
     const SPEC: &str = "/opt/tokens(/.*)?";
@@ -1532,22 +1266,24 @@ fn selinux_hostile_context_tokens_reject_the_rule() {
         ("level", HTTPD_TYPE, "system_u", Some(r"s0\x")),
     ];
     for (field, type_, user, level) in cases {
-        let offending = match *field {
-            "type" => *type_,
-            "user" => *user,
-            _ => level.expect("the level case carries one"),
-        };
         let snap = sel::snapshot_rules(vec![sel::label_with(
             SPEC,
             FcontextFileType::All,
             context_of(type_, user, *level),
         )]);
-        assert_rejected(&snap, offending, &format!("hostile {field}"));
+        let block = containerfile_block_text(&snap);
+        assert!(
+            block.lines().any(|l| l.starts_with(sel::FCONTEXT_FIXME)),
+            "hostile {field}:\n{block}"
+        );
+        assert!(
+            sel::block_commands(&snap).is_empty(),
+            "hostile {field}:\n{block}"
+        );
     }
 
     // Paired positive: the same three fields, carrying values that pass,
-    // render the command. Without it the rejections above would hold against
-    // a renderer that refuses every context.
+    // render the command.
     let ok = sel::snapshot_rules(vec![sel::label_with(
         SPEC,
         FcontextFileType::All,
@@ -1555,18 +1291,15 @@ fn selinux_hostile_context_tokens_reject_the_rule() {
     )]);
     assert_eq!(
         rendered_runs(&ok),
-        vec![sel::rule1_rendered(
-            SPEC,
-            "",
+        vec![sel::label_command(
+            &quoted(SPEC),
             "-r s0-s0:c0 -s user_u -t httpd_sys_content_t"
-        ),]
+        )]
     );
 }
 
-/// An excluded rule is a rule the user removed in the refine UI. Nothing in
-/// the first suite used one, so a renderer that ignored the disposition
-/// passed all 36 tests. § 4's aggregate row makes exclusion the normal
-/// outcome of hosts disagreeing, so this is the common path.
+/// An excluded rule is a rule the user removed in the refine UI, or the
+/// aggregate merge kept out.
 #[test]
 fn selinux_excluded_rules_render_nothing_anywhere() {
     const EXCLUDED: &str = "/opt/the-user-removed-this(/.*)?";
@@ -1587,21 +1320,17 @@ fn selinux_excluded_rules_render_nothing_anywhere() {
     ]);
     assert_eq!(
         rendered_runs(&mixed),
-        vec![sel::rule1_rendered(INCLUDED, "", HTTPD_ARGS),],
+        vec![sel::label_command(&quoted(INCLUDED), HTTPD_ARGS)],
         "an excluded rule renders no command"
     );
-    let block = render_block_text(&mixed);
+    let block = containerfile_block_text(&mixed);
     assert!(
         !block.contains(EXCLUDED),
-        "an excluded rule reached the block, in a comment or otherwise:\n{block}"
-    );
-    assert!(
-        block.contains("# SELinux file contexts (1 custom rule)."),
-        "the count must exclude it too:\n{block}"
+        "an excluded rule reached the section, in a comment or otherwise:\n{block}"
     );
 
-    // Excluded-only: the section carries no fcontext content at all, so
-    // there is nothing to install semanage for.
+    // Excluded-only: no section content at all, so there is nothing to
+    // install semanage for.
     let only_excluded = sel::snapshot_rules(vec![excluded_rule(EXCLUDED)]);
     let output = containerfile::render_containerfile(&only_excluded, None, None);
     assert!(!output.contains(EXCLUDED), "excluded-only:\n{output}");
@@ -1611,13 +1340,10 @@ fn selinux_excluded_rules_render_nothing_anywhere() {
     );
 }
 
-/// The synthesis fires on a top-level boundary, not a string prefix: `/srv`
-/// itself and `/srv(/.*)?` need the equivalence, `/srvbackup` does not. Every
-/// fixture in the first suite used `/srv/...`, so `starts_with` would have
-/// passed all of them while giving a `/srvbackup` host a spurious
-/// equivalence and the semanage install that comes with it.
+/// The `/srv` equivalence follows a top-level boundary, not a string prefix:
+/// `/srv` itself and `/srv(/.*)?` need it, `/srvbackup` does not.
 #[test]
-fn selinux_synthesis_fires_on_a_top_level_boundary_only() {
+fn selinux_srv_equivalence_follows_a_top_level_boundary_only() {
     let cases: &[(&str, bool)] = &[
         ("/srv", true),
         ("/srv(/.*)?", true),
@@ -1626,17 +1352,18 @@ fn selinux_synthesis_fires_on_a_top_level_boundary_only() {
         ("/opt/srv/data(/.*)?", false),
     ];
     for (spec, expected) in cases {
-        let snap = sel::snapshot_rules(vec![sel::label(spec, FcontextFileType::All, HTTPD_TYPE)]);
+        let snap = sel::on_srv_base(sel::snapshot_rules(vec![sel::label(
+            spec,
+            FcontextFileType::All,
+            HTTPD_TYPE,
+        )]));
         let emitted = rendered_runs(&snap).iter().any(|r| r.contains("-a -e"));
         assert_eq!(emitted, *expected, "{spec}");
     }
 }
 
 /// `-e` takes a literal path, so an equivalence operand refuses the regex
-/// characters; a label `spec` is a regex and keeps them. The backslash is the
-/// one § 3.1 rule 4 gives a reason for: the subject reaches `awk -v s=`,
-/// which escape-processes its assignment value, so a surviving backslash
-/// would compare a different string at build time with no diagnostic.
+/// characters; a label `spec` is a regex and keeps them, quoted.
 #[test]
 fn selinux_regex_bytes_reject_an_equivalence_operand_and_render_in_a_spec() {
     for (name, byte) in [
@@ -1663,16 +1390,13 @@ fn selinux_regex_bytes_reject_an_equivalence_operand_and_render_in_a_spec() {
         )]);
         assert_eq!(
             rendered_runs(&as_spec),
-            vec![sel::rule1_rendered(&operand, "", HTTPD_ARGS)],
+            vec![sel::label_command(&quoted(&operand), HTTPD_ARGS)],
             "a label spec keeps its {name}"
         );
     }
 }
 
-/// A space in a label spec defeats the build-time guard: `awk` splits the
-/// target's listing on one space where the collector splits on two or more,
-/// so the subject column is read short, `grep -qxF` does not match, and the
-/// rule proceeds to a `semanage fcontext -d` that deletes the equivalence.
+/// No real file context expression holds whitespace.
 #[test]
 fn selinux_spec_with_whitespace_is_rejected() {
     assert_rejected(
@@ -1702,147 +1426,49 @@ fn selinux_control_characters_are_rejected() {
     }
 }
 
-/// Two collected rows claiming one subject. The first suite reached the
-/// collected-versus-synthesized fold only, so the collected-versus-collected
-/// arm was never taken.
+/// A rule under the subject of the render's own equivalence is hazard (2):
+/// lookup rewrites `/var/srv` to `/srv` first, so the rule never applies.
+/// The comment hands the operator the path to use instead.
 #[test]
-fn selinux_two_collected_rows_with_one_subject_dedup_or_conflict() {
-    let identical = sel::snapshot_rules(vec![
-        sel::equivalence("/a", "/b"),
-        sel::equivalence("/a", "/b"),
-    ]);
-    assert_eq!(
-        rendered_runs(&identical),
-        vec![sel::rule2_rendered("/a", "/b")],
-        "two identical rows are one equivalence"
-    );
-
-    let differing = sel::snapshot_rules(vec![
-        sel::equivalence("/a", "/b"),
-        sel::equivalence("/a", "/c"),
-    ]);
-    for run in sel::block_runs(&differing) {
-        assert!(
-            !run.rendered.contains("-a -e"),
-            "two rows claiming /a must emit no equivalence RUN:\n{}",
-            run.rendered
-        );
-    }
-    let block = render_block_text(&differing);
-    let cause = block
-        .lines()
-        .find(|l| l.starts_with(sel::UNRENDERABLE_FIXME_CAUSE_PREFIX))
-        .unwrap_or_else(|| panic!("no cause line:\n{block}"));
-    assert!(
-        cause.contains("\"/b\""),
-        "cause names no first target: {cause}"
-    );
-    assert!(
-        cause.contains("\"/c\""),
-        "cause names no second target: {cause}"
-    );
-}
-
-/// A collected row mapping the other direction is a conflict whether or not
-/// anything triggers the synthesis: `/srv` is a symlink to
-/// `/var/srv` on the image, so the row inverts the base's own layout and is
-/// wrong on its own terms.
-#[test]
-fn selinux_reversed_equivalence_is_a_conflict_with_or_without_a_srv_rule() {
-    let cases: Vec<(&str, Vec<FcontextRule>)> = vec![
-        ("alone", vec![sel::equivalence("/srv", "/var/srv")]),
-        (
-            "with a /srv rule",
-            vec![
-                sel::equivalence("/srv", "/var/srv"),
-                sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-            ],
-        ),
-    ];
-    for (case, rules) in cases {
-        let snap = sel::snapshot_rules(rules);
-        for run in sel::block_runs(&snap) {
-            assert!(
-                !run.rendered.contains("-a -e"),
-                "{case}: a reversed row must emit no equivalence RUN:\n{}",
-                run.rendered
-            );
-        }
-        let block = render_block_text(&snap);
-        assert!(
-            block.contains(sel::UNRENDERABLE_FIXME_INSTRUCTION),
-            "{case}: no FIXME:\n{block}"
-        );
-        // The FIXME has to be the conflict's, not an operand rejection or any
-        // other unrenderable cause, and it has to name both directions.
-        let cause = block
-            .lines()
-            .find(|l| l.starts_with(sel::UNRENDERABLE_FIXME_CAUSE_PREFIX))
-            .unwrap_or_else(|| panic!("{case}: no cause line:\n{block}"));
-        assert!(
-            cause.contains("these equivalences conflict"),
-            "{case}: the FIXME is not the conflict's: {cause}"
-        );
-        assert!(
-            cause.contains("\"/srv\"") && cause.contains("\"/var/srv\""),
-            "{case}: the cause names neither direction: {cause}"
-        );
-    }
-}
-
-/// Measured on rhel9/rhel-bootc:9.8: once `/var/srv = /srv` is in the store,
-/// `semanage fcontext -a` **and** `-m` refuse a spec under `/var/srv`, and
-/// rule 1 has no `|| true` after the `-m`, so the build dies. It dies because
-/// of an equivalence this block added two lines earlier, so the renderer
-/// refuses the rule and hands the operator the rewritten spec instead.
-#[test]
-fn selinux_rule_under_an_emitted_equivalence_subject_is_refused() {
+fn selinux_rule_under_the_srv_equivalence_is_not_added() {
     const UNDER: &str = "/var/srv/data(/.*)?";
-    const REWRITTEN: &str = "/srv/data(/.*)?";
-    let snap = sel::snapshot_rules(vec![
+    let snap = sel::on_srv_base(sel::snapshot_rules(vec![
         sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
         sel::label(UNDER, FcontextFileType::All, HTTPD_TYPE),
-    ]);
-    let block = render_block_text(&snap);
-    assert!(
-        block.contains("-a -e"),
-        "the equivalence must be emitted, or there is no collision to refuse:\n{block}"
+    ]));
+    assert_eq!(
+        rendered_runs(&snap),
+        vec![
+            SRV_EQUIVALENCE.to_string(),
+            sel::label_command(&quoted("/srv/www(/.*)?"), HTTPD_ARGS),
+        ]
     );
-    for run in sel::block_runs(&snap) {
-        assert!(
-            !run.rendered.contains(UNDER),
-            "the colliding rule rendered a command:\n{}",
-            run.rendered
-        );
-    }
-    let cause = block
-        .lines()
-        .find(|l| l.starts_with(sel::UNRENDERABLE_FIXME_CAUSE_PREFIX))
-        .unwrap_or_else(|| panic!("no cause line:\n{block}"));
-    assert!(cause.contains(UNDER), "cause names no spec: {cause}");
+    let block = containerfile_block_text(&snap);
     assert!(
-        cause.contains(REWRITTEN),
-        "cause does not hand over the rewritten spec: {cause}"
+        block.contains(&format!(
+            "# '{UNDER}' httpd_sys_content_t is not added: this image labels\n\
+             # /var/srv like /srv, so the rule would never apply. Write it for the\n\
+             # same path under /srv instead."
+        )),
+        "{block}"
     );
 
-    // Paired positive: without an emitted equivalence the same rule renders.
+    // Paired positive: with no equivalence over it the same rule renders.
     let alone = sel::snapshot_rules(vec![sel::label(UNDER, FcontextFileType::All, HTTPD_TYPE)]);
     assert_eq!(
         rendered_runs(&alone),
-        vec![sel::rule1_rendered(UNDER, "", HTTPD_ARGS)],
+        vec![sel::label_command(&quoted(UNDER), HTTPD_ARGS)],
     );
 }
 
-/// `selinux_no_restorecon_outside_the_comment_sentence` skips comment lines,
-/// and the line this task removed (`# RUN restorecon -Rv /`) was a comment,
-/// so restoring it verbatim would pass. This collects every carrier, comment
-/// or not, over the block layouts that test's one fixture never produces.
+/// `selinux_no_restorecon_outside_the_comment_sentence` skips comment lines.
+/// This collects every carrier, comment or not, over the section layouts
+/// that test's one fixture never produces.
 #[test]
-fn selinux_restorecon_appears_only_in_its_three_known_sentences() {
+fn selinux_restorecon_appears_only_in_its_known_sentences() {
     const KNOWN: &[&str] = &[
-        "# a rule only needs to be in the policy store: no restorecon at build time. Each",
-        "# labels it arrived with; run restorecon -R on it before starting the services",
-        sel::UNRENDERABLE_FIXME_INSTRUCTION,
+        "# here runs restorecon. Data you restore into /var keeps the labels it",
+        "# arrived with; run restorecon -R on it.",
     ];
     let fixtures: Vec<(&str, inspectah_core::snapshot::InspectionSnapshot)> = vec![
         ("host rule", host_snapshot()),
@@ -1881,7 +1507,7 @@ fn selinux_restorecon_appears_only_in_its_three_known_sentences() {
     ];
     let mut seen: Vec<String> = Vec::new();
     for (case, snap) in fixtures {
-        for line in render_block_text(&snap).lines() {
+        for line in containerfile_block_text(&snap).lines() {
             if !line.contains("restorecon") {
                 continue;
             }
@@ -1894,9 +1520,6 @@ fn selinux_restorecon_appears_only_in_its_three_known_sentences() {
             }
         }
     }
-    // The distinct set, not the count: the two count-paragraph lines render
-    // together in four of the five fixtures and satisfy a count on their own,
-    // leaving the FIXME's carrier unvisited.
     for known in KNOWN {
         assert!(
             seen.iter().any(|s| s == known),
@@ -1905,15 +1528,9 @@ fn selinux_restorecon_appears_only_in_its_three_known_sentences() {
     }
 }
 
-// --- Fix round 2: the cause line's own text, and the collision's boundaries -
-
-/// The § 5.6 ruling says the cause line must identify the rule and name every
-/// failing operand with its reason. `assert_rejected` compares a substring
-/// that ends at the first Debug-quoted operand, so none of that is visible to
-/// it: reverting the cause to the first operand alone passes all of those
-/// assertions. These are whole-line, and the text is transcribed here rather
-/// than built from the renderer's own constants, which would make them a
-/// can't-fail form.
+/// The FIXME names every failing operand with its reason and identifies the
+/// rule. Whole-line, and transcribed here rather than built from the
+/// renderer's own constants.
 #[test]
 fn selinux_unrenderable_cause_line_names_every_fault_and_the_rule() {
     const SPEC: &str = "/opt/tokens(/.*)?";
@@ -1929,12 +1546,12 @@ fn selinux_unrenderable_cause_line_names_every_fault_and_the_rule() {
                 FcontextFileType::All,
                 context_of(BAD_TYPE, "system_u", Some("s0")),
             ),
-            "#   the collected rule could not be rendered: \"t`c6_exec`\" (type: it is not a bare token); the rule labels \"/opt/tokens(/.*)?\" as type \"t`c6_exec`\"",
+            "# FIXME: file context rule not carried: \"t`c6_exec`\" (type: it is not a bare token); the rule labels \"/opt/tokens(/.*)?\" as type \"t`c6_exec`\"",
         ),
         (
             "a spec carrying an apostrophe, with a good type",
             sel::label(BAD_SPEC, FcontextFileType::All, HTTPD_TYPE),
-            "#   the collected rule could not be rendered: \"/tmp/a'b\" (spec: it carries an apostrophe or a control character); the rule labels \"/tmp/a'b\" as type \"httpd_sys_content_t\"",
+            "# FIXME: file context rule not carried: \"/tmp/a'b\" (spec: it carries an apostrophe or a control character); the rule labels \"/tmp/a'b\" as type \"httpd_sys_content_t\"",
         ),
         (
             "both the spec and the type",
@@ -1943,108 +1560,78 @@ fn selinux_unrenderable_cause_line_names_every_fault_and_the_rule() {
                 FcontextFileType::All,
                 context_of(BAD_TYPE, "system_u", Some("s0")),
             ),
-            "#   the collected rule could not be rendered: \"/tmp/a'b\" (spec: it carries an apostrophe or a control character), \"t`c6_exec`\" (type: it is not a bare token); the rule labels \"/tmp/a'b\" as type \"t`c6_exec`\"",
+            "# FIXME: file context rule not carried: \"/tmp/a'b\" (spec: it carries an apostrophe or a control character), \"t`c6_exec`\" (type: it is not a bare token); the rule labels \"/tmp/a'b\" as type \"t`c6_exec`\"",
         ),
         (
             "an unlabel, whose identity reads differently",
             sel::unlabel(SPACED, FcontextFileType::All),
-            "#   the collected rule could not be rendered: \"/tmp/b c\" (spec: it carries whitespace); the rule unlabels \"/tmp/b c\"",
+            "# FIXME: file context rule not carried: \"/tmp/b c\" (spec: it carries whitespace); the rule unlabels \"/tmp/b c\"",
         ),
         (
             "an equivalence operand that is a regex",
             sel::equivalence("/var/other", "/tmp/$(id)"),
-            "#   the collected rule could not be rendered: \"/tmp/$(id)\" (labeled_like: it carries a regex character, and -e takes a literal path); the rule maps \"/var/other\" to \"/tmp/$(id)\"",
+            "# FIXME: file context rule not carried: \"/tmp/$(id)\" (labeled_like: it carries a regex character, and -e takes a literal path); the rule maps \"/var/other\" to \"/tmp/$(id)\"",
         ),
     ];
 
     for (case, rule, expected) in cases {
-        let block = render_block_text(&sel::snapshot_rules(vec![rule]));
+        let block = containerfile_block_text(&sel::snapshot_rules(vec![rule]));
         let cause = block
             .lines()
-            .find(|l| l.starts_with(sel::UNRENDERABLE_FIXME_CAUSE_PREFIX))
-            .unwrap_or_else(|| panic!("{case}: no cause line in:\n{block}"));
+            .find(|l| l.starts_with(sel::FCONTEXT_FIXME))
+            .unwrap_or_else(|| panic!("{case}: no FIXME in:\n{block}"));
         assert_eq!(cause, expected, "{case}");
     }
 }
 
-/// An equivalence the block does not emit must not refuse anything. The
-/// collision rule reads the helper's emission state, so a conflict, an
-/// excluded row, or an unrenderable row leaves rules under its subject alone.
+/// An equivalence the `RUN` does not write refuses nothing: an excluded row
+/// leaves the rules under its subject alone.
 #[test]
-fn selinux_an_unemitted_equivalence_refuses_nothing() {
+fn selinux_an_excluded_equivalence_refuses_nothing() {
     const UNDER: &str = "/var/srv/data(/.*)?";
-    let under_renders = |case: &str, rules: Vec<FcontextRule>| {
-        let snap = sel::snapshot_rules(rules);
-        let block = render_block_text(&snap);
-        assert!(
-            !block.contains("-a -e"),
-            "{case}: the fixture must emit no equivalence, or it proves nothing:\n{block}"
-        );
-        assert!(
-            block.contains(&sel::rule1_rendered(UNDER, "", HTTPD_ARGS)),
-            "{case}: the rule under the subject must still render:\n{block}"
-        );
-    };
-
-    // A conflict: the collected row and the synthesis disagree, so nothing is
-    // added and nothing should be refused.
-    under_renders(
-        "conflict",
-        vec![
-            sel::equivalence("/var/srv", "/mnt/data"),
-            sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-            sel::label(UNDER, FcontextFileType::All, HTTPD_TYPE),
-        ],
-    );
-
-    // An equivalence the user removed in the refine UI. Without the
-    // disposition filter in the helper, this rule loses to a FIXME citing an
-    // equivalence that is not in the build.
-    under_renders(
-        "excluded",
-        vec![
-            FcontextRule::Equivalence {
-                subject: "/var/srv".into(),
-                labeled_like: "/srv".into(),
-                disposition: Disposition::excluded(),
-                aggregate: None,
-                values: None,
-            },
-            sel::label(UNDER, FcontextFileType::All, HTTPD_TYPE),
-        ],
+    let snap = sel::snapshot_rules(vec![
+        FcontextRule::Equivalence {
+            subject: "/var/srv".into(),
+            labeled_like: "/srv".into(),
+            disposition: Disposition::excluded(),
+            aggregate: None,
+            values: None,
+        },
+        sel::label(UNDER, FcontextFileType::All, HTTPD_TYPE),
+    ]);
+    assert_eq!(
+        rendered_runs(&snap),
+        vec![sel::label_command(&quoted(UNDER), HTTPD_ARGS)]
     );
 }
 
-/// The collision rule uses the § 3.1 boundary, not a string prefix. This is
-/// its own call site with its own hazard: `/var/srvbackup` is a different
-/// directory, and a FIXME telling the operator to label `/srvbackup/data`
-/// would be wrong.
+/// Hazard (2) uses a name boundary, not a string prefix: `/var/srvbackup`
+/// is a different directory.
 #[test]
-fn selinux_collision_stops_at_the_top_level_boundary() {
+fn selinux_hazard_stops_at_the_name_boundary() {
     const SIBLING: &str = "/var/srvbackup/data(/.*)?";
-    let snap = sel::snapshot_rules(vec![
+    let snap = sel::on_srv_base(sel::snapshot_rules(vec![
         sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
         sel::label(SIBLING, FcontextFileType::All, HTTPD_TYPE),
-    ]);
-    let block = render_block_text(&snap);
-    assert!(
-        block.contains("-a -e"),
-        "the equivalence must be emitted, or there is no collision rule to bound:\n{block}"
+    ]));
+    assert_eq!(
+        rendered_runs(&snap),
+        vec![
+            SRV_EQUIVALENCE.to_string(),
+            sel::label_command(&quoted("/srv/www(/.*)?"), HTTPD_ARGS),
+            sel::label_command(&quoted(SIBLING), HTTPD_ARGS),
+        ]
     );
     assert!(
-        block.contains(&sel::rule1_rendered(SIBLING, "", HTTPD_ARGS)),
-        "a sibling of the equivalence subject must render:\n{block}"
-    );
-    assert!(
-        !block.contains(sel::UNRENDERABLE_FIXME_INSTRUCTION),
-        "a sibling of the equivalence subject must not be refused:\n{block}"
+        !containerfile_block_text(&snap).contains("is not added"),
+        "a sibling of the equivalence subject must not be refused"
     );
 }
 
-/// The replay paragraph and the sorted-source caveat describe rule 1
-/// commands, so a block whose every label is refused carries neither.
+/// The sorted-source caveat is about label commands, so a section whose
+/// every label is refused carries none.
 #[test]
-fn selinux_a_block_of_refused_labels_carries_no_replay_prose() {
+fn selinux_a_section_of_refused_labels_carries_no_order_caveat() {
     let snap = sel::snapshot(
         vec![
             sel::equivalence("/var/srv", "/srv"),
@@ -2053,97 +1640,15 @@ fn selinux_a_block_of_refused_labels_carries_no_replay_prose() {
         FcontextSource::SemanageList,
         Vec::new(),
     );
-    let block = render_block_text(&snap);
-    assert!(
-        block.contains("-a -e"),
-        "the equivalence must render, or this is the empty-block case:\n{block}"
+    assert_eq!(
+        rendered_runs(&snap),
+        vec![sel::equivalence_command("/var/srv", "/srv")],
+        "the label must be refused, or the assertion below proves nothing"
     );
-    assert!(
-        !block.contains("spec='"),
-        "the label must be refused, or the assertions below prove nothing:\n{block}"
-    );
-    assert!(
-        !block.contains("# Each rule removes its own key"),
-        "no rule 1 command renders, so the replay paragraph must be absent:\n{block}"
-    );
+    let block = containerfile_block_text(&snap);
     assert!(
         !block.contains("# NOTE:"),
-        "no rule 1 command renders, so the order caveat must be absent:\n{block}"
-    );
-}
-
-/// Every fixture that asserts the count has one rule, so `let noun = "rule"`
-/// would pass.
-#[test]
-fn selinux_header_count_is_plural_for_two_rules() {
-    let block = render_block_text(&sel::snapshot_rules(vec![
-        sel::label("/opt/a(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-        sel::label("/opt/b(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-    ]));
-    assert!(
-        block.contains("# SELinux file contexts (2 custom rules)."),
-        "two rules must read plural:\n{block}"
-    );
-}
-
-/// § 3.1 gives `selinux_equivalences` one job beyond deduplication: the
-/// Containerfile, the audit report and the HTML report read it so that a
-/// synthesis and a conflict are reported the same way everywhere. After the
-/// collision rule the helper can hold a synthesized row the block never
-/// emits, so emission is part of what it reports rather than something each
-/// consumer re-derives.
-#[test]
-fn selinux_equivalences_marks_a_synthesis_the_block_never_emits() {
-    use inspectah_pipeline::render::selinux::{EquivalenceOrigin, selinux_equivalences};
-
-    let synthesized_of = |entries: &[inspectah_pipeline::render::selinux::Equivalence]| {
-        entries
-            .iter()
-            .find(|e| matches!(e.origin, EquivalenceOrigin::Synthesized { .. }))
-            .cloned()
-            .unwrap_or_else(|| panic!("the synthesis is not reported at all"))
-    };
-
-    // The collected row claims /srv, so the /srv/www label collides with it
-    // and is refused. Nothing then needs the /var/srv equivalence, and the
-    // block emits none.
-    let refused = sel::snapshot_rules(vec![
-        sel::equivalence("/srv", "/x"),
-        sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-    ]);
-    let entry = synthesized_of(&selinux_equivalences(&refused));
-    let cause = entry
-        .not_emitted
-        .as_deref()
-        .unwrap_or_else(|| panic!("the helper reports a synthesis the Containerfile never adds"));
-    // The cause travels with the fact: this row is the one case the
-    // Containerfile is silent about, so a reader of the helper who is handed
-    // only "not emitted" has nowhere else to look.
-    assert!(
-        cause.contains("nothing is left needing it"),
-        "the unneeded synthesis must carry its own cause, not just the fact: {cause:?}"
-    );
-    let block = render_block_text(&refused);
-    assert!(
-        !block.contains("-a -e '/srv' '/var/srv'"),
-        "the Containerfile must agree with the helper:\n{block}"
-    );
-
-    // Paired positive: the same label with nothing to collide with. The
-    // helper reports the same row, emitted, and the block adds it.
-    let emitted = sel::snapshot_rules(vec![sel::label(
-        "/srv/www(/.*)?",
-        FcontextFileType::All,
-        HTTPD_TYPE,
-    )]);
-    let entry = synthesized_of(&selinux_equivalences(&emitted));
-    assert_eq!(
-        entry.not_emitted, None,
-        "an unobstructed synthesis is emitted"
-    );
-    assert!(
-        render_block_text(&emitted).contains("-a -e '/srv' '/var/srv'"),
-        "the Containerfile must agree with the helper"
+        "no label command renders, so the order caveat must be absent:\n{block}"
     );
 }
 
@@ -2158,7 +1663,6 @@ fn selinux_equivalences_marks_a_synthesis_the_block_never_emits() {
 
 use inspectah_core::types::aggregate::AggregatePrevalence;
 use inspectah_pipeline::render::readme;
-use inspectah_pipeline::render::selinux::selinux_equivalences;
 
 /// The two hosts the aggregate fixtures below are merged from.
 const HOST_A: &str = "alpha";
@@ -2206,26 +1710,32 @@ fn contested_prevalence() -> AggregatePrevalence {
     }
 }
 
-/// A snapshot whose `/srv/www` label collides with a collected `/srv`
-/// equivalence, so the label is refused and nothing is left needing the
-/// synthesized `/var/srv = /srv`. The Containerfile says nothing at all about
-/// that row, which makes the reports its only surface.
-fn unneeded_synthesis_snapshot() -> inspectah_core::snapshot::InspectionSnapshot {
-    sel::snapshot_rules(vec![
-        sel::equivalence("/srv", "/x"),
-        sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-    ])
+/// A snapshot whose base maps `/var/srv` to `/opt`, so hazard (1) stops
+/// the render's own `/var/srv = /srv` for its `/srv/www` label.
+fn hazard_synthesis_snapshot() -> inspectah_core::snapshot::InspectionSnapshot {
+    let mut snap = needed_synthesis_snapshot();
+    snap.baseline
+        .as_mut()
+        .expect("a baseline")
+        .selinux
+        .fcontext_rules
+        .push(sel::equivalence("/var/srv", "/opt"));
+    snap
 }
 
-/// The same label with nothing to collide with: the synthesis is needed and
-/// the block adds it.
+/// The same label on a base with nothing in the way: the `RUN` adds the
+/// equivalence.
 fn needed_synthesis_snapshot() -> inspectah_core::snapshot::InspectionSnapshot {
-    sel::snapshot_rules(vec![sel::label(
+    sel::on_srv_base(sel::snapshot_rules(vec![sel::label(
         "/srv/www(/.*)?",
         FcontextFileType::All,
         HTTPD_TYPE,
-    )])
+    )]))
 }
+
+/// The hazard (1) cause the reports give for [`hazard_synthesis_snapshot`].
+const HAZARD_CAUSE: &str = "/var/srv follows /opt in this base, and adding this equivalence \
+                            would replace that mapping without an error";
 
 /// The report lines that name `needle`, so an assertion about one row cannot
 /// be satisfied by a different row's text.
@@ -2240,7 +1750,7 @@ fn html_path(path: &str) -> String {
 }
 
 const FCONTEXT_HEADING: &str = "File Context Rules";
-const ADD_EQUAL: &str = "-a -e '/srv' '/var/srv'";
+const ADD_EQUAL: &str = "semanage fcontext -a -e /srv /var/srv";
 
 // ---- Audit report ---------------------------------------------------------
 
@@ -2253,7 +1763,7 @@ fn audit_fcontext_section_shows_the_command_the_block_emits() {
     )]);
     let md = audit::render_audit(&snap, &Default::default());
     assert!(
-        md.contains(&sel::rule1_rendered("/opt/app(/.*)?", "", HTTPD_ARGS)),
+        md.contains(&sel::label_command(&quoted("/opt/app(/.*)?"), HTTPD_ARGS)),
         "the audit must carry the rule's command verbatim, not a paraphrase of it:\n{md}"
     );
 
@@ -2417,9 +1927,10 @@ fn audit_counts_decisions_where_the_containerfile_counts_what_it_carries() {
         audit::render_audit(&snap, &Default::default()).contains("- **File context rules:** 3"),
         "the count line counts the three decision-bearing rules"
     );
-    assert!(
-        render_block_text(&snap).contains("# SELinux file contexts (2 custom rules)."),
-        "the Containerfile introduces the two rules it carries"
+    assert_eq!(
+        sel::block_commands(&snap).len(),
+        2,
+        "the Containerfile writes the two rules it carries"
     );
 
     // Paired movement: a second unparsed line leaves the count alone, a
@@ -2469,19 +1980,18 @@ fn audit_names_the_fcontext_source() {
     );
 }
 
-/// The one case the Containerfile is silent about. The audit is the only
-/// surface in the product that can report it, so a row reported without its
-/// cause loses the fact entirely.
+/// The render's own equivalence that hazard (1) stops is reported as not
+/// applied, with its cause.
 #[test]
-fn audit_reports_a_synthesis_the_block_never_adds() {
-    let md = audit::render_audit(&unneeded_synthesis_snapshot(), &Default::default());
+fn audit_reports_a_synthesis_a_hazard_stops() {
+    let md = audit::render_audit(&hazard_synthesis_snapshot(), &Default::default());
     assert!(
-        md.contains("not applied") && md.contains("nothing is left needing it"),
-        "an unemitted synthesis must be reported as not applied, with its cause:\n{md}"
+        md.contains(&format!("not applied: {HAZARD_CAUSE}")),
+        "a stopped synthesis must be reported as not applied, with its cause:\n{md}"
     );
     assert!(
-        !render_block_text(&unneeded_synthesis_snapshot()).contains(ADD_EQUAL),
-        "the premise of this case is that the block adds nothing"
+        !containerfile_block_text(&hazard_synthesis_snapshot()).contains(ADD_EQUAL),
+        "the premise of this case is that the RUN adds nothing"
     );
 
     // Paired positive: the same synthesis with a surviving trigger is
@@ -2492,7 +2002,7 @@ fn audit_reports_a_synthesis_the_block_never_adds() {
         "an emitted synthesis must be reported as the command it is:\n{applied}"
     );
     assert!(
-        !applied.contains("nothing is left needing it"),
+        !applied.contains(HAZARD_CAUSE),
         "an emitted synthesis must carry no not-applied cause:\n{applied}"
     );
 }
@@ -2533,11 +2043,11 @@ fn report_html_renders_commands_rather_than_the_debug_placeholder() {
 /// HTML is a decision surface. A row shown with no command and no cause reads
 /// to an operator as "this will be added", which is the inverse of the truth.
 #[test]
-fn report_html_marks_an_unemitted_synthesized_row_as_not_applied() {
-    let html = html_of(&unneeded_synthesis_snapshot());
+fn report_html_marks_a_stopped_synthesized_row_as_not_applied() {
+    let html = html_of(&hazard_synthesis_snapshot());
     assert!(
-        html.contains("not applied") && html.contains("nothing is left needing it"),
-        "an unemitted synthesis must read as not applied, with its cause:\n{html}"
+        html.contains("not applied") && html.contains(&html_escape(HAZARD_CAUSE)),
+        "a stopped synthesis must read as not applied, with its cause:\n{html}"
     );
 
     // Paired positive: the emitted one shows its command and no cause.
@@ -2672,10 +2182,10 @@ fn readme_semanage_caution_states_no_unmeasured_mechanism() {
 
 /// The section renders on rules collected, not rules included, so that an
 /// operator who excluded all of them still learns the export carries none.
-/// That makes the opening sentence a claim about a block that replays
+/// That makes the opening sentence a claim about a `RUN` that writes
 /// nothing unless it branches.
 #[test]
-fn readme_does_not_claim_a_replay_when_every_rule_was_excluded() {
+fn readme_does_not_claim_the_rules_are_written_when_every_rule_was_excluded() {
     let all_excluded = readme::render_readme(&sel::snapshot_rules(vec![excluded_label(
         "/opt/shared",
         Some(contested_prevalence()),
@@ -2689,8 +2199,8 @@ fn readme_does_not_claim_a_replay_when_every_rule_was_excluded() {
         "an all-excluded set must say so:\n{all_excluded}"
     );
     assert!(
-        !all_excluded.contains("The Containerfile replays"),
-        "nothing is replayed here, so the README must not say anything is:\n{all_excluded}"
+        !all_excluded.contains("The Containerfile writes"),
+        "nothing is written here, so the README must not say anything is:\n{all_excluded}"
     );
 
     // Paired: one included rule and the sentence flips back.
@@ -2699,48 +2209,19 @@ fn readme_does_not_claim_a_replay_when_every_rule_was_excluded() {
         sel::label("/opt/app(/.*)?", FcontextFileType::All, HTTPD_TYPE),
     ]));
     assert!(
-        some_included.contains("The Containerfile replays")
+        some_included.contains("The Containerfile writes")
             && !some_included.contains("None of this host's"),
-        "one included rule is a replay:\n{some_included}"
-    );
-}
-
-/// Two of the FIXMEs a rule can produce are printed by the build, not written
-/// into the Containerfile: rule 1's equivalence-subject skip and its
-/// listing-failure branch both run against the target's own policy. An
-/// operator told to grep the Containerfile and nothing else misses them.
-#[test]
-fn readme_points_at_the_build_output_as_well_as_the_containerfile() {
-    let md = readme::render_readme(&sel::snapshot_rules(vec![sel::label(
-        "/opt/app(/.*)?",
-        FcontextFileType::All,
-        HTTPD_TYPE,
-    )]));
-    assert!(
-        md.contains("the build output can print FIXMEs the Containerfile does not contain"),
-        "grepping the Containerfile alone does not find the build-time FIXMEs:\n{md}"
-    );
-
-    // Paired absence: the all-excluded wording has no replay and so no
-    // build-time check to warn about.
-    let all_excluded = readme::render_readme(&sel::snapshot_rules(vec![excluded_label(
-        "/opt/shared",
-        Some(contested_prevalence()),
-    )]));
-    assert!(
-        !all_excluded.contains("the build output can print FIXMEs"),
-        "nothing runs at build time here:\n{all_excluded}"
+        "one included rule is written:\n{some_included}"
     );
 }
 
 // ---- The helper and the block cannot drift apart --------------------------
 
-/// Every equivalence the helper reports as emitted is an `-a -e` the block
-/// renders, and there are no others. Nothing else pins the two together, and
-/// the drift between them is what put a cause on the helper's rows in the
-/// first place.
+/// Every equivalence the report rows say is applied is an `-a -e` the
+/// `RUN` writes, and there are no others. Nothing else pins the two
+/// together.
 #[test]
-fn emitted_equivalences_match_the_blocks_add_equal_commands() {
+fn applied_equivalences_match_the_runs_add_equal_commands() {
     let cases: &[(&str, inspectah_core::snapshot::InspectionSnapshot)] = &[
         (
             "a port label and no fcontext rule at all",
@@ -2751,56 +2232,49 @@ fn emitted_equivalences_match_the_blocks_add_equal_commands() {
             ),
         ),
         (
-            "an /opt rule, which triggers no synthesis",
-            sel::snapshot_rules(vec![sel::label(
+            "an /opt rule, which needs no equivalence",
+            sel::on_srv_base(sel::snapshot_rules(vec![sel::label(
                 "/opt/app(/.*)?",
                 FcontextFileType::All,
                 HTTPD_TYPE,
-            )]),
+            )])),
         ),
         ("one /srv rule", needed_synthesis_snapshot()),
         (
-            "two /srv rules, one synthesis between them",
-            sel::snapshot_rules(vec![
+            "two /srv rules, one equivalence for both",
+            sel::on_srv_base(sel::snapshot_rules(vec![
                 sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
                 sel::label("/srv/data(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-            ]),
+            ])),
         ),
         (
-            "a collected /var/srv = /srv plus the synthesis",
-            sel::snapshot_rules(vec![
+            "a collected /var/srv = /srv in place of the render's own",
+            sel::on_srv_base(sel::snapshot_rules(vec![
                 sel::equivalence("/var/srv", "/srv"),
                 sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-            ]),
-        ),
-        (
-            "a conflicting collected /var/srv",
-            sel::snapshot_rules(vec![
-                sel::equivalence("/var/srv", "/opt/srv"),
-                sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-            ]),
+            ])),
         ),
         (
             "an equivalence operand that fails validation",
             sel::snapshot_rules(vec![sel::equivalence("/opt/a(b)", "/opt/b")]),
         ),
-        (
-            "a synthesis nothing is left needing",
-            unneeded_synthesis_snapshot(),
-        ),
+        ("a synthesis hazard (1) stops", hazard_synthesis_snapshot()),
     ];
 
     for (name, snap) in cases {
-        let emitted = selinux_equivalences(snap)
+        let applied = inspectah_pipeline::render::selinux::fcontext_summaries(snap)
             .iter()
-            .filter(|e| e.not_emitted.is_none())
+            .filter_map(inspectah_pipeline::render::selinux::summary_command)
+            .filter(|c| c.contains("-a -e"))
             .count();
-        let block = render_block_text(snap);
-        let rendered = block.matches("semanage fcontext -a -e ").count();
+        let rendered = sel::block_commands(snap)
+            .iter()
+            .filter(|c| c.starts_with("semanage fcontext -a -e "))
+            .count();
         assert_eq!(
-            emitted, rendered,
-            "the helper and the block disagree for {name}: the helper reports {emitted} \
-             emitted equivalence(s) and the block renders {rendered} `-a -e`:\n{block}"
+            applied, rendered,
+            "the reports and the RUN disagree for {name}: the reports apply {applied} \
+             equivalence(s) and the RUN writes {rendered}"
         );
     }
 }
@@ -2866,31 +2340,21 @@ fn html_escape(text: &str) -> String {
 }
 
 /// The sentence that opens the audit's fcontext section.
-const AUDIT_FCONTEXT_INTRO: &str = "What the Containerfile's SELinux block does with each rule. The rules it replays are steps of `selinux/apply-file-contexts.sh`, which the block copies into the build and runs once.";
+const AUDIT_FCONTEXT_INTRO: &str = "What the Containerfile's SELinux `RUN` does with each rule: the command it writes, or why it writes none.";
 
 /// The § 5.1 host rule's two rows, as the reports name them.
 const SYNTHESIS_ROW: &str = "/var/srv = /srv";
-const SYNTHESIS_DISPOSITION: &str = "synthesized by inspectah: /srv is a symlink to /var/srv on this base and the policy has no /var/srv alias; applied";
+const SYNTHESIS_DISPOSITION: &str =
+    "synthesized by inspectah: /srv is a link to /var/srv on this base; applied";
 const HOST_RULE_ROW: &str = "/srv/www(/.*)? -> httpd_sys_content_t";
 
-/// The conflict fixture's rows. The collected row claims `/var/srv` and the
-/// synthesis claims it too, so neither is added and the cause names both.
-const CONFLICT_ROW: &str = "/var/srv = /opt/srv";
-const CONFLICT_DISPOSITION: &str = "not applied: these equivalences conflict: \"/var/srv\" = \"/opt/srv\" and \"/var/srv\" = \"/srv\" (inspectah adds this one itself); exclude the other and rebuild";
-
-/// A collected `/var/srv = /opt/srv` against the synthesized `/var/srv =
-/// /srv`. § 4 asks for conflict rows to be marked, and no other test in this
-/// file renders one on a report surface.
-fn conflict_snapshot() -> inspectah_core::snapshot::InspectionSnapshot {
-    sel::snapshot_rules(vec![
-        sel::equivalence("/var/srv", "/opt/srv"),
-        sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD_TYPE),
-    ])
-}
+/// The hazard fixture's synthesized row: the base maps `/var/srv` to
+/// `/opt`, so the render's own equivalence is not added.
+const HAZARD_DISPOSITION: &str = "synthesized by inspectah: /srv is a link to /var/srv on this base; not applied: /var/srv follows /opt in this base, and adding this equivalence would replace that mapping without an error";
 
 #[test]
 fn audit_fcontext_section_matches_its_transcription_whole() {
-    let host_rule = sel::rule1_rendered("/srv/www(/.*)?", "", HTTPD_ARGS);
+    let host_rule = sel::label_command(&quoted("/srv/www(/.*)?"), HTTPD_ARGS);
 
     let expected_spec_fixture = format!(
         "#### File Context Rules\n\
@@ -2899,24 +2363,23 @@ fn audit_fcontext_section_matches_its_transcription_whole() {
          \n\
          **`{SYNTHESIS_ROW}`** ({SYNTHESIS_DISPOSITION})\n\
          \n\
-         ```sh\n{}\n```\n\
+         ```sh\n{ADD_EQUAL}\n```\n\
          \n\
          **`{HOST_RULE_ROW}`** (applied)\n\
          \n\
-         ```sh\n{host_rule}\n```",
-        sel::rule2_rendered("/var/srv", "/srv")
+         ```sh\n{host_rule}\n```"
     );
     assert_eq!(
         audit_fcontext_section(&audit::render_audit(&host_snapshot(), &Default::default())),
         expected_spec_fixture
     );
 
-    let expected_conflict = format!(
+    let expected_hazard = format!(
         "#### File Context Rules\n\
          \n\
          {AUDIT_FCONTEXT_INTRO}\n\
          \n\
-         **`{CONFLICT_ROW}`** ({CONFLICT_DISPOSITION})\n\
+         **`{SYNTHESIS_ROW}`** ({HAZARD_DISPOSITION})\n\
          \n\
          **`{HOST_RULE_ROW}`** (applied)\n\
          \n\
@@ -2924,10 +2387,10 @@ fn audit_fcontext_section_matches_its_transcription_whole() {
     );
     assert_eq!(
         audit_fcontext_section(&audit::render_audit(
-            &conflict_snapshot(),
+            &hazard_synthesis_snapshot(),
             &Default::default()
         )),
-        expected_conflict
+        expected_hazard
     );
 }
 
@@ -2948,15 +2411,11 @@ fn report_html_fcontext_list_matches_its_transcription_whole() {
         }
         out
     };
-    let host_rule = sel::rule1_rendered("/srv/www(/.*)?", "", HTTPD_ARGS);
+    let host_rule = sel::label_command(&quoted("/srv/www(/.*)?"), HTTPD_ARGS);
 
     let expected_spec_fixture = format!(
         "<h4>File Context Rules</h4>\n<ul>\n{}\n{}\n</ul>",
-        row(
-            SYNTHESIS_ROW,
-            SYNTHESIS_DISPOSITION,
-            Some(&sel::rule2_rendered("/var/srv", "/srv"))
-        ),
+        row(SYNTHESIS_ROW, SYNTHESIS_DISPOSITION, Some(ADD_EQUAL)),
         row(HOST_RULE_ROW, "applied", Some(&host_rule))
     );
     assert_eq!(
@@ -2964,14 +2423,14 @@ fn report_html_fcontext_list_matches_its_transcription_whole() {
         expected_spec_fixture
     );
 
-    let expected_conflict = format!(
+    let expected_hazard = format!(
         "<h4>File Context Rules</h4>\n<ul>\n{}\n{}\n</ul>",
-        row(CONFLICT_ROW, CONFLICT_DISPOSITION, None),
+        row(SYNTHESIS_ROW, HAZARD_DISPOSITION, None),
         row(HOST_RULE_ROW, "applied", Some(&host_rule))
     );
     assert_eq!(
-        html_fcontext_list(&html_of(&conflict_snapshot())),
-        expected_conflict
+        html_fcontext_list(&html_of(&hazard_synthesis_snapshot())),
+        expected_hazard
     );
 }
 
@@ -2982,11 +2441,7 @@ fn report_html_fcontext_list_matches_its_transcription_whole() {
 /// if they had been written against the two surfaces separately.
 #[test]
 fn both_report_surfaces_word_a_row_identically() {
-    for snap in [
-        host_snapshot(),
-        conflict_snapshot(),
-        unneeded_synthesis_snapshot(),
-    ] {
+    for snap in [host_snapshot(), hazard_synthesis_snapshot()] {
         let md = audit::render_audit(&snap, &Default::default());
         let html = html_of(&snap);
         for row in inspectah_pipeline::render::selinux::fcontext_summaries(&snap) {
@@ -3003,28 +2458,23 @@ fn both_report_surfaces_word_a_row_identically() {
     }
 }
 
-/// The conflict sentence is one string reaching three surfaces. Changing it
-/// in `conflict_cause` has to move all three or none, which is the property
-/// that makes it safe to change at all, and the reason the attribution went
-/// there rather than into the reports.
+/// The hazard reaches all three surfaces: the Containerfile's comment and
+/// both reports name the base's mapping.
 #[test]
-fn the_conflict_sentence_reaches_all_three_surfaces() {
-    let snap = conflict_snapshot();
-    let cause = CONFLICT_DISPOSITION
-        .strip_prefix("not applied: ")
-        .expect("the conflict disposition is a not-applied row");
-
+fn the_hazard_reaches_all_three_surfaces() {
+    let snap = hazard_synthesis_snapshot();
+    const FACT: &str = "/var/srv follows /opt in this base";
     assert!(
-        render_block_text(&snap).contains(cause),
-        "the Containerfile's FIXME does not carry {cause:?}"
+        containerfile_block_text(&snap).contains(&format!("# {FACT}")),
+        "the Containerfile's comment does not carry {FACT:?}"
     );
     assert!(
-        audit::render_audit(&snap, &Default::default()).contains(cause),
-        "the audit report does not carry {cause:?}"
+        audit::render_audit(&snap, &Default::default()).contains(FACT),
+        "the audit report does not carry {FACT:?}"
     );
     assert!(
-        html_of(&snap).contains(&html_escape(cause)),
-        "the HTML report does not carry {cause:?}"
+        html_of(&snap).contains(&html_escape(FACT)),
+        "the HTML report does not carry {FACT:?}"
     );
 }
 

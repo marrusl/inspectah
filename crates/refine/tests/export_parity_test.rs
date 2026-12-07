@@ -1121,9 +1121,9 @@ mod manifest_parity {
         );
     }
 
-    /// § 12.2 over `selinux/`: a scan with a file context rule stages the
-    /// script its Containerfile copies, and the untouched export stages the
-    /// same bytes.
+    /// § 12.2 with a file context rule: the scan's Containerfile and the
+    /// untouched export's both write the rule as a plain line of the
+    /// SELinux `RUN`, and the two tarballs match.
     #[test]
     fn untouched_parity_with_a_file_context_rule() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1158,22 +1158,18 @@ mod manifest_parity {
                 panic!("no Containerfile in {}", tarball.display());
             };
             let containerfile = String::from_utf8_lossy(containerfile);
+            // The rule is one command of the SELinux `RUN`: its first line,
+            // or a ` && ` continuation, with or without the trailing `\`.
+            let rule = "semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?'";
             assert!(
-                containerfile.lines().any(|l| l
-                    == format!(
-                        "COPY {} /tmp/apply-file-contexts.sh",
-                        render::selinux::FCONTEXT_SCRIPT
-                    )),
-                "{}: the Containerfile copies the script:\n{containerfile}",
-                tarball.display()
-            );
-            assert!(
-                matches!(
-                    members.get(render::selinux::FCONTEXT_SCRIPT),
-                    Some(Member::File { bytes, .. })
-                        if String::from_utf8_lossy(bytes).contains("spec='/srv/www(/.*)?'")
-                ),
-                "{}: the script the Containerfile copies is staged",
+                containerfile.lines().any(|l| {
+                    let command = l
+                        .strip_prefix("RUN ")
+                        .or_else(|| l.strip_prefix(" && "))
+                        .unwrap_or_default();
+                    command.strip_suffix(" \\").unwrap_or(command) == rule
+                }),
+                "{}: the Containerfile writes the rule:\n{containerfile}",
                 tarball.display()
             );
         }
@@ -1583,12 +1579,6 @@ mod manifest_parity {
                 "{name} is not in the scan tarball"
             );
         }
-        assert!(
-            scan_files
-                .iter()
-                .any(|(path, _)| path.starts_with("selinux/")),
-            "gate B stages selinux/ files"
-        );
         assert_eq!(
             scan_files,
             compared(&export_members),

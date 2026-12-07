@@ -926,13 +926,13 @@ fn unit_state_operands_are_quoted_only_when_needed_after_the_end_of_options() {
 /// A boolean name outside the policy's name grammar renders no command,
 /// only a FIXME: an empty name, and glob patterns the shell would expand
 /// against the build's working directory. Names in the grammar render
-/// `setsebool -P` with the value, on or off.
+/// `setsebool -P name=value`, on or off, at the head of the policy `RUN`.
 #[test]
 fn setsebool_names_outside_the_boolean_grammar_are_refused() {
     for name in ["", "*", "?", "[ab]", "httpd_*", "httpd_?", "httpd_[ab]"] {
         let output = selinux((name, "on"), ("http_port_t", "tcp", "8080"));
         assert!(
-            !output.lines().any(|l| l.starts_with("RUN setsebool")),
+            !output.lines().any(|l| l.contains("setsebool")),
             "{name:?} reached a command\n{output}"
         );
         assert!(
@@ -952,7 +952,7 @@ fn setsebool_names_outside_the_boolean_grammar_are_refused() {
         assert!(
             output
                 .lines()
-                .any(|l| l == format!("RUN setsebool -P {name} {value}")),
+                .any(|l| l == format!("RUN setsebool -P {name}={value} \\")),
             "{name}\n{output}"
         );
     }
@@ -972,14 +972,14 @@ fn operands_render_benign_values() {
                 ("httpd_can_network_connect", "on"),
                 ("http_port_t", "tcp", "8080"),
             ),
-            "RUN setsebool -P httpd_can_network_connect on",
+            "RUN setsebool -P httpd_can_network_connect=on \\",
         ),
         (
             selinux(
                 ("httpd_can_network_connect", "on"),
                 ("http_port_t", "tcp", "8080"),
             ),
-            "RUN semanage port -a -t http_port_t -p tcp 8080",
+            " && semanage port -a -t http_port_t -p tcp 8080",
         ),
         (
             service("httpd.service", UnitState::Enabled),

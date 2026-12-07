@@ -790,10 +790,14 @@ async fn the_file_context_switch_carries_the_acknowledgement() {
         json!({"kind": "FcontextRule", "key": {"key": {"kind": "path", "spec": "/srv/www(/.*)?", "file_type": "all"}}})
     );
 
+    // The rule's command, as the preview's SELinux `RUN` writes it once the
+    // rule is included; which value it carries is pinned by refine's value
+    // choice test.
+    let rule = "semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?'";
     let preview = view["containerfile_preview"].as_str().expect("a preview");
     assert!(
-        !preview.contains("apply-file-contexts.sh"),
-        "nothing is replayed before the include: {preview}"
+        !preview.contains(rule),
+        "nothing is written before the include: {preview}"
     );
 
     let (status, body) = op(&app, "SetInclude", json!({"item_id": id, "include": true})).await;
@@ -813,14 +817,8 @@ async fn the_file_context_switch_carries_the_acknowledgement() {
         json!({"kind": "decided", "include": true,
                "reason": {"kind": "value_differs_across_hosts"}, "edited": true})
     );
-    // The rule's commands are steps of the file context script, which the
-    // preview copies once a rule is included; which value it carries is
-    // pinned by refine's value choice test, which reads the script.
     let preview = view["containerfile_preview"].as_str().expect("a preview");
-    assert!(
-        preview.contains("COPY selinux/apply-file-contexts.sh /tmp/apply-file-contexts.sh"),
-        "{preview}"
-    );
+    assert!(preview.contains(rule), "{preview}");
 
     let (status, body) = op(
         &app,

@@ -681,17 +681,9 @@ fn a_differing_file_context_rule_is_included_only_with_the_acknowledgement() {
             .cloned()
     };
 
-    // What the export ships for the rule: the Containerfile preview and the
-    // file context script it copies, where the rule's commands live.
-    let shipped = |session: &RefineSession| {
-        let script =
-            inspectah_pipeline::render::selinux::fcontext_script(&session.snapshot_projected())
-                .unwrap_or_default();
-        format!("{}\n{script}", preview(session))
-    };
-
+    // The Containerfile preview's SELinux `RUN` holds the rule's command.
     let mut session = RefineSession::new(snap);
-    let semanage = format!("semanage fcontext -a -t {X} \"$spec\"");
+    let semanage = format!("semanage fcontext -a -t {X} '{SPEC}'");
     for cascade in [
         ItemId::Repo {
             path: "epel".into(),
@@ -719,7 +711,7 @@ fn a_differing_file_context_rule_is_included_only_with_the_acknowledgement() {
         "{err:?}"
     );
     assert_eq!(session.ops_history().len(), steps, "nothing recorded");
-    assert!(!shipped(&session).contains(&semanage));
+    assert!(!preview(&session).contains(&semanage));
 
     session
         .apply(set_include(id.clone(), true, true))
@@ -733,17 +725,17 @@ fn a_differing_file_context_rule_is_included_only_with_the_acknowledgement() {
         })
     );
     assert!(
-        shipped(&session).contains(&semanage),
+        preview(&session).contains(&semanage),
         "{}",
-        shipped(&session)
+        preview(&session)
     );
-    assert!(!shipped(&session).contains(Y), "{}", shipped(&session));
+    assert!(!preview(&session).contains(Y), "{}", preview(&session));
 
     // An exclusion needs no acknowledgement.
     session
         .apply(set_include(id, false, false))
         .expect("the exclusion applies");
-    assert!(!shipped(&session).contains(&semanage));
+    assert!(!preview(&session).contains(&semanage));
 }
 
 /// An unparsed file-context line keeps the hosts that hold it through the

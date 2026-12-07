@@ -840,7 +840,12 @@ fn render_system_config_sections(
             || !sel.boolean_conflicts.is_empty()
             || !sel.fcontext_rules.is_empty()
     });
-    let shown = has_content || !mode_rows.is_empty();
+    let policy_rows: Vec<String> = selinux::policy_run(snap)
+        .audit_rows
+        .iter()
+        .map(selinux_policy_row)
+        .collect();
+    let shown = has_content || !mode_rows.is_empty() || !policy_rows.is_empty();
     if !shown {
         return;
     }
@@ -895,8 +900,63 @@ fn render_system_config_sections(
             lines.push("- **FIPS mode:** enabled".into());
         }
     }
+    lines.extend(policy_rows);
     lines.push(String::new());
     render_fcontext_rules(snap, lines);
+}
+
+/// One audit row for a setting the policy `RUN` leaves out, or a base fact
+/// it does not act on (SELinux mode and policy spec § 7.2, § 7.4).
+fn selinux_policy_row(row: &selinux::SelinuxRow) -> String {
+    use selinux::SelinuxRow;
+    match row {
+        SelinuxRow::BaseHoldsBoolean { name, value } => format!(
+            "- **Boolean the base already sets:** {}; not written",
+            md_code(&format!("{name}={}", if *value { "on" } else { "off" }))
+        ),
+        SelinuxRow::BaseHoldsEquivalence {
+            subject,
+            labeled_like,
+        } => format!(
+            "- **Equivalence the base already has:** {}; not written",
+            md_code(&format!("{subject} = {labeled_like}"))
+        ),
+        SelinuxRow::BaseHoldsPort {
+            protocol,
+            port,
+            label_type,
+        } => format!(
+            "- **Port label the base already has:** {}; not written",
+            md_code(&format!("{protocol} {port} {label_type}"))
+        ),
+        SelinuxRow::EquivalenceHazard {
+            subject,
+            labeled_like,
+            base_target,
+        } => format!(
+            "- **Equivalence not added:** {}; this base maps {} to {}, and adding it would \
+             replace that mapping without an error",
+            md_code(&format!("{subject} = {labeled_like}")),
+            md_code(subject),
+            md_code(base_target)
+        ),
+        SelinuxRow::LabelRuleHazard {
+            spec,
+            subject,
+            labeled_like,
+        } => format!(
+            "- **File context rule not added:** {}; this image labels {} like {}, so the rule \
+             would never apply; write it for the same path under {}",
+            md_code(spec),
+            md_code(subject),
+            md_code(labeled_like),
+            md_code(labeled_like)
+        ),
+        SelinuxRow::BaseLabelRules { count } => format!(
+            "- **Base file context rules:** this base has {count} local label rule(s) of its \
+             own; where one and a carried rule match the same path, which wins was not planned"
+        ),
+    }
 }
 
 /// The audit report's SELinux mode rows (SELinux mode and policy spec
@@ -1377,11 +1437,11 @@ fn render_fcontext_rules(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
 
     lines.push("#### File Context Rules".into());
     lines.push(String::new());
-    lines.push(format!(
-        "What the Containerfile's SELinux block does with each rule. The rules it replays \
-         are steps of `{}`, which the block copies into the build and runs once.",
-        selinux::FCONTEXT_SCRIPT
-    ));
+    lines.push(
+        "What the Containerfile's SELinux `RUN` does with each rule: the command it writes, \
+         or why it writes none."
+            .into(),
+    );
     lines.push(String::new());
 
     for row in &rows {

@@ -1,14 +1,9 @@
-//! Shared fixtures and parsing helpers for the SELinux block tests.
-//!
-//! Two test targets read this module: `smoke_render.rs`, which compares the
-//! rendered block against the § 5.1 text, and `selinux_block_shell_test.rs`,
-//! which executes the block's commands under a stub `semanage`. The file
-//! context rules run as steps of the staged script
-//! (`render::selinux::FCONTEXT_SCRIPT`), which the block copies and runs with
-//! one `RUN`; the other commands are `RUN`s of the block itself. Both tests
-//! read the commands in the order a build runs them, through
-//! [`block_runs`], so how a `RUN` and a script step are split out lives here
-//! once.
+//! Shared fixtures and parsing helpers for the SELinux section tests:
+//! `smoke_render.rs`, which compares the rendered section against the
+//! spec's text, `selinux_policy_run_test.rs` and
+//! `selinux_install_line_test.rs`. The section's settings are the commands
+//! of one policy `RUN`; [`block_commands`] splits them out in the order a
+//! build runs them, so how that `RUN` is read lives here once.
 
 #![allow(dead_code)]
 
@@ -18,7 +13,7 @@ use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, FcontextSource, SelinuxContext, SelinuxPortLabel,
     SelinuxSection,
 };
-use inspectah_pipeline::render::{containerfile, selinux};
+use inspectah_pipeline::render::containerfile;
 
 /// The banner `section()` emits for the Security & Access Control section.
 pub const SELINUX_HEADER: &str = "# === Security & Access Control ===";
@@ -184,29 +179,22 @@ pub fn selinux_block(output: &str) -> Vec<String> {
     body
 }
 
-/// One command the block runs: a `RUN` instruction of the block, or one step
-/// of the file context script the block's script `RUN` runs.
+/// One `RUN` of the section.
 pub struct RunInstruction {
-    /// The instruction or step as rendered, its lines rejoined with `\n`,
-    /// comments excluded. This is what § 8.9's whole-body comparison compares.
+    /// The instruction as rendered, its lines rejoined with `\n`.
     pub rendered: String,
-    /// What a shell runs for it: for a `RUN`, the keyword removed and every
+    /// What a shell runs for it: the keyword removed and every
     /// `\`-continuation folded away, the way the Containerfile parser folds
     /// them (the backslash and the newline go, the continuation line's own
-    /// leading whitespace stays); for a script step, the step under the
-    /// script's strict mode ([`SCRIPT_MODE`]).
+    /// leading whitespace stays).
     pub command: String,
 }
 
-/// The strict mode the file context script sets before its first step.
-pub const SCRIPT_MODE: &str = "set -euo pipefail";
-
-/// Every `RUN` of the block, in order.
+/// Every `RUN` of the section, in order.
 ///
-/// Total over the block: a line that is neither blank, nor a comment, nor part
-/// of a `RUN` is a panic rather than a skip. A dropped line is an injected
-/// line the executed-shell test would never run, which is exactly the failure
-/// this test suite exists to catch.
+/// Total over the section: a line that is neither blank, nor a comment, nor
+/// a `COPY`, nor part of a `RUN` is a panic rather than a skip, so a line
+/// the parser would run is never dropped from what the tests read.
 pub fn run_instructions(block: &[String]) -> Vec<RunInstruction> {
     let mut runs: Vec<Vec<String>> = Vec::new();
     let mut open = false;
@@ -223,23 +211,21 @@ pub fn run_instructions(block: &[String]) -> Vec<RunInstruction> {
             last.push(line.clone());
             continue;
         }
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
-            continue;
-        }
-        if *line == script_copy_line() {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') || line.starts_with("COPY ")
+        {
             continue;
         }
         assert!(
             line.starts_with("RUN "),
-            "unclassifiable line in the SELinux block: {line:?}. Only blank lines, \
-             comments, the script's COPY and RUN instructions are understood here."
+            "unclassifiable line in the SELinux section: {line:?}. Only blank lines, \
+             comments, COPY and RUN instructions are understood here."
         );
         open = line.ends_with('\\');
         runs.push(vec![line.clone()]);
     }
     assert!(
         !open,
-        "the SELinux block ends inside a `\\` continuation; the last RUN is unterminated"
+        "the SELinux section ends inside a `\\` continuation; the last RUN is unterminated"
     );
 
     runs.into_iter()
@@ -250,107 +236,19 @@ pub fn run_instructions(block: &[String]) -> Vec<RunInstruction> {
         .collect()
 }
 
-/// The body lines of the Security & Access Control section with the script's
-/// `RUN` replaced, in place, by the script's lines after its header: the
-/// block as a reader follows it through to what the build runs. Text checks
-/// that ask what the block does read this; [`selinux_block`] is the
-/// Containerfile alone.
-pub fn expanded_block(snap: &InspectionSnapshot) -> Vec<String> {
+/// The commands the section's `RUN`s run, in order: each `RUN` split at its
+/// `&&`s.
+pub fn block_commands(snap: &InspectionSnapshot) -> Vec<String> {
     let output = containerfile::render_containerfile(snap, None, None);
-    let mut lines = Vec::new();
-    for line in selinux_block(&output) {
-        if line == SCRIPT_RUN {
-            let script = selinux::fcontext_script(snap)
-                .expect("the block runs the script, so the snapshot has one");
-            let rest = script
-                .strip_prefix(SCRIPT_HEADER)
-                .expect("the script opens with its header");
-            lines.extend(rest.lines().filter(|l| !l.is_empty()).map(str::to_string));
-        } else {
-            lines.push(line);
-        }
-    }
-    lines
-}
-
-/// The block's line that copies the file context script into the build.
-pub fn script_copy_line() -> String {
-    format!("COPY {} {SCRIPT_IN_IMAGE}", selinux::FCONTEXT_SCRIPT)
-}
-
-/// Where the block copies the script, and the one `RUN` that runs it.
-pub const SCRIPT_IN_IMAGE: &str = "/tmp/apply-file-contexts.sh";
-pub const SCRIPT_RUN: &str =
-    "RUN bash /tmp/apply-file-contexts.sh && rm /tmp/apply-file-contexts.sh";
-
-/// The opening of the file context script, through its strict mode.
-pub const SCRIPT_HEADER: &str = "#!/bin/bash
-# Replays the source host's custom SELinux file context rules into this
-# image's policy store. inspectah wrote it from the scan; the Containerfile
-# copies it in and runs it once.
-#
-# Each step reads the image's own local rules before it changes anything,
-# because the export cannot see the base image's policy. A step that cannot
-# proceed safely prints a FIXME and either skips its rule or stops the build.
-#
-# Labels are computed when bootc pulls the image, so nothing here runs
-# restorecon.
-set -euo pipefail";
-
-/// The steps of the file context script, in order: blocks of the script
-/// separated by blank lines, comment lines dropped, the header checked whole
-/// and skipped, and a block of comments alone (a paragraph) skipped.
-pub fn script_steps(script: &str) -> Vec<RunInstruction> {
-    let rest = script
-        .strip_prefix(SCRIPT_HEADER)
-        .unwrap_or_else(|| panic!("the script does not open with its header:\n{script}"));
-    rest.split("\n\n")
-        .filter_map(|block| {
-            let lines: Vec<&str> = block
-                .lines()
-                .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
-                .collect();
-            (!lines.is_empty()).then(|| {
-                let rendered = lines.join("\n");
-                RunInstruction {
-                    command: command_of(&rendered),
-                    rendered,
-                }
-            })
+    run_instructions(&selinux_block(&output))
+        .iter()
+        .flat_map(|run| {
+            run.command
+                .split(" && ")
+                .map(|c| c.trim().to_string())
+                .collect::<Vec<_>>()
         })
         .collect()
-}
-
-/// Render the block for a snapshot and split out the commands a build runs,
-/// in order: each `RUN` of the block, with the script's `RUN` replaced by the
-/// script's steps.
-pub fn block_runs(snap: &InspectionSnapshot) -> Vec<RunInstruction> {
-    let output = containerfile::render_containerfile(snap, None, None);
-    let mut runs = Vec::new();
-    for run in run_instructions(&selinux_block(&output)) {
-        if run.rendered == SCRIPT_RUN {
-            let script = selinux::fcontext_script(snap)
-                .expect("the block runs the script, so the snapshot has one");
-            runs.extend(script_steps(&script));
-        } else {
-            runs.push(run);
-        }
-    }
-    runs
-}
-
-/// What a shell runs for one rendered command: a `RUN` folded into the
-/// command a build hands to `/bin/sh -c`, or a script step under the script's
-/// strict mode. Lets the executed-shell test run a body it built itself,
-/// which is how § 8.9's negative case gets a round 2 `echo` diagnostic in
-/// front of a shell.
-pub fn command_of(rendered: &str) -> String {
-    if rendered.starts_with("RUN ") {
-        let lines: Vec<String> = rendered.lines().map(|l| l.to_string()).collect();
-        fold_continuations(&lines)
-    } else {
-        format!("{SCRIPT_MODE}\n{rendered}")
-    }
 }
 
 fn fold_continuations(lines: &[String]) -> String {
@@ -370,94 +268,76 @@ fn fold_continuations(lines: &[String]) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Expected bodies — the § 3.1 templates, transcribed, with holes
+// Expected commands
 // ---------------------------------------------------------------------------
 
-/// Canonical order of the flags a rule 1 `-a`/`-m` carries: `-f`, `-r`, `-s`,
-/// `-t`. No spec section fixes it. `-f` leads so that the `-d`'s argument list
-/// (`-f` and the spec, nothing else) is a prefix of the `-a`'s; the rest take
-/// the man page's letter order. Arbitrary, and written down here so it is
-/// arbitrary in one place rather than per call site.
+/// Canonical order of the flags a label command carries: `-f`, `-r`, `-s`,
+/// `-t`, the man page's letter order. Written down here so it is arbitrary
+/// in one place rather than per call site.
 pub const FLAG_ORDER: &[&str] = &["-f", "-r", "-s", "-t"];
 
-/// § 3.1 rule 1, transcribed from the spec. `@D_ARGS@` is what the `-d`
-/// carries beyond the spec (`" -f d"` or nothing), `@AM_ARGS@` the arguments
-/// the `-a` and the `-m` share.
-/// The `semanage fcontext -d -e` a diagnostic tells the operator to run needs
-/// both operands: measured on rhel9/rhel-bootc:9.8 (2026-10-28), the one-operand
-/// form answers with a `KeyError` and exits 1. Rule 1 does not capture the
-/// equivalence's target, so its own diagnostic names it as a placeholder.
-const RULE1_TEMPLATE: &str = r#"spec='@SPEC@'
-eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }
-subjects="$(printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }')"
-if grep -qxF -- "$spec" <<<"$subjects"; then
-  printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2
-else
-  semanage fcontext -d@D_ARGS@ "$spec" 2>/dev/null || true
-  semanage fcontext -a @AM_ARGS@ "$spec" \
-    || semanage fcontext -m @AM_ARGS@ "$spec"
-fi"#;
-
-/// § 3.1 rule 2, transcribed from the spec, with the listing capture the spec
-/// omits.
-///
-/// The spec omits it because `add_equal` is said to refuse a duplicate
-/// subject, so a failed listing would stop the build on semanage's own
-/// message. Measured false on rhel9/rhel-bootc:9.8 with libsemanage-3.6-5
-/// (2026-10-28): the `-a -e` prints "Equivalence class for /var/srv already
-/// exists, modifying instead" and exits 0, destroying the operator's
-/// equivalence. The capture is rule 1's, applied symmetrically.
-const RULE2_TEMPLATE: &str = r#"eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '@SUBJECT@' >&2; exit 1; }
-eq="$(printf '%s\n' "$eqs" | awk -v s='@SUBJECT@' '$2 == "=" && $1 == s { print $3 }')"
-if [ -z "$eq" ]; then
-  semanage fcontext -a -e '@LABELED_LIKE@' '@SUBJECT@'
-elif [ "$eq" != '@LABELED_LIKE@' ]; then
-  printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '@SUBJECT@' "$eq" '@LABELED_LIKE@' "$eq" '@SUBJECT@' >&2
-  exit 1
-fi"#;
-
-/// The rule 1 body for a rule whose `-d` carries `d_args` and whose `-a`/`-m`
-/// carry `am_args`.
-pub fn rule1_rendered(spec: &str, d_args: &str, am_args: &str) -> String {
-    RULE1_TEMPLATE
-        .replace("@D_ARGS@", d_args)
-        .replace("@AM_ARGS@", am_args)
-        .replace("@SPEC@", spec)
+/// The label command for `spec` (written as the shell reads it, quoted or
+/// bare) with `args`.
+pub fn label_command(spec_word: &str, args: &str) -> String {
+    format!("semanage fcontext -a {args} {spec_word}")
 }
 
-/// The rule 2 body for an equivalence.
-pub fn rule2_rendered(subject: &str, labeled_like: &str) -> String {
-    RULE2_TEMPLATE
-        .replace("@LABELED_LIKE@", labeled_like)
-        .replace("@SUBJECT@", subject)
+/// The equivalence command for `subject = labeled_like`, both bare.
+pub fn equivalence_command(subject: &str, labeled_like: &str) -> String {
+    format!("semanage fcontext -a -e {labeled_like} {subject}")
 }
 
-/// The `printf` line of a rule 2 body, the half the § 8.9 negative case
-/// substitutes away.
-pub fn rule2_printf_line(subject: &str, labeled_like: &str) -> String {
-    format!(
-        "  printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\\n' '{subject}' \"$eq\" '{labeled_like}' \"$eq\" '{subject}' >&2"
-    )
+/// A RHEL bootc base whose `/srv` is a link to `var/srv`, with `selinux`
+/// for its SELinux facts and `policycoreutils-python-utils` installed.
+pub fn srv_base(
+    selinux: inspectah_core::baseline::BaseSelinux,
+) -> inspectah_core::baseline::BaselineData {
+    use inspectah_core::baseline::{BasePath, BaselineData, BaselinePackageEntry};
+    use inspectah_core::types::destination::Destination;
+    BaselineData {
+        image_digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            .into(),
+        packages: [(
+            SEMANAGE_PACKAGE.to_string(),
+            BaselinePackageEntry {
+                name: SEMANAGE_PACKAGE.into(),
+                epoch: None,
+                version: "3.11".into(),
+                release: "1.el10".into(),
+                arch: "noarch".into(),
+            },
+        )]
+        .into_iter()
+        .collect(),
+        extracted_at: "2026-12-05T00:00:00Z".into(),
+        release: inspectah_core::types::os::OsRelease {
+            name: "Red Hat Enterprise Linux".into(),
+            id: "rhel".into(),
+            version_id: "10.2".into(),
+            ..Default::default()
+        },
+        accounts: Default::default(),
+        paths: [(
+            Destination::new("/srv").expect("a path"),
+            BasePath::DirectoryLink {
+                target: "var/srv".into(),
+            },
+        )]
+        .into_iter()
+        .collect(),
+        installs_weak_deps: true,
+        selinux,
+    }
 }
 
-/// The round 2 diagnostic the spec replaced: one `echo` over a double-quoted
-/// string with the operands interpolated into it. § 8.9 substitutes this for
-/// the `printf` line and requires the whole-body comparison to reject it.
-pub fn rule2_echo_line(subject: &str, labeled_like: &str) -> String {
-    format!(
-        "  echo \"FIXME: {subject} is already equivalent to $eq on the target, not {labeled_like}; delete that equivalence with semanage fcontext -d -e $eq {subject}, or exclude this rule, then rebuild\" >&2"
-    )
-}
-
-/// A rule 2 body with the round 2 `echo` diagnostic in place of the `printf`.
-pub fn rule2_rendered_round2_echo(subject: &str, labeled_like: &str) -> String {
-    let good = rule2_rendered(subject, labeled_like);
-    let printf_line = rule2_printf_line(subject, labeled_like);
-    assert!(
-        good.contains(&printf_line),
-        "the rule 2 template no longer holds the printf line this substitution replaces"
-    );
-    good.replace(&printf_line, &rule2_echo_line(subject, labeled_like))
+/// `snap` on [`srv_base`] with an empty SELinux store and `SELINUX=enforcing`
+/// in its config, as a RHEL 10 base ships it.
+pub fn on_srv_base(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    snap.baseline = Some(srv_base(inspectah_core::baseline::BaseSelinux {
+        configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
+        ..Default::default()
+    }));
+    snap
 }
 
 // ---------------------------------------------------------------------------
@@ -473,25 +353,13 @@ pub const SEMANAGE_NAME_LINE: &str = "    policycoreutils-python-utils \\";
 /// about where this string may and may not appear.
 pub const SEMANAGE_PACKAGE: &str = "policycoreutils-python-utils";
 
-/// First line of § 5.1's two-line unrenderable form: the imperative, which the
-/// § 5.6 wording rule puts ahead of the cause.
-/// The parenthetical reads "when bootc pulls the image" where § 5.1 writes
-/// "at deploy": the relabel happens at pull, measured on rhel9/rhel-bootc:9.8
-/// (2026-10-28), and the count paragraph in the same block says so too.
-pub const UNRENDERABLE_FIXME_INSTRUCTION: &str = "# FIXME: add this file context by hand with: RUN semanage fcontext -a -t <type> '<spec>' || semanage fcontext -m -t <type> '<spec>' (labels apply when bootc pulls the image; no restorecon needed)";
+/// The opening of the one-line FIXME a refused file context rule gets.
+pub const FCONTEXT_FIXME: &str = "# FIXME: file context rule not carried: ";
 
-/// Prefix of the second line, which carries the cause.
-pub const UNRENDERABLE_FIXME_CAUSE_PREFIX: &str = "#   the collected rule could not be rendered: ";
-
-/// The two-line unrenderable form for one offending operand. The operand is
-/// quoted with Rust's `Debug` escaping, the repo's existing convention for a
-/// FIXME that has to show a byte single quotes do not make inert
-/// (`containerfile.rs:1438`, `:1463`, `:1501`).
-pub fn unrenderable_fixme(offending: &str) -> Vec<String> {
-    vec![
-        UNRENDERABLE_FIXME_INSTRUCTION.to_string(),
-        format!("{UNRENDERABLE_FIXME_CAUSE_PREFIX}{offending:?}"),
-    ]
+/// The FIXME for a rule whose only failing operand is `offending`, as far as
+/// the operand: quoted with Rust's `Debug` escaping.
+pub fn fcontext_fixme(offending: &str) -> String {
+    format!("{FCONTEXT_FIXME}{offending:?}")
 }
 
 // ---------------------------------------------------------------------------
@@ -500,3 +368,48 @@ pub fn unrenderable_fixme(offending: &str) -> Vec<String> {
 
 /// The `# NOTE:` caveat a `SemanageList` source puts before the first rule.
 pub const SEMANAGE_LIST_NOTE: &str = "# NOTE: rule order comes from a sorted listing, not insertion order; if two expressions overlap, reorder so the intended winner is last.";
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+/// Every snapshot fixture under `testdata/fixtures` at the current schema,
+/// by path. Older-schema fixtures exist to be refused, and JSON files that
+/// are not snapshots have no `schema_version`.
+// Reads the repository's recorded fixtures, not host files.
+#[allow(clippy::disallowed_methods)]
+pub fn renderable_fixtures() -> Vec<(String, InspectionSnapshot)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/fixtures");
+    let mut pending = vec![root.clone()];
+    let mut found = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).expect("a fixture directory") {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let json = std::fs::read_to_string(&path).expect("a fixture");
+            let version = serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .and_then(|v| v.get("schema_version").and_then(|v| v.as_u64()));
+            if version != Some(u64::from(inspectah_core::snapshot::SCHEMA_VERSION)) {
+                continue;
+            }
+            let name = path
+                .strip_prefix(&root)
+                .expect("under the fixture directory")
+                .to_string_lossy()
+                .into_owned();
+            let snap = InspectionSnapshot::load(&json).unwrap_or_else(|e| {
+                panic!("{name} is at the current schema but does not load: {e}")
+            });
+            found.push((name, snap));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}

@@ -1,23 +1,24 @@
-//! SELinux file context rendering (spec § 3.1, § 5.1).
+//! SELinux rendering (SELinux mode and policy spec § 7).
 //!
-//! The renderer has no access to the target system, so every decision that
-//! depends on the target's policy is made by the emitted commands at build
-//! time: each rule reads the target's local equivalence table and branches on
-//! what it finds. That logic is shell a person would not write into a
-//! Containerfile, so it goes into one script the export stages
-//! ([`FCONTEXT_SCRIPT`]) and the Containerfile copies and runs once. This
-//! module holds the two emitted forms, the script around them, the operand
-//! validation that decides whether a rule can be emitted at all, and
-//! [`selinux_equivalences`], the one equivalence list the Containerfile, the
-//! audit report, and the HTML report all read, so that "synthesized by
-//! inspectah" and a conflict are reported the same way everywhere.
+//! The scan reads the base image's SELinux store as well as the host's,
+//! so the render decides everything once and writes plain lines: the
+//! image's mode ([`mode_lines`]), then one policy `RUN` ([`policy_run`])
+//! holding the host's booleans, file contexts, port labels and permissive
+//! domains that the base does not already hold. The two cases a plain line
+//! gets silently wrong (§ 7.2 Hazards) are decided here and written as a
+//! comment instead of the line. [`fcontext_summaries`] gives the audit and
+//! HTML reports the same decisions the Containerfile writes.
 
 use super::advisory::{no_escape, reason_sentence};
+use super::safety::shell_word;
+use inspectah_core::baseline::{BasePath, BaseSelinux, PortLabelKey};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::AggregatePrevalence;
+use inspectah_core::types::destination::Destination;
 use inspectah_core::types::selinux::{
-    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, SelinuxContext, SelinuxMode,
+    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, ModuleOrigin, SelinuxContext,
+    SelinuxMode, SelinuxSection, is_boolean_name, is_module_name,
 };
 
 /// The image's SELinux mode (SELinux mode and policy spec § 7.1). Decided
@@ -426,18 +427,6 @@ fn policy_type_fixme(
     ))
 }
 
-/// Top-level directories that are symlinks into `/var` and that the policy
-/// does not alias, each paired with the real path it resolves to.
-///
-/// Measured on `registry.redhat.io/rhel9/rhel-bootc:9.8` (2026-10-28):
-/// `/srv` is the only `/var` symlink with no `file_contexts.subs_dist` entry.
-/// `/home`, `/root` and `/mnt` are symlinks and are aliased; `/opt` and
-/// `/usr/local` are real directories on that base, so the alias question does
-/// not arise for them. A fedora-bootc or centos-bootc base creates a
-/// different set, so this wants re-verifying when inspectah grows base
-/// support.
-pub const VAR_SYMLINKED_TOPLEVELS: &[(&str, &str)] = &[("/srv", "/var/srv")];
-
 /// Top-level directories that are symlinks into `/var` on both RHEL bootc
 /// base images, aliased by the policy or not (measured; § 10.6 of the units
 /// spec). A mount unit for a path under one must be renamed for the
@@ -458,33 +447,6 @@ pub const BOOTC_OWNED_MOUNT_POINTS: &[&str] = &["/", "/boot", "/boot/efi", "/sys
 /// The top level of the read-only image on the target.
 pub const IMAGE_USR: &str = "/usr";
 
-/// The export member that replays the file context rules, relative to the
-/// export root. Both export paths stage it with [`write_fcontext_script`],
-/// and the Containerfile copies it under exactly this name.
-pub const FCONTEXT_SCRIPT: &str = "selinux/apply-file-contexts.sh";
-
-/// Where the Containerfile copies [`FCONTEXT_SCRIPT`] for the one `RUN` that
-/// runs it, which removes it again.
-const FCONTEXT_SCRIPT_IN_IMAGE: &str = "/tmp/apply-file-contexts.sh";
-
-/// The script's opening: what it is, why it exists, and the strict mode
-/// every step below relies on (a failed `semanage` stops the build, as it
-/// stopped the per-rule `RUN` it replaces).
-const FCONTEXT_SCRIPT_HEADER: &[&str] = &[
-    "#!/bin/bash",
-    "# Replays the source host's custom SELinux file context rules into this",
-    "# image's policy store. inspectah wrote it from the scan; the Containerfile",
-    "# copies it in and runs it once.",
-    "#",
-    "# Each step reads the image's own local rules before it changes anything,",
-    "# because the export cannot see the base image's policy. A step that cannot",
-    "# proceed safely prints a FIXME and either skips its rule or stops the build.",
-    "#",
-    "# Labels are computed when bootc pulls the image, so nothing here runs",
-    "# restorecon.",
-    "set -euo pipefail",
-];
-
 /// The package `semanage` comes from. The main install `RUN` names it when
 /// the SELinux settings need `semanage` and the base lacks it (containerfile
 /// simplification spec § 7.7): the RHEL 10 bootc base carries it, the RHEL 9
@@ -497,17 +459,11 @@ pub const SEMANAGE_PACKAGE: &str = "policycoreutils-python-utils";
 pub const SEMANAGE_PACKAGE_COMMENT: &str =
     "# policycoreutils-python-utils provides semanage, which the SELinux settings below need.";
 
-/// Whether the SELinux section renders a command that needs `semanage`: a
-/// file context rule that renders as a command, or an included port label
-/// that renders.
+/// Whether the policy `RUN` writes a command that needs `semanage`: an
+/// equivalence, a label rule, a port label or a permissive domain. The
+/// `setsebool` and the mode `sed` do not.
 pub fn selinux_needs_semanage(snap: &InspectionSnapshot) -> bool {
-    let ports_need_semanage = snap.selinux.as_ref().is_some_and(|sel| {
-        sel.port_labels
-            .iter()
-            .filter(|pl| pl.disposition.is_included())
-            .any(super::containerfile::port_label_renders)
-    });
-    ports_need_semanage || render_fcontext_rules(snap).emits_command
+    local_policy(snap).needs_semanage()
 }
 
 /// Whether the base image may lack the package `name`: true when the scan
@@ -525,6 +481,8 @@ const DEFAULT_LEVEL: &str = "s0";
 /// The `-t` argument an `Unlabel` rule carries, quoted here because `<` and
 /// `>` would otherwise reach the shell as redirections.
 const UNLABEL_TYPE_ARG: &str = "'<<none>>'";
+/// The type an `Unlabel` rule names in a comment.
+const UNLABEL_TYPE: &str = "<<none>>";
 
 /// Bytes no operand may carry: the apostrophe, which single quotes cannot
 /// make inert (containerfile-value-quoting skill, § 3.1 rule 4), and the
@@ -540,218 +498,653 @@ fn is_unquotable(c: char) -> bool {
 }
 
 /// Characters an equivalence operand may not carry: `semanage fcontext -e`
-/// takes a literal path, not a regex (§ 3.1 rule 4). The backslash is here
-/// for a second reason: the subject reaches `awk -v s=`, which
-/// escape-processes its assignment value under POSIX semantics, so a
-/// surviving backslash would compare a different string at build time.
+/// takes a literal path, not a regex (§ 3.1 rule 4).
 const EQUIVALENCE_FORBIDDEN: &[char] = &['*', '?', '[', ']', '(', ')', '|', '\\'];
 
-/// First line of § 5.1's two-line unrenderable form. It stays generic: the
-/// same two lines also serve a conflicting equivalence pair, which has no
-/// type and no single spec. Line 2 carries the specifics.
-///
-/// § 5.1 writes the parenthetical as "labels apply at deploy", which is the
-/// wrong moment: ostree-ext relabels against the image's own policy when
-/// bootc pulls the image, and deployment checkout is later (verified in
-/// `container/store.rs` against rhel9/rhel-bootc:9.8, 2026-10-28). The
-/// count paragraph says the same thing, and two sentences in one block
-/// disagreeing is worse than one being imprecise.
-const FIXME_INSTRUCTION: &str = "# FIXME: add this file context by hand with: RUN semanage fcontext -a -t <type> '<spec>' || semanage fcontext -m -t <type> '<spec>' (labels apply when bootc pulls the image; no restorecon needed)";
-
-/// Prefix of the second line of the unrenderable form, which carries the
-/// cause.
-const FIXME_CAUSE_PREFIX: &str = "#   the collected rule could not be rendered: ";
-
-/// The caveat a sorted source puts before the rules (§ 3.1 rule 3).
+/// The caveat a sorted source puts before the label rules (§ 3.1 rule 3).
 const SEMANAGE_LIST_NOTE: &str = "# NOTE: rule order comes from a sorted listing, not insertion order; if two expressions overlap, reorder so the intended winner is last.";
 
-/// One row of the equivalence list, with where it came from and what the
-/// Containerfile does with it.
-///
-/// Emission is part of the contract rather than something each consumer
-/// re-derives: it depends on operand validation, on conflicts, and (since the
-/// collision rule) on whether any rule needing a synthesized row survives,
-/// none of which a consumer can see. § 3.1 says this helper exists so the
-/// three consumers report the same thing, and a row reported as synthesized
-/// that the build never adds breaks exactly that.
-///
-/// The cause travels with the fact because a consumer cannot reconstruct it:
-/// [`rule_faults`] is private, and a synthesized row nothing needs leaves no
-/// trace anywhere else: the Containerfile emits no command *and no FIXME*
-/// for it, so the reports are the only surface that can say it existed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Equivalence {
-    pub rule: FcontextRule,
-    pub origin: EquivalenceOrigin,
-    /// Why the Containerfile renders no `semanage` command for this row, or
-    /// `None` when it renders one. Set for a conflict, for operands that fail
-    /// validation, and for a synthesized row whose every triggering rule was
-    /// refused.
-    pub not_emitted: Option<String>,
+/// The opening of the one-line FIXME a file context rule the render
+/// refuses gets; the cause follows ([`unrenderable_cause`]).
+const FCONTEXT_FIXME: &str = "# FIXME: file context rule not carried: ";
+
+// ---------------------------------------------------------------------------
+// The policy `RUN` (SELinux mode and policy spec § 7.2)
+// ---------------------------------------------------------------------------
+
+/// The top-level directory a RHEL bootc base links into `/var`, and the
+/// subject of the equivalence the render adds for it (§ 7.2 Hazards (1)).
+const SRV: &str = "/srv";
+const VAR_SRV: &str = "/var/srv";
+/// `/srv`'s link text on a RHEL bootc base, as the base facts record it
+/// (`find -printf %l`). The target is checked, not only that `/srv` is a
+/// link: the same base links `/media` to `run/media`.
+const SRV_LINK_TARGET: &str = "var/srv";
+
+/// § 7.3 "Local policy": the approved spec's § 7.7 paragraph without the
+/// script sentence, as § 7.5 writes it.
+const LOCAL_POLICY_PARAGRAPH: [&str; 5] = [
+    "# SELinux settings from the source host that this base does not already",
+    "# have, in one RUN: every RUN that changes the policy stores a full copy of",
+    "# it. bootc labels the image's files when it pulls the image, so nothing",
+    "# here runs restorecon. Data you restore into /var keeps the labels it",
+    "# arrived with; run restorecon -R on it.",
+];
+
+/// § 7.3's `/srv` sentence, written with the render's own equivalence.
+const SRV_SENTENCE: [&str; 2] = [
+    "# /srv is a link to /var/srv on this base; the equivalence makes /srv rules",
+    "# apply there.",
+];
+
+/// § 7.2 "Base label rules", above the label rules.
+const BASE_LABEL_COMMENT: [&str; 3] = [
+    "# This base has local file contexts of its own. Where one of them and a rule",
+    "# below match the same path, which wins was not planned; check with",
+    "# matchpathcon.",
+];
+
+/// The Containerfile lines the SELinux settings take: the comments above
+/// the policy `RUN`, its `COPY`, and its commands in § 7.2's order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PolicyRun {
+    /// Comment lines, each one line of output: the mode, the local policy
+    /// paragraph, the `/srv` and permissive-domain sentences, then the
+    /// hazards, the base-label comment and every FIXME.
+    pub comments: Vec<String>,
+    /// The `COPY` of the module files directly before the `RUN`.
+    pub copy: Option<String>,
+    /// The commands of the one `RUN`, joined with `&&`. Empty means no
+    /// `RUN`.
+    pub commands: Vec<String>,
+    /// What the audit report lists about the settings left out.
+    pub audit_rows: Vec<SelinuxRow>,
 }
 
-/// The cause a synthesized row carries when nothing is left for it to serve.
-///
-/// Unlike the other two causes this text appears nowhere in the Containerfile:
-/// a comment about an equivalence that was never going to be added is noise in
-/// a build file. It is still a fact about the export, so the reports carry it.
-fn unneeded_cause(link: &str, target: &str) -> String {
-    format!(
-        "nothing is left needing it, because every included {link} rule is itself refused, \
-         so the block replays none of them and adds no {target} equivalence"
-    )
+/// A host setting the policy `RUN` leaves out, or a fact about the base it
+/// does not act on (§ 7.2 last paragraph).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelinuxRow {
+    /// The base's `booleans.local` already sets this boolean to this value.
+    BaseHoldsBoolean { name: String, value: bool },
+    /// The base's `file_contexts.subs` or `subs_dist` already holds this
+    /// equivalence.
+    BaseHoldsEquivalence {
+        subject: String,
+        labeled_like: String,
+    },
+    /// The base's `ports.local` already holds this port label.
+    BaseHoldsPort {
+        protocol: String,
+        port: String,
+        label_type: String,
+    },
+    /// Hazard (1): the base maps `subject` to `base_target`, so the
+    /// equivalence to `labeled_like` is not added.
+    EquivalenceHazard {
+        subject: String,
+        labeled_like: String,
+        base_target: String,
+    },
+    /// Hazard (2): the rule's spec is under `subject`, which the image
+    /// labels like `labeled_like`, so the rule is not added.
+    LabelRuleHazard {
+        spec: String,
+        subject: String,
+        labeled_like: String,
+    },
+    /// The base has `count` local label rules of its own.
+    BaseLabelRules { count: usize },
 }
 
-/// Where an emitted equivalence came from.
-#[derive(Debug, Clone, PartialEq)]
-pub enum EquivalenceOrigin {
-    /// Collected from the host's `file_contexts.subs`.
-    Collected,
-    /// Built by the renderer for a [`VAR_SYMLINKED_TOPLEVELS`] pair.
-    Synthesized { reason: String },
-    /// Two rows claim one subject, or a collected row maps the other
-    /// direction. Neither is emitted; the operator keeps one. The entry's
-    /// own rule is the first of `rows`.
-    Conflict { rows: Vec<FcontextRule> },
-}
+/// The policy `RUN` for this snapshot and base (§ 7.2): the mode `sed`
+/// first, then booleans, equivalences, label rules, port labels and
+/// permissive domains, each part only when it has something to say, with
+/// the comments § 7.3 puts above it.
+pub fn policy_run(snap: &InspectionSnapshot) -> PolicyRun {
+    let mode = mode_lines(snap, image_mode(snap));
+    let policy = local_policy(snap);
 
-/// What the Containerfile's SELinux block renders for the collected fcontext
-/// rules.
-pub struct FcontextRendering {
-    /// Lines that introduce the rules: the order caveat for a sorted source
-    /// and the count paragraph. They precede `rules`.
-    pub preamble: Vec<String>,
-    /// The Containerfile lines for the rules: the comment, `COPY` and `RUN`
-    /// that run [`FCONTEXT_SCRIPT`] when it holds a command, then the FIXME
-    /// blocks of the rules that could not be rendered.
-    pub rules: Vec<String>,
-    /// The steps of [`FCONTEXT_SCRIPT`] in collected order: each rule's
-    /// commands and the comments that explain them. Empty when no rule
-    /// renders as a command.
-    pub script: Vec<String>,
-    /// Whether `script` holds at least one `semanage` command. A block that
-    /// emits none needs no `semanage` ([`selinux_needs_semanage`]), and no
-    /// script is staged.
-    pub emits_command: bool,
-}
-
-/// The deduplicated equivalence list: the collected `Equivalence` rows plus
-/// the synthesized [`VAR_SYMLINKED_TOPLEVELS`] rows, keyed on `subject`
-/// (§ 3.1 rule 2).
-///
-/// A collected row equal to a synthesized one is returned once, as the
-/// collected row. Two rows claiming one subject with different targets, or a
-/// collected row mapping the other direction, become one
-/// [`EquivalenceOrigin::Conflict`] entry listing both.
-pub fn selinux_equivalences(snap: &InspectionSnapshot) -> Vec<Equivalence> {
-    let Some(sel) = snap.selinux.as_ref() else {
-        return Vec::new();
+    let mut comments = mode.comments;
+    if policy.carries_settings() {
+        comments.extend(LOCAL_POLICY_PARAGRAPH.map(String::from));
+    }
+    if policy.srv_added {
+        comments.extend(SRV_SENTENCE.map(String::from));
+    }
+    let subject = if is_fleet(snap) {
+        FLEET_HOST_SUBJECT
+    } else {
+        SINGLE_HOST_SUBJECT
     };
+    for domain in &policy.permissive {
+        comments.push(format!(
+            "# {domain} ran permissive on {subject}: SELinux logged its denials"
+        ));
+        comments.push("# instead of blocking them. Delete its line to enforce it.".into());
+    }
+    comments.extend(policy.notes);
 
-    let mut entries: Vec<Equivalence> = Vec::new();
-
-    for rule in sel.fcontext_rules.iter().filter(|r| is_included(r)) {
-        let Some((subject, _)) = equivalence_pair(rule) else {
-            continue;
-        };
-        match entries
+    let mut commands: Vec<String> = mode.sed.into_iter().collect();
+    if !policy.booleans.is_empty() {
+        commands.push(format!("setsebool -P {}", policy.booleans.join(" ")));
+    }
+    commands.extend(policy.equivalences);
+    commands.extend(policy.labels);
+    commands.extend(policy.ports);
+    commands.extend(
+        policy
+            .permissive
             .iter()
-            .position(|e| subject_of(&e.rule) == Some(subject))
-        {
-            Some(idx) => absorb(&mut entries[idx], rule),
-            None => entries.push(Equivalence {
-                rule: rule.clone(),
-                origin: EquivalenceOrigin::Collected,
-                not_emitted: None,
-            }),
+            .map(|domain| format!("semanage permissive -a {domain}")),
+    );
+
+    PolicyRun {
+        comments,
+        copy: None,
+        commands,
+        audit_rows: policy.rows,
+    }
+}
+
+/// Whether the snapshot is a fleet's: its hosts have names.
+fn is_fleet(snap: &InspectionSnapshot) -> bool {
+    snap.selinux
+        .as_ref()
+        .is_some_and(|sel| sel.mode.hosts().iter().any(|(name, _)| name.is_some()))
+}
+
+/// The host's local policy as the policy `RUN` writes it, parts 2 to 7.
+#[derive(Debug, Default)]
+struct LocalPolicy {
+    /// `name=on|off`, for one `setsebool -P`.
+    booleans: Vec<String>,
+    /// `semanage fcontext -a -e` commands, the render's `/srv` one first.
+    equivalences: Vec<String>,
+    /// `semanage fcontext -a` label commands, in store order.
+    labels: Vec<String>,
+    /// `semanage port -a` commands, in store order.
+    ports: Vec<String>,
+    /// Permissive domains, one `semanage permissive -a` each.
+    permissive: Vec<String>,
+    /// Whether the render's own `/var/srv = /srv` is written.
+    srv_added: bool,
+    /// Comments in part order: module, boolean, equivalence, label and
+    /// port FIXMEs and hazards.
+    notes: Vec<String>,
+    rows: Vec<SelinuxRow>,
+    /// The report surfaces' rows ([`fcontext_summaries`]).
+    summaries: Vec<FcontextSummary>,
+}
+
+impl LocalPolicy {
+    fn needs_semanage(&self) -> bool {
+        !(self.equivalences.is_empty()
+            && self.labels.is_empty()
+            && self.ports.is_empty()
+            && self.permissive.is_empty())
+    }
+
+    /// Whether the `RUN` sets a boolean, file context or port label: what
+    /// the local policy paragraph is about.
+    fn carries_settings(&self) -> bool {
+        !(self.booleans.is_empty()
+            && self.equivalences.is_empty()
+            && self.labels.is_empty()
+            && self.ports.is_empty())
+    }
+}
+
+fn local_policy(snap: &InspectionSnapshot) -> LocalPolicy {
+    let mut out = LocalPolicy::default();
+    let Some(sel) = snap.selinux.as_ref() else {
+        return out;
+    };
+    let base = snap.baseline.as_ref().map(|b| &b.selinux);
+
+    module_notes(sel, &mut out.notes);
+    booleans(sel, base, &mut out);
+    fcontexts(snap, sel, base, &mut out);
+    ports(sel, base, &mut out);
+    out.permissive = sel
+        .custom_modules
+        .iter()
+        .filter_map(|m| m.permissive_type().map(String::from))
+        .collect();
+    out
+}
+
+/// The modules this render does not carry: every custom module that is
+/// not a permissive domain, and those turned off with `semodule -d`.
+fn module_notes(sel: &SelinuxSection, notes: &mut Vec<String>) {
+    // Every custom module's name is one libsemanage accepts: `ModuleName`
+    // loads no other, so each can stand in a command suggestion.
+    let custom: Vec<&str> = sel
+        .custom_modules
+        .iter()
+        .filter(|m| m.permissive_type().is_none())
+        .map(|m| m.name.as_str())
+        .collect();
+    if !custom.is_empty() {
+        notes.push(format!(
+            "# FIXME: {} custom SELinux policy module(s) not carried: {}",
+            custom.len(),
+            custom.join(", ")
+        ));
+        notes.push(
+            "# On the host, `semodule -c -E <name>` writes <name>.cil. Put each file in".into(),
+        );
+        notes.push("# config/selinux/ and uncomment the two lines below.".into());
+        notes.push("# COPY config/selinux/ /tmp/selinux/".into());
+        notes.push("# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/".into());
+    }
+
+    // Modules turned off with `semodule -d`. Named, with the command
+    // commented out rather than run: a module the target's policy does not
+    // ship fails the build, disabling a base module changes confinement
+    // for everything it covers, and a fleet aggregate does not record
+    // which hosts disabled it. A custom one is not in the image at all
+    // until it is carried, so it has to be installed first.
+    let (disabled, refused): (Vec<_>, Vec<_>) = sel
+        .disabled_modules
+        .iter()
+        .partition(|m| is_module_name(&m.name));
+    if !disabled.is_empty() {
+        let names: Vec<&str> = disabled.iter().map(|m| m.name.as_str()).collect();
+        notes.push(format!(
+            "# FIXME: {} SELinux policy module(s) disabled on the host with `semodule -d`, \
+             not carried: {}",
+            names.len(),
+            names.join(", ")
+        ));
+    }
+    if !refused.is_empty() {
+        let names: Vec<String> = refused.iter().map(|m| format!("{:?}", m.name)).collect();
+        notes.push(format!(
+            "# FIXME: {} SELinux policy module(s) disabled on the host whose name libsemanage \
+             does not accept, no command suggested: {}",
+            names.len(),
+            names.join(", ")
+        ));
+    }
+    if !disabled.is_empty() {
+        let local: Vec<&str> = disabled
+            .iter()
+            .filter(|m| m.origin == ModuleOrigin::Local)
+            .map(|m| m.name.as_str())
+            .collect();
+        if !local.is_empty() {
+            notes.push(format!(
+                "# Custom, so install it first (`semodule -c -E <name>` on the host writes \
+                 <name>.cil): {}",
+                local.join(", ")
+            ));
+        }
+        let flags: Vec<String> = disabled.iter().map(|m| format!("-d {}", m.name)).collect();
+        notes.push(format!("# RUN semodule {}", flags.join(" ")));
+    }
+}
+
+/// Part 3: one `setsebool -P` for every boolean the base does not already
+/// set to the host's value. A name outside the policy's boolean grammar is
+/// never a boolean the target defines and could be a shell glob, so it is
+/// named instead. A boolean a fleet's hosts set differently is named with
+/// the hosts on each side and not set: either value would let host order
+/// choose.
+fn booleans(sel: &SelinuxSection, base: Option<&BaseSelinux>, out: &mut LocalPolicy) {
+    for b in &sel.boolean_overrides {
+        if !is_boolean_name(&b.name) {
+            out.notes.push(format!(
+                "# FIXME: boolean name is not an SELinux boolean name, skipped: {:?}={}",
+                b.name,
+                b.value_word()
+            ));
+        } else if base.is_some_and(|base| base.booleans.get(&b.name) == Some(&b.value)) {
+            out.rows.push(SelinuxRow::BaseHoldsBoolean {
+                name: b.name.clone(),
+                value: b.value,
+            });
+        } else {
+            out.booleans.push(format!("{}={}", b.name, b.value_word()));
         }
     }
-    // The synthesis loop asks `collision` which rules survive, and that reads
-    // `not_emitted`, so the collected rows settle first. They can: a collected
-    // row's emission depends on nothing but itself.
-    settle_emission(&mut entries);
+    for c in &sel.boolean_conflicts {
+        out.notes.push(format!(
+            "# FIXME: boolean {} is set differently across hosts, not carried: \
+             on on {}; off on {}",
+            c.name,
+            c.on_hosts.join(", "),
+            c.off_hosts.join(", ")
+        ));
+    }
+}
 
-    for (link, target) in VAR_SYMLINKED_TOPLEVELS {
-        let synthesized = FcontextRule::Equivalence {
-            subject: (*target).to_string(),
-            labeled_like: (*link).to_string(),
+/// Part 6: one `semanage port -a` per included port label the base does
+/// not already hold.
+fn ports(sel: &SelinuxSection, base: Option<&BaseSelinux>, out: &mut LocalPolicy) {
+    for pl in sel
+        .port_labels
+        .iter()
+        .filter(|pl| pl.disposition.is_included())
+    {
+        if !super::containerfile::port_label_renders(pl) {
+            out.notes.push(format!(
+                "# FIXME: port label is not one semanage port takes, skipped: {:?} {:?} {:?}",
+                pl.label_type, pl.protocol, pl.port
+            ));
+            continue;
+        }
+        let key = PortLabelKey {
+            protocol: pl.protocol.clone(),
+            port: pl.port.clone(),
+            label_type: pl.label_type.clone(),
+        };
+        if base.is_some_and(|base| base.port_labels.contains(&key)) {
+            out.rows.push(SelinuxRow::BaseHoldsPort {
+                protocol: key.protocol,
+                port: key.port,
+                label_type: key.label_type,
+            });
+        } else {
+            out.ports.push(format!(
+                "semanage port -a -t {} -p {} {}",
+                pl.label_type, pl.protocol, pl.port
+            ));
+        }
+    }
+}
+
+/// The equivalences the image has before the policy `RUN` adds any: the
+/// base's `file_contexts.subs`, then its `subs_dist`, subject to target.
+fn base_equivalences(base: Option<&BaseSelinux>) -> Vec<(&str, &str)> {
+    let Some(base) = base else {
+        return Vec::new();
+    };
+    base.fcontext_rules
+        .iter()
+        .filter_map(equivalence_pair)
+        .chain(
+            base.policy_equivalences
+                .iter()
+                .map(|(subject, target)| (subject.as_str(), target.as_str())),
+        )
+        .collect()
+}
+
+/// The first equivalence in `known` whose subject is `subject`.
+fn target_of<'a>(known: &[(&'a str, &'a str)], subject: &str) -> Option<&'a str> {
+    known
+        .iter()
+        .find(|(s, _)| *s == subject)
+        .map(|(_, target)| *target)
+}
+
+/// Whether the base links `/srv` to `/var/srv`, the layout the render's
+/// own equivalence is for.
+fn base_links_srv(snap: &InspectionSnapshot) -> bool {
+    let Some(base) = snap.baseline.as_ref() else {
+        return false;
+    };
+    Destination::new(SRV)
+        .ok()
+        .and_then(|key| base.paths.get(&key))
+        .is_some_and(|path| {
+            matches!(path, BasePath::DirectoryLink { target }
+                if target.trim_start_matches('/') == SRV_LINK_TARGET)
+        })
+}
+
+/// § 7.2 hazard (1): the base already maps `subject` to `base_target`.
+fn hazard_1_lines(subject: &str, labeled_like: &str, base_target: &str) -> [String; 3] {
+    [
+        format!(
+            "# {subject} follows {base_target} in this base, so the {labeled_like} equivalence \
+             is not added:"
+        ),
+        "# adding it would replace that mapping without an error. Decide which one".into(),
+        format!("# {subject} should follow and add it with semanage fcontext -a -e."),
+    ]
+}
+
+/// § 7.2 hazard (2): `spec` sits under `subject`, which the image labels
+/// like `labeled_like`.
+fn hazard_2_lines(spec: &str, type_: &str, subject: &str, labeled_like: &str) -> [String; 3] {
+    [
+        format!("# '{spec}' {type_} is not added: this image labels"),
+        format!("# {subject} like {labeled_like}, so the rule would never apply. Write it for the"),
+        format!("# same path under {labeled_like} instead."),
+    ]
+}
+
+/// Whether `spec` starts with `subject` followed by its end or by any
+/// character but a letter, digit, `_` or `-` (§ 7.2 hazard (2)): lookup
+/// rewrites such a path before matching, so the rule never applies.
+fn under_subject(spec: &str, subject: &str) -> bool {
+    spec.strip_prefix(subject).is_some_and(|rest| {
+        rest.chars()
+            .next()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+    })
+}
+
+/// Why the summary row of a setting the base already holds is not applied.
+const BASE_HOLDS: &str = "this base already has it";
+
+/// Parts 4 and 5: the equivalences, the render's `/srv` one first, then the
+/// host's in store order; then every label rule in store order
+/// (decision 10). The hazards are decided here (decision 6).
+fn fcontexts(
+    snap: &InspectionSnapshot,
+    sel: &SelinuxSection,
+    base: Option<&BaseSelinux>,
+    out: &mut LocalPolicy,
+) {
+    let base_known = base_equivalences(base);
+    // Every equivalence the image holds once the `RUN` has run: hazard
+    // (2)'s known subjects.
+    let mut known = base_known.clone();
+    let mut summaries: Vec<Option<FcontextSummary>> = vec![None; sel.fcontext_rules.len()];
+    let mut synthesized: Option<FcontextSummary> = None;
+
+    // The render's own `/var/srv = /srv`: needed when the base links `/srv`
+    // there and a `/srv` rule is carried, unless the host maps `/var/srv`
+    // itself.
+    let srv_rule = sel.fcontext_rules.iter().any(|rule| {
+        ReplayRule::of(rule).is_some_and(|r| {
+            is_included(rule) && is_renderable(rule) && begins_with_toplevel(r.spec, SRV)
+        })
+    });
+    let host_maps_var_srv = sel
+        .fcontext_rules
+        .iter()
+        .any(|rule| is_included(rule) && subject_of(rule) == Some(VAR_SRV));
+    if base_links_srv(snap) && srv_rule && !host_maps_var_srv {
+        let rule = FcontextRule::Equivalence {
+            subject: VAR_SRV.into(),
+            labeled_like: SRV.into(),
             disposition: Disposition::included(),
             aggregate: None,
             values: None,
         };
-
-        // A collected row mapping the other direction is a conflict whether
-        // or not anything triggers the synthesis, and whatever the subject
-        // key below would do with it. `/srv` **is** a
-        // symlink to `/var/srv` on the image, so a row declaring the reverse
-        // inverts the base's own layout; emitting it is wrong on its own
-        // terms. It claims a different subject, so the subject key would
-        // never see it.
-        if let Some(idx) = entries
-            .iter()
-            .position(|e| equivalence_pair(&e.rule) == Some((link, target)))
-        {
-            absorb(&mut entries[idx], &synthesized);
-            continue;
-        }
-
-        let triggers: Vec<&FcontextRule> = sel
-            .fcontext_rules
-            .iter()
-            .filter(|r| triggers_synthesis(r, link))
-            .collect();
-        if triggers.is_empty() {
-            continue;
-        }
-        // A triggering rule the collision rule refuses emits no command, so
-        // it needs no equivalence. When every trigger is refused the row is
-        // still reported, because the operator should know what the build
-        // would have added, but it is reported as not emitted. The row can
-        // only collide with specs under `target`, which never trigger it, so
-        // this does not depend on itself.
-        let needed = triggers.iter().any(|r| collision(&entries, r).is_none());
-
-        match entries
-            .iter()
-            .position(|e| subject_of(&e.rule) == Some(target))
-        {
-            Some(idx) => absorb(&mut entries[idx], &synthesized),
-            None => entries.push(Equivalence {
-                rule: synthesized,
-                origin: EquivalenceOrigin::Synthesized {
-                    reason: symlink_fact(link, target),
-                },
-                not_emitted: (!needed).then(|| unneeded_cause(link, target)),
+        let action = match target_of(&base_known, VAR_SRV) {
+            None => {
+                let command = equivalence_command(VAR_SRV, SRV);
+                out.equivalences.push(command.clone());
+                out.srv_added = true;
+                known.push((VAR_SRV, SRV));
+                BuildAction::Emits(command)
+            }
+            Some(SRV) => BuildAction::Skips(BASE_HOLDS.into()),
+            Some(base_target) => {
+                out.notes.extend(hazard_1_lines(VAR_SRV, SRV, base_target));
+                out.rows.push(SelinuxRow::EquivalenceHazard {
+                    subject: VAR_SRV.into(),
+                    labeled_like: SRV.into(),
+                    base_target: base_target.into(),
+                });
+                BuildAction::Skips(hazard_1_cause(VAR_SRV, base_target))
+            }
+        };
+        synthesized = Some(FcontextSummary {
+            rule,
+            origin: Some(EquivalenceOrigin::Synthesized {
+                reason: format!("{SRV} is a link to {VAR_SRV} on this base"),
             }),
-        }
+            action,
+        });
     }
 
-    settle_emission(&mut entries);
-    entries
+    // The host's equivalences, in store order.
+    for (idx, rule) in sel.fcontext_rules.iter().enumerate() {
+        let Some((subject, labeled_like)) = equivalence_pair(rule) else {
+            continue;
+        };
+        let action = if !is_included(rule) {
+            BuildAction::Skips(exclusion_cause(rule))
+        } else if !is_renderable(rule) {
+            let cause = unrenderable_cause(rule);
+            out.notes.push(format!("{FCONTEXT_FIXME}{cause}"));
+            BuildAction::Skips(cause)
+        } else {
+            match target_of(&base_known, subject) {
+                Some(target) if target == labeled_like => {
+                    out.rows.push(SelinuxRow::BaseHoldsEquivalence {
+                        subject: subject.into(),
+                        labeled_like: labeled_like.into(),
+                    });
+                    BuildAction::Skips(BASE_HOLDS.into())
+                }
+                Some(base_target) => {
+                    out.notes
+                        .extend(hazard_1_lines(subject, labeled_like, base_target));
+                    out.rows.push(SelinuxRow::EquivalenceHazard {
+                        subject: subject.into(),
+                        labeled_like: labeled_like.into(),
+                        base_target: base_target.into(),
+                    });
+                    BuildAction::Skips(hazard_1_cause(subject, base_target))
+                }
+                None => {
+                    let command = equivalence_command(subject, labeled_like);
+                    out.equivalences.push(command.clone());
+                    known.push((subject, labeled_like));
+                    BuildAction::Emits(command)
+                }
+            }
+        };
+        summaries[idx] = Some(FcontextSummary {
+            rule: rule.clone(),
+            origin: Some(EquivalenceOrigin::Collected),
+            action,
+        });
+    }
+
+    // The label rules, all of the host's, in store order.
+    let label_notes_at = out.notes.len();
+    for (idx, rule) in sel.fcontext_rules.iter().enumerate() {
+        if let FcontextRule::Unparsed { .. } = rule {
+            let cause = unrenderable_cause(rule);
+            out.notes.push(format!("{FCONTEXT_FIXME}{cause}"));
+            summaries[idx] = Some(skipped(rule.clone(), cause));
+            continue;
+        }
+        let Some(replay) = ReplayRule::of(rule) else {
+            continue;
+        };
+        let action = if !is_included(rule) {
+            BuildAction::Skips(exclusion_cause(rule))
+        } else if !is_renderable(rule) {
+            let cause = unrenderable_cause(rule);
+            out.notes.push(format!("{FCONTEXT_FIXME}{cause}"));
+            BuildAction::Skips(cause)
+        } else if let Some((subject, labeled_like)) = known
+            .iter()
+            .find(|(subject, _)| under_subject(replay.spec, subject))
+        {
+            let type_ = replay.context.map_or(UNLABEL_TYPE, |c| c.type_.as_str());
+            out.notes
+                .extend(hazard_2_lines(replay.spec, type_, subject, labeled_like));
+            out.rows.push(SelinuxRow::LabelRuleHazard {
+                spec: replay.spec.into(),
+                subject: (*subject).into(),
+                labeled_like: (*labeled_like).into(),
+            });
+            BuildAction::Skips(format!(
+                "this image labels {subject} like {labeled_like}, so the rule would never \
+                 apply; write it for the same path under {labeled_like}"
+            ))
+        } else {
+            let args = label_args(replay.file_type, replay.context);
+            let command = format!("semanage fcontext -a {args} {}", shell_word(replay.spec));
+            out.labels.push(command.clone());
+            BuildAction::Emits(command)
+        };
+        summaries[idx] = Some(FcontextSummary {
+            rule: rule.clone(),
+            origin: None,
+            action,
+        });
+    }
+
+    let base_labels = base.map_or(0, |base| {
+        base.fcontext_rules
+            .iter()
+            .filter(|rule| ReplayRule::of(rule).is_some())
+            .count()
+    });
+    if base_labels > 0 {
+        out.rows
+            .push(SelinuxRow::BaseLabelRules { count: base_labels });
+    }
+    if !out.labels.is_empty() {
+        let mut intro = Vec::new();
+        if sel.fcontext_source == FcontextSource::SemanageList {
+            intro.push(SEMANAGE_LIST_NOTE.to_string());
+        }
+        if base_labels > 0 {
+            intro.extend(BASE_LABEL_COMMENT.map(String::from));
+        }
+        out.notes.splice(label_notes_at..label_notes_at, intro);
+    }
+
+    out.summaries = synthesized
+        .into_iter()
+        .chain(summaries.into_iter().flatten())
+        .collect();
 }
 
-/// Record, on every entry the block will not render as a command, why it
-/// will not. It never clears a cause, so the synthesis loop's "no surviving
-/// trigger" answer survives the second call.
-fn settle_emission(entries: &mut [Equivalence]) {
-    for entry in entries {
-        // [`emit_equivalence`]'s precedence, so the cause reported is the one
-        // the build prints: a conflicting pair is a conflict even when one of
-        // its rows also carries an operand that fails validation.
-        entry.not_emitted = match &entry.origin {
-            EquivalenceOrigin::Conflict { rows } => Some(conflict_cause(rows)),
-            _ if !is_renderable(&entry.rule) => Some(unrenderable_cause(&entry.rule)),
-            // A row nothing needs keeps the cause the synthesis loop gave it.
-            _ => entry.not_emitted.take(),
-        };
-    }
+/// `semanage fcontext -a -e <labeled_like> <subject>`, each operand quoted
+/// only when it needs it.
+fn equivalence_command(subject: &str, labeled_like: &str) -> String {
+    format!(
+        "semanage fcontext -a -e {} {}",
+        shell_word(labeled_like),
+        shell_word(subject)
+    )
+}
+
+/// The summary cause of hazard (1).
+fn hazard_1_cause(subject: &str, base_target: &str) -> String {
+    format!(
+        "{subject} follows {base_target} in this base, and adding this equivalence would \
+         replace that mapping without an error"
+    )
 }
 
 // ---------------------------------------------------------------------------
 // The report surfaces (§ 4)
 // ---------------------------------------------------------------------------
 
-/// What the SELinux block does with one row, as the audit and HTML reports
+/// Where an equivalence came from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EquivalenceOrigin {
+    /// Collected from the host's `file_contexts.subs`.
+    Collected,
+    /// The render's own `/var/srv = /srv`.
+    Synthesized { reason: String },
+}
+
+/// What the policy `RUN` does with one row, as the audit and HTML reports
 /// show it.
 ///
 /// Two variants rather than a command and a reason side by side: "no command
@@ -759,17 +1152,14 @@ fn settle_emission(entries: &mut [Equivalence]) {
 /// and neither is expressible here.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BuildAction {
-    /// The `RUN` the block emits for this row, its lines joined with `\n`.
+    /// The command the `RUN` writes for this row.
     Emits(String),
-    /// The block emits no command for this row, and why. For a rule the
-    /// renderer refused this is the cause printed in the Containerfile's own
-    /// FIXME; for an excluded rule and for a synthesized row nothing needs,
-    /// the Containerfile is silent and this is the only place it is said.
+    /// The `RUN` writes no command for this row, and why.
     Skips(String),
 }
 
-/// One row of the fcontext story the reports tell: a collected rule, or a row
-/// the renderer synthesized, with what the build does about it.
+/// One row of the fcontext story the reports tell: a collected rule, or the
+/// render's own equivalence, with what the build does about it.
 ///
 /// Both report surfaces read this rather than walking `fcontext_rules`
 /// themselves, because the gap that matters is between what the Containerfile
@@ -777,8 +1167,8 @@ pub enum BuildAction {
 /// for that gap to open.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FcontextSummary {
-    /// The rule this row speaks for. Owned because a synthesized row has no
-    /// counterpart in the snapshot.
+    /// The rule this row speaks for. Owned because the render's own
+    /// equivalence has no counterpart in the snapshot.
     pub rule: FcontextRule,
     /// Where an equivalence came from. `None` for a label, an unlabel, and an
     /// unparsed line.
@@ -831,15 +1221,7 @@ fn file_type_suffix(file_type: FcontextFileType) -> String {
 
 /// The parenthetical both report surfaces put after a row's name: where it
 /// came from, when that is not already obvious, and what the build does
-/// about it.
-///
-/// One function rather than one per surface. § 3.1 asks the consumers to
-/// report a synthesis and a conflict the same way everywhere, and two
-/// orderings of the same two clauses are two stories, which is what the
-/// first version of these surfaces shipped.
-///
-/// A collected row came from the host and needs no note. A conflict's cause
-/// already says it conflicts and names both rows.
+/// about it. One function, so the two surfaces word a row identically.
 pub fn summary_disposition(row: &FcontextSummary) -> String {
     let mut clauses = Vec::new();
     if let Some(EquivalenceOrigin::Synthesized { reason }) = &row.origin {
@@ -852,12 +1234,23 @@ pub fn summary_disposition(row: &FcontextSummary) -> String {
     clauses.join("; ")
 }
 
-/// The command the block emits for a row, when it emits one.
+/// The command the `RUN` writes for a row, when it writes one.
 pub fn summary_command(row: &FcontextSummary) -> Option<&str> {
     match &row.action {
         BuildAction::Emits(command) => Some(command),
         BuildAction::Skips(_) => None,
     }
+}
+
+/// Every fcontext row the reports show: the render's own equivalence
+/// first, then the collected rules in collected order.
+///
+/// Excluded rules are rows here, not omissions (§ 4 lists "dispositions",
+/// plural). Dropping them would make a contested key vanish from the report
+/// entirely, which is the one thing the aggregate merge's exclusion exists to
+/// prevent.
+pub fn fcontext_summaries(snap: &InspectionSnapshot) -> Vec<FcontextSummary> {
+    local_policy(snap).summaries
 }
 
 /// Why a rule nobody included is not in the export: the build outcome
@@ -924,250 +1317,18 @@ fn aggregate_of(rule: &FcontextRule) -> Option<&AggregatePrevalence> {
     }
 }
 
-/// The cause a second collected row carries when an identical earlier one
-/// already stands for it. The block adds the equivalence once.
-const DUPLICATE_EQUIVALENCE: &str =
-    "an identical equivalence is listed above; the block adds it once";
-
-/// Every fcontext row the reports show, in the order the Containerfile
-/// renders them: the collected rules in collected order, each synthesized row
-/// ahead of the first rule that needs it, and any synthesized row nothing
-/// needs at the end.
-///
-/// Excluded rules are rows here, not omissions (§ 4 lists "dispositions",
-/// plural). Dropping them would make a contested key vanish from the report
-/// entirely, which is the one thing the aggregate merge's exclusion exists to
-/// prevent.
-pub fn fcontext_summaries(snap: &InspectionSnapshot) -> Vec<FcontextSummary> {
-    let Some(sel) = snap.selinux.as_ref() else {
-        return Vec::new();
-    };
-    let equivalences = selinux_equivalences(snap);
-    let mut shown = vec![false; equivalences.len()];
-    let mut rows = Vec::new();
-
-    for rule in &sel.fcontext_rules {
-        if let FcontextRule::Unparsed { .. } = rule {
-            rows.push(skipped(rule.clone(), None, unrenderable_cause(rule)));
-            continue;
-        }
-        if !is_included(rule) {
-            rows.push(skipped(rule.clone(), None, exclusion_cause(rule)));
-            continue;
-        }
-        let Some(replay) = ReplayRule::of(rule) else {
-            // An included rule that is not a replay is an equivalence. It
-            // reaches its entry through whichever row named it, so both
-            // halves of a conflict find the one entry that speaks for them.
-            let Some(idx) = entry_of(&equivalences, |row| row == rule) else {
-                continue;
-            };
-            rows.push(equivalence_row(
-                rule.clone(),
-                &equivalences[idx],
-                shown[idx],
-            ));
-            shown[idx] = true;
-            continue;
-        };
-
-        match collision(&equivalences, rule) {
-            Some(cause) => rows.push(skipped(rule.clone(), None, cause)),
-            None => {
-                let synthesis = var_symlink_target(replay.spec).and_then(|target| {
-                    entry_of(&equivalences, |row| subject_of(row) == Some(target))
-                });
-                if let Some(idx) = synthesis
-                    && !shown[idx]
-                {
-                    let entry = &equivalences[idx];
-                    rows.push(equivalence_row(entry.rule.clone(), entry, false));
-                    shown[idx] = true;
-                }
-                let args = rule1_args(replay.file_type, replay.context);
-                rows.push(FcontextSummary {
-                    rule: rule.clone(),
-                    origin: None,
-                    action: BuildAction::Emits(
-                        rule1_lines(replay.spec, &args.delete, &args.add_modify).join("\n"),
-                    ),
-                });
-            }
-        }
-    }
-
-    // A synthesized row no rule reached: the one case the Containerfile says
-    // nothing at all about, so the reports are the only surface that carries
-    // it.
-    for (idx, entry) in equivalences.iter().enumerate() {
-        if !shown[idx] {
-            rows.push(equivalence_row(entry.rule.clone(), entry, false));
-        }
-    }
-    rows
-}
-
-fn skipped(
-    rule: FcontextRule,
-    origin: Option<EquivalenceOrigin>,
-    cause: String,
-) -> FcontextSummary {
+fn skipped(rule: FcontextRule, cause: String) -> FcontextSummary {
     FcontextSummary {
         rule,
-        origin,
+        origin: None,
         action: BuildAction::Skips(cause),
     }
 }
 
-/// One equivalence row, reading the entry's own cause so that a report and
-/// the build never name different reasons for the same refusal.
-fn equivalence_row(
-    rule: FcontextRule,
-    entry: &Equivalence,
-    already_shown: bool,
-) -> FcontextSummary {
-    let origin = Some(entry.origin.clone());
-    if let Some(cause) = &entry.not_emitted {
-        return skipped(rule, origin, cause.clone());
-    }
-    if already_shown {
-        return skipped(rule, origin, DUPLICATE_EQUIVALENCE.to_string());
-    }
-    let (subject, labeled_like) =
-        equivalence_pair(&entry.rule).expect("an equivalence entry holds an Equivalence rule");
-    FcontextSummary {
-        rule,
-        origin,
-        action: BuildAction::Emits(rule2_lines(subject, labeled_like).join("\n")),
-    }
-}
-
-/// Render the collected fcontext rules for the Containerfile's SELinux
-/// block, in collected order.
-pub fn render_fcontext_rules(snap: &InspectionSnapshot) -> FcontextRendering {
-    let mut rendering = FcontextRendering {
-        preamble: Vec::new(),
-        rules: Vec::new(),
-        script: Vec::new(),
-        emits_command: false,
-    };
-    let Some(sel) = snap.selinux.as_ref() else {
-        return rendering;
-    };
-
-    let equivalences = selinux_equivalences(snap);
-    let mut emitted = vec![false; equivalences.len()];
-
-    let decisions = sel.fcontext_rules.iter().filter(|r| is_included(r)).count();
-    if decisions > 0 {
-        rendering.preamble.extend(count_paragraph(decisions));
-    }
-
-    let any_replay = sel
-        .fcontext_rules
-        .iter()
-        .any(|r| is_included(r) && renders_as_replay(r, &equivalences));
-    if any_replay {
-        if sel.fcontext_source == FcontextSource::SemanageList {
-            rendering.preamble.insert(0, SEMANAGE_LIST_NOTE.to_string());
-        }
-        rendering.script.push(String::new());
-        rendering.script.extend(replay_paragraph());
-    }
-
-    for rule in &sel.fcontext_rules {
-        if let FcontextRule::Unparsed { .. } = rule {
-            rendering
-                .rules
-                .extend(fixme_lines(&unrenderable_cause(rule)));
-            continue;
-        }
-        if !is_included(rule) {
-            continue;
-        }
-        let Some(replay) = ReplayRule::of(rule) else {
-            // An included rule that is not a replay is an equivalence. A row
-            // absent from the list was deduplicated against an identical
-            // earlier one, which has already been emitted.
-            if let Some(idx) = entry_of(&equivalences, |row| row == rule) {
-                emit_equivalence(&equivalences[idx], &mut emitted[idx], &mut rendering);
-            }
-            continue;
-        };
-
-        match collision(&equivalences, rule) {
-            Some(cause) => rendering.rules.extend(fixme_lines(&cause)),
-            None => {
-                // The equivalence that makes a `/srv` rule apply to the real
-                // path goes ahead of the first rule needing it (§ 3.1).
-                let synthesis = var_symlink_target(replay.spec).and_then(|target| {
-                    entry_of(&equivalences, |row| subject_of(row) == Some(target))
-                });
-                if let Some(idx) = synthesis {
-                    emit_equivalence(&equivalences[idx], &mut emitted[idx], &mut rendering);
-                }
-                rendering.emits_command = true;
-                let args = rule1_args(replay.file_type, replay.context);
-                rendering.script.push(String::new());
-                rendering.script.push(format!("# {}", summary_label(rule)));
-                rendering
-                    .script
-                    .extend(rule1_lines(replay.spec, &args.delete, &args.add_modify));
-            }
-        }
-    }
-
-    if rendering.emits_command {
-        let mut run = vec![
-            format!("# {FCONTEXT_SCRIPT} replays these rules; read it for what each step does."),
-            format!("COPY {FCONTEXT_SCRIPT} {FCONTEXT_SCRIPT_IN_IMAGE}"),
-            format!("RUN bash {FCONTEXT_SCRIPT_IN_IMAGE} && rm {FCONTEXT_SCRIPT_IN_IMAGE}"),
-        ];
-        run.append(&mut rendering.rules);
-        rendering.rules = run;
-    }
-
-    rendering
-}
-
-/// The whole of [`FCONTEXT_SCRIPT`] for this snapshot, or `None` when no
-/// rule renders as a command and the Containerfile does not copy it.
-pub fn fcontext_script(snap: &InspectionSnapshot) -> Option<String> {
-    let rendering = render_fcontext_rules(snap);
-    if !rendering.emits_command {
-        return None;
-    }
-    let mut lines: Vec<String> = FCONTEXT_SCRIPT_HEADER
-        .iter()
-        .map(|l| (*l).to_string())
-        .collect();
-    lines.extend(rendering.script);
-    let mut text = lines.join("\n");
-    text.push('\n');
-    Some(text)
-}
-
-/// Stage [`FCONTEXT_SCRIPT`] under `out` on the condition the Containerfile
-/// copies it under. Both export paths call this before rendering the
-/// Containerfile, so its `COPY` always has a source.
-pub fn write_fcontext_script(
-    snap: &InspectionSnapshot,
-    out: &std::path::Path,
-) -> std::io::Result<()> {
-    let Some(script) = fcontext_script(snap) else {
-        return Ok(());
-    };
-    let dest = out.join(FCONTEXT_SCRIPT);
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(dest, script)
-}
-
-/// The two variants rule 1 replays, carrying only the fields the replay
-/// needs. Converting once here is what keeps `FcontextRule::Equivalence` and
-/// `FcontextRule::Unparsed` out of [`rule1_args`], whose `None` context means
-/// "render `<<none>>`".
+/// The two variants a label command is written for, carrying only the
+/// fields it needs. Converting once here is what keeps
+/// `FcontextRule::Equivalence` and `FcontextRule::Unparsed` out of
+/// [`label_args`], whose `None` context means "write `<<none>>`".
 struct ReplayRule<'a> {
     spec: &'a str,
     file_type: FcontextFileType,
@@ -1200,147 +1361,19 @@ impl<'a> ReplayRule<'a> {
     }
 }
 
-/// Why a `Label`/`Unlabel` cannot be rendered as a command, if it cannot:
-/// its own operands, or a collision with an equivalence this block adds.
-fn collision(equivalences: &[Equivalence], rule: &FcontextRule) -> Option<String> {
-    if !is_renderable(rule) {
-        return Some(unrenderable_cause(rule));
-    }
-    let spec = ReplayRule::of(rule)?.spec;
-    // Measured on rhel9/rhel-bootc:9.8 (2026-10-28): with `/var/srv = /srv`
-    // in the store, `semanage fcontext -a -t t "/var/srv/data(/.*)?"` exits 1
-    // with "File spec ... conflicts with equivalency rule", and so does the
-    // `-m`. Rule 1 has no `|| true` after the `-m`, so the build would die,
-    // and it would die because of an equivalence this block added two lines
-    // earlier. The refusal is deliberate rather than a rewrite of the
-    // operator's spec: the rewritten form is only equivalent while the
-    // equivalence is in place, which is a target-side fact the renderer
-    // cannot know, so the FIXME hands the operator the rewrite as advice.
-    let (subject, labeled_like) = equivalences
-        .iter()
-        .filter(|entry| entry.not_emitted.is_none())
-        .find_map(|entry| {
-            let (subject, labeled_like) = equivalence_pair(&entry.rule)?;
-            begins_with_toplevel(spec, subject).then_some((subject, labeled_like))
-        })?;
-    let rewritten = format!("{labeled_like}{}", &spec[subject.len()..]);
-    Some(collision_cause(spec, subject, &rewritten))
-}
-
-/// Whether a rule renders as the rule 1 replay triple.
-fn renders_as_replay(rule: &FcontextRule, equivalences: &[Equivalence]) -> bool {
-    is_label(rule) && collision(equivalences, rule).is_none()
-}
-
-// ---------------------------------------------------------------------------
-// The two emitted forms (§ 5.1)
-// ---------------------------------------------------------------------------
-
-/// The lines of § 3.1 rule 1 that carry no operand: by the time they run the
-/// spec is in `$spec`, which the shell expands as data and never re-parses.
-/// Literal text, so they read against the spec byte for byte.
+/// The arguments of a label command before the spec, in canonical flag
+/// order (`-f`, `-r`, `-s`, `-t`, the man page's letter order).
 ///
-/// The equivalence subjects are listed into a variable and searched with a
-/// here-string rather than piped into `grep -q`: under the script's
-/// `pipefail`, `grep -q` leaving early could fail the pipeline's writer and
-/// turn a match into a miss.
-const RULE1_GUARD_LINES: &[&str] = &[
-    r#"eqs="$(semanage fcontext -l -C)" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\n' "$spec" >&2; exit 1; }"#,
-    r#"subjects="$(printf '%s\n' "$eqs" | awk '$2 == "=" { print $1 }')""#,
-    r#"if grep -qxF -- "$spec" <<<"$subjects"; then"#,
-    r#"  printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\n' "$spec" "$spec" >&2"#,
-    "else",
-];
-
-/// § 3.1 rule 1: delete the exact key, then add, then modify, guarded by the
-/// target's own equivalence table. Script lines, one step per line.
-fn rule1_lines(spec: &str, delete_args: &str, add_modify_args: &str) -> Vec<String> {
-    let mut lines = vec![format!("spec='{spec}'")];
-    lines.extend(RULE1_GUARD_LINES.iter().map(|l| (*l).to_string()));
-    lines.push(format!(
-        r#"  semanage fcontext -d{delete_args} "$spec" 2>/dev/null || true"#
-    ));
-    // § 5.1 requires the `-a` and the `-m` to carry identical arguments.
-    // One binding interpolated twice in one expression is what holds that:
-    // there is no second argument list to drift from this one.
-    lines.extend(
-        format!(
-            "  semanage fcontext -a {add_modify_args} \"$spec\" \\\n    || semanage fcontext -m {add_modify_args} \"$spec\""
-        )
-        .lines()
-        .map(|l| l.to_string()),
-    );
-    lines.push("fi".into());
-    lines
-}
-
-/// § 3.1 rule 2: read the target's mapping for this subject, then add it,
-/// leave it alone, or stop the build.
-///
-/// **The listing is captured and its failure stops the build, which § 3.1
-/// says is unnecessary.** The spec's reason is that `add_equal` refuses a
-/// duplicate subject, so a failed listing would leave `$eq` empty, run the
-/// `-a -e`, and stop on semanage's own message. Measured false on
-/// `registry.redhat.io/rhel9/rhel-bootc:9.8` with `libsemanage-3.6-5.el9_6`
-/// (2026-10-28): with `/var/srv = /opt/srv` already in the store, the `-a -e`
-/// prints `Equivalence class for /var/srv already exists, modifying instead`
-/// and **exits 0**, replacing the operator's equivalence with no diagnostic.
-/// That is the same auto-modify `-a` performs on a duplicate label key, which
-/// the spec already recorded as a correction but did not carry across to this
-/// rule. The capture is rule 1's, applied symmetrically, and it is the only
-/// thing standing between a failed listing and silent destruction of target
-/// state. A spec correction is filed; do not remove this.
-fn rule2_lines(subject: &str, labeled_like: &str) -> Vec<String> {
-    // `{{` and `}}` are `format!`'s escapes; the emitted awk program carries
-    // single braces.
-    vec![
-        format!(
-            r#"eqs="$(semanage fcontext -l -C)" || {{ printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\n' '{subject}' >&2; exit 1; }}"#
-        ),
-        format!(
-            r#"eq="$(printf '%s\n' "$eqs" | awk -v s='{subject}' '$2 == "=" && $1 == s {{ print $3 }}')""#
-        ),
-        r#"if [ -z "$eq" ]; then"#.to_string(),
-        format!("  semanage fcontext -a -e '{labeled_like}' '{subject}'"),
-        format!(r#"elif [ "$eq" != '{labeled_like}' ]; then"#),
-        // The diagnostic is a static `printf` format with the operands as
-        // arguments: a double-quoted `echo` would run the backticks a
-        // target's own equivalence table can put in `$eq`. It spells the
-        // whole delete command because `semanage fcontext -d -e` without
-        // both operands answers with a KeyError.
-        format!(
-            r#"  printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\n' '{subject}' "$eq" '{labeled_like}' "$eq" '{subject}' >&2"#
-        ),
-        "  exit 1".to_string(),
-        "fi".to_string(),
-    ]
-}
-
-/// The argument lists one rule 1 renders with.
-struct Rule1Args {
-    /// What the `-d` carries beyond the spec, its leading space included so
-    /// the command reads `-d{delete}`. Only `-f`: `-d` is not scoped to
-    /// label keys and takes nothing else.
-    delete: String,
-    /// The arguments the `-a` and the `-m` share, in canonical flag order
-    /// (`-f`, `-r`, `-s`, `-t`). `-f` leads so that `delete` is a prefix of
-    /// this list; the rest take the man page's letter order.
-    add_modify: String,
-}
-
 /// `context` is `None` for an `Unlabel`, which carries no context field and
-/// renders the `<<none>>` literal instead. The two are parameters rather than
+/// writes the `<<none>>` literal instead. The two are parameters rather than
 /// a `&FcontextRule` so that no other variant can reach this function and
 /// pick up an unlabel by default.
-fn rule1_args(file_type: FcontextFileType, context: Option<&SelinuxContext>) -> Rule1Args {
-    // One `-f` fragment reaches all three commands.
-    let file_flag = file_type.semanage_flag().map(|f| format!("-f {f}"));
-    let delete = file_flag
-        .as_ref()
-        .map(|f| format!(" {f}"))
-        .unwrap_or_default();
-
-    let mut args: Vec<String> = file_flag.into_iter().collect();
+fn label_args(file_type: FcontextFileType, context: Option<&SelinuxContext>) -> String {
+    let mut args: Vec<String> = file_type
+        .semanage_flag()
+        .map(|f| format!("-f {f}"))
+        .into_iter()
+        .collect();
     match context {
         Some(ctx) => {
             if let Some(level) = ctx.level.as_deref()
@@ -1355,82 +1388,15 @@ fn rule1_args(file_type: FcontextFileType, context: Option<&SelinuxContext>) -> 
         }
         None => args.push(format!("-t {UNLABEL_TYPE_ARG}")),
     }
-
-    Rule1Args {
-        delete,
-        add_modify: args.join(" "),
-    }
+    args.join(" ")
 }
 
-// ---------------------------------------------------------------------------
-// Comments
-// ---------------------------------------------------------------------------
-
-/// The paragraph that opens the fcontext rules.
-///
-/// The count is the rules collected from the source host, including any the
-/// block could not render: it is what this block is responsible for, not what
-/// it applies, and the sentence about FIXMEs says so. "when bootc pulls the
-/// image" is the moment ostree-ext relabels against the image's own policy
-/// (`container/store.rs`, verified on rhel9/rhel-bootc:9.8); deployment
-/// checkout is later and is the wrong place to look when debugging.
-fn count_paragraph(count: usize) -> Vec<String> {
-    let noun = if count == 1 { "rule" } else { "rules" };
-    vec![
-        format!(
-            "# SELinux file contexts ({count} custom {noun}). Labels for image content are computed"
-        ),
-        "# when bootc pulls the image, from the image's own policy under /etc/selinux, so".into(),
-        "# a rule only needs to be in the policy store: no restorecon at build time. Each".into(),
-        format!("# rule is a step of {FCONTEXT_SCRIPT} or a FIXME below saying why"),
-        "# it could not be one. Data you restore into /var (/var/srv included) keeps the".into(),
-        "# labels it arrived with; run restorecon -R on it before starting the services".into(),
-        "# that use it.".into(),
-    ]
-}
-
-fn replay_paragraph() -> Vec<String> {
-    vec![
-        "# Each rule removes its own key from the local store if present, then adds it, or".into(),
-        "# modifies it when the target policy defines the key; the rules end the local".into(),
-        "# list in the order the source host held them. A rule whose path the target".into(),
-        "# already maps as an equivalence is skipped with a FIXME in the build output,".into(),
-        "# because deleting its key would delete that equivalence.".into(),
-    ]
-}
-
-/// Why a synthesized equivalence exists. One sentence, one place: the
-/// Containerfile's comment and [`EquivalenceOrigin::Synthesized`]'s `reason`
-/// both read it, so the audit report and the build cannot come to say
-/// different things about the same row.
-fn symlink_fact(link: &str, target: &str) -> String {
-    format!("{link} is a symlink to {target} on this base and the policy has no {target} alias")
-}
-
-fn symlink_paragraph(link: &str, target: &str) -> Vec<String> {
-    vec![
-        format!("# {};", symlink_fact(link, target)),
-        format!("# this makes every {link} rule, stock and custom, apply to the real path. The"),
-        "# equivalence is added when absent and left alone when identical; a different".into(),
-        "# target mapping stops the build with an instruction.".into(),
-    ]
-}
-
-/// § 5.1's two-line unrenderable form, imperative first.
-fn fixme_lines(cause: &str) -> Vec<String> {
-    vec![
-        FIXME_INSTRUCTION.to_string(),
-        format!("{FIXME_CAUSE_PREFIX}{cause}"),
-    ]
-}
-
-/// The cause line of a rule no operand check passed: every failing operand
-/// with its reason, then enough of the rule to locate it in the source host's
-/// policy. Line 1 is generic, so without the second half a type-rejected rule
-/// would name no path and a spec-rejected rule would name no type.
+/// The cause of a rule no operand check passed: every failing operand with
+/// its reason, then enough of the rule to locate it in the source host's
+/// policy.
 fn unrenderable_cause(rule: &FcontextRule) -> String {
     if let FcontextRule::Unparsed { raw, .. } = rule {
-        // The line is its own identity; § 5.1's "raw line" case.
+        // The line is its own identity.
         return format!("{raw:?} ({UNPARSED_LINE})");
     }
     let faults: Vec<String> = rule_faults(rule)
@@ -1457,68 +1423,9 @@ fn rule_identity(rule: &FcontextRule) -> String {
     }
 }
 
-/// Marks the row of a conflict that the renderer contributes, so that the
-/// instruction below names an action the operator actually has.
-const SYNTHESIS_ATTRIBUTION: &str = "inspectah adds this one itself";
-
-/// Whether a row is the equivalence the renderer synthesizes for a
-/// [`VAR_SYMLINKED_TOPLEVELS`] pair.
-///
-/// A *collected* row carrying the same two operands answers yes, and that is
-/// right rather than a false positive: excluding it does not remove it,
-/// because the synthesis puts it back. The attribution is about what the
-/// operator can act on, not about which struct the row came from.
-fn is_synthesized_pair(rule: &FcontextRule) -> bool {
-    equivalence_pair(rule).is_some_and(|pair| {
-        VAR_SYMLINKED_TOPLEVELS
-            .iter()
-            .any(|(link, target)| pair == (*target, *link))
-    })
-}
-
-/// The cause line of a conflicting equivalence pair: both rows, and the
-/// instruction that resolves them.
-///
-/// When one row is the renderer's own, it is named as such. Without that,
-/// "keep one and exclude the other" offers a choice that is only half
-/// available and does not say which half: a synthesized row has no
-/// disposition to turn off. Two collected rows are both the operator's and
-/// keep the original wording, because the note would be noise there.
-fn conflict_cause(rows: &[FcontextRule]) -> String {
-    let pairs: Vec<String> = rows
-        .iter()
-        .filter_map(|rule| {
-            let (subject, labeled_like) = equivalence_pair(rule)?;
-            Some(match is_synthesized_pair(rule) {
-                true => format!("{subject:?} = {labeled_like:?} ({SYNTHESIS_ATTRIBUTION})"),
-                false => format!("{subject:?} = {labeled_like:?}"),
-            })
-        })
-        .collect();
-    let instruction = match rows.iter().any(is_synthesized_pair) {
-        true => "exclude the other and rebuild",
-        false => "keep one and exclude the other, then rebuild",
-    };
-    format!(
-        "these equivalences conflict: {}; {instruction}",
-        pairs.join(" and ")
-    )
-}
-
-/// The cause line of a rule whose path an equivalence this block adds makes
-/// unaddressable. `semanage` refuses such a spec on both the `-a` and the
-/// `-m`, so emitting it would end the build.
-fn collision_cause(spec: &str, subject: &str, rewritten: &str) -> String {
-    format!(
-        "{spec:?} sits under {subject:?}, which this block adds as an equivalence, and \
-         semanage refuses a file context under an equivalence subject; label {rewritten:?} \
-         instead, which reaches the same files through that equivalence, or exclude the \
-         equivalence, then rebuild"
-    )
-}
-
 // ---------------------------------------------------------------------------
-// Operand validation (§ 3.1 rule 4)
+// Operand validation (§ 3.1 rule 4; SELinux mode and policy spec § 7.2
+// Command safety)
 // ---------------------------------------------------------------------------
 
 const NOT_ABSOLUTE: &str = "it is not an absolute path";
@@ -1536,14 +1443,10 @@ struct OperandFault<'a> {
     reason: &'static str,
 }
 
-/// Why a label `spec` cannot be rendered, if it cannot.
-///
-/// Whitespace is refused even though single quotes make it inert, because the
-/// build-time guard reads the target's listing through `awk`, which splits on
-/// a single space where the collector deliberately splits on two or more. A
-/// space-bearing spec would slip past the guard and reach a
-/// `semanage fcontext -d` that deletes the target's equivalence instead of a
-/// label key.
+/// Why a label `spec` cannot be rendered, if it cannot. Whitespace is
+/// refused although quoting would make it inert: no real file context
+/// expression holds one, and `semanage fcontext -l` columns are split on
+/// it.
 fn spec_fault(spec: &str) -> Option<&'static str> {
     if !spec.starts_with('/') {
         // `semanage fcontext -a --help` answers with usage text and exits 0,
@@ -1575,10 +1478,10 @@ fn equivalence_operand_fault(operand: &str) -> Option<&'static str> {
     }
 }
 
-/// `type_`, `user` and `level` are the only operands the emitted command
+/// `type_`, `user` and `level` are the only operands a label command
 /// carries unquoted, so this check, and not any quoting, is what keeps them
-/// inert. It is coupled to the emission conditions in [`rule1_args`]: a field
-/// is checked exactly when it is emitted.
+/// inert. It is coupled to [`label_args`]: a field is checked exactly when
+/// it is written.
 pub(super) fn bare_token_fault(token: &str) -> Option<&'static str> {
     let ok = !token.is_empty()
         && token
@@ -1670,13 +1573,6 @@ pub fn is_included(rule: &FcontextRule) -> bool {
     }
 }
 
-fn is_label(rule: &FcontextRule) -> bool {
-    matches!(
-        rule,
-        FcontextRule::Label { .. } | FcontextRule::Unlabel { .. }
-    )
-}
-
 fn equivalence_pair(rule: &FcontextRule) -> Option<(&str, &str)> {
     match rule {
         FcontextRule::Equivalence {
@@ -1692,57 +1588,6 @@ fn subject_of(rule: &FcontextRule) -> Option<&str> {
     equivalence_pair(rule).map(|(subject, _)| subject)
 }
 
-/// Every row an entry speaks for: one, or both halves of a conflict.
-fn rows_of(entry: &Equivalence) -> &[FcontextRule] {
-    match &entry.origin {
-        EquivalenceOrigin::Conflict { rows } => rows,
-        _ => std::slice::from_ref(&entry.rule),
-    }
-}
-
-/// The entry that speaks for a row matching `pred`, conflict halves
-/// included: a rule reaches its entry through whichever row named it.
-fn entry_of(entries: &[Equivalence], pred: impl Fn(&FcontextRule) -> bool) -> Option<usize> {
-    entries
-        .iter()
-        .position(|entry| rows_of(entry).iter().any(&pred))
-}
-
-/// Fold another row claiming the same subject into an entry: a duplicate
-/// changes nothing, a different target makes the entry a conflict.
-fn absorb(entry: &mut Equivalence, incoming: &FcontextRule) {
-    if let EquivalenceOrigin::Conflict { rows } = &mut entry.origin {
-        if !rows.contains(incoming) {
-            rows.push(incoming.clone());
-        }
-        return;
-    }
-    if &entry.rule == incoming || equivalence_pair(&entry.rule) == equivalence_pair(incoming) {
-        return;
-    }
-    entry.origin = EquivalenceOrigin::Conflict {
-        rows: vec![entry.rule.clone(), incoming.clone()],
-    };
-}
-
-/// Whether a collected rule makes the equivalence for `link` necessary: an
-/// included `Label`/`Unlabel` the block will actually emit, whose spec begins
-/// with the symlinked top level.
-fn triggers_synthesis(rule: &FcontextRule, link: &str) -> bool {
-    let Some(replay) = ReplayRule::of(rule) else {
-        return false;
-    };
-    is_included(rule) && is_renderable(rule) && begins_with_toplevel(replay.spec, link)
-}
-
-/// The real path a spec's top level resolves to, when it has one.
-fn var_symlink_target(spec: &str) -> Option<&'static str> {
-    VAR_SYMLINKED_TOPLEVELS
-        .iter()
-        .find(|(link, _)| begins_with_toplevel(spec, link))
-        .map(|(_, target)| *target)
-}
-
 /// A spec begins with a top level when it equals it, or continues with `/`
 /// or `(` (§ 3.1).
 fn begins_with_toplevel(spec: &str, toplevel: &str) -> bool {
@@ -1751,40 +1596,4 @@ fn begins_with_toplevel(spec: &str, toplevel: &str) -> bool {
         Some(rest) => rest.starts_with('/') || rest.starts_with('('),
         None => false,
     }
-}
-
-/// Emit one equivalence entry, once.
-fn emit_equivalence(entry: &Equivalence, emitted: &mut bool, rendering: &mut FcontextRendering) {
-    if *emitted {
-        return;
-    }
-    *emitted = true;
-
-    let Equivalence {
-        rule,
-        origin,
-        not_emitted,
-    } = entry;
-    // The cause the entry carries is the one printed, so the reports and the
-    // build cannot name different reasons for the same refusal. Only a
-    // synthesized row nothing needs has a cause with no FIXME, and nothing
-    // reaches this function for one: it is reached from a rule that asks for
-    // it, and a rule asking for it is a surviving trigger.
-    if let Some(cause) = not_emitted {
-        rendering.rules.extend(fixme_lines(cause));
-        return;
-    }
-    let Some((subject, labeled_like)) = equivalence_pair(rule) else {
-        return;
-    };
-    rendering.script.push(String::new());
-    if matches!(origin, EquivalenceOrigin::Synthesized { .. }) {
-        rendering
-            .script
-            .extend(symlink_paragraph(labeled_like, subject));
-    } else {
-        rendering.script.push(format!("# {}", summary_label(rule)));
-    }
-    rendering.script.extend(rule2_lines(subject, labeled_like));
-    rendering.emits_command = true;
 }
