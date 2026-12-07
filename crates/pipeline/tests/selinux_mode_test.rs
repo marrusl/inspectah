@@ -717,6 +717,40 @@ fn selinux_mode_base_kernel_arguments() {
     }
 }
 
+/// A snapshot with no SELinux section on a base configured disabled: the
+/// image boots permissive and the `sed` says so, and the audit reports that
+/// correction although no host record exists to hang it on (decision 23,
+/// § 7.4).
+#[test]
+fn selinux_mode_disabled_base_no_selinux_section() {
+    let mut snap = snapshot(
+        SelinuxModes::Host(HostSelinuxMode::default()),
+        PLAIN,
+        base_selinux(Base::Configured(Disabled)),
+    );
+    snap.selinux = None;
+    let export = Export::of(&snap);
+    let security = export.security();
+    assert!(security.contains(&sed_run("permissive")), "{security:?}");
+    let audit = export.audit();
+    assert!(
+        audit.contains(
+            "- **Mode not read:** this base is configured disabled, so the image boots permissive"
+        ),
+        "{audit}"
+    );
+
+    // Control: an enforcing base writes nothing and reports nothing.
+    let mut snap = snapshot(
+        SelinuxModes::Host(HostSelinuxMode::default()),
+        PLAIN,
+        base_selinux(Base::Configured(Enforcing)),
+    );
+    snap.selinux = None;
+    let audit = Export::of(&snap).audit();
+    assert!(!audit.contains(NOT_READ), "{audit}");
+}
+
 /// A host whose `SELINUXTYPE` is not the base's gets one FIXME naming both.
 #[test]
 fn selinux_mode_other_policy_type() {

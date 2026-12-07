@@ -1094,7 +1094,12 @@ fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
         .filter(|(_, host)| host.booted().is_none())
         .map(|(name, _)| name.map(md_code).unwrap_or_default())
         .collect();
-    if !unread.is_empty() && (snap.selinux.is_some() || image != selinux::ImageMode::KeepBase) {
+    // No host records at all (no SELinux section, or a fleet listing no
+    // host) still says why a base configured disabled is corrected.
+    let correction_unexplained = hosts.is_empty() && image != selinux::ImageMode::KeepBase;
+    if (!unread.is_empty() && (snap.selinux.is_some() || image != selinux::ImageMode::KeepBase))
+        || correction_unexplained
+    {
         let names = unread
             .iter()
             .filter(|n| !n.is_empty())
