@@ -179,7 +179,13 @@ pub fn last_kernel_switch(cmdline: &str, name: &str) -> Option<bool> {
 /// `enforcing=` instead (real-host run, 2026-12-06). [`boot_enforcing`]
 /// therefore reads no value at all when the arguments disagree.
 pub fn policy_loader_enforcing(cmdline: &str) -> Option<bool> {
-    let at = cmdline.find(ENFORCING_KEY)?;
+    loader_enforcing_at(cmdline, cmdline.find(ENFORCING_KEY)?)
+}
+
+/// The mode the policy loader reads from the `enforcing=` that starts at
+/// byte `at` of `cmdline`: `None` unless it starts the line or follows a
+/// blank, otherwise `atoi` of the text after the `=`, quotes and all.
+fn loader_enforcing_at(cmdline: &str, at: usize) -> Option<bool> {
     let preceded_by_blank = cmdline[..at].bytes().last().is_none_or(is_kernel_space);
     if !preceded_by_blank {
         return None;
@@ -194,32 +200,44 @@ const ENFORCING_KEY: &str = "enforcing=";
 /// a host boots with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BootEnforcing {
-    /// What [`policy_loader_enforcing`] reads: no argument, or every
-    /// `enforcing=` argument read the same way.
+    /// The mode every `enforcing=` reads as, which is also what
+    /// [`policy_loader_enforcing`] reads; `None` when there is none.
     Read(Option<bool>),
-    /// More than one `enforcing=` argument, read differently. RHEL 9 boots
-    /// the first and RHEL 10 the last, so the line decides nothing the
-    /// scan can rely on.
+    /// More than one `enforcing=`, read differently. RHEL 9 boots the
+    /// first and RHEL 10 the last, so the line decides nothing the scan
+    /// can rely on.
     Conflicting,
 }
 
-/// The `enforcing=` the host boots with: [`policy_loader_enforcing`]'s
-/// reading, or [`BootEnforcing::Conflicting`] when two `enforcing=`
-/// arguments, split as the kernel splits them, read as different values.
-/// Repeats of one value, such as `enforcing=0 enforcing=00`, are not a
-/// conflict.
+/// The `enforcing=` the host boots with, or [`BootEnforcing::Conflicting`]
+/// when two `enforcing=` read as different values.
+///
+/// The `enforcing=` counted are each argument of that name, split as the
+/// kernel splits them, and the policy loader's own first match, which can
+/// sit inside another argument's quotes. Each is read with the loader's
+/// rules ([`policy_loader_enforcing`]) at its own place in the text, so
+/// agreement and the mode returned come from one reading:
+/// `enforcing="1"` reads as `0`, since a quote is not a digit, and
+/// `enforcing= 1` as `1`, since `atoi` skips the blank. Repeats of one
+/// value, such as `enforcing=0 enforcing=00`, are not a conflict.
 pub fn boot_enforcing(cmdline: &str) -> BootEnforcing {
     let key = &ENFORCING_KEY[..ENFORCING_KEY.len() - 1];
-    let readings: Vec<Option<bool>> = kernel_args(cmdline)
-        .iter()
-        .filter(|arg| kernel_name_eq(arg.name(), key))
-        .filter_map(|arg| arg.value())
-        .map(|value| c_atoi_sign(value).enforcing())
+    let kernel_starts = kernel_args(cmdline)
+        .into_iter()
+        .filter(|arg| kernel_name_eq(arg.name(), key) && arg.value().is_some())
+        .map(|arg| arg.name_span().start);
+    let readings: Vec<Option<bool>> = cmdline
+        .find(ENFORCING_KEY)
+        .into_iter()
+        .chain(kernel_starts)
+        .map(|at| loader_enforcing_at(cmdline, at))
         .collect();
-    if readings.windows(2).any(|pair| pair[0] != pair[1]) {
-        BootEnforcing::Conflicting
-    } else {
-        BootEnforcing::Read(policy_loader_enforcing(cmdline))
+    match readings.split_first() {
+        None => BootEnforcing::Read(None),
+        Some((first, rest)) if rest.iter().all(|reading| reading == first) => {
+            BootEnforcing::Read(*first)
+        }
+        Some(_) => BootEnforcing::Conflicting,
     }
 }
 
@@ -418,12 +436,27 @@ mod tests {
             ("ro enforcing=1 quiet enforcing=0", Conflicting),
             ("enforcing=-1 enforcing=1", Conflicting),
             ("enforcing=bogus enforcing=1", Conflicting),
+            // Each value is read as the loader reads it, from the text
+            // after `enforcing=`: a quote is not a digit, and `atoi` skips
+            // the blank the kernel splits on.
+            ("enforcing=\"1\" enforcing=1", Conflicting),
+            ("enforcing= 1 enforcing=0", Conflicting),
+            ("enforcing= 1 enforcing=1", Read(Some(true))),
+            ("enforcing=\"0\" enforcing=0", Read(Some(false))),
+            // A whole quoted argument is one the loader cannot read.
+            ("\"enforcing=1\" enforcing=1", Conflicting),
+            ("\"enforcing=0\"", Read(None)),
+            // The loader's first match counts even where the kernel sees
+            // no `enforcing=` argument.
+            ("xenforcing=1 enforcing=0", Conflicting),
+            ("rd.x=\"a enforcing=1\" enforcing=0", Conflicting),
+            ("rd.x=\"a enforcing=1\"", Read(Some(true))),
+            ("xenforcing=1", Read(None)),
             ("enforcing=0", Read(Some(false))),
             ("enforcing=1", Read(Some(true))),
             ("enforcing=0 enforcing=0", Read(Some(false))),
             ("enforcing=1 enforcing=01", Read(Some(true))),
             ("enforcing enforcing=1", Read(Some(true))),
-            ("xenforcing=1 enforcing=0", Read(None)),
             ("ro quiet", Read(None)),
         ];
         for (cmdline, want) in cases {

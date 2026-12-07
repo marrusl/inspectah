@@ -373,7 +373,14 @@ fn conflicting_enforcing_arguments_are_not_read() {
         ("Enforcing", SelinuxMode::Enforcing),
         ("Permissive", SelinuxMode::Permissive),
     ];
-    for cmdline in ["ro enforcing=0 enforcing=1", "ro enforcing=1 enforcing=0"] {
+    for cmdline in [
+        "ro enforcing=0 enforcing=1",
+        "ro enforcing=1 enforcing=0",
+        // Read as the policy loader reads each value: `"1"` is zero to
+        // `atoi`, and `enforcing= 1` is one.
+        "ro enforcing=\"1\" enforcing=1",
+        "ro enforcing= 1 enforcing=0",
+    ] {
         for (config, configured) in configs {
             for (getenforce, running) in runnings {
                 let case = format!("{cmdline:?}, config {configured:?}, running {running:?}");
