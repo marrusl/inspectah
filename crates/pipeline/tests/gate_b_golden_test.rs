@@ -30,6 +30,25 @@ fn read(dir: &TempDir, name: &str) -> String {
     std::fs::read_to_string(dir.path().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+/// The fixture's baseline is a true RHEL 10.2 record: the 10.2 base holds
+/// `permissive_rhcd_t` beside `extra_varrun`, so the Containerfile leaves
+/// that permissive domain to the base.
+#[test]
+fn gate_b_baseline_is_the_10_2_base() {
+    let snap = InspectionSnapshot::load(GATE_B).expect("the gate B fixture loads");
+    let base = snap.baseline.as_ref().expect("gate B has a baseline");
+    assert_eq!(base.release.version_id, "10.2");
+    let modules: Vec<&str> = base.selinux.modules.keys().map(|m| m.as_str()).collect();
+    assert_eq!(modules, ["extra_varrun", "permissive_rhcd_t"]);
+    let dir = TempDir::new().expect("tempdir");
+    render_all(&snap, &RenderContext { target: None }, dir.path()).expect("render");
+    let containerfile = read(&dir, "Containerfile");
+    assert!(
+        !containerfile.contains("semanage permissive -a rhcd_t"),
+        "the base already holds permissive_rhcd_t"
+    );
+}
+
 #[test]
 fn gate_b_containerfile() {
     insta::assert_snapshot!(read(&export(), "Containerfile"));

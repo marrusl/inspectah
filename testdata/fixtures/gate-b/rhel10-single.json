@@ -5069,6 +5069,9 @@
    "modules": {
     "extra_varrun": {
      "local": "6c694e4be5a9d1895e17048eace0eb110c69a81ab1d1e01d59c2a075e08a4f42"
+    },
+    "permissive_rhcd_t": {
+     "local": "f8bc68c34ae2644a9925ad71b789e43438a9b44c694f8def0dd846d42d889e77"
     }
    }
   }

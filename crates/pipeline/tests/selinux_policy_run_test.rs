@@ -28,7 +28,8 @@ const GATE_B: &str = include_str!("../../../testdata/fixtures/gate-b/rhel10-sing
 /// The banner of the section the policy `RUN` is written in.
 const SECURITY_HEADER: &str = "# === Security & Access Control ===";
 
-/// § 7.5 "Gate B RHEL 10.2 export", after, below the banner.
+/// § 7.5 "Gate B RHEL 10.2 export", after, below the banner, on the true
+/// 10.2 base: it holds `permissive_rhcd_t`, so no `semanage permissive`.
 const GATE_B_AFTER: &str = "\
 # SELinux settings from the source host that this base does not already
 # have, in one RUN: every RUN that changes the policy stores a full copy of
@@ -37,13 +38,10 @@ const GATE_B_AFTER: &str = "\
 # arrived with; run restorecon -R on it.
 # /srv is a link to /var/srv on this base; the equivalence makes /srv rules
 # apply there.
-# rhcd_t ran permissive on the source host: SELinux logged its denials
-# instead of blocking them. Delete its line to enforce it.
 RUN setsebool -P httpd_can_network_connect=on httpd_can_network_relay=on \\
  && semanage fcontext -a -e /srv /var/srv \\
  && semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?' \\
- && semanage port -a -t http_port_t -p tcp 8081 \\
- && semanage permissive -a rhcd_t";
+ && semanage port -a -t http_port_t -p tcp 8081";
 
 /// § 7.5 "Stock no-drift RHEL 10.2 host", after, below the banner.
 const STOCK_AFTER: &str = "\
@@ -152,8 +150,11 @@ fn rows(snap: &InspectionSnapshot) -> Vec<SelinuxRow> {
 
 /// A snapshot whose SELinux section is `host`'s, with the gate B base
 /// (RHEL 10.3 store: both virt booleans, `/srv` a link to `var/srv`).
+/// The fixture's 10.2 base also holds `permissive_rhcd_t`; the 10.3 store
+/// does not, so it is dropped here.
 fn on_gate_b_base(edit: impl FnOnce(&mut InspectionSnapshot)) -> InspectionSnapshot {
     let mut snap = gate_b();
+    base(&mut snap).modules.remove("permissive_rhcd_t");
     let sel = snap.selinux.as_mut().expect("gate B has SELinux");
     sel.boolean_overrides.clear();
     sel.fcontext_rules.clear();
@@ -202,6 +203,9 @@ fn gate_b_policy_run() {
     assert_eq!(
         rows(&snap),
         vec![
+            SelinuxRow::BaseHoldsModule {
+                name: "permissive_rhcd_t".into()
+            },
             SelinuxRow::BaseHoldsBoolean {
                 name: "virt_use_nfs".into(),
                 value: true

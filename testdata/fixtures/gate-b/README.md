@@ -1,0 +1,1 @@
+The baseline in rhel10-single.json is the RHEL 10.2 base (rhel-bootc 10.2); its SELinux store facts, including the extra_varrun and permissive_rhcd_t modules, match the real-host run of 2026-12-06 on RHEL 10.2.
