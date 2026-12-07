@@ -115,6 +115,7 @@ fn baseline(selinux: BaseSelinux) -> BaselineData {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux,
     }
 }

@@ -6,6 +6,7 @@ use super::aggregate::{AggregatePrevalence, ValueEntry};
 use super::sysctl::SysctlSection;
 use crate::aggregate::advisories::ItemTally;
 use crate::defaults::reasons::DefaultReason;
+use crate::locale::LocaleSettings;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KernelModule {
@@ -73,7 +74,11 @@ pub struct KernelBootSection {
     /// ([`ArgumentTally::advisories`]). Absent on a single host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub argument_tallies: Option<Vec<ArgumentTally>>,
-    pub locale: Option<String>,
+    /// Every setting the host's `/etc/locale.conf` holds. `None` when the
+    /// file is absent, unreadable or sets nothing. The section writes it
+    /// into the image when it differs from the base's
+    /// ([`crate::locale::carried_locale`]).
+    pub locale: Option<LocaleSettings>,
     pub timezone: Option<String>,
     #[serde(default)]
     pub alternatives: Vec<AlternativeEntry>,
@@ -186,7 +191,7 @@ mod tests {
             loaded_modules: vec![],
             tuned_active: "virtual-guest".to_string(),
             tuned_disposition: Disposition::included(),
-            locale: Some("en_US.UTF-8".to_string()),
+            locale: Some(LocaleSettings::parse("LANG=en_US.UTF-8\n")),
             timezone: Some("America/New_York".to_string()),
             alternatives: vec![],
             tuned_values: None,

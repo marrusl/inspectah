@@ -98,6 +98,7 @@ Each module defines the data model for a snapshot section:
 
 **Core helper modules:** `crates/core/src/`
 - `selinux_config.rs`: `parse_selinux_config`, the one reader of `/etc/selinux/config` (`SELINUX=` and `SELINUXTYPE=`, as libselinux reads them) for the scanned host and the base image
+- `locale.rs`: `LocaleSettings`, the one reader of `/etc/locale.conf` (`LANG` and the `LC_*` names `locale.conf(5)` lists, as systemd reads them) for the scanned host and the base image, and `carried_locale`, whether the image gets the host's settings: the kernel and boot section writes them, the audit report lists them, and refine shows them under Customizations, when they differ from the base's
 - `cmdline.rs`: the kernel command line parser (`kernel_args`) and the SELinux readings built on it: `last_kernel_switch` for `selinux=`, `policy_loader_enforcing` and `boot_enforcing` for `enforcing=`, which is `Conflicting` when RHEL 9 and 10 would disagree
 - `rpm_filename.rs` — RPM filename parsing (`RpmFilename::parse_untrusted`) and the staged-upload filename allowlist (`validate_staged_name`)
 

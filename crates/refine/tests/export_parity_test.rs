@@ -2234,6 +2234,7 @@ fn containerfile_unmanaged_copy_paths_match_export_layout() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
 
@@ -2344,6 +2345,7 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
 
@@ -2465,6 +2467,7 @@ fn excluded_items_have_no_copy_and_only_the_cached_rpm_is_carried() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
 
@@ -2921,6 +2924,7 @@ mod ownership {
             .into_iter()
             .collect(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
 

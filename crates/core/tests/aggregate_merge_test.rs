@@ -2996,6 +2996,11 @@ fn test_merge_kernelboot_sections_modules_and_snippets() {
     assert_eq!(result.cmdline, "");
 }
 
+/// A host's locale settings that set `LANG` alone.
+fn lang(value: &str) -> inspectah_core::locale::LocaleSettings {
+    inspectah_core::locale::LocaleSettings::parse(&format!("LANG={value}\n"))
+}
+
 #[test]
 fn test_merge_kernelboot_most_prevalent_scalars() {
     // 3 hosts: 2 share tuned_active, 1 differs.
@@ -3003,19 +3008,19 @@ fn test_merge_kernelboot_most_prevalent_scalars() {
     let s_minority = KernelBootSection {
         cmdline: "root=/dev/sda1 quiet".into(),
         tuned_active: "balanced".into(),
-        locale: Some("en_US.UTF-8".into()),
+        locale: Some(lang("en_US.UTF-8")),
         ..Default::default()
     };
     let s_majority1 = KernelBootSection {
         cmdline: "root=/dev/sda1 console=ttyS0".into(),
         tuned_active: "throughput-performance".into(),
-        locale: Some("de_DE.UTF-8".into()),
+        locale: Some(lang("de_DE.UTF-8")),
         ..Default::default()
     };
     let s_majority2 = KernelBootSection {
         cmdline: "root=/dev/sda1 console=ttyS0".into(),
         tuned_active: "throughput-performance".into(),
-        locale: Some("fr_FR.UTF-8".into()),
+        locale: Some(lang("fr_FR.UTF-8")),
         ..Default::default()
     };
     // h1 sorts first but is minority; h2 and h3 are majority
@@ -3033,7 +3038,7 @@ fn test_merge_kernelboot_most_prevalent_scalars() {
     assert_eq!(result.tuned_active, "throughput-performance");
 
     // locale uses first-host (h1), NOT most-prevalent
-    assert_eq!(result.locale, Some("en_US.UTF-8".into()));
+    assert_eq!(result.locale, Some(lang("en_US.UTF-8")));
 }
 
 // ===========================================================================
@@ -6779,6 +6784,7 @@ mod one_baseline_input {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         let json = snapshot.to_validated_json().expect("the host writes");

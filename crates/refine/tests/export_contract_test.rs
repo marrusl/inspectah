@@ -94,6 +94,7 @@ fn test_snapshot() -> InspectionSnapshot {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
     snap
@@ -485,6 +486,7 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
 
@@ -796,6 +798,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
 

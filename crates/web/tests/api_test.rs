@@ -365,6 +365,7 @@ fn container_group_state() -> Arc<AppState> {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
     snap.rpm = Some(RpmSection {
@@ -2576,6 +2577,7 @@ fn vendor_repo_state() -> Arc<AppState> {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
     snap.rpm = Some(RpmSection {
@@ -2797,6 +2799,7 @@ async fn set_include_repo_on_incomplete_provenance_with_effective_member_returns
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
     snap.rpm = Some(RpmSection {

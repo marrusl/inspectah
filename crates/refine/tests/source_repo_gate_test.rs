@@ -45,6 +45,7 @@ fn test_source_repo_proof_rust_collector_path() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
 

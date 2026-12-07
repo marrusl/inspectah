@@ -189,6 +189,7 @@ fn test_merge_selects_baseline_from_matching_host() {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
     let s2 = make_snap_with_target("host-b", "quay.io/rhel:9.4");

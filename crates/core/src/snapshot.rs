@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 37;
+pub const SCHEMA_VERSION: u32 = 38;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -216,7 +216,14 @@ impl InspectionSnapshot {
     /// records `false` when `/proc/sys/crypto/fips_enabled` is missing and
     /// `None` when it cannot be read), and the base's SELinux configuration and local policy store in
     /// `baseline.selinux`, required whenever `baseline` is present.
-    const MIN_SCHEMA: u32 = 37;
+    ///
+    /// Schema 38 records every setting the host's `/etc/locale.conf` holds
+    /// in `kernel_boot.locale`, as a map from variable name to value, where
+    /// 37 held `LANG` alone as a string, and the base's settings in
+    /// `baseline.locale`, required whenever `baseline` is present. A
+    /// schema-37 payload does not deserialize at this version, and its
+    /// `LC_*` settings were never read: only a re-scan records them.
+    const MIN_SCHEMA: u32 = 38;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -390,7 +397,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 38, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 39, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),
@@ -426,6 +433,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
 

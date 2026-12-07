@@ -151,6 +151,7 @@ fn baseline(base: Base) -> Option<BaselineData> {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: BaseSelinux {
             configured,
             policy_type: Some("targeted".into()),

@@ -1,5 +1,5 @@
 {
- "schema_version": 37,
+ "schema_version": 38,
  "meta": {"hostname": "example-host", "scan_roots": ["/opt", "/srv", "/usr/local", "/var/www"], "timestamp": "2026-12-04T13:26:06.776641986+00:00", "scan_home_users": [], "inspectah_version": "0.9.0-beta.8", "scan_extra_paths": [], "hostname_source": "/etc/hostname"},
  "os_release": {"name": "Red Hat Enterprise Linux", "version_id": "10.2", "version": "10.2 (Coughlan)", "id": "rhel", "id_like": "centos fedora", "pretty_name": "Red Hat Enterprise Linux 10.2 (Coughlan)", "variant_id": ""},
  "system_type": "package-mode",
@@ -3533,7 +3533,7 @@
   "cmdline": "BOOT_IMAGE=(hd0,gpt2)/vmlinuz-6.12.0-211.68.1.el10_2.aarch64 root=/dev/mapper/rhel_rhel10-root ro crashkernel=2G-4G:256M,4G-64G:320M,64G-:576M rd.lvm.lv=rhel_rhel10/root rd.lvm.lv=rhel_rhel10/swap",
   "tuned_active": "throughput-performance",
   "tuned_disposition": {"kind": "decided", "include": true, "edited": false},
-  "locale": "en_GB.UTF-8",
+  "locale": {"LANG": "en_GB.UTF-8"},
   "timezone": "America/Chicago",
   "alternatives": []
  },
@@ -5024,6 +5024,7 @@
    "/usr/local/src": {"kind": "directory", "mode": "0755", "uid": 0, "gid": 0}
   },
   "installs_weak_deps": true,
+  "locale": {},
   "selinux": {
    "configured": "enforcing",
    "policy_type": "targeted",

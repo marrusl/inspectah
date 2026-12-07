@@ -110,6 +110,9 @@ pub struct BaselineData {
     pub installs_weak_deps: bool,
     /// The base's SELinux configuration and local policy store.
     pub selinux: BaseSelinux,
+    /// The settings the base's `/etc/locale.conf` holds; empty when it has
+    /// none.
+    pub locale: crate::locale::LocaleSettings,
 }
 
 impl BaselineData {
@@ -686,6 +689,7 @@ mod tests {
                 accounts: BaseAccounts::default(),
                 paths: BTreeMap::new(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             }
             .release_label()
@@ -750,6 +754,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         };
 

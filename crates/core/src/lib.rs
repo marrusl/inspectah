@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod cmdline;
 pub mod defaults;
 pub mod group_state;
+pub mod locale;
 pub mod machine_state;
 pub mod ownership_recorder;
 pub mod pipeline;

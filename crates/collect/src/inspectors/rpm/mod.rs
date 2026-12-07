@@ -2123,6 +2123,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         };
 
@@ -2187,6 +2188,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         };
 
@@ -2312,6 +2314,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         };
 
@@ -3106,6 +3109,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         };
 
@@ -3199,6 +3203,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         };
 
@@ -3376,6 +3381,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         };
 
@@ -5706,6 +5712,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         }
     }

@@ -306,6 +306,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         }
     }

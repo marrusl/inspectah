@@ -138,8 +138,8 @@ fn baseline_command_ordering() {
 
     let log = mock.command_log();
     // Verify ordering: which, image exists, pull, create, start, exec of
-    // rpm, the six base reads and the nine SELinux reads (none of them a
-    // module or kargs.d file here), rm, inspect.
+    // rpm, the six base reads, the locale read and the nine SELinux reads
+    // (none of them a module or kargs.d file here), rm, inspect.
     let mut expected = vec![
         "which podman",
         "podman image exists",
@@ -147,7 +147,7 @@ fn baseline_command_ordering() {
         "podman create",
         "podman start",
     ];
-    expected.extend(["podman exec"; 1 + 6 + 9]);
+    expected.extend(["podman exec"; 1 + 6 + 1 + 9]);
     expected.extend(["podman rm -f", "podman inspect"]);
     assert!(
         log.len() >= expected.len(),
@@ -792,6 +792,12 @@ fn base_facts_mock_with(
         let result = answer(step).unwrap_or_else(|| ok_with_stdout(&served(release, file)));
         mock = mock.with_command(&exec_key(command), result);
     }
+    // The recorded fixtures hold no locale.conf read, so the base's file
+    // is served as absent unless a test answers it.
+    mock = mock.with_command(
+        &read_key(LOCALE_CONF),
+        answer("locale.conf").unwrap_or_else(|| ok_with_stdout("")),
+    );
     let recording = selinux_recording(release);
     for (step, key) in selinux_reads() {
         let result =
@@ -828,6 +834,9 @@ const LIST_MODULES: &str = r#"test ! -e "$1" || find "$1" -mindepth 2 -maxdepth 
 /// `$1`.
 const LIST_KARGS: &str =
     r#"test ! -e "$1" || find "$1" -mindepth 1 -maxdepth 1 -name '*.toml' -printf '%f\0'"#;
+
+/// The base's locale file.
+const LOCALE_CONF: &str = "/etc/locale.conf";
 
 /// The key the mock answers for reading `path` in the baseline container.
 fn read_key(path: &str) -> String {
@@ -984,6 +993,40 @@ fn extraction_reads_base_facts_rhel10() {
     assert!(data.installs_weak_deps);
     // Every row of both finds, none dropped.
     assert_eq!(data.paths.len(), 658 + 10);
+}
+
+/// The base's `/etc/locale.conf` is read whole, every setting it holds;
+/// an absent file is a base that sets no locale, and a failed read fails
+/// the extraction as every other base read does.
+#[test]
+fn extraction_reads_the_base_locale() {
+    let absent = extract_with_fixture("rhel-10.2").unwrap().data;
+    assert!(absent.locale.is_empty(), "{:?}", absent.locale);
+
+    let exec = base_facts_mock(
+        "rhel-10.2",
+        &[(
+            "locale.conf",
+            ok_with_stdout("LANG=C.UTF-8\nLC_TIME=en_GB.UTF-8\n"),
+        )],
+    );
+    let normalized = NormalizedImageRef::from_validated(TEST_IMAGE.to_string());
+    let data = extract_baseline(&exec, &normalized, &mut |_| {})
+        .unwrap()
+        .data;
+    let settings: Vec<String> = data.locale.assignments().collect();
+    assert_eq!(settings, ["LANG=C.UTF-8", "LC_TIME=en_GB.UTF-8"]);
+
+    let exec = base_facts_mock(
+        "rhel-10.2",
+        &[("locale.conf", fail_result("Error: exec broke"))],
+    );
+    match extract_baseline(&exec, &normalized, &mut |_| {}) {
+        Err(ExtractionError::ContainerFailed { step, .. }) => {
+            assert_eq!(step, ContainerStep::Exec)
+        }
+        other => panic!("expected ContainerFailed, got {other:?}"),
+    }
 }
 
 #[test]

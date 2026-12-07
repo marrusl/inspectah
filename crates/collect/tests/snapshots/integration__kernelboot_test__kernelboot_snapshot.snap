@@ -104,7 +104,9 @@ expression: section
     "include": true,
     "edited": false
   },
-  "locale": "en_US.UTF-8",
+  "locale": {
+    "LANG": "en_US.UTF-8"
+  },
   "timezone": "America/New_York",
   "alternatives": []
 }

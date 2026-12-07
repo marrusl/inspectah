@@ -298,9 +298,10 @@ const GHOST_GENERATED_EXACT: &[&str] = &[
 const GHOST_GENERATED_PREFIX: &[&str] = &["/etc/crypto-policies/state/", "/etc/foomatic/hashes.d/"];
 
 /// systemd's keymap settings, written by `localectl`. Whether and how the
-/// image carries locale and keymap is an open item of its own, which
-/// copying these files would answer by accident. `/etc/locale.conf` is
-/// the kernel and boot section's ([`OWNED_ELSEWHERE`]).
+/// image carries the keymap is an open item of its own, which copying
+/// these files would answer by accident. `/etc/locale.conf` is the kernel
+/// and boot section's, which writes the host's locale itself
+/// ([`OWNED_ELSEWHERE`]).
 const GHOST_DEFERRED: &[&str] = &[
     "/etc/vconsole.conf",
     "/etc/X11/xorg.conf.d/00-keyboard.conf",

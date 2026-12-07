@@ -8,6 +8,7 @@
 use inspectah_core::types::Disposition;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
+use inspectah_core::locale::LocaleSettings;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::kernelboot::KernelBootSection;
@@ -267,6 +268,123 @@ fn kernelboot_containerfile_names_no_sysctl() {
     assert!(
         !output.contains("sysctl") && !output.contains("net.ipv4.ip_forward"),
         "no sysctl key or file reaches the Containerfile, got:\n{output}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The host's locale: the kernel and boot section owns /etc/locale.conf and
+// writes the host's settings when they differ from the base's.
+// ---------------------------------------------------------------------------
+
+/// A host whose `/etc/locale.conf` holds `host`, on a base whose holds
+/// `base`.
+fn snapshot_with_locale(host: &str, base: &str) -> InspectionSnapshot {
+    let mut snap = snapshot_with_kernelboot();
+    snap.kernel_boot.as_mut().unwrap().locale = Some(LocaleSettings::parse(host));
+    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        locale: LocaleSettings::parse(base),
+        ..rhel_10_2_baseline()
+    });
+    snap
+}
+
+/// Each case: the host's file, the base's, and the lines the kernel and
+/// boot section writes for the locale.
+const LOCALE_CASES: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "the host's LANG differs from the base's",
+        "LANG=en_GB.UTF-8\n",
+        "LANG=C.UTF-8\n",
+        &[
+            "# Locale",
+            "RUN echo \"LANG=en_GB.UTF-8\" > /etc/locale.conf",
+        ],
+    ),
+    (
+        "the base sets no locale",
+        "LANG=en_GB.UTF-8\n",
+        "",
+        &[
+            "# Locale",
+            "RUN echo \"LANG=en_GB.UTF-8\" > /etc/locale.conf",
+        ],
+    ),
+    (
+        "LC_* lines beside LANG are all carried",
+        "LANG=en_GB.UTF-8\nLC_TIME=C.UTF-8\nLC_MEASUREMENT=en_US.UTF-8\n",
+        "LANG=en_GB.UTF-8\n",
+        &[
+            "# Locale",
+            "RUN printf '%s\\n' \"LANG=en_GB.UTF-8\" \"LC_TIME=C.UTF-8\" \
+             \"LC_MEASUREMENT=en_US.UTF-8\" > /etc/locale.conf",
+        ],
+    ),
+    (
+        "the host matches the base",
+        "LANG=\"C.UTF-8\"\n",
+        "LANG=C.UTF-8\n",
+        &[],
+    ),
+];
+
+#[test]
+fn the_host_locale_is_written_when_it_differs_from_the_base() {
+    let mut failures = Vec::new();
+    for (case, host, base, expected) in LOCALE_CASES {
+        let snap = snapshot_with_locale(host, base);
+        let output = containerfile::render_containerfile(&snap, None, None);
+        let lines: Vec<&str> = output.lines().collect();
+        let written: Vec<&str> = lines
+            .iter()
+            .enumerate()
+            .filter(|(i, line)| {
+                line.contains("locale.conf")
+                    || (**line == "# Locale"
+                        && lines.get(i + 1).is_some_and(|n| n.contains("locale.conf")))
+            })
+            .map(|(_, line)| *line)
+            .collect();
+        if written != *expected {
+            failures.push(format!("{case}: wrote {written:?}\n{output}"));
+        }
+
+        // The config tree never holds the file: the section writes it.
+        let dir = TempDir::new().unwrap();
+        configtree::write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
+        if dir.path().join("config/etc/locale.conf").exists() {
+            failures.push(format!("{case}: the config tree stages etc/locale.conf"));
+        }
+
+        // The audit report lists the settings the image gets, and only
+        // those.
+        let md = audit::render_audit(&snap, &Default::default());
+        let listed = md.contains("#### Locale");
+        if listed == expected.is_empty() {
+            failures.push(format!(
+                "{case}: the audit lists the locale: {listed}\n{md}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A setting whose value is not a plain locale name is named in a FIXME
+/// and left out; the others are still written.
+#[test]
+fn an_unsafe_locale_value_is_named_not_written() {
+    let snap = snapshot_with_locale("LANG=en_GB.UTF-8\nLC_TIME=$(reboot)\n", "");
+    let output = containerfile::render_containerfile(&snap, None, None);
+    assert!(
+        output.contains("RUN echo \"LANG=en_GB.UTF-8\" > /etc/locale.conf"),
+        "{output}"
+    );
+    assert!(!output.contains("reboot"), "{output}");
+    assert!(
+        output.contains(
+            "# FIXME: LC_TIME is not a plain locale name, so it is not written to \
+             /etc/locale.conf; set it there by hand"
+        ),
+        "{output}"
     );
 }
 
@@ -2600,6 +2718,7 @@ fn rhel_10_2_baseline() -> inspectah_core::baseline::BaselineData {
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     }
 }

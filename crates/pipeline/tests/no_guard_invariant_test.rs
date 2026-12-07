@@ -446,6 +446,7 @@ fn generated(
             "accounts": {"users": {"root": 0}, "groups": {"root": 0, "wheel": 10}},
             "paths": base_paths,
             "installs_weak_deps": true,
+            "locale": {},
             "selinux": {"configured": "enforcing", "policy_type": "targeted", "kernel_args": [],
                         "booleans": {}, "fcontext_rules": [], "policy_equivalences": {},
                         "port_labels": [], "modules": {}}

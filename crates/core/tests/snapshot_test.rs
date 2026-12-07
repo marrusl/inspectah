@@ -312,8 +312,42 @@ fn schema_36_refused() {
     }
 }
 
-/// The schema-36 baseline with all four base facts, at the current version.
-fn schema_37_baseline() -> serde_json::Value {
+/// A schema-37 snapshot: its locale is the host's `LANG` alone, as a
+/// string. The other production loaders' refusal tests read the same
+/// fixture file with `include_str!`.
+const SCHEMA_37_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-37-locale-lang-only.json");
+
+/// Schema 37 is the last version whose locale holds `LANG` alone. The
+/// version gate refuses it before any field is read; at the current
+/// version the same payload is a field error, since the locale is now
+/// every setting, by name.
+#[test]
+fn schema_37_refused() {
+    match InspectionSnapshot::load(SCHEMA_37_SNAPSHOT) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 37),
+        other => panic!("expected UnsupportedVersion(37), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_37_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    match InspectionSnapshot::load(&current.to_string()) {
+        Err(SnapshotError::Json(e)) => assert!(e.to_string().contains("invalid type"), "{e}"),
+        other => panic!("expected a field error at the current version, got {other:?}"),
+    }
+
+    current["kernel_boot"]["locale"] = serde_json::json!({"LANG": "en_GB.UTF-8"});
+    let loaded = InspectionSnapshot::load(&current.to_string())
+        .expect("the locale as settings loads at the current version");
+    let locale = loaded.kernel_boot.unwrap().locale.unwrap();
+    assert_eq!(
+        locale.assignments().collect::<Vec<_>>(),
+        ["LANG=en_GB.UTF-8"]
+    );
+}
+
+/// The schema-36 baseline with every base fact, at the current version.
+fn current_baseline() -> serde_json::Value {
     let mut snap: serde_json::Value = serde_json::from_str(SCHEMA_36_SNAPSHOT).unwrap();
     snap["schema_version"] = SCHEMA_VERSION.into();
     let baseline = &mut snap["baseline"];
@@ -331,6 +365,7 @@ fn schema_37_baseline() -> serde_json::Value {
         "/root": {"kind": "directory_link", "target": "var/roothome"},
     });
     baseline["installs_weak_deps"] = true.into();
+    baseline["locale"] = serde_json::json!({"LANG": "C.UTF-8"});
     baseline["selinux"] = serde_json::json!({
         "configured": "enforcing",
         "policy_type": "targeted",
@@ -347,11 +382,11 @@ fn schema_37_baseline() -> serde_json::Value {
     snap
 }
 
-/// A version 37 baseline without the base's SELinux facts is refused: the
+/// A baseline without the base's SELinux facts is refused: the
 /// field is required whenever `baseline` is present, with no default.
 #[test]
-fn schema_37_baseline_without_selinux_refused() {
-    let full = schema_37_baseline();
+fn baseline_without_selinux_refused() {
+    let full = current_baseline();
     let loaded = InspectionSnapshot::load(&full.to_string()).expect("the full baseline loads");
     let selinux = &loaded.baseline.as_ref().expect("baseline").selinux;
     assert_eq!(selinux.configured, Some(SelinuxMode::Enforcing));
@@ -376,12 +411,12 @@ fn schema_37_baseline_without_selinux_refused() {
     }
 }
 
-/// A version 37 baseline with every base fact loads and round-trips; one
+/// A baseline with every base fact loads and round-trips; one
 /// lacking any of them is refused, so a snapshot has every base fact or
 /// no baseline.
 #[test]
-fn schema_37_baseline_without_a_base_fact_refused() {
-    let full = schema_37_baseline();
+fn baseline_without_a_base_fact_refused() {
+    let full = current_baseline();
     let loaded = InspectionSnapshot::load(&full.to_string()).expect("the full baseline loads");
     let baseline = loaded.baseline.as_ref().expect("baseline");
     assert_eq!(baseline.release_label(), "RHEL 10.2");
@@ -389,7 +424,13 @@ fn schema_37_baseline_without_a_base_fact_refused() {
     let again = InspectionSnapshot::load(&serde_json::to_string(&loaded).unwrap()).unwrap();
     assert_eq!(again, loaded);
 
-    for fact in ["release", "accounts", "paths", "installs_weak_deps"] {
+    for fact in [
+        "release",
+        "accounts",
+        "paths",
+        "installs_weak_deps",
+        "locale",
+    ] {
         let mut lacking = full.clone();
         lacking["baseline"].as_object_mut().unwrap().remove(fact);
         match InspectionSnapshot::load(&lacking.to_string()) {
@@ -483,7 +524,7 @@ fn selinux_without_module_inventory_refused() {
 /// A base path's mode loads only in its four-digit wire form.
 #[test]
 fn base_path_mode_is_four_octal_digits() {
-    let mut snap = schema_37_baseline();
+    let mut snap = current_baseline();
     snap["baseline"]["paths"]["/etc/sssd"]["mode"] = "750".into();
     assert!(matches!(
         InspectionSnapshot::load(&snap.to_string()),
@@ -1284,15 +1325,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 37 and the key sets of the package
+/// The snapshot format guard: schema 38 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_37_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 37);
+fn schema_38_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 38);
 
     let package = PackageEntry {
         acknowledged: true,

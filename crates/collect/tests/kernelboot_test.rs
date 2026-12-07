@@ -2,6 +2,7 @@
 
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::kernelboot::KernelbootInspector;
+use inspectah_core::locale::{LocaleSettings, LocaleVariable};
 use inspectah_core::traits::executor::ExecResult;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -151,13 +152,57 @@ fn happy_path() {
     assert!(section.sysctl.is_some());
 
     // locale
-    assert_eq!(section.locale, Some("en_US.UTF-8".to_string()));
+    assert_eq!(
+        section.locale,
+        Some(LocaleSettings::parse("LANG=en_US.UTF-8\n"))
+    );
 
     // timezone
     assert_eq!(section.timezone, Some("America/New_York".to_string()));
 
     // tuned profile
     assert_eq!(section.tuned_active, "virtual-guest");
+}
+
+/// The section records every setting `/etc/locale.conf` holds, the
+/// `LC_*` lines beside `LANG` included, and nothing for a file that sets
+/// none.
+#[test]
+fn every_locale_setting_is_recorded() {
+    let section_for = |locale_conf: &str| {
+        let exec = full_mock().with_file("/etc/locale.conf", locale_conf);
+        let source = pkg_source();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            rpm_state: None,
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        match KernelbootInspector::new()
+            .inspect(&ctx, &NullProgress)
+            .unwrap()
+            .section
+        {
+            SectionData::KernelBoot(s) => s,
+            other => panic!("expected SectionData::KernelBoot, got {other:?}"),
+        }
+    };
+
+    let section = section_for("LANG=en_GB.UTF-8\nLC_TIME=C.UTF-8\nLC_MONETARY=\"de_DE.UTF-8\"\n");
+    let locale = section.locale.expect("the locale is recorded");
+    let settings: Vec<(LocaleVariable, &str)> = locale.iter().collect();
+    assert_eq!(
+        settings,
+        [
+            (LocaleVariable::Lang, "en_GB.UTF-8"),
+            (LocaleVariable::LcTime, "C.UTF-8"),
+            (LocaleVariable::LcMonetary, "de_DE.UTF-8"),
+        ]
+    );
+
+    assert_eq!(section_for("# no locale set\n").locale, None);
 }
 
 // ── Test 3: lsmod failure → Degraded ─────────────────────────────────

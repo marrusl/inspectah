@@ -1,3 +1,4 @@
+use inspectah_core::locale::LocaleSettings;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -19,7 +20,7 @@ use crate::inspectors::config::MAX_CONFIG_FILE_SIZE;
 const DEV_NULL: &str = "/dev/null";
 
 /// The locale file this inspector records the host's locale from.
-pub(crate) const LOCALE_CONF_PATH: &str = "/etc/locale.conf";
+pub(crate) const LOCALE_CONF_PATH: &str = inspectah_core::locale::LOCALE_CONF_PATH;
 
 /// The files under `/etc` this section claims. The config inspector
 /// records none of them on any branch, whatever the file's rpm state.
@@ -110,11 +111,13 @@ impl Inspector for KernelbootInspector {
             }
         };
 
-        // 4. Read /etc/locale.conf — OPTIONAL
+        // 4. Read /etc/locale.conf — OPTIONAL. Every setting it holds,
+        // so the image gets the whole locale, not only LANG.
         let locale = exec
             .read_file(Path::new(LOCALE_CONF_PATH))
             .ok()
-            .and_then(|content| parse_locale(&content));
+            .map(|content| LocaleSettings::parse(&content))
+            .filter(|settings| !settings.is_empty());
 
         // 5. Timezone — OPTIONAL
         let timezone = collect_timezone(exec);
@@ -355,17 +358,6 @@ fn parse_sysctl_output(stdout: &str) -> HashMap<&str, &str> {
     map
 }
 
-/// Parse locale from /etc/locale.conf content.
-fn parse_locale(content: &str) -> Option<String> {
-    for line in content.lines() {
-        let line = line.trim();
-        if let Some(val) = line.strip_prefix("LANG=") {
-            return Some(val.to_string());
-        }
-    }
-    None
-}
-
 /// Collect timezone via timedatectl.
 fn collect_timezone(exec: &dyn Executor) -> Option<String> {
     let result = exec.run("timedatectl", &["show", "--property=Timezone", "--value"]);
@@ -418,15 +410,6 @@ mod tests {
         let input = "Module                  Size  Used by\n";
         let modules = parse_lsmod(input);
         assert!(modules.is_empty());
-    }
-
-    #[test]
-    fn test_parse_locale() {
-        assert_eq!(
-            parse_locale("LANG=en_US.UTF-8\n"),
-            Some("en_US.UTF-8".to_string())
-        );
-        assert_eq!(parse_locale("# comment\n"), None);
     }
 
     // --- Size-cap / read-failure → Degraded tests ---

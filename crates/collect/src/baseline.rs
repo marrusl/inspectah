@@ -1,8 +1,8 @@
 //! Baseline extraction: pulls a container image (or uses the copy already
 //! in local storage) and reads, via nsenter + podman, the installed RPM
 //! package list and the base facts: release, accounts, directories, the
-//! weak-dependency setting and the SELinux configuration and local policy
-//! store.
+//! weak-dependency setting, the SELinux configuration and local policy
+//! store, and the locale settings.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -12,6 +12,7 @@ use inspectah_core::baseline::{
     NormalizedImageRef, PortLabelKey,
 };
 use inspectah_core::cmdline::{kernel_args, kernel_name_eq};
+use inspectah_core::locale::{LOCALE_CONF_PATH, LocaleSettings};
 use inspectah_core::selinux_config::parse_selinux_config;
 use inspectah_core::traits::executor::{ExecResult, Executor};
 use inspectah_core::types::account_name::AccountName;
@@ -363,6 +364,14 @@ pub fn extract_baseline(
     let directories = in_container(FIND_BASE_DIRECTORIES)?;
     let top_level = in_container(FIND_TOP_LEVEL_LINKS)?;
     let dnf_conf = in_container(&["cat", DNF_CONF])?;
+    // An absent locale.conf is a base that sets no locale.
+    let locale = LocaleSettings::parse(&in_container(&[
+        "sh",
+        "-c",
+        READ_IF_PRESENT,
+        "sh",
+        LOCALE_CONF_PATH,
+    ])?);
     let exec_failed = |reason: String| ExtractionError::ContainerFailed {
         step: ContainerStep::Exec,
         image_ref: image_ref.to_string(),
@@ -411,14 +420,15 @@ pub fn extract_baseline(
             paths,
             installs_weak_deps,
             selinux,
+            locale,
         },
         source,
         warnings,
     })
 }
 
-/// The script each base SELinux file read runs, with the path as `$1`:
-/// the file's text, or nothing when it is not there. An absent file is
+/// The script each base SELinux and locale file read runs, with the path
+/// as `$1`: the file's text, or nothing when it is not there. An absent file is
 /// none of its kind (spec § 6.2), and `cat` failing on a file that is
 /// there still fails the read. The path is an argument, never part of
 /// the script, so a store root read from the base cannot change what

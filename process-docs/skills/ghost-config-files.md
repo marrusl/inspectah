@@ -147,7 +147,7 @@ regular files.
 | `/etc/fstab` | setup `cmng` | yes | yes | OwnedBy(Storage) | the storage section reads it |
 | `/etc/crypttab` | systemd-udev `cng` | empty | empty | OwnedBy(Storage) | host block devices; storage does not parse it yet |
 | `/etc/selinux/config` | selinux-policy `cng` | yes | yes | OwnedBy(Selinux) | the SELinux section reads it; no renderer carries the mode |
-| `/etc/locale.conf` | systemd `cng` | yes | yes | OwnedBy(KernelBoot) | kernelboot records the locale; the locale item decides carriage |
+| `/etc/locale.conf` | systemd `cng` | yes | yes | OwnedBy(KernelBoot) | kernelboot records every setting and writes them into the image when they differ from the base's |
 | `/etc/yum.repos.d/redhat.repo` | subscription-manager `g` | 272,787 bytes | 119,378 bytes | OwnedBy(Rpm) | the repos section's; on 9.8 over the 256 KiB read limit, which degraded the config section |
 | `/etc/chrony.keys` | chrony `cg` | `cn`, not a ghost | absent | Credential | NTP authentication keys, `<id> <hash> HEX:<key>` |
 | `/etc/machine-id`, `/etc/hostname` | systemd `cng` | yes | yes | MachineState | § 5.2 members |

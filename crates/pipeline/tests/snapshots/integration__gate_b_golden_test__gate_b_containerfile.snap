@@ -202,6 +202,8 @@ RUN chown root:sssd /etc/sssd
 # Tuned profile: throughput-performance
 RUN echo "throughput-performance" > /etc/tuned/active_profile \
     && echo "manual" > /etc/tuned/profile_mode
+# Locale
+RUN echo "LANG=en_GB.UTF-8" > /etc/locale.conf
 
 # === Security & Access Control ===
 # SELinux settings from the source host that this base does not already

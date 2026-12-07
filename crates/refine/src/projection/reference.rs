@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use inspectah_core::locale::carried_locale;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::ConfigCategory;
 use inspectah_core::types::destination::Destination;
@@ -20,10 +21,10 @@ use super::types::{
     CollectedSections, ContainerMount, EmptyReason, GenericRefItem, RefAlternativeEntry,
     RefComposeItem, RefConfigRef, RefContainers, RefCredentialRef, RefDropInItem,
     RefFirewallDirectRule, RefFirewallZone, RefFlatpakRefItem, RefFstabEntry, RefKernelBoot,
-    RefLvmVolume, RefMountPoint, RefNMConnection, RefNetwork, RefOmittedService, RefProxyEnv,
-    RefQuadletItem, RefRunningContainerItem, RefServiceAdvisory, RefServiceItem, RefServiceWarning,
-    RefServices, RefStaticRoute, RefStorage, RefVarDirectory, RefVarOutcome, RefVersionChangeItem,
-    RefVersionChanges, ReferenceProjection, ScheduledSource, TimerUnitLink,
+    RefLocale, RefLvmVolume, RefMountPoint, RefNMConnection, RefNetwork, RefOmittedService,
+    RefProxyEnv, RefQuadletItem, RefRunningContainerItem, RefServiceAdvisory, RefServiceItem,
+    RefServiceWarning, RefServices, RefStaticRoute, RefStorage, RefVarDirectory, RefVarOutcome,
+    RefVersionChangeItem, RefVersionChanges, ReferenceProjection, ScheduledSource, TimerUnitLink,
 };
 
 /// A carried row's read-only ownership detail (§ 7 of the carried-file
@@ -424,7 +425,13 @@ pub fn project_ref_kernel_boot(snap: &InspectionSnapshot) -> RefKernelBoot {
         cmdline: non_empty(&kb.cmdline),
         tuned_active: non_empty(&kb.tuned_active),
         tuned_disposition: kb.tuned_disposition.clone(),
-        locale: kb.locale.clone(),
+        locale: kb.locale.clone().filter(|l| !l.is_empty()).map(|settings| {
+            if carried_locale(snap).is_some() {
+                RefLocale::Carried(settings)
+            } else {
+                RefLocale::MatchesBase(settings)
+            }
+        }),
         timezone: kb.timezone.clone(),
         customizations_from_config,
         alternatives: kb
@@ -1127,6 +1134,7 @@ mod tests {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             }),
             ..Default::default()
@@ -1182,6 +1190,7 @@ mod tests {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             }),
             ..Default::default()
@@ -1835,6 +1844,7 @@ mod tests {
 
     // ── project_ref_kernel_boot tests ───────────────────────────────
 
+    use inspectah_core::locale::LocaleSettings;
     use inspectah_core::types::kernelboot::{AlternativeEntry, KernelBootSection};
 
     #[test]
@@ -2007,7 +2017,7 @@ mod tests {
     fn test_locale_timezone_alternatives() {
         let snap = InspectionSnapshot {
             kernel_boot: Some(KernelBootSection {
-                locale: Some("en_US.UTF-8".into()),
+                locale: Some(LocaleSettings::parse("LANG=en_US.UTF-8\n")),
                 timezone: Some("America/New_York".into()),
                 alternatives: vec![AlternativeEntry {
                     name: "python3".into(),
@@ -2021,7 +2031,13 @@ mod tests {
 
         let result = project_ref_kernel_boot(&snap);
 
-        assert_eq!(result.locale.as_deref(), Some("en_US.UTF-8"));
+        // No baseline says the base already has it, so the image gets it.
+        assert_eq!(
+            result.locale,
+            Some(RefLocale::Carried(LocaleSettings::parse(
+                "LANG=en_US.UTF-8\n"
+            )))
+        );
         assert_eq!(result.timezone.as_deref(), Some("America/New_York"));
         assert_eq!(result.alternatives.len(), 1);
         assert_eq!(result.alternatives[0].name, "python3");
@@ -2035,7 +2051,7 @@ mod tests {
             kernel_boot: Some(KernelBootSection {
                 cmdline: "quiet crashkernel=auto".into(),
                 tuned_active: "virtual-guest".into(),
-                locale: Some("C.UTF-8".into()),
+                locale: Some(LocaleSettings::parse("LANG=C.UTF-8\n")),
                 timezone: Some("UTC".into()),
                 alternatives: vec![AlternativeEntry {
                     name: "java".into(),
@@ -2051,7 +2067,10 @@ mod tests {
 
         assert_eq!(result.cmdline.as_deref(), Some("quiet crashkernel=auto"));
         assert_eq!(result.tuned_active.as_deref(), Some("virtual-guest"));
-        assert_eq!(result.locale.as_deref(), Some("C.UTF-8"));
+        assert_eq!(
+            result.locale,
+            Some(RefLocale::Carried(LocaleSettings::parse("LANG=C.UTF-8\n")))
+        );
         assert_eq!(result.timezone.as_deref(), Some("UTC"));
         assert!(result.customizations_from_config.is_empty());
         assert_eq!(result.alternatives.len(), 1);

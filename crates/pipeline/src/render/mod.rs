@@ -687,7 +687,7 @@ mod tests {
             tuned_aggregate: _, // host names and counts
             // each host's scrubbed cmdline, parsed into names and values
             argument_tallies: _,
-            locale: _,       // a locale name
+            locale: _,       // locale names; only plain ones reach the Containerfile
             timezone: _,     // a zone name
             alternatives: _, // `alternatives`: names and paths
         } = KernelBootSection::default();
@@ -862,6 +862,7 @@ mod tests {
                 accounts: _,           // the base's account names and ids
                 paths: _,              // the base's paths, modes, ids and link targets
                 installs_weak_deps: _, // a flag
+                locale: _,             // the base's locale names
                 // exempt: the base's SELinux configuration and store, read
                 // from the base image, not the host
                 selinux: _,

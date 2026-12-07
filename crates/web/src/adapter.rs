@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use inspectah_core::locale::LocaleSettings;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
@@ -28,9 +29,9 @@ use inspectah_pipeline::render::unit_plan::AdvisoryReason;
 use inspectah_pipeline::render::var_dirs::EffectiveBacking;
 use inspectah_refine::group_state;
 use inspectah_refine::projection::{
-    GeneratedTimerView, GenericRefItem, RefContainers, RefKernelBoot, RefNetwork, RefServices,
-    RefStorage, RefVarDirectory, RefVarOutcome, RefVersionChanges, ReferenceProjection,
-    ScheduledSource, config_ref_summary,
+    GeneratedTimerView, GenericRefItem, RefContainers, RefKernelBoot, RefLocale, RefNetwork,
+    RefServices, RefStorage, RefVarDirectory, RefVarOutcome, RefVersionChanges,
+    ReferenceProjection, ScheduledSource, config_ref_summary,
 };
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinedView};
@@ -1295,6 +1296,21 @@ pub fn web_containers_section(data: &RefContainers) -> ReferenceSection {
 
 // -- Kernel & Boot ---------------------------------------------------------
 
+/// The Kernel & Boot row for the host's locale: every setting, `LANG`
+/// first. It has no control: the image gets the host's settings whenever
+/// they differ from the base's.
+fn locale_item(settings: &LocaleSettings) -> ContextItem {
+    let text = settings.assignments().collect::<Vec<_>>().join(", ");
+    ContextItem {
+        id: "locale".to_string(),
+        title: "Locale".to_string(),
+        subtitle: Some(text.clone()),
+        detail: None,
+        searchable_text: text,
+        ..Default::default()
+    }
+}
+
 pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
     let mut subsections = Vec::new();
 
@@ -1312,6 +1328,11 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
             decision: context_decision(ItemId::TunedSelection, &data.tuned_disposition),
             ..Default::default()
         });
+    }
+
+    // locale → customizations, when the image gets the host's settings
+    if let Some(RefLocale::Carried(settings)) = &data.locale {
+        custom_items.push(locale_item(settings));
     }
 
     // The kernel and boot config files live in `config.files`. These
@@ -1367,16 +1388,9 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
         });
     }
 
-    // locale → defaults_context
-    if let Some(locale) = &data.locale {
-        default_items.push(ContextItem {
-            id: "locale".to_string(),
-            title: "Locale".to_string(),
-            subtitle: Some(locale.clone()),
-            detail: None,
-            searchable_text: locale.clone(),
-            ..Default::default()
-        });
+    // locale → defaults_context, when the base already has it
+    if let Some(RefLocale::MatchesBase(settings)) = &data.locale {
+        default_items.push(locale_item(settings));
     }
 
     // timezone → defaults_context
@@ -2739,6 +2753,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         snap.rpm = Some(RpmSection {
@@ -3174,7 +3189,9 @@ mod tests {
         let data = RefKernelBoot {
             tuned_active: Some("throughput-performance".into()),
             cmdline: Some("BOOT_IMAGE=/vmlinuz-5.14.0 root=/dev/mapper/rhel-root".into()),
-            locale: Some("en_US.UTF-8".into()),
+            locale: Some(RefLocale::MatchesBase(LocaleSettings::parse(
+                "LANG=en_US.UTF-8\n",
+            ))),
             ..Default::default()
         };
         let section = web_kernel_boot_section(&data);
@@ -3212,12 +3229,45 @@ mod tests {
 
         let data = RefKernelBoot {
             cmdline: Some("BOOT_IMAGE=...".into()),
-            locale: Some("en_US.UTF-8".into()),
+            locale: Some(RefLocale::MatchesBase(LocaleSettings::parse(
+                "LANG=en_US.UTF-8\n",
+            ))),
             ..Default::default()
         };
         let section = web_kernel_boot_section(&data);
         assert_eq!(section.subsections.len(), 1, "only non-empty subsections");
         assert_eq!(section.subsections[0].id, "defaults_context");
+    }
+
+    /// A locale the image gets is a customization, with every setting;
+    /// one the base already has stays under Defaults / Context.
+    #[test]
+    fn web_kernel_boot_section_places_the_locale_by_whether_it_is_carried() {
+        use inspectah_refine::projection::RefKernelBoot;
+
+        let settings = LocaleSettings::parse("LANG=en_GB.UTF-8\nLC_TIME=C.UTF-8\n");
+        for (locale, subsection) in [
+            (RefLocale::Carried(settings.clone()), "customizations"),
+            (RefLocale::MatchesBase(settings.clone()), "defaults_context"),
+        ] {
+            let section = web_kernel_boot_section(&RefKernelBoot {
+                locale: Some(locale),
+                ..Default::default()
+            });
+            let rows: Vec<(&str, &ContextItem)> = section
+                .subsections
+                .iter()
+                .flat_map(|sub| sub.items.iter().map(move |i| (sub.id.as_str(), i)))
+                .filter(|(_, i)| i.id == "locale")
+                .collect();
+            assert_eq!(rows.len(), 1, "{subsection}");
+            let (placed, row) = rows[0];
+            assert_eq!(placed, subsection);
+            assert_eq!(
+                row.subtitle.as_deref(),
+                Some("LANG=en_GB.UTF-8, LC_TIME=C.UTF-8")
+            );
+        }
     }
 
     #[test]
@@ -3302,6 +3352,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         snap.rpm = Some(RpmSection {
@@ -3380,6 +3431,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         snap.rpm = Some(RpmSection {

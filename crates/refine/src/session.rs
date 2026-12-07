@@ -6034,6 +6034,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
@@ -6090,6 +6091,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
@@ -6162,6 +6164,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
@@ -6209,6 +6212,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
@@ -6330,6 +6334,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
@@ -7749,6 +7754,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
@@ -7960,6 +7966,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         snap
@@ -8091,6 +8098,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         snap
@@ -8144,6 +8152,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         snap
@@ -8400,6 +8409,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         snap
@@ -8695,6 +8705,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
 
@@ -8806,6 +8817,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
 
@@ -8882,6 +8894,7 @@ mod tests {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             });
             s
@@ -11014,6 +11027,7 @@ mod operator_writes_with_reasons {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         });
         snap.rpm = Some(RpmSection {
@@ -11171,6 +11185,7 @@ mod repo_restore_tests {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             }),
             rpm: Some(RpmSection {

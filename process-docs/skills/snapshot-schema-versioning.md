@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 37;
+pub const SCHEMA_VERSION: u32 = 38;
 
 // ...
 
-const MIN_SCHEMA: u32 = 37;
+const MIN_SCHEMA: u32 = 38;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 37). Only `schema_version == 37` loads; any other value is
+(both 38). Only `schema_version == 38` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -243,6 +243,23 @@ Fourteen bumps, two different arguments, all landing on "reject":
   as complete. A schema-37 snapshot from a build before it is a
   missing-field error, not a version refusal; no released version wrote
   37 (`selinux_without_module_inventory_refused`).
+- 37 -> 38 retyped `kernel_boot.locale` from the host's `LANG` as a
+  string to every setting its `/etc/locale.conf` holds
+  (`LocaleSettings`, a map keyed by `LANG` and the `LC_*` names, a name
+  `locale.conf(5)` does not list refused at load), and added
+  `baseline.locale`, the base's settings, required whenever `baseline`
+  is present. The kernel and boot section now writes the host's
+  settings into the image when they differ from the base's, so a
+  schema-37 snapshot would drop every `LC_*` setting and read as
+  differing from a base it was never compared with. **Unreadable and
+  semantically stale.** The refusal tests (`schema_37_refused` in all
+  three loaders) read
+  `testdata/fixtures/snapshot/schema-37-locale-lang-only.json`; the core
+  test also loads it at the current version, where it is a field error,
+  and with the locale rewritten as settings, where it loads. Unlike
+  `module_inventory` above, this did not ride the unreleased 37: the
+  field changed type, and a dev snapshot holding the string would fail
+  with a field error rather than the version message.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

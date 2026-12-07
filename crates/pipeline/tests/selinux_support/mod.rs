@@ -326,6 +326,7 @@ pub fn srv_base(
         .into_iter()
         .collect(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux,
     }
 }

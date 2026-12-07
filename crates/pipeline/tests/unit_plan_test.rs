@@ -1000,6 +1000,7 @@ fn leaf_snapshot(
         accounts: Default::default(),
         paths: Default::default(),
         installs_weak_deps: true,
+        locale: Default::default(),
         selinux: Default::default(),
     });
     snap.rpm = Some(RpmSection {

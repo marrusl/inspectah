@@ -17,7 +17,7 @@
     "os_id": "rhel",
     "os_name": "Red Hat Enterprise Linux 9.4 (Plow)",
     "os_version": "",
-    "schema_version": 37,
+    "schema_version": 38,
     "system_type": "unknown"
   },
   "policy": {

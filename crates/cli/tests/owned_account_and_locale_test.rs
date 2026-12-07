@@ -8,12 +8,14 @@
 //! and groups, and kernel and boot inspectors. The scan records none of
 //! the files as a config row, the owning sections record what the admin
 //! changed, and no export stages any of them, even from a snapshot that
-//! already holds them as config rows.
+//! already holds them as config rows. The kernel and boot section writes
+//! the host's locale into the image itself, every setting the file holds.
 
 use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::kernelboot::KernelbootInspector;
 use inspectah_collect::inspectors::rpm::RpmInspector;
 use inspectah_collect::inspectors::users::UsersGroupsInspector;
+use inspectah_core::locale::LocaleVariable;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
@@ -29,8 +31,15 @@ const OWNING_PACKAGE: &str = "setup";
 /// The account an admin added.
 const ADMIN: &str = "admin";
 
-/// The locale an admin set.
-const LOCALE: &str = "en_GB.UTF-8";
+/// The locale settings an admin set.
+const LOCALE: &[(LocaleVariable, &str)] = &[
+    (LocaleVariable::Lang, "en_GB.UTF-8"),
+    (LocaleVariable::LcTime, "C.UTF-8"),
+];
+
+/// The step that writes the admin's locale into the image.
+const LOCALE_RUN: &str =
+    "RUN printf '%s\\n' \"LANG=en_GB.UTF-8\" \"LC_TIME=C.UTF-8\" > /etc/locale.conf";
 
 /// Each claimed file and the admin-edited content the host holds.
 const CLAIMED: [(&str, &str); 7] = [
@@ -46,7 +55,7 @@ const CLAIMED: [(&str, &str); 7] = [
     ("/etc/gshadow", "root:::\nwheel:::admin\nadmin:!::\n"),
     ("/etc/subuid", "admin:100000:65536\n"),
     ("/etc/subgid", "admin:100000:65536\n"),
-    ("/etc/locale.conf", "LANG=en_GB.UTF-8\n"),
+    ("/etc/locale.conf", "LANG=en_GB.UTF-8\nLC_TIME=C.UTF-8\n"),
 ];
 
 /// The host: every claimed file package-owned and edited.
@@ -119,11 +128,12 @@ fn edited_account_and_locale_files_are_claimed_and_never_staged() {
     {
         failures.push(format!("the users section does not record {ADMIN}"));
     }
-    let locale = scanned
+    let locale: Option<Vec<(LocaleVariable, &str)>> = scanned
         .kernel_boot
         .as_ref()
-        .and_then(|k| k.locale.as_deref());
-    if locale != Some(LOCALE) {
+        .and_then(|k| k.locale.as_ref())
+        .map(|l| l.iter().collect());
+    if locale.as_deref() != Some(LOCALE) {
         failures.push(format!(
             "the kernel and boot section records locale {locale:?}"
         ));
@@ -142,6 +152,13 @@ fn edited_account_and_locale_files_are_claimed_and_never_staged() {
                 if tree.path().join("config").join(&path[1..]).exists() {
                     failures.push(format!("{held}, {export}: stages the host's {path}"));
                 }
+            }
+            let containerfile = std::fs::read_to_string(tree.path().join("Containerfile"))
+                .expect("the export writes a Containerfile");
+            if !containerfile.lines().any(|line| line == LOCALE_RUN) {
+                failures.push(format!(
+                    "{held}, {export}: the Containerfile does not write the locale:\n{containerfile}"
+                ));
             }
         }
     }

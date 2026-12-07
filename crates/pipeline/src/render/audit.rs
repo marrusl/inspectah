@@ -829,6 +829,20 @@ fn render_system_config_sections(
         ));
         lines.push(String::new());
     }
+    // The locale the image gets: every setting the host holds, which the
+    // Containerfile writes when it differs from the base's.
+    if let Some(locale) = inspectah_core::locale::carried_locale(snap) {
+        lines.push("#### Locale".into());
+        lines.push(String::new());
+        lines.push(
+            locale
+                .assignments()
+                .map(|a| md_code(&a))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        lines.push(String::new());
+    }
     render_sysctl_section(snap, lines);
 
     // SELinux
@@ -2135,6 +2149,7 @@ mod tests {
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
+            locale: Default::default(),
             selinux: Default::default(),
         }
     }

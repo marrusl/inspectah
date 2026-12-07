@@ -793,7 +793,9 @@ fn every_first_host_rule_uses_the_merge_host_order() {
                 ),
             );
             s.kernel_boot = Some(KernelBootSection {
-                locale: Some(format!("locale-of-{name}")),
+                locale: Some(inspectah_core::locale::LocaleSettings::parse(&format!(
+                    "LANG=locale-of-{name}\n"
+                ))),
                 // One argument, one value, spelled three ways.
                 cmdline: match *name {
                     "Web2" => "karg-x=1",
@@ -825,7 +827,13 @@ fn every_first_host_rule_uses_the_merge_host_order() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].0.provenance.last_modified, 102);
     assert_eq!(
-        fleet.kernel_boot.as_ref().unwrap().locale.as_deref(),
+        fleet
+            .kernel_boot
+            .as_ref()
+            .unwrap()
+            .locale
+            .as_ref()
+            .and_then(|l| l.get(inspectah_core::locale::LocaleVariable::Lang)),
         Some("locale-of-Web2")
     );
     // A carried kernel argument is spelled as the first host wrote it.

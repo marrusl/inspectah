@@ -375,6 +375,7 @@ mod package_classification {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             }
         });
@@ -578,6 +579,7 @@ mod package_classification {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             }),
             ..Default::default()
@@ -1067,6 +1069,7 @@ mod package_classification {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             }),
             ..Default::default()
@@ -1178,6 +1181,7 @@ mod anaconda_classification {
                 accounts: Default::default(),
                 paths: Default::default(),
                 installs_weak_deps: true,
+                locale: Default::default(),
                 selinux: Default::default(),
             }
         });
