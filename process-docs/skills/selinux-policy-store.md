@@ -76,7 +76,8 @@ the policy is built without it. The collector puts every name there in
 priority and `packaged` otherwise, and removes a disabled local module
 from `custom_modules`: offering it for installation as active would
 switch on policy the host turned off. A store with no `disabled/` has
-nothing disabled; one that cannot be read is a scan warning. The
+nothing disabled; one that cannot be read is a scan warning and withholds
+the custom modules (below). The
 Containerfile names disabled modules in a FIXME with a commented
 `semodule -d` line rather than running it: a module the target policy
 lacks fails the build, disabling a base module changes confinement
@@ -84,6 +85,34 @@ broadly, and an aggregate does not record which hosts disabled it.
 
 Every module directory is read with `read_dir_strict`: `read_dir` drops
 entries it fails to read, and a partial listing looks complete.
+
+### A complete inventory, or none
+
+Which copy of a module is in effect depends on every priority directory
+and on `disabled/`, so the collector records custom modules only from an
+inventory read in full; otherwise it records none, sets
+`selinux.module_inventory` to `incomplete` and warns that the modules were
+withheld. An empty `custom_modules` therefore does not mean "none": a
+fleet merge with any incomplete input carries no custom module and no
+conflict (`ModuleInventory::FleetIncomplete`), because another host's
+copy of a name would otherwise be carried with no conflict.
+
+A walk can also succeed on every read and still be wrong: libsemanage
+commits by building a sandbox and renaming it over `active/`
+(`semanage_commit_sandbox` in `semanage_store.c`, SELinux 3.6), so a
+`semodule` run between the listing and the reads mixes two generations.
+The collector takes no lock. It reads `active/commit_num`, which every
+commit rewrites, before the walk and again after the last CIL read;
+missing, unreadable or changed, the inventory is incomplete. A
+`disabled/` the `modules/` listing named and a later read does not find
+was removed by a commit, so it is incomplete too, not "nothing
+disabled". A test fixture of a store needs a `commit_num`, or every
+module is withheld (`MockExecutor::with_file_rewritten_after_read`
+simulates a commit).
+
+The base image's store gets no `commit_num` check: it is read by
+`podman exec` in a container inspectah created from the image and runs
+nothing else in, so no transaction can commit to it during the read.
 
 Module names are directory entries, or arrive in an imported snapshot,
 so they can hold anything. The collector keeps every name as inventory;

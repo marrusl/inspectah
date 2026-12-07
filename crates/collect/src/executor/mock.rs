@@ -98,6 +98,11 @@ pub struct MockExecutor {
     /// Paths that open another registered path
     /// ([`MockExecutor::with_swap_at_open`]).
     swapped_at_open: HashMap<String, String>,
+    /// Files whose content is replaced once they have been read
+    /// ([`MockExecutor::with_file_rewritten_after_read`]), and the ones
+    /// read so far.
+    rewritten_after_read: HashMap<String, Vec<u8>>,
+    read_once: Mutex<HashSet<String>>,
     /// Paths that are a FIFO, socket or device ([`FileKind::Special`]).
     /// Reading one panics: a collector must never open such a path.
     specials: HashSet<String>,
@@ -174,6 +179,8 @@ impl MockExecutor {
             bind_mounts: HashMap::new(),
             mount_ids_known: true,
             swapped_at_open: HashMap::new(),
+            rewritten_after_read: HashMap::new(),
+            read_once: Mutex::new(HashSet::new()),
             specials: HashSet::new(),
             dangling_links: HashSet::new(),
             timeout_commands: HashMap::new(),
@@ -278,6 +285,14 @@ impl MockExecutor {
         };
         let canonical = self.hard_links.get(&physical).cloned().unwrap_or(physical);
         self.files.get(&canonical).map(|c| (canonical, c))
+    }
+
+    /// The content [`MockExecutor::with_file_rewritten_after_read`] puts
+    /// at `key` for this read: `None` for the first read, and for a path
+    /// it does not name.
+    fn rewritten(&self, key: &str) -> Option<&Vec<u8>> {
+        let after = self.rewritten_after_read.get(key)?;
+        (!self.read_once.lock().unwrap().insert(key.to_string())).then_some(after)
     }
 
     fn log_read(&self, path: &Path, kind: ReadKind, bytes: usize) {
@@ -403,6 +418,16 @@ impl MockExecutor {
     pub fn with_swap_at_open(mut self, path: &str, replacement: &str) -> Self {
         self.swapped_at_open
             .insert(path.to_string(), replacement.to_string());
+        self
+    }
+
+    /// Make every read of `path` after the first, by
+    /// [`Executor::read_file_bytes`] or through [`HostRead::open_regular`],
+    /// return `after` in place of the registered content: another writer
+    /// replacing the file between two reads of it.
+    pub fn with_file_rewritten_after_read(mut self, path: &str, after: &str) -> Self {
+        self.rewritten_after_read
+            .insert(path.to_string(), after.as_bytes().to_vec());
         self
     }
 
@@ -693,6 +718,10 @@ impl Executor for MockExecutor {
             self.log_read(path, ReadKind::Full, 0);
             return Err(io::Error::new(error_kind, path.display().to_string()));
         }
+        if let Some(after) = self.rewritten(key) {
+            self.log_read(path, ReadKind::Full, after.len());
+            return read_capped(after.as_slice(), max);
+        }
         let Some((_, bytes)) = self.content_of(path) else {
             self.log_read(path, ReadKind::Full, 0);
             return Err(io::Error::new(
@@ -941,6 +970,9 @@ impl HostRead for MockExecutor {
                 path.display().to_string(),
             ));
         };
+        let bytes = self
+            .rewritten(opened.to_str().unwrap_or(""))
+            .unwrap_or(bytes);
         let handle = MockHandle {
             exec: self,
             path: path.to_path_buf(),

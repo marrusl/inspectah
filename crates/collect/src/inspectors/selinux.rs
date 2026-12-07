@@ -392,6 +392,18 @@ const DEFAULT_LOCAL_PRIORITY: u16 = 400;
 /// priority the name is the administrator's module.
 const POLICY_GENERATED_MODULES: [&str; 2] = ["extra_varrun", "extra_binsbin"];
 
+/// The active store's generation marker: libsemanage writes the commit's
+/// number to it in the sandbox it then renames over `active/`, at every
+/// commit (`semanage_commit_sandbox` in `libsemanage/src/semanage_store.c`).
+/// The same bytes before and after a walk of the store mean it read one
+/// generation.
+const COMMIT_NUM: &str = "commit_num";
+
+/// The most of `commit_num` read. libsemanage writes a decimal `int`
+/// (`"%d"`); the cap only bounds a file that is not one. The bytes are
+/// compared, never parsed.
+const MAX_COMMIT_NUM_BYTES: usize = 64;
+
 /// The `modules/` entry where libsemanage records the modules turned off
 /// with `semodule -d`: one empty file per module name, whatever its
 /// priority.
@@ -492,10 +504,16 @@ pub(crate) fn modules_in_effect(
 /// a priority directory or `disabled/` is not read in full, which copy of
 /// a module is in effect, and whether it is turned off, is not known, so
 /// no custom module is recorded and a warning says they were withheld;
-/// the names in a `disabled/` that was read are still recorded. A
-/// missing store is no finding on a host without SELinux; on a host with
-/// an SELinux config it is reported, since the modules could not be read.
-/// A store with no `disabled/` has nothing disabled. Whenever the modules
+/// the names in a `disabled/` that was read are still recorded. The same
+/// holds when the store's [`COMMIT_NUM`] is missing, unreadable, or
+/// differs after the last read from what it was before the first: a
+/// commit replaced the store part way through, and reads that all
+/// succeeded may mix two generations. No lock is taken. A missing store
+/// is no finding on a host without SELinux; on a host with an SELinux
+/// config it is reported, since the modules could not be read. A store
+/// whose listing names no `disabled/` has nothing disabled; one it names
+/// and a read then does not find was removed by a commit, and is not
+/// read in full. Whenever the modules
 /// were not read, `module_inventory` says so, so that a fleet merge does
 /// not read the host as one with no custom module.
 ///
@@ -509,6 +527,8 @@ fn collect_custom_modules(
     store: &PolicyStore,
 ) {
     let label = PolicyStore::LABEL;
+    let commit_num = store.join(COMMIT_NUM);
+    let generation = exec.read_file_bytes(&commit_num, MAX_COMMIT_NUM_BYTES);
     let modules_dir = store.join("modules");
     let dirs = match exec.read_dir_strict(&modules_dir) {
         Ok(dirs) => dirs,
@@ -545,10 +565,13 @@ fn collect_custom_modules(
         }
     }
 
-    let disabled: Option<BTreeSet<String>> =
+    // A `disabled/` the listing did not name is none; one it named and a
+    // read does not find was taken away since, by a store commit.
+    let disabled: Option<BTreeSet<String>> = if !dirs.iter().any(|d| d == DISABLED_DIR) {
+        Some(BTreeSet::new())
+    } else {
         match exec.read_dir_strict(&modules_dir.join(DISABLED_DIR)) {
             Ok(names) => Some(names.into_iter().collect()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
             Err(e) => {
                 warnings.push(selinux_warning(format!(
                     "SELinux disabled policy modules not read: modules/{DISABLED_DIR}/ in \
@@ -557,7 +580,16 @@ fn collect_custom_modules(
                 )));
                 None
             }
-        };
+        }
+    };
+
+    let generation = match generation {
+        Ok(generation) => Some(generation),
+        Err(e) => {
+            warnings.push(commit_num_warning(&e));
+            None
+        }
+    };
 
     let local_copy = |name: &str| {
         entries.iter().any(|(priority, entry)| {
@@ -579,14 +611,12 @@ fn collect_custom_modules(
     }
 
     // Without every priority directory, a lower copy can read as the one
-    // in effect; without `disabled/`, a module turned off can read as on.
-    // Either way no module's status is known, so none is recorded.
-    let Some(disabled) = disabled.filter(|_| every_priority_read) else {
-        warnings.push(selinux_warning(format!(
-            "SELinux custom policy modules withheld: the module inventory of {label} was not \
-             read in full, so which modules are in effect is not known"
-        )));
-        section.module_inventory = ModuleInventory::Incomplete;
+    // in effect; without `disabled/`, a module turned off can read as on;
+    // without the generation, the reads may span a commit. Either way no
+    // module's status is known, so none is recorded.
+    let (Some(disabled), Some(generation)) = (disabled.filter(|_| every_priority_read), generation)
+    else {
+        withhold_custom_modules(section, warnings);
         return;
     };
 
@@ -601,7 +631,7 @@ fn collect_custom_modules(
         }
     }
 
-    section.custom_modules = effect
+    let custom_modules: Vec<LocalModule> = effect
         .in_effect
         .into_iter()
         .filter(|(name, priority)| {
@@ -633,6 +663,45 @@ fn collect_custom_modules(
             }
         })
         .collect();
+
+    // Every read since the first of `commit_num` saw one generation only
+    // if it is unchanged now.
+    match exec.read_file_bytes(&commit_num, MAX_COMMIT_NUM_BYTES) {
+        Ok(after) if after == generation => section.custom_modules = custom_modules,
+        Ok(_) => {
+            warnings.push(selinux_warning(format!(
+                "SELinux custom policy modules not read: {label} was committed to while they \
+                 were read"
+            )));
+            withhold_custom_modules(section, warnings);
+        }
+        Err(e) => {
+            warnings.push(commit_num_warning(&e));
+            withhold_custom_modules(section, warnings);
+        }
+    }
+}
+
+/// Record that the store's custom modules are not known: none is
+/// recorded, the inventory is incomplete, and a warning says why.
+fn withhold_custom_modules(section: &mut SelinuxSection, warnings: &mut Vec<Warning>) {
+    section.custom_modules.clear();
+    section.module_inventory = ModuleInventory::Incomplete;
+    warnings.push(selinux_warning(format!(
+        "SELinux custom policy modules withheld: the module inventory of {} was not read in \
+         full, so which modules are in effect is not known",
+        PolicyStore::LABEL
+    )));
+}
+
+/// The warning for a store's `commit_num` that could not be read, naming
+/// the error by its kind only.
+fn commit_num_warning(e: &std::io::Error) -> Warning {
+    selinux_warning(format!(
+        "SELinux custom policy modules not read: {COMMIT_NUM} in {}: {}",
+        PolicyStore::LABEL,
+        e.kind()
+    ))
 }
 
 /// The magic number every bzip2 stream starts with. libsemanage
@@ -1496,7 +1565,8 @@ mod tests {
             }
         }
         for (dir, entries) in priorities {
-            exec = exec.with_dir(&dir, entries);
+            let commit_num = dir.replace("/modules", "/commit_num");
+            exec = exec.with_dir(&dir, entries).with_file(&commit_num, "7");
         }
         exec
     }
@@ -1867,6 +1937,93 @@ mod tests {
         }
     }
 
+    /// The walk reads the store in many steps, and a `semodule`
+    /// transaction can replace the active store between two of them, so
+    /// every read can succeed and still mix two store generations. The
+    /// store's `commit_num`, which libsemanage rewrites at every commit, is
+    /// read before and after: changed, missing or unreadable, the custom
+    /// modules are withheld. A `disabled/` the listing named and a later
+    /// read did not find was removed in the same way, so it is a read
+    /// failure, not "nothing disabled".
+    #[test]
+    fn a_store_changed_during_the_walk_withholds_custom_modules() {
+        let var = "/var/lib/selinux";
+        let active = "/var/lib/selinux/targeted/active";
+        let commit_num = format!("{active}/commit_num");
+        let label = PolicyStore::LABEL;
+        let withheld = format!(
+            "SELinux custom policy modules withheld: the module inventory of {label} was not \
+             read in full, so which modules are in effect is not known"
+        );
+        let layout: &[(&str, &str, &[&str])] =
+            &[(var, "400", &["myapp"]), (var, "disabled", &["gone"])];
+        let host = || module_host("targeted", None, layout);
+        let cases = [
+            (
+                "committed during the walk",
+                host().with_file_rewritten_after_read(&commit_num, "8"),
+                format!(
+                    "SELinux custom policy modules not read: {label} was committed to while \
+                     they were read"
+                ),
+            ),
+            (
+                "no commit_num",
+                host().with_file_error(&commit_num, std::io::ErrorKind::NotFound),
+                format!(
+                    "SELinux custom policy modules not read: commit_num in {label}: entity not found"
+                ),
+            ),
+            (
+                "commit_num unreadable",
+                host().with_file_error(&commit_num, std::io::ErrorKind::PermissionDenied),
+                format!(
+                    "SELinux custom policy modules not read: commit_num in {label}: \
+                     permission denied"
+                ),
+            ),
+            (
+                "disabled/ listed, then gone",
+                host().with_dir_error(
+                    &format!("{active}/modules/disabled"),
+                    std::io::ErrorKind::NotFound,
+                ),
+                format!(
+                    "SELinux disabled policy modules not read: modules/disabled/ in {label}: \
+                     entity not found"
+                ),
+            ),
+        ];
+        for (case, exec, why) in cases {
+            let (section, warnings) = inspect_with(&exec);
+            assert!(
+                section.custom_modules.is_empty(),
+                "{case}: {:?}",
+                module_names(&section)
+            );
+            assert_eq!(
+                section.module_inventory,
+                ModuleInventory::Incomplete,
+                "{case}"
+            );
+            let messages: Vec<&str> = warnings.iter().map(|w| w.message.as_str()).collect();
+            assert!(messages.contains(&why.as_str()), "{case}: {messages:?}");
+            assert!(
+                messages.contains(&withheld.as_str()),
+                "{case}: {messages:?}"
+            );
+        }
+
+        // One generation from start to end: `myapp` is recorded.
+        let (section, warnings) = inspect_with(&host());
+        assert_eq!(module_names(&section), ["myapp"]);
+        assert_eq!(section.module_inventory, ModuleInventory::Complete);
+        assert!(
+            !warnings.iter().any(|w| w.message.contains("modules")),
+            "{warnings:?}"
+        );
+    }
+
     // ---- Test 7d: the configured store path reaches no warning ----
 
     /// The store's path comes from `semanage.conf` and `/etc/selinux/config`,
@@ -1895,18 +2052,22 @@ mod tests {
             .with_file("/etc/selinux/semanage.conf", &conf);
         // One that is there, with a priority directory, disabled/ and a
         // booleans.local line that do not read.
-        let unreadable = module_host("targeted", Some(&conf), &[(&root, "400", &["myapp"])])
-            .with_file("/etc/selinux/config", &config)
-            .with_dir(&store, vec!["modules", "booleans.local"])
-            .with_file(&format!("{store}/booleans.local"), "virt_use_nfs=maybe\n")
-            .with_dir_iteration_error(
-                &format!("{store}/modules/400"),
-                std::io::ErrorKind::PermissionDenied,
-            )
-            .with_dir_error(
-                &format!("{store}/modules/disabled"),
-                std::io::ErrorKind::PermissionDenied,
-            );
+        let unreadable = module_host(
+            "targeted",
+            Some(&conf),
+            &[(&root, "400", &["myapp"]), (&root, "disabled", &[])],
+        )
+        .with_file("/etc/selinux/config", &config)
+        .with_dir(&store, vec!["modules", "booleans.local"])
+        .with_file(&format!("{store}/booleans.local"), "virt_use_nfs=maybe\n")
+        .with_dir_iteration_error(
+            &format!("{store}/modules/400"),
+            std::io::ErrorKind::PermissionDenied,
+        )
+        .with_dir_error(
+            &format!("{store}/modules/disabled"),
+            std::io::ErrorKind::PermissionDenied,
+        );
         let cases = [
             (
                 "missing",

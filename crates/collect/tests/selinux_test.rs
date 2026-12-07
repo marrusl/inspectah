@@ -117,6 +117,7 @@ fn full_mock() -> MockExecutor {
             vec!["myapp", "custom_ports"],
         )
         .with_dir("/var/lib/selinux/targeted/active/modules/disabled", vec![])
+        .with_file("/var/lib/selinux/targeted/active/commit_num", "7")
         .with_file_bytes(
             "/var/lib/selinux/targeted/active/modules/400/myapp/cil",
             MYAPP_CIL_BZ2,
@@ -288,6 +289,7 @@ fn policy_type_after_blanks_selects_its_store() {
             .with_dir(MLS_MODULES, vec!["400"])
             .with_dir(&format!("{MLS_MODULES}/400"), vec!["mls_local"])
             .with_file(&format!("{MLS_MODULES}/400/mls_local/cil"), "")
+            .with_file("/var/lib/selinux/mls/active/commit_num", "7")
             .with_dir(TARGETED_MODULES, vec!["400"])
             .with_dir(&format!("{TARGETED_MODULES}/400"), vec!["targeted_local"]);
         let (section, warnings) = inspect(&exec);
@@ -1047,10 +1049,12 @@ fn policy_store_forms_and_order() {
 /// `modules/disabled/`. No `semanage` runs: every command answers 127.
 fn store_host(modules: &[(&str, &str, &[u8])], disabled: &[&str]) -> MockExecutor {
     let modules_dir = format!("{STORE}/modules");
-    let mut exec = MockExecutor::new().with_file(
-        "/etc/selinux/config",
-        "SELINUX=enforcing\nSELINUXTYPE=targeted\n",
-    );
+    let mut exec = MockExecutor::new()
+        .with_file(
+            "/etc/selinux/config",
+            "SELINUX=enforcing\nSELINUXTYPE=targeted\n",
+        )
+        .with_file(&format!("{STORE}/commit_num"), "7");
     let mut dirs: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
     for (priority, name, cil) in modules {
         dirs.entry(priority.to_string()).or_default().push(name);

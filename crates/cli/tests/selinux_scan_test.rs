@@ -58,6 +58,7 @@ fn selinux_host() -> SysctlHost {
     host.file(&format!("{STORE}/modules/disabled/apache"), "")
         .file(&format!("{STORE}/modules/disabled/oldapp"), "")
         .file(&format!("{STORE}/booleans.local"), BOOLEANS_LOCAL)
+        .file(&format!("{STORE}/commit_num"), "7")
         .file("/sys/fs/selinux/booleans/container_manage_cgroup", "1 1\n")
 }
 
@@ -269,6 +270,7 @@ fn fleet_host(hostname: &str, local: &str) -> InspectionSnapshot {
                 "SELINUX=enforcing\nSELINUXTYPE=targeted\n",
             )
             .file(&format!("{STORE}/modules/400/myapp/cil"), "")
+            .file(&format!("{STORE}/commit_num"), "7")
             .file(&format!("{STORE}/booleans.local"), local),
     ))
 }
