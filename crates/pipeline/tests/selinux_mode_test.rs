@@ -35,8 +35,8 @@ const PERMISSIVE_PARAGRAPH: &[&str] = &[
     "# Enforcing is the default on RHEL and Fedora. Permissive logs what SELinux",
     "# would deny and allows it, so an application that needs a denied access",
     "# keeps working. To return to enforcing, run the workload on this image and",
-    "# list its denials with `ausearch -m AVC -ts boot` (audit package) or",
-    "# `journalctl -b -g 'avc: +denied'`. Fix each with a boolean, a file",
+    "# list its denials with `ausearch -m AVC -ts boot` (audit package).",
+    "# Fix each with a boolean, a file",
     "# context or a policy module, then delete the sed line below and rebuild.",
     "# That reaches only hosts that have not edited their own /etc/selinux/config",
     "# or set enforcing=0 themselves, so check getenforce after the reboot.",
@@ -522,6 +522,15 @@ fn mode_table() {
         let label = row.label;
         let show = security.join("\n");
 
+        if let Some(line) = security
+            .iter()
+            .find(|l| l.starts_with('#') && l.contains("journalctl"))
+        {
+            failures.push(format!(
+                "{label}: journalctl finds no AVC while auditd runs: {line:?}"
+            ));
+        }
+
         let seds: Vec<&String> = security.iter().filter(|l| l.contains("sed -i")).collect();
         match row.sed {
             Some(word) => {
@@ -605,6 +614,9 @@ fn mode_table() {
             if audit.contains(text) {
                 failures.push(format!("{label}: audit holds {text:?}:\n{audit}"));
             }
+        }
+        if audit.contains("journalctl") {
+            failures.push(format!("{label}: audit names journalctl:\n{audit}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
