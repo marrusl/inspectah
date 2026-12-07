@@ -97,19 +97,47 @@ fn text(snap: &InspectionSnapshot) -> String {
     section(snap).join("\n")
 }
 
-/// The commands of the section's one `RUN`, in order; panics on a second
-/// `RUN` in the section.
+/// The commands the section runs, in order: the mode `sed`, a `RUN` of
+/// its own, then the one policy `RUN` split at its `&&`s. Panics on any
+/// other `RUN`, and on a `sed` that is not alone in the first one.
 fn commands(snap: &InspectionSnapshot) -> Vec<String> {
     let runs = sel::run_instructions(&section(snap));
-    assert!(runs.len() <= 1, "more than one RUN:\n{}", text(snap));
-    runs.first()
-        .map(|run| {
+    let (mode, policy) = match runs.split_first() {
+        Some((first, rest)) if first.command.starts_with(MODE_SED_PREFIX) => (Some(first), rest),
+        _ => (None, runs.as_slice()),
+    };
+    if let Some(mode) = mode {
+        assert!(
+            !mode.command.contains("&&"),
+            "the mode sed shares its RUN:\n{}",
+            text(snap)
+        );
+    }
+    assert!(
+        policy.len() <= 1,
+        "more than one policy RUN:\n{}",
+        text(snap)
+    );
+    mode.iter()
+        .map(|run| run.command.trim().to_string())
+        .chain(policy.iter().flat_map(|run| {
             run.command
                 .split(" && ")
                 .map(|c| c.trim().to_string())
-                .collect()
-        })
-        .unwrap_or_default()
+                .collect::<Vec<_>>()
+        }))
+        .collect()
+}
+
+/// How the mode `sed` begins.
+const MODE_SED_PREFIX: &str = "sed -i 's/^SELINUX=";
+
+/// The index of the policy `RUN`'s first line: the first `RUN` that is not
+/// the mode `sed`.
+fn policy_run_at(lines: &[String]) -> Option<usize> {
+    lines
+        .iter()
+        .position(|l| l.starts_with("RUN ") && !l.starts_with(&format!("RUN {MODE_SED_PREFIX}")))
 }
 
 fn lines_contain(lines: &[String], expected: &[&str]) -> bool {
@@ -733,18 +761,22 @@ fn policy_run_order() {
         text(&snap)
     );
     let lines = section(&snap);
-    let run_at = lines
-        .iter()
-        .position(|l| l.starts_with("RUN "))
-        .expect("a RUN");
+    let run_at = policy_run_at(&lines).expect("a policy RUN");
     assert_eq!(lines[run_at - 1], MODULES_COPY, "{}", text(&snap));
+    let sed_at = lines
+        .iter()
+        .position(|l| l.starts_with(&format!("RUN {MODE_SED_PREFIX}")))
+        .expect("the mode sed's RUN");
     assert!(
-        lines[..run_at - 1].iter().all(|l| l.starts_with('#')),
-        "one comment block, then the COPY and the RUN:\n{}",
+        lines[..run_at - 1]
+            .iter()
+            .enumerate()
+            .all(|(i, l)| i == sed_at || l.starts_with('#')),
+        "the mode comments and their sed, the policy comments, then the COPY and the RUN:\n{}",
         text(&snap)
     );
-    // The teaching comments in § 7.3's order: mode, local policy, `/srv`,
-    // permissive domains.
+    // The teaching comments in § 7.3's order: mode and its sed, local
+    // policy, `/srv`, permissive domains.
     let at = |needle: &str| {
         lines
             .iter()
@@ -753,6 +785,7 @@ fn policy_run_order() {
     };
     let order = [
         at("# SELinux mode: the source host booted permissive"),
+        at(&format!("RUN {MODE_SED_PREFIX}")),
         at("# SELinux settings from the source host"),
         at("# /srv is a link to /var/srv on this base"),
         at("# rhcd_t ran permissive on the source host"),
@@ -996,12 +1029,9 @@ fn modules_staged_and_loaded() {
         "{}",
         text(&snap)
     );
-    // The one COPY sits directly before the RUN.
+    // The one COPY sits directly before the policy RUN.
     let lines = section(&snap);
-    let run_at = lines
-        .iter()
-        .position(|l| l.starts_with("RUN "))
-        .expect("a RUN");
+    let run_at = policy_run_at(&lines).expect("a policy RUN");
     assert_eq!(lines[run_at - 1], MODULES_COPY, "{}", text(&snap));
     assert_eq!(
         lines.iter().filter(|l| l.starts_with("COPY ")).count(),

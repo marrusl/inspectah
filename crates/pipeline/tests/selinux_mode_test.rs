@@ -15,10 +15,14 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::os::OsRelease;
-use inspectah_core::types::selinux::{HostSelinuxMode, SelinuxMode, SelinuxModes, SelinuxSection};
+use inspectah_core::types::selinux::{
+    HostSelinuxMode, SelinuxBoolean, SelinuxMode, SelinuxModes, SelinuxSection,
+};
 use inspectah_pipeline::render::configtree::{owed_kernel_arguments, unwritable_kernel_arguments};
 use inspectah_pipeline::render::render_all;
 use tempfile::TempDir;
+
+use crate::selinux_support as sel;
 
 use Recovery::{DeleteSed, EditSed};
 use SelinuxMode::{Disabled, Enforcing, Permissive};
@@ -64,7 +68,7 @@ const ENFORCING_0_SENTENCE: &str =
 const SELINUX_0_SENTENCE: &str =
     "# The host set selinux=0 on its kernel command line; this image does not carry it.";
 
-/// The `RUN` the mode line is in until the policy `RUN` takes it in.
+/// The mode `sed`'s own `RUN`, ahead of the policy `RUN`.
 fn sed_run(word: &str) -> String {
     format!("RUN sed -i 's/^SELINUX=.*/SELINUX={word}/' /etc/selinux/config")
 }
@@ -617,6 +621,73 @@ fn mode_table() {
         }
         if audit.contains("journalctl") {
             failures.push(format!("{label}: audit names journalctl:\n{audit}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// What the mode `sed` edits; a line holding it is the `sed` line the
+/// permissive paragraph says to delete.
+const SED_PATTERN: &str = "s/^SELINUX=";
+
+/// Every mode-table row that writes a `sed`, with a boolean the policy
+/// `RUN` sets: deleting the `sed` line, as the permissive paragraph says,
+/// leaves a Containerfile whose instructions all parse, with the policy
+/// `RUN` intact.
+#[test]
+fn deleting_the_sed_line_leaves_a_valid_containerfile() {
+    let mut failures = Vec::new();
+    for row in mode_rows().into_iter().filter(|row| row.sed.is_some()) {
+        let mut snap = snapshot(
+            SelinuxModes::Host(row.host.clone()),
+            row.cmdline,
+            base_selinux(row.base),
+        );
+        snap.selinux
+            .as_mut()
+            .expect("a SELinux section")
+            .boolean_overrides = vec![SelinuxBoolean {
+            name: "httpd_can_network_connect".into(),
+            value: true,
+        }];
+        let label = row.label;
+        let containerfile = Export::of(&snap).containerfile();
+        let deleted: Vec<&str> = containerfile
+            .lines()
+            .filter(|l| !l.contains(SED_PATTERN))
+            .collect();
+        if deleted.len() + 1 != containerfile.lines().count() {
+            failures.push(format!("{label}: want one sed line:\n{containerfile}"));
+            continue;
+        }
+        for pair in deleted.windows(2) {
+            if pair[1].trim_start().starts_with("&&") && !pair[0].ends_with('\\') {
+                failures.push(format!(
+                    "{label}: {:?} continues no instruction:\n{}",
+                    pair[1],
+                    deleted.join("\n")
+                ));
+            }
+        }
+        if deleted.last().is_some_and(|l| l.ends_with('\\')) {
+            failures.push(format!("{label}: the Containerfile ends in a continuation"));
+        }
+        let edited = deleted.join("\n") + "\n";
+        let parsed = std::panic::catch_unwind(|| {
+            sel::run_instructions(&sel::selinux_block(&edited))
+                .into_iter()
+                .map(|run| run.command)
+                .collect::<Vec<_>>()
+        });
+        match parsed {
+            Ok(runs) => {
+                if runs != ["setsebool -P httpd_can_network_connect=on"] {
+                    failures.push(format!("{label}: SELinux RUNs left {runs:?}"));
+                }
+            }
+            Err(_) => failures.push(format!(
+                "{label}: the SELinux section does not parse:\n{edited}"
+            )),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

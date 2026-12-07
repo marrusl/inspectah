@@ -2,7 +2,8 @@
 //!
 //! The scan reads the base image's SELinux store as well as the host's,
 //! so the render decides everything once and writes plain lines: the
-//! image's mode ([`mode_lines`]), then one policy `RUN` ([`policy_run`])
+//! image's mode ([`mode_lines`]), its `sed` a `RUN` of its own, then one
+//! policy `RUN` ([`policy_run`])
 //! holding the host's modules, booleans, file contexts, port labels and
 //! permissive domains that the base does not already hold. The module
 //! files the `RUN` loads are staged by [`write_selinux_modules`]. The two cases a plain line
@@ -121,9 +122,11 @@ pub fn base_kernel_args_decide(snap: &InspectionSnapshot) -> bool {
 pub struct ModeLines {
     /// Comment lines, each one line of output.
     pub comments: Vec<String>,
-    /// `sed -i 's/^SELINUX=.*/SELINUX=<word>/' /etc/selinux/config`, the
-    /// first command of the policy `RUN`; `None` when the image keeps the
-    /// base's mode or the base already sets the word.
+    /// `sed -i 's/^SELINUX=.*/SELINUX=<word>/' /etc/selinux/config`, a
+    /// `RUN` of its own ahead of the policy `RUN`, so that deleting its one
+    /// line, as the permissive paragraph says, leaves a valid Containerfile;
+    /// `None` when the image keeps the base's mode or the base already sets
+    /// the word.
     pub sed: Option<String>,
 }
 
@@ -610,11 +613,16 @@ const BASE_LABEL_COMMENT: [&str; 3] = [
     "# matchpathcon.",
 ];
 
-/// The Containerfile lines the SELinux settings take: the comments above
-/// the policy `RUN`, its `COPY`, and its commands in § 7.2's order.
+/// The Containerfile lines the SELinux settings take: the mode lines,
+/// then the comments above the policy `RUN`, its `COPY`, and its commands
+/// in § 7.2's order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PolicyRun {
-    /// Comment lines, each one line of output: the mode, the local policy
+    /// The mode's comments and its `sed`, written first. The `sed` changes
+    /// no policy store, so it is a `RUN` of its own rather than part of the
+    /// policy `RUN`.
+    pub mode: ModeLines,
+    /// Comment lines, each one line of output: the local policy
     /// paragraph, the `/srv` and permissive-domain sentences, then the
     /// hazards, the base-label comment and every FIXME.
     pub comments: Vec<String>,
@@ -874,16 +882,16 @@ fn module_collision(
     std::io::Error::new(std::io::ErrorKind::AlreadyExists, message)
 }
 
-/// The policy `RUN` for this snapshot and base (§ 7.2): the mode `sed`
-/// first, then modules, booleans, equivalences, label rules, port labels
-/// and permissive domains, each part only when it has something to say,
-/// with the comments § 7.3 puts above it and the module files' `COPY`
-/// directly before it.
+/// The policy `RUN` for this snapshot and base (§ 7.2), after the mode
+/// lines: modules, booleans, equivalences, label rules, port labels and
+/// permissive domains, each part only when it has something to say, with
+/// the comments § 7.3 puts above it and the module files' `COPY` directly
+/// before it.
 pub fn policy_run(snap: &InspectionSnapshot) -> PolicyRun {
     let mode = mode_lines(snap, image_mode(snap));
     let policy = local_policy(snap);
 
-    let mut comments = mode.comments;
+    let mut comments = Vec::new();
     if policy.carries_settings() {
         comments.extend(LOCAL_POLICY_PARAGRAPH.map(String::from));
     }
@@ -904,7 +912,7 @@ pub fn policy_run(snap: &InspectionSnapshot) -> PolicyRun {
     comments.extend(policy.module_sentences);
     comments.extend(policy.notes);
 
-    let mut commands: Vec<String> = mode.sed.into_iter().collect();
+    let mut commands: Vec<String> = Vec::new();
     let copy = (!policy.modules.is_empty()).then(|| {
         let files: Vec<String> = policy
             .modules
@@ -929,6 +937,7 @@ pub fn policy_run(snap: &InspectionSnapshot) -> PolicyRun {
     );
 
     PolicyRun {
+        mode,
         comments,
         copy,
         commands,

@@ -2682,12 +2682,16 @@ pub(crate) fn port_label_renders(pl: &inspectah_core::types::selinux::SelinuxPor
         && super::selinux::bare_token_fault(&pl.label_type).is_none()
 }
 
-/// The Security & Access Control section: one comment block, then the
+/// The Security & Access Control section: the mode comments and the mode
+/// `sed` as a `RUN` of its own, then the policy's comment block and the
 /// policy `RUN` (SELinux mode and policy spec § 7.2), each command on its
-/// own line.
+/// own line. The `sed` stands alone so that deleting its line, as the mode
+/// comment says, leaves a valid Containerfile.
 fn selinux_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
     let run = super::selinux::policy_run(snap);
-    let mut body = run.comments;
+    let mut body = run.mode.comments;
+    body.extend(run.mode.sed.map(|sed| format!("RUN {sed}")));
+    body.extend(run.comments);
     if snap
         .selinux
         .as_ref()
