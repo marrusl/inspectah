@@ -219,7 +219,11 @@ Measured on real hosts, 2026-12-06 (RHEL 9.8 and 10.2):
   `journalctl -b -g 'avc: +denied'` finds nothing on either base, so the comment
   names `ausearch -m AVC -ts boot` only.
 - **Data moved from a `selinux=0` root reads `default_t`, not `unlabeled_t`,**
-  until `restorecon -RF` relabels it.
+  until `restorecon -RF` relabels it. `bootc install to-existing-root`
+  (1.16.4) labels every file without a label on the old root filesystem
+  as its last step, looking each up as `/./<path>`, which the policy maps
+  to `default_t`; files on other filesystems or written after the install
+  stay unlabeled (measured 2026-12-07).
 - **`/.autorelabel` cannot be created on the image:** the root is a read-only
   composefs mount, so the stock autorelabel service's failure is swallowed.
   `restorecon` works on `/etc` and `/var`.

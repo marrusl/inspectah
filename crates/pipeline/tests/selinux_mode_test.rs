@@ -52,12 +52,12 @@ const DISABLED_PARAGRAPH: &[&str] = &[
     "# SELinux mode: the source host booted with SELinux disabled. This image",
     "# boots permissive instead. Never set it to disabled: bootc then stores the",
     "# image's own files without labels, and a host cannot relabel /usr.",
-    "# Files written while SELinux was off have no labels. Relabel data you bring",
-    "# from that host, under /var or restored from backup, while this image runs",
-    "# permissive: restorecon -RF /var, or only the restored paths. Touching",
-    "# /.autorelabel does not work here; the root filesystem is read-only. The",
-    "# longer the host ran disabled, the more there is to relabel, and returning",
-    "# to enforcing may not be practical.",
+    "# Files written while SELinux was off have no label, or the wrong one",
+    "# (default_t). Relabel data you bring from that host, under /var or restored",
+    "# from backup, while this image runs permissive: restorecon -RF /var, or",
+    "# only the restored paths. Touching /.autorelabel does not work here; the",
+    "# root filesystem is read-only. The longer the host ran disabled, the more",
+    "# there is to relabel, and returning to enforcing may not be practical.",
 ];
 
 /// § 7.3's kernel-argument sentence for a host booted with `enforcing=0`.

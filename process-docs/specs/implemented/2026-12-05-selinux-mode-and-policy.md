@@ -61,7 +61,7 @@ This spec lands in the same release and the same schema change (§ 6.4). It take
 1. **Teach, don't carry, the mode.** When inspectah must pick a mode for a host that was not enforcing, it picks permissive: "if you have to make a bad decision, make it permissive". Permissive beats enforcing, which breaks things, and disabled (Mark Russell, 2026-12-04).
 2. **A host that was not enforcing gets an image that boots permissive**: a live line, not a commented one, with a comment that teaches how to find denials and return to enforcing (Mark Russell, 2026-12-05).
 3. **Enforcing is the default on RHEL and Fedora**; the teaching comment says so, rather than "the RHEL default" (Mark Russell, 2026-12-05).
-4. **Disabled hosts:** inspectah says plainly that data written while SELinux was off is unlabeled and may need a relabel, and that depending on how long it was off, returning to enforcing may not be practical (Mark Russell, 2026-12-04).
+4. **Disabled hosts:** inspectah says plainly that data written while SELinux was off has no label or the wrong one (`default_t`) and may need a relabel, and that depending on how long it was off, returning to enforcing may not be practical (Mark Russell, 2026-12-04).
 5. **A domain made permissive on the host (`semanage permissive -a`) is carried** as a live `semanage permissive -a <type>` line (Mark Russell, 2026-12-05).
 6. **Approach A.** The scan reads the base image's SELinux local store and the render writes plain lines; `selinux/apply-file-contexts.sh` is removed. Settings the base already holds are not rendered. The two silent hazards (§ 3) are decided at render time and written as a comment instead of the line (Mark Russell, 2026-12-05). This supersedes the approved spec's proposal L and the script parts of its § 7.7, and does its § 14.4 follow-up (§ 2).
 7. **Hand-built policy modules are carried.** The scan copies each local module's CIL from the host's policy store into the build context, and the Containerfile loads it with `semodule -i`. A module that does not fit the target policy fails the build loudly at that line (Mark Russell, 2026-12-05).
@@ -412,12 +412,12 @@ When the host's mode came from a kernel argument, one more sentence: "The host s
 # SELinux mode: the source host booted with SELinux disabled. This image
 # boots permissive instead. Never set it to disabled: bootc then stores the
 # image's own files without labels, and a host cannot relabel /usr.
-# Files written while SELinux was off have no labels. Relabel data you bring
-# from that host, under /var or restored from backup, while this image runs
-# permissive: restorecon -RF /var, or only the restored paths. Touching
-# /.autorelabel does not work here; the root filesystem is read-only. The
-# longer the host ran disabled, the more there is to relabel, and returning
-# to enforcing may not be practical.
+# Files written while SELinux was off have no label, or the wrong one
+# (default_t). Relabel data you bring from that host, under /var or restored
+# from backup, while this image runs permissive: restorecon -RF /var, or
+# only the restored paths. Touching /.autorelabel does not work here; the
+# root filesystem is read-only. The longer the host ran disabled, the more
+# there is to relabel, and returning to enforcing may not be practical.
 ```
 
 followed by the permissive paragraph from "Enforcing is the default".
@@ -525,7 +525,7 @@ With `podman run --network none` in `rhel10/rhel-bootc:latest`, and in `rhel9/rh
 
 ### 9.3 Real build and boot
 
-On the RHEL 9 and 10 VMs: a host set permissive in its config, scanned, built and installed with `bootc install to-existing-root`, boots with `getenforce` `Permissive`, and both denial commands of the comment show an AVC from a planted denial; deleting the `sed` line and switching gives `Enforcing`, and on a host whose `/etc/selinux/config` was edited locally stays `Permissive`, as the comment says. A host booted with `selinux=0`: after install, data restored into `/var` shows `unlabeled_t` until `restorecon -RF` and correct labels after, and `/.autorelabel` cannot be created. A ports-only RHEL 9 host without `semanage` reports its port label. These settle the source-read rows of § 3 before the comments ship.
+On the RHEL 9 and 10 VMs: a host set permissive in its config, scanned, built and installed with `bootc install to-existing-root`, boots with `getenforce` `Permissive`, and both denial commands of the comment show an AVC from a planted denial; deleting the `sed` line and switching gives `Enforcing`, and on a host whose `/etc/selinux/config` was edited locally stays `Permissive`, as the comment says. A host booted with `selinux=0`: after install, files that were on the old root filesystem read `default_t` (`bootc install to-existing-root` labels them so), files written after the install or on another filesystem read `unlabeled_t`, both until `restorecon -RF` and correct labels after, and `/.autorelabel` cannot be created. A ports-only RHEL 9 host without `semanage` reports its port label. These settle the source-read rows of § 3 before the comments ship.
 
 ## 10. Backlog items
 
