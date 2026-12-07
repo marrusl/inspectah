@@ -685,7 +685,9 @@ cannot be included, so there is no clamp pass.
 
 `/etc/fstab` and `/etc/crypttab` are never config rows:
 `ConfigCollector::admit` and `admit_advisory` refuse storage's files on
-every branch (`fstab_and_crypttab_are_never_config_rows`), and every
+every branch (`fstab_and_crypttab_are_never_config_rows`), as they refuse
+every other section's claimed file (the account databases,
+`/etc/selinux/config`, `/etc/locale.conf`), and every
 fstab entry is `Informational` from the storage collector. Refine has no
 pass for them.
 

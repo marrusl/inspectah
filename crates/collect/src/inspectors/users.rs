@@ -41,8 +41,9 @@ const GSHADOW_PATH: &str = "/etc/gshadow";
 const SUBUID_PATH: &str = "/etc/subuid";
 const SUBGID_PATH: &str = "/etc/subgid";
 
-/// The files under `/etc` this section claims. The config inspector's
-/// `%ghost` branch leaves them to it and never copies them.
+/// The files under `/etc` this section claims. The config inspector
+/// records none of them on any branch, whatever the file's rpm state, so
+/// no export copies a host's account database into the image.
 pub(crate) const OWNED_ETC_FILES: &[&str] = &[
     PASSWD_PATH,
     SHADOW_PATH,

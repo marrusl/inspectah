@@ -100,6 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Kernel arguments in `kargs.d` keep the next one apart**: an argument the host wrote last with an unclosed quote, such as `audit="1`, was copied as written, so the argument bootc puts after it became part of its value. It is now written closed, and one whose value no spelling can close is left out, with a notice counting it.
 - **Excluding an SELinux port label takes it out of the export**: a port label's switch in fleet refine, and "Exclude all" on SELinux, were accepted but changed nothing, so the `semanage port` command still reached the Containerfile. Port labels, compose files, module streams and version locks now follow their switch, and refine refuses a request naming one the snapshot lacks.
 
+- **Account files and `/etc/locale.conf` are no longer copied into the image**: a host's edited `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`, `/etc/subuid` or `/etc/subgid` was copied whole as a configuration file, replacing the base image's accounts. The users and groups section carries the host's local users and groups instead. An edited `/etc/locale.conf` is no longer copied either, so the image keeps the base's locale.
+
 ### Security
 - **Unmanaged file hashes no longer reveal redacted secrets**: with `--include-unmanaged`, the snapshot kept a SHA-256 of each file as read on the host, so anyone who knew the rest of a redacted or withheld file could test guesses of its secret. The hash now covers only the copy the export ships. Snapshots and tarballs from earlier releases may hold such a hash: treat them as sensitive and re-scan the host.
 

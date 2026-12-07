@@ -59,13 +59,21 @@ path just because `rpm -Va` named it.
     constant or predicate, the one it reads the file by: storage's
     `FSTAB_PATH` and `CRYPTTAB_PATH`, the users section's account
     databases, the SELinux section's `SELINUX_CONFIG_PATH`, kernelboot's
-    `LOCALE_CONF_PATH`, and the repos section's `is_repo_file_path`
+    `/etc/locale.conf`, and the repos section's `is_repo_file_path`
     (a `*.repo` file directly in `/etc/yum.repos.d`, the one test
     `collect_repo_files` reads by). A nested file or another suffix there
     is general configuration: a claim wider than its reader drops a file
     from both. Add a claim there, in the owner's module, rather than a
     second list here. Storage claims `crypttab`
     but does not parse it yet, so an entry in it is recorded nowhere.
+    `OWNED_ELSEWHERE` is also the collector's admission claim
+    (`collector.rs` `is_section_file`): `admit` and `admit_advisory`
+    refuse every file in it on every branch, an edited RPM config
+    `rpm -Va` reports, an unowned file and the ostree diff included, so a
+    claim keeps the file out whatever its rpm state, not only as a ghost.
+    The stager's `owned_elsewhere` keeps the same paths in its own list
+    (the pipeline cannot read collect's constants), so a snapshot that
+    already holds such a row still never stages it.
   - `Generated`: written on the host from input the image has or writes
     again (`GHOST_GENERATED_EXACT`, `GHOST_GENERATED_PREFIX`, authselect's
     generated files), or on the unowned walk's path lists

@@ -44,6 +44,22 @@ use crate::build::extract::is_single_normal_component;
 /// zero-length unit file directly in it is a mask.
 pub(crate) const ETC_UNIT_DIR: &str = "/etc/systemd/system";
 
+/// The account databases the users and groups section claims: a host's
+/// copy would replace the base's accounts. The scan records none of them
+/// as a config row.
+const ACCOUNT_FILES: [&str; 6] = [
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/group",
+    "/etc/gshadow",
+    "/etc/subuid",
+    "/etc/subgid",
+];
+
+/// The locale file the kernel and boot section claims. The scan records
+/// it as the section's locale, never as a config row.
+const LOCALE_CONF: &str = "/etc/locale.conf";
+
 /// The provisioning service inspectah generates for flatpak applications.
 pub(crate) const FLATPAK_SERVICE: &str = "flatpak-provision.service";
 
@@ -451,11 +467,15 @@ pub fn validate_symlink_target(target: &str, _root: &str) -> Result<(), PathErro
 ///   selection as an `authselect select` line ([`super::authselect`]);
 /// - the SELinux section's [`SELINUX_CONFIG`]: the image's mode comes from
 ///   the mode lines alone ([`super::selinux::mode_lines`]), never from the
-///   host's file, even in a snapshot that holds it as a config row.
+///   host's file, even in a snapshot that holds it as a config row;
+/// - the users and groups section's [`ACCOUNT_FILES`] and the kernel and
+///   boot section's [`LOCALE_CONF`], in a snapshot that holds one as a
+///   config row: the scan claims them for their sections.
 ///
 /// A path that is not a [`Destination`] matches nothing.
 fn owned_elsewhere(snap: &InspectionSnapshot) -> HashSet<Destination> {
-    let mut paths: Vec<&str> = vec![AUTHSELECT_CONF_PATH, SELINUX_CONFIG];
+    let mut paths: Vec<&str> = vec![AUTHSELECT_CONF_PATH, SELINUX_CONFIG, LOCALE_CONF];
+    paths.extend(ACCOUNT_FILES);
     if let Some(units) = &snap.units {
         paths.extend(units.drop_ins.iter().map(|d| d.path.as_str()));
     }

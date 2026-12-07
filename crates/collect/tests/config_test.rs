@@ -570,6 +570,102 @@ fn selinux_config_is_never_a_config_row() {
     }
 }
 
+/// The account databases are the users and groups section's and
+/// `/etc/locale.conf` is the kernel and boot section's, never a
+/// configuration row, whatever the file's rpm state: copied into the image
+/// they would replace the base's accounts or disagree with what the owning
+/// section records. Each is checked as an edited RPM config `rpm -Va`
+/// reports, as a file no package owns, which the unowned walk finds, and
+/// on the ostree branch as an `/etc` file that differs from its `/usr/etc`
+/// copy. A control file beside it is collected each time.
+#[test]
+fn account_and_locale_files_are_never_config_rows() {
+    const CONTROL: &str = "/etc/app.conf";
+    let claimed: [(&str, &str); 7] = [
+        ("/etc/passwd", "admin:x:1000:1000::/home/admin:/bin/bash\n"),
+        ("/etc/shadow", "admin:!!:19000:0:99999:7:::\n"),
+        ("/etc/group", "admin:x:1000:\n"),
+        ("/etc/gshadow", "admin:!::\n"),
+        ("/etc/subuid", "admin:100000:65536\n"),
+        ("/etc/subgid", "admin:100000:65536\n"),
+        ("/etc/locale.conf", "LANG=en_GB.UTF-8\n"),
+    ];
+    let ostree_source = SourceSystem::Bootc {
+        os_release: OsRelease {
+            name: "Red Hat Enterprise Linux".into(),
+            version_id: "9.4".into(),
+            id: "rhel".into(),
+            ..Default::default()
+        },
+        booted_image: "quay.io/example/os:latest".into(),
+        staged_image: None,
+    };
+
+    for (path, content) in claimed {
+        let name = path.strip_prefix("/etc/").expect("under /etc");
+        let host = |exec: MockExecutor| {
+            exec.with_dir("/etc", vec![name, "app.conf"])
+                .with_file(path, content)
+                .with_file(CONTROL, "k=v\n")
+        };
+        let rpm_exec = host(with_ghosts(MockExecutor::new(), ""));
+        let ostree_exec = host(MockExecutor::new())
+            .with_dir("/usr/etc", vec![name])
+            .with_file(&format!("/usr{path}"), "");
+
+        for (branch, exec, source, state) in [
+            (
+                "rpm, verified",
+                &rpm_exec,
+                pkg_source(),
+                RpmState {
+                    verification_results: Some(parse_rpm_va(
+                        &format!("S.5....T.  c {path}\n"),
+                        &[],
+                    )),
+                    owned_paths: [PathBuf::from(path)].into_iter().collect(),
+                    ..Default::default()
+                },
+            ),
+            ("rpm, unowned", &rpm_exec, pkg_source(), RpmState::default()),
+            (
+                "ostree",
+                &ostree_exec,
+                ostree_source.clone(),
+                RpmState::default(),
+            ),
+        ] {
+            let ctx = InspectionContext {
+                source_system: &source,
+                executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+                rpm_state: Some(&state),
+                baseline_data: None,
+                accounts: &inspectah_core::accounts::HostAccounts::empty(),
+                ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            };
+            let output = ConfigInspector::new()
+                .inspect(&ctx, &NullProgress)
+                .expect("the inspector succeeds");
+            let SectionData::Config(section) = &output.section else {
+                panic!("{path}, {branch}: expected a config section");
+            };
+            let paths: Vec<&str> = section.files.iter().map(|f| f.path.as_str()).collect();
+            assert!(
+                paths.contains(&CONTROL),
+                "{path}, {branch}: the control: {paths:?}"
+            );
+            assert!(
+                !paths.contains(&path),
+                "{path}, {branch}: {path} is a config row"
+            );
+            assert!(
+                section.withheld.iter().all(|w| w.path != path),
+                "{path}, {branch}: {path} is withheld"
+            );
+        }
+    }
+}
+
 /// An edited `/etc/anacrontab` with a job of its own is an ordinary
 /// modified config, included by default: the image's anacron reads it as
 /// the host's did, so the edit is carried, not held back as an advisory

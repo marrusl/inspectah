@@ -243,12 +243,14 @@ pub(crate) enum GhostClass {
 /// inspector. Every entry is that inspector's own constant, the one it
 /// reads the file by, so the claim and the read cannot drift apart. The
 /// one exception is storage's `/etc/crypttab`, which storage claims but
-/// does not parse yet.
-const OWNED_ELSEWHERE: &[(&[&str], InspectorId)] = &[
+/// does not parse yet. The collector's admission point reads the same
+/// table, so a claimed file is no config row on any branch, a `%ghost`
+/// placeholder or not.
+pub(super) const OWNED_ELSEWHERE: &[(&[&str], InspectorId)] = &[
     (storage::OWNED_ETC_FILES, InspectorId::Storage),
     (users::OWNED_ETC_FILES, InspectorId::UsersGroups),
     (selinux::OWNED_ETC_FILES, InspectorId::Selinux),
-    (&[kernelboot::LOCALE_CONF_PATH], InspectorId::KernelBoot),
+    (kernelboot::OWNED_ETC_FILES, InspectorId::KernelBoot),
 ];
 
 /// Files another section claims by a rule rather than by name, each with

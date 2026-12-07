@@ -13,6 +13,7 @@
 
 use super::admit;
 use super::classify::classify_config_path;
+use super::ghost::OWNED_ELSEWHERE;
 use super::{CaptureFailure, read_config_content};
 use inspectah_core::machine_state::{
     RuleTarget, Screened, ScreenedExecutor, classify_path, normal_path,
@@ -318,22 +319,19 @@ fn key(path: &str) -> String {
     normal_path(path).unwrap_or_else(|| path.to_string())
 }
 
-/// The files another section decides, each section's own claim: storage's
-/// `/etc/fstab` and `/etc/crypttab`, host mount state (spec § 5.3), and
-/// the SELinux section's `/etc/selinux/config`, whose mode the image's
-/// mode lines set (SELinux mode and policy spec decisions 15 and 24).
-const SECTION_FILES: [&[&str]; 2] = [
-    crate::inspectors::storage::OWNED_ETC_FILES,
-    crate::inspectors::selinux::OWNED_ETC_FILES,
-];
-
-/// Whether the candidate is one of [`SECTION_FILES`], under any spelling
-/// the branch gave: never a configuration row on any branch. Checked
-/// here, at the one admission point, so no branch can add one.
+/// Whether the candidate is a file another section decides, under any
+/// spelling the branch gave: never a configuration row on any branch.
+/// The claims are the ghost branch's [`OWNED_ELSEWHERE`], each section's
+/// own: storage's `/etc/fstab` and `/etc/crypttab`, host mount state
+/// (spec § 5.3); the users and groups section's account databases; the
+/// SELinux section's `/etc/selinux/config`, whose mode the image's mode
+/// lines set (SELinux mode and policy spec decisions 15 and 24); and the
+/// kernel and boot section's `/etc/locale.conf`. Checked here, at the
+/// one admission point, so no branch can add one.
 fn is_section_file(c: &Candidate<'_>, requested: &str) -> bool {
     [c.path, c.read, requested].iter().any(|p| {
-        SECTION_FILES
+        OWNED_ELSEWHERE
             .iter()
-            .any(|files| files.contains(&key(p).as_str()))
+            .any(|(files, _)| files.contains(&key(p).as_str()))
     })
 }

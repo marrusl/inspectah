@@ -18,9 +18,12 @@ use crate::inspectors::config::MAX_CONFIG_FILE_SIZE;
 /// The final target of a link that masks a sysctl file.
 const DEV_NULL: &str = "/dev/null";
 
-/// The locale file this inspector records the host's locale from. The
-/// config inspector's `%ghost` branch leaves it to this section.
+/// The locale file this inspector records the host's locale from.
 pub(crate) const LOCALE_CONF_PATH: &str = "/etc/locale.conf";
+
+/// The files under `/etc` this section claims. The config inspector
+/// records none of them on any branch, whatever the file's rpm state.
+pub(crate) const OWNED_ETC_FILES: &[&str] = &[LOCALE_CONF_PATH];
 
 /// Secret-like patterns in the kernel cmdline.
 const CMDLINE_SECRET_PATTERNS: &[&str] = &["password=", "key=", "secret="];
