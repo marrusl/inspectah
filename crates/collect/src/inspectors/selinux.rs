@@ -20,9 +20,14 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 /// The SELinux configuration file this inspector reads the configured
-/// mode and the policy type from. The config inspector's `%ghost` branch
-/// leaves it to this section.
+/// mode and the policy type from.
 pub(crate) const SELINUX_CONFIG_PATH: &str = "/etc/selinux/config";
+
+/// The files under `/etc` this section claims. The config inspector
+/// records none of them on any branch: the image's mode comes from the
+/// mode lines alone, never from the host's file (SELinux mode and policy
+/// spec decisions 15 and 24).
+pub(crate) const OWNED_ETC_FILES: &[&str] = &[SELINUX_CONFIG_PATH];
 
 /// The kernel command line, whose `selinux=` (read by the kernel) and
 /// `enforcing=` (read by the policy loader) override the configured mode

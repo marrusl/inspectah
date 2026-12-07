@@ -488,6 +488,88 @@ fn fstab_and_crypttab_are_never_config_rows() {
     }
 }
 
+/// `/etc/selinux/config` is the SELinux section's, never a configuration
+/// row: the image's mode comes from the mode lines alone, and the host's
+/// policy type from a FIXME (SELinux mode and policy spec decisions 15
+/// and 24). Checked as an edited RPM config `rpm -Va` reports, as a file
+/// no package owns, which the unowned walk finds, and on the ostree branch
+/// as an `/etc` file that differs from its `/usr/etc` copy. A control file
+/// beside it is collected each time.
+#[test]
+fn selinux_config_is_never_a_config_row() {
+    const SELINUX_CONFIG: &str = "/etc/selinux/config";
+    const CONTROL: &str = "/etc/app.conf";
+    const HOST_CONFIG: &str = "SELINUX=disabled\nSELINUXTYPE=mls\n";
+
+    let host = |exec: MockExecutor| {
+        exec.with_dir("/etc", vec!["selinux", "app.conf"])
+            .with_dir("/etc/selinux", vec!["config"])
+            .with_file(SELINUX_CONFIG, HOST_CONFIG)
+            .with_file(CONTROL, "k=v\n")
+    };
+    let rpm_exec = host(with_ghosts(MockExecutor::new(), ""));
+    let ostree_exec = host(MockExecutor::new())
+        .with_dir("/usr/etc", vec!["selinux"])
+        .with_dir("/usr/etc/selinux", vec!["config"])
+        .with_file(
+            "/usr/etc/selinux/config",
+            "SELINUX=enforcing\nSELINUXTYPE=targeted\n",
+        );
+    let ostree_source = SourceSystem::Bootc {
+        os_release: OsRelease {
+            name: "Red Hat Enterprise Linux".into(),
+            version_id: "9.4".into(),
+            id: "rhel".into(),
+            ..Default::default()
+        },
+        booted_image: "quay.io/example/os:latest".into(),
+        staged_image: None,
+    };
+
+    for (branch, exec, source, state) in [
+        (
+            "rpm, verified",
+            &rpm_exec,
+            pkg_source(),
+            RpmState {
+                verification_results: Some(parse_rpm_va(
+                    &format!("S.5....T.  c {SELINUX_CONFIG}\n"),
+                    &[],
+                )),
+                owned_paths: [PathBuf::from(SELINUX_CONFIG)].into_iter().collect(),
+                ..Default::default()
+            },
+        ),
+        ("rpm, unowned", &rpm_exec, pkg_source(), RpmState::default()),
+        ("ostree", &ostree_exec, ostree_source, RpmState::default()),
+    ] {
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            rpm_state: Some(&state),
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let output = ConfigInspector::new()
+            .inspect(&ctx, &NullProgress)
+            .expect("the inspector succeeds");
+        let SectionData::Config(section) = &output.section else {
+            panic!("{branch}: expected a config section");
+        };
+        let paths: Vec<&str> = section.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&CONTROL), "{branch}: the control: {paths:?}");
+        assert!(
+            !paths.contains(&SELINUX_CONFIG),
+            "{branch}: {SELINUX_CONFIG} is a config row"
+        );
+        assert!(
+            section.withheld.iter().all(|w| w.path != SELINUX_CONFIG),
+            "{branch}: {SELINUX_CONFIG} is withheld"
+        );
+    }
+}
+
 /// An edited `/etc/anacrontab` with a job of its own is an ordinary
 /// modified config, included by default: the image's anacron reads it as
 /// the host's did, so the edit is carried, not held back as an advisory

@@ -140,7 +140,7 @@ impl<'e> ConfigCollector<'e> {
         let requested = c.path;
         let real = self.real_path(requested);
         let c = Candidate { path: &real, ..c };
-        if self.contains(c.path) || is_storage_file(&c, requested) {
+        if self.contains(c.path) || is_section_file(&c, requested) {
             return Ok(None);
         }
         if let Some(member) = self.withheld_by_screen(&c, requested) {
@@ -205,7 +205,7 @@ impl<'e> ConfigCollector<'e> {
         let requested = c.path;
         let real = self.real_path(requested);
         let c = Candidate { path: &real, ..c };
-        if self.contains(c.path) || is_storage_file(&c, requested) {
+        if self.contains(c.path) || is_section_file(&c, requested) {
             return;
         }
         if let Some(member) = self.withheld_by_screen(&c, requested) {
@@ -318,12 +318,22 @@ fn key(path: &str) -> String {
     normal_path(path).unwrap_or_else(|| path.to_string())
 }
 
-/// Whether the candidate is one of storage's files, `/etc/fstab` or
-/// `/etc/crypttab`, under any spelling the branch gave: host mount state,
-/// never a configuration row on any branch (spec § 5.3). Checked here, at
-/// the one admission point, so no branch can add one.
-fn is_storage_file(c: &Candidate<'_>, requested: &str) -> bool {
-    [c.path, c.read, requested]
-        .iter()
-        .any(|p| crate::inspectors::storage::OWNED_ETC_FILES.contains(&key(p).as_str()))
+/// The files another section decides, each section's own claim: storage's
+/// `/etc/fstab` and `/etc/crypttab`, host mount state (spec § 5.3), and
+/// the SELinux section's `/etc/selinux/config`, whose mode the image's
+/// mode lines set (SELinux mode and policy spec decisions 15 and 24).
+const SECTION_FILES: [&[&str]; 2] = [
+    crate::inspectors::storage::OWNED_ETC_FILES,
+    crate::inspectors::selinux::OWNED_ETC_FILES,
+];
+
+/// Whether the candidate is one of [`SECTION_FILES`], under any spelling
+/// the branch gave: never a configuration row on any branch. Checked
+/// here, at the one admission point, so no branch can add one.
+fn is_section_file(c: &Candidate<'_>, requested: &str) -> bool {
+    [c.path, c.read, requested].iter().any(|p| {
+        SECTION_FILES
+            .iter()
+            .any(|files| files.contains(&key(p).as_str()))
+    })
 }

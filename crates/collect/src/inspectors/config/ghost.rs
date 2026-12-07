@@ -247,7 +247,7 @@ pub(crate) enum GhostClass {
 const OWNED_ELSEWHERE: &[(&[&str], InspectorId)] = &[
     (storage::OWNED_ETC_FILES, InspectorId::Storage),
     (users::OWNED_ETC_FILES, InspectorId::UsersGroups),
-    (&[selinux::SELINUX_CONFIG_PATH], InspectorId::Selinux),
+    (selinux::OWNED_ETC_FILES, InspectorId::Selinux),
     (&[kernelboot::LOCALE_CONF_PATH], InspectorId::KernelBoot),
 ];
 
