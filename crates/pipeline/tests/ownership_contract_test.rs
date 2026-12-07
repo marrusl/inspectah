@@ -1276,7 +1276,7 @@ fn t31(m: &Matrix) {
     let row = "- `getfacl` is not installed on host `matrix-host`, so ACLs were not checked there";
     assert_eq!(notice.iter().filter(|r| *r == row).count(), 1, "{notice:?}");
     let row = "- the file capability check could not run on `/opt` on host `matrix-host`: \
-               `getcap exited 1: getcap: /opt/t31: Permission denied`";
+               `getcap exited 1: permission denied`";
     assert!(notice.iter().any(|r| r == row), "{row}: {notice:?}");
 }
 

@@ -1,3 +1,4 @@
+use crate::executor::stderr_class;
 use crate::inspectors::units::{ExecDirectoryEntry, exec_directory_entries};
 use crate::rpm_ownership::build_rpm_owned_set;
 use inspectah_core::accounts::account_ref;
@@ -278,11 +279,10 @@ fn stat_var_directory(
             severity: Some(WarningSeverity::Warning),
             extra: std::collections::HashMap::new(),
         });
-        let stderr = stat_result.stderr.trim();
-        let reason = if stderr.is_empty() {
-            format!("stat exited {}", stat_result.exit_code)
-        } else {
-            stderr.to_string()
+        // How `stat` ended and the class of its error, never its stderr.
+        let reason = match stderr_class(&stat_result.stderr) {
+            Some(class) => format!("stat exited {}: {class}", stat_result.exit_code),
+            None => format!("stat exited {}", stat_result.exit_code),
         };
         return VarDirectory {
             path,
@@ -2138,8 +2138,8 @@ mod tests {
         let dir = &dirs[0];
         assert_eq!(dir.path, "/var/lib/missing");
         assert!(
-            matches!(&dir.ownership, Ownership::Unknown { reason } if reason.contains("No such file")),
-            "the failed stat's reason is kept: {:?}",
+            matches!(&dir.ownership, Ownership::Unknown { reason } if reason == "stat exited 1: not found"),
+            "the failed stat's reason is its class, not its stderr: {:?}",
             dir.ownership
         );
     }

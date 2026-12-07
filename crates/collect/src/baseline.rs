@@ -35,11 +35,16 @@ pub enum ExtractionError {
         "podman is not installed. inspectah requires podman to use container images.\nInstall it with: sudo dnf install podman"
     )]
     PodmanNotFound,
+    /// `podman pull` failed. `reason` is how it ended
+    /// ([`exec_outcome`]), never its stderr: that can carry registry
+    /// credentials, and the caller reads the pull's output from its own
+    /// line callback to classify the failure.
     #[error("failed to pull image {image_ref}: {reason}")]
     PullFailed { image_ref: String, reason: String },
     /// A container step failed after the image was in hand. `image_source`
     /// says whether a pull ran, so a failure on a stored image is not
-    /// reported as a registry problem.
+    /// reported as a registry problem. `reason` is fixed text naming what
+    /// failed and how the command ended, never the command's stderr.
     #[error("{step} failed on baseline image {image_ref} ({}): {reason}", image_source.describe())]
     ContainerFailed {
         step: ContainerStep,
@@ -262,7 +267,7 @@ pub fn extract_baseline(
         if !pull_result.success() {
             return Err(ExtractionError::PullFailed {
                 image_ref: image_ref.to_string(),
-                reason: pull_result.stderr.trim().to_string(),
+                reason: exec_outcome(&pull_result),
             });
         }
         ImageSource::Pulled
@@ -845,7 +850,8 @@ fn exec_outcome(result: &ExecResult) -> String {
     }
 }
 
-/// Build the error for a failed container step.
+/// Build the error for a failed container step: how the command ended,
+/// never its stderr, which can name host paths or registry credentials.
 fn container_failed(
     step: ContainerStep,
     image_ref: &str,
@@ -856,7 +862,7 @@ fn container_failed(
         step,
         image_ref: image_ref.to_string(),
         image_source,
-        reason: result.stderr.trim().to_string(),
+        reason: exec_outcome(result),
     }
 }
 

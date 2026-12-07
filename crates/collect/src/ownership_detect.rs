@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
+use crate::executor::stderr_class;
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::traits::executor::{ExecResult, Executor};
 use inspectah_core::types::ownership::{ACL_TOOL, CAPABILITY_TOOL, Detection, DetectionGap};
@@ -124,22 +125,19 @@ fn detect(exec: &dyn Executor, tool: Tool) -> Detection {
 /// Why a run did not complete, if it did not: the tool is not installed,
 /// it exited non-zero, or it reported an error on stderr while exiting
 /// zero (getcap does so for a file it cannot read). Names the exit status
-/// where non-zero and the first line of stderr.
+/// where non-zero and the stderr's class ([`stderr_class`]) where it has
+/// one, never the stderr's text.
 fn failure_reason(tool: Tool, result: &ExecResult) -> Option<String> {
     let command = tool.command();
     if result.exit_code == NOT_INSTALLED_EXIT {
         return Some(DetectionGap::not_installed_reason(command));
     }
-    let first = result
-        .stderr
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty());
-    match (result.success(), first) {
-        (true, None) => None,
-        (true, Some(line)) => Some(format!("{command} reported: {line}")),
-        (false, Some(line)) => Some(format!("{command} exited {}: {line}", result.exit_code)),
-        (false, None) => Some(format!("{command} exited {}", result.exit_code)),
+    let reported = result.stderr.lines().any(|line| !line.trim().is_empty());
+    let class = stderr_class(&result.stderr).map_or(String::new(), |class| format!(": {class}"));
+    match (result.success(), reported) {
+        (true, false) => None,
+        (true, true) => Some(format!("{command} reported an error{class}")),
+        (false, _) => Some(format!("{command} exited {}{class}", result.exit_code)),
     }
 }
 
@@ -310,13 +308,7 @@ mod tests {
 
         let caps = detect_capabilities(&exec);
         assert_eq!(caps.paths, paths(&["/etc/app/helper"]));
-        assert_eq!(
-            caps.gaps,
-            vec![gap(
-                "/opt",
-                "getcap exited 1: getcap: /opt: Input/output error"
-            )]
-        );
+        assert_eq!(caps.gaps, vec![gap("/opt", "getcap exited 1: I/O error")]);
     }
 
     /// One command per root, with exactly the spec's arguments.
@@ -491,19 +483,12 @@ mod tests {
         assert_eq!(caps.paths, paths(&["/opt/app/bin/probe"]));
         assert_eq!(
             caps.gaps,
-            vec![gap(
-                "/opt",
-                "getcap reported: Failed to get capabilities of file \
-                 '/opt/app/bin/locked' (Permission denied)"
-            )]
+            vec![gap("/opt", "getcap reported an error: permission denied")]
         );
         let acl = detect_acls(&exec);
         assert_eq!(
             acl.gaps,
-            vec![gap(
-                "/etc",
-                "getfacl reported: getfacl: /etc/app/x: Permission denied"
-            )]
+            vec![gap("/etc", "getfacl reported an error: permission denied")]
         );
     }
 
@@ -528,11 +513,11 @@ mod tests {
             .with_command_prefix("getcap ", ok(""));
         assert_eq!(
             detect_acls(&exec).gaps,
-            vec![gap("/opt", "getfacl exited 1: /opt: Permission denied")]
+            vec![gap("/opt", "getfacl exited 1: permission denied")]
         );
         assert_eq!(
             detect_capabilities(&exec).gaps,
-            vec![gap("/opt", "getcap exited 1: /opt: Permission denied")]
+            vec![gap("/opt", "getcap exited 1: permission denied")]
         );
     }
 
@@ -555,10 +540,7 @@ mod tests {
         assert_eq!(acl.paths, paths(&["/opt/app/data"]));
         assert_eq!(
             acl.gaps,
-            vec![gap(
-                "/opt",
-                "getfacl exited 1: getfacl: /opt/app/secret: Permission denied"
-            )]
+            vec![gap("/opt", "getfacl exited 1: permission denied")]
         );
     }
 }

@@ -214,8 +214,9 @@ fn baseline_pull_fails_no_rm_attempted() {
     let result = extract_baseline(&mock, &normalized, &mut |_| {});
     assert!(result.is_err());
 
+    // The error says how the pull ended, never its stderr.
     match result.unwrap_err() {
-        ExtractionError::PullFailed { .. } => {}
+        ExtractionError::PullFailed { reason, .. } => assert_eq!(reason, "exit status 1"),
         other => panic!("expected PullFailed, got {:?}", other),
     }
 
@@ -607,7 +608,7 @@ fn baseline_container_step_failure_names_the_step_and_image_source() {
                     assert_eq!(got_step, *step);
                     assert_eq!(image_source, expected_source, "step {step:?}");
                     assert_eq!(image_ref, TEST_IMAGE);
-                    assert_eq!(reason, "Error: step broke");
+                    assert_eq!(reason, "exit status 1", "step {step:?}");
                 }
                 other => panic!(
                     "{step:?} failing with {expected_source:?} image: expected ContainerFailed, got {other:?}"
@@ -1098,7 +1099,7 @@ fn extraction_step_failure_leaves_no_baseline() {
                 step: ContainerStep::Exec,
                 reason,
                 ..
-            }) => assert_eq!(reason, "Error: exec broke", "{step}"),
+            }) => assert_eq!(reason, "exit status 1", "{step}"),
             other => panic!("{step}: expected an exec failure, got {other:?}"),
         }
         assert!(exec.ran("podman rm -f"), "{step}: container removed");

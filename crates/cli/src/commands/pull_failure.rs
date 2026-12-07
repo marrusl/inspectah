@@ -1,9 +1,10 @@
 //! Pull failure classification, formatting, and credential sanitization.
 //!
 //! When a `podman pull` fails, the raw stderr is noisy and may contain
-//! credentials. This module classifies errors into actionable categories,
-//! sanitizes sensitive tokens, and formats user-friendly messages with
-//! per-category remediation guidance.
+//! credentials. This module classifies errors into actionable categories
+//! and formats user-friendly messages with per-category remediation
+//! guidance. No error message quotes podman's stderr: it names what failed
+//! and how the command ended. The sanitizer serves the live pull progress.
 //!
 //! The classifier and formatter are called from `scan.rs` on pull failure
 //! (exit 3) and resolution failure (exit 1). The sanitizer is also used
@@ -28,7 +29,7 @@ pub enum PullFailureKind {
     RegistryUnreachable,
     /// Image reference does not exist in the registry.
     ImageNotFound,
-    /// Unrecognized failure — show raw stderr.
+    /// Unrecognized failure: the message says how the pull ended.
     Unknown,
 }
 
@@ -381,18 +382,6 @@ fn repo_from_ref(image_ref: &str) -> &str {
     }
 }
 
-/// Truncate stderr to a reasonable length for display.
-///
-/// Keeps the first `max_lines` lines and appends a count of omitted lines.
-fn truncate_stderr(stderr: &str, max_lines: usize) -> String {
-    let lines: Vec<&str> = stderr
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .take(max_lines)
-        .collect();
-    lines.join("\n")
-}
-
 /// Format a structured pull error message with per-category remediation.
 ///
 /// Follows the approved spec contract:
@@ -401,8 +390,11 @@ fn truncate_stderr(stderr: &str, max_lines: usize) -> String {
 /// - One-line cause
 /// - Per-category remediation (2-4 lines)
 /// - Disconnected hint with actual image ref on every category
-/// - Raw stderr excerpt only for Unknown category (3 lines max, sanitized)
-pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, raw_stderr: &str) -> String {
+///
+/// `outcome` is how the pull ended (an exit status, or that it timed
+/// out), shown for an Unknown failure in place of podman's stderr, which
+/// can carry credentials: the manual pull the message names shows it.
+pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, outcome: &str) -> String {
     let registry = registry_from_ref(image_ref).unwrap_or("the registry");
     let mut msg = String::new();
 
@@ -454,17 +446,8 @@ pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, raw_stderr: &s
             );
         }
         PullFailureKind::Unknown => {
-            msg.push_str("  Cause:  pull failed\n\n");
-            let sanitized = sanitize_stderr(raw_stderr);
-            let excerpt = truncate_stderr(&sanitized, 3);
-            if !excerpt.is_empty() {
-                msg.push_str("  podman reported:\n");
-                for line in excerpt.lines() {
-                    msg.push_str(&format!("    {line}\n"));
-                }
-                msg.push('\n');
-            }
-            msg.push_str("  Try pulling the image manually to diagnose:\n");
+            msg.push_str(&format!("  Cause:  pull failed ({outcome})\n\n"));
+            msg.push_str("  Try pulling the image manually to see podman's error:\n");
             msg.push_str(&format!("    podman pull {image_ref}\n"));
         }
     }
@@ -482,14 +465,14 @@ pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, raw_stderr: &s
 ///
 /// Only [`ExtractionError::PullFailed`] goes through the pull classifier,
 /// with `pull_stderr` holding the pull output the progress callback
-/// collected. A container step that fails on an image already in local
+/// collected; the message gives its class, never its text. A container step that fails on an image already in local
 /// storage says nothing was pulled and gives no registry advice: on a
 /// disconnected host that advice points at a cause that cannot apply.
 pub fn format_baseline_error(err: &ExtractionError, image_ref: &str, pull_stderr: &str) -> String {
     let (step, image_source, reason) = match err {
-        ExtractionError::PullFailed { .. } => {
+        ExtractionError::PullFailed { reason, .. } => {
             let kind = classify_pull_failure(pull_stderr);
-            return format_pull_error(&kind, image_ref, pull_stderr);
+            return format_pull_error(&kind, image_ref, reason);
         }
         ExtractionError::ContainerFailed {
             step,
@@ -512,26 +495,18 @@ pub fn format_baseline_error(err: &ExtractionError, image_ref: &str, pull_stderr
             msg.push_str("Error: cannot use the local baseline image\n\n");
             msg.push_str(&format!("  Image:  {image_ref}\n"));
             msg.push_str(&format!(
-                "  Cause:  {step} failed on the image already in local storage; nothing was pulled\n\n"
+                "  Cause:  {step} failed on the image already in local storage; nothing was pulled\n"
             ));
         }
         ImageSource::Pulled => {
             msg.push_str("Error: cannot extract packages from the baseline image\n\n");
             msg.push_str(&format!("  Image:  {image_ref}\n"));
             msg.push_str(&format!(
-                "  Cause:  {step} failed after the image was pulled\n\n"
+                "  Cause:  {step} failed after the image was pulled\n"
             ));
         }
     }
-
-    let excerpt = truncate_stderr(&sanitize_stderr(reason), 3);
-    if !excerpt.is_empty() {
-        msg.push_str("  podman reported:\n");
-        for line in excerpt.lines() {
-            msg.push_str(&format!("    {line}\n"));
-        }
-        msg.push('\n');
-    }
+    msg.push_str(&format!("  Reason: {reason}\n\n"));
 
     match image_source {
         ImageSource::Local => {
@@ -750,14 +725,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn format_unknown_shows_stderr_excerpt() {
-        let stderr = "line one\nline two\nline three\nline four\nline five";
-        let msg = format_pull_error(&PullFailureKind::Unknown, "example.com/image:v1", stderr);
-        assert!(msg.contains("Cause:  pull failed"));
-        assert!(msg.contains("line one"));
-        assert!(msg.contains("line three"));
-        assert!(!msg.contains("line four"), "must truncate at 3 lines");
-        assert!(msg.contains("podman pull example.com/image:v1"));
+    fn format_unknown_names_how_the_pull_ended() {
+        let msg = format_pull_error(
+            &PullFailureKind::Unknown,
+            "example.com/image:v1",
+            "exit status 125",
+        );
+        assert!(
+            msg.contains("Cause:  pull failed (exit status 125)"),
+            "{msg}"
+        );
+        assert!(!msg.contains("podman reported:"), "{msg}");
+        assert!(msg.contains("podman pull example.com/image:v1"), "{msg}");
     }
 
     #[test]
@@ -802,11 +781,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn format_unknown_sanitizes_credentials() {
+    fn unknown_pull_failure_quotes_none_of_its_stderr() {
         let stderr = "Bearer eyJsecret in line one\nline two\nline three";
-        let msg = format_pull_error(&PullFailureKind::Unknown, "quay.io/test:v1", stderr);
-        assert!(msg.contains("[REDACTED]"));
-        assert!(!msg.contains("eyJsecret"));
+        let err = ExtractionError::PullFailed {
+            image_ref: "quay.io/test:v1".to_string(),
+            reason: "exit status 125".to_string(),
+        };
+        let msg = format_baseline_error(&err, "quay.io/test:v1", stderr);
+        assert!(
+            msg.contains("Cause:  pull failed (exit status 125)"),
+            "{msg}"
+        );
+        for text in ["eyJsecret", "line one", "line two", "podman reported:"] {
+            assert!(!msg.contains(text), "{text:?}: {msg}");
+        }
     }
 
     #[test]
@@ -849,25 +837,6 @@ pub(crate) mod tests {
     }
 
     // ── Truncation tests ─────────────────────────────────────────
-
-    #[test]
-    fn truncate_short_stderr() {
-        let input = "line 1\nline 2\nline 3";
-        let result = truncate_stderr(input, 10);
-        assert_eq!(result, input);
-    }
-
-    #[test]
-    fn truncate_long_stderr() {
-        let result = truncate_stderr("one\ntwo\nthree\nfour\nfive", 3);
-        assert_eq!(result, "one\ntwo\nthree");
-    }
-
-    #[test]
-    fn truncate_skips_blank_lines() {
-        let result = truncate_stderr("one\n\n\ntwo\n\nthree\nfour", 3);
-        assert_eq!(result, "one\ntwo\nthree");
-    }
 
     // ── Helper tests ─────────────────────────────────────────────
 
@@ -917,7 +886,7 @@ pub(crate) mod tests {
             step,
             image_ref: IMG.to_string(),
             image_source,
-            reason: "Error: OCI runtime error: crun: exec failed".to_string(),
+            reason: "exit status 125".to_string(),
         }
     }
 
@@ -939,7 +908,7 @@ pub(crate) mod tests {
                 "{step:?}: {msg}"
             );
             assert!(msg.contains("nothing was pulled"), "{step:?}: {msg}");
-            assert!(msg.contains("OCI runtime error"), "{step:?}: {msg}");
+            assert!(msg.contains("Reason: exit status 125"), "{step:?}: {msg}");
             for pull_hint in ["cannot pull", "registry", "Disconnected?"] {
                 assert!(
                     !msg.contains(pull_hint),
@@ -967,12 +936,12 @@ pub(crate) mod tests {
                       registry.redhat.io: dial tcp: lookup registry.redhat.io: no such host";
         let err = ExtractionError::PullFailed {
             image_ref: IMG.to_string(),
-            reason: stderr.to_string(),
+            reason: "exit status 125".to_string(),
         };
         let msg = format_baseline_error(&err, IMG, stderr);
         assert_eq!(
             msg,
-            format_pull_error(&classify_pull_failure(stderr), IMG, stderr)
+            format_pull_error(&classify_pull_failure(stderr), IMG, "exit status 125")
         );
         assert!(
             msg.starts_with("Error: cannot pull baseline image\n"),
@@ -980,61 +949,13 @@ pub(crate) mod tests {
         );
     }
 
-    /// Every credential form in a container step's stderr is scrubbed in the
-    /// excerpt, for each occurrence, whichever way the image arrived.
-    #[test]
-    fn step_failure_excerpt_scrubs_every_credential() {
-        let cases: [(&str, &str, &[&str]); 4] = [
-            (
-                "two authorization headers",
-                "Authorization: Basic Rmlyc3RTZWNyZXQ=\nAuthorization: Basic U2Vjb25kU2VjcmV0",
-                &["Rmlyc3RTZWNyZXQ=", "U2Vjb25kU2VjcmV0"],
-            ),
-            (
-                "two credentialed URLs",
-                "fetching https://alice:pw-one@reg1.example.com/v2/ and \
-                 https://bob:pw-two@reg2.example.com/v2/",
-                &["alice", "pw-one", "bob", "pw-two"],
-            ),
-            (
-                "credentialed URL after an ordinary URL",
-                "probe https://quay.io/v2/ then https://carol:pw-three@reg3.example.com/v2/",
-                &["carol", "pw-three"],
-            ),
-            (
-                "repeated bearer token",
-                "Bearer tok-first rejected\nretrying with Bearer tok-second",
-                &["tok-first", "tok-second"],
-            ),
-        ];
-        for image_source in [ImageSource::Local, ImageSource::Pulled] {
-            for (name, reason, secrets) in cases {
-                let err = ExtractionError::ContainerFailed {
-                    step: ContainerStep::Exec,
-                    image_ref: IMG.to_string(),
-                    image_source,
-                    reason: reason.to_string(),
-                };
-                let msg = format_baseline_error(&err, IMG, "");
-                assert!(msg.contains("podman reported:"), "{name}: {msg}");
-                assert!(msg.contains("[REDACTED]"), "{name}: {msg}");
-                for secret in secrets {
-                    assert!(
-                        !msg.contains(secret),
-                        "{image_source:?}, {name}: {secret:?} survived: {msg}"
-                    );
-                }
-            }
-        }
-    }
-
     /// Query strings and token response bodies that a failed pull prints,
     /// the first four with each credential twice, then token values
     /// holding JSON escapes, credentials nested inside another form, URL
     /// userinfo with a space, tab, quote or `?` in it, and queries holding
     /// an `@`:
-    /// the scrubber, the Unknown pull excerpt and a container step's
-    /// excerpt all drop every copy.
+    /// the scrubber and the live pull progress drop every copy, and a pull
+    /// failure's message holds none.
     pub(crate) const QUERY_AND_BODY_CREDENTIALS: &[(&str, &str, &[&str])] = &[
         (
             "query token in a Go HTTP error",
@@ -1238,41 +1159,21 @@ pub(crate) mod tests {
         );
     }
 
+    /// A failed pull's stderr, whatever credential it holds, reaches the
+    /// message only as its class.
     #[test]
-    fn excerpts_scrub_query_strings_and_token_bodies() {
+    fn pull_failure_messages_hold_no_stderr_credential() {
+        let err = ExtractionError::PullFailed {
+            image_ref: IMG.to_string(),
+            reason: "exit status 125".to_string(),
+        };
         for (name, input, secrets) in QUERY_AND_BODY_CREDENTIALS {
-            let pull = format_pull_error(&PullFailureKind::Unknown, IMG, input);
-            let err = ExtractionError::ContainerFailed {
-                step: ContainerStep::Exec,
-                image_ref: IMG.to_string(),
-                image_source: ImageSource::Pulled,
-                reason: input.to_string(),
-            };
-            let step = format_baseline_error(&err, IMG, "");
-            for msg in [&pull, &step] {
-                assert!(msg.contains("podman reported:"), "{name}: {msg}");
-                for secret in *secrets {
-                    assert!(!msg.contains(secret), "{name}: {secret:?} survived: {msg}");
-                }
+            let msg = format_baseline_error(&err, IMG, input);
+            assert!(!msg.contains("podman reported:"), "{name}: {msg}");
+            for secret in *secrets {
+                assert!(!msg.contains(secret), "{name}: {secret:?} survived: {msg}");
             }
         }
-    }
-
-    #[test]
-    fn step_failure_excerpt_keeps_the_hosts() {
-        let err = ExtractionError::ContainerFailed {
-            step: ContainerStep::Create,
-            image_ref: IMG.to_string(),
-            image_source: ImageSource::Local,
-            reason: "probe https://quay.io/v2/ then https://carol:pw@reg3.example.com/v2/"
-                .to_string(),
-        };
-        let msg = format_baseline_error(&err, IMG, "");
-        assert!(msg.contains("https://quay.io/v2/"), "{msg}");
-        assert!(
-            msg.contains("https://[REDACTED]@reg3.example.com/v2/"),
-            "{msg}"
-        );
     }
 
     #[test]
