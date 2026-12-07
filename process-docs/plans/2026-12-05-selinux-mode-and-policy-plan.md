@@ -1,5 +1,13 @@
 # SELinux Mode and Policy Implementation Plan
 
+> ## Executed (2026-12-06)
+>
+> **Checkbox state below is not evidence.** Classified from the tree:
+> - Merged to `main`: Landing C `23679ae3` (SELinux facts); Landing D
+>   `a3f51001` (mode, policy `RUN`, carried modules, reports); the real-host
+>   fixes `d30f94b3`; docs, CHANGELOG and skills `c3bf00f5`.
+> - The spec is in `process-docs/specs/implemented/`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every code task is test-first: write the failing test the task names, run it and see it fail for the stated reason, then implement.
 
 **Goal:** the scan records the mode each host boots with, its hand-built policy modules and permissive domains, its port labels from the store file, and the base image's SELinux store; the Containerfile writes the mode as one teaching `sed` (never disabled) and the local policy as plain lines in one `RUN`, minus what the base holds, with `selinux/apply-file-contexts.sh` gone.
@@ -8,7 +16,7 @@
 
 **Tech Stack:** Rust (serde, insta, proptest), the mock executor, a pure-Rust bzip2 decoder.
 
-**Spec:** `process-docs/specs/proposed/2026-12-05-selinux-mode-and-policy.md`, approved by Mark Russell 2026-12-05 at `aea64c3e`. Section (§) and decision (1 to 27) numbers are the spec's. It builds on `process-docs/specs/implemented/2026-12-05-containerfile-simplification.md` ("the Containerfile spec"), and takes over from it where its § 2 table says. The symbol name is the identifier; line numbers were read at `aea64c3e`.
+**Spec:** `process-docs/specs/implemented/2026-12-05-selinux-mode-and-policy.md`, approved by Mark Russell 2026-12-05 at `aea64c3e`. Section (§) and decision (1 to 27) numbers are the spec's. It builds on `process-docs/specs/implemented/2026-12-05-containerfile-simplification.md` ("the Containerfile spec"), and takes over from it where its § 2 table says. The symbol name is the identifier; line numbers were read at `aea64c3e`.
 
 ## Order between the two plans
 
@@ -358,7 +366,7 @@ Hosts: the rhel9 (9.8) and rhel10 (10.2) test VMs, reverted to their clean snaps
 
 ### Task 13: Move the spec to implemented
 
-- [ ] **Step 1:** `git mv process-docs/specs/proposed/2026-12-05-selinux-mode-and-policy.md process-docs/specs/implemented/`; set its Status to implemented with the landing commits; `grep -rn "specs/proposed/2026-12-05-selinux" process-docs docs` returns nothing.
+- [ ] **Step 1:** `git mv` the spec from `process-docs/specs/proposed/` to `process-docs/specs/implemented/`; set its Status to implemented with the landing commits; no reference to its old path remains in `process-docs` or `docs`.
 - [ ] **Step 2:** Add this plan's marker and a row to `process-docs/plans/README.md`.
 - [ ] **Step 3: Commit** (docs-only) `docs(specs): move the SELinux mode and policy spec to implemented`.
 

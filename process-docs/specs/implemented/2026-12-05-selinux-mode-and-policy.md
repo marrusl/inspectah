@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-05 |
-| Status | Approved by Mark Russell, 2026-12-05. The decisions in § 4.1 are Mark Russell's (2026-12-04 and 2026-12-05). |
+| Status | Implemented on inspectah main: Landing C `23679ae3` (SELinux facts), Landing D `a3f51001` (mode, policy `RUN`, carried modules, reports), the real-host fixes `d30f94b3`, and the docs commit that moves this file. The decisions in § 4.1 are Mark Russell's (2026-12-04 and 2026-12-05). |
 | Release | 0.9.1-beta.1 (the tag waits on this spec, 2026-12-05). |
 | Scope | What the scan records about the SELinux mode a host boots with; the base image's SELinux configuration and local policy store, read from the baseline container; carrying hand-built policy modules and permissive domains; reading port labels from the policy store; what the Containerfile writes for the mode and the local policy; which SELinux kernel arguments the kargs.d file carries; the fleet rule for mode. |
 | Out of scope | The `--in-place` scan mode (§ 12.2 records an input). Booleans, file contexts and ports beyond what changes here: the one-`RUN` grouping and the install-line rule are the Containerfile simplification spec's (§ 2 below). The refine UI. |

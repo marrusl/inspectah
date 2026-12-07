@@ -17,7 +17,7 @@
 
 **Tech Stack:** Rust (serde, insta, proptest), the mock executor, bash for the rendered script and its stub-root tests.
 
-**Spec:** `process-docs/specs/implemented/2026-12-05-containerfile-simplification.md`, approved by Mark Russell 2026-12-05 at `ebe2bc03`. The spec is the contract: section (§), decision (1 to 19) and proposal (A to L) numbers are the spec's. Read it with `process-docs/specs/proposed/2026-12-05-selinux-mode-and-policy.md`, which replaces part of it (below). The symbol name is the identifier; line numbers were read at `aea64c3e`.
+**Spec:** `process-docs/specs/implemented/2026-12-05-containerfile-simplification.md`, approved by Mark Russell 2026-12-05 at `ebe2bc03`. The spec is the contract: section (§), decision (1 to 19) and proposal (A to L) numbers are the spec's. Read it with `process-docs/specs/implemented/2026-12-05-selinux-mode-and-policy.md`, which replaces part of it (below). The symbol name is the identifier; line numbers were read at `aea64c3e`.
 
 ## Order between the two plans
 
