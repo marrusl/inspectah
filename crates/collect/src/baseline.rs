@@ -22,10 +22,10 @@ use inspectah_core::types::selinux::{CilDigest, FcontextRule, is_module_name};
 use inspectah_core::types::warnings::Warning;
 
 use crate::inspectors::selinux::{
-    BOOLEANS_LOCAL, DEFAULT_POLICY_TYPE, DEFAULT_STORE_ROOT, DISABLED_DIR, PORTS_LOCAL,
-    SELINUX_CONFIG_PATH, SEMANAGE_CONF, decode_module_cil, is_local_priority, modules_in_effect,
-    parse_booleans_local, parse_file_contexts_local_line, parse_file_contexts_subs_line,
-    parse_ports_local, priority_dir, store_root_from_conf,
+    BOOLEANS_LOCAL, DEFAULT_POLICY_TYPE, DEFAULT_STORE_ROOT, ModulesEntry, PORTS_LOCAL,
+    SELINUX_CONFIG_PATH, SEMANAGE_CONF, decode_module_cil, is_local_priority, modules_entry,
+    modules_in_effect, parse_booleans_local, parse_file_contexts_local_line,
+    parse_file_contexts_subs_line, parse_ports_local, priority_dir, store_root_from_conf,
 };
 
 /// Errors that can occur during baseline extraction.
@@ -677,8 +677,10 @@ fn read_base_selinux(
 
 /// The store's `(priority, name)` module copies and the names turned
 /// off, from [`LIST_MODULES`] output, with the count of entries left out:
-/// a name libsemanage would not accept, or a trailing partial entry.
-/// Anything else in `modules/` is not a module and is passed over.
+/// a name libsemanage would not accept, one under a directory it would
+/// not read as a priority ([`modules_entry`]), or a trailing partial
+/// entry. A hidden directory is passed over, as libsemanage passes it
+/// over.
 fn parse_module_listing(listing: &str) -> (Vec<(u16, String)>, BTreeSet<String>, usize) {
     let mut entries = Vec::new();
     let mut disabled = BTreeSet::new();
@@ -693,10 +695,15 @@ fn parse_module_listing(listing: &str) -> (Vec<(u16, String)>, BTreeSet<String>,
         let Some((dir, name)) = record.split_once('/') else {
             continue;
         };
-        let priority = dir.parse::<u16>().ok();
-        if priority.is_none() && dir != DISABLED_DIR {
-            continue;
-        }
+        let priority = match modules_entry(dir) {
+            ModulesEntry::Priority(priority) => Some(priority),
+            ModulesEntry::Disabled => None,
+            ModulesEntry::Hidden => continue,
+            ModulesEntry::NotAPriority => {
+                refused += 1;
+                continue;
+            }
+        };
         if !is_module_name(name) {
             refused += 1;
             continue;
@@ -1012,6 +1019,40 @@ fn days_to_ymd(days_since_epoch: u64) -> (u64, u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// libsemanage reads only `001` to `999` as priorities, named as it
+    /// writes them; any other entry of the base's `modules/` is left out,
+    /// counted, never read as a module. A hidden entry is passed over, as
+    /// libsemanage's listing passes it over.
+    #[test]
+    fn base_module_listing_reads_only_priorities_libsemanage_reads() {
+        let listing: String = [
+            "100/base",
+            "400/myapp",
+            "999/top",
+            "disabled/off",
+            ".cache/x",
+            "000/ghost",
+            "1000/big",
+            "50/short",
+            "0400/wide",
+            "tmp/odd",
+        ]
+        .iter()
+        .map(|entry| format!("{entry}\0"))
+        .collect();
+        let (entries, disabled, refused) = parse_module_listing(&listing);
+        assert_eq!(
+            entries,
+            [
+                (100, "base".to_string()),
+                (400, "myapp".to_string()),
+                (999, "top".to_string())
+            ]
+        );
+        assert_eq!(disabled, BTreeSet::from(["off".to_string()]));
+        assert_eq!(refused, 5);
+    }
 
     #[test]
     fn test_parse_nevra_basic() {

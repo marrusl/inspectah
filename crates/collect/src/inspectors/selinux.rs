@@ -409,6 +409,48 @@ const MAX_COMMIT_NUM_BYTES: usize = 64;
 /// priority.
 pub(crate) const DISABLED_DIR: &str = "disabled";
 
+/// The priorities libsemanage accepts (`PRIORITY_MIN` and `PRIORITY_MAX`
+/// in `libsemanage/src/modules.c`, SELinux 3.6).
+const MODULE_PRIORITIES: std::ops::RangeInclusive<u16> = 1..=999;
+
+/// What libsemanage makes of an entry of a store's `modules/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModulesEntry {
+    /// The directory of the module copies at this priority.
+    Priority(u16),
+    /// [`DISABLED_DIR`].
+    Disabled,
+    /// A name starting with `.`, which libsemanage's listing passes over.
+    Hidden,
+    /// Anything else. libsemanage reads it as a priority and fails its
+    /// whole module listing, so no policy was built from a store that
+    /// holds one.
+    NotAPriority,
+}
+
+/// How libsemanage reads the `modules/` entry `name`. Its listing
+/// (`semanage_direct_list_all` in `libsemanage/src/direct_api.c`) passes
+/// over hidden names and `disabled`, reads every other name as a priority
+/// from 1 to 999 (`semanage_string_to_priority`), and opens that priority's
+/// directory at the name [`priority_dir`] gives it. So a name is a
+/// priority only when it is that name: `400`, and `050` for 50; `50`,
+/// `0400` and `000` are not. For the host's store and the base image's
+/// alike.
+pub(crate) fn modules_entry(name: &str) -> ModulesEntry {
+    if name == DISABLED_DIR {
+        return ModulesEntry::Disabled;
+    }
+    if name.starts_with('.') {
+        return ModulesEntry::Hidden;
+    }
+    match name.parse::<u16>() {
+        Ok(priority) if MODULE_PRIORITIES.contains(&priority) && priority_dir(priority) == name => {
+            ModulesEntry::Priority(priority)
+        }
+        _ => ModulesEntry::NotAPriority,
+    }
+}
+
 /// The store directory, below `modules/`, of the module copies at
 /// `priority`. libsemanage names it with three digits (`%03u`), so the
 /// modules at priority 50 are in `050`. For the host's store and the base
@@ -508,7 +550,11 @@ pub(crate) fn modules_in_effect(
 /// holds when the store's [`COMMIT_NUM`] is missing, unreadable, or
 /// differs after the last read from what it was before the first: a
 /// commit replaced the store part way through, and reads that all
-/// succeeded may mix two generations. No lock is taken. A missing store
+/// succeeded may mix two generations. No lock is taken. An entry of
+/// `modules/` that libsemanage would not read as a priority
+/// ([`modules_entry`]) is never read as one: libsemanage builds no policy
+/// from a store that holds one, so it too leaves the inventory not read
+/// in full. A missing store
 /// is no finding on a host without SELinux; on a host with an SELinux
 /// config it is reported, since the modules could not be read. A store
 /// whose listing names no `disabled/` has nothing disabled; one it names
@@ -548,10 +594,20 @@ fn collect_custom_modules(
 
     let mut entries: Vec<(u16, String)> = Vec::new();
     let mut every_priority_read = true;
-    for (priority, dir) in dirs
-        .iter()
-        .filter_map(|d| d.parse::<u16>().ok().map(|p| (p, d)))
-    {
+    for dir in &dirs {
+        let priority = match modules_entry(dir) {
+            ModulesEntry::Priority(priority) => priority,
+            ModulesEntry::Disabled | ModulesEntry::Hidden => continue,
+            ModulesEntry::NotAPriority => {
+                every_priority_read = false;
+                warnings.push(selinux_warning(format!(
+                    "SELinux custom policy modules not read: modules/ in {label} holds \"{}\", \
+                     which is not a priority libsemanage reads (001 to 999)",
+                    dir.escape_debug()
+                )));
+                continue;
+            }
+        };
         match exec.read_dir_strict(&modules_dir.join(dir)) {
             Ok(names) => entries.extend(names.into_iter().map(|name| (priority, name))),
             Err(e) => {
@@ -2017,6 +2073,58 @@ mod tests {
         // One generation from start to end: `myapp` is recorded.
         let (section, warnings) = inspect_with(&host());
         assert_eq!(module_names(&section), ["myapp"]);
+        assert_eq!(section.module_inventory, ModuleInventory::Complete);
+        assert!(
+            !warnings.iter().any(|w| w.message.contains("modules")),
+            "{warnings:?}"
+        );
+    }
+
+    /// libsemanage reads a priority directory's name as a number from 1 to
+    /// 999 and builds its path back with `%03u`, so the only names it
+    /// reads are `001` to `999`; it fails its whole listing on any other
+    /// entry of `modules/` but `disabled` and hidden ones. A store holding
+    /// one is not a store libsemanage built the host's policy from: `000`
+    /// is no local priority, so `000/ghost` must not be carried. Such an
+    /// entry withholds the custom modules, with a warning naming it,
+    /// escaped. A hidden entry is passed over.
+    #[test]
+    fn a_priority_libsemanage_does_not_read_withholds_custom_modules() {
+        let var = "/var/lib/selinux";
+        let label = PolicyStore::LABEL;
+        for bad in ["000", "1000", "50", "0400", "tmp", "4\n0"] {
+            let layout: &[(&str, &str, &[&str])] =
+                &[(var, "400", &["myapp"]), (var, bad, &["ghost"])];
+            let (section, warnings) = inspect_with(&module_host("targeted", None, layout));
+            assert!(
+                section.custom_modules.is_empty(),
+                "{bad:?}: {:?}",
+                module_names(&section)
+            );
+            assert_eq!(
+                section.module_inventory,
+                ModuleInventory::Incomplete,
+                "{bad:?}"
+            );
+            let named = format!(
+                "SELinux custom policy modules not read: modules/ in {label} holds \"{}\", \
+                 which is not a priority libsemanage reads (001 to 999)",
+                bad.escape_debug()
+            );
+            assert!(
+                warnings.iter().any(|w| w.message == named),
+                "{bad:?}: {warnings:?}"
+            );
+        }
+
+        let layout: &[(&str, &str, &[&str])] = &[
+            (var, "001", &["low"]),
+            (var, "400", &["myapp"]),
+            (var, "999", &["top"]),
+            (var, ".cache", &["ghost"]),
+        ];
+        let (section, warnings) = inspect_with(&module_host("targeted", None, layout));
+        assert_eq!(module_names(&section), ["low", "myapp", "top"]);
         assert_eq!(section.module_inventory, ModuleInventory::Complete);
         assert!(
             !warnings.iter().any(|w| w.message.contains("modules")),

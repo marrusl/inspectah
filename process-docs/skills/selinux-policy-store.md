@@ -65,6 +65,22 @@ named by number, beside `disabled/`.
   transaction; the bootc base image already carries `extra_varrun` at 400.
 - **Any other number**: local, put there with `semodule -X <n> -i`.
 
+**Which names are priorities.** libsemanage writes a priority's directory
+with `%03u` (`semanage_module_get_path` in `modules.c`), and its listing
+(`semanage_direct_list_all` in `direct_api.c`, SELinux 3.6, read in
+source) passes over hidden names and `disabled`, reads every other name
+with `strtoul` as a priority it accepts only from 1 to 999, then opens the
+directory at the `%03u` name. So only `001` to `999`, zero-padded to three
+digits, are priorities; `000`, `1000`, `50` and `0400` are not, and any
+such entry, or any other non-hidden name, fails libsemanage's whole
+listing. `modules_entry` in the collector encodes this for the host and
+the base. On the host such an entry withholds the custom modules with a
+warning naming it; in the base its entries are counted as left out. Do
+not read a directory name with a plain `parse::<u16>()`: `000/ghost` then
+reads as a local module at priority 0 and is carried. The recorded base
+stores (`testdata/fixtures/selinux/base-*`) hold only `100`, `200` and
+`400`.
+
 The generated-module exception holds at 400 only (the CentOS Stream
 `selinux-policy.spec` generates them there); a module with either name at
 any other priority is the administrator's and is reported.
