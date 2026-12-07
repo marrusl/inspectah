@@ -181,17 +181,25 @@ impl SystemAccountEdits {
             return out;
         }
         out.not_carried(ug);
-        let Some(base) = &snap.baseline else {
-            if !ug.system_users.is_empty() || !ug.system_groups.is_empty() {
-                out.changes.push(AccountChange::SystemAccountsNotCompared);
-            }
-            return out;
-        };
         let declared = |ns: Namespace, name: &AccountName| {
             matches!(
                 plan.accounts().get(&(ns, name.clone())),
                 Some(AccountPlan::Declare { .. })
             )
+        };
+        // A carried file's owner is declared whether or not the base
+        // facts were read.
+        let declared_users: Vec<&SystemUser> = ug
+            .system_users
+            .iter()
+            .filter(|u| declared(Namespace::User, &u.name))
+            .collect();
+        out.declared_users(snap, plan, &declared_users);
+        let Some(base) = &snap.baseline else {
+            if !ug.system_users.is_empty() || !ug.system_groups.is_empty() {
+                out.changes.push(AccountChange::SystemAccountsNotCompared);
+            }
+            return out;
         };
 
         // The accounts `sysusers/` declares only because the host has them.
@@ -274,19 +282,10 @@ impl SystemAccountEdits {
                 groups: Vec::new(),
             };
             // A declared account's `u` line already has its shell and
-            // home, unless the plan refused one.
+            // home; one the plan refused is reported above.
             if let Some(login) = base_login {
                 edit.shell = out.field(user, LoginField::Shell, &login.shell, &user.shell);
                 edit.home = out.field(user, LoginField::Home, &login.home, &user.home);
-            } else if let Some(declared) = plan.declared_user(&user.name) {
-                for (field, value) in [
-                    (LoginField::Shell, &declared.shell),
-                    (LoginField::Home, &declared.home),
-                ] {
-                    if *value == DeclaredValue::Refused {
-                        out.refuse(&user.name, field);
-                    }
-                }
             }
             out.memberships(user, &mut edit, &members, &gids, base, &in_image);
             if edit.shell.is_some() || edit.home.is_some() || !edit.groups.is_empty() {
@@ -306,29 +305,55 @@ impl SystemAccountEdits {
                 });
             }
         }
+        out
+    }
 
-        // A declared account gets the host's subordinate ids the way a
-        // local user the Containerfile creates does.
-        let declared_users: Vec<AccountName> = ug
-            .system_users
-            .iter()
-            .filter(|u| declared(Namespace::User, &u.name))
-            .map(|u| u.name.clone())
-            .collect();
-        let (subids, refused) = subid_fixes(snap, &declared_users);
+    /// What the declared users need no base facts for: a FIXME and an
+    /// audit entry for each shell or home their `u` lines could not
+    /// take, and the host's subordinate ids, given the way a local user
+    /// the Containerfile creates gets them. An account the base also
+    /// holds is compared with the base's instead.
+    fn declared_users(
+        &mut self,
+        snap: &InspectionSnapshot,
+        plan: &OwnershipPlan,
+        users: &[&SystemUser],
+    ) {
+        let in_base = |name: &AccountName| {
+            snap.baseline
+                .as_ref()
+                .is_some_and(|base| base.accounts.logins.contains_key(name))
+        };
+        for user in users {
+            let Some(declared) = plan.declared_user(&user.name) else {
+                continue;
+            };
+            if in_base(&user.name) {
+                continue;
+            }
+            for (field, value) in [
+                (LoginField::Shell, &declared.shell),
+                (LoginField::Home, &declared.home),
+            ] {
+                if *value == DeclaredValue::Refused {
+                    self.refuse(&user.name, field);
+                }
+            }
+        }
+        let names: Vec<AccountName> = users.iter().map(|u| u.name.clone()).collect();
+        let (subids, refused) = subid_fixes(snap, &names);
         for fix in &subids {
-            out.changes.push(AccountChange::SubidsInImage {
+            self.changes.push(AccountChange::SubidsInImage {
                 name: fix.name.clone(),
             });
         }
         for name in refused {
-            out.changes.push(AccountChange::ValueRefused {
+            self.changes.push(AccountChange::ValueRefused {
                 name,
                 field: AccountField::SubordinateIds,
             });
         }
-        out.subids = subids;
-        out
+        self.subids = subids;
     }
 
     /// What no route carries for any system account, base or not: a
