@@ -1878,3 +1878,98 @@ fn export_stages_selinux_modules() {
         CIL
     );
 }
+
+/// Whether the filesystem `dir` is on treats names that differ only in
+/// case as one name, as macOS does by default.
+fn case_insensitive(dir: &std::path::Path) -> bool {
+    std::fs::write(dir.join("case-probe"), "").expect("write the probe");
+    let insensitive = dir.join("CASE-PROBE").exists();
+    std::fs::remove_file(dir.join("case-probe")).expect("remove the probe");
+    insensitive
+}
+
+/// Two modules whose names differ only in case are two modules on Linux
+/// and one file on a case-insensitive staging filesystem. Neither export
+/// writes one module's CIL under the other's name: on a case-insensitive
+/// staging root both fail with an error naming both modules; on a
+/// case-sensitive one both files land with their own bytes. Both exports
+/// stage in the system temporary directory, so the test reads which kind
+/// that is and asserts that outcome, meaningful on macOS and on Linux.
+#[test]
+fn export_never_stages_one_module_over_another_differing_in_case() {
+    use inspectah_core::types::selinux::{LocalModule, ModuleName, SelinuxSection};
+
+    const UPPER: &str = "(type MyApp_t)\n";
+    const LOWER: &str = "(type myapp_t)\n";
+    let module = |name: &str, cil: &str| LocalModule {
+        name: ModuleName::try_from(name.to_string()).unwrap(),
+        cil: cil.into(),
+        redacted: false,
+        aggregate: None,
+    };
+    let mut snap = test_snapshot();
+    snap.selinux = Some(SelinuxSection {
+        custom_modules: vec![module("MyApp", UPPER), module("myapp", LOWER)],
+        ..Default::default()
+    });
+    let probe = tempfile::tempdir().unwrap();
+    let insensitive = case_insensitive(probe.path());
+    let names_both = |message: &str| {
+        assert!(
+            message.contains("module MyApp") && message.contains("module myapp"),
+            "the error names both modules: {message}"
+        );
+    };
+
+    let session = RefineSession::new(snap.clone());
+    let tempdir = tempfile::tempdir().unwrap();
+    let tarball_path = tempdir.path().join("output.tar.gz");
+    let refine = session
+        .export_plan(session.generation())
+        .expect("the generation matches")
+        .render(&tarball_path);
+    if insensitive {
+        names_both(
+            &refine
+                .expect_err("an alias collision fails the export")
+                .to_string(),
+        );
+    } else {
+        refine.expect("both modules are staged");
+        for (name, cil) in [("MyApp", UPPER), ("myapp", LOWER)] {
+            assert_eq!(
+                tarball_read_file(&tarball_path, &format!("selinux/modules/{name}.cil")).as_deref(),
+                Some(cil),
+                "{name}"
+            );
+        }
+    }
+
+    let scan = tempfile::tempdir().unwrap();
+    let rendered = inspectah_pipeline::render::render_all(
+        &snap,
+        &inspectah_core::traits::renderer::RenderContext { target: None },
+        scan.path(),
+    );
+    if insensitive {
+        names_both(
+            &rendered
+                .expect_err("an alias collision fails the export")
+                .to_string(),
+        );
+        // Whatever landed holds the first module's bytes, never the
+        // second's under the first's name.
+        let landed = std::fs::read_to_string(scan.path().join("selinux/modules/MyApp.cil"));
+        assert_ne!(landed.ok().as_deref(), Some(LOWER));
+    } else {
+        rendered.expect("both modules are staged");
+        for (name, cil) in [("MyApp", UPPER), ("myapp", LOWER)] {
+            assert_eq!(
+                std::fs::read_to_string(scan.path().join(format!("selinux/modules/{name}.cil")))
+                    .unwrap(),
+                cil,
+                "{name}"
+            );
+        }
+    }
+}

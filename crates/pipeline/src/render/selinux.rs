@@ -737,6 +737,13 @@ fn not_carried<'a>(module: &'a LocalModule, why: NotCarriedWhy<'a>) -> CarriedMo
 ///
 /// A [`ModuleName`] holds no `/` and never starts with `.`, so each file
 /// stays in the directory.
+///
+/// Two names that differ only in a way the staging filesystem ignores
+/// (letter case on a default macOS volume) are two modules on Linux and
+/// one file on disk, so every file is created new, as the config stager
+/// creates its files: a collision fails the export naming both modules
+/// instead of writing one module's CIL under the other's name. Module
+/// names are ASCII, so letter case is the only difference that can meet.
 pub fn write_selinux_modules(snap: &InspectionSnapshot, out: &Path) -> std::io::Result<()> {
     let loaded: Vec<&LocalModule> = carried_modules(snap)
         .into_iter()
@@ -750,10 +757,58 @@ pub fn write_selinux_modules(snap: &InspectionSnapshot, out: &Path) -> std::io::
     }
     let dir = out.join(MODULES_EXPORT_DIR);
     std::fs::create_dir_all(&dir)?;
+    let mut staged: Vec<(std::path::PathBuf, &ModuleName)> = Vec::new();
     for module in loaded {
-        std::fs::write(dir.join(format!("{}.cil", module.name)), &module.cil)?;
+        let path = dir.join(format!("{}.cil", module.name));
+        let named = |e: std::io::Error| {
+            std::io::Error::new(e.kind(), format!("cannot stage {}: {e}", path.display()))
+        };
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(module_collision(&path, &module.name, &staged));
+            }
+            Err(e) => return Err(named(e)),
+        };
+        std::io::Write::write_all(&mut file, module.cil.as_bytes()).map_err(named)?;
+        staged.push((path, &module.name));
     }
     Ok(())
+}
+
+/// The error for staging module `name` at `path` when the file already
+/// exists: the staged module it is an alias of, by device and inode, or a
+/// file the export did not stage.
+fn module_collision(
+    path: &Path,
+    name: &ModuleName,
+    staged: &[(std::path::PathBuf, &ModuleName)],
+) -> std::io::Error {
+    use std::os::unix::fs::MetadataExt;
+    let alias = std::fs::metadata(path).ok().and_then(|meta| {
+        staged.iter().find(|(other, _)| {
+            std::fs::metadata(other).is_ok_and(|m| m.dev() == meta.dev() && m.ino() == meta.ino())
+        })
+    });
+    let message = match alias {
+        Some((other, other_name)) => format!(
+            "cannot stage SELinux module {name} at {}: the staging filesystem treats it as {}, \
+             staged for module {other_name}; the two are different modules on the target, so \
+             export to a case-sensitive filesystem",
+            path.display(),
+            other.display()
+        ),
+        None => format!(
+            "cannot stage SELinux module {name}: {} already exists and the export did not \
+             create it",
+            path.display()
+        ),
+    };
+    std::io::Error::new(std::io::ErrorKind::AlreadyExists, message)
 }
 
 /// The policy `RUN` for this snapshot and base (§ 7.2): the mode `sed`
