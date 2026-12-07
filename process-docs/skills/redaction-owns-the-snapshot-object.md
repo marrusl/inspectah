@@ -287,8 +287,8 @@ differ from the input without anything having been removed. Use the
 redaction marker's count instead:
 
 ```rust
-if scrubbed.matches(URL_AUTH_REDACTED_MARKER).count()
-    > content.matches(URL_AUTH_REDACTED_MARKER).count()
+if scrubbed.matches(URL_AUTH_REDACTED_MARKER.as_str()).count()
+    > content.matches(URL_AUTH_REDACTED_MARKER.as_str()).count()
 ```
 
 The count comparison rather than a `contains` keeps a second `redact()`

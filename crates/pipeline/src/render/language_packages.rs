@@ -7,7 +7,9 @@
 use std::ops::Range;
 use std::path::Path;
 
-use inspectah_core::redaction::{ScrubOutcome, UnscrubbedLine, ValueSyntax, value_span_after_key};
+use inspectah_core::redaction::{
+    ScrubOutcome, URL_USERINFO_PLACEHOLDER, UnscrubbedLine, ValueSyntax, value_span_after_key,
+};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderError;
 use inspectah_core::types::nonrpm::NonRpmItem;
@@ -731,9 +733,6 @@ pub fn is_redaction_active(snap: &InspectionSnapshot) -> bool {
     )
 }
 
-/// What [`scrub_url_auth`] writes in place of a URL's user information.
-const URL_AUTH_PLACEHOLDER: &str = "REDACTED";
-
 /// Characters that end the authority component of a URL, per RFC 3986:
 /// the path, query and fragment delimiters. An `@` after any of these
 /// belongs to the path or query, not to the userinfo.
@@ -769,8 +768,8 @@ pub(crate) fn scrub_url_auth(text: &str) -> (String, Vec<Range<usize>>) {
         let authority_end = rest.find(AUTHORITY_TERMINATORS).unwrap_or(rest.len());
         if let Some(at_pos) = rest[..authority_end].rfind('@') {
             out.push_str(&text[copied..authority_start]);
-            written.push(out.len()..out.len() + URL_AUTH_PLACEHOLDER.len());
-            out.push_str(URL_AUTH_PLACEHOLDER);
+            written.push(out.len()..out.len() + URL_USERINFO_PLACEHOLDER.len());
+            out.push_str(URL_USERINFO_PLACEHOLDER);
             copied = authority_start + at_pos;
         }
         search = authority_start;

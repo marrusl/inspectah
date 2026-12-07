@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use inspectah_core::redaction::{URL_CREDENTIAL_MASK, redaction_token};
+use inspectah_core::redaction::{URL_CREDENTIAL_MASK, URL_USERINFO_PLACEHOLDER, redaction_token};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::machine_state::{ProvisioningNotice, ProvisioningStep};
 use inspectah_core::types::redaction::{DetectionMethod, RedactionFinding, RedactionKind};
@@ -456,14 +456,15 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
 
     if !by_file.is_empty() {
         lines.push(
-            "Each file below lists what was redacted and where, and says how to supply the real \
-             value at deploy time. Secret values were replaced with tokens of the form \
-             `REDACTED_<KIND>_<N>`, such as `REDACTED_PASSWORD_1`. A placeholder marks where \
-             redacted material was, so search the export for one to find that place; the same \
-             token in two files, containers or fleet variants does not prove the credentials \
-             match, and one credential can appear under different tokens. A credential in a URL's user information may read `[REDACTED]`, `REDACTED` or \
-             `<REDACTED>` instead."
-                .into(),
+            format!(
+                "Each file below lists what was redacted and where, and says how to supply the real \
+                 value at deploy time. Secret values were replaced with tokens of the form \
+                 `REDACTED_<KIND>_<N>`, such as `REDACTED_PASSWORD_1`. A placeholder marks where \
+                 redacted material was, so search the export for one to find that place; the same \
+                 token in two files, containers or fleet variants does not prove the credentials \
+                 match, and one credential can appear under different tokens. A credential in a URL's user information may read `[REDACTED]`, `{URL_USERINFO_PLACEHOLDER}` or \
+                 `<REDACTED>` instead."
+            ),
         );
         lines.push(String::new());
     }
@@ -577,7 +578,9 @@ fn replaced_with(f: &RedactionFinding) -> String {
         "shadow" => format!("`{}`", redaction_token("shadowhash", TOKEN_NUMBER_HOLE)),
         "mount_options" => format!("`{}`", redaction_token("mount_password", TOKEN_NUMBER_HOLE)),
         "proxy_credential" | "url_user_name" => format!("`{URL_CREDENTIAL_MASK}`"),
-        "repo_url_credential" | "manifest_auth" => "`REDACTED` in the URL".into(),
+        "repo_url_credential" | "manifest_auth" => {
+            format!("`{URL_USERINFO_PLACEHOLDER}` in the URL")
+        }
         "compose_env" => "`<REDACTED>`".into(),
         _ => "a `REDACTED` placeholder".into(),
     }

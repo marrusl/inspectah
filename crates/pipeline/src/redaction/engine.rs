@@ -34,8 +34,10 @@ const REDACTION_ALLOWLIST: &[&str] = &["etc/pam.d/"];
 
 /// What `render::language_packages::scrub_url_auth` leaves in place of an
 /// authority-embedded credential. Used to tell a real scrub apart from the
-/// incidental reformatting the manifest scrubbers also do.
-const URL_AUTH_REDACTED_MARKER: &str = "://REDACTED@";
+/// incidental reformatting the manifest scrubbers also do. Built from
+/// core's placeholder so the two cannot drift apart.
+static URL_AUTH_REDACTED_MARKER: LazyLock<String> =
+    LazyLock::new(|| format!("://{URL_USERINFO_PLACEHOLDER}@"));
 
 /// What `inspectah_core::redaction::scrub_compose_secrets` leaves in place
 /// of a secret value. Same job as `URL_AUTH_REDACTED_MARKER`: that scrubber
@@ -3129,8 +3131,11 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // exactly "scrub_url_auth fired at least once." It is
                 // not on its own a guarantee the manifest is clean; the
                 // unlocatable report below is what covers the rest.
-                if outcome.content.matches(URL_AUTH_REDACTED_MARKER).count()
-                    > content.matches(URL_AUTH_REDACTED_MARKER).count()
+                if outcome
+                    .content
+                    .matches(URL_AUTH_REDACTED_MARKER.as_str())
+                    .count()
+                    > content.matches(URL_AUTH_REDACTED_MARKER.as_str()).count()
                 {
                     all_findings.push(RedactionFinding {
                         path: manifest_path.clone(),
