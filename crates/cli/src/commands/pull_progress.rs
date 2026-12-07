@@ -157,7 +157,8 @@ fn truncate_line(s: &str, max_len: usize) -> String {
 
 /// Create the non-TTY callback: prints each stderr line with `  pull: ` prefix.
 ///
-/// Displayed output is sanitized to redact credentials. The raw
+/// Each displayed line goes through `pull_failure::terminal_safe`, which
+/// redacts credentials and replaces control characters. The raw
 /// ANSI-stripped (but unsanitized) line is collected for post-completion
 /// classification by `pull_failure::classify_pull_failure`.
 pub fn non_tty_callback<'a>(
@@ -167,8 +168,8 @@ pub fn non_tty_callback<'a>(
     move |line: &str| {
         let cleaned = strip_ansi(line);
         if !cleaned.trim().is_empty() {
-            let sanitized = super::pull_failure::sanitize_stderr(&cleaned);
-            let _ = writeln!(output, "  pull: {sanitized}");
+            let shown = super::pull_failure::terminal_safe(line);
+            let _ = writeln!(output, "  pull: {shown}");
         }
         collected.push(cleaned);
     }
@@ -178,7 +179,10 @@ pub fn non_tty_callback<'a>(
 /// with recent stderr lines.
 ///
 /// The `output` writer receives the viewport rendering (box-drawing, cursor
-/// control). Content lines are sanitized before display. The raw
+/// control). Content lines go through `pull_failure::terminal_safe` before
+/// they are cut and displayed, so the ring holds none of podman's control
+/// characters; the viewport's own cursor sequences are the only ones
+/// written. The raw
 /// ANSI-stripped (but unsanitized) line is collected for classification.
 pub fn tty_viewport_callback<'a>(
     collected: &'a mut Vec<String>,
@@ -196,9 +200,9 @@ pub fn tty_viewport_callback<'a>(
 
         let viewport_lines = ring.len();
 
-        // Sanitize before putting into ring buffer for display
-        let sanitized = super::pull_failure::sanitize_stderr(&cleaned);
-        ring[*ring_pos % viewport_lines] = truncate_line(&sanitized, content_width);
+        // Make the line safe to show before it is cut into the ring buffer
+        let shown = super::pull_failure::terminal_safe(line);
+        ring[*ring_pos % viewport_lines] = truncate_line(&shown, content_width);
         *ring_pos += 1;
 
         // Move cursor up to clear previous viewport (if not first draw)
@@ -504,6 +508,99 @@ mod tests {
                 }
             }
             assert_eq!(collected.join("\n"), *input, "{name}");
+        }
+    }
+
+    /// podman output carrying controls the ANSI stripper passes: BEL,
+    /// backspace, DEL, a C1 CSI, a tab, and Unicode direction controls.
+    const PODMAN_CONTROLS: &str =
+        "Error: bad \x07bell \x08back \u{9b}31m c1 \x7fdel \ttab \u{202e}rtl\u{2066}iso\u{2069}";
+
+    /// Whether `c` must not reach the terminal from podman's text.
+    fn is_unsafe(c: char) -> bool {
+        c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    }
+
+    #[test]
+    fn non_tty_callback_shows_no_control_characters() {
+        let mut collected = Vec::new();
+        let mut buf = Vec::new();
+        {
+            let mut cb = non_tty_callback(&mut collected, &mut buf);
+            cb(PODMAN_CONTROLS);
+        }
+        let output = String::from_utf8(buf).expect("callback writes UTF-8");
+        assert!(output.contains("bell"), "{output:?}");
+        assert!(
+            !output.chars().any(|c| is_unsafe(c) && c != '\n'),
+            "{output:?}"
+        );
+    }
+
+    #[test]
+    fn tty_viewport_callback_shows_no_control_characters() {
+        let mut collected = Vec::new();
+        let mut ring: Vec<String> = (0..3).map(|_| String::new()).collect();
+        let mut ring_pos: usize = 0;
+        let mut buf = Vec::new();
+        {
+            let mut cb =
+                tty_viewport_callback(&mut collected, &mut ring, &mut ring_pos, 60, &mut buf);
+            cb(PODMAN_CONTROLS);
+            cb(PODMAN_CONTROLS);
+        }
+        // The viewport's own cursor-up sequence is inspectah's, not podman's.
+        let own_cursor_up = format!("\x1b[{}A", ring.len() + 2);
+        let output = String::from_utf8(buf)
+            .expect("callback writes UTF-8")
+            .replace(&own_cursor_up, "");
+        assert!(output.contains("bell"), "{output:?}");
+        assert!(
+            !output.chars().any(|c| is_unsafe(c) && c != '\n'),
+            "{output:?}"
+        );
+        for line in ring.iter().take(2) {
+            assert!(line.contains("bell"), "{line:?}");
+            assert!(!line.chars().any(is_unsafe), "{line:?}");
+        }
+    }
+
+    /// Both live callbacks redact a credential a control character sits
+    /// in or before, and keep the raw line for classification.
+    #[test]
+    fn callbacks_redact_a_credential_around_a_control_character() {
+        use super::super::pull_failure::tests::CONTROL_SPLIT_CREDENTIALS;
+        for (name, input, secrets) in CONTROL_SPLIT_CREDENTIALS {
+            let mut collected = Vec::new();
+            let mut plain = Vec::new();
+            {
+                let mut cb = non_tty_callback(&mut collected, &mut plain);
+                cb(input);
+            }
+            let mut tty_collected = Vec::new();
+            let mut ring: Vec<String> = (0..3).map(|_| String::new()).collect();
+            let mut ring_pos: usize = 0;
+            let mut tty = Vec::new();
+            {
+                let mut cb = tty_viewport_callback(
+                    &mut tty_collected,
+                    &mut ring,
+                    &mut ring_pos,
+                    400,
+                    &mut tty,
+                );
+                cb(input);
+            }
+            for output in [
+                String::from_utf8_lossy(&plain),
+                String::from_utf8_lossy(&tty),
+            ] {
+                assert!(output.contains("[REDACTED]"), "{name}: {output:?}");
+                for secret in *secrets {
+                    assert!(!output.contains(secret), "{name}: {secret:?}: {output:?}");
+                }
+            }
+            assert_eq!(collected, [*input], "{name}");
         }
     }
 

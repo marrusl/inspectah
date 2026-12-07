@@ -4,15 +4,14 @@
 //! credentials. This module classifies errors into actionable categories
 //! and formats user-friendly messages with per-category remediation
 //! guidance. A pull failure quotes podman's error as a [`PodmanPullError`]:
-//! its last error lines, bounded, with control characters replaced and
-//! credentials redacted by [`sanitize_stderr`]. No other baseline error
-//! quotes a tool's stderr. The sanitizer also serves the live pull progress.
+//! its last error lines, made safe to show by [`terminal_safe`] and then
+//! bounded. No other baseline error quotes a tool's stderr. The live pull
+//! progress shows podman's lines through [`terminal_safe`] too.
 //!
 //! The classifier and formatter are called from `scan.rs` on pull failure
-//! (exit 3) and resolution failure (exit 1). The sanitizer is also used
-//! by `pull_progress` callbacks. [`format_baseline_error`] is the entry point
-//! for any baseline extraction failure: it sends only a real pull failure
-//! through the pull classifier.
+//! (exit 3) and resolution failure (exit 1). [`format_baseline_error`] is
+//! the entry point for any baseline extraction failure: it sends only a
+//! real pull failure through the pull classifier.
 
 use std::fmt;
 use std::ops::Range;
@@ -172,9 +171,8 @@ const PODMAN_ERROR_PREFIX: &str = "Error:";
 
 /// podman's error from a failed pull, ready to quote: the lines from its
 /// last `Error:` line on (every line, when there is none), progress lines
-/// and blank lines left out, control characters replaced with spaces and
-/// credentials redacted by [`sanitize_stderr`]. The lines are not yet cut;
-/// [`Self::excerpt`] bounds them.
+/// and blank lines left out, each made safe to show by [`terminal_safe`].
+/// The lines are not yet cut; [`Self::excerpt`] bounds them.
 ///
 /// Its only constructor is [`Self::from_stderr`], so a pull failure
 /// message cannot quote text that skipped redaction.
@@ -186,14 +184,13 @@ pub struct PodmanPullError {
 impl PodmanPullError {
     /// Read podman's error from the pull's collected stderr.
     ///
-    /// Control characters are replaced before redaction, so one placed
-    /// inside a credential's keyword cannot hide the credential from the
-    /// scrubber; redaction runs before any cut, so a cut cannot leave half
-    /// of a credential that the scrubber no longer recognizes.
+    /// Every line goes through [`terminal_safe`] before any cut, so a cut
+    /// cannot leave half of a credential that the scrubber no longer
+    /// recognizes.
     pub fn from_stderr(stderr: &str) -> Self {
-        let lines: Vec<String> = stderr
+        let mut lines: Vec<String> = stderr
             .lines()
-            .map(|line| printable(&strip_ansi(line)))
+            .map(terminal_safe)
             .filter(|line| {
                 let line = line.trim_start();
                 !line.is_empty()
@@ -206,9 +203,8 @@ impl PodmanPullError {
             .iter()
             .rposition(|line| line.trim_start().starts_with(PODMAN_ERROR_PREFIX))
             .unwrap_or(0);
-        let redacted = sanitize_stderr(&lines[start..].join("\n"));
         Self {
-            lines: redacted.lines().map(str::to_owned).collect(),
+            lines: lines.split_off(start),
         }
     }
 
@@ -225,11 +221,34 @@ impl PodmanPullError {
     }
 }
 
-/// `line` with every control character, tab and C1 controls included,
-/// replaced by a space, so none reaches the terminal raw.
+/// One line of podman's raw output as it may be shown on a terminal: ANSI
+/// escapes stripped, credentials redacted by [`sanitize_stderr`], then
+/// every control character and Unicode direction control replaced by a
+/// space (see [`printable`]), then redacted again.
+///
+/// The live pull output and the failure excerpt show podman's text only
+/// through this function, and any cut comes after it. Redaction runs
+/// before the controls become spaces, so a control inside a credential
+/// cannot split it and leave the part after the space unredacted. It runs
+/// again after, so a control inside a keyword (`Bearer\x07token`) cannot
+/// hide the credential that follows.
+pub fn terminal_safe(line: &str) -> String {
+    sanitize_stderr(&printable(&sanitize_stderr(&strip_ansi(line))))
+}
+
+/// `line` with every control character (tab and C1 controls included)
+/// and every Unicode direction control (U+202A to U+202E, U+2066 to
+/// U+2069) replaced by a space, so none reaches the terminal raw or
+/// reorders the text around it.
 fn printable(line: &str) -> String {
     line.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -1518,6 +1537,53 @@ pub(crate) mod tests {
         assert_eq!(lines.len(), 1, "{msg:?}");
         assert!(lines[0].contains("red"), "{msg:?}");
         assert!(!lines[0].contains("title"), "{msg:?}");
+    }
+
+    /// Podman lines that put a control character in or before a
+    /// credential, each with the secrets that must never be shown. A
+    /// control inside a value would split it if it became a space before
+    /// redaction; one inside a keyword hides the value from a scrubber
+    /// that runs only before the control becomes a space.
+    pub(crate) const CONTROL_SPLIT_CREDENTIALS: &[(&str, &str, &[&str])] = &[
+        (
+            "bearer value",
+            "Error: Bearer tokpartA\x07tokpartB rejected",
+            &["tokpartA", "tokpartB"],
+        ),
+        (
+            "bearer keyword",
+            "Error: Bearer\x07tokpartC rejected",
+            &["tokpartC"],
+        ),
+        (
+            "query value",
+            "Error: Get \"https://cdn.example/blob?sig=qpartA\u{9b}qpartB\": EOF",
+            &["qpartA", "qpartB"],
+        ),
+        (
+            "userinfo",
+            "Error: https://ops:pwpartA\x7fpwpartB@registry.example/v2/: unauthorized",
+            &["pwpartA", "pwpartB"],
+        ),
+    ];
+
+    #[test]
+    fn a_control_character_neither_splits_nor_hides_a_credential() {
+        for (name, input, secrets) in CONTROL_SPLIT_CREDENTIALS {
+            let msg = format_baseline_error(&pull_failed(), IMG, input);
+            assert!(msg.contains(REDACTED), "{name}: {msg:?}");
+            for secret in *secrets {
+                assert!(!msg.contains(secret), "{name}: {secret:?}: {msg:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn direction_controls_never_reach_the_terminal() {
+        let stderr = "Error: bad \u{202a}a\u{202b}b\u{202c}c\u{202d}d\u{202e}e\u{2066}f\u{2067}g\u{2068}h\u{2069}i";
+        let msg = format_baseline_error(&pull_failed(), IMG, stderr);
+        let lines = quoted_lines(&msg);
+        assert_eq!(lines, ["Error: bad  a b c d e f g h i"], "{msg:?}");
     }
 
     // ── A dropped connection is a network failure ─────────────────

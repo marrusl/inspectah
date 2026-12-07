@@ -102,8 +102,13 @@ apply. All extraction failures still exit 3.
 
 The pull callbacks collect podman's stderr unredacted. Read it only through
 `PodmanPullError::from_stderr`, for the class and for the quoted lines
-alike: it keeps the error lines, replaces control characters, redacts with
-`sanitize_stderr`, and only then cuts. Never classify the raw lines. A
+alike: it keeps the error lines, makes each safe with `terminal_safe`, and
+only then cuts. Show podman's text anywhere, the live pull output included,
+only through `terminal_safe`: it redacts, replaces control and direction
+characters with spaces, then redacts again. Redacting first keeps a control
+inside a credential from splitting it into an unredacted tail; redacting
+again catches a control hiding a keyword (`Bearer\x07token`). Cut only
+after it. Never classify the raw lines. A
 signed CDN URL's query and a digest's hex are random bytes: a bare `403`
 match in them reported a dropped download (`unexpected EOF`) as an
 authentication failure. Match status codes as whole words
