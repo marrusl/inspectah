@@ -393,27 +393,29 @@ type SectionChecker = (&'static str, fn(&InspectionSnapshot) -> bool);
 
 /// Count how many hosts have each section present.
 ///
-/// A section in which nothing was read is not counted. Three kinds can be
-/// stored that way, and each says so with its own `any_read`:
+/// A section in which nothing was read is not counted. Two kinds can be
+/// stored that way and say so from their own data, each with its own
+/// `any_read`:
 /// - SELinux ([`SelinuxSection::any_read`](crate::types::selinux::SelinuxSection::any_read)):
 ///   an aggregate of hosts with no SELinux data keeps one only to name
 ///   them, and a host whose reads all failed has one too.
 /// - Kernel and boot ([`KernelBootSection::any_read`](crate::types::kernelboot::KernelBootSection::any_read)):
 ///   the collector keeps the section when its primary reads all fail.
-/// - Units ([`UnitSection::any_read`](crate::types::units::UnitSection::any_read)):
-///   the collector keeps an empty section when `systemctl` fails.
 ///
-/// Every other section is counted when present: its collector either
-/// stores no section without a successful primary read, or keeps an
-/// empty one that its own data cannot tell from a host with nothing of
-/// that kind.
+/// Every other section is counted when present. rpm, storage and
+/// users_groups store no section without a successful primary read.
+/// units, network, containers, scheduled_tasks, non_rpm_software, config
+/// and unmanaged_files can keep an empty section after failed reads, but
+/// that section holds the same data as a host with nothing of that kind:
+/// the units section a failed `systemctl list-unit-files` leaves is the
+/// one a successful listing of no unit leaves. Both are counted.
 fn compute_section_host_counts(snapshots: &[InspectionSnapshot]) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
 
     let section_checkers: &[SectionChecker] = &[
         ("rpm", |s| s.rpm.is_some()),
         ("config", |s| s.config.is_some()),
-        ("units", |s| s.units.as_ref().is_some_and(|s| s.any_read())),
+        ("units", |s| s.units.is_some()),
         ("network", |s| s.network.is_some()),
         ("storage", |s| s.storage.is_some()),
         ("scheduled_tasks", |s| s.scheduled_tasks.is_some()),
@@ -630,15 +632,7 @@ mod tests {
 
         let mut s2 = InspectionSnapshot::new();
         s2.rpm = Some(crate::types::rpm::RpmSection::default());
-        s2.units = Some(crate::types::units::UnitSection {
-            inventory: vec![crate::types::units::UnitInventoryEntry {
-                unit: crate::types::units::UnitName::try_from("sshd.service".to_owned())
-                    .expect("a valid unit name"),
-                state: crate::types::units::UnitState::Enabled,
-                preset: None,
-            }],
-            ..Default::default()
-        });
+        s2.units = Some(crate::types::units::UnitSection::default());
 
         let counts = compute_section_host_counts(&[s1, s2]);
         assert_eq!(counts.get("rpm"), Some(&2));
@@ -649,14 +643,12 @@ mod tests {
 
     /// An input whose section holds nothing read is not a host with the
     /// section: an aggregate of hosts with no SELinux data, which keeps a
-    /// section only to name them, a kernel-boot section whose primary
-    /// reads all failed, and the empty units section a failed `systemctl`
-    /// listing leaves.
+    /// section only to name them, and a kernel-boot section whose primary
+    /// reads all failed.
     #[test]
     fn section_host_counts_skip_a_section_that_read_nothing() {
         use crate::types::kernelboot::KernelBootSection;
         use crate::types::selinux::SelinuxSection;
-        use crate::types::units::{UnitInventoryEntry, UnitName, UnitSection, UnitState};
         type Fill = fn(&mut InspectionSnapshot, bool);
         let cases: &[(&str, Fill)] = &[
             ("selinux", |s, read| {
@@ -671,21 +663,6 @@ mod tests {
                     ..Default::default()
                 });
             }),
-            ("units", |s, read| {
-                s.units = Some(UnitSection {
-                    inventory: if read {
-                        vec![UnitInventoryEntry {
-                            unit: UnitName::try_from("sshd.service".to_owned())
-                                .expect("a valid unit name"),
-                            state: UnitState::Enabled,
-                            preset: None,
-                        }]
-                    } else {
-                        Vec::new()
-                    },
-                    ..Default::default()
-                });
-            }),
         ];
         for (name, fill) in cases {
             let mut unread = InspectionSnapshot::new();
@@ -697,6 +674,16 @@ mod tests {
             let counts = compute_section_host_counts(&[unread]);
             assert!(!counts.contains_key(*name), "{name}: {counts:?}");
         }
+    }
+
+    /// A host whose `systemctl list-unit-files` succeeded but listed no
+    /// unit stores an empty units section, and has the section.
+    #[test]
+    fn section_host_counts_count_an_empty_units_read() {
+        let mut host = InspectionSnapshot::new();
+        host.units = Some(crate::types::units::UnitSection::default());
+        let counts = compute_section_host_counts(&[host]);
+        assert_eq!(counts.get("units"), Some(&1), "{counts:?}");
     }
 
     #[test]

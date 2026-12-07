@@ -64,7 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **FIPS mode reads "not read" when the scan could not read it**: a host whose `/proc/sys/crypto/fips_enabled` exists but could not be read was reported with FIPS off. The reports now say "not read", with a scan warning. A host without the file is still off.
-- **A fleet's Section Coverage leaves out hosts whose kernel or unit data was not read**: the audit and HTML reports counted a host as having `kernel_boot` when its kernel command line, modules and sysctl settings could not be read, or `units` when its `systemctl` listing failed.
+- **A fleet's Section Coverage leaves out hosts whose kernel data was not read**: the audit and HTML reports counted a host as having `kernel_boot` when its kernel command line, modules and sysctl settings could not be read.
 - **SELinux port labels are read on hosts without `semanage`**: the scan read them by running `semanage`, so a host without it reported none. It now reads the policy store's `ports.local`.
 - **The kernel arguments file no longer copies `selinux=0` or `enforcing=0`**: either one would have booted every host from the image with SELinux off or permissive, whatever its config said.
 - **Directory modes survive the export**: a carried directory's mode, setgid included, was reset to `0755` in the export tarball and by `inspectah build`. It now keeps its mode, and an export stops with an error naming a path it cannot read instead of leaving it out.

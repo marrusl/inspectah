@@ -1554,33 +1554,6 @@ pub struct UnitSection {
     pub enabled_on_any_host: Vec<UnitName>,
 }
 
-impl UnitSection {
-    /// Whether the section holds anything read from a host. The collector
-    /// keeps an empty section when `systemctl list-unit-files` fails or
-    /// lists no unit, which no systemd host does.
-    pub fn any_read(&self) -> bool {
-        // Every field, so a new one has to say whether it is read.
-        let Self {
-            state_changes,
-            inventory,
-            drop_ins,
-            mount_findings,
-            manual_links,
-            undetermined_installs,
-            default_target,
-            enabled_on_any_host,
-        } = self;
-        !state_changes.is_empty()
-            || !inventory.is_empty()
-            || !drop_ins.is_empty()
-            || !mount_findings.is_empty()
-            || !manual_links.is_empty()
-            || !undetermined_installs.is_empty()
-            || default_target.is_some()
-            || !enabled_on_any_host.is_empty()
-    }
-}
-
 /// The target `/etc/systemd/system/default.target` links to on the source
 /// host (§ 7.6 of the units spec). Not an enable and not compared with a
 /// preset: the export sets it as the image's default whatever it is
