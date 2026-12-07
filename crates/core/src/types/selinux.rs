@@ -866,6 +866,11 @@ const MODE_NOT_READ: &str = "not read";
 /// merged with another host's copy of a name, it would let that copy be
 /// carried for the whole fleet. So a fleet with any such host carries no
 /// custom module.
+///
+/// The field is required in the JSON: a snapshot without it does not
+/// load, since its absence says nothing about how the store was read. The
+/// Rust default, [`Self::Complete`], is the collector's starting point,
+/// which every read that falls short replaces.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ModuleInventory {
@@ -946,8 +951,8 @@ pub struct SelinuxSection {
     pub custom_modules: Vec<LocalModule>,
     /// Whether `custom_modules` comes from a store inventory read in full.
     /// When it does not, `custom_modules` is empty because the modules
-    /// were withheld, not because there are none.
-    #[serde(default)]
+    /// were withheld, not because there are none. Required: a snapshot
+    /// without it does not say the store was read in full.
     pub module_inventory: ModuleInventory,
     /// The modules turned off with `semodule -d`, by name, local ones
     /// included. A disabled local module is here and not in

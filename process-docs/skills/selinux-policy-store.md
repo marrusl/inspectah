@@ -111,7 +111,9 @@ inventory read in full; otherwise it records none, sets
 withheld. An empty `custom_modules` therefore does not mean "none": a
 fleet merge with any incomplete input carries no custom module and no
 conflict (`ModuleInventory::FleetIncomplete`), because another host's
-copy of a name would otherwise be carried with no conflict.
+copy of a name would otherwise be carried with no conflict. For the same
+reason the field has no `serde(default)`: a snapshot without it does not
+load, since absence would read as `complete`.
 
 A walk can also succeed on every read and still be wrong: libsemanage
 commits by building a sandbox and renaming it over `active/`

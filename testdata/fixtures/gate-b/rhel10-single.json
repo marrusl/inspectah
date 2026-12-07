@@ -3540,6 +3540,7 @@
  "selinux": {
   "mode": {"kind": "host", "configured": null, "policy_type": null, "kernel_selinux": null, "kernel_enforcing": null, "running": "enforcing"},
   "custom_modules": [{"name": "permissive_rhcd_t", "cil": "(typepermissive rhcd_t)", "redacted": false, "aggregate": null}],
+  "module_inventory": {"state": "complete"},
   "module_conflicts": [],
   "disabled_modules": [],
   "boolean_overrides": [{"name": "virt_use_nfs", "value": true}, {"name": "virt_sandbox_use_all_caps", "value": true}, {"name": "httpd_can_network_connect", "value": true}, {"name": "httpd_can_network_relay", "value": true}],

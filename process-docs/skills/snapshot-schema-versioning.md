@@ -237,6 +237,12 @@ Fourteen bumps, two different arguments, all landing on "reject":
   `baseline` holding packages alone; the core test also changes that
   fixture's version to 37 and asserts the missing-field error, so the
   structural failure is covered apart from the gate.
+  `selinux.module_inventory` rides the same unreleased bump, required
+  with no `serde(default)`: a section without it holds no custom module
+  whether the store was read in full or not, so absence cannot be read
+  as complete. A schema-37 snapshot from a build before it is a
+  missing-field error, not a version refusal; no released version wrote
+  37 (`selinux_without_module_inventory_refused`).
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

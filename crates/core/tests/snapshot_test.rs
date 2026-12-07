@@ -4,7 +4,7 @@ use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, RpmSection};
 use inspectah_core::types::selinux::{
-    LocalModule, ModuleName, SelinuxBoolean, SelinuxMode, SelinuxSection,
+    LocalModule, ModuleInventory, ModuleName, SelinuxBoolean, SelinuxMode, SelinuxSection,
 };
 use inspectah_core::types::units::{
     UnitName, UnitNameError, UnitSection, UnitState, UnitStateChangeError,
@@ -432,6 +432,50 @@ fn hostile_module_name_refused_at_load() {
                 "{name:?}: {e}"
             ),
             other => panic!("{name:?}: expected a field error, got {other:?}"),
+        }
+    }
+}
+
+/// A SELinux section without `module_inventory` does not load. Its
+/// absence cannot say the policy store was read in full: a snapshot from
+/// before the field, of a host whose store was not, holds no custom module
+/// and would load as a host with none, so a fleet merge would carry
+/// another host's copy of a module. The same snapshot with the field
+/// loads, in every state, so the refusal is the missing field's.
+#[test]
+fn selinux_without_module_inventory_refused() {
+    for inventory in [
+        ModuleInventory::Complete,
+        ModuleInventory::Incomplete,
+        ModuleInventory::FleetIncomplete {
+            hosts: vec!["h1".to_string()],
+            withheld: vec![ModuleName::try_from("myapp".to_string()).unwrap()],
+        },
+    ] {
+        let snap = InspectionSnapshot {
+            schema_version: SCHEMA_VERSION,
+            selinux: Some(SelinuxSection {
+                module_inventory: inventory.clone(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let full = serde_json::to_value(&snap).unwrap();
+        let loaded = InspectionSnapshot::load(&full.to_string()).expect("the full section loads");
+        assert_eq!(loaded.selinux.expect("selinux").module_inventory, inventory);
+
+        let mut lacking = full;
+        lacking["selinux"]
+            .as_object_mut()
+            .unwrap()
+            .remove("module_inventory")
+            .expect("the field is always written");
+        match InspectionSnapshot::load(&lacking.to_string()) {
+            Err(SnapshotError::Json(e)) => assert!(
+                e.to_string().contains("missing field `module_inventory`"),
+                "{e}"
+            ),
+            other => panic!("expected a missing-field error, got {other:?}"),
         }
     }
 }
