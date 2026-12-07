@@ -3751,7 +3751,7 @@
  "completeness": {"status": "complete"},
  "target_image": {"image_ref": "registry.redhat.io/rhel10/rhel-bootc:latest", "strategy": "os-release"},
  "baseline": {
-  "image_digest": "sha256:cfd3b010eab11182c653e106970ca641564e34f0d482031101c4e9ea5eec0304",
+  "image_digest": "sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870",
   "packages": {
    "readline.aarch64": {"name": "readline", "epoch": null, "version": "8.2", "release": "11.el10", "arch": "aarch64"},
    "popt.aarch64": {"name": "popt", "epoch": null, "version": "1.19", "release": "8.el10", "arch": "aarch64"},
@@ -4245,7 +4245,7 @@
    "tzdata.noarch": {"name": "tzdata", "epoch": null, "version": "2026f", "release": "1.el10_2", "arch": "noarch"}
   },
   "extracted_at": "2026-12-04T13:25:44Z",
-  "release": {"name": "Red Hat Enterprise Linux", "version_id": "10.3", "version": "10.3 (Coughlan)", "id": "rhel", "id_like": "centos fedora", "pretty_name": "Red Hat Enterprise Linux 10.3 (Coughlan)", "variant_id": ""},
+  "release": {"name": "Red Hat Enterprise Linux", "version_id": "10.2", "version": "10.2 (Coughlan)", "id": "rhel", "id_like": "centos fedora", "pretty_name": "Red Hat Enterprise Linux 10.2 (Coughlan)", "variant_id": ""},
   "accounts": {
    "users": {
     "adm": 3,
