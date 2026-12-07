@@ -174,17 +174,52 @@ pub fn last_kernel_switch(cmdline: &str, name: &str) -> Option<bool> {
 ///
 /// One divergence: glibc's `atoi` truncates a value past `i32` to its low
 /// bits, which this reading does not model; it reads such a value as on.
+///
+/// First-wins was measured on RHEL 9.8; RHEL 10.2 booted the last
+/// `enforcing=` instead (real-host run, 2026-12-06). [`boot_enforcing`]
+/// therefore reads no value at all when the arguments disagree.
 pub fn policy_loader_enforcing(cmdline: &str) -> Option<bool> {
-    const KEY: &str = "enforcing=";
-    let at = cmdline.find(KEY)?;
+    let at = cmdline.find(ENFORCING_KEY)?;
     let preceded_by_blank = cmdline[..at].bytes().last().is_none_or(is_kernel_space);
     if !preceded_by_blank {
         return None;
     }
-    match c_atoi_sign(&cmdline[at + KEY.len()..]) {
-        Sign::Negative => None,
-        Sign::Zero => Some(false),
-        Sign::Positive => Some(true),
+    c_atoi_sign(&cmdline[at + ENFORCING_KEY.len()..]).enforcing()
+}
+
+/// The `enforcing=` key, as both readers look for it.
+const ENFORCING_KEY: &str = "enforcing=";
+
+/// What a kernel command line's `enforcing=` arguments say about the mode
+/// a host boots with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootEnforcing {
+    /// What [`policy_loader_enforcing`] reads: no argument, or every
+    /// `enforcing=` argument read the same way.
+    Read(Option<bool>),
+    /// More than one `enforcing=` argument, read differently. RHEL 9 boots
+    /// the first and RHEL 10 the last, so the line decides nothing the
+    /// scan can rely on.
+    Conflicting,
+}
+
+/// The `enforcing=` the host boots with: [`policy_loader_enforcing`]'s
+/// reading, or [`BootEnforcing::Conflicting`] when two `enforcing=`
+/// arguments, split as the kernel splits them, read as different values.
+/// Repeats of one value, such as `enforcing=0 enforcing=00`, are not a
+/// conflict.
+pub fn boot_enforcing(cmdline: &str) -> BootEnforcing {
+    let key = &ENFORCING_KEY[..ENFORCING_KEY.len() - 1];
+    let readings: Vec<Option<bool>> = kernel_args(cmdline)
+        .iter()
+        .filter(|arg| kernel_name_eq(arg.name(), key))
+        .filter_map(|arg| arg.value())
+        .map(|value| c_atoi_sign(value).enforcing())
+        .collect();
+    if readings.windows(2).any(|pair| pair[0] != pair[1]) {
+        BootEnforcing::Conflicting
+    } else {
+        BootEnforcing::Read(policy_loader_enforcing(cmdline))
     }
 }
 
@@ -193,6 +228,19 @@ enum Sign {
     Negative,
     Zero,
     Positive,
+}
+
+impl Sign {
+    /// The mode the policy loader sets for an `enforcing=` of this sign:
+    /// a negative value leaves it to the config, zero is permissive and
+    /// any other value enforcing.
+    fn enforcing(self) -> Option<bool> {
+        match self {
+            Self::Negative => None,
+            Self::Zero => Some(false),
+            Self::Positive => Some(true),
+        }
+    }
 }
 
 /// The sign of what C's `atoi` reads from the start of `text`: leading
@@ -355,6 +403,31 @@ mod tests {
         ];
         for (cmdline, want) in enforcing {
             assert_eq!(policy_loader_enforcing(cmdline), *want, "{cmdline:?}");
+        }
+    }
+
+    /// `enforcing=` arguments that disagree read as a conflict, whatever
+    /// their order; one argument, or repeats of one value, read as the
+    /// policy loader reads them.
+    #[test]
+    fn conflicting_enforcing_reads_no_value() {
+        use BootEnforcing::{Conflicting, Read};
+        let cases: &[(&str, BootEnforcing)] = &[
+            ("enforcing=0 enforcing=1", Conflicting),
+            ("enforcing=1 enforcing=0", Conflicting),
+            ("ro enforcing=1 quiet enforcing=0", Conflicting),
+            ("enforcing=-1 enforcing=1", Conflicting),
+            ("enforcing=bogus enforcing=1", Conflicting),
+            ("enforcing=0", Read(Some(false))),
+            ("enforcing=1", Read(Some(true))),
+            ("enforcing=0 enforcing=0", Read(Some(false))),
+            ("enforcing=1 enforcing=01", Read(Some(true))),
+            ("enforcing enforcing=1", Read(Some(true))),
+            ("xenforcing=1 enforcing=0", Read(None)),
+            ("ro quiet", Read(None)),
+        ];
+        for (cmdline, want) in cases {
+            assert_eq!(boot_enforcing(cmdline), *want, "{cmdline:?}");
         }
     }
 }

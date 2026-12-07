@@ -305,25 +305,21 @@ fn policy_type_after_blanks_selects_its_store() {
     }
 }
 
-/// The first `enforcing=` (libselinux's policy loader) and the last
-/// `selinux=` (the kernel) on /proc/cmdline are recorded, and override the
-/// configured mode at boot.
+/// The `enforcing=` (libselinux's policy loader) and the last `selinux=`
+/// (the kernel) on /proc/cmdline are recorded, and override the configured
+/// mode at boot.
 #[test]
 fn kernel_arguments_decide_the_boot_mode() {
     const CONFIG: &str = "SELINUX=enforcing\nSELINUXTYPE=targeted\n";
     let cases: &[(&str, Option<bool>, Option<bool>, SelinuxMode)] = &[
+        ("ro enforcing=0", None, Some(false), SelinuxMode::Permissive),
         (
-            "ro enforcing=0 enforcing=1",
+            "ro enforcing=0 enforcing=0",
             None,
             Some(false),
             SelinuxMode::Permissive,
         ),
-        (
-            "ro enforcing=1 enforcing=0",
-            None,
-            Some(true),
-            SelinuxMode::Enforcing,
-        ),
+        ("ro enforcing=1", None, Some(true), SelinuxMode::Enforcing),
         ("ro selinux=0", Some(false), None, SelinuxMode::Disabled),
         (
             "ro selinux=0 selinux=1",
@@ -346,6 +342,62 @@ fn kernel_arguments_decide_the_boot_mode() {
         assert_eq!(mode.kernel_enforcing, kernel_enforcing, "{cmdline:?}");
         assert_eq!(mode.booted(), Some(booted), "{cmdline:?}");
     }
+}
+
+/// `enforcing=` arguments that disagree are read as none, with a warning
+/// naming the key: RHEL 9 boots the first and RHEL 10 the last, so the
+/// boot mode falls through to the configured mode, then the running one.
+/// A single `enforcing=0` is still read.
+#[test]
+fn conflicting_enforcing_arguments_are_not_read() {
+    const CONFLICT_WARNING: &str = "enforcing= more than once";
+    let conflict_warnings = |warnings: &[Warning]| -> Vec<String> {
+        warnings
+            .iter()
+            .filter(|w| w.inspector == "selinux" && w.message.contains(CONFLICT_WARNING))
+            .map(|w| w.message.clone())
+            .collect()
+    };
+    let configs: [(Option<&str>, Option<SelinuxMode>); 3] = [
+        (
+            Some("SELINUX=enforcing\nSELINUXTYPE=targeted\n"),
+            Some(SelinuxMode::Enforcing),
+        ),
+        (
+            Some("SELINUX=permissive\nSELINUXTYPE=targeted\n"),
+            Some(SelinuxMode::Permissive),
+        ),
+        (None, None),
+    ];
+    let runnings = [
+        ("Enforcing", SelinuxMode::Enforcing),
+        ("Permissive", SelinuxMode::Permissive),
+    ];
+    for cmdline in ["ro enforcing=0 enforcing=1", "ro enforcing=1 enforcing=0"] {
+        for (config, configured) in configs {
+            for (getenforce, running) in runnings {
+                let case = format!("{cmdline:?}, config {configured:?}, running {running:?}");
+                let (section, warnings) = inspect(&mode_host(getenforce, config, Some(cmdline)));
+                let mode = host_mode(&section);
+                assert_eq!(mode.kernel_enforcing, None, "{case}");
+                assert_eq!(mode.booted(), Some(configured.unwrap_or(running)), "{case}");
+                let found = conflict_warnings(&warnings);
+                assert_eq!(found.len(), 1, "{case}: {warnings:?}");
+                assert!(
+                    !found[0].contains("enforcing=0") && !found[0].contains("enforcing=1"),
+                    "{case}: the warning names the key, not the arguments: {found:?}"
+                );
+            }
+        }
+    }
+
+    let (section, warnings) = inspect(&mode_host(
+        "Enforcing",
+        Some("SELINUX=enforcing\nSELINUXTYPE=targeted\n"),
+        Some("ro enforcing=0"),
+    ));
+    assert_eq!(host_mode(&section).kernel_enforcing, Some(false));
+    assert!(conflict_warnings(&warnings).is_empty(), "{warnings:?}");
 }
 
 /// Happy path: full data collection.

@@ -1,4 +1,4 @@
-use inspectah_core::cmdline::{last_kernel_switch, policy_loader_enforcing};
+use inspectah_core::cmdline::{BootEnforcing, boot_enforcing, last_kernel_switch};
 use inspectah_core::selinux_config::{SelinuxConfig, parse_selinux_config};
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::executor::read_capped;
@@ -98,8 +98,12 @@ impl Inspector for SelinuxInspector {
             .policy_type
             .clone()
             .unwrap_or_else(|| DEFAULT_POLICY_TYPE.to_string());
-        section.mode =
-            SelinuxModes::Host(collect_selinux_mode(exec, config, &mut degraded_reasons));
+        section.mode = SelinuxModes::Host(collect_selinux_mode(
+            exec,
+            config,
+            &mut warnings,
+            &mut degraded_reasons,
+        ));
         let store = PolicyStore::active(exec, &policy_type);
         collect_custom_modules(exec, &mut section, &mut warnings, &store);
         collect_boolean_overrides(
@@ -137,16 +141,33 @@ impl Inspector for SelinuxInspector {
 // SELinux mode
 // ---------------------------------------------------------------------------
 
+/// The warning for a command line whose `enforcing=` arguments disagree.
+/// It names the key only: the command line can hold anything.
+const CONFLICTING_ENFORCING_WARNING: &str = "/proc/cmdline sets enforcing= more than once with \
+     different values, and RHEL releases differ on which one applies, so the scan reads none. \
+     The boot mode is taken from SELINUX= in /etc/selinux/config, or the running mode when \
+     that is not set.";
+
 /// What decides the mode the host boots with: the configured mode and
 /// policy type from `config`, the last `selinux=` and the first
 /// `enforcing=` on `/proc/cmdline`, and the running mode from `getenforce`,
-/// falling back to `/sys/fs/selinux/enforce`.
+/// falling back to `/sys/fs/selinux/enforce`. `enforcing=` arguments that
+/// disagree are read as none, with a warning.
 fn collect_selinux_mode(
     exec: &dyn Executor,
     config: SelinuxConfig,
+    warnings: &mut Vec<Warning>,
     degraded_reasons: &mut Vec<String>,
 ) -> HostSelinuxMode {
     let cmdline = exec.read_file(Path::new(PROC_CMDLINE_PATH)).ok();
+    let kernel_enforcing = match cmdline.as_deref().map(boot_enforcing) {
+        None => None,
+        Some(BootEnforcing::Read(enforcing)) => enforcing,
+        Some(BootEnforcing::Conflicting) => {
+            warnings.push(selinux_warning(CONFLICTING_ENFORCING_WARNING.into()));
+            None
+        }
+    };
     let running = running_mode(exec);
     if running.is_none() {
         degraded_reasons.push(
@@ -159,7 +180,7 @@ fn collect_selinux_mode(
         kernel_selinux: cmdline
             .as_deref()
             .and_then(|cmdline| last_kernel_switch(cmdline, "selinux")),
-        kernel_enforcing: cmdline.as_deref().and_then(policy_loader_enforcing),
+        kernel_enforcing,
         running,
     }
 }
