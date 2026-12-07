@@ -79,6 +79,39 @@ pub struct KernelBootSection {
     pub alternatives: Vec<AlternativeEntry>,
 }
 
+impl KernelBootSection {
+    /// Whether the section holds anything read from a host. The collector
+    /// keeps a section whose primary reads all failed, with an empty
+    /// command line, no modules and no sysctl search path; with no
+    /// optional read either, it holds nothing.
+    pub fn any_read(&self) -> bool {
+        // Every field, so a new one has to say whether it is read.
+        let Self {
+            cmdline,
+            sysctl,
+            loaded_modules,
+            tuned_active,
+            tuned_disposition: _, // a decision, not a read
+            tuned_values,
+            tuned_aggregate,
+            argument_tallies,
+            locale,
+            timezone,
+            alternatives,
+        } = self;
+        !cmdline.is_empty()
+            || sysctl.is_some()
+            || !loaded_modules.is_empty()
+            || !tuned_active.is_empty()
+            || tuned_values.as_ref().is_some_and(|v| !v.is_empty())
+            || tuned_aggregate.is_some()
+            || argument_tallies.as_ref().is_some_and(|t| !t.is_empty())
+            || locale.is_some()
+            || timezone.is_some()
+            || !alternatives.is_empty()
+    }
+}
+
 /// One kernel argument across a fleet (spec § 6.6): its name, whether the
 /// fleet carries it and why not, and each value the hosts give it with
 /// the hosts that give it. Facts only: the carry advisories are computed

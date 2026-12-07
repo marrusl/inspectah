@@ -393,26 +393,36 @@ type SectionChecker = (&'static str, fn(&InspectionSnapshot) -> bool);
 
 /// Count how many hosts have each section present.
 ///
-/// A SELinux section in which nothing was read
-/// ([`SelinuxSection::any_read`](crate::types::selinux::SelinuxSection::any_read))
-/// is not counted: an aggregate of hosts with no SELinux data keeps one
-/// only to name them, and a host whose reads all failed has one too. No
-/// other section's merge keeps a section its inputs lack, and an empty
-/// section of another kind is a read that found nothing.
+/// A section in which nothing was read is not counted. Three kinds can be
+/// stored that way, and each says so with its own `any_read`:
+/// - SELinux ([`SelinuxSection::any_read`](crate::types::selinux::SelinuxSection::any_read)):
+///   an aggregate of hosts with no SELinux data keeps one only to name
+///   them, and a host whose reads all failed has one too.
+/// - Kernel and boot ([`KernelBootSection::any_read`](crate::types::kernelboot::KernelBootSection::any_read)):
+///   the collector keeps the section when its primary reads all fail.
+/// - Units ([`UnitSection::any_read`](crate::types::units::UnitSection::any_read)):
+///   the collector keeps an empty section when `systemctl` fails.
+///
+/// Every other section is counted when present: its collector either
+/// stores no section without a successful primary read, or keeps an
+/// empty one that its own data cannot tell from a host with nothing of
+/// that kind.
 fn compute_section_host_counts(snapshots: &[InspectionSnapshot]) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
 
     let section_checkers: &[SectionChecker] = &[
         ("rpm", |s| s.rpm.is_some()),
         ("config", |s| s.config.is_some()),
-        ("units", |s| s.units.is_some()),
+        ("units", |s| s.units.as_ref().is_some_and(|s| s.any_read())),
         ("network", |s| s.network.is_some()),
         ("storage", |s| s.storage.is_some()),
         ("scheduled_tasks", |s| s.scheduled_tasks.is_some()),
         ("containers", |s| s.containers.is_some()),
         ("non_rpm_software", |s| s.non_rpm_software.is_some()),
         ("unmanaged_files", |s| s.unmanaged_files.is_some()),
-        ("kernel_boot", |s| s.kernel_boot.is_some()),
+        ("kernel_boot", |s| {
+            s.kernel_boot.as_ref().is_some_and(|s| s.any_read())
+        }),
         ("selinux", |s| {
             s.selinux.as_ref().is_some_and(|s| s.any_read())
         }),
@@ -620,7 +630,15 @@ mod tests {
 
         let mut s2 = InspectionSnapshot::new();
         s2.rpm = Some(crate::types::rpm::RpmSection::default());
-        s2.units = Some(crate::types::units::UnitSection::default());
+        s2.units = Some(crate::types::units::UnitSection {
+            inventory: vec![crate::types::units::UnitInventoryEntry {
+                unit: crate::types::units::UnitName::try_from("sshd.service".to_owned())
+                    .expect("a valid unit name"),
+                state: crate::types::units::UnitState::Enabled,
+                preset: None,
+            }],
+            ..Default::default()
+        });
 
         let counts = compute_section_host_counts(&[s1, s2]);
         assert_eq!(counts.get("rpm"), Some(&2));
@@ -629,23 +647,56 @@ mod tests {
         assert!(!counts.contains_key("services"));
     }
 
-    /// An input whose SELinux section reads nothing, such as an aggregate
-    /// of hosts with no SELinux data, which keeps a section only to name
-    /// them, is not a host with the section.
+    /// An input whose section holds nothing read is not a host with the
+    /// section: an aggregate of hosts with no SELinux data, which keeps a
+    /// section only to name them, a kernel-boot section whose primary
+    /// reads all failed, and the empty units section a failed `systemctl`
+    /// listing leaves.
     #[test]
-    fn section_host_counts_skip_a_selinux_section_that_read_nothing() {
+    fn section_host_counts_skip_a_section_that_read_nothing() {
+        use crate::types::kernelboot::KernelBootSection;
         use crate::types::selinux::SelinuxSection;
-        let mut unread = InspectionSnapshot::new();
-        unread.selinux = Some(SelinuxSection::default());
-        let mut read = InspectionSnapshot::new();
-        read.selinux = Some(SelinuxSection {
-            fips_mode: Some(false),
-            ..Default::default()
-        });
-        let counts = compute_section_host_counts(&[unread.clone(), read]);
-        assert_eq!(counts.get("selinux"), Some(&1));
-        let counts = compute_section_host_counts(&[unread]);
-        assert!(!counts.contains_key("selinux"), "{counts:?}");
+        use crate::types::units::{UnitInventoryEntry, UnitName, UnitSection, UnitState};
+        type Fill = fn(&mut InspectionSnapshot, bool);
+        let cases: &[(&str, Fill)] = &[
+            ("selinux", |s, read| {
+                s.selinux = Some(SelinuxSection {
+                    fips_mode: read.then_some(false),
+                    ..Default::default()
+                });
+            }),
+            ("kernel_boot", |s, read| {
+                s.kernel_boot = Some(KernelBootSection {
+                    timezone: read.then(|| "UTC".to_string()),
+                    ..Default::default()
+                });
+            }),
+            ("units", |s, read| {
+                s.units = Some(UnitSection {
+                    inventory: if read {
+                        vec![UnitInventoryEntry {
+                            unit: UnitName::try_from("sshd.service".to_owned())
+                                .expect("a valid unit name"),
+                            state: UnitState::Enabled,
+                            preset: None,
+                        }]
+                    } else {
+                        Vec::new()
+                    },
+                    ..Default::default()
+                });
+            }),
+        ];
+        for (name, fill) in cases {
+            let mut unread = InspectionSnapshot::new();
+            fill(&mut unread, false);
+            let mut read = InspectionSnapshot::new();
+            fill(&mut read, true);
+            let counts = compute_section_host_counts(&[unread.clone(), read]);
+            assert_eq!(counts.get(*name), Some(&1), "{name}");
+            let counts = compute_section_host_counts(&[unread]);
+            assert!(!counts.contains_key(*name), "{name}: {counts:?}");
+        }
     }
 
     #[test]

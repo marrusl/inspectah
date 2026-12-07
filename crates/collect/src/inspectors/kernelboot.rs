@@ -544,4 +544,53 @@ mod tests {
             "all files readable → must succeed, got: {result:?}"
         );
     }
+
+    /// When every primary read fails, the degraded section holds nothing
+    /// read unless an optional read succeeded, so section host counts do
+    /// not count the host for it.
+    #[test]
+    fn a_section_whose_primary_reads_all_failed_reads_nothing() {
+        // No /proc/cmdline, no lsmod, and an unlistable sysctl directory.
+        let all_failed = || {
+            MockExecutor::new()
+                .with_dir_error("/etc/sysctl.d", std::io::ErrorKind::PermissionDenied)
+        };
+        let cases = [
+            ("only primary reads, all failed", all_failed(), false),
+            (
+                "the timezone read",
+                all_failed().with_command(
+                    "timedatectl show --property=Timezone --value",
+                    ExecResult {
+                        stdout: "UTC\n".into(),
+                        exit_code: 0,
+                        ..Default::default()
+                    },
+                ),
+                true,
+            ),
+        ];
+        let source = SourceSystem::PackageBased {
+            os_release: kb_test_os_release(),
+        };
+        for (case, exec, any_read) in cases {
+            let ctx = InspectionContext {
+                source_system: &source,
+                executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+                rpm_state: None,
+                baseline_data: None,
+                accounts: &inspectah_core::accounts::HostAccounts::empty(),
+                ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            };
+            match KernelbootInspector::new().inspect(&ctx, &NullProgress) {
+                Err(InspectorError::Degraded { partial, .. }) => {
+                    let SectionData::KernelBoot(section) = partial.section else {
+                        panic!("{case}: expected a kernel-boot section");
+                    };
+                    assert_eq!(section.any_read(), any_read, "{case}: {section:?}");
+                }
+                other => panic!("{case}: expected Degraded, got {other:?}"),
+            }
+        }
+    }
 }

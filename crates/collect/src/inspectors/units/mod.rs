@@ -3236,6 +3236,41 @@ mod tests {
         }
     }
 
+    /// A failed `systemctl list-unit-files` leaves a section that holds
+    /// nothing read, so section host counts do not count the host for it.
+    #[test]
+    fn a_failed_unit_listing_reads_nothing() {
+        let source = SourceSystem::PackageBased {
+            os_release: svc_test_os_release(),
+        };
+        for exit_code in [127, 1] {
+            let exec = MockExecutor::new().with_command(
+                "systemctl list-unit-files --no-pager",
+                ExecResult {
+                    exit_code,
+                    ..Default::default()
+                },
+            );
+            let ctx = InspectionContext {
+                source_system: &source,
+                executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+                rpm_state: None,
+                baseline_data: None,
+                accounts: &inspectah_core::accounts::HostAccounts::empty(),
+                ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            };
+            match UnitsInspector::new().inspect(&ctx, &NullProgress) {
+                Err(InspectorError::Degraded { partial, .. }) => {
+                    let SectionData::Units(section) = partial.section else {
+                        panic!("exit {exit_code}: expected a units section");
+                    };
+                    assert!(!section.any_read(), "exit {exit_code}: {section:?}");
+                }
+                other => panic!("exit {exit_code}: expected Degraded, got {other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn test_preset_file_read_failure_triggers_degraded() {
         // Directory is readable and lists a preset file, but file read fails
