@@ -893,9 +893,11 @@ pub struct SelinuxSection {
     #[serde(default)]
     pub fcontext_source: FcontextSource,
     /// Whether FIPS mode is on, from `/proc/sys/crypto/fips_enabled`; in
-    /// a fleet, what most hosts that know it say. `None` when no host was
-    /// read: a fleet of hosts with no SELinux section has a section only
-    /// to name them, and it must cast no FIPS vote when merged again.
+    /// a fleet, what most hosts that know it say. A host whose file is
+    /// missing is off. `None` when no host was read: a host whose file
+    /// exists but could not be read, or a fleet of hosts with no SELinux
+    /// section, which has a section only to name them and must cast no
+    /// FIPS vote when merged again.
     #[serde(default)]
     pub fips_mode: Option<bool>,
     #[serde(default)]

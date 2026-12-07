@@ -115,7 +115,7 @@ impl Inspector for SelinuxInspector {
         );
         collect_fcontext_rules(exec, &mut section, &policy_type);
         collect_port_labels(exec, &mut section, &mut warnings, &store);
-        collect_fips_mode(exec, &mut section);
+        collect_fips_mode(exec, &mut section, &mut warnings);
 
         let output = InspectorOutput {
             section: SectionData::Selinux(section),
@@ -1149,13 +1149,28 @@ fn collect_port_labels(
 // FIPS mode
 // ---------------------------------------------------------------------------
 
-/// Reads `/proc/sys/crypto/fips_enabled`. A file that cannot be read
-/// counts as FIPS off, so a scanned host always has a FIPS state.
-fn collect_fips_mode(exec: &dyn Executor, section: &mut SelinuxSection) {
-    let enabled = exec
-        .read_file(Path::new("/proc/sys/crypto/fips_enabled"))
-        .is_ok_and(|content| content.trim() == "1");
-    section.fips_mode = Some(enabled);
+/// The kernel's FIPS switch.
+const FIPS_ENABLED_PATH: &str = "/proc/sys/crypto/fips_enabled";
+
+/// Reads [`FIPS_ENABLED_PATH`]. A missing file is FIPS off: a kernel
+/// built without FIPS support has none. Any other read error records the
+/// mode as not read (`None`), with a warning.
+fn collect_fips_mode(
+    exec: &dyn Executor,
+    section: &mut SelinuxSection,
+    warnings: &mut Vec<Warning>,
+) {
+    section.fips_mode = match exec.read_file(Path::new(FIPS_ENABLED_PATH)) {
+        Ok(content) => Some(content.trim() == "1"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(e) => {
+            warnings.push(selinux_warning(format!(
+                "FIPS mode not read: {FIPS_ENABLED_PATH}: {}",
+                e.kind()
+            )));
+            None
+        }
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -2339,6 +2354,36 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
         let result = inspector.inspect(&ctx, &NullProgress);
         let section = extract_section(&result);
         assert_eq!(section.fips_mode, Some(false));
+    }
+
+    /// A missing `fips_enabled` records FIPS off; any other read error
+    /// records it as not read, with a warning naming the file.
+    #[test]
+    fn fips_read_error_other_than_missing_is_not_read() {
+        let cases: &[(Option<std::io::ErrorKind>, Option<bool>)] = &[
+            (None, Some(false)),
+            (Some(std::io::ErrorKind::PermissionDenied), None),
+            (Some(std::io::ErrorKind::InvalidData), None),
+        ];
+        for &(error, want) in cases {
+            let mut exec = MockExecutor::new();
+            if let Some(kind) = error {
+                exec = exec.with_file_error(FIPS_ENABLED_PATH, kind);
+            }
+            let mut section = SelinuxSection::default();
+            let mut warnings = Vec::new();
+            collect_fips_mode(&exec, &mut section, &mut warnings);
+            assert_eq!(section.fips_mode, want, "{error:?}");
+            let fips_warnings: Vec<_> = warnings
+                .iter()
+                .filter(|w| w.message.contains(FIPS_ENABLED_PATH))
+                .collect();
+            assert_eq!(
+                fips_warnings.len(),
+                usize::from(want.is_none()),
+                "{error:?}"
+            );
+        }
     }
 
     // ---- Test 18: test_selinux_empty_system ----

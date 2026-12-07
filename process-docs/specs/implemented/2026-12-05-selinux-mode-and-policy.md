@@ -247,7 +247,8 @@ pub struct SelinuxSection {
     // fips_mode is now Option<bool>: null when the section or the fleet
     // aggregate did not collect it, and the reports say "not read", never
     // "off". On a single host the collector records false when
-    // /proc/sys/crypto/fips_enabled cannot be read.
+    // /proc/sys/crypto/fips_enabled does not exist, and null with a scan
+    // warning when reading it fails for any other reason.
 }
 
 /// A module name libsemanage accepts (`is_module_name`). Deserializes only
