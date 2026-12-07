@@ -88,8 +88,9 @@ fn host_records(
 /// The packages beyond its recorded leaves that pull each package in on
 /// one host, by `name.arch`, with those pullers: what only pipeline
 /// computes, the closures of the host's carried unit owners. The merge
-/// names them beside the leaves in the host's `installed_with`
-/// contribution.
+/// names them beside the leaves in every host's `installed_with`
+/// contribution to the package, from every host that carries it, whether
+/// it is explicit there or not.
 pub type HostPullers<'a> = &'a dyn Fn(&InspectionSnapshot) -> HashMap<String, BTreeSet<String>>;
 
 /// [`merge_snapshots_with`] with no puller beyond each host's leaves: an

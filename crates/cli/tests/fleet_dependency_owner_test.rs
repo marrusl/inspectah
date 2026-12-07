@@ -14,9 +14,21 @@ const SERVICE: &str = "[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=m
 /// A host with a leaf and the package it pulls in, `firewalld` requiring
 /// `firewalld-filesystem`, and an auto package nothing pulls in. With
 /// `owner`, `firewalld.service` is enabled, so `firewalld` is a carried
-/// unit owner; without it the unit is disabled.
-fn host(hostname: &str, owner: bool) -> InspectionSnapshot {
+/// unit owner; without it the unit is disabled. With `explicit_dep`, the
+/// host installed `firewalld-filesystem` explicitly.
+fn host(
+    hostname: &str,
+    &Host {
+        owner,
+        explicit_dep,
+    }: &Host,
+) -> InspectionSnapshot {
     let unit_state = if owner { "enabled" } else { "disabled" };
+    let userinstalled: &[&str] = if explicit_dep {
+        &["httpd", "firewalld-filesystem"]
+    } else {
+        &["httpd"]
+    };
     let mut snap = scan_finished(
         UnitHost::new()
             .base_package("glibc")
@@ -24,7 +36,7 @@ fn host(hostname: &str, owner: bool) -> InspectionSnapshot {
             .enabled_repos(&["appstream", "baseos"])
             .package("httpd")
             .package("httpd-core")
-            .userinstalled(&["httpd"])
+            .userinstalled(userinstalled)
             .requires("httpd", &["httpd-core"])
             .package("firewalld")
             .package("firewalld-filesystem")
@@ -64,10 +76,25 @@ fn installed_with(parents: &[&str]) -> Disposition {
     )
 }
 
-/// One fleet: whether each host owns `firewalld.service`.
+/// One host of a fleet: whether it owns `firewalld.service`, and whether
+/// it installed `firewalld-filesystem` explicitly.
+struct Host {
+    owner: bool,
+    explicit_dep: bool,
+}
+
+/// An auto `firewalld-filesystem`, with or without the owner.
+fn auto(owner: bool) -> Host {
+    Host {
+        owner,
+        explicit_dep: false,
+    }
+}
+
+/// One fleet of two hosts.
 struct Case {
     name: &'static str,
-    owners: [bool; 2],
+    hosts: [Host; 2],
 }
 
 /// The rows every case reads: the owner's dependency names the owner, and
@@ -83,17 +110,27 @@ fn fleet_dependency_rows_name_the_carried_unit_owner() {
     let cases = [
         Case {
             name: "the owner on both hosts",
-            owners: [true, true],
+            hosts: [auto(true), auto(true)],
         },
         Case {
             name: "the owner on one host only",
-            owners: [true, false],
+            hosts: [auto(true), auto(false)],
+        },
+        Case {
+            name: "the owner only where the dependency is explicit",
+            hosts: [
+                Host {
+                    owner: true,
+                    explicit_dep: true,
+                },
+                auto(false),
+            ],
         },
     ];
     for case in &cases {
         let snap = fleet(vec![
-            host("web1", case.owners[0]),
-            host("web2", case.owners[1]),
+            host("web1", &case.hosts[0]),
+            host("web2", &case.hosts[1]),
         ]);
         for (name, parents) in ROWS {
             assert_eq!(

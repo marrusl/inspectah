@@ -568,6 +568,9 @@ struct Recorder<'a> {
     /// The host's pullers beyond its leaves ([`super::HostPullers`]).
     pullers: HashMap<String, BTreeSet<String>>,
     contributions: BTreeMap<ItemKey, Vec<HostContribution>>,
+    /// Each package's pullers beyond its leaves on every host so far that
+    /// carries it, whatever that host contributes for it.
+    package_pullers: BTreeMap<String, BTreeSet<String>>,
     /// Each item and host whose row is missing the fact its decision
     /// rests on (`AggregateMergeable::fact_unknown`).
     unknown: BTreeSet<(ItemKey, String)>,
@@ -575,6 +578,14 @@ struct Recorder<'a> {
 
 impl Recorder<'_> {
     fn record(&mut self, item: ItemKey, disposition: &Disposition) {
+        if item.kind == RowKind::Package
+            && let Some(pullers) = self.pullers.get(&item.key)
+        {
+            self.package_pullers
+                .entry(item.key.clone())
+                .or_default()
+                .extend(pullers.iter().cloned());
+        }
         let contribution = self.contribution(&item, disposition);
         self.push(item, contribution);
     }
@@ -594,21 +605,20 @@ impl Recorder<'_> {
     /// explicit on a host with leaf data contributes "excluded,
     /// `installed_with`" in place of an include, read from the fact the
     /// host recorded, not from its own `installed_with` exclusion, and
-    /// naming the leaves and the host's other pullers that pull it in. An
-    /// edit, a final row, an informational row and a host-fact exclusion
-    /// come first, as the contributions table orders them.
+    /// naming the leaves that pull it in. The pullers beyond the leaves
+    /// are joined in afterwards from every host that carries the package
+    /// ([`join_installed_with_parents`]). An edit, a final row, an
+    /// informational row and a host-fact exclusion come first, as the
+    /// contributions table orders them.
     fn contribution(&self, item: &ItemKey, disposition: &Disposition) -> Contribution {
         let contribution = Contribution::of(disposition);
         match (&self.leaves, &contribution) {
             (Some(leaves), Contribution::Included)
                 if item.kind == RowKind::Package && !leaves.is_explicit(&item.key) =>
             {
-                let mut parents: BTreeSet<String> =
-                    leaves.parents_of(&item.key).into_iter().collect();
-                parents.extend(self.pullers.get(&item.key).into_iter().flatten().cloned());
                 Contribution::Excluded {
                     reason: DefaultReason::InstalledWith {
-                        parents: parents.into_iter().collect(),
+                        parents: leaves.parents_of(&item.key),
                     },
                 }
             }
@@ -705,6 +715,7 @@ pub(super) fn record_contributions(
 ) -> BTreeMap<ItemKey, Vec<HostContribution>> {
     let mut contributions = BTreeMap::new();
     let mut unknown = BTreeSet::new();
+    let mut package_pullers = BTreeMap::new();
     for (host, name) in hosts.iter().zip(hostnames) {
         let mut recorder = Recorder {
             host: name,
@@ -712,6 +723,7 @@ pub(super) fn record_contributions(
             leaves: host.rpm.as_ref().and_then(leaf_facts),
             pullers: pullers(host),
             contributions,
+            package_pullers,
             unknown,
         };
         visit_rows(host, &mut recorder);
@@ -719,10 +731,11 @@ pub(super) fn record_contributions(
         recorder.record_preset_votes(host);
         recorder.record_failed_carriable_reads(host);
         contributions = recorder.contributions;
+        package_pullers = recorder.package_pullers;
         unknown = recorder.unknown;
     }
     silence_unknown_beside_known(&mut contributions, &unknown);
-    join_installed_with_parents(&mut contributions);
+    join_installed_with_parents(&mut contributions, &package_pullers);
     contributions
 }
 
@@ -753,10 +766,14 @@ fn silence_unknown_beside_known(
 }
 
 /// Gives every host's `installed_with` contribution to a package the
-/// leaves and other pullers that pull it in on any host, sorted, so the
-/// hosts give one reason and the fleet row names every parent (spec
-/// § 6.3: "installed with P").
-fn join_installed_with_parents(contributions: &mut BTreeMap<ItemKey, Vec<HostContribution>>) {
+/// leaves that pull it in on any host, and its `package_pullers` (the
+/// pullers beyond the leaves on every host that carries it, explicit
+/// there or not), sorted and deduplicated, so the hosts give one reason
+/// and the fleet row names every parent (spec § 6.3: "installed with P").
+fn join_installed_with_parents(
+    contributions: &mut BTreeMap<ItemKey, Vec<HostContribution>>,
+    package_pullers: &BTreeMap<String, BTreeSet<String>>,
+) {
     fn installed_with(c: &mut HostContribution) -> Option<&mut Vec<String>> {
         match &mut c.contribution {
             Contribution::Excluded {
@@ -773,6 +790,13 @@ fn join_installed_with_parents(contributions: &mut BTreeMap<ItemKey, Vec<HostCon
             .iter_mut()
             .filter_map(installed_with)
             .flat_map(|parents| parents.iter().cloned())
+            .chain(
+                package_pullers
+                    .get(&item.key)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            )
             .collect::<BTreeSet<String>>()
             .into_iter()
             .collect();

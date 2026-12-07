@@ -43,8 +43,8 @@ use crate::render::unit_plan::{etc_unit_path, export_installs, pulled_in_by_carr
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
 /// Merge `snapshots` into a fleet's facts, as `merge_snapshots` does,
-/// with each host's `installed_with` contributions also naming the
-/// carried unit owners that pull a package in: the same per-owner
+/// with the `installed_with` contributions also naming the carried unit
+/// owners that pull a package in on any host that carries it: the same per-owner
 /// closures `decide_host` names on one host
 /// ([`pulled_in_by_carried_owners`]), read from the host as collected so
 /// they never depend on its own defaults. The aggregate command merges

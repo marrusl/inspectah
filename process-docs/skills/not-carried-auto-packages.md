@@ -406,17 +406,21 @@ The fleet pass decides the defaults (`decide_fleet`, § 4.6):
 - **Step 6, host agreement.** A host with leaf data on which the package is
   not explicit contributes "excluded, `installed_with`", read from that
   fact, not from the host's own `installed_with` or `not_needed`
-  exclusion. It names the host's leaves that pull the package in and the
-  host's carried unit owners whose closure holds it, as `decide_host`'s
-  parents do. The owners are a pipeline computation the core merge cannot
-  run: `defaults::merge_fleet` hands each host's
-  `pulled_in_by_carried_owners` (read on the host with its packages
-  included) to core's `merge_snapshots_with`, and the aggregate command
-  merges through it. Plain `merge_snapshots` names leaves only, so a test
-  that stands in for the aggregate command calls `merge_fleet`. Every such
-  contribution then names the parents from any host, so the hosts give one
-  reason and the row reads "on 20/20, explicit on 5, installed with P",
-  an owner enabled on one host only included. A host without leaf data
+  exclusion, naming the host's leaves that pull the package in. Every
+  such contribution then names the parents from any host, so the hosts
+  give one reason and the row reads "on 20/20, explicit on 5, installed
+  with P". The parents also take the carried unit owners whose closure
+  holds the package, as `decide_host`'s parents do, from **every** host
+  that carries it, whether it is explicit there or not: a host that
+  installed the dependency explicitly still enables its owner, and
+  leaving that host out would leave the row with no owner. An owner
+  enabled on one host only is named. The owners are a pipeline
+  computation the core merge cannot run: `defaults::merge_fleet` hands
+  each host's `pulled_in_by_carried_owners` (read on the host with its
+  packages included) to core's `merge_snapshots_with`, and the aggregate
+  command merges through it. Plain `merge_snapshots` names leaves only,
+  so a test that stands in for the aggregate command calls
+  `merge_fleet`. A host without leaf data
   records no fact and contributes as the contributions table says. An
   edit, a lock, an informational row and a host-fact exclusion come
   first.
