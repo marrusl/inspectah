@@ -3,8 +3,10 @@
 //! When a `podman pull` fails, the raw stderr is noisy and may contain
 //! credentials. This module classifies errors into actionable categories
 //! and formats user-friendly messages with per-category remediation
-//! guidance. No error message quotes podman's stderr: it names what failed
-//! and how the command ended. The sanitizer serves the live pull progress.
+//! guidance. A pull failure quotes podman's error as a [`PodmanPullError`]:
+//! its last error lines, bounded, with control characters replaced and
+//! credentials redacted by [`sanitize_stderr`]. No other baseline error
+//! quotes a tool's stderr. The sanitizer also serves the live pull progress.
 //!
 //! The classifier and formatter are called from `scan.rs` on pull failure
 //! (exit 3) and resolution failure (exit 1). The sanitizer is also used
@@ -18,6 +20,19 @@ use std::ops::Range;
 use inspectah_collect::baseline::{ExtractionError, ImageSource};
 use inspectah_core::redaction::URL_CREDENTIAL_MASK;
 
+use super::pull_progress::strip_ansi;
+
+/// Most lines of podman's error a pull failure message quotes: the last
+/// ones, where podman prints the error.
+pub const PULL_ERROR_EXCERPT_LINES: usize = 3;
+
+/// Widest quoted line, in characters, marker included. A longer line keeps
+/// its end, where a wrapped Go error puts its root cause.
+pub const PULL_ERROR_EXCERPT_WIDTH: usize = 240;
+
+/// Starts a quoted line that was cut to [`PULL_ERROR_EXCERPT_WIDTH`].
+pub const PULL_ERROR_CUT_MARKER: &str = "[...]";
+
 /// Classified pull failure categories, ordered by diagnostic priority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullFailureKind {
@@ -27,6 +42,9 @@ pub enum PullFailureKind {
     AuthRequired,
     /// Registry host could not be reached (DNS, network, firewall).
     RegistryUnreachable,
+    /// The connection to the registry or its CDN dropped mid-transfer: an
+    /// EOF, a reset or a broken pipe. Often transient.
+    ConnectionLost,
     /// Image reference does not exist in the registry.
     ImageNotFound,
     /// Unrecognized failure: the message says how the pull ended.
@@ -39,6 +57,7 @@ impl fmt::Display for PullFailureKind {
             Self::TlsCertError => write!(f, "TLS certificate error"),
             Self::AuthRequired => write!(f, "authentication required"),
             Self::RegistryUnreachable => write!(f, "registry unreachable"),
+            Self::ConnectionLost => write!(f, "connection lost"),
             Self::ImageNotFound => write!(f, "image not found"),
             Self::Unknown => write!(f, "unknown pull error"),
         }
@@ -47,11 +66,22 @@ impl fmt::Display for PullFailureKind {
 
 /// Classify a podman pull failure from its stderr output.
 ///
-/// Priority order: TLS > Auth > Registry > NotFound > Unknown.
-/// This order matters — a TLS error may also mention auth, but the root
-/// cause is the certificate, not the credentials.
+/// Only podman's error lines are read, after redaction (see
+/// [`PodmanPullError`]): a signed URL's query and a digest's hex are random
+/// bytes, and reading them matched `403` and called a dropped CDN download
+/// an authentication failure.
 pub fn classify_pull_failure(stderr: &str) -> PullFailureKind {
-    let lower = stderr.to_lowercase();
+    PodmanPullError::from_stderr(stderr).kind()
+}
+
+/// Classify redacted error text.
+///
+/// Priority order: TLS > ConnectionLost > Auth > Registry > NotFound >
+/// Unknown. This order matters: a TLS error may also mention auth, but the
+/// root cause is the certificate, not the credentials. A dropped connection
+/// comes before auth because nothing in it is about credentials.
+fn classify_error_text(text: &str) -> PullFailureKind {
+    let lower = text.to_lowercase();
 
     // TLS first — most specific, often masks auth errors
     if lower.contains("certificate")
@@ -63,10 +93,22 @@ pub fn classify_pull_failure(stderr: &str) -> PullFailureKind {
         return PullFailureKind::TlsCertError;
     }
 
+    // A connection that dropped mid-request. Go prints io.EOF as `EOF`,
+    // io.ErrUnexpectedEOF as `unexpected EOF`, ECONNRESET as `connection
+    // reset by peer` and EPIPE as `broken pipe`; containers/image wraps
+    // them, for example `happened during read: unexpected EOF (while
+    // reconnecting: Get "<url>": EOF)`.
+    if contains_word(&lower, "eof")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+    {
+        return PullFailureKind::ConnectionLost;
+    }
+
     // Auth — 401/403 or explicit auth messages
     if lower.contains("unauthorized")
         || lower.contains("authentication required")
-        || lower.contains("403")
+        || contains_word(&lower, "403")
         || lower.contains("denied")
         || lower.contains("login")
     {
@@ -88,13 +130,122 @@ pub fn classify_pull_failure(stderr: &str) -> PullFailureKind {
     // Image not found — 404 or manifest missing
     if lower.contains("manifest unknown")
         || lower.contains("not found")
-        || lower.contains("404")
+        || contains_word(&lower, "404")
         || lower.contains("name unknown")
     {
         return PullFailureKind::ImageNotFound;
     }
 
     PullFailureKind::Unknown
+}
+
+/// Whether `word` occurs in `text` with no ASCII letter or digit on either
+/// side, so `403` in a digest's hex or `eof` inside a longer word is not a
+/// match.
+fn contains_word(text: &str, word: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices(word).any(|(at, _)| {
+        let before = at.checked_sub(1).map(|i| bytes[i]);
+        let after = bytes.get(at + word.len()).copied();
+        ![before, after]
+            .into_iter()
+            .flatten()
+            .any(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+/// How podman's progress lines start: a pull prints them before its error,
+/// and they never carry it.
+const PULL_PROGRESS_PREFIXES: &[&str] = &[
+    "Trying to pull ",
+    "Resolved \"",
+    "Getting image source signatures",
+    "Checking if image destination supports signatures",
+    "Copying blob ",
+    "Copying config ",
+    "Writing manifest ",
+    "Storing signatures",
+];
+
+/// The line podman prints its error on starts with this.
+const PODMAN_ERROR_PREFIX: &str = "Error:";
+
+/// podman's error from a failed pull, ready to quote: the lines from its
+/// last `Error:` line on (every line, when there is none), progress lines
+/// and blank lines left out, control characters replaced with spaces and
+/// credentials redacted by [`sanitize_stderr`]. The lines are not yet cut;
+/// [`Self::excerpt`] bounds them.
+///
+/// Its only constructor is [`Self::from_stderr`], so a pull failure
+/// message cannot quote text that skipped redaction.
+#[derive(Debug, Default)]
+pub struct PodmanPullError {
+    lines: Vec<String>,
+}
+
+impl PodmanPullError {
+    /// Read podman's error from the pull's collected stderr.
+    ///
+    /// Control characters are replaced before redaction, so one placed
+    /// inside a credential's keyword cannot hide the credential from the
+    /// scrubber; redaction runs before any cut, so a cut cannot leave half
+    /// of a credential that the scrubber no longer recognizes.
+    pub fn from_stderr(stderr: &str) -> Self {
+        let lines: Vec<String> = stderr
+            .lines()
+            .map(|line| printable(&strip_ansi(line)))
+            .filter(|line| {
+                let line = line.trim_start();
+                !line.is_empty()
+                    && !PULL_PROGRESS_PREFIXES
+                        .iter()
+                        .any(|prefix| line.starts_with(prefix))
+            })
+            .collect();
+        let start = lines
+            .iter()
+            .rposition(|line| line.trim_start().starts_with(PODMAN_ERROR_PREFIX))
+            .unwrap_or(0);
+        let redacted = sanitize_stderr(&lines[start..].join("\n"));
+        Self {
+            lines: redacted.lines().map(str::to_owned).collect(),
+        }
+    }
+
+    /// The failure's class, read from the redacted error lines.
+    pub fn kind(&self) -> PullFailureKind {
+        classify_error_text(&self.lines.join("\n"))
+    }
+
+    /// The last [`PULL_ERROR_EXCERPT_LINES`] lines, each cut to
+    /// [`PULL_ERROR_EXCERPT_WIDTH`].
+    fn excerpt(&self) -> impl Iterator<Item = String> + '_ {
+        let skip = self.lines.len().saturating_sub(PULL_ERROR_EXCERPT_LINES);
+        self.lines[skip..].iter().map(|line| cut_to_width(line))
+    }
+}
+
+/// `line` with every control character, tab and C1 controls included,
+/// replaced by a space, so none reaches the terminal raw.
+fn printable(line: &str) -> String {
+    line.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// `line` when it fits [`PULL_ERROR_EXCERPT_WIDTH`] characters; otherwise
+/// [`PULL_ERROR_CUT_MARKER`] and as much of its end as fits.
+fn cut_to_width(line: &str) -> String {
+    let len = line.chars().count();
+    if len <= PULL_ERROR_EXCERPT_WIDTH {
+        return line.to_owned();
+    }
+    let keep = PULL_ERROR_EXCERPT_WIDTH - PULL_ERROR_CUT_MARKER.chars().count();
+    let start = line
+        .char_indices()
+        .nth(len - keep)
+        .map_or(line.len(), |(at, _)| at);
+    format!("{PULL_ERROR_CUT_MARKER}{}", &line[start..])
 }
 
 /// Sanitize stderr by redacting bearer tokens, URL user information and
@@ -388,22 +539,47 @@ fn repo_from_ref(image_ref: &str) -> &str {
 /// - Stable header: "Error: cannot pull baseline image"
 /// - Image ref echoed back
 /// - One-line cause
+/// - podman's error under the cause, redacted and bounded, when it printed one
 /// - Per-category remediation (2-4 lines)
 /// - Disconnected hint with actual image ref on every category
 ///
 /// `outcome` is how the pull ended (an exit status, or that it timed
-/// out), shown for an Unknown failure in place of podman's stderr, which
-/// can carry credentials: the manual pull the message names shows it.
-pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, outcome: &str) -> String {
+/// out), shown in an Unknown failure's cause.
+pub fn format_pull_error(
+    kind: &PullFailureKind,
+    image_ref: &str,
+    outcome: &str,
+    error: &PodmanPullError,
+) -> String {
     let registry = registry_from_ref(image_ref).unwrap_or("the registry");
     let mut msg = String::new();
 
     msg.push_str("Error: cannot pull baseline image\n\n");
     msg.push_str(&format!("  Image:  {image_ref}\n"));
 
+    let cause = match kind {
+        PullFailureKind::RegistryUnreachable => format!("cannot reach registry ({registry})"),
+        PullFailureKind::ConnectionLost => {
+            format!("the connection to the registry ({registry}) or its download server dropped")
+        }
+        PullFailureKind::AuthRequired => "authentication required".to_string(),
+        PullFailureKind::ImageNotFound => "image or tag not found".to_string(),
+        PullFailureKind::TlsCertError => "TLS certificate error".to_string(),
+        PullFailureKind::Unknown => format!("pull failed ({outcome})"),
+    };
+    msg.push_str(&format!("  Cause:  {cause}\n\n"));
+
+    let mut quoted = error.excerpt().peekable();
+    if quoted.peek().is_some() {
+        msg.push_str("  podman reported:\n");
+        for line in quoted {
+            msg.push_str(&format!("    {line}\n"));
+        }
+        msg.push('\n');
+    }
+
     match kind {
         PullFailureKind::RegistryUnreachable => {
-            msg.push_str(&format!("  Cause:  cannot reach registry ({registry})\n\n"));
             msg.push_str("  Check network connectivity to the registry:\n");
             msg.push_str(&format!(
                 "    curl -s https://{registry}/v2/ || echo \"unreachable\"\n"
@@ -413,8 +589,15 @@ pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, outcome: &str)
                 "    Edit /etc/containers/registries.conf or set HTTP_PROXY/HTTPS_PROXY\n",
             );
         }
+        PullFailureKind::ConnectionLost => {
+            msg.push_str("  This is often brief. Run the scan again, or pull the image first:\n");
+            msg.push_str(&format!("    podman pull {image_ref}\n"));
+            msg.push_str("  If it keeps failing, check the network path and any proxy:\n");
+            msg.push_str(
+                "    Edit /etc/containers/registries.conf or set HTTP_PROXY/HTTPS_PROXY\n",
+            );
+        }
         PullFailureKind::AuthRequired => {
-            msg.push_str("  Cause:  authentication required\n\n");
             msg.push_str("  Verify the image reference is correct (a wrong registry can look like an auth error):\n");
             msg.push_str("    inspectah scan --base-image <correct-registry>/<image>:<tag>\n");
             msg.push_str("  If the reference is correct, log in to the registry:\n");
@@ -425,7 +608,6 @@ pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, outcome: &str)
         }
         PullFailureKind::ImageNotFound => {
             let repo = repo_from_ref(image_ref);
-            msg.push_str("  Cause:  image or tag not found\n\n");
             msg.push_str("  Verify the image reference is correct:\n");
             msg.push_str(&format!("    podman search {repo}\n"));
             msg.push_str(&format!("    skopeo list-tags docker://{repo}\n"));
@@ -433,7 +615,6 @@ pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, outcome: &str)
             msg.push_str("    inspectah scan --base-image <correct-registry>/<image>:<tag>\n");
         }
         PullFailureKind::TlsCertError => {
-            msg.push_str("  Cause:  TLS certificate error\n\n");
             msg.push_str("  Verify the image reference is correct (a wrong registry can cause TLS errors):\n");
             msg.push_str("    inspectah scan --base-image <correct-registry>/<image>:<tag>\n");
             msg.push_str("  If using a private registry with self-signed certificates:\n");
@@ -446,8 +627,7 @@ pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, outcome: &str)
             );
         }
         PullFailureKind::Unknown => {
-            msg.push_str(&format!("  Cause:  pull failed ({outcome})\n\n"));
-            msg.push_str("  Try pulling the image manually to see podman's error:\n");
+            msg.push_str("  Try pulling the image manually to see podman's full output:\n");
             msg.push_str(&format!("    podman pull {image_ref}\n"));
         }
     }
@@ -465,14 +645,15 @@ pub fn format_pull_error(kind: &PullFailureKind, image_ref: &str, outcome: &str)
 ///
 /// Only [`ExtractionError::PullFailed`] goes through the pull classifier,
 /// with `pull_stderr` holding the pull output the progress callback
-/// collected; the message gives its class, never its text. A container step that fails on an image already in local
+/// collected; the message gives its class and quotes podman's error as a
+/// [`PodmanPullError`]. A container step that fails on an image already in local
 /// storage says nothing was pulled and gives no registry advice: on a
 /// disconnected host that advice points at a cause that cannot apply.
 pub fn format_baseline_error(err: &ExtractionError, image_ref: &str, pull_stderr: &str) -> String {
     let (step, image_source, reason) = match err {
         ExtractionError::PullFailed { reason, .. } => {
-            let kind = classify_pull_failure(pull_stderr);
-            return format_pull_error(&kind, image_ref, reason);
+            let error = PodmanPullError::from_stderr(pull_stderr);
+            return format_pull_error(&error.kind(), image_ref, reason, &error);
         }
         ExtractionError::ContainerFailed {
             step,
@@ -658,6 +839,7 @@ pub(crate) mod tests {
             &PullFailureKind::AuthRequired,
             "quay.io/test:latest",
             "unauthorized",
+            &PodmanPullError::default(),
         );
         assert!(msg.starts_with("Error: cannot pull baseline image"));
     }
@@ -668,6 +850,7 @@ pub(crate) mod tests {
             &PullFailureKind::AuthRequired,
             "quay.io/centos-bootc/centos-bootc:stream10",
             "unauthorized",
+            &PodmanPullError::default(),
         );
         assert!(msg.contains("Image:  quay.io/centos-bootc/centos-bootc:stream10"));
     }
@@ -678,6 +861,7 @@ pub(crate) mod tests {
             &PullFailureKind::TlsCertError,
             "registry.example.com/image:latest",
             "x509: certificate error",
+            &PodmanPullError::default(),
         );
         assert!(msg.contains("Cause:  TLS certificate error"));
         assert!(msg.contains("--base-image"));
@@ -690,6 +874,7 @@ pub(crate) mod tests {
             &PullFailureKind::AuthRequired,
             "registry.redhat.io/rhel10/rhel-bootc:10.2",
             "unauthorized",
+            &PodmanPullError::default(),
         );
         assert!(msg.contains("Cause:  authentication required"));
         assert!(msg.contains("podman login registry.redhat.io"));
@@ -701,6 +886,7 @@ pub(crate) mod tests {
             &PullFailureKind::RegistryUnreachable,
             "quay.io/centos-bootc/centos-bootc:stream10",
             "no such host",
+            &PodmanPullError::default(),
         );
         assert!(msg.contains("Cause:  cannot reach registry (quay.io)"));
         assert!(msg.contains("curl -s https://quay.io/v2/"));
@@ -712,6 +898,7 @@ pub(crate) mod tests {
             &PullFailureKind::ImageNotFound,
             "quay.io/centos-bootc/centos-bootc:nonexistent",
             "manifest unknown",
+            &PodmanPullError::default(),
         );
         assert!(msg.contains("Cause:  image or tag not found"));
         assert!(msg.contains("skopeo list-tags docker://quay.io/centos-bootc/centos-bootc"));
@@ -730,6 +917,7 @@ pub(crate) mod tests {
             &PullFailureKind::Unknown,
             "example.com/image:v1",
             "exit status 125",
+            &PodmanPullError::default(),
         );
         assert!(
             msg.contains("Cause:  pull failed (exit status 125)"),
@@ -740,24 +928,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn format_non_unknown_omits_stderr() {
-        let msg = format_pull_error(
-            &PullFailureKind::AuthRequired,
-            "quay.io/test:latest",
-            "unauthorized: some verbose podman output here",
-        );
-        assert!(
-            !msg.contains("podman reported:"),
-            "only Unknown shows stderr excerpt"
-        );
-    }
-
-    #[test]
     fn format_disconnect_hint_uses_actual_ref() {
         let msg = format_pull_error(
             &PullFailureKind::RegistryUnreachable,
             "quay.io/centos-bootc/centos-bootc:stream10",
             "no such host",
+            &PodmanPullError::default(),
         );
         assert!(
             msg.contains("podman save -o baseline.tar quay.io/centos-bootc/centos-bootc:stream10")
@@ -771,17 +947,23 @@ pub(crate) mod tests {
             PullFailureKind::TlsCertError,
             PullFailureKind::AuthRequired,
             PullFailureKind::RegistryUnreachable,
+            PullFailureKind::ConnectionLost,
             PullFailureKind::ImageNotFound,
             PullFailureKind::Unknown,
         ] {
-            let msg = format_pull_error(kind, "example.com/img:v1", "err");
+            let msg = format_pull_error(
+                kind,
+                "example.com/img:v1",
+                "err",
+                &PodmanPullError::default(),
+            );
             assert!(msg.contains("Disconnected?"), "missing hint for {kind:?}");
             assert!(msg.contains("podman save"), "missing save for {kind:?}");
         }
     }
 
     #[test]
-    fn unknown_pull_failure_quotes_none_of_its_stderr() {
+    fn unknown_pull_failure_quotes_its_stderr_redacted() {
         let stderr = "Bearer eyJsecret in line one\nline two\nline three";
         let err = ExtractionError::PullFailed {
             image_ref: "quay.io/test:v1".to_string(),
@@ -792,9 +974,12 @@ pub(crate) mod tests {
             msg.contains("Cause:  pull failed (exit status 125)"),
             "{msg}"
         );
-        for text in ["eyJsecret", "line one", "line two", "podman reported:"] {
-            assert!(!msg.contains(text), "{text:?}: {msg}");
-        }
+        assert_eq!(
+            quoted_lines(&msg),
+            ["Bearer [REDACTED] in line one", "line two", "line three"],
+            "{msg}"
+        );
+        assert!(!msg.contains("eyJsecret"), "{msg}");
     }
 
     #[test]
@@ -803,6 +988,7 @@ pub(crate) mod tests {
             &PullFailureKind::AuthRequired,
             "registry.example.com/img:v1",
             "",
+            &PodmanPullError::default(),
         );
         let base_image_pos = msg.find("--base-image").unwrap();
         let login_pos = msg.find("podman login").unwrap();
@@ -815,6 +1001,7 @@ pub(crate) mod tests {
             &PullFailureKind::TlsCertError,
             "registry.example.com/img:v1",
             "",
+            &PodmanPullError::default(),
         );
         let base_image_pos = msg.find("--base-image").unwrap();
         let ca_pos = msg.find("ca-trust").unwrap();
@@ -939,9 +1126,10 @@ pub(crate) mod tests {
             reason: "exit status 125".to_string(),
         };
         let msg = format_baseline_error(&err, IMG, stderr);
+        let error = PodmanPullError::from_stderr(stderr);
         assert_eq!(
             msg,
-            format_pull_error(&classify_pull_failure(stderr), IMG, "exit status 125")
+            format_pull_error(&error.kind(), IMG, "exit status 125", &error)
         );
         assert!(
             msg.starts_with("Error: cannot pull baseline image\n"),
@@ -1159,8 +1347,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// A failed pull's stderr, whatever credential it holds, reaches the
-    /// message only as its class.
+    /// A failed pull's stderr, whatever credential it holds, is quoted
+    /// with every credential redacted.
     #[test]
     fn pull_failure_messages_hold_no_stderr_credential() {
         let err = ExtractionError::PullFailed {
@@ -1169,7 +1357,7 @@ pub(crate) mod tests {
         };
         for (name, input, secrets) in QUERY_AND_BODY_CREDENTIALS {
             let msg = format_baseline_error(&err, IMG, input);
-            assert!(!msg.contains("podman reported:"), "{name}: {msg}");
+            assert!(msg.contains("podman reported:"), "{name}: {msg}");
             for secret in *secrets {
                 assert!(!msg.contains(secret), "{name}: {secret:?} survived: {msg}");
             }
@@ -1182,5 +1370,217 @@ pub(crate) mod tests {
         let msg = format_baseline_error(&err, IMG, "");
         assert!(!msg.contains("cannot pull"), "{msg}");
         assert!(msg.contains("podman is not installed"), "{msg}");
+    }
+    // ── podman's error in a pull failure ─────────────────────────
+
+    fn pull_failed() -> ExtractionError {
+        ExtractionError::PullFailed {
+            image_ref: IMG.to_string(),
+            reason: "exit status 125".to_string(),
+        }
+    }
+
+    /// What podman prints before its error on every pull.
+    const PROGRESS: &str = "Trying to pull quay.io/centos-bootc/centos-bootc:stream10...\n\
+                            Getting image source signatures\n\
+                            Checking if image destination supports signatures\n\
+                            Copying blob sha256:02b1c6875a6c done\n\
+                            Copying config sha256:aabbccddeeff done\n\
+                            Writing manifest to image destination";
+
+    /// The lines of `msg` under its `podman reported:` label.
+    fn quoted_lines(msg: &str) -> Vec<&str> {
+        msg.split_once("  podman reported:\n")
+            .map(|(_, rest)| {
+                rest.lines()
+                    .take_while(|line| line.starts_with("    "))
+                    .map(|line| &line[4..])
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn every_class_quotes_podmans_error_under_its_cause() {
+        for (kind, error) in [
+            (
+                PullFailureKind::TlsCertError,
+                "Error: initializing source docker://r.example/x:1: pinging container registry r.example: Get \"https://r.example/v2/\": tls: failed to verify certificate: x509: certificate signed by unknown authority",
+            ),
+            (
+                PullFailureKind::AuthRequired,
+                "Error: initializing source docker://r.example/x:1: reading manifest 1 in r.example/x: unauthorized: authentication required",
+            ),
+            (
+                PullFailureKind::RegistryUnreachable,
+                "Error: initializing source docker://r.example/x:1: pinging container registry r.example: Get \"https://r.example/v2/\": dial tcp: lookup r.example: no such host",
+            ),
+            (
+                PullFailureKind::ConnectionLost,
+                "Error: copying system image from manifest list: writing blob: happened during read: unexpected EOF",
+            ),
+            (
+                PullFailureKind::ImageNotFound,
+                "Error: initializing source docker://r.example/x:1: reading manifest 1 in r.example/x: manifest unknown",
+            ),
+            (
+                PullFailureKind::Unknown,
+                "Error: something completely unexpected happened",
+            ),
+        ] {
+            let stderr = format!("{PROGRESS}\n{error}");
+            let msg = format_baseline_error(&pull_failed(), IMG, &stderr);
+            assert_eq!(classify_pull_failure(&stderr), kind, "{msg}");
+            let cause = msg.find("  Cause:  ").expect("cause line");
+            let label = msg.find("  podman reported:\n").unwrap_or_else(|| {
+                panic!("{kind:?}: no podman text: {msg}");
+            });
+            assert!(cause < label, "{kind:?}: {msg}");
+            assert_eq!(quoted_lines(&msg), [error], "{kind:?}: {msg}");
+            for progress in [
+                "Copying blob",
+                "Getting image source signatures",
+                "Trying to pull",
+            ] {
+                assert!(!msg.contains(progress), "{kind:?}: {progress:?}: {msg}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_exit_status_and_the_manual_pull_stay() {
+        let msg = format_baseline_error(
+            &pull_failed(),
+            IMG,
+            "Error: something completely unexpected happened",
+        );
+        assert!(
+            msg.contains("Cause:  pull failed (exit status 125)"),
+            "{msg}"
+        );
+        assert!(msg.contains(&format!("    podman pull {IMG}\n")), "{msg}");
+    }
+
+    #[test]
+    fn a_credential_in_podmans_error_shows_the_mask() {
+        let stderr = "Error: initializing source docker://registry.example/x:1: reading manifest 1 in https://user:secret@registry.example/v2/x/manifests/1: unauthorized: authentication required";
+        let msg = format_baseline_error(&pull_failed(), IMG, stderr);
+        assert!(msg.contains("Cause:  authentication required"), "{msg}");
+        assert!(
+            msg.contains("https://[REDACTED]@registry.example/v2/x/manifests/1"),
+            "{msg}"
+        );
+        assert!(!msg.contains("secret"), "{msg}");
+    }
+
+    #[test]
+    fn an_overlong_line_keeps_its_end_and_says_it_was_cut() {
+        let long = format!("Error: {} root cause at the end", "x".repeat(500));
+        let msg = format_baseline_error(&pull_failed(), IMG, &long);
+        let lines = quoted_lines(&msg);
+        assert_eq!(lines.len(), 1, "{msg}");
+        assert_eq!(lines[0].chars().count(), PULL_ERROR_EXCERPT_WIDTH, "{msg}");
+        assert!(lines[0].starts_with(PULL_ERROR_CUT_MARKER), "{msg}");
+        assert!(lines[0].ends_with("root cause at the end"), "{msg}");
+        // A line at the bound is not cut.
+        let fits = format!("Error: {}", "y".repeat(PULL_ERROR_EXCERPT_WIDTH - 7));
+        let msg = format_baseline_error(&pull_failed(), IMG, &fits);
+        assert_eq!(quoted_lines(&msg), [fits.as_str()], "{msg}");
+    }
+
+    #[test]
+    fn more_error_lines_than_the_bound_show_the_last_ones() {
+        let stderr = format!("{PROGRESS}\nError: one\ntwo\nthree\nfour");
+        let msg = format_baseline_error(&pull_failed(), IMG, &stderr);
+        assert_eq!(quoted_lines(&msg), ["two", "three", "four"], "{msg}");
+        assert_eq!(PULL_ERROR_EXCERPT_LINES, 3);
+    }
+
+    #[test]
+    fn a_warning_before_the_error_is_not_quoted() {
+        let stderr = "WARN[0000] Failed to decode the keys [\"storage.options.x\"]\n\
+                      Trying to pull r.example/x:1...\n\
+                      Error: something completely unexpected happened";
+        let msg = format_baseline_error(&pull_failed(), IMG, stderr);
+        assert_eq!(
+            quoted_lines(&msg),
+            ["Error: something completely unexpected happened"],
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        let stderr = "Error: bad \x1b[31mred\x1b[0m \x07bell \x08back \u{9b}31m c1 \x1b]0;title\x07 \ttab\x7f";
+        let msg = format_baseline_error(&pull_failed(), IMG, stderr);
+        assert!(!msg.chars().any(|c| c.is_control() && c != '\n'), "{msg:?}");
+        let lines = quoted_lines(&msg);
+        assert_eq!(lines.len(), 1, "{msg:?}");
+        assert!(lines[0].contains("red"), "{msg:?}");
+        assert!(!lines[0].contains("title"), "{msg:?}");
+    }
+
+    // ── A dropped connection is a network failure ─────────────────
+
+    /// The error from a real-host pull of 2026-12-07, as podman printed it
+    /// before redaction, with a signed CDN query of the form a registry CDN
+    /// sends. The query's bytes are random; these hold `403`.
+    const CDN_EOF: &str = "Error: unable to copy from source docker://registry.redhat.io/rhel9/rhel-bootc:latest: copying system image from manifest list: writing blob: storing blob to file \"/var/tmp/container_images_storage1696102921/6\": happened during read: unexpected EOF (while reconnecting: Get \"https://cdn01.quay.io/quayio-production-s3/sha256/02/02b1c6875a6ca74619bc06e203af546702f68e48cbc516e93e49a87ae8c1dfdb?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261207T144810Z&X-Amz-Expires=600&X-Amz-Signature=9f4031c2&cf_expiry=1765119490&username=ops\": EOF)";
+
+    #[test]
+    fn a_dropped_connection_is_not_an_auth_failure() {
+        for stderr in [
+            CDN_EOF,
+            // containers/image docker/body_reader.go wraps a reconnect failure.
+            "Error: writing blob: happened during read: unexpected EOF (while reconnecting: Get \"https://cdn.example/blob\": EOF)",
+            // A read the peer reset (syscall ECONNRESET).
+            "Error: copying system image from manifest list: writing blob: happened during read: read tcp 10.0.0.5:51234->104.18.1.1:443: read: connection reset by peer",
+            // A write the peer closed (syscall EPIPE).
+            "Error: initializing source docker://r.example/x:1: Get \"https://r.example/v2/\": write tcp 10.0.0.5:51234->104.18.1.1:443: write: broken pipe",
+            // A Go url.Error for a request the server closed: `Get "<url>": EOF`.
+            "Error: initializing source docker://r.example/x:1: reading manifest 1 in r.example/x: Get \"https://r.example/v2/x/manifests/1\": EOF",
+        ] {
+            assert_eq!(
+                classify_pull_failure(stderr),
+                PullFailureKind::ConnectionLost,
+                "{stderr}"
+            );
+            let msg = format_baseline_error(&pull_failed(), IMG, &format!("{PROGRESS}\n{stderr}"));
+            assert!(msg.contains("connection to the registry"), "{msg}");
+            assert!(!msg.contains("authentication required"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn a_status_code_in_a_digest_or_query_is_not_a_status() {
+        // A digest's hex holding 403 or 404, and a query holding them,
+        // are not HTTP statuses.
+        for stderr in [
+            "Error: reading blob sha256:aa403bb404cc: something completely unexpected happened",
+            "Error: Get \"https://cdn.example/b?sig=x403y&login=1\": something completely unexpected happened",
+        ] {
+            assert_eq!(
+                classify_pull_failure(stderr),
+                PullFailureKind::Unknown,
+                "{stderr}"
+            );
+        }
+        // A status podman prints still classifies.
+        for (stderr, kind) in [
+            (
+                "Error: reading manifest 1 in r.example/x: StatusCode: 403, \"<html>\"",
+                PullFailureKind::AuthRequired,
+            ),
+            (
+                "Error: fetching blob: received unexpected HTTP status: 403 Forbidden",
+                PullFailureKind::AuthRequired,
+            ),
+            (
+                "Error: fetching blob: received unexpected HTTP status: 404 Not Found",
+                PullFailureKind::ImageNotFound,
+            ),
+        ] {
+            assert_eq!(classify_pull_failure(stderr), kind, "{stderr}");
+        }
     }
 }

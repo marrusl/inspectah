@@ -98,6 +98,17 @@ through the pull classifier. Do not route another variant through
 advice sends an operator on a disconnected host after a cause that cannot
 apply. All extraction failures still exit 3.
 
+## Pull failure text
+
+The pull callbacks collect podman's stderr unredacted. Read it only through
+`PodmanPullError::from_stderr`, for the class and for the quoted lines
+alike: it keeps the error lines, replaces control characters, redacts with
+`sanitize_stderr`, and only then cuts. Never classify the raw lines. A
+signed CDN URL's query and a digest's hex are random bytes: a bare `403`
+match in them reported a dropped download (`unexpected EOF`) as an
+authentication failure. Match status codes as whole words
+(`contains_word`), and classify a dropped connection before auth.
+
 ## Test consequence
 
 `MockExecutor` returns exit 127 for an unregistered command (see
