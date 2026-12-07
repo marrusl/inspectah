@@ -389,6 +389,38 @@ fn srv_equivalence_from_base_paths() {
         );
     }
 
+    // A host `/var/srv` equivalence the render refuses does not stand in
+    // for the mapping: the synthesized one and the label rule are written,
+    // the refused value in no instruction line and named in one FIXME.
+    let refused_target = "/tmp/$(id)";
+    let mixed = on_gate_b_base(|snap| {
+        snap.selinux.as_mut().unwrap().fcontext_rules = vec![
+            sel::equivalence("/var/srv", refused_target),
+            sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD),
+        ];
+    });
+    assert_eq!(
+        commands(&mixed),
+        vec![
+            SRV_EQUIVALENCE.to_string(),
+            "semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?'".into()
+        ],
+        "{}",
+        text(&mixed)
+    );
+    let fixmes = section(&mixed)
+        .into_iter()
+        .filter(|l| l.starts_with("# FIXME") && l.contains(&format!("{refused_target:?}")))
+        .count();
+    assert_eq!(fixmes, 1, "{}", text(&mixed));
+    let out = render_containerfile(&mixed, None, None);
+    for line in out.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        assert!(
+            !line.contains(refused_target),
+            "refused value written: {line:?}"
+        );
+    }
+
     // No `/srv` rule: no equivalence.
     let opt = on_gate_b_base(|snap| {
         snap.selinux.as_mut().unwrap().fcontext_rules =

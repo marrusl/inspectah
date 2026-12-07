@@ -948,7 +948,10 @@ fn fcontexts(
 
     // The render's own `/var/srv = /srv`: needed when the base links `/srv`
     // there and a `/srv` rule is carried, unless the host maps `/var/srv`
-    // itself.
+    // itself with an equivalence the render can write. One it refuses
+    // writes no line, so it cannot stand in for the mapping. One the base
+    // already holds or maps elsewhere writes no line either, but then the
+    // base maps `/var/srv`, and the synthesized one would be skipped too.
     let srv_rule = sel.fcontext_rules.iter().any(|rule| {
         ReplayRule::of(rule).is_some_and(|r| {
             is_included(rule) && is_renderable(rule) && begins_with_toplevel(r.spec, SRV)
@@ -957,7 +960,7 @@ fn fcontexts(
     let host_maps_var_srv = sel
         .fcontext_rules
         .iter()
-        .any(|rule| is_included(rule) && subject_of(rule) == Some(VAR_SRV));
+        .any(|rule| is_included(rule) && is_renderable(rule) && subject_of(rule) == Some(VAR_SRV));
     if base_links_srv(snap) && srv_rule && !host_maps_var_srv {
         let rule = FcontextRule::Equivalence {
             subject: VAR_SRV.into(),
