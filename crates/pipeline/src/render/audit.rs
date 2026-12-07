@@ -1003,9 +1003,17 @@ fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
             let label = name.map_or("Running mode".to_string(), |n| {
                 format!("Running mode on {}", md_code(n))
             });
+            // The image follows the boot mode only where the base's config
+            // names a mode for the `sed` to set; otherwise the row says what
+            // the Mode row says about the image.
+            let image_follows = match (image.word(), selinux::base_configured(snap)) {
+                (Some(_), selinux::BaseConfigured::Mode(_)) => {
+                    ", and the image follows the boot mode".to_string()
+                }
+                _ => format!("; {image_text}"),
+            };
             rows.push(format!(
-                "- **{label}:** {} at scan time; the host boots {}, and the image follows \
-                 the boot mode",
+                "- **{label}:** {} at scan time; the host boots {}{image_follows}",
                 running.word(),
                 booted.word()
             ));

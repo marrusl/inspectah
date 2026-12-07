@@ -371,8 +371,30 @@ fn mode_rows() -> Vec<Row> {
             paragraph: Paragraph::None,
             comments: &[],
             kargs: &["nosmt=force"],
-            audit: &["- **Mode:** enforcing", RUNNING],
+            audit: &[
+                "- **Mode:** enforcing",
+                "- **Running mode:** permissive at scan time; the host boots enforcing, and \
+                 the image follows the boot mode",
+            ],
             audit_absent: &[NOT_READ],
+        },
+        Row {
+            label: "config enforcing, running permissive, base lineless",
+            host: host(Some(Enforcing), None, None, Some(Permissive)),
+            cmdline: PLAIN,
+            base: Base::Lineless,
+            sed: None,
+            paragraph: Paragraph::None,
+            comments: &[
+                "# SELinux mode: this base's /etc/selinux/config sets no SELINUX= mode, so",
+                "# the image's mode is not set here. The scanned hosts call for enforcing.",
+            ],
+            kargs: &["nosmt=force"],
+            audit: &[
+                "- **Running mode:** permissive at scan time; the host boots enforcing; the \
+                 hosts call for enforcing, and the image's mode is not set",
+            ],
+            audit_absent: &[NOT_READ, "follows the boot mode"],
         },
         Row {
             label: "host enforcing, base permissive",
