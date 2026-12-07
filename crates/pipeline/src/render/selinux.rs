@@ -17,8 +17,8 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::AggregatePrevalence;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::selinux::{
-    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, ModuleOrigin, SelinuxContext,
-    SelinuxMode, SelinuxSection, is_boolean_name, is_module_name,
+    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, LocalModule, ModuleOrigin,
+    SelinuxContext, SelinuxMode, SelinuxSection, is_boolean_name, is_module_name,
 };
 
 /// The image's SELinux mode (SELinux mode and policy spec § 7.1). Decided
@@ -714,15 +714,37 @@ fn local_policy(snap: &InspectionSnapshot) -> LocalPolicy {
     out
 }
 
+/// The prefix of the module `semanage permissive -a T` writes.
+const PERMISSIVE_MODULE_PREFIX: &str = "permissive_";
+
+/// The CIL statement that makes a domain permissive.
+const TYPEPERMISSIVE: &str = "typepermissive";
+
+/// Whether `module` is laid out like the one `semanage permissive -a T`
+/// writes, `permissive_T` holding exactly `(typepermissive T)`, but `T` is
+/// no CIL name, so it is not a permissive domain (decision 20, § 7.2
+/// Command safety). It gets no `semanage permissive` line and no FIXME;
+/// loading it with `semodule -i` under its own name is not written yet.
+fn permissive_layout_without_domain(module: &LocalModule) -> bool {
+    module.permissive_type().is_none()
+        && module
+            .name
+            .as_str()
+            .strip_prefix(PERMISSIVE_MODULE_PREFIX)
+            .is_some_and(|type_| module.cil.trim() == format!("({TYPEPERMISSIVE} {type_})"))
+}
+
 /// The modules this render does not carry: every custom module that is
-/// not a permissive domain, and those turned off with `semodule -d`.
+/// neither a permissive domain nor laid out like one
+/// ([`permissive_layout_without_domain`]), and those turned off with
+/// `semodule -d`.
 fn module_notes(sel: &SelinuxSection, notes: &mut Vec<String>) {
     // Every custom module's name is one libsemanage accepts: `ModuleName`
     // loads no other, so each can stand in a command suggestion.
     let custom: Vec<&str> = sel
         .custom_modules
         .iter()
-        .filter(|m| m.permissive_type().is_none())
+        .filter(|m| m.permissive_type().is_none() && !permissive_layout_without_domain(m))
         .map(|m| m.name.as_str())
         .collect();
     if !custom.is_empty() {

@@ -648,8 +648,8 @@ fn hostile_values_never_reach_instructions() {
     assert!(!out.lines().any(|l| l.starts_with("RUN touch")), "{out}");
 
     // A valid module name over an invalid CIL name is no permissive
-    // domain: no `semanage permissive` line, and no refused-value FIXME
-    // for its type. Task 9 loads it as a module.
+    // domain: no `semanage permissive` line, and no FIXME names the module
+    // or its type. Task 9 loads it as a module.
     for (name, cil) in [
         ("permissive_-x", "(typepermissive -x)"),
         ("permissive_9x", "(typepermissive 9x)"),
@@ -662,6 +662,11 @@ fn hostile_values_never_reach_instructions() {
         let domain = name.trim_start_matches("permissive_");
         assert!(
             !out.lines().any(|l| l.contains(&format!("{domain:?}"))),
+            "{name}:\n{out}"
+        );
+        assert!(
+            !out.lines()
+                .any(|l| l.trim_start().starts_with("# FIXME") && l.contains(name)),
             "{name}:\n{out}"
         );
     }
