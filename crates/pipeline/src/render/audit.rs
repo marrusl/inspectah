@@ -6,7 +6,7 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::{AggregateSnapshotMeta, HostBaseline, VariantSelection};
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::config::ConfigFileKind;
-use inspectah_core::types::selinux::FcontextSource;
+use inspectah_core::types::selinux::{FcontextSource, HostSelinuxMode, SelinuxMode};
 use inspectah_core::types::sysctl::{
     RuntimeObservation, SysctlDir, SysctlExplanation, SysctlLineRef, SysctlOutcome, SysctlSetting,
     UnknownInput, VendorReplacement,
@@ -832,67 +832,233 @@ fn render_system_config_sections(
     render_sysctl_section(snap, lines);
 
     // SELinux
-    if let Some(sel) = &snap.selinux {
-        let has_content = sel.mode.any_read()
-            || !sel.custom_modules.is_empty()
+    let mode_rows = selinux_mode_rows(snap);
+    let has_content = snap.selinux.as_ref().is_some_and(|sel| {
+        !sel.custom_modules.is_empty()
             || !sel.disabled_modules.is_empty()
             || !sel.boolean_overrides.is_empty()
             || !sel.boolean_conflicts.is_empty()
-            || !sel.fcontext_rules.is_empty();
-
-        if has_content {
-            lines.push("### Security & Access Control".into());
-            lines.push(String::new());
-            lines.push(format!("- **Mode:** {}", sel.mode.booted_summary()));
-            if !sel.custom_modules.is_empty() {
-                lines.push(format!(
-                    "- **Custom modules:** {}",
-                    sel.custom_modules.len()
-                ));
-            }
-            if !sel.disabled_modules.is_empty() {
-                lines.push(format!(
-                    "- **Modules disabled with semodule -d:** {}",
-                    sel.disabled_modules.len()
-                ));
-            }
-            let persistent_booleans = sel.boolean_overrides.len();
-            if persistent_booleans > 0 {
-                lines.push(format!(
-                    "- **Booleans set persistently:** {persistent_booleans}"
-                ));
-            }
-            if !sel.boolean_conflicts.is_empty() {
-                lines.push(format!(
-                    "- **Booleans set differently across hosts (not carried):** {}",
-                    sel.boolean_conflicts.len()
-                ));
-            }
-            // § 4: decision-bearing rules only. This will not match the
-            // Containerfile's own count and must not be made to: the audit
-            // lists dispositions, so it counts the excluded rules too, while
-            // the Containerfile introduces the block it actually carries.
-            // Neither counts an `Unparsed` line, which nothing decided.
-            let decisions = sel
-                .fcontext_rules
-                .iter()
-                .filter(|r| selinux::is_decision_bearing(r))
-                .count();
-            if decisions > 0 {
-                lines.push(format!("- **File context rules:** {decisions}"));
-            }
-            if !sel.fcontext_rules.is_empty() {
-                lines.push(format!(
-                    "- **File context source:** {}",
-                    fcontext_source_text(sel.fcontext_source)
-                ));
-            }
-            if sel.fips_mode == Some(true) {
-                lines.push("- **FIPS mode:** enabled".into());
-            }
-            lines.push(String::new());
-            render_fcontext_rules(snap, lines);
+            || !sel.fcontext_rules.is_empty()
+    });
+    let shown = has_content || !mode_rows.is_empty();
+    if !shown {
+        return;
+    }
+    lines.push("### Security & Access Control".into());
+    lines.push(String::new());
+    lines.extend(mode_rows);
+    if let Some(sel) = &snap.selinux {
+        if !sel.custom_modules.is_empty() {
+            lines.push(format!(
+                "- **Custom modules:** {}",
+                sel.custom_modules.len()
+            ));
         }
+        if !sel.disabled_modules.is_empty() {
+            lines.push(format!(
+                "- **Modules disabled with semodule -d:** {}",
+                sel.disabled_modules.len()
+            ));
+        }
+        let persistent_booleans = sel.boolean_overrides.len();
+        if persistent_booleans > 0 {
+            lines.push(format!(
+                "- **Booleans set persistently:** {persistent_booleans}"
+            ));
+        }
+        if !sel.boolean_conflicts.is_empty() {
+            lines.push(format!(
+                "- **Booleans set differently across hosts (not carried):** {}",
+                sel.boolean_conflicts.len()
+            ));
+        }
+        // § 4: decision-bearing rules only. This will not match the
+        // Containerfile's own count and must not be made to: the audit
+        // lists dispositions, so it counts the excluded rules too, while
+        // the Containerfile introduces the block it actually carries.
+        // Neither counts an `Unparsed` line, which nothing decided.
+        let decisions = sel
+            .fcontext_rules
+            .iter()
+            .filter(|r| selinux::is_decision_bearing(r))
+            .count();
+        if decisions > 0 {
+            lines.push(format!("- **File context rules:** {decisions}"));
+        }
+        if !sel.fcontext_rules.is_empty() {
+            lines.push(format!(
+                "- **File context source:** {}",
+                fcontext_source_text(sel.fcontext_source)
+            ));
+        }
+        if sel.fips_mode == Some(true) {
+            lines.push("- **FIPS mode:** enabled".into());
+        }
+    }
+    lines.push(String::new());
+    render_fcontext_rules(snap, lines);
+}
+
+/// The audit report's SELinux mode rows (SELinux mode and policy spec
+/// § 7.4): the mode the hosts boot with, how it was set and the image's
+/// mode; a host whose running mode differs from its boot mode; the hosts
+/// not read; in a fleet, the hosts by boot mode; another policy type; a
+/// left-out `autorelabel`; a base with no `SELINUX=` line and the base's
+/// own SELinux kernel arguments. Empty when the snapshot has no SELinux
+/// section and nothing about the image's mode needs saying.
+fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
+    let image = selinux::image_mode(snap);
+    let image_text = match image.word() {
+        None => "the image keeps the base's mode".to_string(),
+        Some(word) => format!("the image boots {word}"),
+    };
+    let hosts: Vec<(Option<&str>, &HostSelinuxMode)> = snap
+        .selinux
+        .as_ref()
+        .map(|sel| sel.mode.hosts())
+        .unwrap_or_default();
+    let fleet = hosts.iter().any(|(name, _)| name.is_some());
+    let mut rows = Vec::new();
+
+    if let Some(sel) = snap.selinux.as_ref().filter(|sel| sel.mode.any_read()) {
+        let how = match hosts.as_slice() {
+            [(None, host)] => format!(", set by {}", mode_source(host)),
+            _ => String::new(),
+        };
+        rows.push(format!(
+            "- **Mode:** {}{how}; {image_text}",
+            sel.mode.booted_summary()
+        ));
+    }
+    for (name, host) in &hosts {
+        let (Some(booted), Some(running)) = (host.booted(), host.running) else {
+            continue;
+        };
+        if booted != running {
+            let label = name.map_or("Running mode".to_string(), |n| {
+                format!("Running mode on {}", md_code(n))
+            });
+            rows.push(format!(
+                "- **{label}:** {} at scan time; the host boots {}, and the image follows \
+                 the boot mode",
+                running.word(),
+                booted.word()
+            ));
+        }
+    }
+    let unread: Vec<String> = hosts
+        .iter()
+        .filter(|(_, host)| host.booted().is_none())
+        .map(|(name, _)| name.map(md_code).unwrap_or_default())
+        .collect();
+    if !unread.is_empty() && (snap.selinux.is_some() || image != selinux::ImageMode::KeepBase) {
+        let names = unread
+            .iter()
+            .filter(|n| !n.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let outcome = if unread.len() < hosts.len() {
+            "the hosts whose mode was read decide the image's mode".to_string()
+        } else if image == selinux::ImageMode::KeepBase {
+            image_text.clone()
+        } else {
+            format!("this base is configured disabled, so {image_text}")
+        };
+        let names = if names.is_empty() {
+            String::new()
+        } else {
+            format!("{names}; ")
+        };
+        rows.push(format!("- **Mode not read:** {names}{outcome}"));
+    }
+    if fleet {
+        for mode in [
+            SelinuxMode::Enforcing,
+            SelinuxMode::Permissive,
+            SelinuxMode::Disabled,
+        ] {
+            let names: Vec<String> = hosts
+                .iter()
+                .filter(|(_, host)| host.booted() == Some(mode))
+                .filter_map(|(name, _)| name.map(md_code))
+                .collect();
+            if !names.is_empty() {
+                rows.push(format!(
+                    "- **Hosts that booted {}:** {}",
+                    mode.word(),
+                    names.join(", ")
+                ));
+            }
+        }
+    }
+    if let Some(base) = &snap.baseline {
+        let base_type = base.selinux.policy_type.as_deref();
+        for (name, host_type) in selinux::other_policy_types(&hosts, base_type) {
+            let who = name.map_or("the source host".to_string(), md_code);
+            rows.push(format!(
+                "- **Policy type:** {} on {who}, {} in this base; the settings are written \
+                 for the base's policy",
+                md_code(host_type),
+                md_code(base_type.unwrap_or_default())
+            ));
+        }
+    }
+    let autorelabel = snap.kernel_boot.as_ref().is_some_and(|kb| {
+        super::safety::kernel_args(&kb.cmdline)
+            .iter()
+            .any(|arg| arg.name() == AUTORELABEL)
+    });
+    if autorelabel {
+        rows.push(format!(
+            "- **Kernel argument left out:** {} relabels and reboots on every boot, so \
+             kargs.d does not carry it",
+            md_code(AUTORELABEL)
+        ));
+    }
+    if let Some(word) = image.word()
+        && selinux::base_configured(snap) == selinux::BaseConfigured::NotSet
+    {
+        rows.push(format!(
+            "- **Base mode not set:** this base's /etc/selinux/config sets no SELINUX= mode; \
+             the hosts call for {word}"
+        ));
+    }
+    if let Some(base) = snap
+        .baseline
+        .as_ref()
+        .filter(|b| !b.selinux.kernel_args.is_empty())
+    {
+        let args: Vec<String> = base
+            .selinux
+            .kernel_args
+            .iter()
+            .map(|a| md_code(a))
+            .collect();
+        rows.push(format!(
+            "- **Base kernel arguments:** {} in this base's kargs.d decide the mode on every \
+             host the image installs, whatever /etc/selinux/config says",
+            args.join(", ")
+        ));
+    }
+    rows
+}
+
+/// The kernel parameter that relabels at boot, which kargs.d never
+/// carries.
+const AUTORELABEL: &str = "autorelabel";
+
+/// What decided one host's boot mode, in the order `booted()` reads it.
+fn mode_source(host: &HostSelinuxMode) -> String {
+    let flag = |on: bool| u8::from(on);
+    match (host.kernel_selinux, host.configured, host.kernel_enforcing) {
+        (Some(false), _, _) => "selinux=0 on the kernel command line".into(),
+        (_, Some(SelinuxMode::Disabled), _) => "/etc/selinux/config".into(),
+        (_, Some(_), Some(on)) => {
+            format!("enforcing={} on the kernel command line", flag(on))
+        }
+        (_, Some(_), None) => "/etc/selinux/config".into(),
+        (_, None, _) => "the running mode; /etc/selinux/config names none".into(),
     }
 }
 

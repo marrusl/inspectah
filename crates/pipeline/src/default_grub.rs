@@ -16,7 +16,9 @@
 
 use crate::redaction::engine::redacted_kernel_cmdline;
 use crate::render::configtree::split_operator_kargs;
-use crate::render::safety::{KernelArg, is_bootloader_karg, kernel_args, kernel_name_eq};
+use crate::render::safety::{
+    KernelArg, is_bootloader_karg, is_selinux_karg, kernel_args, kernel_name_eq,
+};
 use inspectah_collect::inspectors::modernization::{DEFAULT_GRUB_PATH, DEFAULT_GRUB_RATIONALE};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::ConfigFileEntry;
@@ -128,8 +130,9 @@ fn keeps_its_disposition(entry: &ConfigFileEntry) -> bool {
 /// character, a redacted credential, a boot loader name) is never one the
 /// file can match. Arguments are compared by parsed name, `-` equal to
 /// `_` as the kernel compares them, and value. A name the boot loader or
-/// installer owns ([`is_bootloader_karg`]) is skipped on the file's side:
-/// the writer never carries one, and the image must not set one.
+/// installer owns ([`is_bootloader_karg`]), or one that sets the SELinux
+/// mode ([`is_selinux_karg`]), is skipped on the file's side: the writer
+/// never carries one, and the image must not set one.
 fn compare(grub: &str, running: &str) -> Comparison {
     let Some(values) = cmdline_vars(grub) else {
         return Comparison::Unknown;
@@ -140,6 +143,7 @@ fn compare(grub: &str, running: &str) -> Comparison {
     let all_carried = kernel_args(&configured).iter().all(|arg| {
         arg.name().is_empty()
             || is_bootloader_karg(arg)
+            || is_selinux_karg(arg)
             || carried.iter().any(|run| same_arg(run, arg))
     });
     if all_carried {

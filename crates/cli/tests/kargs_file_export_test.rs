@@ -618,3 +618,53 @@ fn an_empty_credential_value_does_not_hide_the_next_argument() {
         assert_cross_argument_export(host, &format!("{label}, refine export"), &from_refine);
     }
 }
+
+/// The SELinux kernel arguments, which the kargs.d file never carries
+/// (SELinux mode and policy spec decision 16): the mode is the image's
+/// config line, and `autorelabel` would relabel on every boot.
+const SELINUX_KARGS: [&str; 3] = ["selinux=", "enforcing=", "autorelabel"];
+
+/// A host booted with `selinux=0 enforcing=0 autorelabel=1` exports, on
+/// both paths, a kargs.d file holding only its other argument, owes and
+/// withholds nothing, and writes `SELINUX=disabled` into no file.
+#[test]
+fn selinux_kernel_arguments_are_never_carried() {
+    let host = SysctlHost::new().file(
+        "/proc/cmdline",
+        "quiet foo=1 selinux=0 enforcing=0 autorelabel=1\n",
+    );
+    let snap = reload(&scan(host));
+    let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
+        .iter()
+        .map(|n| n.text().to_owned())
+        .collect();
+    assert!(
+        notices.iter().all(|n| !n.contains("kernel argument")),
+        "{notices:?}"
+    );
+    for (label, tree) in [
+        ("scan export", render_export(&snap)),
+        ("refine export", export_session(&session(&snap))),
+    ] {
+        let kargs = read(&tree, KARGS_FILE);
+        assert_eq!(parse_kargs(&kargs), vec!["foo=1"], "{label}:\n{kargs}");
+        for name in SELINUX_KARGS {
+            assert!(!kargs.contains(name), "{label}: {name} in\n{kargs}");
+        }
+        let containerfile = read(&tree, "Containerfile");
+        assert!(
+            !containerfile.contains("bootc install to-disk --karg"),
+            "{label}: an SELinux argument is owed:\n{containerfile}"
+        );
+        for entry in walk(tree.path()) {
+            let Ok(text) = std::fs::read_to_string(&entry) else {
+                continue;
+            };
+            assert!(
+                !text.contains("SELINUX=disabled"),
+                "{label}: {} holds SELINUX=disabled",
+                entry.display()
+            );
+        }
+    }
+}

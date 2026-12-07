@@ -17,8 +17,371 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::AggregatePrevalence;
 use inspectah_core::types::selinux::{
-    FcontextFileType, FcontextRule, FcontextSource, SelinuxContext,
+    FcontextFileType, FcontextRule, FcontextSource, HostSelinuxMode, SelinuxContext, SelinuxMode,
 };
+
+/// The image's SELinux mode (SELinux mode and policy spec § 7.1). Decided
+/// once from the snapshot and the base; read by the Containerfile and the
+/// audit report.
+///
+/// `SELINUX=disabled` has no variant, so no render path can write it
+/// (decision 15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageMode {
+    /// No host's mode was read: the image keeps the base's `SELINUX=` and
+    /// nothing is written (decision 23).
+    KeepBase,
+    /// Every host whose mode was read boots enforcing.
+    Enforcing,
+    /// A host boots permissive, and none boots disabled; or no host was
+    /// read and the base is configured disabled.
+    Permissive,
+    /// A host boots disabled. The image boots permissive and the comment
+    /// carries the relabel paragraph.
+    PermissiveAfterDisabled,
+}
+
+impl ImageMode {
+    /// The word `SELINUX=` takes for this mode; `None` for
+    /// [`ImageMode::KeepBase`], which writes nothing.
+    pub fn word(self) -> Option<&'static str> {
+        match self {
+            Self::KeepBase => None,
+            Self::Enforcing => Some(SelinuxMode::Enforcing.word()),
+            Self::Permissive | Self::PermissiveAfterDisabled => {
+                Some(SelinuxMode::Permissive.word())
+            }
+        }
+    }
+}
+
+/// The image's mode: permissive if any host whose mode was read boots
+/// permissive or disabled, enforcing if every such host boots enforcing
+/// (decisions 13 and 17). A host whose boot mode was not read does not
+/// count; with none read the image keeps the base's mode, except on a base
+/// configured disabled, which gets permissive (decisions 15 and 23).
+pub fn image_mode(snap: &InspectionSnapshot) -> ImageMode {
+    let booted: Vec<SelinuxMode> = snap
+        .selinux
+        .iter()
+        .flat_map(|sel| sel.mode.hosts())
+        .filter_map(|(_, host)| host.booted())
+        .collect();
+    if booted.contains(&SelinuxMode::Disabled) {
+        ImageMode::PermissiveAfterDisabled
+    } else if booted.contains(&SelinuxMode::Permissive) {
+        ImageMode::Permissive
+    } else if !booted.is_empty() {
+        ImageMode::Enforcing
+    } else if base_configured(snap) == BaseConfigured::Mode(SelinuxMode::Disabled) {
+        ImageMode::Permissive
+    } else {
+        ImageMode::KeepBase
+    }
+}
+
+/// What the base's `/etc/selinux/config` sets, as the mode lines read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseConfigured {
+    /// A `SELINUX=` line naming this mode. With no baseline the base is
+    /// taken to be enforcing (§ 7.1).
+    Mode(SelinuxMode),
+    /// A baseline whose config names no mode.
+    NotSet,
+}
+
+/// The base's `SELINUX=`, or enforcing when the scan read no baseline.
+pub fn base_configured(snap: &InspectionSnapshot) -> BaseConfigured {
+    match &snap.baseline {
+        None => BaseConfigured::Mode(SelinuxMode::Enforcing),
+        Some(base) => base
+            .selinux
+            .configured
+            .map_or(BaseConfigured::NotSet, BaseConfigured::Mode),
+    }
+}
+
+/// The mode lines of the Containerfile's SELinux section: the comments
+/// and the `sed` that sets the image's mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModeLines {
+    /// Comment lines, each one line of output.
+    pub comments: Vec<String>,
+    /// `sed -i 's/^SELINUX=.*/SELINUX=<word>/' /etc/selinux/config`, the
+    /// first command of the policy `RUN`; `None` when the image keeps the
+    /// base's mode or the base already sets the word.
+    pub sed: Option<String>,
+}
+
+/// The path the `sed` edits.
+const SELINUX_CONFIG: &str = "/etc/selinux/config";
+
+/// § 7.3 "Permissive host". A fleet's first line says "a source host".
+const PERMISSIVE_PARAGRAPH: [&str; 9] = [
+    "# SELinux mode: the source host booted permissive, so this image does too.",
+    "# Enforcing is the default on RHEL and Fedora. Permissive logs what SELinux",
+    "# would deny and allows it, so an application that needs a denied access",
+    "# keeps working. To return to enforcing, run the workload on this image and",
+    "# list its denials with `ausearch -m AVC -ts boot` (audit package) or",
+    "# `journalctl -b -g 'avc: +denied'`. Fix each with a boolean, a file",
+    "# context or a policy module, then delete the sed line below and rebuild.",
+    "# That reaches only hosts that have not edited their own /etc/selinux/config",
+    "# or set enforcing=0 themselves, so check getenforce after the reboot.",
+];
+
+/// How many lines of [`PERMISSIVE_PARAGRAPH`] stand when the base already
+/// boots permissive and there is no `sed` line to delete: the paragraph
+/// ends with [`NO_SED_TAIL`] instead.
+const PERMISSIVE_LINES_BEFORE_SED: usize = 6;
+
+/// The end of the permissive paragraph with no `sed` line below it.
+const NO_SED_TAIL: [&str; 2] = [
+    "# context or a policy module, then set SELINUX=enforcing in",
+    "# /etc/selinux/config and rebuild.",
+];
+
+/// § 7.3 "Disabled host": it replaces the permissive paragraph's first line.
+const DISABLED_PARAGRAPH: [&str; 9] = [
+    "# SELinux mode: the source host booted with SELinux disabled. This image",
+    "# boots permissive instead. Never set it to disabled: bootc then stores the",
+    "# image's own files without labels, and a host cannot relabel /usr.",
+    "# Files written while SELinux was off have no labels. Relabel data you bring",
+    "# from that host, under /var or restored from backup, while this image runs",
+    "# permissive: restorecon -RF /var, or only the restored paths. Touching",
+    "# /.autorelabel does not work here; the root filesystem is read-only. The",
+    "# longer the host ran disabled, the more there is to relabel, and returning",
+    "# to enforcing may not be practical.",
+];
+
+/// How a paragraph's first line names the host; a fleet's names "a source
+/// host" in its place.
+const SINGLE_HOST_SUBJECT: &str = "the source host";
+const FLEET_HOST_SUBJECT: &str = "a source host";
+
+/// The comment when no host's mode was read and the base is configured
+/// disabled (decisions 15 and 23).
+const DISABLED_BASE_PARAGRAPH: [&str; 4] = [
+    "# SELinux mode: the source host's mode was not read and this base is",
+    "# configured disabled, so this image boots permissive. Never set it to",
+    "# disabled: bootc then stores the image's own files without labels, and a",
+    "# host cannot relabel /usr.",
+];
+
+/// The mode lines for `mode` (§ 7.1, § 7.3, decisions 14, 16 and 24).
+///
+/// The `sed` is written when `mode` is not [`ImageMode::KeepBase`] and its
+/// word differs from the base's `SELINUX=`; a base whose config names no
+/// mode gets a comment in its place. A base whose own kargs.d sets SELinux
+/// arguments, and a host whose policy type is not the base's, each get one
+/// comment.
+pub fn mode_lines(snap: &InspectionSnapshot, mode: ImageMode) -> ModeLines {
+    let mut lines = ModeLines::default();
+    let hosts: Vec<(Option<&str>, &HostSelinuxMode)> = snap
+        .selinux
+        .as_ref()
+        .map(|sel| sel.mode.hosts())
+        .unwrap_or_default();
+    let fleet = hosts.iter().any(|(name, _)| name.is_some());
+    let any_read = hosts.iter().any(|(_, host)| host.booted().is_some());
+    let base = base_configured(snap);
+
+    if let Some(word) = mode.word() {
+        match base {
+            BaseConfigured::NotSet => {
+                lines.comments.extend([
+                    "# SELinux mode: this base's /etc/selinux/config sets no SELINUX= mode, so"
+                        .to_string(),
+                    format!(
+                        "# the image's mode is not set here. The scanned hosts call for {word}."
+                    ),
+                ]);
+            }
+            BaseConfigured::Mode(configured) => {
+                let sed = configured.word() != word;
+                if sed {
+                    lines.sed = Some(format!(
+                        "sed -i 's/^SELINUX=.*/SELINUX={word}/' {SELINUX_CONFIG}"
+                    ));
+                }
+                if !any_read {
+                    lines
+                        .comments
+                        .extend(DISABLED_BASE_PARAGRAPH.map(String::from));
+                } else if mode == ImageMode::Enforcing {
+                    if sed {
+                        let subject = if fleet {
+                            "every source host"
+                        } else {
+                            SINGLE_HOST_SUBJECT
+                        };
+                        lines.comments.push(format!(
+                            "# SELinux mode: {subject} booted enforcing; this base is \
+                             configured {}.",
+                            configured.word()
+                        ));
+                    }
+                } else {
+                    lines.comments.extend(teaching_paragraph(mode, fleet, sed));
+                    lines
+                        .comments
+                        .extend(kernel_argument_sentence(&hosts, fleet));
+                    lines.comments.extend(hosts_lines(&hosts));
+                }
+            }
+        }
+    }
+
+    if let Some(base) = &snap.baseline {
+        if !base.selinux.kernel_args.is_empty() {
+            lines.comments.extend([
+                format!(
+                    "# This base's kargs.d sets {}. Kernel arguments decide the SELinux",
+                    base.selinux.kernel_args.join(" ")
+                ),
+                "# mode on every host this image installs, whatever /etc/selinux/config says."
+                    .into(),
+            ]);
+        }
+        if let Some(fixme) = policy_type_fixme(&hosts, base.selinux.policy_type.as_deref()) {
+            lines.comments.push(fixme);
+        }
+    }
+    lines
+}
+
+/// The teaching paragraph for a non-enforcing image: the permissive one,
+/// opened by the disabled one after a disabled host, ending at the `sed`
+/// line below it or, with none, at the config edit that replaces it.
+fn teaching_paragraph(mode: ImageMode, fleet: bool, sed: bool) -> Vec<String> {
+    let subject = if fleet {
+        FLEET_HOST_SUBJECT
+    } else {
+        SINGLE_HOST_SUBJECT
+    };
+    let opening: &[&str] = match mode {
+        ImageMode::PermissiveAfterDisabled => &DISABLED_PARAGRAPH,
+        _ => &PERMISSIVE_PARAGRAPH[..1],
+    };
+    let body: &[&str] = if sed {
+        &PERMISSIVE_PARAGRAPH[1..]
+    } else {
+        &PERMISSIVE_PARAGRAPH[1..PERMISSIVE_LINES_BEFORE_SED]
+    };
+    let tail: &[&str] = if sed { &[] } else { &NO_SED_TAIL };
+    let mut out: Vec<String> = opening
+        .iter()
+        .chain(body)
+        .chain(tail)
+        .map(|line| line.to_string())
+        .collect();
+    out[0] = out[0].replacen(SINGLE_HOST_SUBJECT, subject, 1);
+    out
+}
+
+/// The SELinux kernel arguments a host set, as its command line wrote
+/// them: `selinux=` then `enforcing=`.
+fn selinux_kernel_args(host: &HostSelinuxMode) -> impl Iterator<Item = String> {
+    let arg = |name: &str, on: Option<bool>| on.map(|on| format!("{name}={}", u8::from(on)));
+    arg("selinux", host.kernel_selinux)
+        .into_iter()
+        .chain(arg("enforcing", host.kernel_enforcing))
+}
+
+/// The sentence that says the image does not carry the `selinux=` and
+/// `enforcing=` arguments the non-enforcing hosts booted with (decision
+/// 16); `None` when they set none.
+fn kernel_argument_sentence(
+    hosts: &[(Option<&str>, &HostSelinuxMode)],
+    fleet: bool,
+) -> Option<String> {
+    let mut args: Vec<String> = Vec::new();
+    for (_, host) in hosts {
+        if host
+            .booted()
+            .is_some_and(|mode| mode != SelinuxMode::Enforcing)
+        {
+            for arg in selinux_kernel_args(host) {
+                if !args.contains(&arg) {
+                    args.push(arg);
+                }
+            }
+        }
+    }
+    if args.is_empty() {
+        return None;
+    }
+    let pronoun = if args.len() == 1 { "it" } else { "them" };
+    let args = args.join(" and ");
+    Some(if fleet {
+        format!(
+            "# Hosts set {args} on their kernel command lines; this image does not carry {pronoun}."
+        )
+    } else {
+        format!(
+            "# The host set {args} on its kernel command line; this image does not carry {pronoun}."
+        )
+    })
+}
+
+/// A fleet's non-enforcing hosts, one line per mode, disabled first; empty
+/// for a single host.
+fn hosts_lines(hosts: &[(Option<&str>, &HostSelinuxMode)]) -> Vec<String> {
+    [SelinuxMode::Disabled, SelinuxMode::Permissive]
+        .into_iter()
+        .filter_map(|mode| {
+            let names: Vec<&str> = hosts
+                .iter()
+                .filter(|(_, host)| host.booted() == Some(mode))
+                .filter_map(|(name, _)| *name)
+                .collect();
+            (!names.is_empty())
+                .then(|| format!("# Hosts that booted {}: {}.", mode.word(), names.join(", ")))
+        })
+        .collect()
+}
+
+/// The hosts' policy types that are not the base's `base_type`, in name
+/// order, each once; empty when the base's type is not known.
+pub fn other_policy_types<'a>(
+    hosts: &[(Option<&'a str>, &'a HostSelinuxMode)],
+    base_type: Option<&str>,
+) -> Vec<(Option<&'a str>, &'a str)> {
+    let Some(base_type) = base_type else {
+        return Vec::new();
+    };
+    hosts
+        .iter()
+        .filter_map(|(name, host)| {
+            host.policy_type
+                .as_deref()
+                .filter(|t| *t != base_type)
+                .map(|t| (*name, t))
+        })
+        .collect()
+}
+
+/// The one FIXME for hosts whose policy type is not the base's (decision
+/// 24); `None` when every known type matches.
+fn policy_type_fixme(
+    hosts: &[(Option<&str>, &HostSelinuxMode)],
+    base_type: Option<&str>,
+) -> Option<String> {
+    let others = other_policy_types(hosts, base_type);
+    let base_type = base_type?;
+    let mut types: Vec<&str> = others.iter().map(|(_, t)| *t).collect();
+    types.sort_unstable();
+    types.dedup();
+    let named = match (types.as_slice(), others.iter().any(|(n, _)| n.is_some())) {
+        ([], _) => return None,
+        ([only], false) => format!("the source host's SELinux policy type is {only}"),
+        ([only], true) => format!("a source host's SELinux policy type is {only}"),
+        (many, _) => format!("source hosts' SELinux policy types are {}", many.join(", ")),
+    };
+    Some(format!(
+        "# FIXME: {named} and this base's is {base_type}; its settings are still written \
+         and fail the build where {base_type} lacks them."
+    ))
+}
 
 /// Top-level directories that are symlinks into `/var` and that the policy
 /// does not alias, each paired with the real path it resolves to.

@@ -2695,14 +2695,23 @@ fn quoted_list(names: &[&str]) -> String {
 }
 
 fn selinux_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
-    let sel = match &snap.selinux {
-        Some(s) => s,
-        None => return Vec::new(),
-    };
-
     // Compute all sub-section content first, then only emit the
     // outer header if there's actual content to show.
     let mut body = Vec::new();
+
+    // The image's mode first (SELinux mode and policy spec § 7.3). A base
+    // configured disabled gets its `sed` with no SELinux section at all.
+    // The `sed` is its own `RUN` until the policy `RUN` takes it in as its
+    // first command.
+    let mode = super::selinux::mode_lines(snap, super::selinux::image_mode(snap));
+    body.extend(mode.comments);
+    if let Some(sed) = mode.sed {
+        body.push(format!("RUN {sed}"));
+    }
+
+    let Some(sel) = &snap.selinux else {
+        return section("Security & Access Control", body);
+    };
 
     // Every custom module's name is one libsemanage accepts: `ModuleName`
     // loads no other, so each can stand in a command suggestion.

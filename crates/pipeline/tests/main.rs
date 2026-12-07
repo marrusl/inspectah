@@ -35,6 +35,7 @@ mod redaction_new_surfaces_test;
 mod report_labels_test;
 mod selinux_block_shell_test;
 mod selinux_install_line_test;
+mod selinux_mode_test;
 mod smoke_render;
 mod smoke_render_2b;
 mod smoke_render_2c;

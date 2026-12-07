@@ -513,6 +513,15 @@ const KARGS_BOOTLOADER_NAMES: &[&str] = &[
     "crashkernel",
 ];
 
+/// Kernel parameter names that set the SELinux mode or relabel at boot.
+/// The image's mode is its `/etc/selinux/config` line alone (SELinux mode
+/// and policy spec decision 16): a carried `enforcing=0` would override
+/// that line and an admin's later edit of it, a carried `selinux=0` would
+/// boot every host disabled, and a persistent `autorelabel` relabels and
+/// reboots on every boot. An argument with one of these names is never
+/// carried, owed or counted as unwritable.
+const KARGS_SELINUX_NAMES: &[&str] = &["selinux", "enforcing", "autorelabel"];
+
 /// An argument that ends a line for [`reads_back_as`]: any plain word.
 const NEXT_ARG_PROBE: &str = "next";
 
@@ -559,6 +568,15 @@ pub fn is_bootloader_karg(arg: &KernelArg<'_>) -> bool {
         .any(|name| kernel_name_eq(arg.name(), name))
 }
 
+/// Returns true if `arg` names a parameter that sets the SELinux mode or
+/// relabels at boot ([`KARGS_SELINUX_NAMES`]). The parsed name decides, so
+/// quoting cannot hide one.
+pub fn is_selinux_karg(arg: &KernelArg<'_>) -> bool {
+    KARGS_SELINUX_NAMES
+        .iter()
+        .any(|name| kernel_name_eq(arg.name(), name))
+}
+
 /// The byte the kernel's `isspace` also counts as whitespace (Latin-1
 /// no-break space). In UTF-8 it is a continuation byte (`à` is `C3 A0`),
 /// so the kernel splits an argument holding one inside a character, where
@@ -566,7 +584,8 @@ pub fn is_bootloader_karg(arg: &KernelArg<'_>) -> bool {
 const KERNEL_LATIN1_SPACE: u8 = 0xa0;
 
 /// Extracts operator-defined kargs from a cmdline string, filtering out
-/// bootloader-managed ones, any holding a line break or other control
+/// bootloader-managed ones, the SELinux ones ([`is_selinux_karg`]), any
+/// holding a line break or other control
 /// character, and any the kernel would split where [`kernel_args`] does
 /// not ([`KERNEL_LATIN1_SPACE`]). The arguments go into a TOML string
 /// array, which escapes quotes and backslashes itself, so no shell
@@ -575,6 +594,7 @@ pub fn operator_kargs(cmdline: &str) -> Vec<KernelArg<'_>> {
     kernel_args(cmdline)
         .into_iter()
         .filter(|arg| !is_bootloader_karg(arg))
+        .filter(|arg| !is_selinux_karg(arg))
         .filter(|arg| !has_line_break_or_control(arg.raw()))
         .filter(|arg| !arg.raw().as_bytes().contains(&KERNEL_LATIN1_SPACE))
         .collect()
