@@ -623,6 +623,10 @@ pub enum SelinuxRow {
     /// A carried module with a `typepermissive` inside another statement,
     /// whose domain was not resolved.
     ModulePermissiveUnresolved { name: String, hosts: Vec<String> },
+    /// A fleet's permissive domain, carried for every host: the hosts it
+    /// ran permissive on. A single host has no row; its Containerfile
+    /// comment says it.
+    PermissiveDomain { domain: String, hosts: Vec<String> },
 }
 
 /// Where an export stages the module files the policy `RUN` loads, one
@@ -640,8 +644,11 @@ pub enum CarriedModule<'a> {
     /// `semodule -i`.
     Load(&'a LocalModule),
     /// A permissive domain, written `semanage permissive -a T`, which
-    /// installs the same module.
-    Permissive(&'a str),
+    /// installs the same module: the type, and the module that holds it.
+    Permissive {
+        domain: &'a str,
+        module: &'a LocalModule,
+    },
     /// The base already holds the module with the same CIL: nothing is
     /// written, and the audit report says so.
     BaseHolds(&'a ModuleName),
@@ -696,7 +703,7 @@ pub fn carried_modules(snap: &InspectionSnapshot) -> Vec<CarriedModule<'_>> {
                 Some(BaseModule::Disabled) => not_carried(module, NotCarriedWhy::BaseTurnedOff),
                 None if module_is_redacted(module) => not_carried(module, NotCarriedWhy::Redacted),
                 None => match module.permissive_type() {
-                    Some(domain) => CarriedModule::Permissive(domain),
+                    Some(domain) => CarriedModule::Permissive { domain, module },
                     None => CarriedModule::Load(module),
                 },
             },
@@ -890,7 +897,16 @@ fn modules(snap: &InspectionSnapshot, out: &mut LocalPolicy) {
                 out.modules.push(module.name.to_string());
                 permissive_effect_notes(module, out);
             }
-            CarriedModule::Permissive(domain) => out.permissive.push(domain.to_string()),
+            CarriedModule::Permissive { domain, module } => {
+                out.permissive.push(domain.to_string());
+                let hosts = module_hosts(module);
+                if !hosts.is_empty() {
+                    out.rows.push(SelinuxRow::PermissiveDomain {
+                        domain: domain.to_string(),
+                        hosts,
+                    });
+                }
+            }
             CarriedModule::BaseHolds(name) => out.rows.push(SelinuxRow::BaseHoldsModule {
                 name: name.to_string(),
             }),
@@ -959,11 +975,7 @@ fn not_carried_note(name: &ModuleName, why: NotCarriedWhy<'_>) -> (String, Selin
 fn permissive_effect_notes(module: &LocalModule, out: &mut LocalPolicy) {
     let effects = module.permissive_effects();
     let name = module.name.as_str();
-    let hosts: Vec<String> = module
-        .aggregate
-        .as_ref()
-        .map(|prevalence| prevalence.hosts.clone())
-        .unwrap_or_default();
+    let hosts = module_hosts(module);
     if !effects.types.is_empty() {
         out.module_sentences.push(format!(
             "# Module {name} also makes {} permissive.",
@@ -986,6 +998,15 @@ fn permissive_effect_notes(module: &LocalModule, out: &mut LocalPolicy) {
             hosts,
         });
     }
+}
+
+/// The fleet hosts that hold `module`; empty for a single host.
+fn module_hosts(module: &LocalModule) -> Vec<String> {
+    module
+        .aggregate
+        .as_ref()
+        .map(|prevalence| prevalence.hosts.clone())
+        .unwrap_or_default()
 }
 
 /// The modules turned off with `semodule -d` (decision 21: unchanged).

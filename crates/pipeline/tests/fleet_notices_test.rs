@@ -19,6 +19,9 @@ use inspectah_core::types::ownership::{
     PathRecord, UserLookup,
 };
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::selinux::{
+    HostSelinuxMode, LocalModule, ModuleName, SelinuxMode, SelinuxModes, SelinuxSection,
+};
 use inspectah_core::types::storage::{StorageSection, VarDirectory};
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -226,6 +229,24 @@ impl Host {
                     "over the size cap",
                 )),
             },
+            ..Default::default()
+        });
+        self
+    }
+
+    /// The SELinux section: the host's mode facts and its local modules.
+    fn selinux(mut self, mode: HostSelinuxMode, modules: &[(&str, &str)]) -> Self {
+        self.0.selinux = Some(SelinuxSection {
+            mode: SelinuxModes::Host(mode),
+            custom_modules: modules
+                .iter()
+                .map(|(name, cil)| LocalModule {
+                    name: ModuleName::try_from(name.to_string()).expect("a module name"),
+                    cil: (*cil).into(),
+                    redacted: false,
+                    aggregate: None,
+                })
+                .collect(),
             ..Default::default()
         });
         self
@@ -1482,4 +1503,64 @@ fn audit_other_base_by_what_differs() {
             ),
         }
     }
+}
+
+/// SELinux mode and policy spec § 7.4, fleet: the audit report names the
+/// hosts by the mode they boot with, the hosts whose mode was not read,
+/// and the hosts of each permissive domain the image carries. Host names
+/// are code spans, as every other row names hosts.
+#[test]
+fn fleet_selinux_mode_and_permissive_domain_rows() {
+    const RHCD: (&str, &str) = ("permissive_rhcd_t", "(typepermissive rhcd_t)");
+    let configured = |mode| HostSelinuxMode {
+        configured: Some(mode),
+        running: Some(mode),
+        ..Default::default()
+    };
+    let snap = fleet(vec![
+        Host::new("web-1").selinux(configured(SelinuxMode::Enforcing), &[]),
+        Host::new("web-2").selinux(configured(SelinuxMode::Permissive), &[RHCD]),
+        Host::new("web-3").selinux(configured(SelinuxMode::Enforcing), &[RHCD]),
+        Host::new("db-4").selinux(HostSelinuxMode::default(), &[]),
+    ]);
+    let audit = audit_of(&snap);
+    let code = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    for row in [
+        format!(
+            "- **Hosts that booted enforcing:** {}",
+            code(&["web-1", "web-3"])
+        ),
+        format!("- **Hosts that booted permissive:** {}", code(&["web-2"])),
+        format!(
+            "- **Mode not read:** {}; the hosts whose mode was read decide the image's mode",
+            code(&["db-4"])
+        ),
+        "- **Permissive domain:** `rhcd_t` ran permissive on `web-2, web-3`; the image makes \
+         it permissive on every host"
+            .to_string(),
+    ] {
+        let found = audit.lines().filter(|l| *l == row).count();
+        assert_eq!(found, 1, "{row:?} {found} times:\n{audit}");
+    }
+    assert!(!audit.contains("Hosts that booted disabled"), "{audit}");
+    let containerfile = render_containerfile(&snap, None, None);
+    assert!(
+        containerfile.contains("semanage permissive -a rhcd_t"),
+        "{containerfile}"
+    );
+
+    // A single host's permissive domain is the Containerfile's comment and
+    // line; the audit report has no hosts to name for it.
+    let single = Host::new("web-2")
+        .selinux(configured(SelinuxMode::Permissive), &[RHCD])
+        .0;
+    let audit = audit_of(&single);
+    assert!(!audit.contains("Permissive domain"), "{audit}");
+    assert!(!audit.contains("Hosts that booted"), "{audit}");
 }

@@ -1009,6 +1009,12 @@ fn selinux_policy_row(row: &selinux::SelinuxRow) -> String {
             md_code(name),
             hosts_suffix(hosts)
         ),
+        SelinuxRow::PermissiveDomain { domain, hosts } => format!(
+            "- **Permissive domain:** {} ran permissive on {}; the image makes it permissive on \
+             every host",
+            md_code(domain),
+            md_code(&hosts.join(", "))
+        ),
     }
 }
 

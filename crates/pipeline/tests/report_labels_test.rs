@@ -5,6 +5,7 @@
 //! `full_shadow` advisory (never as a synthesized services row), and give
 //! each row's reason as its catalog sentence. No wire key is display text.
 
+use inspectah_core::baseline::{BaseModule, BaseSelinux, PortLabelKey};
 use inspectah_core::catalog;
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION};
@@ -12,7 +13,11 @@ use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::machine_state::CarriableMember;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
-use inspectah_core::types::selinux::{HostSelinuxMode, SelinuxMode, SelinuxModes, SelinuxSection};
+use inspectah_core::types::selinux::{
+    CilDigest, FcontextFileType, FcontextRule, HostSelinuxMode, LocalModule, ModuleName,
+    ModuleVariant, SelinuxBoolean, SelinuxContext, SelinuxMode, SelinuxModes,
+    SelinuxModuleConflict, SelinuxPortLabel, SelinuxSection,
+};
 use inspectah_core::types::storage::{StorageSection, UnbackedVarAdvisory};
 use inspectah_core::types::units::{
     CarriedUnit, PresetDefault, SystemdDropIn, UnitFragment, UnitName, UnitSection, UnitState,
@@ -709,4 +714,503 @@ fn mode_label_is_the_boot_mode() {
         "{}",
         audit_of(&unread)
     );
+}
+
+/// The audit report's Mode row gives the mode the host boots with, what
+/// set it, and the image's mode (SELinux mode and policy spec § 7.4).
+#[test]
+fn audit_mode_row() {
+    // (case, host facts, the Mode row)
+    let cases = [
+        (
+            "config enforcing",
+            HostSelinuxMode {
+                configured: Some(SelinuxMode::Enforcing),
+                running: Some(SelinuxMode::Enforcing),
+                ..Default::default()
+            },
+            "- **Mode:** enforcing, set by /etc/selinux/config; the image boots enforcing",
+        ),
+        (
+            "config permissive",
+            HostSelinuxMode {
+                configured: Some(SelinuxMode::Permissive),
+                running: Some(SelinuxMode::Permissive),
+                ..Default::default()
+            },
+            "- **Mode:** permissive, set by /etc/selinux/config; the image boots permissive",
+        ),
+        (
+            "enforcing=0 over config enforcing",
+            HostSelinuxMode {
+                configured: Some(SelinuxMode::Enforcing),
+                kernel_enforcing: Some(false),
+                running: Some(SelinuxMode::Permissive),
+                ..Default::default()
+            },
+            "- **Mode:** permissive, set by enforcing=0 on the kernel command line; the image \
+             boots permissive",
+        ),
+        (
+            "selinux=0 over config enforcing",
+            HostSelinuxMode {
+                configured: Some(SelinuxMode::Enforcing),
+                kernel_selinux: Some(false),
+                ..Default::default()
+            },
+            "- **Mode:** disabled, set by selinux=0 on the kernel command line; the image boots \
+             permissive",
+        ),
+        (
+            "config disabled",
+            HostSelinuxMode {
+                configured: Some(SelinuxMode::Disabled),
+                ..Default::default()
+            },
+            "- **Mode:** disabled, set by /etc/selinux/config; the image boots permissive",
+        ),
+        (
+            "no config line",
+            HostSelinuxMode {
+                running: Some(SelinuxMode::Enforcing),
+                ..Default::default()
+            },
+            "- **Mode:** enforcing, set by the running mode; /etc/selinux/config names none; \
+             the image boots enforcing",
+        ),
+    ];
+    for (case, host, row) in cases {
+        let md = audit_of(&mode_snapshot(host));
+        let rows: Vec<&str> = md
+            .lines()
+            .filter(|l| l.starts_with("- **Mode:**"))
+            .collect();
+        assert_eq!(rows, vec![row], "{case}:\n{md}");
+    }
+}
+
+/// A host whose running mode is not the mode it boots with gets one row
+/// saying both; a host whose two agree gets none.
+#[test]
+fn audit_running_differs_row() {
+    const RUNNING: &str = "- **Running mode";
+    let differs = audit_of(&mode_snapshot(HostSelinuxMode {
+        configured: Some(SelinuxMode::Permissive),
+        running: Some(SelinuxMode::Enforcing),
+        ..Default::default()
+    }));
+    let rows: Vec<&str> = differs.lines().filter(|l| l.starts_with(RUNNING)).collect();
+    assert_eq!(
+        rows,
+        vec![
+            "- **Running mode:** enforcing at scan time; the host boots permissive, and the \
+             image follows the boot mode"
+        ],
+        "{differs}"
+    );
+
+    let agrees = audit_of(&mode_snapshot(HostSelinuxMode {
+        configured: Some(SelinuxMode::Permissive),
+        running: Some(SelinuxMode::Permissive),
+        ..Default::default()
+    }));
+    assert!(!agrees.contains(RUNNING), "{agrees}");
+
+    // In a fleet the row names the host.
+    let fleet = InspectionSnapshot {
+        selinux: Some(SelinuxSection {
+            mode: SelinuxModes::Fleet {
+                hosts: [
+                    (
+                        "web-1".to_string(),
+                        HostSelinuxMode {
+                            configured: Some(SelinuxMode::Enforcing),
+                            running: Some(SelinuxMode::Permissive),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "web-2".to_string(),
+                        HostSelinuxMode {
+                            configured: Some(SelinuxMode::Enforcing),
+                            running: Some(SelinuxMode::Enforcing),
+                            ..Default::default()
+                        },
+                    ),
+                ]
+                .into(),
+            },
+            ..Default::default()
+        }),
+        ..InspectionSnapshot::new()
+    };
+    let md = audit_of(&fleet);
+    let rows: Vec<&str> = md.lines().filter(|l| l.starts_with(RUNNING)).collect();
+    assert_eq!(
+        rows,
+        vec![format!(
+            "- **Running mode on {}:** permissive at scan time; the host boots enforcing, and \
+             the image follows the boot mode",
+            md_code("web-1")
+        )],
+        "{md}"
+    );
+}
+
+/// The HTML report shows the mode each host boots with where it showed
+/// `getenforce`'s word: one word for a host, a count per mode for a fleet.
+#[test]
+fn html_shows_booted_mode() {
+    let single = mode_snapshot(HostSelinuxMode {
+        configured: Some(SelinuxMode::Enforcing),
+        kernel_enforcing: Some(false),
+        running: Some(SelinuxMode::Enforcing),
+        ..Default::default()
+    });
+    let security = html_section(&html_of(&single), "security").to_string();
+    assert!(security.contains("<dd>permissive</dd>"), "{security}");
+    assert!(!security.contains("nforcing"), "{security}");
+
+    let host = |configured| HostSelinuxMode {
+        configured: Some(configured),
+        running: Some(SelinuxMode::Enforcing),
+        ..Default::default()
+    };
+    let fleet = InspectionSnapshot {
+        selinux: Some(SelinuxSection {
+            mode: SelinuxModes::Fleet {
+                hosts: [
+                    ("a".to_string(), host(SelinuxMode::Enforcing)),
+                    ("b".to_string(), host(SelinuxMode::Permissive)),
+                    ("c".to_string(), host(SelinuxMode::Permissive)),
+                    ("d".to_string(), HostSelinuxMode::default()),
+                ]
+                .into(),
+            },
+            ..Default::default()
+        }),
+        ..InspectionSnapshot::new()
+    };
+    let security = html_section(&html_of(&fleet), "security").to_string();
+    assert!(
+        security
+            .contains("<dd>enforcing on 1 host, permissive on 2 hosts, not read on 1 host</dd>"),
+        "{security}"
+    );
+}
+
+const GATE_B: &str = include_str!("../../../testdata/fixtures/gate-b/rhel10-single.json");
+
+/// The gate B host on its RHEL 10.3 base, its own SELinux settings
+/// cleared, then `edit`ed.
+fn gate_b_with(edit: impl FnOnce(&mut InspectionSnapshot)) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::load(GATE_B).expect("the gate B fixture loads");
+    let sel = snap.selinux.as_mut().expect("gate B has SELinux");
+    sel.boolean_overrides.clear();
+    sel.fcontext_rules.clear();
+    sel.port_labels.clear();
+    sel.custom_modules.clear();
+    edit(&mut snap);
+    snap
+}
+
+fn sel_of(snap: &mut InspectionSnapshot) -> &mut SelinuxSection {
+    snap.selinux.as_mut().expect("a SELinux section")
+}
+
+fn base_of(snap: &mut InspectionSnapshot) -> &mut BaseSelinux {
+    &mut snap.baseline.as_mut().expect("a baseline").selinux
+}
+
+fn module(name: &str, cil: &str) -> LocalModule {
+    LocalModule {
+        name: ModuleName::try_from(name.to_string()).expect("a module name"),
+        cil: cil.into(),
+        redacted: false,
+        aggregate: None,
+    }
+}
+
+fn fcontext(spec: &str) -> FcontextRule {
+    FcontextRule::Label {
+        spec: spec.into(),
+        file_type: FcontextFileType::All,
+        context: SelinuxContext {
+            user: "system_u".into(),
+            role: "object_r".into(),
+            type_: "httpd_sys_content_t".into(),
+            level: Some("s0".into()),
+        },
+        disposition: Disposition::included(),
+        aggregate: None,
+        values: None,
+    }
+}
+
+fn equivalence(subject: &str, labeled_like: &str) -> FcontextRule {
+    FcontextRule::Equivalence {
+        subject: subject.into(),
+        labeled_like: labeled_like.into(),
+        disposition: Disposition::included(),
+        aggregate: None,
+        values: None,
+    }
+}
+
+/// Each row kind of § 7.4 appears in the audit report exactly once for the
+/// fixture that calls for it, and a fixture's row names its value.
+#[test]
+fn audit_selinux_row_kinds_once() {
+    const HOST_CIL: &str = "(type myapp_t)\n";
+    type Edit = Box<dyn FnOnce(&mut InspectionSnapshot)>;
+    // (row kind, the row's text, the fixture's edit)
+    let cases: Vec<(&str, String, Edit)> = vec![
+        (
+            "mode",
+            "- **Mode:** enforcing".into(),
+            Box::new(|_: &mut InspectionSnapshot| {}),
+        ),
+        (
+            "running differs",
+            "- **Running mode:** enforcing at scan time".into(),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).mode = SelinuxModes::Host(HostSelinuxMode {
+                    configured: Some(SelinuxMode::Permissive),
+                    running: Some(SelinuxMode::Enforcing),
+                    ..Default::default()
+                });
+            }),
+        ),
+        (
+            "mode not read",
+            "- **Mode not read:**".into(),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).mode = SelinuxModes::Host(HostSelinuxMode::default());
+            }),
+        ),
+        (
+            "another policy type",
+            format!("- **Policy type:** {} on the source host", md_code("mls")),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).mode = SelinuxModes::Host(HostSelinuxMode {
+                    configured: Some(SelinuxMode::Enforcing),
+                    policy_type: Some("mls".into()),
+                    ..Default::default()
+                });
+            }),
+        ),
+        (
+            "autorelabel left out",
+            "- **Kernel argument left out:**".into(),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                let kb = snap.kernel_boot.get_or_insert_with(Default::default);
+                kb.cmdline.push_str(" autorelabel=1");
+            }),
+        ),
+        (
+            "base with no SELINUX= line",
+            "- **Base mode not set:**".into(),
+            Box::new(|snap: &mut InspectionSnapshot| base_of(snap).configured = None),
+        ),
+        (
+            "base kernel arguments",
+            format!("- **Base kernel arguments:** {}", md_code("enforcing=1")),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                base_of(snap).kernel_args = vec!["enforcing=1".into()];
+            }),
+        ),
+        (
+            "base label rules",
+            "- **Base file context rules:** this base has 1 local label rule(s)".into(),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).fcontext_rules = vec![fcontext("/opt/app(/.*)?")];
+                base_of(snap)
+                    .fcontext_rules
+                    .push(fcontext("/opt/app(/.*)?"));
+            }),
+        ),
+        (
+            "equivalence hazard",
+            format!(
+                "- **Equivalence not added:** {}",
+                md_code("/var/srv = /srv")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).fcontext_rules = vec![fcontext("/srv/www(/.*)?")];
+                base_of(snap)
+                    .fcontext_rules
+                    .push(equivalence("/var/srv", "/opt"));
+            }),
+        ),
+        (
+            "label rule hazard",
+            format!(
+                "- **File context rule not added:** {}",
+                md_code("/var/srv/www(/.*)?")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).fcontext_rules =
+                    vec![fcontext("/srv/www(/.*)?"), fcontext("/var/srv/www(/.*)?")];
+            }),
+        ),
+        (
+            "base-held boolean",
+            format!(
+                "- **Boolean the base already sets:** {}",
+                md_code("virt_use_nfs=on")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).boolean_overrides = vec![SelinuxBoolean {
+                    name: "virt_use_nfs".into(),
+                    value: true,
+                }];
+            }),
+        ),
+        (
+            "base-held equivalence",
+            format!(
+                "- **Equivalence the base already has:** {}",
+                md_code("/data = /srv")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).fcontext_rules = vec![equivalence("/data", "/srv")];
+                base_of(snap)
+                    .policy_equivalences
+                    .insert("/data".into(), "/srv".into());
+            }),
+        ),
+        (
+            "base-held port",
+            format!(
+                "- **Port label the base already has:** {}",
+                md_code("tcp 9000 http_port_t")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).port_labels = vec![SelinuxPortLabel {
+                    protocol: "tcp".into(),
+                    port: "9000".into(),
+                    label_type: "http_port_t".into(),
+                    disposition: Disposition::included(),
+                    aggregate: None,
+                }];
+                base_of(snap).port_labels.insert(PortLabelKey {
+                    protocol: "tcp".into(),
+                    port: "9000".into(),
+                    label_type: "http_port_t".into(),
+                });
+            }),
+        ),
+        (
+            "base-held module",
+            format!(
+                "- **SELinux module the base already has:** {}",
+                md_code("myapp")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).custom_modules = vec![module("myapp", HOST_CIL)];
+                base_of(snap)
+                    .modules
+                    .insert("myapp".into(), BaseModule::Local(CilDigest::of(HOST_CIL)));
+            }),
+        ),
+        (
+            "module not carried: base has its own",
+            format!(
+                "- **SELinux module not carried:** {}; this base has its own module",
+                md_code("myapp")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).custom_modules = vec![module("myapp", HOST_CIL)];
+                base_of(snap).modules.insert(
+                    "myapp".into(),
+                    BaseModule::Local(CilDigest::of("(type other_t)\n")),
+                );
+            }),
+        ),
+        (
+            "module not carried: base turned it off",
+            format!(
+                "- **SELinux module not carried:** {}; this base turned its own module",
+                md_code("myapp")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).custom_modules = vec![module("myapp", HOST_CIL)];
+                base_of(snap)
+                    .modules
+                    .insert("myapp".into(), BaseModule::Disabled);
+            }),
+        ),
+        (
+            "module not carried: redacted",
+            format!(
+                "- **SELinux module not carried:** {}; redaction changed its text",
+                md_code("myapp")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                let mut redacted = module("myapp", HOST_CIL);
+                redacted.redacted = true;
+                sel_of(snap).custom_modules = vec![redacted];
+            }),
+        ),
+        (
+            "module not carried: fleet conflict",
+            format!(
+                "- **SELinux module not carried:** {}; the hosts hold different versions, one \
+                 per group: {}; {}",
+                md_code("myapp"),
+                md_code("web-1, web-2"),
+                md_code("db-3")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).module_conflicts = vec![SelinuxModuleConflict {
+                    name: ModuleName::try_from("myapp".to_string()).expect("a module name"),
+                    variants: vec![
+                        ModuleVariant {
+                            digest: CilDigest::of("(type a_t)\n"),
+                            hosts: vec!["web-1".into(), "web-2".into()],
+                            redacted: false,
+                        },
+                        ModuleVariant {
+                            digest: CilDigest::of("(type b_t)\n"),
+                            hosts: vec!["db-3".into()],
+                            redacted: false,
+                        },
+                    ],
+                }];
+            }),
+        ),
+        (
+            "carried module making a type permissive",
+            format!(
+                "- **SELinux module makes domains permissive:** {} also makes {} permissive",
+                md_code("myperm"),
+                md_code("sshd_t")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).custom_modules = vec![module("myperm", "(typepermissive sshd_t)")];
+            }),
+        ),
+        (
+            "carried module with unresolved permissive effects",
+            format!(
+                "- **SELinux module with nested typepermissive:** {}",
+                md_code("healthd")
+            ),
+            Box::new(|snap: &mut InspectionSnapshot| {
+                sel_of(snap).custom_modules = vec![module(
+                    "healthd",
+                    "(block healthd (type process) (typepermissive process))",
+                )];
+            }),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (kind, row, edit) in cases {
+        let md = audit_of(&gate_b_with(edit));
+        let found = md.lines().filter(|l| l.starts_with(row.as_str())).count();
+        if found != 1 {
+            failures.push(format!("{kind}: {found} rows starting {row:?}:\n{md}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
