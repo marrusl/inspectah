@@ -829,18 +829,11 @@ fn render_system_config_sections(
         ));
         lines.push(String::new());
     }
-    // The locale the image gets: every setting the host holds, which the
-    // Containerfile writes when it differs from the base's.
-    if let Some(locale) = inspectah_core::locale::carried_locale(snap) {
+    // The locale, as the Containerfile writes it.
+    if let Some(outcome) = inspectah_core::locale::locale_outcome(snap) {
         lines.push("#### Locale".into());
         lines.push(String::new());
-        lines.push(
-            locale
-                .assignments()
-                .map(|a| md_code(&a))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
+        lines.extend(locale_rows(&outcome));
         lines.push(String::new());
     }
     render_sysctl_section(snap, lines);
@@ -917,6 +910,43 @@ fn render_system_config_sections(
     lines.extend(policy_rows);
     lines.push(String::new());
     render_fcontext_rules(snap, lines);
+}
+
+/// The audit rows for the locale: the settings the Containerfile writes,
+/// each one it refuses as not carried with the reason, or the base locale
+/// it removes.
+fn locale_rows(outcome: &inspectah_core::locale::LocaleOutcome) -> Vec<String> {
+    use inspectah_core::locale::LocaleOutcome;
+    let mut rows = Vec::new();
+    match outcome {
+        LocaleOutcome::Write { written, refused } => {
+            if !written.is_empty() {
+                rows.push(
+                    written
+                        .assignments()
+                        .map(|a| md_code(&a))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
+            rows.extend(refused.assignments().map(|a| {
+                format!(
+                    "- **Locale setting not carried:** {}; its value is not a plain locale \
+                     name, so the Containerfile does not write it",
+                    md_code(&a)
+                )
+            }));
+        }
+        LocaleOutcome::Clear { base } => rows.push(format!(
+            "- **Base locale removed:** {}; the host sets no locale, so the Containerfile \
+             empties /etc/locale.conf",
+            base.assignments()
+                .map(|a| md_code(&a))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+    rows
 }
 
 /// `; on <hosts>` naming a fleet's hosts, or nothing for a single host.

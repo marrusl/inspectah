@@ -8,7 +8,7 @@
 use inspectah_core::types::Disposition;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
-use inspectah_core::locale::LocaleSettings;
+use inspectah_core::locale::{LocaleSettings, LocaleVariable};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::kernelboot::KernelBootSection;
@@ -325,6 +325,47 @@ const LOCALE_CASES: &[(&str, &str, &str, &[&str])] = &[
         "LANG=C.UTF-8\n",
         &[],
     ),
+    (
+        "the host's file sets nothing and the base sets a locale",
+        "",
+        "LANG=de_DE.UTF-8\n",
+        &["# Locale", "RUN : > /etc/locale.conf"],
+    ),
+    (
+        "an empty assignment sets nothing, as systemd reads it",
+        "LANG=\n",
+        "LANG=de_DE.UTF-8\n",
+        &["# Locale", "RUN : > /etc/locale.conf"],
+    ),
+    ("neither sets a locale", "LANG=\n", "", &[]),
+    (
+        "an escaped value is refused, not read as the base's",
+        "LANG=en_GB\\.UTF-8\n",
+        "LANG=en_GB.UTF-8\n",
+        &[
+            "# Locale",
+            r#"# FIXME: LANG is not a plain locale name, so it is not written to /etc/locale.conf; set it there by hand: "en_GB\\.UTF-8""#,
+        ],
+    ),
+    (
+        "an escaped value the base spells the same is still refused",
+        "LANG=en_GB\\.UTF-8\n",
+        "LANG=en_GB\\.UTF-8\n",
+        &[
+            "# Locale",
+            r#"# FIXME: LANG is not a plain locale name, so it is not written to /etc/locale.conf; set it there by hand: "en_GB\\.UTF-8""#,
+        ],
+    ),
+    (
+        "a line continued with a backslash is refused",
+        "LANG=en_GB.\\\nUTF-8\nLC_TIME=C.UTF-8\n",
+        "",
+        &[
+            "# Locale",
+            r#"# FIXME: LANG is not a plain locale name, so it is not written to /etc/locale.conf; set it there by hand: "en_GB.\\""#,
+            "RUN echo \"LC_TIME=C.UTF-8\" > /etc/locale.conf",
+        ],
+    ),
 ];
 
 #[test]
@@ -368,24 +409,104 @@ fn the_host_locale_is_written_when_it_differs_from_the_base() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// A host whose `/etc/locale.conf` could not be read writes nothing, even
+/// on a base that sets a locale: unreadable is not empty.
+#[test]
+fn an_unreadable_host_locale_writes_nothing() {
+    let mut snap = snapshot_with_locale("", "LANG=de_DE.UTF-8\n");
+    snap.kernel_boot.as_mut().unwrap().locale = None;
+    let output = containerfile::render_containerfile(&snap, None, None);
+    assert!(!output.contains("locale.conf"), "{output}");
+    let md = audit::render_audit(&snap, &Default::default());
+    assert!(!md.contains("#### Locale"), "{md}");
+}
+
 /// A setting whose value is not a plain locale name is named in a FIXME
-/// and left out; the others are still written.
+/// with its value escaped, on one line, and left out; the others are
+/// still written. No active instruction holds the value.
 #[test]
 fn an_unsafe_locale_value_is_named_not_written() {
-    let snap = snapshot_with_locale("LANG=en_GB.UTF-8\nLC_TIME=$(reboot)\n", "");
+    let mut snap = snapshot_with_kernelboot();
+    snap.kernel_boot.as_mut().unwrap().locale = Some(LocaleSettings::from_iter([
+        (LocaleVariable::Lang, "en_GB.UTF-8".to_string()),
+        (LocaleVariable::LcTime, "$(reboot)".to_string()),
+        (LocaleVariable::LcPaper, "a4\nRUN reboot".to_string()),
+    ]));
     let output = containerfile::render_containerfile(&snap, None, None);
     assert!(
         output.contains("RUN echo \"LANG=en_GB.UTF-8\" > /etc/locale.conf"),
         "{output}"
     );
-    assert!(!output.contains("reboot"), "{output}");
+    let active: Vec<&str> = output
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
     assert!(
-        output.contains(
-            "# FIXME: LC_TIME is not a plain locale name, so it is not written to \
-             /etc/locale.conf; set it there by hand"
-        ),
-        "{output}"
+        active.iter().all(|l| !l.contains("reboot")),
+        "an active instruction holds a refused value:\n{output}"
     );
+    for fixme in [
+        r#"# FIXME: LC_TIME is not a plain locale name, so it is not written to /etc/locale.conf; set it there by hand: "$(reboot)""#,
+        r#"# FIXME: LC_PAPER is not a plain locale name, so it is not written to /etc/locale.conf; set it there by hand: "a4\nRUN reboot""#,
+    ] {
+        assert!(output.lines().any(|l| l == fixme), "{fixme}\n{output}");
+    }
+}
+
+/// The lines of the audit report's `#### Locale` subsection, its heading
+/// through the line before the next heading.
+fn audit_locale_lines(md: &str) -> Vec<&str> {
+    let mut lines = md.lines().skip_while(|l| *l != "#### Locale");
+    let Some(heading) = lines.next() else {
+        return Vec::new();
+    };
+    std::iter::once(heading)
+        .chain(lines.take_while(|l| !l.starts_with('#')))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// The audit report says what the Containerfile writes: the settings it
+/// writes, each one it refuses as not carried with the reason, and a base
+/// locale it removes.
+#[test]
+fn the_audit_reports_the_locale_the_containerfile_writes() {
+    let refused = "- **Locale setting not carried:** `LC_TIME=$(reboot)`; its value is not \
+                   a plain locale name, so the Containerfile does not write it";
+    let cases: [(&str, &str, &str, &[&str]); 3] = [
+        (
+            "partly refused",
+            "LANG=en_GB.UTF-8\nLC_TIME=$(reboot)\n",
+            "",
+            &["#### Locale", "`LANG=en_GB.UTF-8`", refused],
+        ),
+        (
+            "wholly refused",
+            "LC_TIME=$(reboot)\n",
+            "LANG=de_DE.UTF-8\n",
+            &["#### Locale", refused],
+        ),
+        (
+            "the base's locale is removed",
+            "",
+            "LANG=de_DE.UTF-8\n",
+            &[
+                "#### Locale",
+                "- **Base locale removed:** `LANG=de_DE.UTF-8`; the host sets no locale, so \
+                 the Containerfile empties /etc/locale.conf",
+            ],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (case, host, base, expected) in cases {
+        let snap = snapshot_with_locale(host, base);
+        let md = audit::render_audit(&snap, &Default::default());
+        let got = audit_locale_lines(&md);
+        if got != expected {
+            failures.push(format!("{case}: {got:#?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 // ---------------------------------------------------------------------------

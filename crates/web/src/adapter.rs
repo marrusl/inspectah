@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use inspectah_core::locale::LocaleSettings;
+use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
@@ -1296,15 +1296,23 @@ pub fn web_containers_section(data: &RefContainers) -> ReferenceSection {
 
 // -- Kernel & Boot ---------------------------------------------------------
 
-/// The Kernel & Boot row for the host's locale: every setting, `LANG`
-/// first. It has no control: the image gets the host's settings whenever
-/// they differ from the base's.
-fn locale_item(settings: &LocaleSettings) -> ContextItem {
+/// The id of the Kernel & Boot row for the locale the image gets.
+const LOCALE_ROW_ID: &str = "locale";
+
+/// The id of the Defaults / Context row for the host's locale settings
+/// the Containerfile refuses to write.
+const LOCALE_NOT_WRITTEN_ROW_ID: &str = "locale_not_written";
+
+/// A Kernel & Boot locale row listing `settings`, `LANG` first, or no
+/// subtitle when there are none (the export empties the base's file). It
+/// has no control: what the image gets follows from the host and the
+/// base alone ([`inspectah_core::locale::locale_outcome`]).
+fn locale_item(id: &str, settings: &LocaleSettings) -> ContextItem {
     let text = settings.assignments().collect::<Vec<_>>().join(", ");
     ContextItem {
-        id: "locale".to_string(),
+        id: id.to_string(),
         title: "Locale".to_string(),
-        subtitle: Some(text.clone()),
+        subtitle: (!text.is_empty()).then(|| text.clone()),
         detail: None,
         searchable_text: text,
         ..Default::default()
@@ -1330,9 +1338,16 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
         });
     }
 
-    // locale → customizations, when the image gets the host's settings
-    if let Some(RefLocale::Carried(settings)) = &data.locale {
-        custom_items.push(locale_item(settings));
+    // locale → customizations: the settings the Containerfile writes, or
+    // an emptied file
+    match &data.locale {
+        Some(RefLocale::Export(LocaleOutcome::Write { written, .. })) if !written.is_empty() => {
+            custom_items.push(locale_item(LOCALE_ROW_ID, written));
+        }
+        Some(RefLocale::Export(LocaleOutcome::Clear { .. })) => {
+            custom_items.push(locale_item(LOCALE_ROW_ID, &LocaleSettings::default()));
+        }
+        _ => {}
     }
 
     // The kernel and boot config files live in `config.files`. These
@@ -1388,9 +1403,16 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
         });
     }
 
-    // locale → defaults_context, when the base already has it
-    if let Some(RefLocale::MatchesBase(settings)) = &data.locale {
-        default_items.push(locale_item(settings));
+    // locale → defaults_context: the base already has it, or the
+    // settings the Containerfile refuses to write
+    match &data.locale {
+        Some(RefLocale::MatchesBase(settings)) => {
+            default_items.push(locale_item(LOCALE_ROW_ID, settings));
+        }
+        Some(RefLocale::Export(LocaleOutcome::Write { refused, .. })) if !refused.is_empty() => {
+            default_items.push(locale_item(LOCALE_NOT_WRITTEN_ROW_ID, refused));
+        }
+        _ => {}
     }
 
     // timezone → defaults_context
@@ -3239,34 +3261,100 @@ mod tests {
         assert_eq!(section.subsections[0].id, "defaults_context");
     }
 
-    /// A locale the image gets is a customization, with every setting;
-    /// one the base already has stays under Defaults / Context.
+    /// Each locale row, by subsection: the settings the Containerfile
+    /// writes, or an emptied file, are a customization; settings the base
+    /// already has, and those the Containerfile refuses, are context. The
+    /// rows are read from a snapshot through the projection, so they
+    /// follow the outcome the Containerfile writes from.
     #[test]
-    fn web_kernel_boot_section_places_the_locale_by_whether_it_is_carried() {
-        use inspectah_refine::projection::RefKernelBoot;
+    fn web_kernel_boot_section_shows_the_locale_the_containerfile_writes() {
+        use inspectah_core::baseline::BaselineData;
+        use inspectah_core::types::kernelboot::KernelBootSection;
+        use inspectah_refine::projection::project_ref_kernel_boot;
 
-        let settings = LocaleSettings::parse("LANG=en_GB.UTF-8\nLC_TIME=C.UTF-8\n");
-        for (locale, subsection) in [
-            (RefLocale::Carried(settings.clone()), "customizations"),
-            (RefLocale::MatchesBase(settings.clone()), "defaults_context"),
-        ] {
-            let section = web_kernel_boot_section(&RefKernelBoot {
-                locale: Some(locale),
+        let rows_for = |host: &str, base: &str| {
+            let snap = InspectionSnapshot {
+                kernel_boot: Some(KernelBootSection {
+                    locale: Some(LocaleSettings::parse(host)),
+                    ..Default::default()
+                }),
+                baseline: Some(BaselineData {
+                    image_digest: String::new(),
+                    packages: Default::default(),
+                    extracted_at: String::new(),
+                    release: Default::default(),
+                    accounts: Default::default(),
+                    paths: Default::default(),
+                    installs_weak_deps: true,
+                    locale: LocaleSettings::parse(base),
+                    selinux: Default::default(),
+                }),
                 ..Default::default()
-            });
-            let rows: Vec<(&str, &ContextItem)> = section
+            };
+            let section = web_kernel_boot_section(&project_ref_kernel_boot(&snap));
+            section
                 .subsections
                 .iter()
-                .flat_map(|sub| sub.items.iter().map(move |i| (sub.id.as_str(), i)))
-                .filter(|(_, i)| i.id == "locale")
-                .collect();
-            assert_eq!(rows.len(), 1, "{subsection}");
-            let (placed, row) = rows[0];
-            assert_eq!(placed, subsection);
-            assert_eq!(
-                row.subtitle.as_deref(),
-                Some("LANG=en_GB.UTF-8, LC_TIME=C.UTF-8")
-            );
+                .flat_map(|sub| {
+                    sub.items
+                        .iter()
+                        .filter(|i| i.title == "Locale")
+                        .map(move |i| (sub.id.clone(), i.id.clone(), i.subtitle.clone()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = |sub: &str, id: &str, subtitle: Option<&str>| {
+            (sub.to_string(), id.to_string(), subtitle.map(String::from))
+        };
+        let cases = [
+            (
+                "carried",
+                "LANG=en_GB.UTF-8\nLC_TIME=C.UTF-8\n",
+                "",
+                vec![row(
+                    "customizations",
+                    "locale",
+                    Some("LANG=en_GB.UTF-8, LC_TIME=C.UTF-8"),
+                )],
+            ),
+            (
+                "matches the base",
+                "LANG=C.UTF-8\n",
+                "LANG=C.UTF-8\n",
+                vec![row("defaults_context", "locale", Some("LANG=C.UTF-8"))],
+            ),
+            (
+                "partly refused",
+                "LANG=en_GB.UTF-8\nLC_TIME=$(reboot)\n",
+                "",
+                vec![
+                    row("customizations", "locale", Some("LANG=en_GB.UTF-8")),
+                    row(
+                        "defaults_context",
+                        "locale_not_written",
+                        Some("LC_TIME=$(reboot)"),
+                    ),
+                ],
+            ),
+            (
+                "wholly refused",
+                "LANG=en_GB\\.UTF-8\n",
+                "LANG=en_GB\\.UTF-8\n",
+                vec![row(
+                    "defaults_context",
+                    "locale_not_written",
+                    Some("LANG=en_GB\\.UTF-8"),
+                )],
+            ),
+            (
+                "the base's is emptied",
+                "",
+                "LANG=de_DE.UTF-8\n",
+                vec![row("customizations", "locale", None)],
+            ),
+        ];
+        for (case, host, base, expected) in cases {
+            assert_eq!(rows_for(host, base), expected, "{case}");
         }
     }
 

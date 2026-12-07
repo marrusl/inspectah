@@ -74,10 +74,9 @@ pub struct KernelBootSection {
     /// ([`ArgumentTally::advisories`]). Absent on a single host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub argument_tallies: Option<Vec<ArgumentTally>>,
-    /// Every setting the host's `/etc/locale.conf` holds. `None` when the
-    /// file is absent, unreadable or sets nothing. The section writes it
-    /// into the image when it differs from the base's
-    /// ([`crate::locale::carried_locale`]).
+    /// Every setting the host's `/etc/locale.conf` holds: empty when the
+    /// file is absent or sets nothing, `None` when it could not be read.
+    /// [`crate::locale::locale_outcome`] decides what the image gets.
     pub locale: Option<LocaleSettings>,
     pub timezone: Option<String>,
     #[serde(default)]
@@ -111,7 +110,9 @@ impl KernelBootSection {
             || tuned_values.as_ref().is_some_and(|v| !v.is_empty())
             || tuned_aggregate.is_some()
             || argument_tallies.as_ref().is_some_and(|t| !t.is_empty())
-            || locale.is_some()
+            // An absent or empty locale file is known, but holds nothing:
+            // every file on a host whose reads all failed reads as absent.
+            || locale.as_ref().is_some_and(|l| !l.is_empty())
             || timezone.is_some()
             || !alternatives.is_empty()
     }

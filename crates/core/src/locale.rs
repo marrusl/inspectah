@@ -3,7 +3,9 @@
 //!
 //! The kernel and boot section owns `/etc/locale.conf`. The config section
 //! never stages it; the kernel and boot section writes the host's settings
-//! itself when they differ from the base's ([`carried_locale`]).
+//! itself when they differ from the base's. [`locale_outcome`] decides
+//! what the image gets, once, and the Containerfile, the audit report and
+//! refine all read it.
 
 use std::collections::BTreeMap;
 
@@ -81,7 +83,8 @@ impl LocaleVariable {
 }
 
 /// The settings one `/etc/locale.conf` holds, each variable once. Empty
-/// when the file is absent or sets none of the variables.
+/// when the file is absent or sets none of the variables; an empty
+/// assignment such as `LANG=` sets nothing.
 ///
 /// On the wire, a map from each variable's name to its value. It goes
 /// through string keys because not every serializer takes an enum as a
@@ -123,9 +126,14 @@ impl TryFrom<BTreeMap<String, String>> for LocaleSettings {
 impl LocaleSettings {
     /// The settings in `content`, read as systemd reads the file: one
     /// `NAME=value` per line, `#` and `;` lines skipped, a value in
-    /// matching single or double quotes unquoted, and the last line for a
-    /// name winning. A name `locale.conf(5)` does not list is ignored, as
-    /// systemd ignores it.
+    /// matching single or double quotes unquoted, the last line for a
+    /// name winning, and an empty value setting nothing. A name
+    /// `locale.conf(5)` does not list is ignored, as systemd ignores it.
+    ///
+    /// Backslash escapes and line continuations are not read: a value
+    /// that holds a backslash keeps it, and is then not a plain locale
+    /// name ([`is_plain_locale_value`]), so it is refused rather than
+    /// written or taken for the base's. `localectl` never writes either.
     pub fn parse(content: &str) -> Self {
         let mut settings = BTreeMap::new();
         for line in content.lines().map(str::trim) {
@@ -140,6 +148,7 @@ impl LocaleSettings {
             };
             settings.insert(variable, unquote(value.trim()).to_string());
         }
+        settings.retain(|_, value| !value.is_empty());
         Self(settings)
     }
 
@@ -184,21 +193,69 @@ fn unquote(value: &str) -> &str {
     value
 }
 
-/// The host's locale settings when the image must get them: the host's
-/// `/etc/locale.conf` sets something, and the base image's does not hold
-/// the same settings. `None` when the host sets nothing or matches the
-/// base. A snapshot with no baseline carries the host's settings, since
-/// nothing says the base already has them, and writing them again changes
-/// nothing.
-pub fn carried_locale(snap: &InspectionSnapshot) -> Option<&LocaleSettings> {
+/// Punctuation a plain locale value may hold besides ASCII letters and
+/// digits: `en_GB.UTF-8`, `sr_RS@latin`, a `LANGUAGE` list such as
+/// `en_GB:en`. Each is literal in a double-quoted shell word.
+const LOCALE_VALUE_PUNCTUATION: &[char] = &['_', '.', '@', ':', '+', '-'];
+
+/// Whether `value` is a plain locale name, which the Containerfile can
+/// write as it is. A backslash is never plain: it is a systemd escape or
+/// line continuation [`LocaleSettings::parse`] does not read.
+pub fn is_plain_locale_value(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || LOCALE_VALUE_PUNCTUATION.contains(&c))
+}
+
+/// What the image's `/etc/locale.conf` gets from the host. The one
+/// decision the Containerfile writes from and the audit report and refine
+/// report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocaleOutcome {
+    /// The host sets a locale the base does not hold. `written` are the
+    /// settings the Containerfile writes, replacing the base's file;
+    /// `refused` are those whose value is not a plain locale name, which
+    /// it names in a FIXME and does not write. At least one of the two
+    /// holds a setting. When every setting is refused nothing is written,
+    /// and the image keeps the base's file.
+    Write {
+        written: LocaleSettings,
+        refused: LocaleSettings,
+    },
+    /// The host's file was read and sets nothing, and the base's sets
+    /// `base`: the Containerfile empties the image's file, so the image
+    /// runs at the default locale as the host does.
+    Clear { base: LocaleSettings },
+}
+
+/// What the image's `/etc/locale.conf` gets from the host, or `None` when
+/// it keeps the base's file: the host's could not be read, neither sets
+/// anything, or the host's settings equal the base's and are all plain
+/// locale names. A host setting that is not a plain name never counts as
+/// equal to the base's, since the base may spell it otherwise. A snapshot
+/// with no baseline writes the host's settings, since nothing says the
+/// base already has them and writing them again changes nothing, and
+/// clears nothing, since nothing says the base sets a locale.
+pub fn locale_outcome(snap: &InspectionSnapshot) -> Option<LocaleOutcome> {
     let host = snap.kernel_boot.as_ref()?.locale.as_ref()?;
+    let base = snap.baseline.as_ref().map(|b| &b.locale);
     if host.is_empty() {
+        return base
+            .filter(|base| !base.is_empty())
+            .map(|base| LocaleOutcome::Clear { base: base.clone() });
+    }
+    let split = |plain: bool| -> LocaleSettings {
+        host.iter()
+            .filter(|(_, value)| is_plain_locale_value(value) == plain)
+            .map(|(variable, value)| (variable, value.to_string()))
+            .collect()
+    };
+    let (written, refused) = (split(true), split(false));
+    if refused.is_empty() && base == Some(host) {
         return None;
     }
-    match &snap.baseline {
-        Some(base) if base.locale == *host => None,
-        _ => Some(host),
-    }
+    Some(LocaleOutcome::Write { written, refused })
 }
 
 #[cfg(test)]
@@ -207,7 +264,7 @@ mod tests {
 
     #[test]
     fn parse_reads_every_variable_and_ignores_the_rest() {
-        let cases: [(&str, &[(LocaleVariable, &str)]); 6] = [
+        let cases: [(&str, &[(LocaleVariable, &str)]); 9] = [
             (
                 "LANG=en_US.UTF-8\n",
                 &[(LocaleVariable::Lang, "en_US.UTF-8")],
@@ -232,11 +289,126 @@ mod tests {
                 "  LANGUAGE = en_GB:en \n",
                 &[(LocaleVariable::Language, "en_GB:en")],
             ),
+            // An empty value sets nothing, the last line for a name
+            // deciding, as systemd reads it.
+            ("LANG=\nLC_TIME=\"\"\n", &[]),
+            (
+                "LANG=en_GB.UTF-8\nLANG=\nLC_TIME=C.UTF-8\n",
+                &[(LocaleVariable::LcTime, "C.UTF-8")],
+            ),
+            // A backslash is kept, escape or continuation, so the value
+            // is not plain and is refused.
+            (
+                "LANG=en_GB\\.UTF-8\nLC_TIME=C.\\\nUTF-8\n",
+                &[
+                    (LocaleVariable::Lang, "en_GB\\.UTF-8"),
+                    (LocaleVariable::LcTime, "C.\\"),
+                ],
+            ),
         ];
         for (content, expected) in cases {
             let parsed = LocaleSettings::parse(content);
             let got: Vec<(LocaleVariable, &str)> = parsed.iter().collect();
             assert_eq!(got, expected, "{content:?}");
+        }
+    }
+
+    /// A snapshot whose host locale is `host` (`None`: unreadable) on a
+    /// base whose is `base` (`None`: no baseline).
+    fn snapshot(host: Option<&str>, base: Option<&str>) -> InspectionSnapshot {
+        use crate::baseline::{BaseAccounts, BaselineData};
+        use crate::types::kernelboot::KernelBootSection;
+        InspectionSnapshot {
+            kernel_boot: Some(KernelBootSection {
+                locale: host.map(LocaleSettings::parse),
+                ..Default::default()
+            }),
+            baseline: base.map(|base| BaselineData {
+                image_digest: String::new(),
+                packages: Default::default(),
+                extracted_at: String::new(),
+                release: Default::default(),
+                accounts: BaseAccounts::default(),
+                paths: Default::default(),
+                installs_weak_deps: true,
+                selinux: Default::default(),
+                locale: LocaleSettings::parse(base),
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// A name, the host's file (`None`: unreadable), the base's (`None`:
+    /// no baseline), and the outcome.
+    type Case = (
+        &'static str,
+        Option<&'static str>,
+        Option<&'static str>,
+        Option<LocaleOutcome>,
+    );
+
+    #[test]
+    fn the_outcome_writes_refuses_clears_or_keeps_the_base() {
+        let p = LocaleSettings::parse;
+        let write = |written: &str, refused: &str| {
+            Some(LocaleOutcome::Write {
+                written: p(written),
+                refused: p(refused),
+            })
+        };
+        let cases: [Case; 10] = [
+            (
+                "differs",
+                Some("LANG=en_GB.UTF-8"),
+                Some("LANG=C.UTF-8"),
+                write("LANG=en_GB.UTF-8", ""),
+            ),
+            (
+                "matches",
+                Some("LANG=C.UTF-8"),
+                Some("LANG='C.UTF-8'"),
+                None,
+            ),
+            (
+                "no baseline",
+                Some("LANG=C.UTF-8"),
+                None,
+                write("LANG=C.UTF-8", ""),
+            ),
+            ("unreadable", None, Some("LANG=C.UTF-8"), None),
+            (
+                "empty on a base that sets one",
+                Some(""),
+                Some("LANG=de_DE.UTF-8"),
+                Some(LocaleOutcome::Clear {
+                    base: p("LANG=de_DE.UTF-8"),
+                }),
+            ),
+            (
+                "empty assignment",
+                Some("LANG="),
+                Some("LANG=de_DE.UTF-8"),
+                Some(LocaleOutcome::Clear {
+                    base: p("LANG=de_DE.UTF-8"),
+                }),
+            ),
+            ("empty on an empty base", Some(""), Some(""), None),
+            ("empty, no baseline", Some(""), None, None),
+            (
+                "partly refused",
+                Some("LANG=en_GB.UTF-8\nLC_TIME=$(x)"),
+                Some(""),
+                write("LANG=en_GB.UTF-8", "LC_TIME=$(x)"),
+            ),
+            (
+                "a refused value equal to the base's is not a match",
+                Some("LANG=en_GB\\.UTF-8"),
+                Some("LANG=en_GB\\.UTF-8"),
+                write("", "LANG=en_GB\\.UTF-8"),
+            ),
+        ];
+        for (case, host, base, expected) in cases {
+            assert_eq!(locale_outcome(&snapshot(host, base)), expected, "{case}");
         }
     }
 

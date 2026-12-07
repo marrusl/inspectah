@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use inspectah_core::locale::carried_locale;
+use inspectah_core::locale::locale_outcome;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::ConfigCategory;
 use inspectah_core::types::destination::Destination;
@@ -425,13 +425,14 @@ pub fn project_ref_kernel_boot(snap: &InspectionSnapshot) -> RefKernelBoot {
         cmdline: non_empty(&kb.cmdline),
         tuned_active: non_empty(&kb.tuned_active),
         tuned_disposition: kb.tuned_disposition.clone(),
-        locale: kb.locale.clone().filter(|l| !l.is_empty()).map(|settings| {
-            if carried_locale(snap).is_some() {
-                RefLocale::Carried(settings)
-            } else {
-                RefLocale::MatchesBase(settings)
-            }
-        }),
+        locale: match locale_outcome(snap) {
+            Some(outcome) => Some(RefLocale::Export(outcome)),
+            None => kb
+                .locale
+                .clone()
+                .filter(|l| !l.is_empty())
+                .map(RefLocale::MatchesBase),
+        },
         timezone: kb.timezone.clone(),
         customizations_from_config,
         alternatives: kb
@@ -1844,7 +1845,7 @@ mod tests {
 
     // ── project_ref_kernel_boot tests ───────────────────────────────
 
-    use inspectah_core::locale::LocaleSettings;
+    use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
     use inspectah_core::types::kernelboot::{AlternativeEntry, KernelBootSection};
 
     #[test]
@@ -2034,9 +2035,10 @@ mod tests {
         // No baseline says the base already has it, so the image gets it.
         assert_eq!(
             result.locale,
-            Some(RefLocale::Carried(LocaleSettings::parse(
-                "LANG=en_US.UTF-8\n"
-            )))
+            Some(RefLocale::Export(LocaleOutcome::Write {
+                written: LocaleSettings::parse("LANG=en_US.UTF-8\n"),
+                refused: LocaleSettings::default(),
+            }))
         );
         assert_eq!(result.timezone.as_deref(), Some("America/New_York"));
         assert_eq!(result.alternatives.len(), 1);
@@ -2069,7 +2071,10 @@ mod tests {
         assert_eq!(result.tuned_active.as_deref(), Some("virtual-guest"));
         assert_eq!(
             result.locale,
-            Some(RefLocale::Carried(LocaleSettings::parse("LANG=C.UTF-8\n")))
+            Some(RefLocale::Export(LocaleOutcome::Write {
+                written: LocaleSettings::parse("LANG=C.UTF-8\n"),
+                refused: LocaleSettings::default(),
+            }))
         );
         assert_eq!(result.timezone.as_deref(), Some("UTC"));
         assert!(result.customizations_from_config.is_empty());

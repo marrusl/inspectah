@@ -165,12 +165,11 @@ fn happy_path() {
 }
 
 /// The section records every setting `/etc/locale.conf` holds, the
-/// `LC_*` lines beside `LANG` included, and nothing for a file that sets
-/// none.
+/// `LC_*` lines beside `LANG` included; no settings for a file that sets
+/// none or is absent; and no locale at all for one it cannot read.
 #[test]
 fn every_locale_setting_is_recorded() {
-    let section_for = |locale_conf: &str| {
-        let exec = full_mock().with_file("/etc/locale.conf", locale_conf);
+    let section_with = |exec: MockExecutor| {
         let source = pkg_source();
         let ctx = InspectionContext {
             source_system: &source,
@@ -190,6 +189,9 @@ fn every_locale_setting_is_recorded() {
         }
     };
 
+    let section_for =
+        |locale_conf: &str| section_with(full_mock().with_file("/etc/locale.conf", locale_conf));
+
     let section = section_for("LANG=en_GB.UTF-8\nLC_TIME=C.UTF-8\nLC_MONETARY=\"de_DE.UTF-8\"\n");
     let locale = section.locale.expect("the locale is recorded");
     let settings: Vec<(LocaleVariable, &str)> = locale.iter().collect();
@@ -202,7 +204,15 @@ fn every_locale_setting_is_recorded() {
         ]
     );
 
-    assert_eq!(section_for("# no locale set\n").locale, None);
+    let empty = Some(LocaleSettings::default());
+    assert_eq!(section_for("# no locale set\n").locale, empty);
+    assert_eq!(section_for("LANG=\n").locale, empty);
+    let absent = full_mock().with_file_error("/etc/locale.conf", std::io::ErrorKind::NotFound);
+    assert_eq!(section_with(absent).locale, empty, "absent");
+    let unreadable = full_mock()
+        .with_file("/etc/locale.conf", "LANG=en_GB.UTF-8\n")
+        .with_file_error("/etc/locale.conf", std::io::ErrorKind::PermissionDenied);
+    assert_eq!(section_with(unreadable).locale, None, "unreadable");
 }
 
 // ── Test 3: lsmod failure → Degraded ─────────────────────────────────

@@ -21,7 +21,7 @@
 
 use inspectah_core::aggregate::notices::AccountNamespace;
 use inspectah_core::baseline::BaselineData;
-use inspectah_core::locale::{LOCALE_CONF_PATH, carried_locale};
+use inspectah_core::locale::{LOCALE_CONF_PATH, LocaleOutcome, locale_outcome};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
@@ -2645,53 +2645,36 @@ fn kernel_boot_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
     section("Kernel and Boot Configuration", body)
 }
 
-/// Punctuation a locale value may hold besides ASCII letters and digits:
-/// `en_GB.UTF-8`, `sr_RS@latin`, a `LANGUAGE` list such as `en_GB:en`.
-/// Each is literal in a double-quoted shell word.
-const LOCALE_VALUE_PUNCTUATION: &[char] = &['_', '.', '@', ':', '+', '-'];
-
-/// Whether `value` is a plain locale name the Containerfile can write.
-fn is_plain_locale_value(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || LOCALE_VALUE_PUNCTUATION.contains(&c))
-}
-
-/// The host's locale, written to `/etc/locale.conf` when it differs from
-/// the base's ([`carried_locale`]): one `echo` for a single setting, as
-/// the tuned profile is written, and one `printf` writing a line per
-/// setting for several. A value that is not a plain locale name is named in a FIXME
-/// and left out.
+/// The lines that give the image the host's locale ([`locale_outcome`]).
+/// The written settings go in one `echo` for a single setting, as the
+/// tuned profile is written, or one `printf` writing a line per setting
+/// for several. Each refused setting is named in a FIXME with its value
+/// escaped, and left out. A host that sets nothing, on a base that does,
+/// empties the image's file.
 fn locale_lines(snap: &InspectionSnapshot) -> Vec<String> {
-    let Some(settings) = carried_locale(snap) else {
-        return Vec::new();
-    };
-    let mut lines = Vec::new();
-    let mut written = Vec::new();
-    for (variable, value) in settings.iter() {
-        if is_plain_locale_value(value) {
-            written.push(format!("\"{}={value}\"", variable.name()));
-        } else {
-            lines.push(format!(
-                "# FIXME: {} is not a plain locale name, so it is not written to {LOCALE_CONF_PATH}; \
-                 set it there by hand",
-                variable.name()
-            ));
+    let mut lines = vec!["# Locale".to_string()];
+    match locale_outcome(snap) {
+        None => return Vec::new(),
+        Some(LocaleOutcome::Clear { .. }) => {
+            lines.push(format!("RUN : > {LOCALE_CONF_PATH}"));
         }
-    }
-    match written.as_slice() {
-        [] => {}
-        [one] => {
-            lines.insert(0, "# Locale".into());
-            lines.push(format!("RUN echo {one} > {LOCALE_CONF_PATH}"));
-        }
-        several => {
-            lines.insert(0, "# Locale".into());
-            lines.push(format!(
-                "RUN printf '%s\\n' {} > {LOCALE_CONF_PATH}",
-                several.join(" ")
-            ));
+        Some(LocaleOutcome::Write { written, refused }) => {
+            for (variable, value) in refused.iter() {
+                lines.push(format!(
+                    "# FIXME: {} is not a plain locale name, so it is not written to \
+                     {LOCALE_CONF_PATH}; set it there by hand: {value:?}",
+                    variable.name()
+                ));
+            }
+            let words: Vec<String> = written.assignments().map(|a| format!("\"{a}\"")).collect();
+            match words.as_slice() {
+                [] => {}
+                [one] => lines.push(format!("RUN echo {one} > {LOCALE_CONF_PATH}")),
+                several => lines.push(format!(
+                    "RUN printf '%s\\n' {} > {LOCALE_CONF_PATH}",
+                    several.join(" ")
+                )),
+            }
         }
     }
     lines

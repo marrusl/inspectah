@@ -4,7 +4,7 @@ use crate::baseline_summary::BaselineSummary;
 use crate::types::{
     ItemId, RefinedFlatpak, RefinedQuadlet, RefinedTunedSelection, RepoProvenance, RepoTier,
 };
-use inspectah_core::locale::LocaleSettings;
+use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
 use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
@@ -561,8 +561,9 @@ pub struct RefKernelBoot {
     /// The decision the active tuned profile travels under, so the row
     /// that shows it is the row that decides it (§ 3.8).
     pub tuned_disposition: Disposition,
-    /// The host's locale settings and whether the image gets them.
-    /// `None` when the host's `/etc/locale.conf` sets nothing.
+    /// The host's locale and what the image gets from it. `None` when
+    /// the export leaves the base's locale alone and the host sets none,
+    /// or the host's could not be read.
     pub locale: Option<RefLocale>,
     pub timezone: Option<String>,
     /// Pointers at the `config.files` entries this section's subject
@@ -573,13 +574,14 @@ pub struct RefKernelBoot {
     pub alternatives: Vec<RefAlternativeEntry>,
 }
 
-/// The host's locale settings, by whether the export writes them into
-/// the image ([`inspectah_core::locale::carried_locale`]).
+/// The host's locale, by what the export does with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefLocale {
-    /// They differ from the base's, so the image gets them.
-    Carried(LocaleSettings),
-    /// The base already holds the same settings.
+    /// The export changes the image's locale: the one outcome the
+    /// Containerfile writes from ([`inspectah_core::locale::locale_outcome`]).
+    Export(LocaleOutcome),
+    /// The base already holds the host's settings, so the export writes
+    /// nothing.
     MatchesBase(LocaleSettings),
 }
 

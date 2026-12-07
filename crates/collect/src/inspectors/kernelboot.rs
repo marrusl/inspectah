@@ -112,12 +112,14 @@ impl Inspector for KernelbootInspector {
         };
 
         // 4. Read /etc/locale.conf — OPTIONAL. Every setting it holds,
-        // so the image gets the whole locale, not only LANG.
-        let locale = exec
-            .read_file(Path::new(LOCALE_CONF_PATH))
-            .ok()
-            .map(|content| LocaleSettings::parse(&content))
-            .filter(|settings| !settings.is_empty());
+        // so the image gets the whole locale, not only LANG. An absent
+        // file sets nothing, which is known; one that cannot be read is
+        // not, and records no locale.
+        let locale = match exec.read_file(Path::new(LOCALE_CONF_PATH)) {
+            Ok(content) => Some(LocaleSettings::parse(&content)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(LocaleSettings::default()),
+            Err(_) => None,
+        };
 
         // 5. Timezone — OPTIONAL
         let timezone = collect_timezone(exec);
