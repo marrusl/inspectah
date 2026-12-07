@@ -390,8 +390,9 @@ two ways:
   returns `None` when it could read nothing, and the plain
   `s.firewall.is_some()` entry is correct.
 - **Keep the section after failed reads, and say so in its data.** Add an
-  `any_read()` method to the section type that is false when every
-  primary read failed, and make the entry
+  `any_read()` method to the section type that is false when the section
+  holds no successfully read host data (a read that found nothing is
+  still a successful read), and make the entry
   `s.firewall.as_ref().is_some_and(|s| s.any_read())`.
   `SelinuxSection::any_read` in `crates/core/src/types/selinux.rs` and
   `KernelBootSection::any_read` in `crates/core/src/types/kernelboot.rs`
