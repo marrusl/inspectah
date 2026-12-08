@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1-beta.1] - 2026-12-07
+
 ### Added
 - **Hand-built SELinux policy modules and permissive domains are carried into the image**: custom modules are staged in `selinux/modules/` and loaded with `semodule -i`; permissive-domain modules use `semanage permissive`. Identical base modules are left alone and listed in the audit report. Conflicting, disabled or redacted modules get comments instead. An incomplete policy-store inventory withholds the host's modules and any fleet's modules merged with it, with a warning.
 - **The scan names package links an administrator repointed**: when `rpm -Va` reports that the target of a link a package ships was changed, the scan says so, with the host's target when it can read it. The image gets the package's target, so recreate the host's link if it is needed.
@@ -788,7 +790,8 @@ Final release of the Go implementation before the Rust rewrite.
 
 ---
 
-[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.8...HEAD
+[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.1...HEAD
+[0.9.1-beta.1]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.8...v0.9.1-beta.1
 [0.9.0-beta.8]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.7...v0.9.0-beta.8
 [0.9.0-beta.7]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.6...v0.9.0-beta.7
 [0.9.0-beta.6]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.5...v0.9.0-beta.6
