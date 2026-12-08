@@ -57,6 +57,14 @@ builds of a throwaway crate that copies `build.rs`. It never runs vitest (`npm t
 Playwright (`npm run test:e2e`). A passing hook on a frontend change
 says nothing about either.
 
+**A new hook gate needs a stand-in in every test that runs the real hook.**
+`scripts/tests/pre-commit-hook-test.sh` and
+`scripts/tests/check-sensitive-tarballs-test.sh` both seed a throwaway
+repository with `.githooks/pre-commit` and only the scripts it calls. A gate
+script missing from that seed fails with "No such file or directory" and
+refuses commits the test expects accepted. The docs-only gate shipped
+without a stub in the tarball test, which then failed in CI for two weeks.
+
 **The hook tests the commit, not just the working tree.** Before fmt and
 again after test it refuses while any path outside the docs-only list is
 edited and unstaged or untracked, or is an ignored `crates/**/*.rs` or
