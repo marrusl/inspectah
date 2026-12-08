@@ -163,10 +163,14 @@ esac
 
 REPO="$WORK/repo"
 git init -q "$REPO"
-mkdir -p "$REPO/.githooks" "$REPO/scripts"
+mkdir -p "$REPO/.githooks" "$REPO/scripts/tests"
 cp "$HOOK" "$REPO/.githooks/pre-commit"
 cp "$REPO_ROOT/.githooks/docs-only-paths" "$REPO/.githooks/docs-only-paths"
 cp "$SCRIPT" "$REPO/scripts/check-sensitive-tarballs.sh"
+# The hook runs the docs-only read check before any other gate. This test is
+# about the tarball gate, so a stub that passes stands in for that check.
+printf '#!/bin/sh\nexit 0\n' > "$REPO/scripts/tests/docs-only-paths-test.sh"
+chmod +x "$REPO/scripts/tests/docs-only-paths-test.sh"
 git -C "$REPO" config core.hooksPath .githooks
 git -C "$REPO" config user.name "Test"
 git -C "$REPO" config user.email "test@example.invalid"
