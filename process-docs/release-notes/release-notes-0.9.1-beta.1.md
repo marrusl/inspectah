@@ -105,36 +105,54 @@ means: re-scan the host, and aggregate again for a fleet.
 - **Refine's bulk menu offers "Exclude all" only.** "Include all", its Ctrl or
   Cmd+Shift+A shortcut and the unmanaged file list's "Reset to All" are removed,
   because they included rows that need confirmation with no prompt.
-- **Fleet refine's API uses the groups' section ids.** `/api/aggregate/view`
-  names its sections, their `stats` and the banner's items by the ids
-  `/api/groups` lists: `configs` is now `config`, `scheduled` is
-  `scheduled_tasks` and `nonrpm` is `non_rpm_software`, and the `compose`
-  section is gone, its rows sent in `containers`.
+- **Fleet refine's API follows row decisions and group ids.**
+  `/api/aggregate/view` replaces row `include`, `locked` and `attention_reason`
+  with `disposition`, `level` and `advisories`, drops `is_decision_section`, and
+  replaces `summary.informational_variant_count` with
+  `summary.variants_without_picker`. Sections and `stats` use `/api/groups` ids:
+  `config`, `scheduled_tasks` and `non_rpm_software`; compose rows join
+  `containers`. `TunedSelection` no longer takes a profile key. Re-scan the
+  hosts and aggregate again.
 - **Fleet changes.** Each of these changes what an aggregate carries:
   - Defaults follow every host: a row is included only when every host has it
     and every deciding host included it. A differing config, default target or
     tuned profile carries its most common value, and refine offers the others.
-  - A package is included only when it is explicit on every host. One installed
-    as a dependency on some hosts keeps its row, excluded.
+  - Packages absent from any host stay excluded by default. One explicit on some
+    hosts and a dependency on others keeps an excluded row with its
+    explicit-host count; include it in fleet refine to carry it. An enabled-unit
+    owner can override a dependency default only after presence, locks and
+    host-fact exclusions allow it.
   - A unit takes the state most hosts have, with a tie going to enabled, then
     disabled, then masked. A host whose unit is at its preset counts with that
     state.
   - Kernel arguments are carried one by one: each operator argument every host
     has, with its most common value, in place of one host's whole command line.
-  - Carried files get the owner and group most of their hosts have and only the
-    mode bits all of them grant. An aggregate used to record no ownership, so
-    carried files were `root`-owned at `0600`.
+  - Carried files get the owner and group pair most of their hosts have and only
+    the mode bits all of them grant. An aggregate used to record no source-host
+    ownership. Refine exports the selected or edited version's ownership.
   - A fleet creates local users and groups at the pinned id when hosts hold an
     account at different ids, and never creates a directory account, one that is
     local on some hosts and served by a directory service on others.
   - Machine-state files keep each host's version, excluded, where an aggregate
     withheld every one. Including an identity file asks first.
-  - `/etc/hosts` is an ordinary configuration file, so the kickstart no longer
-    lists every host's lines.
+  - `/etc/hosts` follows the fleet's configuration rules, with differences
+    retained as versions, so the kickstart no longer lists every host's lines.
+    The most common version is selected, but the path can remain excluded by
+    presence, host decisions or per-host content.
   - An aggregate keeps one metadata record per host. The HTML report and the
     refined export are named after the fleet's label.
   - Fleet tarballs carry each input's unmanaged files and repo-less RPMs,
     checked and kept once.
+  - When hosts share the selected base image reference, `aggregate` uses the
+    newest recorded extraction for the fleet's base facts and RPM baseline,
+    rather than the first host by name. Each host's checked base remains
+    recorded separately.
+  - Fleets compare what they carry: rows that differ only in decisions share a
+    version, and ties between payloads use the lower content hash. Unit states
+    keep their own tie order. Repository files offer a chooser and diff; default
+    targets, tuned profiles, file-context rules and kernel arguments list values
+    with their hosts. `inspectah aggregate` warns when inputs were scanned with
+    redaction both off and on.
 
 ### Users, accounts and ownership
 
@@ -176,12 +194,13 @@ means: re-scan the host, and aggregate again for a fleet.
 
 ### SELinux
 
-- **Hand-built SELinux policy modules and permissive domains are carried.** The
-  export holds each module's text in `selinux/modules/`, and the Containerfile
-  loads it with `semodule -i`. A module the base already has, one redaction
-  changed, or one a fleet's hosts disagree on is named in a comment instead. A
-  host whose policy store was not read in full carries no module, nor does a
-  fleet holding it; a warning names the hosts.
+- **Hand-built SELinux policy modules and permissive domains are carried into
+  the image.** custom modules are staged in `selinux/modules/` and loaded with
+  `semodule -i`; permissive-domain modules use `semanage permissive`. Identical
+  base modules are left alone and listed in the audit report. Conflicting,
+  disabled or redacted modules get comments instead. An incomplete policy-store
+  inventory withholds the host's modules and any fleet's modules merged with it,
+  with a warning.
 - **An image from a host that was not enforcing boots permissive.** The scan
   records the mode a host boots with. A permissive or disabled host gets a `sed`
   on `SELINUX=` in `/etc/selinux/config`, under a comment on finding denials and
@@ -198,9 +217,10 @@ means: re-scan the host, and aggregate again for a fleet.
   `policy/` and `tmp/` files and its lock files as configuration, which would
   have replaced the image's own policy until its next rebuild.
 - **Port labels are read on hosts without `semanage`**, from the policy store's
-  `ports.local`, and excluding a port label in refine now removes it from the
-  export. Compose files, module streams and version locks follow their switch
-  too.
+  `ports.local`. "Exclude all" on SELinux and API requests to exclude a port
+  label now remove its `semanage port` command from the Containerfile. Compose
+  files, module streams and version locks also follow their inclusion
+  decisions.
 - **The kernel arguments file no longer copies `selinux=0` or `enforcing=0`.**
   Either would have booted every host from the image with SELinux off or
   permissive, whatever its config said.
@@ -212,25 +232,18 @@ means: re-scan the host, and aggregate again for a fleet.
   host, differing per host, or outvoted), `inspectah aggregate` and refine's
   export count them by reason and name the first few. The audit report lists
   each with its hosts.
-- **The reports list a fleet's advisories and accounts whose ids differ.** Both
-  reports list every fleet advisory. For each account whose ids differ, the audit
-  report, a Containerfile comment, `inspectah aggregate` and refine's export give
-  its pinned id, other ids and directories. Files already on a host keep the old
-  id; no repair is generated.
-- **A fleet compares what ships and keeps every version with its hosts.** Two
-  hosts whose cron job or other row differs only in what someone decided about it
-  hold one version, and a tie goes to the lower content hash, not the first host
-  by name. Repo files keep one row per version, with a chooser and diff in
-  refine; the default target, tuned profile, file-context rules and kernel
-  arguments list every value with their hosts.
-  `inspectah aggregate` warns when inputs were scanned with redaction both off
-  and on.
-- **Fleet refine matches single-host refine.** The sidebar lists its sections
-  under the same groups and names, and compose files are listed under
-  Containers. A fleet row that offers a decision has its switch in every section,
+- **Fleet reports and refine list differing account ids.** both reports list every
+  fleet advisory. Accounts whose ids differ appear read-only in refine's Users &
+  Groups section with their pinned id, other ids, hosts and directories. The
+  audit report, Containerfile and `inspectah aggregate` list them too. Existing
+  files keep their old ids; no repair is generated.
+- **Fleet refine matches single-host refine.** Fleet sections use the same
+  groups and names as a single host, sections absent from the aggregate
+  response are omitted, and compose files appear under Containers. A fleet row that offers a decision has its switch in every section,
   and each row and the fleet package list show how many hosts have it, how many
-  included it and how many of those by an edit, with its advisories. Each unit
-  state is listed with its hosts.
+  included it and how many of those by an edit, with its advisories. A unit whose
+  hosts hold different states shows the state the fleet keeps and each other
+  state, with its own count and hosts.
 - **Fleet refine lists an unmanaged file or language environment once**, with
   its versions in the chooser, and an entry that cannot be chosen, such as a
   link, is listed with its target and hosts. It offers a diff only where it can
