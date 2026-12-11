@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **No false python3 warning above working venv steps**: the Containerfile no longer warns that python3, nodejs or rubygems is missing from the package list when the base image ships it.
+
 ## [0.9.1-beta.1] - 2026-12-07
 
 ### Added

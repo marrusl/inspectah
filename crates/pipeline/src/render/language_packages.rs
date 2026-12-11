@@ -123,7 +123,11 @@ pub fn language_package_lines(snap: &InspectionSnapshot) -> Vec<String> {
     lines
 }
 
-/// Collect RPM package names (without arch suffix) from the snapshot.
+/// Collect RPM package names (without arch suffix) the image has: the
+/// host's added packages and the base image's own.
+///
+/// A runtime the base image ships is never an added package, so checking
+/// `packages_added` alone reports it missing above steps that use it.
 fn collect_rpm_names(snap: &InspectionSnapshot) -> Vec<String> {
     let rpm = match &snap.rpm {
         Some(r) => r,
@@ -138,6 +142,7 @@ fn collect_rpm_names(snap: &InspectionSnapshot) -> Vec<String> {
                 .map_or(p.name.as_str(), |(name, _)| name)
                 .to_string()
         })
+        .chain(rpm.baseline_package_names.iter().flatten().cloned())
         .collect()
 }
 
@@ -1547,6 +1552,31 @@ mod tests {
         assert!(
             output.contains("WARNING: python3 not found in RPM package list"),
             "must warn about missing python3: {output}"
+        );
+    }
+
+    #[test]
+    fn runtime_in_the_base_image_is_not_reported_missing() {
+        // python3 ships in the base image, so it is not an added package;
+        // the host added python3-pip on top of it.
+        let mut snap = test_snap(
+            vec![pip_venv_item(
+                "/opt/myapp/venv",
+                HIGH_CONFIDENCE,
+                true,
+                vec![("flask", "2.3.3")],
+            )],
+            &["python3-pip"],
+        );
+        snap.rpm
+            .as_mut()
+            .expect("test_snap sets rpm")
+            .baseline_package_names = Some(vec!["python3".into(), "bash".into()]);
+        let output = language_package_lines(&snap).join("\n");
+
+        assert!(
+            !output.contains("WARNING: python3 not found"),
+            "python3 in the base image must not be reported missing: {output}"
         );
     }
 

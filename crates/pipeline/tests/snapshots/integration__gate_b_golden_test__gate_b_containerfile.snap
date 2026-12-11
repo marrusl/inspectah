@@ -140,7 +140,6 @@ RUN systemctl set-default -- multi-user.target \
 #   To carry it, add after the configuration COPY: RUN systemctl add-wants -- multi-user.target driftify-static.service
 
 # === Language Packages ===
-# WARNING: python3 not found in RPM package list — add it before this section
 
 # WARNING: This environment contains packages with C extensions that may need
 # native compilation toolchains (gcc, python3-devel).
