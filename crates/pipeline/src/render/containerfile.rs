@@ -606,16 +606,22 @@ const RELEASE_PERMALINKS: &[(&str, &str)] = &[(
     "https://dl.fedoraproject.org/pub/epel/epel-release-latest-{major}.noarch.rpm",
 )];
 
-/// What a permalink substitutes the host's OS major version into.
+/// What a permalink substitutes the target base's OS major version into.
 const OS_MAJOR_PLACEHOLDER: &str = "{major}";
 
 /// The permalink for `pkg` and the host it points at, when the project
-/// publishes one and the snapshot recorded an OS version to fill in.
+/// publishes one and the snapshot recorded the base image's release to
+/// fill in.
+///
+/// The major is the base image's, from its own `/etc/os-release`, never
+/// the source host's: an EL9 host moving onto an EL10 base needs EPEL 10.
+/// Without a recorded base release there is no permalink, rather than a
+/// guess.
 fn release_permalink(snap: &InspectionSnapshot, pkg: &PackageEntry) -> Option<(String, String)> {
     let (_, template) = RELEASE_PERMALINKS
         .iter()
         .find(|(name, _)| *name == pkg.name)?;
-    let version_id = &snap.os_release.as_ref()?.version_id;
+    let version_id = &snap.baseline.as_ref()?.release.version_id;
     let major = sanitize_shell_value(version_id.split('.').next()?).filter(|m| !m.is_empty())?;
     let url = template.replace(OS_MAJOR_PLACEHOLDER, major);
     let host = url.split_once("://")?.1.split('/').next()?.to_string();
@@ -5050,6 +5056,62 @@ mod tests {
         assert!(!output.contains("    openh264 \\"), "{output}");
     }
 
+    /// A base image whose `/etc/os-release` says `version_id`.
+    fn base_of_release(version_id: &str) -> inspectah_core::baseline::BaselineData {
+        inspectah_core::baseline::BaselineData {
+            image_digest: "sha256:0".into(),
+            packages: Default::default(),
+            extracted_at: "2026-12-11T00:00:00Z".into(),
+            release: inspectah_core::types::os::OsRelease {
+                id: "rhel".into(),
+                version_id: version_id.into(),
+                ..Default::default()
+            },
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
+            locale: Default::default(),
+            selinux: Default::default(),
+        }
+    }
+
+    /// An EL9 host's `epel-release` moving onto an EL10 base: the
+    /// alternative names the base's EPEL, not the host's.
+    #[test]
+    fn epel_permalink_names_the_target_base_major() {
+        let mut snap = snapshot_with_packages(&["epel-release", "htop"]);
+        make_epel_repo_enabling(&mut snap, "epel-release");
+        snap.os_release = Some(inspectah_core::types::os::OsRelease {
+            version_id: "9.6".into(),
+            ..Default::default()
+        });
+        snap.baseline = Some(base_of_release("10.1"));
+        let output = render_containerfile(&snap, None, None);
+
+        assert!(
+            output.contains("epel-release-latest-10.noarch.rpm"),
+            "{output}"
+        );
+        assert!(!output.contains("epel-release-latest-9"), "{output}");
+    }
+
+    /// Without a recorded base release the target major is unknown, so
+    /// no alternative is offered rather than a guess from the host.
+    #[test]
+    fn epel_permalink_is_left_out_when_the_base_release_is_unknown() {
+        let mut snap = snapshot_with_packages(&["epel-release", "htop"]);
+        make_epel_repo_enabling(&mut snap, "epel-release");
+        snap.os_release = Some(inspectah_core::types::os::OsRelease {
+            version_id: "9.6".into(),
+            ..Default::default()
+        });
+        snap.baseline = None;
+        let output = render_containerfile(&snap, None, None);
+
+        assert!(!output.contains("epel-release-latest"), "{output}");
+        assert!(!output.contains("Alternative, when"), "{output}");
+    }
+
     #[test]
     fn repo_enabling_block_replaces_the_duplicate_manual_block() {
         let mut snap = snapshot_with_packages(&["epel-release", "htop"]);
@@ -5058,6 +5120,7 @@ mod tests {
             version_id: "9.6".into(),
             ..Default::default()
         });
+        snap.baseline = Some(base_of_release("9.6"));
         let output = render_containerfile(&snap, None, None);
 
         // § 5.2's block text, hand-transcribed, through the active install.
