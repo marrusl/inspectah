@@ -132,11 +132,16 @@ impl Inspector for ContainersInspector {
         // --- Flatpak apps ---
         section.flatpak_apps = detect_flatpak_apps(exec);
 
-        // Emit metric for progress rendering
+        // Emit metric for progress rendering: every artifact the section
+        // collected, so a host whose workloads are defined but not
+        // running does not read "none found".
         progress.emit(inspectah_core::types::progress::ProgressEvent::Metric {
             inspector: InspectorId::Containers,
             kind: inspectah_core::types::progress::MetricKind::ContainersFound,
-            value: section.running_containers.len(),
+            value: section.quadlet_units.len()
+                + section.compose_files.len()
+                + section.running_containers.len()
+                + section.flatpak_apps.len(),
         });
 
         let output = InspectorOutput {
@@ -1688,6 +1693,70 @@ com.visualstudio.code\tflathub\tstable
                 panic!("expected Containers section");
             }
         }
+    }
+
+    /// A host with a quadlet unit and nothing running reports one
+    /// container artifact found, not "none found".
+    #[test]
+    fn containers_metric_counts_defined_workloads_not_only_running_ones() {
+        use inspectah_core::traits::progress::VecProgress;
+        use inspectah_core::types::progress::{MetricKind, ProgressEvent};
+
+        let exec = MockExecutor::new()
+            .with_dir("/etc/containers/systemd", vec!["webapp.container"])
+            .with_file(
+                "/etc/containers/systemd/webapp.container",
+                &fixture("webapp.container"),
+            )
+            .with_command(
+                "which podman",
+                ExecResult {
+                    stdout: "/usr/bin/podman".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            )
+            .with_command(
+                "podman ps --format json",
+                ExecResult {
+                    stdout: "[]".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            )
+            .with_command(
+                "which flatpak",
+                ExecResult {
+                    exit_code: 1,
+                    ..Default::default()
+                },
+            );
+        let source = test_source_system();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            rpm_state: None,
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let progress = VecProgress::new();
+
+        let _ = ContainersInspector::new().inspect(&ctx, &progress);
+
+        let found: Vec<usize> = progress
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                ProgressEvent::Metric {
+                    kind: MetricKind::ContainersFound,
+                    value,
+                    ..
+                } => Some(value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found, vec![1], "one quadlet unit, nothing running");
     }
 
     // -----------------------------------------------------------------------
