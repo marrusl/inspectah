@@ -71,31 +71,53 @@ pub struct BuildConfig {
     pub podman_args: Vec<String>,
 }
 
+/// What a build returns to its caller.
+pub struct BuildReport {
+    pub outcome: BuildOutcome,
+    pub warnings: Vec<BuildWarning>,
+    /// The build context `--keep-context` leaves on disk. `None` without
+    /// `--keep-context`, and when the run stopped before it had a context
+    /// directory of its own.
+    pub kept_context: Option<PathBuf>,
+}
+
 /// Plan and optionally execute a build.
 ///
-/// Returns the outcome and any warnings. The caller (CLI) is responsible
-/// for rendering warnings and the outcome to the terminal.
-pub fn plan_and_execute(config: &BuildConfig) -> Result<(BuildOutcome, Vec<BuildWarning>)> {
+/// Returns the outcome, any warnings and the kept context directory. The
+/// caller (CLI) is responsible for rendering them to the terminal.
+pub fn plan_and_execute(config: &BuildConfig) -> Result<BuildReport> {
     let mut warnings = Vec::new();
+    let mut kept_context = None;
+    let outcome = plan_and_execute_into(config, &mut warnings, &mut kept_context)?;
+    Ok(BuildReport {
+        outcome,
+        warnings,
+        kept_context,
+    })
+}
 
+/// [`plan_and_execute`]'s body: pushes warnings to `warnings` and sets
+/// `kept_context` once a `--keep-context` directory is this run's.
+fn plan_and_execute_into(
+    config: &BuildConfig,
+    warnings: &mut Vec<BuildWarning>,
+    kept_context: &mut Option<PathBuf>,
+) -> Result<BuildOutcome> {
     // Validate tag format.
     if !config.tag.contains(':') || config.tag.ends_with(':') {
-        return Ok((
-            BuildOutcome::PreflightFailed {
-                reason: format!(
-                    "tag must include a version: '{}:v1', not '{}'",
-                    config.tag.split(':').next().unwrap_or(&config.tag),
-                    config.tag
-                ),
-            },
-            warnings,
-        ));
+        return Ok(BuildOutcome::PreflightFailed {
+            reason: format!(
+                "tag must include a version: '{}:v1', not '{}'",
+                config.tag.split(':').next().unwrap_or(&config.tag),
+                config.tag
+            ),
+        });
     }
 
     // Check podman availability.
     let podman = match find_podman() {
         Some(p) => p,
-        None => return Ok((BuildOutcome::PodmanNotFound, warnings)),
+        None => return Ok(BuildOutcome::PodmanNotFound),
     };
 
     // Extract tarball with full safety validation.
@@ -122,21 +144,19 @@ pub fn plan_and_execute(config: &BuildConfig) -> Result<(BuildOutcome, Vec<Build
                 .is_none();
 
             if !is_empty {
-                return Ok((
-                    BuildOutcome::PreflightFailed {
-                        reason: format!(
-                            "extraction directory already exists and is non-empty: {}. \
+                return Ok(BuildOutcome::PreflightFailed {
+                    reason: format!(
+                        "extraction directory already exists and is non-empty: {}. \
                              Remove it first or omit --keep-context.",
-                            named_dir.display()
-                        ),
-                    },
-                    warnings,
-                ));
+                        named_dir.display()
+                    ),
+                });
             }
         } else {
             std::fs::create_dir_all(&named_dir)?;
         }
 
+        *kept_context = Some(named_dir.clone());
         named_dir
     } else {
         // StagingDir owns the path -- Drop cleans it up automatically.
@@ -146,23 +166,17 @@ pub fn plan_and_execute(config: &BuildConfig) -> Result<(BuildOutcome, Vec<Build
     let extractor = TarballExtractor::new(extract_dir.clone());
     if let Err(e) = extractor.extract(&config.tarball) {
         // temp_dir Drop fires here -- cleanup is automatic.
-        return Ok((
-            BuildOutcome::PreflightFailed {
-                reason: format!("tarball extraction failed: {e}"),
-            },
-            warnings,
-        ));
+        return Ok(BuildOutcome::PreflightFailed {
+            reason: format!("tarball extraction failed: {e}"),
+        });
     }
 
     // Find Containerfile.
     let containerfile = extract_dir.join("Containerfile");
     if !containerfile.exists() {
-        return Ok((
-            BuildOutcome::PreflightFailed {
-                reason: "no Containerfile found in tarball".into(),
-            },
-            warnings,
-        ));
+        return Ok(BuildOutcome::PreflightFailed {
+            reason: "no Containerfile found in tarball".into(),
+        });
     }
 
     // Detect RHEL pass-through with ambient validation
@@ -182,23 +196,20 @@ pub fn plan_and_execute(config: &BuildConfig) -> Result<(BuildOutcome, Vec<Build
             match validate_subscription_bundle(&sub_dir) {
                 Ok(present) => present,
                 Err(e) => {
-                    return Ok((
-                        BuildOutcome::PreflightFailed {
-                            reason: e.to_string(),
-                        },
-                        warnings,
-                    ));
+                    return Ok(BuildOutcome::PreflightFailed {
+                        reason: e.to_string(),
+                    });
                 }
             }
         }
     };
 
     let use_subscription_mounts =
-        should_use_subscription_mounts(&ambient, has_subscription, &mut warnings);
+        should_use_subscription_mounts(&ambient, has_subscription, warnings);
 
     // Check cert expiry at build time (only for tarball-sourced certs).
     if has_subscription && ambient != AmbientSubscription::Available {
-        check_cert_expiry_at_build(&sub_dir, &mut warnings);
+        check_cert_expiry_at_build(&sub_dir, warnings);
     }
 
     if !has_subscription && ambient == AmbientSubscription::NotAvailable {
@@ -250,7 +261,7 @@ pub fn plan_and_execute(config: &BuildConfig) -> Result<(BuildOutcome, Vec<Build
                 full_cmd.push_str(&format!(" {arg}"));
             }
         }
-        return Ok((BuildOutcome::DryRun { command: full_cmd }, warnings));
+        return Ok(BuildOutcome::DryRun { command: full_cmd });
     }
 
     // Execute podman build.
@@ -278,16 +289,13 @@ pub fn plan_and_execute(config: &BuildConfig) -> Result<(BuildOutcome, Vec<Build
             });
         let _ = std::fs::remove_file(&iid_file);
 
-        Ok((
-            BuildOutcome::Success {
-                tag: config.tag.clone(),
-                digest,
-            },
-            warnings,
-        ))
+        Ok(BuildOutcome::Success {
+            tag: config.tag.clone(),
+            digest,
+        })
     } else {
         let _ = std::fs::remove_file(&iid_file);
-        Ok((BuildOutcome::PodmanFailed { exit_code }, warnings))
+        Ok(BuildOutcome::PodmanFailed { exit_code })
     }
 }
 
@@ -683,7 +691,7 @@ mod tests {
             podman_args: vec![],
         };
 
-        let (outcome, _) = plan_and_execute(&config).unwrap();
+        let outcome = plan_and_execute(&config).unwrap().outcome;
         assert_eq!(outcome.exit_code(), 1);
         match outcome {
             BuildOutcome::PreflightFailed { reason } => {
@@ -706,7 +714,7 @@ mod tests {
             podman_args: vec![],
         };
 
-        let (outcome, _) = plan_and_execute(&config).unwrap();
+        let outcome = plan_and_execute(&config).unwrap().outcome;
         match outcome {
             BuildOutcome::PreflightFailed { reason } => {
                 assert!(reason.contains("tag must include a version"), "{reason}");
@@ -887,7 +895,7 @@ mod tests {
         // On macOS, podman may not exist -- PodmanNotFound is acceptable.
         let result = plan_and_execute(&config);
         assert!(result.is_ok());
-        let (outcome, _) = result.unwrap();
+        let outcome = result.unwrap().outcome;
         match outcome {
             BuildOutcome::DryRun { command } => {
                 assert!(command.contains("build"));
@@ -937,6 +945,14 @@ mod tests {
         // On macOS without podman, we get PodmanNotFound, which is fine.
         // We just need the directory to be created.
         assert!(result1.is_ok() || pid_dir.exists());
+        // A run that kept its context says where, so the CLI can print it;
+        // one that never reached extraction kept nothing.
+        if let Ok(report) = &result1 {
+            match report.outcome {
+                BuildOutcome::PodmanNotFound => assert_eq!(report.kept_context, None),
+                _ => assert_eq!(report.kept_context.as_deref(), Some(pid_dir.as_path())),
+            }
+        }
 
         // Add a leftover file to the directory to make it non-empty.
         std::fs::create_dir_all(&pid_dir).ok();
@@ -954,7 +970,10 @@ mod tests {
 
         let result2 = plan_and_execute(&config2);
         assert!(result2.is_ok());
-        let (outcome, _) = result2.unwrap();
+        let report = result2.unwrap();
+        // The directory was there before this run; it kept nothing.
+        assert_eq!(report.kept_context, None);
+        let outcome = report.outcome;
         match outcome {
             BuildOutcome::PreflightFailed { reason } => {
                 assert!(

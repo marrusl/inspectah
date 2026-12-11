@@ -1,6 +1,8 @@
 use anyhow::Result;
 use clap::Parser;
-use inspectah_pipeline::build::{BuildConfig, BuildOutcome, BuildWarning, plan_and_execute};
+use inspectah_pipeline::build::{
+    BuildConfig, BuildOutcome, BuildReport, BuildWarning, plan_and_execute,
+};
 use std::path::PathBuf;
 
 /// Build a bootc container image from an inspectah tarball snapshot
@@ -37,7 +39,11 @@ pub fn run_build(args: &BuildArgs) -> Result<BuildOutcome> {
     };
 
     // Delegate to pipeline module.
-    let (outcome, warnings) = plan_and_execute(&config)?;
+    let BuildReport {
+        outcome,
+        warnings,
+        kept_context,
+    } = plan_and_execute(&config)?;
 
     // Render warnings to stderr.
     for warning in warnings {
@@ -88,6 +94,10 @@ pub fn run_build(args: &BuildArgs) -> Result<BuildOutcome> {
         BuildOutcome::PreflightFailed { reason } => {
             eprintln!("error: preflight check failed: {reason}");
         }
+    }
+
+    if let Some(dir) = &kept_context {
+        eprintln!("Build context kept at {}", dir.display());
     }
 
     Ok(outcome)

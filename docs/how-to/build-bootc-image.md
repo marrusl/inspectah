@@ -149,8 +149,8 @@ inspectah build export.tar.gz --tag rhel9-refined:v1 --keep-context
 ```
 
 The extracted directory is written to `~/.cache/inspectah/builds/`, in a
-subdirectory named `build-` plus the process ID. `inspectah build` does not
-print that path, so list the directory to find it.
+subdirectory named `build-` plus the process ID. `inspectah build` prints
+the path on stderr when it finishes: `Build context kept at <path>`.
 
 ### Pass flags to podman
 

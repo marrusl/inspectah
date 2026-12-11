@@ -151,7 +151,7 @@ fn dry_run_with_subscription_includes_mounts() {
         podman_args: vec![],
     };
 
-    let (outcome, _warnings) = plan_and_execute(&config).expect("plan_and_execute");
+    let outcome = plan_and_execute(&config).expect("plan_and_execute").outcome;
 
     match outcome {
         BuildOutcome::DryRun { command } => {
@@ -196,7 +196,7 @@ fn dry_run_without_subscription_no_mounts() {
         podman_args: vec![],
     };
 
-    let (outcome, _) = plan_and_execute(&config).expect("plan_and_execute");
+    let outcome = plan_and_execute(&config).expect("plan_and_execute").outcome;
 
     match outcome {
         BuildOutcome::DryRun { command } => {
@@ -224,7 +224,7 @@ fn incomplete_subscription_bundle_is_preflight_error() {
         podman_args: vec![],
     };
 
-    let (outcome, _) = plan_and_execute(&config).expect("plan_and_execute");
+    let outcome = plan_and_execute(&config).expect("plan_and_execute").outcome;
 
     match outcome {
         BuildOutcome::PreflightFailed { reason } => {
