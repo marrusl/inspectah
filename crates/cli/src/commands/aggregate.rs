@@ -105,7 +105,8 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         }
     }
 
-    // Report unparseable files as warnings
+    // Report unparseable files as warnings, once, here: before any later
+    // bail. `--strict` counts them below.
     for uf in &unparseable {
         eprintln!("warning: skipping {}: {}", uf.path.display(), uf.reason);
     }
@@ -188,13 +189,6 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     for w in &warnings {
         all_warnings.push(format_warning(w));
     }
-    for uf in &unparseable {
-        all_warnings.push(format!(
-            "unparseable file: {} ({})",
-            uf.path.display(),
-            uf.reason
-        ));
-    }
     all_warnings.extend(payload_warnings.iter().map(ToString::to_string));
 
     // Print warnings
@@ -202,12 +196,10 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         eprintln!("warning: {w}");
     }
 
-    // --strict: promote warnings to errors
-    if args.strict && !all_warnings.is_empty() {
-        bail!(
-            "aborting due to --strict: {} warning(s)",
-            all_warnings.len()
-        );
+    // --strict: promote warnings to errors, the skipped inputs included.
+    let warning_count = all_warnings.len() + unparseable.len();
+    if args.strict && warning_count > 0 {
+        bail!("aborting due to --strict: {warning_count} warning(s)");
     }
 
     // --- Step 5: JSON-only output mode ---

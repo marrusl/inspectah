@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The scan's containers line counts defined workloads**: `inspectah scan` reported "none found" for containers when quadlet units or compose files were present but nothing was running. It now counts quadlet units, compose files, running containers and Flatpak apps.
 - **Refine's stale-generation error names the numbers the right way round**: a 409 from refine's API now reads `expected <server generation>, got <request generation>`; the two numbers were swapped.
 - **`scan -v` sub-steps show their own result**: in plain (non-terminal) output, each verbose sub-step repeated the previous step's count, such as "4 repos mapped" after the file-ownership and dependency steps. A step now shows its own count, or "done".
+- **`inspectah aggregate` warns once about an unreadable input**: an input it cannot load is reported by one `skipping` line instead of two. `--strict` still counts it.
 
 ## [0.9.1-beta.1] - 2026-12-07
 

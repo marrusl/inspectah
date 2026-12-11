@@ -15,6 +15,7 @@ mod unit_hosts;
 mod test_files_declared;
 
 mod aggregate_host_labels_test;
+mod aggregate_input_warning_test;
 mod baseline_requirement_test;
 mod baseline_summary_scan_test;
 mod completions_sync_test;
