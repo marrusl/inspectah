@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { Mock } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContainerfilePanel } from "../ContainerfilePanel";
@@ -479,7 +480,7 @@ describe("ContainerfilePanel change highlights", () => {
 });
 
 describe("ContainerfilePanel scroll behavior", () => {
-  let scrollToMock: ReturnType<typeof vi.fn>;
+  let scrollToMock: Mock<() => void>;
 
   beforeEach(() => {
     _resetIdCounter();

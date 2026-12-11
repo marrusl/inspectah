@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { Mock } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ExportDialog } from "../ExportDialog";
@@ -293,7 +294,7 @@ describe("ExportDialog", () => {
   describe("after download", () => {
     let createObjectURL: ReturnType<typeof vi.fn>;
     let revokeObjectURL: ReturnType<typeof vi.fn>;
-    let clickSpy: ReturnType<typeof vi.fn>;
+    let clickSpy: Mock<() => void>;
 
     beforeEach(() => {
       createObjectURL = vi.fn(() => "blob:http://localhost/fake-url");

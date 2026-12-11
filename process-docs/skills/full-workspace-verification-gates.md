@@ -93,6 +93,15 @@ runs `npm ci` in `crates/web/ui` whenever the build script reruns, and `npm ci`
 deletes and reinstalls `node_modules`, so a vitest run started beside a
 cargo command loses its dependencies partway through and fails for no
 reason in the code. Run the frontend gate after cargo finishes.
+The same race hits any `npm ci`, `npm install` or `npm audit fix` run while
+a worktree's warm-up build is still going: it fails with `ENOTEMPTY` on a
+`rmdir` under `node_modules`. Wait for the warm-up, then rerun.
+
+**A `tsc` failure in a test file is still a build failure.** `npm run build`
+type-checks the `__tests__` files. Since vitest 4, a bare `vi.fn()` typed as
+`ReturnType<typeof vi.fn>` no longer assigns to a DOM method slot such as
+`Element.prototype.scrollTo` or an anchor's `click`; type that variable
+`Mock<() => void>` (`import type { Mock } from "vitest"`) instead.
 
 ## 2. `cargo clippy --workspace --all-targets -- -D clippy::all` is required and passes
 
