@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-11-01 |
-| Status | Pre-spec |
+| Status | Implemented. The TUI removal landed on main in 0.9.0-beta.4 (2026-11-04). |
 | Author | Mango (Technical Documentation Writer) |
 | Scope | The nine published documentation surfaces only |
 | Backlog item | `inspectah-remove-the-tui` (FKA `workflow/backlog/inspectah/open/`) |

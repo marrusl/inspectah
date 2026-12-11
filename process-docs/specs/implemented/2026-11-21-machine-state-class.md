@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-11-21 |
-| Status | Proposed. Design pass for decision 4 of the beta.7 release list (Mark Russell, 2026-11-21). Credentials are never overridable (Mark Russell, 2026-11-21). Choices marked **for the spec review** are the author's and need the review to confirm them. |
+| Status | Implemented. Landed on main in 0.9.0-beta.7 (2026-11-23). Design pass for decision 4 of the beta.7 release list (Mark Russell, 2026-11-21). Credentials are never overridable (Mark Russell, 2026-11-21). Choices marked **for the spec review** are the author's and need the review to confirm them. |
 | Scope | A named class of configuration files that belong to one machine: how the snapshot carries it, the read gate every collector reads the host through and what each consumer of a read error does with a refusal, where the config inspector records it, the unmanaged walk's withheld list, snapshot validation at load and at every snapshot write, the member list, override semantics in refine and both export paths, the beta.7 fleet merge, provisioning notices, the refine API contract, how refine presents the class (§ 8, Refine presentation), and the redaction pattern's `ENCRYPTED PRIVATE KEY` gap (§ 5.3). |
 | Backlog items | `inspectah-config-walk-copies-registration-and-tool-generated-state-into-the-image`, `inspectah-keytabs-ship-as-ordinary-config` (inspectah-team `workflow/backlog/inspectah/open/`) |
 | Inputs | A security consult on the class list, and a UX consult on the refine presentation, both 2026-11-21. Real-host measurements in § 13, taken for this spec. |

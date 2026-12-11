@@ -290,7 +290,7 @@ The real-host capture for Track 1's output blocks can be batched into one VM run
 
 ## Related
 
-- `process-docs/specs/proposed/2026-11-01-tui-removal.md`: the most recent docs pass, and the source of the 2026-11-04 sweep this audit excludes from the drift window.
+- `process-docs/specs/implemented/2026-11-01-tui-removal.md`: the most recent docs pass, and the source of the 2026-11-04 sweep this audit excludes from the drift window.
 - `process-docs/skills/docs-diagrams-are-d3-data-arrays.md`: how the two diagram edits are made and verified.
 - `process-docs/skills/full-workspace-verification-gates.md`, `process-docs/skills/e2e-fixtures-are-hand-maintained.md`, `process-docs/skills/real-host-validation-runs.md`: sources for `testing.md`.
 - `process-docs/changelog-policy.md`: the changelog rule the developer guide restates.

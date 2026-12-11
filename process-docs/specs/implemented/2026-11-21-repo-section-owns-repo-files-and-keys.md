@@ -5,7 +5,7 @@
 | Field    | Value |
 |----------|-------|
 | Date     | 2026-11-21 |
-| Status   | Proposed |
+| Status   | Implemented. Landed on main in 0.9.0-beta.7 (2026-11-23). |
 | Release  | 0.9.0-beta.7 |
 | Decision | The repo section owns both the `/etc/yum.repos.d/*.repo` file and the keys its `gpgkey=` names. The repo toggle decides whether its `.repo` file and those keys ship, and their Configuration rows become read-only inventory, "decided under Repositories". Position 26 of the refine-ui-fixup spec is reopened so a repo whose packages have all been excluded can still be toggled (Mark Russell, 2026-11-21). |
 | Verified | Code citations checked against inspectah commit `102a9f77`; the crates are unchanged at `b3d2622e` and at `5b041d8a`, where the aggregate merge citations of § 3.4 were re-read, and at `e078fa22`, where the scan sequencing, redaction and `RepoId` ordering citations of § 3.2 and § 3.4 were re-read. Source reading only; no new host run. |

@@ -5,7 +5,7 @@
 | Field    | Value |
 |----------|-------|
 | Date     | 2026-11-21 |
-| Status   | Proposed |
+| Status   | Implemented. Landed on main in 0.9.0-beta.7 (2026-11-23). |
 | Release  | 0.9.0-beta.7 |
 | Decision | The users block emits `useradd -M`, with no home in the image. A `tmpfiles.d` line, `d /var/home/<user> 0700 <user> <group> -`, creates the home with the right owner at first boot. `authorized_keys` and other home content are left to provisioning, with one comment line naming the key file the host had. A primary group the base lacks gets a `groupadd`. Accepted cost: an operator who relied on keys baked into the image must provision them, and the `sysusers` lint warning stays (Mark Russell, 2026-11-21). |
 | Verified | Code citations checked against inspectah commit `27cc4531`. Base-image behaviour is from a measured consult on RHEL 9.8 and 10.2 `rhel-bootc` bases (`registry.redhat.io/rhel9/rhel-bootc:9.8` and `rhel10/rhel-bootc:10.2`, bootc 1.16.4), 2026-11-21, which ran `podman build`, `bootc container lint` and `systemd-tmpfiles --create` in each. No new host run for this spec; the gid-checking group lines in § 4.2 are not yet measured, and B1 proves them. Claims marked *recalled* were not checked. |

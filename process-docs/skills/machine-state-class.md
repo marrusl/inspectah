@@ -5,7 +5,7 @@ description: Files that belong to one machine (credentials, host identity) are a
 
 # The machine-state class
 
-Spec: `process-docs/specs/proposed/2026-11-21-machine-state-class.md`.
+Spec: `process-docs/specs/implemented/2026-11-21-machine-state-class.md`.
 
 ## The rules live in one table
 
