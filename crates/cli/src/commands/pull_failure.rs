@@ -63,16 +63,6 @@ impl fmt::Display for PullFailureKind {
     }
 }
 
-/// Classify a podman pull failure from its stderr output.
-///
-/// Only podman's error lines are read, after redaction (see
-/// [`PodmanPullError`]): a signed URL's query and a digest's hex are random
-/// bytes, and reading them matched `403` and called a dropped CDN download
-/// an authentication failure.
-pub fn classify_pull_failure(stderr: &str) -> PullFailureKind {
-    PodmanPullError::from_stderr(stderr).kind()
-}
-
 /// Classify redacted error text.
 ///
 /// Priority order: TLS > ConnectionLost > Auth > Registry > NotFound >
@@ -746,59 +736,58 @@ pub(crate) mod tests {
 
     // ── Classifier tests ──────────────────────────────────────────
 
+    /// The class the failure path reports for `stderr`.
+    fn kind_of(stderr: &str) -> PullFailureKind {
+        PodmanPullError::from_stderr(stderr).kind()
+    }
+
     #[test]
     fn classify_tls_x509() {
-        let kind = classify_pull_failure("error: x509: certificate signed by unknown authority");
+        let kind = kind_of("error: x509: certificate signed by unknown authority");
         assert_eq!(kind, PullFailureKind::TlsCertError);
     }
 
     #[test]
     fn classify_tls_certificate() {
-        let kind = classify_pull_failure("Error: tls: failed to verify certificate: x509: ...");
+        let kind = kind_of("Error: tls: failed to verify certificate: x509: ...");
         assert_eq!(kind, PullFailureKind::TlsCertError);
     }
 
     #[test]
     fn classify_auth_unauthorized() {
-        let kind = classify_pull_failure(
-            "Error: initializing source: unauthorized: authentication required",
-        );
+        let kind = kind_of("Error: initializing source: unauthorized: authentication required");
         assert_eq!(kind, PullFailureKind::AuthRequired);
     }
 
     #[test]
     fn classify_auth_denied() {
-        let kind =
-            classify_pull_failure("Error: denied: requested access to the resource is denied");
+        let kind = kind_of("Error: denied: requested access to the resource is denied");
         assert_eq!(kind, PullFailureKind::AuthRequired);
     }
 
     #[test]
     fn classify_registry_no_host() {
-        let kind = classify_pull_failure(
-            "Error: initializing source: pinging container registry: no such host",
-        );
+        let kind = kind_of("Error: initializing source: pinging container registry: no such host");
         assert_eq!(kind, PullFailureKind::RegistryUnreachable);
     }
 
     #[test]
     fn classify_image_not_found() {
-        let kind = classify_pull_failure("Error: manifest unknown: manifest unknown");
+        let kind = kind_of("Error: manifest unknown: manifest unknown");
         assert_eq!(kind, PullFailureKind::ImageNotFound);
     }
 
     #[test]
     fn classify_unknown() {
-        let kind = classify_pull_failure("Error: something completely unexpected happened");
+        let kind = kind_of("Error: something completely unexpected happened");
         assert_eq!(kind, PullFailureKind::Unknown);
     }
 
     #[test]
     fn classify_priority_tls_over_auth() {
         // Contains both TLS and auth keywords — TLS should win
-        let kind = classify_pull_failure(
-            "Error: unauthorized: tls: certificate verify failed: x509: unknown authority",
-        );
+        let kind =
+            kind_of("Error: unauthorized: tls: certificate verify failed: x509: unknown authority");
         assert_eq!(kind, PullFailureKind::TlsCertError);
     }
 
@@ -1449,7 +1438,7 @@ pub(crate) mod tests {
         ] {
             let stderr = format!("{PROGRESS}\n{error}");
             let msg = format_baseline_error(&pull_failed(), IMG, &stderr);
-            assert_eq!(classify_pull_failure(&stderr), kind, "{msg}");
+            assert_eq!(kind_of(&stderr), kind, "{msg}");
             let cause = msg.find("  Cause:  ").expect("cause line");
             let label = msg.find("  podman reported:\n").unwrap_or_else(|| {
                 panic!("{kind:?}: no podman text: {msg}");
@@ -1606,11 +1595,7 @@ pub(crate) mod tests {
             // A Go url.Error for a request the server closed: `Get "<url>": EOF`.
             "Error: initializing source docker://r.example/x:1: reading manifest 1 in r.example/x: Get \"https://r.example/v2/x/manifests/1\": EOF",
         ] {
-            assert_eq!(
-                classify_pull_failure(stderr),
-                PullFailureKind::ConnectionLost,
-                "{stderr}"
-            );
+            assert_eq!(kind_of(stderr), PullFailureKind::ConnectionLost, "{stderr}");
             let msg = format_baseline_error(&pull_failed(), IMG, &format!("{PROGRESS}\n{stderr}"));
             assert!(msg.contains("connection to the registry"), "{msg}");
             assert!(!msg.contains("authentication required"), "{msg}");
@@ -1625,11 +1610,7 @@ pub(crate) mod tests {
             "Error: reading blob sha256:aa403bb404cc: something completely unexpected happened",
             "Error: Get \"https://cdn.example/b?sig=x403y&login=1\": something completely unexpected happened",
         ] {
-            assert_eq!(
-                classify_pull_failure(stderr),
-                PullFailureKind::Unknown,
-                "{stderr}"
-            );
+            assert_eq!(kind_of(stderr), PullFailureKind::Unknown, "{stderr}");
         }
         // A status podman prints still classifies.
         for (stderr, kind) in [
@@ -1646,7 +1627,7 @@ pub(crate) mod tests {
                 PullFailureKind::ImageNotFound,
             ),
         ] {
-            assert_eq!(classify_pull_failure(stderr), kind, "{stderr}");
+            assert_eq!(kind_of(stderr), kind, "{stderr}");
         }
     }
 }

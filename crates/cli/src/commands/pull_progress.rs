@@ -163,7 +163,7 @@ fn truncate_line(s: &str, max_len: usize) -> String {
 /// Each displayed line goes through `pull_failure::terminal_safe`, which
 /// redacts credentials and replaces control characters. The raw
 /// ANSI-stripped (but unsanitized) line is collected for post-completion
-/// classification by `pull_failure::classify_pull_failure`.
+/// classification by `pull_failure::PodmanPullError::kind`.
 pub fn non_tty_callback<'a>(
     collected: &'a mut Vec<String>,
     output: &'a mut dyn Write,
