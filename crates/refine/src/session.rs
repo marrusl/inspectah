@@ -2449,9 +2449,11 @@ impl RefineSession {
     /// tests now call this, so there is one list to get wrong.
     pub fn export_plan(&self, expected_generation: u64) -> Result<ExportPlan, RefineError> {
         if expected_generation != self.generation {
+            // `expected` is what the session holds; `actual` is what the
+            // caller sent.
             return Err(RefineError::StaleGeneration {
-                expected: expected_generation,
-                actual: self.generation,
+                expected: self.generation,
+                actual: expected_generation,
             });
         }
 

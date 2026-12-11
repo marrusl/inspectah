@@ -458,8 +458,8 @@ fn stale_generation_export_rejected() {
     assert!(matches!(
         result,
         Err(RefineError::StaleGeneration {
-            expected: 999,
-            actual: 0
+            expected: 0,
+            actual: 999
         })
     ));
     assert!(

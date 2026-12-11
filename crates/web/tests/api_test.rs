@@ -1898,7 +1898,11 @@ async fn tarball_with_stale_generation_returns_409() {
     let (status, json) =
         post_json(&app, "/api/tarball", serde_json::json!({"generation": 999})).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(json["error"].as_str().unwrap().contains("stale generation"));
+    // The server expected its own generation, 0, and got the client's.
+    assert_eq!(
+        json["error"].as_str().unwrap(),
+        "stale generation: expected 0, got 999"
+    );
 }
 
 #[tokio::test]
