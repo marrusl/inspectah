@@ -40,6 +40,10 @@ struct InspectorTracker {
     /// Verbose-mode buffered step results (name, result string).
     /// Flushed atomically after parent line in `InspectorFinished`.
     step_results: Vec<(String, String)>,
+    /// The metric that arrived during the current step: cleared on
+    /// StepStarted, taken on StepFinished, so a step that reports none
+    /// does not repeat the previous step's.
+    current_step_metric: Option<(MetricKind, usize)>,
 }
 
 impl InspectorTracker {
@@ -49,6 +53,7 @@ impl InspectorTracker {
             probe_results: Vec::new(),
             probes_started: 0,
             step_results: Vec::new(),
+            current_step_metric: None,
         }
     }
 
@@ -159,8 +164,11 @@ impl FlatRenderer {
                 state.receipt_lines.push(line);
                 state.trackers.remove(&id);
             }
-            ProgressEvent::StepStarted { .. } => {
+            ProgressEvent::StepStarted { inspector, .. } => {
                 // Flat mode: no output on step start.
+                if let Some(tracker) = state.trackers.get_mut(&inspector) {
+                    tracker.current_step_metric = None;
+                }
             }
             ProgressEvent::StepFinished {
                 inspector,
@@ -171,7 +179,8 @@ impl FlatRenderer {
                     && let Some(tracker) = state.trackers.get_mut(&inspector)
                 {
                     let name = display::step_name(&step);
-                    let result = format_step_result(&outcome, tracker);
+                    let step_metric = tracker.current_step_metric.take();
+                    let result = format_step_result(&outcome, step_metric.as_ref());
                     tracker.step_results.push((name.to_string(), result));
                 }
             }
@@ -181,7 +190,8 @@ impl FlatRenderer {
                 value,
             } => {
                 if let Some(tracker) = state.trackers.get_mut(&inspector) {
-                    tracker.set_metric(kind, value);
+                    tracker.set_metric(kind.clone(), value);
+                    tracker.current_step_metric = Some((kind, value));
                 }
             }
             ProgressEvent::ProbeStarted { inspector, .. } => {
@@ -458,11 +468,11 @@ fn build_typed_counts(tracker: &InspectorTracker, id: InspectorId) -> TypedCount
 }
 
 /// Format the result portion of a verbose step line.
-fn format_step_result(outcome: &StepOutcome, tracker: &InspectorTracker) -> String {
+fn format_step_result(outcome: &StepOutcome, step_metric: Option<&(MetricKind, usize)>) -> String {
     match outcome {
         StepOutcome::Complete => {
-            // Use last metric if available.
-            if let Some((kind, value)) = tracker.metrics.last() {
+            // Use the metric this step reported, if any.
+            if let Some((kind, value)) = step_metric {
                 display::metric_label(kind, *value)
             } else {
                 "done".to_string()
@@ -744,6 +754,49 @@ mod tests {
         );
         // No [??/...] placeholders anywhere.
         assert!(!text.contains("[??/"), "no placeholder numbering: {text}");
+    }
+
+    /// A sub-step that reports no metric of its own does not repeat the
+    /// previous step's: after "Resolving source repositories", the
+    /// ownership step reads "done", not "6 repos mapped".
+    #[test]
+    fn flat_verbose_substep_shows_only_its_own_metric() {
+        let (r, buf) = test_renderer(true, false);
+
+        r.handle(ProgressEvent::InspectorStarted(InspectorId::Rpm));
+        r.handle(ProgressEvent::StepStarted {
+            inspector: InspectorId::Rpm,
+            step: StepId::ResolvingSourceRepos,
+        });
+        r.handle(ProgressEvent::Metric {
+            inspector: InspectorId::Rpm,
+            kind: MetricKind::ReposMapped,
+            value: 6,
+        });
+        r.handle(ProgressEvent::StepFinished {
+            inspector: InspectorId::Rpm,
+            step: StepId::ResolvingSourceRepos,
+            outcome: StepOutcome::Complete,
+        });
+        r.handle(ProgressEvent::StepStarted {
+            inspector: InspectorId::Rpm,
+            step: StepId::MappingFileOwnership,
+        });
+        r.handle(ProgressEvent::StepFinished {
+            inspector: InspectorId::Rpm,
+            step: StepId::MappingFileOwnership,
+            outcome: StepOutcome::Complete,
+        });
+        r.handle(ProgressEvent::InspectorFinished {
+            id: InspectorId::Rpm,
+            outcome: InspectorOutcome::Complete,
+        });
+
+        let text = output_text(&buf);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "parent + 2 steps: {text}");
+        assert!(lines[1].ends_with("... 6 repos mapped"), "{}", lines[1]);
+        assert!(lines[2].ends_with("... done"), "{}", lines[2]);
     }
 
     #[test]
