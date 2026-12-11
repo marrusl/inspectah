@@ -50,7 +50,7 @@ Usage: inspectah scan [OPTIONS]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--inspect-only` | bool | `false` | Write JSON snapshot only, skip tarball/artifact generation |
-| `-o, --output <OUTPUT>` | path | none | Output file path (tarball). With `--inspect-only`, the path of the JSON file; a directory path is not accepted today (see the example below) |
+| `-o, --output <OUTPUT>` | path | none | Output file path (tarball). With `--inspect-only`, the JSON file, or a directory (an existing one, or a path ending in `/`) to write `inspection-snapshot.json` into |
 | `--base-image <BASE_IMAGE>` | string | none | Target base image for cross-distro conversion (e.g., `registry.redhat.io/rhel9/rhel-bootc:9.6`). Without it, a RHEL host resolves to the `:latest` tag of its major release, such as `registry.redhat.io/rhel9/rhel-bootc:latest`, so the image follows each new minor release. Pass a minor tag to pin one; see [CI Integration](../how-to/ci-integration.md#pin-a-base-image-minor) |
 | `--preserve <ITEM>` | enum | none | Preserve sensitive data in the snapshot: `password-hashes`, `ssh-keys`, `subscription`, or `all`. Comma-separated, repeatable |
 | `--no-redaction` | bool | `false` | Skip the redaction phase; secrets remain unmasked in output (requires `--ack-sensitive`) |
@@ -92,10 +92,10 @@ Scan and write output to a specific path:
 sudo inspectah scan -o /tmp/migration-snapshot.tar.gz
 ```
 
-Write JSON snapshot only, no tarball. Give `-o` the path of the JSON file; a directory path fails with `Is a directory`:
+Write JSON snapshot only, no tarball. Give `-o` the JSON file, or a directory to write `inspection-snapshot.json` into:
 
 ```bash
-sudo inspectah scan --inspect-only -o ./snapshot/inspection-snapshot.json
+sudo inspectah scan --inspect-only -o ./snapshot/
 ```
 
 Scan against a specific base image:

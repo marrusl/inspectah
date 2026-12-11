@@ -945,9 +945,29 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     }
 }
 
+/// The file `--inspect-only` writes inside an output directory.
+const INSPECT_ONLY_SNAPSHOT_FILE: &str = "inspection-snapshot.json";
+
+/// Where `--inspect-only -o <output>` writes the snapshot: inside
+/// `output` when it is an existing directory or ends in a path
+/// separator, which `--help` documents as the directory form, else
+/// `output` itself.
+fn inspect_only_output_file(output: &Path) -> PathBuf {
+    let names_directory = output
+        .as_os_str()
+        .to_string_lossy()
+        .ends_with(std::path::MAIN_SEPARATOR);
+    if output.is_dir() || names_directory {
+        output.join(INSPECT_ONLY_SNAPSHOT_FILE)
+    } else {
+        output.to_path_buf()
+    }
+}
+
 /// Write the `--inspect-only` snapshot JSON and finish the scan's output.
 ///
-/// The JSON goes to `output` when one is given, else to `stdout`, which
+/// The JSON goes to `output` when one is given (inside it, when it names a
+/// directory: [`inspect_only_output_file`]), else to `stdout`, which
 /// then carries nothing else. `summarize` prints the receipt for the end
 /// state; the collection notices follow it on `stderr`.
 fn finish_inspect_only(
@@ -961,19 +981,18 @@ fn finish_inspect_only(
         .to_validated_json()
         .context("failed to write the snapshot")?;
     match output {
-        Some(path) => {
+        Some(output) => {
+            let path = inspect_only_output_file(output);
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).context("failed to create output directory")?;
             }
-            if let Err(e) = std::fs::write(path, &json) {
+            if let Err(e) = std::fs::write(&path, &json) {
                 summarize(&ScanEndState::WriteFailure {
                     error: e.to_string(),
                 });
                 anyhow::bail!("failed to write output: {e}");
             }
-            summarize(&ScanEndState::InspectOnly {
-                path: path.to_path_buf(),
-            });
+            summarize(&ScanEndState::InspectOnly { path });
         }
         None => {
             writeln!(stdout, "{json}").context("failed to write the snapshot to stdout")?;
@@ -2443,6 +2462,40 @@ VARIANT_ID="workstation"
                     assert!(parsed.is_object(), "{case}");
                 }
             }
+        }
+    }
+
+    /// `--inspect-only -o <dir>` writes `inspection-snapshot.json` inside
+    /// the directory, whether it exists already or is named with a
+    /// trailing slash and does not.
+    #[test]
+    fn inspect_only_output_directory_gets_the_snapshot_file() {
+        use crate::progress::{Mode, Verbosity};
+
+        let snap = inspectah_core::snapshot::InspectionSnapshot::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let existing = tmp.path().join("existing");
+        std::fs::create_dir(&existing).unwrap();
+        let new_dir = format!("{}/", tmp.path().join("new").display());
+
+        for (output, dir) in [
+            (existing.clone(), existing.clone()),
+            (PathBuf::from(&new_dir), tmp.path().join("new")),
+        ] {
+            let progress = TerminalProgress::new(Mode::Flat, false, Verbosity::Quiet, false);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            finish_inspect_only(
+                &snap,
+                Some(&output),
+                inspect_only_summary(&progress, Verbosity::Quiet, std::time::Instant::now(), None),
+                &mut out,
+                &mut err,
+            )
+            .unwrap_or_else(|e| panic!("{}: {e:#}", output.display()));
+            let json = std::fs::read(dir.join("inspection-snapshot.json"))
+                .unwrap_or_else(|e| panic!("{}: {e}", output.display()));
+            let parsed: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            assert!(parsed.is_object());
         }
     }
 
