@@ -15,14 +15,16 @@ export async function expectStatsBar(
 /**
  * The sidebar link for one section, by its label from `/api/groups`.
  *
- * Matches the link's accessible name, the label followed by its count
- * badge, so "Packages" does not also find "Language Packages" and a cleared
- * section's screen-reader announcement is not mistaken for the link.
+ * Matches the link's whole accessible name: the label, followed by its
+ * decision count on a triage section and by nothing on a reference section,
+ * whose badge carries no count. So "Packages" does not also find "Language
+ * Packages" and a cleared section's screen-reader announcement is not
+ * mistaken for the link.
  */
 export function sidebarLink(sidebar: Locator, label: string): Locator {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return sidebar.getByRole("link", {
-    name: new RegExp(`^${escaped} \\S+ (decisions|items)\\b`),
+    name: new RegExp(`^${escaped}( \\S+ decisions\\b|$)`),
   });
 }
 

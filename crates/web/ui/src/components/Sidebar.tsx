@@ -60,22 +60,16 @@ export interface SidebarProps {
   batchGuard: PendingGuard;
 }
 
-function sectionCount(
-  sections: ReferenceSection[] | null,
-  id: string,
-): string | undefined {
-  if (!sections) return "...";
-  // "compose" sidebar entry maps to the "containers" context section from the backend
-  const lookupId = id === "compose" ? "containers" : id;
-  const sec = sections.find((s) => s.id === lookupId);
-  if (!sec) return "0";
-  const topLevel = sec.items.length;
-  if (topLevel > 0) return String(topLevel);
-  const subTotal = (sec.subsections ?? []).reduce(
-    (sum, sub) => sum + sub.items.length,
-    0,
+/**
+ * A reference section's badge: grey and empty. A reference section is not
+ * a work queue, so a count beside it would read as outstanding work (refine
+ * UX convergence spec, badge differentiation). With nothing to read, it is
+ * hidden from assistive technology.
+ */
+function ReferenceBadge({ sectionId }: { sectionId: string }) {
+  return (
+    <Badge isRead aria-hidden="true" data-testid={`reference-badge-${sectionId}`} />
   );
-  return String(subTotal);
 }
 
 /**
@@ -483,14 +477,10 @@ export function Sidebar({
     [handleBatchAction],
   );
 
-  /** Badge text for a given section. */
+  /** Decision count for a triage section's badge. */
   const badge = useCallback(
-    (sectionId: string, isTriage: boolean): string | undefined => {
-      if (isTriage) {
-        return decisionCount(stats, sectionId, userDecisionCount, viewData, sections);
-      }
-      return sectionCount(sections, sectionId);
-    },
+    (sectionId: string): string | undefined =>
+      decisionCount(stats, sectionId, userDecisionCount, viewData, sections),
     [stats, sections, userDecisionCount, viewData],
   );
 
@@ -582,7 +572,7 @@ export function Sidebar({
       if (group.sections.length === 1) {
         // Singleton group — render as a plain NavItem (no chevron)
         const sec = group.sections[0];
-        const badgeText = badge(sec.id, sec.is_triage);
+        const badgeText = sec.is_triage ? badge(sec.id) : undefined;
         const isCleared = sec.is_triage && clearedState[sec.id];
 
         // Badge and announcement after the label. NavItem treats a single
@@ -592,7 +582,7 @@ export function Sidebar({
             {sec.is_triage ? (
               <Badge aria-label={`${badgeText} decisions`}>{badgeText}</Badge>
             ) : (
-              <Badge isRead aria-label={`${badgeText} items`}>{badgeText}</Badge>
+              <ReferenceBadge sectionId={sec.id} />
             )}
             {isCleared && (
               <span className="pf-v6-screen-reader" aria-live="polite">
@@ -710,7 +700,7 @@ export function Sidebar({
           id={group.slug}
         >
           {group.sections.map((sec) => {
-            const badgeText = badge(sec.id, sec.is_triage);
+            const badgeText = sec.is_triage ? badge(sec.id) : undefined;
             const isCleared = sec.is_triage && clearedState[sec.id];
             const secKebab = hasKebab ? sectionKebab(sec) : null;
 
@@ -721,7 +711,7 @@ export function Sidebar({
                 {sec.is_triage ? (
                   <Badge aria-label={`${badgeText} decisions`}>{badgeText}</Badge>
                 ) : (
-                  <Badge isRead aria-label={`${badgeText} items`}>{badgeText}</Badge>
+                  <ReferenceBadge sectionId={sec.id} />
                 )}
                 {isCleared && (
                   <span className="pf-v6-screen-reader" aria-live="polite">

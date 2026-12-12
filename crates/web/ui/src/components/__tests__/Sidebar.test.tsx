@@ -1,4 +1,4 @@
-import { decidedRow, recordedContextItem, recordedDefaultTarget, recordedDropIn, recordedGeneratedTimer, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
+import { decidedRow, recordedDefaultTarget, recordedDropIn, recordedGeneratedTimer, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   act,
@@ -251,7 +251,9 @@ describe("Sidebar", () => {
     const sections = MOCK_GROUPS.flatMap((g) => g.sections);
     for (const sec of sections) {
       const link = within(nav).getByRole("link", {
-        name: new RegExp(`^${sec.label.replace(/[&]/g, "\\$&")} `),
+        // A triage entry's name continues with its count; a reference
+        // entry's badge has none.
+        name: new RegExp(`^${sec.label.replace(/[&]/g, "\\$&")}( |$)`),
       });
       link.focus();
       expect(link).toHaveFocus();
@@ -856,68 +858,6 @@ describe("Sidebar", () => {
     expect(button?.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("counts subsection items when top-level items is empty", () => {
-    const sectionsWithSubsections: ReferenceSection[] = [
-      {
-        id: "network",
-        display_name: "Network",
-        items: [],
-        subsections: [
-          {
-            id: "network_interfaces",
-            display_name: "Network Interfaces",
-            items: [
-              {
-                ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
-                id: "eth0",
-                title: "eth0",
-                subtitle: null,
-                detail: null,
-                searchable_text: "eth0",
-              },
-              {
-                ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
-                id: "eth1",
-                title: "eth1",
-                subtitle: null,
-                detail: null,
-                searchable_text: "eth1",
-              },
-            ],
-          },
-          {
-            id: "firewall",
-            display_name: "Firewall",
-            items: [
-              {
-                ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
-                id: "rule1",
-                title: "rule1",
-                subtitle: null,
-                detail: null,
-                searchable_text: "rule1",
-              },
-            ],
-          },
-        ],
-      },
-    ];
-
-    render(
-      <Sidebar
-        activeSection="packages"
-        onSelect={vi.fn()}
-        stats={MOCK_STATS}
-        sections={sectionsWithSubsections}
-        health={MOCK_HEALTH}
-        groups={MOCK_GROUPS}
-      />,
-    );
-
-    // Network section should show "3" (2 + 1 subsection items)
-    expect(screen.getByText("3")).toBeInTheDocument();
-  });
-
   describe("keyboard navigation", () => {
     it("auto-expands collapsed group when activeSection changes to its child", () => {
       // Start with system-config collapsed
@@ -1114,11 +1054,46 @@ describe("Sidebar", () => {
       );
 
       // Reference section badges should have pf-m-read class (grey/read state)
-      const referenceBadges = screen.getAllByLabelText("0 items");
+      const referenceBadges = screen.getAllByTestId(/^reference-badge-/);
       expect(referenceBadges.length).toBeGreaterThan(0);
       referenceBadges.forEach((badge) => {
         expect(badge).toHaveClass("pf-m-read");
       });
+    });
+
+    // A reference section is not a work queue, so its badge carries no
+    // count (refine UX convergence spec, badge differentiation): a number
+    // there reads as outstanding work. With nothing shown, nothing is
+    // announced either.
+    it("shows no count on a reference badge, singleton or grouped", () => {
+      // Contents are not read for a reference badge, only their number.
+      const three = [{}, {}, {}] as unknown as ReferenceSection["items"];
+      const sectionsWithItems: ReferenceSection[] = [
+        ...MOCK_SECTIONS.map((s) =>
+          s.id === "network" ? { ...s, items: three } : s,
+        ),
+        { id: "secrets", display_name: "Secrets", items: three },
+      ];
+      render(
+        <Sidebar
+          activeSection="packages"
+          onSelect={vi.fn()}
+          stats={MOCK_STATS}
+          sections={sectionsWithItems}
+          health={MOCK_HEALTH}
+          viewData={MOCK_VIEW_DATA}
+          // Network is a singleton; Secrets & Subscription has two sections
+          groups={MOCK_GROUPS}
+        />,
+      );
+
+      for (const id of ["network", "secrets", "subscription"]) {
+        const badge = screen.getByTestId(`reference-badge-${id}`);
+        expect(badge).toHaveClass("pf-m-read");
+        expect(badge).toHaveTextContent(/^$/);
+        expect(badge).toHaveAttribute("aria-hidden", "true");
+      }
+      expect(screen.queryByLabelText(/\d+ items$/)).not.toBeInTheDocument();
     });
 
     it("uses correct aria-labels for triage sections", () => {
@@ -1152,9 +1127,9 @@ describe("Sidebar", () => {
         />,
       );
 
-      // Reference badges: "{count} items"
-      const itemBadges = screen.getAllByLabelText("0 items");
-      expect(itemBadges.length).toBeGreaterThan(0);
+      // Reference badges carry no count, so no "{count} items" name
+      expect(screen.queryByLabelText(/\d+ items$/)).not.toBeInTheDocument();
+      expect(screen.getAllByTestId(/^reference-badge-/).length).toBeGreaterThan(0);
     });
 
     it("shows cleared-state '0' badge with aria-live for triage sections", () => {
@@ -1223,9 +1198,8 @@ describe("Sidebar", () => {
         />,
       );
 
-      // Reference sections with 0 items should exist
-      const zeroBadges = screen.getAllByLabelText("0 items");
-      expect(zeroBadges.length).toBeGreaterThan(0);
+      // Reference sections should exist
+      expect(screen.getAllByTestId(/^reference-badge-/).length).toBeGreaterThan(0);
 
       // Should NOT have aria-live announcement for reference sections
       // (Network, Storage, Kernel & Boot, etc. are all reference sections)

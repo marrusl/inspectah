@@ -199,7 +199,7 @@ test.describe("Accessibility: the disposition control", () => {
   });
 
   test("a reference row's advisory list", async ({ page }) => {
-    await open(page, /^Storage /);
+    await open(page, /^Storage$/);
     const row = page.getByTestId("context-item-advisory-/var/lib/appone");
     await expect(row.getByRole("list", { name: "Advisories" })).toBeVisible();
     await expectNoAxeViolations(page, undefined, AXE_EXCLUDE_RULES);
