@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **Stock network-scripts files are no longer listed as connections**: the Network section's connections list showed RHEL's stock `readme-ifcfg-rh.txt` and `route-*` files from `/etc/sysconfig/network-scripts` next to real profiles. Only `ifcfg-*` files there count as connections now; `route-*` files stay in the static routes list.
+- **Stock network-scripts files are no longer listed as connections**: the Network section's connections list showed RHEL's stock `readme-ifcfg-rh.txt` and `route-*` files from `/etc/sysconfig/network-scripts` next to real profiles. Only `ifcfg-*` files there count as connections now, leaving out backups NetworkManager ignores, such as `ifcfg-eth0.bak` and `ifcfg-eth0~`; `route-*` files stay in the static routes list.
 - **A FIFO in a tmpfiles.d directory no longer hangs the scan**: the tmpfiles.d reader now opens only regular files, as the unit file reader already did.
 - **Ctrl-C always stops `inspectah refine`**: a browser or client holding a half-sent request could keep the server from exiting, and every Ctrl-C after the first was ignored. The first Ctrl-C now waits at most 5 seconds for open requests and then exits; a second Ctrl-C exits at once.
 - **The host's timezone reaches the image**: the Containerfile now links `/etc/localtime` to the host's zone, such as `America/Chicago`, so a migrated host no longer silently runs at the base image's UTC. A host on UTC gets no line. The audit report and refine's Kernel & Boot section show the zone the image gets.

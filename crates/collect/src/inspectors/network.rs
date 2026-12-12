@@ -143,6 +143,22 @@ const NETWORK_SCRIPTS_DIR: &str = "/etc/sysconfig/network-scripts";
 /// the stock `readme-ifcfg-rh.txt`, which is documentation.
 const IFCFG_PREFIX: &str = "ifcfg-";
 
+/// Backup suffixes NetworkManager's ifcfg-rh plugin ignores, so an
+/// `ifcfg-*` file ending in one is not a connection profile. From
+/// `utils_should_ignore_file` in NetworkManager's `nms-ifcfg-rh-utils.c`;
+/// its rpm temporary-file pattern is left out.
+const IFCFG_IGNORED_SUFFIXES: [&str; 7] = [
+    ".bak", "~", ".orig", ".rej", ".rpmnew", ".augnew", ".augtmp",
+];
+
+/// Whether a file in [`NETWORK_SCRIPTS_DIR`] is a connection profile.
+fn is_ifcfg_profile(name: &str) -> bool {
+    name.starts_with(IFCFG_PREFIX)
+        && !IFCFG_IGNORED_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
 /// Scans NM system-connections and legacy network-scripts directories for
 /// connection profile files.
 fn collect_nm_connections(
@@ -181,7 +197,7 @@ fn collect_nm_connections(
             if name.starts_with('.') {
                 continue;
             }
-            if *subdir == NETWORK_SCRIPTS_DIR && !name.starts_with(IFCFG_PREFIX) {
+            if *subdir == NETWORK_SCRIPTS_DIR && !is_ifcfg_profile(name) {
                 continue;
             }
             let path = format!("{subdir}/{name}");
@@ -1037,15 +1053,25 @@ mod tests {
     }
 
     /// The same stock network-scripts listing: only `ifcfg-*` files are
-    /// connection profiles. The README is documentation and `route-*`
-    /// files are static routes, so neither is read as a connection.
+    /// connection profiles. The README is documentation, `route-*` files
+    /// are static routes, and backups NetworkManager ignores are stale, so
+    /// none of them is read as a connection.
     #[test]
     fn nm_connections_keep_only_ifcfg_files_in_network_scripts() {
-        let exec = MockExecutor::new()
-            .with_dir(
-                "/etc/sysconfig/network-scripts",
-                vec!["ifcfg-eth1", "readme-ifcfg-rh.txt", "route-eth0"],
-            )
+        let backups: Vec<String> = IFCFG_IGNORED_SUFFIXES
+            .iter()
+            .map(|suffix| format!("ifcfg-eth1{suffix}"))
+            .collect();
+        let mut listing = vec!["ifcfg-eth1", "readme-ifcfg-rh.txt", "route-eth0"];
+        listing.extend(backups.iter().map(String::as_str));
+        let mut exec = MockExecutor::new().with_dir("/etc/sysconfig/network-scripts", listing);
+        for backup in &backups {
+            exec = exec.with_file(
+                &format!("/etc/sysconfig/network-scripts/{backup}"),
+                "DEVICE=eth1\nBOOTPROTO=none\n",
+            );
+        }
+        let exec = exec
             .with_file(
                 "/etc/sysconfig/network-scripts/ifcfg-eth1",
                 "DEVICE=eth1\nBOOTPROTO=dhcp\n",
