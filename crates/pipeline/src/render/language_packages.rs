@@ -539,7 +539,7 @@ fn render_npm_global_item(item: &NonRpmItem) -> Vec<String> {
         if item.has_c_extensions {
             lines.push(
                 "# WARNING: environment contains native addons, \
-                 build tools (gcc, node-gyp) may be needed"
+                 so build tools (gcc, node-gyp) may be needed"
                     .into(),
             );
         }

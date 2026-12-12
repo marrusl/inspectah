@@ -63,6 +63,10 @@ fn gate_b_verify_base() {
 /// generated text.
 const EM_DASH: char = '\u{2014}';
 
+/// HTML character references that a browser displays as an em dash, so
+/// the HTML report would show one even though the raw text has none.
+const EM_DASH_ENTITIES: [&str; 3] = ["&mdash;", "&#8212;", "&#x2014;"];
+
 /// Generated text carries no em dash: the Containerfile and the audit
 /// report, Markdown and HTML, rendered from the gate B export. Text the
 /// host itself wrote is not generated, so the check reads lines the
@@ -72,7 +76,13 @@ fn gate_b_generated_text_has_no_em_dash() {
     let dir = export();
     for name in ["Containerfile", "audit-report.md", "audit-report.html"] {
         let text = read(&dir, name);
-        let hits: Vec<&str> = text.lines().filter(|l| l.contains(EM_DASH)).collect();
+        let hits: Vec<&str> = text
+            .lines()
+            .filter(|l| {
+                let lower = l.to_ascii_lowercase();
+                l.contains(EM_DASH) || EM_DASH_ENTITIES.iter().any(|e| lower.contains(e))
+            })
+            .collect();
         assert!(
             hits.is_empty(),
             "{name} has an em dash:\n{}",
