@@ -41,15 +41,24 @@ pub(crate) const USRMERGE_LEGACY_PREFIXES: &[&str] = &["/lib/", "/lib64/", "/bin
 /// needs the full unfiltered set to diff against.
 ///
 /// Reused by Task 3 (extended /etc walk).
+///
+/// A failed query yields an empty set; a caller that must not read that
+/// as "nothing is owned" uses [`try_build_rpm_owned_set`].
 pub fn build_rpm_owned_set(exec: &dyn Executor) -> HashSet<String> {
+    try_build_rpm_owned_set(exec).unwrap_or_default()
+}
+
+/// As [`build_rpm_owned_set`], but `None` when the `rpm` query fails, so
+/// "ownership is unknown" stays apart from "no file is owned".
+pub fn try_build_rpm_owned_set(exec: &dyn Executor) -> Option<HashSet<String>> {
     let result = exec.run(
         "rpm",
         &["--query", "--all", "--qf", OWNED_PATHS_QUERY_FORMAT],
     );
-    let mut owned = HashSet::new();
     if result.exit_code != 0 {
-        return owned;
+        return None;
     }
+    let mut owned = HashSet::new();
     for line in result.stdout.lines() {
         // The whole line is the path. Do not split on whitespace and do
         // not trim: both would corrupt paths that legally contain spaces.
@@ -65,7 +74,7 @@ pub fn build_rpm_owned_set(exec: &dyn Executor) -> HashSet<String> {
         }
         owned.insert(normalized);
     }
-    owned
+    Some(owned)
 }
 
 fn normalize_path(path: &str) -> String {

@@ -67,6 +67,13 @@ const SECRET_PATTERNS: &[&str] = &[
     "REDIS_URL",
 ];
 
+/// Why the ELF walk did not run on a host with `readelf`: the RPM file
+/// list could not be read, and without it every RPM-installed program
+/// under the scan roots would be reported as hand-installed.
+const ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not be read, so the ELF binary scan was skipped. \
+     Hand-installed (non-RPM) compiled programs under the scan roots were not \
+     detected, because RPM-installed ones could not be told apart from them.";
+
 /// Scan roots for non-RPM software.
 const SCAN_ROOTS: &[&str] = &["/opt", "/srv", "/usr/local", "/var/www"];
 
@@ -129,7 +136,10 @@ impl Inspector for NonRpmInspector {
     ) -> Result<InspectorOutput, InspectorError> {
         // Wave 2 ordering contract: require rpm_state presence.
         // None means RPM inspector failed entirely.
-        // Some(_) means proceed — but we deliberately do NOT call any rpm_state methods.
+        // Some(_) means proceed. Ownership is not read from rpm_state: its
+        // `owned_paths` holds only `/etc`, so it cannot say whether RPM owns
+        // a file under `/opt` or `/usr/local`. The probes that need that ask
+        // `rpm` through the executor instead.
         if ctx.rpm_state.is_none() {
             return Err(InspectorError::Failed {
                 reason: "RPM state unavailable (non-RPM inspector requires RPM phase to complete)"
@@ -169,19 +179,37 @@ impl Inspector for NonRpmInspector {
             });
         }
 
+        // The ELF walk reads file content, so it needs RPM's file list
+        // first: an RPM-owned file is not non-RPM software, and is never
+        // opened (vendor agents under `/opt` object to being read).
+        let rpm_owned = if has_readelf {
+            crate::rpm_ownership::try_build_rpm_owned_set(exec)
+        } else {
+            None
+        };
+        if has_readelf && rpm_owned.is_none() {
+            warnings.push(Warning {
+                inspector: "non_rpm_software".to_string(),
+                message: ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING.to_string(),
+                ..Default::default()
+            });
+        }
+
         // Scan directories for ELF binaries.
         progress.emit(ProgressEvent::ProbeStarted {
             inspector: InspectorId::NonRpmSoftware,
             probe: ProbeId::ElfBinaries,
         });
         let pre = section.items.len();
-        scan_dirs(
-            exec,
-            &mut section,
-            has_readelf,
-            has_file,
-            &self.effective_roots,
-        );
+        if let Some(rpm_owned) = &rpm_owned {
+            scan_dirs(
+                exec,
+                &mut section,
+                rpm_owned,
+                has_file,
+                &self.effective_roots,
+            );
+        }
         let found = section.items.len() - pre;
         progress.emit(ProgressEvent::ProbeFinished {
             inspector: InspectorId::NonRpmSoftware,
@@ -513,11 +541,12 @@ fn is_elf_binary(exec: &dyn Executor, path: &str) -> bool {
     result.exit_code == 0 && result.stdout.contains("ELF")
 }
 
-/// Scan configured roots for ELF binaries and classify them.
+/// Scan configured roots for ELF binaries and classify them with
+/// `readelf`, skipping every file in `rpm_owned` (the paths RPM owns).
 fn scan_dirs(
     exec: &dyn Executor,
     section: &mut NonRpmSoftwareSection,
-    has_readelf: bool,
+    rpm_owned: &HashSet<String>,
     has_file: bool,
     roots: &[String],
 ) {
@@ -526,16 +555,20 @@ fn scan_dirs(
             continue; // silent skip if dir doesn't exist
         }
         let mut visited = HashSet::new();
-        walk_for_elf_binaries(
-            exec,
-            root,
-            section,
-            has_readelf,
-            has_file,
-            root,
-            &mut visited,
-        );
+        walk_for_elf_binaries(exec, root, section, rpm_owned, has_file, root, &mut visited);
     }
+}
+
+/// Whether RPM owns the file the walk reached at `path`, by the path as
+/// walked or as it resolves. RPM records a file as packaged, and the walk
+/// can reach it another way: through a symlinked directory, or as a link
+/// to it (a venv's `bin/python3` is a link to the system interpreter).
+/// Resolving reads links and nothing else; the file is not opened.
+fn rpm_owns_walked_file(exec: &dyn Executor, rpm_owned: &HashSet<String>, path: &str) -> bool {
+    rpm_owned.contains(path)
+        || exec
+            .resolve_final_target(Path::new(path))
+            .is_ok_and(|real| real.to_str().is_some_and(|real| rpm_owned.contains(real)))
 }
 
 /// Recursively walk a directory tree looking for ELF binaries.
@@ -543,7 +576,7 @@ fn walk_for_elf_binaries(
     exec: &dyn Executor,
     dir: &str,
     section: &mut NonRpmSoftwareSection,
-    has_readelf: bool,
+    rpm_owned: &HashSet<String>,
     has_file: bool,
     scan_root: &str,
     visited: &mut HashSet<String>,
@@ -565,14 +598,14 @@ fn walk_for_elf_binaries(
                 continue;
             }
             walk_for_elf_binaries(
-                exec,
-                &child,
-                section,
-                has_readelf,
-                has_file,
-                scan_root,
-                visited,
+                exec, &child, section, rpm_owned, has_file, scan_root, visited,
             );
+            continue;
+        }
+
+        // An RPM-owned file is neither reported nor read, so this comes
+        // before the magic check opens it.
+        if rpm_owns_walked_file(exec, rpm_owned, &child) {
             continue;
         }
 
@@ -585,7 +618,7 @@ fn walk_for_elf_binaries(
         // Try to classify as ELF binary.
         let rel_path = child.trim_start_matches('/').to_string();
 
-        if has_readelf && let Some(bc) = classify_binary(exec, &child) {
+        if let Some(bc) = classify_binary(exec, &child) {
             let version = extract_version(exec, &child);
             section.items.push(NonRpmItem {
                 path: rel_path,
@@ -2920,7 +2953,13 @@ mod tests {
             env_files: Vec::new(),
         };
 
-        scan_dirs(&exec, &mut section, true, true, &["/opt/app".to_string()]);
+        scan_dirs(
+            &exec,
+            &mut section,
+            &HashSet::new(),
+            true,
+            &["/opt/app".to_string()],
+        );
 
         let spawned: Vec<String> = exec
             .command_log()
@@ -2980,7 +3019,7 @@ mod tests {
         scan_dirs(
             &exec,
             &mut section,
-            true,
+            &HashSet::new(),
             true,
             &["/opt/vendor".to_string()],
         );
@@ -3021,7 +3060,13 @@ mod tests {
             env_files: Vec::new(),
         };
 
-        scan_dirs(&exec, &mut section, true, true, &["/opt/app".to_string()]);
+        scan_dirs(
+            &exec,
+            &mut section,
+            &HashSet::new(),
+            true,
+            &["/opt/app".to_string()],
+        );
 
         let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
         assert_eq!(paths, vec!["opt/app/current"]);
@@ -3033,6 +3078,137 @@ mod tests {
                 .any(|c| c.contains("/opt/app/gone")),
             "{:?}",
             exec.command_log()
+        );
+    }
+
+    // ---- RPM ownership in the ELF walk ----
+
+    /// The `MockExecutor` key of the owned-set query, built from the
+    /// constant the collector uses.
+    fn owned_set_command_key() -> String {
+        format!(
+            "rpm --query --all --qf {}",
+            crate::rpm_ownership::OWNED_PATHS_QUERY_FORMAT
+        )
+    }
+
+    /// A host with `readelf`, whose scan roots hold an RPM-installed agent
+    /// under `/opt/vendor` (also reachable through the `/opt/app/current`
+    /// directory link), an unowned ELF file, and a link to the RPM-owned
+    /// system interpreter, as a venv's `bin/python3` is.
+    fn elf_ownership_mock(owned_query: ExecResult) -> MockExecutor {
+        MockExecutor::new()
+            .with_command("readelf --version", ok("GNU readelf version 2.40\n"))
+            .with_command("file --version", ok("file-5.39\n"))
+            .with_command(&owned_set_command_key(), owned_query)
+            .with_dir("/opt", vec!["app", "probe", "vendor"])
+            .with_dir("/opt/app", vec!["current"])
+            .with_dir("/opt/app/current", vec!["agent"])
+            .with_link("/opt/app/current", "/opt/vendor/bin")
+            .with_dir("/opt/vendor", vec!["bin"])
+            .with_dir("/opt/vendor/bin", vec!["agent"])
+            .with_file_bytes("/opt/vendor/bin/agent", ELF_HEAD)
+            .with_dir("/opt/probe", vec!["bin"])
+            .with_dir("/opt/probe/bin", vec!["tool", "python3"])
+            .with_file_bytes("/opt/probe/bin/tool", ELF_HEAD)
+            .with_link("/opt/probe/bin/python3", "/usr/bin/python3.9")
+            .with_file_bytes("/usr/bin/python3.9", ELF_HEAD)
+            .with_command("readelf -S /opt/probe/bin/tool", ok(readelf_c_fixture()))
+            .with_command(
+                "readelf -d /opt/probe/bin/tool",
+                ok(readelf_dynamic_linked_fixture()),
+            )
+    }
+
+    fn inspect_elf_ownership(exec: &MockExecutor) -> InspectorOutput {
+        let rpm_state = empty_rpm_state();
+        let source = test_source_system();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            rpm_state: Some(&rpm_state),
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        NonRpmInspector::with_roots(vec!["/opt".to_string()])
+            .inspect(&ctx, &NullProgress)
+            .expect("the inspector completes")
+    }
+
+    fn item_paths(output: &InspectorOutput) -> Vec<String> {
+        match &output.section {
+            SectionData::NonRpmSoftware(section) => {
+                section.items.iter().map(|i| i.path.clone()).collect()
+            }
+            other => panic!("expected NonRpmSoftware, got {other:?}"),
+        }
+    }
+
+    /// Whether the scan touched `path`: opened it, or named it in any
+    /// command (`readelf`, `file` or `strings`).
+    fn touched(exec: &MockExecutor, path: &str) -> bool {
+        exec.was_read(path) || exec.command_log().iter().any(|c| c.contains(path))
+    }
+
+    /// An RPM-owned ELF file is neither reported nor opened, by the path
+    /// RPM recorded or through a directory link to it, and a link to an
+    /// RPM-owned file is skipped too. The unowned ELF file beside them is
+    /// still classified.
+    #[test]
+    fn elf_walk_skips_rpm_owned_files_without_reading_them() {
+        let exec = elf_ownership_mock(ok("/opt/vendor\n/opt/vendor/bin\n\
+             /opt/vendor/bin/agent\n/usr/bin/python3.9\n"));
+
+        let output = inspect_elf_ownership(&exec);
+
+        assert_eq!(item_paths(&output), vec!["opt/probe/bin/tool"]);
+        for path in [
+            "/opt/vendor/bin/agent",
+            "/opt/app/current/agent",
+            "/opt/probe/bin/python3",
+            "/usr/bin/python3.9",
+        ] {
+            assert!(
+                !touched(&exec, path),
+                "{path} was read or named in a command: {:?} {:?}",
+                exec.read_log(),
+                exec.command_log()
+            );
+        }
+        assert!(touched(&exec, "/opt/probe/bin/tool"));
+        assert!(
+            !output
+                .warnings
+                .iter()
+                .any(|w| w.message == ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING)
+        );
+    }
+
+    /// With the RPM file list unreadable, the walk does not run: nothing
+    /// is reported as non-RPM on a guess, nothing is opened, and a warning
+    /// says the scan was skipped.
+    #[test]
+    fn elf_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
+        let exec = elf_ownership_mock(ExecResult {
+            exit_code: 1,
+            stderr: "error: rpmdb open failed\n".to_string(),
+            ..Default::default()
+        });
+
+        let output = inspect_elf_ownership(&exec);
+
+        assert!(item_paths(&output).is_empty(), "{:?}", item_paths(&output));
+        for path in ["/opt/vendor/bin/agent", "/opt/probe/bin/tool"] {
+            assert!(!touched(&exec, path), "{path} was touched");
+        }
+        assert!(
+            output
+                .warnings
+                .iter()
+                .any(|w| w.message == ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING),
+            "{:?}",
+            output.warnings
         );
     }
 
@@ -5874,7 +6050,7 @@ mod tests {
             &exec,
             "/opt",
             &mut section,
-            false,
+            &HashSet::new(),
             true,
             "/opt",
             &mut visited,
@@ -5920,7 +6096,7 @@ mod tests {
             &exec,
             "/opt",
             &mut section,
-            false,
+            &HashSet::new(),
             true,
             "/opt",
             &mut visited,

@@ -61,6 +61,16 @@ fn full_mock() -> MockExecutor {
                 ..Default::default()
             },
         )
+        // The RPM file list the ELF walk checks ownership against; the
+        // Go binary is not on it.
+        .with_command(
+            "rpm --query --all --qf [%{FILENAMES}\\n]",
+            ExecResult {
+                stdout: "/usr/bin/bash\n".into(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        )
         // /opt has a Go binary
         .with_dir("/opt", vec!["myapp"])
         .with_dir("/opt/myapp", vec!["bin", ".env", ".git"])

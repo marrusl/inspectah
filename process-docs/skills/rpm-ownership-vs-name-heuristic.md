@@ -25,3 +25,33 @@ under `/opt`, `/srv`, `/usr/local`, or system site-packages. Use
 - `crates/collect/src/inspectors/nonrpm.rs` — pip RPM filtering
 - `crates/collect/src/inspectors/nonrpm.rs` — unmanaged file RPM
   exclusion (also uses `rpm -qf`)
+- `crates/collect/src/inspectors/nonrpm.rs`: the always-on ELF walk
+  (owned set, below)
+
+## The ELF walk uses the owned set, not `rpm -qf`
+
+The ELF walk visits every file under its roots, so a per-file `rpm -qf`
+would cost a process per file. It builds the full owned set once with
+`rpm_ownership::try_build_rpm_owned_set` (one `rpm` call) in `inspect()`
+and passes it down. Three rules:
+
+- **Check before any read.** The ownership test runs before the magic
+  check, so an RPM-owned file is never opened, and `readelf` and
+  `strings` never run on it. EDR agents under `/opt` object to being read.
+- **Match the path as walked or as it resolves.** RPM records a file as
+  packaged; the walk can reach it through a symlinked directory or as a
+  link to it (a venv's `bin/python3` links to the RPM-owned system
+  interpreter). `resolve_final_target` reads links only and opens nothing.
+- **`None` is not an empty set.** `build_rpm_owned_set` returns an empty
+  set when the query fails, which would read as "nothing is owned" and
+  report every vendor binary. The ELF walk uses the `Option` form and
+  skips itself with a warning when ownership is unknown.
+
+Ownership is per file: a file an RPM's scriptlet generated inside an
+RPM-owned directory is not owned and is still reported.
+
+The inspector does not read ownership from `RpmState` because its
+`owned_paths` holds only `/etc` (above). That is the whole reason behind
+the old "deliberately do NOT call any rpm_state methods" comment; no
+layering rule keeps the inspector from asking `rpm` through the executor,
+and its pip, gem and unmanaged probes already do.
