@@ -23,6 +23,7 @@ import {
   redo,
   markViewed,
   exportTarball,
+  dispositionFilename,
 } from "../client";
 
 // --- Test fixtures ---
@@ -523,5 +524,58 @@ describe("error handling", () => {
     expect(err).toBeInstanceOf(Error);
     expect(err.name).toBe("ApiError");
     expect(err.message).toBe("not found");
+  });
+});
+
+describe("dispositionFilename", () => {
+  it.each<[string, string | null, string | null]>([
+    ["no header", null, null],
+    ["quoted", 'attachment; filename="host.tar.gz"', "host.tar.gz"],
+    ["unquoted", "attachment; filename=host.tar.gz", "host.tar.gz"],
+    ["uppercase parameter name", 'attachment; FILENAME="host.tar.gz"', "host.tar.gz"],
+    ["spaces around =", 'attachment; filename = "host.tar.gz" ', "host.tar.gz"],
+    ["a parameter that only ends in filename", 'attachment; xfilename="evil.sh"', null],
+    [
+      "the real parameter after a lookalike",
+      'attachment; xfilename="evil.sh"; filename="host.tar.gz"',
+      "host.tar.gz",
+    ],
+    [
+      "a quoted value holding ; and a lookalike",
+      'attachment; note="a; filename=evil.sh"; filename="host.tar.gz"',
+      "host.tar.gz",
+    ],
+    ["escaped quote in a quoted value", 'attachment; filename="a\\"b.tar.gz"', 'a"b.tar.gz'],
+    ["RFC 5987 UTF-8", "attachment; filename*=UTF-8''h%C3%B6st.tar.gz", "höst.tar.gz"],
+    ["RFC 5987 charset in lowercase", "attachment; filename*=utf-8'en'host.tar.gz", "host.tar.gz"],
+    ["RFC 5987 ISO-8859-1", "attachment; filename*=ISO-8859-1''h%F6st.tar.gz", "höst.tar.gz"],
+    [
+      "filename* preferred over filename",
+      "attachment; filename=\"plain.tar.gz\"; filename*=UTF-8''star.tar.gz",
+      "star.tar.gz",
+    ],
+    [
+      "filename when filename* cannot be decoded",
+      "attachment; filename*=UTF-8''bad%E0.tar.gz; filename=\"plain.tar.gz\"",
+      "plain.tar.gz",
+    ],
+    [
+      "filename when filename* names an unknown charset",
+      "attachment; filename*=KOI8-R''x.tar.gz; filename=plain.tar.gz",
+      "plain.tar.gz",
+    ],
+    ["path components stripped", 'attachment; filename="../../odd/host.tar.gz"', "host.tar.gz"],
+    ["backslash path stripped", 'attachment; filename="..\\\\odd\\\\host.tar.gz"', "host.tar.gz"],
+    [
+      "encoded path in filename*",
+      "attachment; filename*=UTF-8''..%2F..%2Fhost.tar.gz",
+      "host.tar.gz",
+    ],
+    ["leading dots stripped", 'attachment; filename=".host.tar.gz"', "host.tar.gz"],
+    ["nothing safe left", 'attachment; filename="../.."', null],
+    ["empty value", 'attachment; filename=""', null],
+    ["control characters dropped", "attachment; filename*=UTF-8''ho%0Ast.tar.gz", "host.tar.gz"],
+  ])("%s", (_name, header, expected) => {
+    expect(dispositionFilename(header)).toBe(expected);
   });
 });

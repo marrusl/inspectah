@@ -156,15 +156,90 @@ export interface ExportResult {
   warnings: ExportWarning[];
   /**
    * The server's download name from `Content-Disposition`,
-   * `inspectah-<hostname>-refined.tar.gz`; `null` when it sent none.
+   * `inspectah-<hostname>-refined.tar.gz`, as a bare file name; `null`
+   * when it sent none, or none that is safe to save under.
    */
   filename: string | null;
 }
 
-/** The `filename` parameter of a `Content-Disposition` value, or `null`. */
-function dispositionFilename(header: string | null): string | null {
-  const match = header?.match(/filename="([^"]+)"|filename=([^";\s]+)/);
-  return match ? (match[1] ?? match[2]) : null;
+/**
+ * One `; name=value` parameter (RFC 6266): a token name, then a quoted
+ * string with backslash escapes or a bare value up to the next `;`.
+ * Sticky, so a quoted value is consumed whole and a `;` or a lookalike
+ * name inside it is never read as a parameter.
+ */
+const DISPOSITION_PARAM =
+  /\s*;\s*([^\s=;]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/y;
+
+/** `charset'language'percent-encoded` (RFC 5987), the `filename*` value. */
+const EXT_VALUE = /^([^']*)'[^']*'(.*)$/;
+
+/** Decode a `filename*` value; `null` for a charset or encoding it cannot read. */
+function decodeExtValue(value: string): string | null {
+  const match = EXT_VALUE.exec(value);
+  if (!match) return null;
+  const [, charset, encoded] = match;
+  try {
+    switch (charset.toLowerCase()) {
+      case "utf-8":
+        return decodeURIComponent(encoded);
+      case "iso-8859-1":
+        // Each %XX is one byte, and each byte one code point.
+        return encoded.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        );
+      default:
+        return null;
+    }
+  } catch {
+    // A malformed UTF-8 sequence (URIError): treated like an unknown
+    // charset, so the plain `filename` gets its turn.
+    return null;
+  }
+}
+
+/**
+ * The last path component, without leading dots or control characters:
+ * `a.download` gets a plain name and never a path or a dotfile.
+ */
+function safeBasename(name: string): string {
+  const last = name.split(/[\\/]/).pop() ?? "";
+  return last
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/^[.\s]+/, "")
+    .trim();
+}
+
+/**
+ * The download name a `Content-Disposition` value gives, reduced to a safe
+ * basename, or `null` when it gives none that survives. Parameter names are
+ * case-insensitive, and `filename*` is preferred over `filename` (RFC 6266
+ * section 4.3).
+ */
+export function dispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const params = new Map<string, string>();
+  DISPOSITION_PARAM.lastIndex = header.search(/;|$/);
+  let match: RegExpExecArray | null;
+  while ((match = DISPOSITION_PARAM.exec(header)) !== null) {
+    const name = match[1].toLowerCase();
+    const value =
+      match[2] !== undefined
+        ? match[2].replace(/\\(.)/g, "$1")
+        : match[3].trim();
+    // The first occurrence wins, as a repeated parameter is invalid.
+    if (!params.has(name)) params.set(name, value);
+  }
+  const extended = params.get("filename*");
+  const candidates = [
+    extended !== undefined ? decodeExtValue(extended) : null,
+    params.get("filename") ?? null,
+  ];
+  for (const candidate of candidates) {
+    const safe = candidate === null ? "" : safeBasename(candidate);
+    if (safe) return safe;
+  }
+  return null;
 }
 
 export async function exportTarball(
