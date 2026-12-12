@@ -123,11 +123,14 @@ pub fn language_package_lines(snap: &InspectionSnapshot) -> Vec<String> {
     lines
 }
 
-/// Collect RPM package names (without arch suffix) the image has: the
-/// host's added packages and the base image's own.
+/// Collect RPM package names the image has: the host's added packages and
+/// the base image's own.
 ///
 /// A runtime the base image ships is never an added package, so checking
 /// `packages_added` alone reports it missing above steps that use it.
+/// Both lists hold bare `%{NAME}` values (the arch is its own field), so
+/// a name is taken whole: `python3.11` is a different package from
+/// `python3`.
 fn collect_rpm_names(snap: &InspectionSnapshot) -> Vec<String> {
     let rpm = match &snap.rpm {
         Some(r) => r,
@@ -135,13 +138,7 @@ fn collect_rpm_names(snap: &InspectionSnapshot) -> Vec<String> {
     };
     rpm.packages_added
         .iter()
-        .map(|p| {
-            // Strip .arch suffix to get bare name for matching.
-            p.name
-                .rsplit_once('.')
-                .map_or(p.name.as_str(), |(name, _)| name)
-                .to_string()
-        })
+        .map(|p| p.name.clone())
         .chain(rpm.baseline_package_names.iter().flatten().cloned())
         .collect()
 }
@@ -149,6 +146,12 @@ fn collect_rpm_names(snap: &InspectionSnapshot) -> Vec<String> {
 /// Check if a runtime package is present in the RPM list.
 fn has_runtime(rpm_names: &[String], runtime: &str) -> bool {
     rpm_names.iter().any(|n| n == runtime)
+}
+
+/// The comment above a language section whose runtime package the image
+/// does not have.
+fn missing_runtime_warning(runtime: &str) -> String {
+    format!("# WARNING: {runtime} not found in RPM package list. Add it before this section.")
 }
 
 /// Format a pinned package list: `pkg1==ver1 pkg2==ver2`.
@@ -217,10 +220,7 @@ fn render_pip_section(items: &[&NonRpmItem], rpm_names: &[String]) -> Vec<String
     let mut lines = Vec::new();
 
     if !has_runtime(rpm_names, RUNTIME_PYTHON) && !rpm_names.is_empty() {
-        lines.push(format!(
-            "# WARNING: {RUNTIME_PYTHON} not found in RPM package list \
-             — add it before this section"
-        ));
+        lines.push(missing_runtime_warning(RUNTIME_PYTHON));
     }
 
     for item in items {
@@ -357,10 +357,7 @@ fn render_npm_section(items: &[&NonRpmItem], rpm_names: &[String]) -> Vec<String
     let mut lines = Vec::new();
 
     if !has_runtime(rpm_names, RUNTIME_NODEJS) && !rpm_names.is_empty() {
-        lines.push(format!(
-            "# WARNING: {RUNTIME_NODEJS} not found in RPM package list \
-             — add it before this section"
-        ));
+        lines.push(missing_runtime_warning(RUNTIME_NODEJS));
     }
 
     for item in items {
@@ -475,10 +472,7 @@ fn render_npm_global_section(items: &[&NonRpmItem], rpm_names: &[String]) -> Vec
     let mut lines = Vec::new();
 
     if !has_runtime(rpm_names, RUNTIME_NODEJS) && !rpm_names.is_empty() {
-        lines.push(format!(
-            "# WARNING: {RUNTIME_NODEJS} not found in RPM package list \
-             — add it before this section"
-        ));
+        lines.push(missing_runtime_warning(RUNTIME_NODEJS));
     }
 
     for item in items {
@@ -566,10 +560,7 @@ fn render_gem_section(items: &[&NonRpmItem], rpm_names: &[String]) -> Vec<String
     let mut lines = Vec::new();
 
     if !has_runtime(rpm_names, RUNTIME_RUBYGEMS) && !rpm_names.is_empty() {
-        lines.push(format!(
-            "# WARNING: {RUNTIME_RUBYGEMS} not found in RPM package list \
-             — add it before this section"
-        ));
+        lines.push(missing_runtime_warning(RUNTIME_RUBYGEMS));
     }
 
     for item in items {
@@ -1547,11 +1538,33 @@ mod tests {
             &["httpd"], // some RPM but not python3
         );
         let lines = language_package_lines(&snap);
-        let output = lines.join("\n");
 
         assert!(
-            output.contains("WARNING: python3 not found in RPM package list"),
-            "must warn about missing python3: {output}"
+            lines.iter().any(|l| l
+                == "# WARNING: python3 not found in RPM package list. \
+                    Add it before this section."),
+            "must warn about missing python3: {lines:#?}"
+        );
+    }
+
+    /// A package name is taken whole: `python3.11` is not `python3`, so
+    /// it does not hide a missing python3. Names carry no arch suffix.
+    #[test]
+    fn a_dotted_package_name_is_not_read_as_its_prefix() {
+        let snap = test_snap(
+            vec![pip_venv_item(
+                "/opt/myapp/venv",
+                HIGH_CONFIDENCE,
+                true,
+                vec![("flask", "2.3.3")],
+            )],
+            &["python3.11", "httpd"],
+        );
+        let output = language_package_lines(&snap).join("\n");
+
+        assert!(
+            output.contains("WARNING: python3 not found"),
+            "python3.11 must not stand in for python3: {output}"
         );
     }
 
