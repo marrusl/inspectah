@@ -20,6 +20,14 @@ export interface UploadMatchResult {
   status: "matched" | "unmatched";
 }
 
+/** One batch file the server refused, or that never reached it. */
+export interface BatchUploadFailure {
+  packageName: string;
+  file: File;
+  /** What failed: the server's reason and status, or the fetch error. */
+  message: string;
+}
+
 interface BatchMatchResult {
   matched: Array<{ packageName: string; file: File }>;
   unmatched: File[];
@@ -45,8 +53,13 @@ export interface UseRpmUploadResult {
   needsUploadCount: number;
   /** Match multiple files to registered packages by name prefix. */
   batchMatch: (files: File[]) => BatchMatchResult;
-  /** Apply a batch match result — upload all matched files via backend. */
-  applyBatchMatch: (matched: BatchMatchResult["matched"]) => Promise<void>;
+  /**
+   * Upload every matched file via the backend, in order. A refused file
+   * does not stop the rest; the result lists the ones that failed.
+   */
+  applyBatchMatch: (
+    matched: BatchMatchResult["matched"],
+  ) => Promise<BatchUploadFailure[]>;
   /** Get names of packages that need RPM uploads. */
   needsUploadPackages: string[];
   /** Filenames that were uploaded but did not match any package. */
@@ -308,9 +321,16 @@ export function useRpmUpload(): UseRpmUploadResult {
 
   const applyBatchMatch = useCallback(
     async (matched: BatchMatchResult["matched"]) => {
+      const failures: BatchUploadFailure[] = [];
       for (const { packageName, file } of matched) {
-        await uploadRpm(packageName, file);
+        try {
+          await uploadRpm(packageName, file);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          failures.push({ packageName, file, message });
+        }
       }
+      return failures;
     },
     [uploadRpm],
   );

@@ -475,4 +475,51 @@ describe("useRpmUpload", () => {
       result.current.uploadRpm("nginx.x86_64", mockFile),
     ).rejects.toThrow("Upload failed (502): Bad Gateway");
   });
+
+  it("applyBatchMatch posts every file past a refusal and returns the failures", async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => matchedResponse })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 413,
+        statusText: "",
+        json: async () => ({ error: "failed to read stream" }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => matchedResponse });
+    const { result } = renderHook(() => useRpmUpload());
+    const a = new File(["rpm"], "a-1-1.el9.x86_64.rpm");
+    const b = new File(["rpm"], "b-1-1.el9.x86_64.rpm");
+    const c = new File(["rpm"], "c-1-1.el9.x86_64.rpm");
+    let failures: Awaited<ReturnType<typeof result.current.applyBatchMatch>> = [];
+    await act(async () => {
+      failures = await result.current.applyBatchMatch([
+        { packageName: "a.x86_64", file: a },
+        { packageName: "b.x86_64", file: b },
+        { packageName: "c.x86_64", file: c },
+      ]);
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(failures).toEqual([
+      {
+        packageName: "b.x86_64",
+        file: b,
+        message: "Upload failed (413): failed to read stream",
+      },
+    ]);
+  });
+
+  it("applyBatchMatch reports a request that never reached the server", async () => {
+    mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { result } = renderHook(() => useRpmUpload());
+    const a = new File(["rpm"], "a-1-1.el9.x86_64.rpm");
+    let failures: Awaited<ReturnType<typeof result.current.applyBatchMatch>> = [];
+    await act(async () => {
+      failures = await result.current.applyBatchMatch([
+        { packageName: "a.x86_64", file: a },
+      ]);
+    });
+    expect(failures).toEqual([
+      { packageName: "a.x86_64", file: a, message: "Failed to fetch" },
+    ]);
+  });
 });

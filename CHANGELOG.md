@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Reference sections no longer show a count in the refine sidebar**: Network, Storage, Secrets and Subscription carry a plain grey badge instead of a number, which read as work to do. Only sections with decisions show a count.
 - **The refine page has a top-level heading**: screen readers can now jump to a page heading in refine; the page had none, which axe reports as `page-has-heading-one`. The heading is visually hidden.
 - **Refine exports are saved under the host's name**: the Export button saved every tarball as `inspectah-refine-output.tar.gz`, so exports of several hosts could not be told apart. It now keeps the server's name, `inspectah-<hostname>-refined.tar.gz`, with the fleet's label in place of the host name in fleet review.
+- **A failed batch RPM upload is reported**: the Upload RPMs dialog closed at once, and the first refused file stopped the rest with nothing on screen. Every file is now posted, and the dialog stays open listing each failed file with the server's reason, ready to retry or remove.
 
 ## [0.9.1-beta.1] - 2026-12-07
 

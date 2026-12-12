@@ -18,6 +18,7 @@ import {
   ExclamationCircleIcon,
   ExclamationTriangleIcon,
 } from "@patternfly/react-icons";
+import type { BatchUploadFailure } from "../hooks/useRpmUpload";
 
 /** Extract the package name prefix from an RPM filename. */
 function extractPackageName(filename: string): string | null {
@@ -67,7 +68,10 @@ interface MatchResult {
 export interface RpmBatchUploadModalProps {
   isOpen: boolean;
   needsUploadPackages: string[];
-  onBatchUpload: (matched: Array<{ packageName: string; file: File }>) => void;
+  /** Uploads the matched files; resolves with the ones that failed. */
+  onBatchUpload: (
+    matched: Array<{ packageName: string; file: File }>,
+  ) => Promise<BatchUploadFailure[]>;
   onClose: () => void;
 }
 
@@ -80,6 +84,11 @@ export function RpmBatchUploadModal({
   const [files, setFiles] = useState<File[]>([]);
   const [isDragActive, setIsDragActive] = useState(false);
   const [isChecklistExpanded, setIsChecklistExpanded] = useState(true);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [failures, setFailures] = useState<{
+    attempted: number;
+    failed: BatchUploadFailure[];
+  } | null>(null);
 
   // Build a set of canonical keys for quick lookup, plus a map from bare name
   // to canonical keys to handle matching when canonical extraction fails.
@@ -199,16 +208,32 @@ export function RpmBatchUploadModal({
     setFiles((prev) => prev.filter((f) => f !== removedFile));
   }, []);
 
-  const handleConfirm = useCallback(() => {
+  const handleConfirm = useCallback(async () => {
     if (matchResult.matched.length > 0 && matchResult.conflicts.length === 0) {
-      onBatchUpload(matchResult.matched);
-      setFiles([]);
-      onClose();
+      const attempted = matchResult.matched;
+      setFailures(null);
+      setUploadingCount(attempted.length);
+      const failed = await onBatchUpload(attempted);
+      setUploadingCount(0);
+      if (failed.length === 0) {
+        setFiles([]);
+        onClose();
+        return;
+      }
+      // Keep the failed files listed, to retry or remove; drop the rest.
+      const uploaded = new Set(
+        attempted
+          .filter((m) => !failed.some((f) => f.file === m.file))
+          .map((m) => m.file),
+      );
+      setFiles((prev) => prev.filter((f) => !uploaded.has(f)));
+      setFailures({ attempted: attempted.length, failed });
     }
   }, [matchResult, onBatchUpload, onClose]);
 
   const handleClose = useCallback(() => {
     setFiles([]);
+    setFailures(null);
     onClose();
   }, [onClose]);
 
@@ -222,20 +247,52 @@ export function RpmBatchUploadModal({
 
   if (!isOpen) return null;
 
+  const isUploading = uploadingCount > 0;
   const canConfirm =
-    matchResult.matched.length > 0 && matchResult.conflicts.length === 0;
+    !isUploading &&
+    matchResult.matched.length > 0 &&
+    matchResult.conflicts.length === 0;
+  const failureSummary = failures
+    ? `${failures.failed.length} of ${failures.attempted} uploads failed`
+    : "";
+  const statusText = isUploading
+    ? `Uploading ${uploadingCount} ${uploadingCount === 1 ? "RPM" : "RPMs"}`
+    : failureSummary;
 
   return (
     <Modal
       variant={ModalVariant.large}
       isOpen={isOpen}
-      onClose={handleClose}
+      // No closing mid-upload: the results would have nowhere to show.
+      onClose={isUploading ? undefined : handleClose}
       aria-label={`Upload RPMs for ${needsUploadPackages.length} packages`}
     >
       <ModalHeader
         title={`Upload RPMs (${needsUploadPackages.length} packages need RPMs)`}
       />
       <ModalBody>
+        <div role="status" aria-live="polite" className="inspectah-sr-only">
+          {statusText}
+        </div>
+        {failures && (
+          <Alert
+            variant="danger"
+            isInline
+            // PatternFly's default h4 skips levels under the dialog's h1.
+            component="h2"
+            title={failureSummary}
+            className="inspectah-rpm-batch__alert"
+            data-testid="rpm-batch-upload-failures"
+          >
+            <List isPlain aria-label="Failed uploads">
+              {failures.failed.map(({ file, message }) => (
+                <ListItem key={file.name}>
+                  {file.name}: {message}
+                </ListItem>
+              ))}
+            </List>
+          </Alert>
+        )}
         <ExpandableSection
           toggleContent={
             <span className="inspectah-rpm-batch__checklist-toggle">
@@ -327,7 +384,7 @@ export function RpmBatchUploadModal({
                 >
                   Matched RPMs
                 </Content>
-                <List isPlain>
+                <List isPlain aria-label="Matched RPMs">
                   {matchResult.matched.map(({ packageName, file }) => (
                     <ListItem key={packageName}>
                       <Label color="green" isCompact icon={<CheckCircleIcon />}>
@@ -415,6 +472,7 @@ export function RpmBatchUploadModal({
           variant="primary"
           onClick={handleConfirm}
           isDisabled={!canConfirm}
+          isLoading={isUploading}
           aria-label="Confirm upload"
         >
           Upload{" "}
@@ -422,7 +480,7 @@ export function RpmBatchUploadModal({
             ? `(${matchResult.matched.length})`
             : ""}
         </Button>
-        <Button variant="link" onClick={handleClose}>
+        <Button variant="link" onClick={handleClose} isDisabled={isUploading}>
           Cancel
         </Button>
       </ModalFooter>

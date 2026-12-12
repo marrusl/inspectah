@@ -933,12 +933,7 @@ function SingleHostApp({
       <RpmBatchUploadModal
         isOpen={batchUploadOpen}
         needsUploadPackages={rpmUpload.needsUploadPackages}
-        onBatchUpload={(matched) => {
-          rpmUpload.applyBatchMatch(matched).catch((err) => {
-            console.error("Batch RPM upload failed:", err);
-          });
-          setBatchUploadOpen(false);
-        }}
+        onBatchUpload={rpmUpload.applyBatchMatch}
         onClose={() => setBatchUploadOpen(false)}
       />
     </>
