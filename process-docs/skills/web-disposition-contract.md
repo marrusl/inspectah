@@ -110,6 +110,16 @@ message. Each key-only refusal (`REFUSAL_KEYS` in `error.rs`:
 `error` is a catalog key (`errorText` in `api/types.ts`); any other
 `error` is shown as sent.
 
+**A no-op is not a failure.** `RefineError::NoopTarget` (a repo or group
+switch, a machine-state decision, or an Exclude all batch that moves
+nothing) is a 422 whose `error` is free text starting `nothing to
+change:`, not a catalog key. The UI recognizes it by status 422 plus that
+prefix (`NOTHING_TO_CHANGE_PREFIX` in `components/repoControl.ts`, which
+`Sidebar`'s Exclude all announcement imports; `MainContent` keeps its own
+copy for machine-state rows). Where the UI says anything about it, it
+words it as a statement, never as "failed" or "not saved"; every other
+error keeps its failure wording.
+
 **The `warn` acknowledgement** (convergence spec § 9.1, decision 33).
 `SetInclude` and the three variant ops carry `acknowledged: bool`,
 default `false`. `RefineSession::check_acknowledgement` refuses, with

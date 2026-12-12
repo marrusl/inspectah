@@ -17,6 +17,7 @@ import type {
   ViewResponse,
   SectionGroupMeta,
 } from "../../api/types";
+import { ApiError } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
 
 const MOCK_STATS = mockStats({
@@ -1503,6 +1504,50 @@ describe("Sidebar", () => {
         "All items excluded from Configuration Files",
       );
       expect(announceEl.getAttribute("aria-live")).toBe("assertive");
+    });
+
+    // The server refuses an Exclude all that changes nothing with a 422
+    // `nothing to change:`; nothing failed, so it is not announced as a
+    // failure. Any other error still is.
+    it.each([
+      {
+        name: "a 422 nothing to change announces that every row is already excluded",
+        error: new ApiError(422, {
+          error: "nothing to change: all 3 rows in the batch are already excluded",
+        }),
+        text: "Nothing to change in Configuration Files: all rows are already excluded",
+      },
+      {
+        name: "a 500 announces the failure",
+        error: new ApiError(500, { error: "internal error" }),
+        text: "Failed to update Configuration Files",
+      },
+      {
+        name: "another 422 announces the failure",
+        error: new ApiError(422, { error: "unknown target: config" }),
+        text: "Failed to update Configuration Files",
+      },
+    ])("$name", async ({ error, text }) => {
+      const refused = vi.fn(() => Promise.reject(error));
+      render(
+        <Sidebar
+          activeSection="config"
+          onSelect={vi.fn()}
+          stats={MOCK_STATS}
+          sections={MOCK_SECTIONS}
+          health={MOCK_HEALTH}
+          viewData={MOCK_VIEW_DATA}
+          groups={MOCK_GROUPS}
+          onBatchToggle={refused}
+        />,
+      );
+
+      await userEvent.click(screen.getByTestId("kebab-config"));
+      await userEvent.click(screen.getByRole("menuitem", { name: "Exclude all" }));
+
+      const announceEl = await screen.findByTestId("batch-toggle-announce");
+      await vi.waitFor(() => expect(announceEl).toHaveTextContent(text));
+      expect(announceEl.textContent).toBe(text);
     });
 
     it("names the default target as outside the units bulk toggle", async () => {

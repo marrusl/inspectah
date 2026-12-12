@@ -267,8 +267,8 @@ export function owningSwitch(entry: RepoOwnedEntry): string | null {
   return owner ? owner.section_id : null;
 }
 
-/** The prefix of a 422 for a repo op that would change nothing. */
-const NOTHING_TO_CHANGE_PREFIX = "nothing to change:";
+/** The prefix of a 422 for an op or batch that would change nothing. */
+export const NOTHING_TO_CHANGE_PREFIX = "nothing to change:";
 
 /** The prefix of a 422 for an op on a row another section decides. */
 export const INVENTORY_REFUSAL_PREFIX = "inventory finding is not toggleable:";

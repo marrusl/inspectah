@@ -25,6 +25,8 @@ import type { ReferenceSection } from "../api/types";
 import type { HealthResponse } from "../api/types";
 import type { ViewResponse } from "../api/types";
 import type { SectionGroupMeta } from "../api/types";
+import { ApiError } from "../api/types";
+import { NOTHING_TO_CHANGE_PREFIX } from "./repoControl";
 import { sectionHref } from "./sectionHref";
 
 /** localStorage key for persisting group expand/collapse state. */
@@ -374,7 +376,17 @@ export function Sidebar({
                 : "All items except the default target";
             setBatchAnnouncement(`${items} excluded from ${groupLabel}`);
           })
-          .catch(() => setBatchAnnouncement(`Failed to update ${groupLabel}`)),
+          .catch((err: unknown) =>
+            setBatchAnnouncement(
+              // A 422 `nothing to change:` is the server refusing a batch
+              // whose rows are all already excluded: nothing failed.
+              err instanceof ApiError &&
+                err.status === 422 &&
+                err.message.startsWith(NOTHING_TO_CHANGE_PREFIX)
+                ? `Nothing to change in ${groupLabel}: all rows are already excluded`
+                : `Failed to update ${groupLabel}`,
+            ),
+          ),
       );
     },
     [onBatchToggle, runBatch, viewData],
