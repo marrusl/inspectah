@@ -43,7 +43,7 @@ pub fn run_build(args: &BuildArgs) -> Result<BuildOutcome> {
         outcome,
         warnings,
         kept_context,
-    } = plan_and_execute(&config)?;
+    } = plan_and_execute(&config);
 
     // Render warnings to stderr.
     for warning in warnings {
@@ -68,37 +68,39 @@ pub fn run_build(args: &BuildArgs) -> Result<BuildOutcome> {
         }
     }
 
-    // Render outcome to stdout/stderr.
+    // Render outcome to stdout/stderr. An error is printed by the caller,
+    // after the kept-context receipt below.
     match &outcome {
-        BuildOutcome::Success { tag, digest } => {
+        Ok(BuildOutcome::Success { tag, digest }) => {
             println!("✓ Build succeeded: {tag}");
             if let Some(d) = digest {
                 println!("  Digest: {d}");
             }
         }
-        BuildOutcome::DryRun { command } => {
+        Ok(BuildOutcome::DryRun { command }) => {
             println!("Dry run — would execute:\n{command}");
         }
-        BuildOutcome::PodmanNotFound => {
+        Ok(BuildOutcome::PodmanNotFound) => {
             eprintln!("error: podman not found in PATH");
             eprintln!("Install podman to build container images.");
         }
-        BuildOutcome::PodmanFailed { exit_code } => {
+        Ok(BuildOutcome::PodmanFailed { exit_code }) => {
             eprintln!("error: podman build failed with exit code {exit_code}");
         }
-        BuildOutcome::NoSubscription => {
+        Ok(BuildOutcome::NoSubscription) => {
             eprintln!("error: no subscription data available");
             eprintln!("This build requires RHEL subscription data.");
             eprintln!("Re-scan the source host with --preserve subscription --ack-sensitive.");
         }
-        BuildOutcome::PreflightFailed { reason } => {
+        Ok(BuildOutcome::PreflightFailed { reason }) => {
             eprintln!("error: preflight check failed: {reason}");
         }
+        Err(_) => {}
     }
 
     if let Some(dir) = &kept_context {
         eprintln!("Build context kept at {}", dir.display());
     }
 
-    Ok(outcome)
+    outcome
 }

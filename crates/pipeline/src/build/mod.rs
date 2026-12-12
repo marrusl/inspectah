@@ -72,8 +72,13 @@ pub struct BuildConfig {
 }
 
 /// What a build returns to its caller.
+///
+/// The report itself is never an error: an error that stops the run is
+/// its `outcome`, so the kept context directory reaches the caller on
+/// every path, including one that fails after the directory was filled.
 pub struct BuildReport {
-    pub outcome: BuildOutcome,
+    /// How the run ended, or the error that stopped it.
+    pub outcome: Result<BuildOutcome>,
     pub warnings: Vec<BuildWarning>,
     /// The build context `--keep-context` leaves on disk. `None` without
     /// `--keep-context`, and when the run stopped before it had a context
@@ -85,15 +90,15 @@ pub struct BuildReport {
 ///
 /// Returns the outcome, any warnings and the kept context directory. The
 /// caller (CLI) is responsible for rendering them to the terminal.
-pub fn plan_and_execute(config: &BuildConfig) -> Result<BuildReport> {
+pub fn plan_and_execute(config: &BuildConfig) -> BuildReport {
     let mut warnings = Vec::new();
     let mut kept_context = None;
-    let outcome = plan_and_execute_into(config, &mut warnings, &mut kept_context)?;
-    Ok(BuildReport {
+    let outcome = plan_and_execute_into(config, &mut warnings, &mut kept_context);
+    BuildReport {
         outcome,
         warnings,
         kept_context,
-    })
+    }
 }
 
 /// [`plan_and_execute`]'s body: pushes warnings to `warnings` and sets
@@ -691,7 +696,7 @@ mod tests {
             podman_args: vec![],
         };
 
-        let outcome = plan_and_execute(&config).unwrap().outcome;
+        let outcome = plan_and_execute(&config).outcome.unwrap();
         assert_eq!(outcome.exit_code(), 1);
         match outcome {
             BuildOutcome::PreflightFailed { reason } => {
@@ -714,7 +719,7 @@ mod tests {
             podman_args: vec![],
         };
 
-        let outcome = plan_and_execute(&config).unwrap().outcome;
+        let outcome = plan_and_execute(&config).outcome.unwrap();
         match outcome {
             BuildOutcome::PreflightFailed { reason } => {
                 assert!(reason.contains("tag must include a version"), "{reason}");
@@ -893,9 +898,9 @@ mod tests {
         };
 
         // On macOS, podman may not exist -- PodmanNotFound is acceptable.
-        let result = plan_and_execute(&config);
-        assert!(result.is_ok());
-        let outcome = result.unwrap().outcome;
+        let outcome = plan_and_execute(&config).outcome;
+        assert!(outcome.is_ok());
+        let outcome = outcome.unwrap();
         match outcome {
             BuildOutcome::DryRun { command } => {
                 assert!(command.contains("build"));
@@ -941,17 +946,15 @@ mod tests {
             podman_args: vec![],
         };
 
-        let result1 = plan_and_execute(&config1);
+        let report1 = plan_and_execute(&config1);
         // On macOS without podman, we get PodmanNotFound, which is fine.
         // We just need the directory to be created.
-        assert!(result1.is_ok() || pid_dir.exists());
+        assert!(report1.outcome.is_ok() || pid_dir.exists());
         // A run that kept its context says where, so the CLI can print it;
         // one that never reached extraction kept nothing.
-        if let Ok(report) = &result1 {
-            match report.outcome {
-                BuildOutcome::PodmanNotFound => assert_eq!(report.kept_context, None),
-                _ => assert_eq!(report.kept_context.as_deref(), Some(pid_dir.as_path())),
-            }
+        match &report1.outcome {
+            Ok(BuildOutcome::PodmanNotFound) => assert_eq!(report1.kept_context, None),
+            _ => assert_eq!(report1.kept_context.as_deref(), Some(pid_dir.as_path())),
         }
 
         // Add a leftover file to the directory to make it non-empty.
@@ -968,12 +971,12 @@ mod tests {
             podman_args: vec![],
         };
 
-        let result2 = plan_and_execute(&config2);
-        assert!(result2.is_ok());
-        let report = result2.unwrap();
+        let report = plan_and_execute(&config2);
         // The directory was there before this run; it kept nothing.
         assert_eq!(report.kept_context, None);
-        let outcome = report.outcome;
+        let outcome = report
+            .outcome
+            .expect("a refused run is an outcome, not an error");
         match outcome {
             BuildOutcome::PreflightFailed { reason } => {
                 assert!(

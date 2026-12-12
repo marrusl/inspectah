@@ -18,6 +18,7 @@ mod aggregate_host_labels_test;
 mod aggregate_input_warning_test;
 mod baseline_requirement_test;
 mod baseline_summary_scan_test;
+mod build_cli_test;
 mod completions_sync_test;
 mod copy_source_exists_test;
 mod decide_host_test;
