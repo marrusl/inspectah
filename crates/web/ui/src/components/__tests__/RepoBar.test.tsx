@@ -377,10 +377,12 @@ describe("RepoBar", () => {
     expect(announcement).toHaveTextContent("All conflicts restored");
   });
 
-  it("live region has assertive aria-live attribute", () => {
+  // Dismiss and restore are routine results of the user's own click.
+  it("live region is a polite status", () => {
     render(<RepoBar repos={mockRepos} onToggle={vi.fn()} />);
     const announcement = screen.getByTestId("repo-bar-announcement");
-    expect(announcement).toHaveAttribute("aria-live", "assertive");
+    expect(announcement).toHaveAttribute("role", "status");
+    expect(announcement).toHaveAttribute("aria-live", "polite");
     expect(announcement).toHaveAttribute("aria-atomic", "true");
   });
 

@@ -1503,7 +1503,11 @@ describe("Sidebar", () => {
       expect(announceEl).toHaveTextContent(
         "All items excluded from Configuration Files",
       );
-      expect(announceEl.getAttribute("aria-live")).toBe("assertive");
+      // Every Exclude all result, a failure included, answers the key the
+      // user just pressed, so none of them interrupts.
+      expect(announceEl).toHaveAttribute("role", "status");
+      expect(announceEl).toHaveAttribute("aria-live", "polite");
+      expect(announceEl).toHaveAttribute("aria-atomic", "true");
     });
 
     // The server refuses an Exclude all that changes nothing with a 422
@@ -1548,6 +1552,7 @@ describe("Sidebar", () => {
       const announceEl = await screen.findByTestId("batch-toggle-announce");
       await vi.waitFor(() => expect(announceEl).toHaveTextContent(text));
       expect(announceEl.textContent).toBe(text);
+      expect(announceEl).toHaveAttribute("aria-live", "polite");
     });
 
     // A live region speaks when its content changes. Setting the same

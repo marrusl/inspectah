@@ -825,8 +825,12 @@ export function Sidebar({
       <Nav aria-label="Sections" onToggle={handleNavToggle}>
         {renderNavContent()}
       </Nav>
+      {/* Polite for every result, a failure included: each answers the
+          key the user just pressed rather than interrupting unprompted. */}
       <div
-        aria-live="assertive"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
         className="pf-v6-screen-reader"
         data-testid="batch-toggle-announce"
       >

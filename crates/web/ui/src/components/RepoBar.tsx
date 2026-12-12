@@ -392,7 +392,8 @@ export function RepoBar({
       )}
       <span
         className="inspectah-sr-only"
-        aria-live="assertive"
+        role="status"
+        aria-live="polite"
         aria-atomic="true"
         data-testid="repo-bar-announcement"
       >

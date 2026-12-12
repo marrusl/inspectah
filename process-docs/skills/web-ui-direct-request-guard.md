@@ -120,6 +120,14 @@ runGuarded(key, () =>
   repeat (the same result of the same action twice inside the clear
   delay) is rendered in a child keyed by a counter, as `Sidebar`'s
   Exclude all announcement does; setting the same string again is silent.
+  The result of an action the operator just took is polite, a failure
+  included: it answers their own key or click, so it does not interrupt.
+  PatternFly's `isLiveRegion` alerts are polite for every variant, danger
+  too. A visually hidden region is `role="status"` with an explicit
+  `aria-live="polite"` and `aria-atomic="true"` (`Sidebar`'s Exclude all,
+  `RepoBar`'s dismiss and restore). Keep assertive for an urgent change the
+  operator did not trigger; if a component needs both, mount two persistent
+  regions, because switching `aria-live` on one region is unreliable.
 - **A form that can open with a failure is not the announcer.** A region
   inserted with its content is not reliably announced, and a new-password
   failure that lands after the operator closed the form opens the form
