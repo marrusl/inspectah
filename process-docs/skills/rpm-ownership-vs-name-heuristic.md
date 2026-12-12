@@ -33,7 +33,7 @@ under `/opt`, `/srv`, `/usr/local`, or system site-packages. Use
 The ELF walk visits every file under its roots, so a per-file `rpm -qf`
 would cost a process per file. It builds the full owned set once with
 `rpm_ownership::try_build_rpm_owned_set` (one `rpm` call) in `inspect()`
-and passes it down. Three rules:
+and passes it down. Its rules:
 
 - **Check before any read.** The ownership test runs before the magic
   check, so an RPM-owned file is never opened, and `readelf` and
@@ -42,17 +42,29 @@ and passes it down. Three rules:
   packaged; the walk can reach it through a symlinked directory or as a
   link to it (a venv's `bin/python3` links to the RPM-owned system
   interpreter). `resolve_final_target` reads links only and opens nothing.
-- **One visited set for every root.** Resolving fixes only the walked
-  side; RPM's paths stay as recorded, and resolving each of them would
-  cost a stat per owned file. So the walk seeds one visited set with each
-  root's canonical path and shares it across roots. With `/opt` linked to
-  `/srv/opt`, the `/srv` walk does not enter `/srv/opt`, and the `/opt`
-  walk matches either spelling RPM recorded. Still uncovered: a symlinked
-  directory below a root whose target is in another root (`/opt/edr`
-  linked to `/srv/edr`, RPM recording `/opt/edr/...`), and a link to
-  elsewhere in the same root when RPM recorded the link spelling and the
-  walk reaches the real name first. In both the walk reads the file by a
-  spelling RPM never recorded.
+- **Resolve RPM's directories, not its files.** Resolving the walked path
+  fixes only the walked side; RPM's paths stay as recorded. With
+  `/opt/edr` linked to `/srv/edr` and RPM recording `/opt/edr/agent`, the
+  `/opt` walk refuses the escaping link and the `/srv` walk reaches
+  `/srv/edr/agent`. So `OwnedPaths` also holds each recorded path below a
+  scan root (as given or canonical) spelled through its directory's
+  canonical path, resolving each distinct directory once. A stat per owned
+  file would cost far more, and the final component is never resolved, so
+  a link RPM recorded stays owned by its own name. A stock RHEL 9 host
+  owns little below the default roots (the `filesystem` package's
+  `/usr/local` tree), so this is a handful of resolutions; `--scan-path /`
+  resolves every owned directory. Still uncovered: a path RPM recorded
+  outside every scan root whose directory is a link into one
+  (`/usr/lib/acme` linked to `/opt/acme`, RPM recording
+  `/usr/lib/acme/agent`, root `/opt`). The walk reads it as
+  `/opt/acme/agent`.
+- **One visited set for every root, one spelling per root.** The walk
+  seeds one visited set with each root's canonical path and shares it
+  across roots, so with `/opt` linked to `/srv/opt` the `/srv` walk does
+  not enter `/srv/opt`. Roots naming one directory (`/data/b` linked to
+  `/data/a`) are first cut to one spelling, the canonical one when given,
+  else the lexically smallest, so item paths do not depend on argument
+  order.
 - **`None` is not an empty set.** `build_rpm_owned_set` returns an empty
   set when the query fails, which would read as "nothing is owned" and
   report every vendor binary. The ELF walk uses the `Option` form and

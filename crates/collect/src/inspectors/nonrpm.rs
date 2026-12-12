@@ -551,6 +551,7 @@ fn scan_dirs(
     roots: &[String],
 ) {
     let roots = distinct_roots(exec, roots);
+    let owned = OwnedPaths::new(exec, rpm_owned, &roots);
     // One set for every root, holding each root's canonical path before
     // any walk starts, so a tree that two roots reach is walked only
     // through the root that is its own. With `/opt` linked to `/srv/opt`,
@@ -566,7 +567,7 @@ fn scan_dirs(
         if exec.read_dir(Path::new(root)).is_err() {
             continue; // silent skip if dir doesn't exist
         }
-        walk_for_elf_binaries(exec, root, section, rpm_owned, has_file, root, &mut visited);
+        walk_for_elf_binaries(exec, root, section, &owned, has_file, root, &mut visited);
     }
 }
 
@@ -617,16 +618,72 @@ fn distinct_roots<'a>(exec: &dyn Executor, roots: &'a [String]) -> Vec<ScanRoot<
     roots
 }
 
+/// The paths the ELF walk treats as RPM-owned: each path RPM recorded,
+/// and each one below a scan root also as spelled through its directory's
+/// canonical path. RPM records a file as packaged; with `/opt/edr` linked
+/// to `/srv/edr` and RPM recording `/opt/edr/agent`, the `/opt` walk
+/// refuses the escaping link and the `/srv` walk reaches the agent as
+/// `/srv/edr/agent`, a spelling RPM never recorded. Only the directory is
+/// resolved, once per directory and not per file, and the file's own name
+/// is kept: a link RPM recorded stays owned by its own name.
+struct OwnedPaths<'a> {
+    recorded: &'a HashSet<String>,
+    via_canonical_parent: HashSet<String>,
+}
+
+impl<'a> OwnedPaths<'a> {
+    /// Resolve the directory of every recorded path below one of `roots`
+    /// (as given or canonical). The walk visits nothing else, so a path
+    /// elsewhere needs no second spelling.
+    fn new(exec: &dyn Executor, recorded: &'a HashSet<String>, roots: &[ScanRoot<'_>]) -> Self {
+        let prefixes: Vec<&Path> = roots
+            .iter()
+            .flat_map(|root| [Some(root.spelling), root.canonical.as_deref()])
+            .flatten()
+            .map(Path::new)
+            .collect();
+        let mut parents: HashMap<&Path, Option<std::path::PathBuf>> = HashMap::new();
+        let mut via_canonical_parent = HashSet::new();
+        for path in recorded.iter().map(Path::new) {
+            if !prefixes
+                .iter()
+                .any(|prefix| path != *prefix && path.starts_with(prefix))
+            {
+                continue;
+            }
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                continue;
+            };
+            let canonical = parents
+                .entry(parent)
+                .or_insert_with(|| exec.resolve_final_target(parent).ok());
+            if let Some(canonical) = canonical
+                && canonical != parent
+            {
+                via_canonical_parent.insert(canonical.join(name).to_string_lossy().into_owned());
+            }
+        }
+        Self {
+            recorded,
+            via_canonical_parent,
+        }
+    }
+
+    fn contains(&self, path: &str) -> bool {
+        self.recorded.contains(path) || self.via_canonical_parent.contains(path)
+    }
+}
+
 /// Whether RPM owns the file the walk reached at `path`, by the path as
 /// walked or as it resolves. RPM records a file as packaged, and the walk
 /// can reach it another way: through a symlinked directory, or as a link
 /// to it (a venv's `bin/python3` is a link to the system interpreter).
 /// Resolving reads links and nothing else; the file is not opened.
-fn rpm_owns_walked_file(exec: &dyn Executor, rpm_owned: &HashSet<String>, path: &str) -> bool {
-    rpm_owned.contains(path)
+fn rpm_owns_walked_file(exec: &dyn Executor, owned: &OwnedPaths<'_>, path: &str) -> bool {
+    owned.contains(path)
         || exec
             .resolve_final_target(Path::new(path))
-            .is_ok_and(|real| real.to_str().is_some_and(|real| rpm_owned.contains(real)))
+            .is_ok_and(|real| real.to_str().is_some_and(|real| owned.contains(real)))
 }
 
 /// Recursively walk a directory tree looking for ELF binaries.
@@ -634,7 +691,7 @@ fn walk_for_elf_binaries(
     exec: &dyn Executor,
     dir: &str,
     section: &mut NonRpmSoftwareSection,
-    rpm_owned: &HashSet<String>,
+    owned: &OwnedPaths<'_>,
     has_file: bool,
     scan_root: &str,
     visited: &mut HashSet<String>,
@@ -654,15 +711,13 @@ fn walk_for_elf_binaries(
             if should_skip_directory(exec, &child, scan_root, visited) {
                 continue;
             }
-            walk_for_elf_binaries(
-                exec, &child, section, rpm_owned, has_file, scan_root, visited,
-            );
+            walk_for_elf_binaries(exec, &child, section, owned, has_file, scan_root, visited);
             continue;
         }
 
         // An RPM-owned file is neither reported nor read, so this comes
         // before the magic check opens it.
-        if rpm_owns_walked_file(exec, rpm_owned, &child) {
+        if rpm_owns_walked_file(exec, owned, &child) {
             continue;
         }
 
@@ -3358,6 +3413,90 @@ mod tests {
                     exec.command_log()
                 );
             }
+        }
+    }
+
+    /// `/opt/edr` is a link to `/srv/edr`, a vendor tree moved between
+    /// two scan roots. The `/opt` walk refuses the escaping link and the
+    /// `/srv` walk reaches the agent as `/srv/edr/agent`; it is not opened
+    /// through either spelling, whichever one RPM recorded and in either
+    /// root order, and the unowned file beside it is still reported.
+    #[test]
+    fn elf_walk_skips_an_rpm_owned_file_under_a_directory_linked_into_another_root() {
+        let roots = ["/opt".to_string(), "/srv".to_string()];
+        for owned in ["/opt/edr/agent", "/srv/edr/agent"] {
+            for order in [roots.clone(), [roots[1].clone(), roots[0].clone()]] {
+                let exec = MockExecutor::new()
+                    .with_link("/opt/edr", "/srv/edr")
+                    .with_dir("/opt", vec!["edr"])
+                    .with_dir("/opt/edr", vec!["agent", "tool"])
+                    .with_dir("/srv", vec!["edr"])
+                    .with_dir("/srv/edr", vec!["agent", "tool"])
+                    .with_file_bytes("/srv/edr/agent", ELF_HEAD)
+                    .with_file_bytes("/srv/edr/tool", ELF_HEAD)
+                    .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+                let mut section = NonRpmSoftwareSection::default();
+
+                scan_dirs(
+                    &exec,
+                    &mut section,
+                    &HashSet::from([owned.to_string()]),
+                    false,
+                    &order,
+                );
+
+                let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+                assert_eq!(
+                    paths,
+                    vec!["srv/edr/tool"],
+                    "RPM records {owned}, {order:?}"
+                );
+                for path in ["/opt/edr/agent", "/srv/edr/agent"] {
+                    assert!(
+                        !touched(&exec, path),
+                        "RPM records {owned}, roots {order:?}, and {path} was read or \
+                         named in a command: {:?} {:?}",
+                        exec.read_log(),
+                        exec.command_log()
+                    );
+                }
+            }
+        }
+    }
+
+    /// `/opt/acme/current` is a link to `/opt/acme/1.2` and RPM
+    /// recorded the agent through the link. The walk meets `1.2` first and
+    /// reaches the agent by its real name; it is not opened.
+    #[test]
+    fn elf_walk_skips_an_rpm_owned_file_recorded_through_a_directory_link_in_the_root() {
+        let exec = MockExecutor::new()
+            .with_link("/opt/acme/current", "1.2")
+            .with_dir("/opt", vec!["acme"])
+            .with_dir("/opt/acme", vec!["1.2", "current"])
+            .with_dir("/opt/acme/1.2", vec!["agent", "tool"])
+            .with_dir("/opt/acme/current", vec!["agent", "tool"])
+            .with_file_bytes("/opt/acme/1.2/agent", ELF_HEAD)
+            .with_file_bytes("/opt/acme/1.2/tool", ELF_HEAD)
+            .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+        let mut section = NonRpmSoftwareSection::default();
+
+        scan_dirs(
+            &exec,
+            &mut section,
+            &HashSet::from(["/opt/acme/current/agent".to_string()]),
+            false,
+            &["/opt".to_string()],
+        );
+
+        let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths, vec!["opt/acme/1.2/tool"]);
+        for path in ["/opt/acme/1.2/agent", "/opt/acme/current/agent"] {
+            assert!(
+                !touched(&exec, path),
+                "{path} was read or named in a command: {:?} {:?}",
+                exec.read_log(),
+                exec.command_log()
+            );
         }
     }
 
@@ -6263,7 +6402,10 @@ mod tests {
             &exec,
             "/opt",
             &mut section,
-            &HashSet::new(),
+            &OwnedPaths {
+                recorded: &HashSet::new(),
+                via_canonical_parent: HashSet::new(),
+            },
             true,
             "/opt",
             &mut visited,
@@ -6309,7 +6451,10 @@ mod tests {
             &exec,
             "/opt",
             &mut section,
-            &HashSet::new(),
+            &OwnedPaths {
+                recorded: &HashSet::new(),
+                via_canonical_parent: HashSet::new(),
+            },
             true,
             "/opt",
             &mut visited,
