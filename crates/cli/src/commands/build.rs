@@ -98,8 +98,14 @@ pub fn run_build(args: &BuildArgs) -> Result<BuildOutcome> {
         Err(_) => {}
     }
 
-    if let Some(dir) = &kept_context {
-        eprintln!("Build context kept at {}", dir.display());
+    match (&kept_context, &outcome) {
+        (Some(dir), _) => eprintln!("Build context kept at {}", dir.display()),
+        // A dry run's command names paths in the temporary context, which
+        // is gone by now.
+        (None, Ok(BuildOutcome::DryRun { .. })) => {
+            eprintln!("Build context removed: pass --keep-context to keep it and run this command.")
+        }
+        (None, _) => {}
     }
 
     outcome

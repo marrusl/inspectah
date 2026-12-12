@@ -258,7 +258,13 @@ fn plan_and_execute_into(
     cmd_args.push(".".into());
 
     if config.dry_run {
-        let mut full_cmd = format!("cd {}\n{}", extract_dir.display(), podman);
+        // Without --keep-context the context is removed when this returns,
+        // so the command does not start by changing into it.
+        let mut full_cmd = if config.keep_context {
+            format!("cd {}\n{}", extract_dir.display(), podman)
+        } else {
+            podman.clone()
+        };
         for arg in &cmd_args {
             if arg.contains(':') || arg.contains(' ') {
                 full_cmd.push_str(&format!(" \\\n  {arg}"));

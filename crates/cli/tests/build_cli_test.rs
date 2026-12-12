@@ -87,3 +87,43 @@ fn a_podman_that_fails_to_execute_still_names_the_kept_context() {
         "the named directory holds the context:\n{stderr}"
     );
 }
+
+/// A dry run without `--keep-context` does not point at the temporary
+/// context it removed; it says so and how to keep it. With
+/// `--keep-context` it still starts with `cd` into the kept directory.
+#[cfg(unix)]
+#[test]
+fn a_dry_run_names_only_a_context_that_still_exists() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Never run: a dry run only looks podman up.
+    let bin = fake_podman(dir.path(), "#!/bin/sh\nexit 99\n");
+    let tarball = build_tarball(dir.path());
+
+    let output = run_build(dir.path(), &bin, &tarball, &["--dry-run"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("podman build"), "{stdout}");
+    assert!(
+        !stdout.lines().any(|l| l.starts_with("cd ")),
+        "no cd into a removed directory:\n{stdout}"
+    );
+    assert!(
+        stderr.contains("Build context removed: pass --keep-context to keep it"),
+        "{stderr}"
+    );
+
+    let output = run_build(dir.path(), &bin, &tarball, &["--dry-run", "--keep-context"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let kept = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix(KEPT_PREFIX))
+        .unwrap_or_else(|| panic!("no kept-context receipt:\n{stderr}"));
+    assert!(
+        stdout.lines().any(|l| l == format!("cd {kept}")),
+        "the command starts in the kept directory:\n{stdout}"
+    );
+    assert!(!stderr.contains("Build context removed"), "{stderr}");
+}
