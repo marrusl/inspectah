@@ -67,6 +67,13 @@ describe("AppShell", () => {
     expect(screen.getByTestId("test-content")).toBeInTheDocument();
   });
 
+  it("gives the page one visually hidden top-level heading", () => {
+    renderAppShell();
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1).toHaveTextContent("inspectah refine");
+    expect(h1).toHaveClass("inspectah-sr-only");
+  });
+
   it("renders sidebar slot", () => {
     renderAppShell();
     expect(screen.getByTestId("test-sidebar")).toBeInTheDocument();

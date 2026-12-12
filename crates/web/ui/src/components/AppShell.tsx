@@ -303,6 +303,9 @@ export function AppShell({
 
   return (
     <Page className="inspectah-page" data-testid="app-shell">
+      {/* The page's one top-level heading, for screen readers to jump to;
+          each section's own heading is an h2 under it. */}
+      <h1 className="inspectah-sr-only">inspectah refine</h1>
       <StatsBar
         stats={stats}
         onUndo={onUndo}

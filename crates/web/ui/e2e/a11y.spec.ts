@@ -49,6 +49,22 @@ test.describe("Accessibility", () => {
     await expectNoAxeViolations(page, undefined, AXE_EXCLUDE_RULES);
   });
 
+  // Moderate, so the critical-or-serious scans above would not catch it: a
+  // screen reader needs one top-level heading to jump to.
+  for (const fixture of ["single-host", "aggregate-3"]) {
+    test(`${fixture} has one top-level heading`, async ({ page }) => {
+      await clearMocks(page);
+      await applyMockApi(page, fixture);
+      await page.goto("/");
+      await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      const results = await new AxeBuilder({ page })
+        .withRules(["page-has-heading-one"])
+        .analyze();
+      expect(results.violations.map((v) => v.id)).toEqual([]);
+    });
+  }
+
   test("sidebar navigation is keyboard accessible", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator(".inspectah-layout__sidebar")).toBeVisible();
