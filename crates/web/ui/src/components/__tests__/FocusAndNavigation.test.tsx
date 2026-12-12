@@ -485,8 +485,8 @@ describe("Undo/redo focus restore", () => {
   });
 });
 
-describe("Ctrl+K not listed in ShortcutOverlay", () => {
-  it("does not show Ctrl+K in shortcuts", async () => {
+describe("Ctrl+K listed in ShortcutOverlay", () => {
+  it("lists Ctrl+K right after / in the Global shortcuts", async () => {
     render(<App />);
 
     await waitFor(() => {
@@ -500,9 +500,16 @@ describe("Ctrl+K not listed in ShortcutOverlay", () => {
       expect(screen.getByTestId("shortcut-overlay")).toBeInTheDocument();
     });
 
-    // Ctrl+K should not be listed
-    const globalShortcuts = screen.getByTestId("shortcuts-global");
-    expect(globalShortcuts.textContent).not.toContain("Ctrl+K");
+    const rows = within(screen.getByTestId("shortcuts-global"))
+      .getAllByRole("row")
+      .map((row) =>
+        within(row)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent),
+      );
+    const slash = rows.findIndex(([keys]) => keys === "/");
+    expect(rows[slash]).toEqual(["/", "Open section search (current section)"]);
+    expect(rows[slash + 1]).toEqual(["Ctrl+K", "Focus global search"]);
   });
 });
 
