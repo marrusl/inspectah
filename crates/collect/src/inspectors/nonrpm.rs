@@ -590,9 +590,8 @@ fn walk_for_elf_binaries(
     scan_root: &str,
     visited: &mut HashSet<String>,
 ) {
-    let entries = match exec.read_dir(Path::new(dir)) {
-        Ok(e) => e,
-        Err(_) => return,
+    let Some(entries) = read_dir_sorted(exec, dir) else {
+        return;
     };
 
     for entry in &entries {
@@ -783,9 +782,8 @@ fn find_venvs_walk(
     scan_root: &str,
     visited: &mut HashSet<String>,
 ) {
-    let entries = match exec.read_dir(Path::new(dir)) {
-        Ok(e) => e,
-        Err(_) => return,
+    let Some(entries) = read_dir_sorted(exec, dir) else {
+        return;
     };
 
     for entry in &entries {
@@ -849,9 +847,8 @@ fn find_site_packages_walk(
     if !result.is_empty() {
         return;
     }
-    let entries = match exec.read_dir(Path::new(dir)) {
-        Ok(e) => e,
-        Err(_) => return,
+    let Some(entries) = read_dir_sorted(exec, dir) else {
+        return;
     };
     for entry in &entries {
         let child = format!("{}/{}", dir, entry);
@@ -904,9 +901,8 @@ fn scan_dist_info_walk(
     scan_root: &str,
     visited: &mut HashSet<String>,
 ) {
-    let entries = match exec.read_dir(Path::new(dir)) {
-        Ok(e) => e,
-        Err(_) => return,
+    let Some(entries) = read_dir_sorted(exec, dir) else {
+        return;
     };
     for entry in &entries {
         let child = format!("{}/{}", dir, entry);
@@ -1819,9 +1815,8 @@ fn find_git_configs(
     scan_root: &str,
     visited: &mut HashSet<String>,
 ) {
-    let entries = match exec.read_dir(Path::new(dir)) {
-        Ok(e) => e,
-        Err(_) => return,
+    let Some(entries) = read_dir_sorted(exec, dir) else {
+        return;
     };
 
     for entry in &entries {
@@ -1990,6 +1985,18 @@ fn visited_from(exec: &dyn Executor, root: &str) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+/// The entries of `dir` in sorted order, or `None` when it cannot be
+/// listed. Every walk that records directories in a visited set lists
+/// through this: when one tree is reachable by two names (a venv's `lib`
+/// and its `lib64` link), the walk keeps the name it meets first, and the
+/// filesystem's listing order varies between hosts. Sorting makes the
+/// kept name, and so each item's path and identity, the same everywhere.
+fn read_dir_sorted(exec: &dyn Executor, dir: &str) -> Option<Vec<String>> {
+    let mut entries = exec.read_dir(Path::new(dir)).ok()?;
+    entries.sort_unstable();
+    Some(entries)
+}
+
 /// Check whether a recursive walk should skip a directory it is about to
 /// enter, and record the directory as entered when it should not.
 ///
@@ -2036,9 +2043,8 @@ fn find_files_matching(
     visited: &mut HashSet<String>,
     handler: &mut impl FnMut(&str),
 ) {
-    let entries = match exec.read_dir(Path::new(root)) {
-        Ok(e) => e,
-        Err(_) => return,
+    let Some(entries) = read_dir_sorted(exec, root) else {
+        return;
     };
 
     for entry in &entries {
@@ -2983,10 +2989,10 @@ mod tests {
         assert_eq!(
             spawned,
             vec![
-                "readelf -S /opt/app/myapp",
-                "readelf -d /opt/app/myapp",
                 "readelf -S /opt/app/broken",
                 "file -b /opt/app/broken",
+                "readelf -S /opt/app/myapp",
+                "readelf -d /opt/app/myapp",
             ],
         );
         let found: Vec<(&str, &str, &str, &str)> = section
@@ -3004,11 +3010,11 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                ("opt/app/myapp", "readelf (go)", "high", "1.2.3"),
                 ("opt/app/broken", "file scan", "low", ""),
+                ("opt/app/myapp", "readelf (go)", "high", "1.2.3"),
             ],
         );
-        assert!(section.items[0].r#static);
+        assert!(section.items[1].r#static);
     }
 
     /// A static library is an `ar` archive of ELF objects, which `readelf`
@@ -3227,8 +3233,8 @@ mod tests {
     }
 
     /// A venv's `lib64` is a link to its `lib`: the tree is walked once,
-    /// so each ELF file under it is one item, whichever name the
-    /// directory listing gives first.
+    /// so each ELF file under it is one item, under the same name
+    /// whichever name the directory listing gives first.
     #[test]
     fn elf_walk_reports_a_venv_tree_once_through_its_lib64_link() {
         for entries in [vec!["lib", "lib64"], vec!["lib64", "lib"]] {
@@ -3260,9 +3266,8 @@ mod tests {
                 &["/opt/venv".to_string()],
             );
 
-            let first = entries[0];
             let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
-            assert_eq!(paths, vec![format!("opt/venv/{first}/{so}")], "{entries:?}");
+            assert_eq!(paths, vec![format!("opt/venv/lib/{so}")], "{entries:?}");
         }
     }
 
@@ -6401,16 +6406,17 @@ mod tests {
     #[test]
     fn test_site_packages_symlink_within_root_accepted() {
         // site-packages directory that is a symlink pointing within the scan
-        // root should still be returned normally.
+        // root should still be returned normally. The target's parent sorts
+        // after `site-packages`, so the walk meets the link first.
         let exec = MockExecutor::new()
-            .with_dir("/opt/venv/lib", vec!["site-packages", "python3.9"])
+            .with_dir("/opt/venv/lib", vec!["site-packages", "vendored"])
             .with_dir("/opt/venv/lib/site-packages", vec![])
             .with_link(
                 "/opt/venv/lib/site-packages",
-                "/opt/venv/lib/python3.9/site-packages",
+                "/opt/venv/lib/vendored/site-packages",
             )
-            .with_dir("/opt/venv/lib/python3.9", vec!["site-packages"])
-            .with_dir("/opt/venv/lib/python3.9/site-packages", vec![]);
+            .with_dir("/opt/venv/lib/vendored", vec!["site-packages"])
+            .with_dir("/opt/venv/lib/vendored/site-packages", vec![]);
         let result = find_site_packages_path(&exec, "/opt/venv/lib");
         assert_eq!(
             result, "/opt/venv/lib/site-packages",
