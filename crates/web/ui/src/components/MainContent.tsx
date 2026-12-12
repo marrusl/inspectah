@@ -948,7 +948,7 @@ export function MainContent({
       <Alert
         variant="info"
         isInline
-        title={`Baseline compared against ${baselineSummary.image_ref} (${digestPrefix}…) — ${baselineSummary.baseline_count} in base image, ${baselineSummary.user_added_count} user-installed, ${baselineSummary.review_count} require review`}
+        title={`Baseline compared against ${baselineSummary.image_ref} (${digestPrefix}…): ${baselineSummary.baseline_count} in base image, ${baselineSummary.user_added_count} user-installed, ${baselineSummary.review_count} require review`}
         style={{ marginBottom: "var(--pf-t--global--spacer--md)" }}
       />
     ) : null;

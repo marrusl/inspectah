@@ -237,7 +237,7 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
     // Low confidence: advisory only (defensive — should not occur after hardening).
     if item.confidence != HIGH_CONFIDENCE && item.confidence != MEDIUM_CONFIDENCE {
         lines.push(format!(
-            "# pip packages: {} (low confidence — review required)",
+            "# pip packages: {} (low confidence, review required)",
             item.path
         ));
         return lines;
@@ -313,8 +313,8 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         // Medium confidence venv (no requirements.txt): commented out.
         let pkgs = pinned_package_list(item);
         lines.push(format!(
-            "# pip packages: {abs_path} (detected via dist-info \
-             — transitive deps may differ)"
+            "# pip packages: {abs_path} (detected via dist-info, \
+             transitive deps may differ)"
         ));
         lines.push("# Uncomment after verifying package list is complete:".into());
         let venv_flags = if item.system_site_packages {
@@ -395,7 +395,7 @@ fn render_npm_item(item: &NonRpmItem) -> Vec<String> {
     if item.confidence != HIGH_CONFIDENCE && item.confidence != MEDIUM_CONFIDENCE {
         let project_path = absolute_path(&item.path);
         lines.push(format!(
-            "# npm packages: {project_path} (low confidence — review required)"
+            "# npm packages: {project_path} (low confidence, review required)"
         ));
         return lines;
     }
@@ -538,7 +538,7 @@ fn render_npm_global_item(item: &NonRpmItem) -> Vec<String> {
         lines.push(format!("# npm global packages: {prefix} ({method_label})"));
         if item.has_c_extensions {
             lines.push(
-                "# WARNING: environment contains native addons — \
+                "# WARNING: environment contains native addons, \
                  build tools (gcc, node-gyp) may be needed"
                     .into(),
             );
@@ -578,7 +578,7 @@ fn render_gem_item(item: &NonRpmItem) -> Vec<String> {
     if item.confidence != HIGH_CONFIDENCE && item.confidence != MEDIUM_CONFIDENCE {
         let project_path = absolute_path(&item.path);
         lines.push(format!(
-            "# gem packages: {project_path} (low confidence — review required)"
+            "# gem packages: {project_path} (low confidence, review required)"
         ));
         return lines;
     }

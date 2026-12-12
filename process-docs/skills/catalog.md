@@ -90,6 +90,10 @@ together, and the fixture will tell you if they drift.
   more". A list of objects renders each item through the entry's `items`
   template for that field, whose placeholders equal the item's fields.
 - Catalog sentences are user-facing text and follow the Voice Rules.
+  Text the renderers write themselves follows them too, no em dash among
+  them: `gate_b_generated_text_has_no_em_dash` in
+  `crates/pipeline/tests/gate_b_golden_test.rs` fails if one reaches the
+  Containerfile or the audit report.
 
 ## In the reports
 

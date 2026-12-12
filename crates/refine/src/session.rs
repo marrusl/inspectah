@@ -1036,10 +1036,10 @@ impl RefineSession {
                 std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
             );
             if is_permanent {
-                eprintln!("autosave: permanently degraded — {e}");
+                eprintln!("autosave: permanently degraded ({e})");
                 self.durability_degraded = true;
             } else {
-                eprintln!("autosave: transient failure — {e}");
+                eprintln!("autosave: transient failure ({e})");
             }
         }
     }

@@ -329,11 +329,11 @@ const GPG_KEY_CONTENT: &str = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n";
 /// The annotation an `@commandline` candidate gets when classification
 /// does not apply to it: the reason the scan has always produced, plus
 /// the cache-scan suffix.
-const PLAIN_COMMANDLINE_ANNOTATION: &str = "No repo source \u{2014} repo '@commandline' not in enabled repos \u{2014} cached RPM bundled (pre-excluded, no GPG verification)";
+const PLAIN_COMMANDLINE_ANNOTATION: &str = "No repo source: repo '@commandline' not in enabled repos, cached RPM bundled (pre-excluded, no GPG verification)";
 
 /// The annotation for a candidate that provides repository configuration
 /// the export carries but that no enabled repo serves by name.
-const OWNS_ONE_REPO_FILE_ANNOTATION: &str = "No repo source: owns 1 captured repo file(s) but is not available from them \u{2014} cached RPM bundled (pre-excluded, no GPG verification)";
+const OWNS_ONE_REPO_FILE_ANNOTATION: &str = "No repo source: owns 1 captured repo file(s) but is not available from them, cached RPM bundled (pre-excluded, no GPG verification)";
 
 fn repo_file(path: &str, content: &str) -> RepoFile {
     RepoFile {

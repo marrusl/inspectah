@@ -1,4 +1,4 @@
-// inspectah HTML audit report — progressive enhancement
+// inspectah HTML audit report: progressive enhancement
 // Provides table filtering, TOC navigation, and print support.
 // Degrades gracefully: report is fully usable without JS.
 

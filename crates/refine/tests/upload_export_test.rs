@@ -1600,8 +1600,8 @@ fn disabled_repo_snapshot(cache_path: &Path) -> InspectionSnapshot {
             disposition: Disposition::included(),
             repoless_cached: true,
             cache_path: Some(cache_path.to_string_lossy().into_owned()),
-            repoless_annotation: "No repo source \u{2014} repo 'epel-cisco-openh264' not in \
-                                  enabled repos \u{2014} cached RPM bundled"
+            repoless_annotation: "No repo source: repo 'epel-cisco-openh264' not in \
+                                  enabled repos, cached RPM bundled"
                 .into(),
             ..Default::default()
         }],

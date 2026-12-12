@@ -78,7 +78,7 @@ pub fn run_build(args: &BuildArgs) -> Result<BuildOutcome> {
             }
         }
         Ok(BuildOutcome::DryRun { command }) => {
-            println!("Dry run — would execute:\n{command}");
+            println!("Dry run, would execute:\n{command}");
         }
         Ok(BuildOutcome::PodmanNotFound) => {
             eprintln!("error: podman not found in PATH");

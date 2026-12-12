@@ -373,7 +373,7 @@ pub fn scan_dnf_cache_for_repoless(
                 "No repo source: owns {n} captured repo file(s) but is not available from them"
             ),
             None if is_disabled_repo => format!(
-                "No repo source \u{2014} repo '{}' not in enabled repos",
+                "No repo source: repo '{}' not in enabled repos",
                 pkg.source_repo
             ),
             None => "No repo source".to_string(),
@@ -383,11 +383,11 @@ pub fn scan_dnf_cache_for_repoless(
             pkg.repoless_cached = true;
             pkg.cache_path = Some(path.clone());
             pkg.repoless_annotation =
-                format!("{reason} \u{2014} cached RPM bundled (pre-excluded, no GPG verification)");
+                format!("{reason}, cached RPM bundled (pre-excluded, no GPG verification)");
         } else {
             pkg.repoless_cached = false;
             pkg.cache_path = None;
-            pkg.repoless_annotation = format!("{reason} \u{2014} manual resolution needed");
+            pkg.repoless_annotation = format!("{reason}, manual resolution needed");
         }
     }
     warnings
@@ -698,7 +698,7 @@ mod tests {
             cache_path: Some(
                 "/var/cache/dnf/repo/packages/custom-tool-1.2.3-1.el9.x86_64.rpm".into(),
             ),
-            repoless_annotation: "No repo source \u{2014} cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         };
 

@@ -985,7 +985,7 @@ fn a_disabled_repo_package_is_installed_only_while_its_repo_ships() {
     let mut pkg = package("openh264", true);
     pkg.source_repo = "epel-cisco-openh264".into();
     pkg.repoless_annotation =
-        "No repo source \u{2014} repo 'epel-cisco-openh264' not in enabled repos".into();
+        "No repo source: repo 'epel-cisco-openh264' not in enabled repos".into();
     snap.rpm = Some(RpmSection {
         packages_added: vec![pkg],
         repo_files: vec![RepoFile {

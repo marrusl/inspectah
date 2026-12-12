@@ -784,7 +784,7 @@ fn build_sensitivity_summary(snap: &InspectionSnapshot) -> serde_json::Value {
         }
     }
     json!({
-        "error": "session contains sensitive data — set x-ack-sensitive: true to export",
+        "error": "session contains sensitive data. Set x-ack-sensitive: true to export",
         "sensitivity_summary": reasons,
     })
 }

@@ -2328,7 +2328,7 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
             source_repo: String::new(),
             disposition: Disposition::included(),
             repoless_cached: true,
-            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -2450,7 +2450,7 @@ fn excluded_items_have_no_copy_and_only_the_cached_rpm_is_carried() {
             source_repo: String::new(),
             disposition: Disposition::excluded(), // Excluded
             repoless_cached: true,
-            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         }],
         ..Default::default()

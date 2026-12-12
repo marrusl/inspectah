@@ -654,7 +654,7 @@ fn render_packages_section(
                     .collect::<Vec<_>>()
                     .join(" and ");
                 lines.push(format!(
-                        "**Note:** {} appears in both {} — DNF handles this correctly, no action needed.",
+                        "**Note:** {} appears in both {}. DNF handles this correctly, no action needed.",
                         md_code(&pkg_name), group_list
                     ));
             }
@@ -1931,7 +1931,7 @@ fn render_network_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
         lines.push(String::new());
         for zone in &network.firewall_zones {
             lines.push(format!(
-                "- **{}** — services: {}, ports: {}, rich rules: {}",
+                "- **{}** (services: {}, ports: {}, rich rules: {})",
                 zone.name,
                 zone.services.len(),
                 zone.ports.len(),

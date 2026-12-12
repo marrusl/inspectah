@@ -275,7 +275,7 @@ export function AggregateItemRow({
           <span
             className="aggregate-item-row__var-warning"
             data-testid="section-meta-var-warning"
-            title="File is under /var — may be ephemeral or runtime-generated"
+            title="File is under /var and may be ephemeral or runtime-generated"
             aria-label="/var warning"
           >
             &#9888;

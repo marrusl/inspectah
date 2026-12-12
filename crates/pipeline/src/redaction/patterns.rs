@@ -508,7 +508,7 @@ pub(crate) fn scan_shadow(content: &str, path: &str) -> Vec<RedactionFinding> {
                     kind: RedactionKind::Flagged,
                     pattern: "empty_password".into(),
                     remediation: format!(
-                        "User '{}': empty password field — set a password or lock account",
+                        "User '{}': empty password field. Set a password or lock account",
                         username
                     ),
                     line: Some((line_num + 1) as i32),

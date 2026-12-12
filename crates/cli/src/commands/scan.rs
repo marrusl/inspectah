@@ -388,7 +388,7 @@ fn build_scan_roots(
             .count();
         if normal_components < 2 {
             eprintln!(
-                "Warning: --scan-path '{}' is very broad — consider a more specific path",
+                "Warning: --scan-path '{}' is very broad. Consider a more specific path",
                 path,
             );
         }

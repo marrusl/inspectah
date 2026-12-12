@@ -398,7 +398,7 @@ fn resolve_inputs(args: &AggregateArgs) -> Result<(Vec<PathBuf>, String)> {
         return Ok((paths, label));
     }
 
-    bail!("no inputs specified — provide tarball paths or a directory");
+    bail!("no inputs specified: provide tarball paths or a directory");
 }
 
 /// List `.tar.gz` files in a directory (non-recursive).

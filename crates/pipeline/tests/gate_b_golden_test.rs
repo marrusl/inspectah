@@ -58,3 +58,25 @@ fn gate_b_containerfile() {
 fn gate_b_verify_base() {
     insta::assert_snapshot!(read(&export(), VERIFY_BASE));
 }
+
+/// The em dash (U+2014), which the project's voice rule keeps out of
+/// generated text.
+const EM_DASH: char = '\u{2014}';
+
+/// Generated text carries no em dash: the Containerfile and the audit
+/// report, Markdown and HTML, rendered from the gate B export. Text the
+/// host itself wrote is not generated, so the check reads lines the
+/// renderers produce, not this fixture.
+#[test]
+fn gate_b_generated_text_has_no_em_dash() {
+    let dir = export();
+    for name in ["Containerfile", "audit-report.md", "audit-report.html"] {
+        let text = read(&dir, name);
+        let hits: Vec<&str> = text.lines().filter(|l| l.contains(EM_DASH)).collect();
+        assert!(
+            hits.is_empty(),
+            "{name} has an em dash:\n{}",
+            hits.join("\n")
+        );
+    }
+}

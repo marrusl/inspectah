@@ -875,7 +875,7 @@ fn plan_cached(pkg: &PackageEntry, plan: &mut RepolessPlan) {
     } else {
         plan.advice.extend(notes);
         plan.advice
-            .push("# Pre-excluded — uncomment after verifying provenance:".into());
+            .push("# Pre-excluded. Uncomment after verifying provenance:".into());
         plan.advice.extend(commented_install_lines(&name));
     }
 }
@@ -920,7 +920,7 @@ mod tests {
             source_repo: String::new(),
             disposition: Disposition::excluded(),
             repoless_cached: true,
-            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         }]);
         let lines = repoless_rpm_lines(&snap, None);
@@ -951,7 +951,7 @@ mod tests {
             uploaded: true,
             repoless_cached: true,
             cache_path: Some("/srv/uploads/custom-tool-1.2.3-1.el9.x86_64.rpm".into()),
-            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         }]);
         let lines = repoless_rpm_lines(&snap, None);
@@ -975,7 +975,7 @@ mod tests {
             source_repo: String::new(),
             disposition: Disposition::included(),
             repoless_cached: true,
-            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         }]);
         let lines = repoless_rpm_lines(&snap, None);
@@ -1011,7 +1011,7 @@ mod tests {
                 state,
                 disposition: Disposition::included(),
                 repoless_cached: true,
-                repoless_annotation: "No repo source — cached RPM bundled".into(),
+                repoless_annotation: "No repo source: cached RPM bundled".into(),
                 ..Default::default()
             };
             let lines = repoless_rpm_lines(&test_snapshot_with_repoless(vec![pkg.clone()]), None);
@@ -1034,7 +1034,7 @@ mod tests {
             assert!(
                 lines
                     .iter()
-                    .any(|l| l == "# Pre-excluded — uncomment after verifying provenance:"),
+                    .any(|l| l == "# Pre-excluded. Uncomment after verifying provenance:"),
                 "{source_repo:?}: {lines:#?}"
             );
             assert!(
@@ -1054,7 +1054,7 @@ mod tests {
             source_repo: String::new(),
             disposition: Disposition::excluded(),
             repoless_cached: false,
-            repoless_annotation: "No repo source — manual resolution needed".into(),
+            repoless_annotation: "No repo source: manual resolution needed".into(),
             ..Default::default()
         }]);
         let lines = repoless_rpm_lines(&snap, None);
@@ -1089,7 +1089,7 @@ mod tests {
             disposition: Disposition::excluded(),
             repoless_cached: true,
             repoless_annotation:
-                "No repo source — repo 'internal-tools' not in enabled repos — cached RPM bundled"
+                "No repo source: repo 'internal-tools' not in enabled repos, cached RPM bundled"
                     .into(),
             ..Default::default()
         }]);
@@ -1118,7 +1118,7 @@ mod tests {
             source_repo: String::new(),
             disposition: Disposition::included(),
             repoless_cached: true,
-            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         }
     }

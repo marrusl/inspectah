@@ -111,7 +111,7 @@ function UnmanagedFileDetail({ item }: { item: AggregateItem }) {
         >
           <dt>Warning</dt>
           <dd>
-            File is under /var — contents may not persist across image updates
+            File is under /var. Contents may not persist across image updates
           </dd>
         </div>
       )}

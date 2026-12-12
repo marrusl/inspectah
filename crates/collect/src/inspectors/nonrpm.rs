@@ -132,7 +132,7 @@ impl Inspector for NonRpmInspector {
         // Some(_) means proceed — but we deliberately do NOT call any rpm_state methods.
         if ctx.rpm_state.is_none() {
             return Err(InspectorError::Failed {
-                reason: "RPM state unavailable — non-RPM inspector requires RPM phase to complete"
+                reason: "RPM state unavailable (non-RPM inspector requires RPM phase to complete)"
                     .to_string(),
             });
         }
@@ -713,7 +713,7 @@ fn scan_python_venvs(
     if pip_fail_count > 0 {
         warnings.push(Warning {
             inspector: "non_rpm_software".to_string(),
-            message: "pip list --path failed for venv(s) — package inventory may be \
+            message: "pip list --path failed for venv(s), so package inventory may be \
                       incomplete (dist-info scan used as fallback)."
                 .to_string(),
             ..Default::default()

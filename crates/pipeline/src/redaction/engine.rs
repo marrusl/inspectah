@@ -1772,7 +1772,7 @@ fn redact_mount_option_secrets(
         kind: RedactionKind::Inline,
         pattern: "credential_mount_option".into(),
         remediation: format!(
-            "Mount point '{mount_point}': credential reference in mount options — use systemd credentials or a mount helper"
+            "Mount point '{mount_point}': credential reference in mount options. Use systemd credentials or a mount helper"
         ),
         line: None,
         replacement: None,
@@ -2884,7 +2884,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 kind: RedactionKind::Flagged,
                 pattern: "credential_file_ref".into(),
                 remediation: format!(
-                    "Mount point '{}': references credential file '{}' — ensure it is not included in snapshot",
+                    "Mount point '{}': references credential file '{}'. Ensure it is not included in snapshot",
                     cred.mount_point, cred.credential_path
                 ),
                 line: None,

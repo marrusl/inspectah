@@ -36,7 +36,7 @@ describe("useRpmUpload", () => {
         {
           name: "custom-tool",
           arch: "x86_64",
-          repoless_annotation: "No repo source — cached RPM bundled",
+          repoless_annotation: "No repo source: cached RPM bundled",
           repoless_cached: true,
         },
       ]);
@@ -53,7 +53,7 @@ describe("useRpmUpload", () => {
         {
           name: "my-agent",
           arch: "x86_64",
-          repoless_annotation: "No repo source — manual resolution needed",
+          repoless_annotation: "No repo source: manual resolution needed",
           repoless_cached: false,
         },
       ]);

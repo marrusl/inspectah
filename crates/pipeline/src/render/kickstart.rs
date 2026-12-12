@@ -91,7 +91,7 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
             lines.push(String::new());
         } else if !hostname.is_empty() {
             lines.push(format!(
-                "# FIXME: source hostname was '{hostname}' — set target hostname at deploy time"
+                "# FIXME: source hostname was '{hostname}'. Set target hostname at deploy time"
             ));
             lines.push("# network --hostname=FIXME".into());
             lines.push(String::new());

@@ -130,7 +130,7 @@ function FileRow({
           className="inspectah-unmanaged-row__var-warning"
           title="This path is under /var (persistent, mutable). Changes at runtime will not be reset by image updates."
         >
-          /var — persistent, mutable
+          /var (persistent, mutable)
         </span>
       )}
       <div
@@ -466,7 +466,7 @@ export function UnmanagedFileList({
     if (!hasUnmanagedScan) {
       return (
         <Content component="p" style={{ color: "var(--pf-t--global--text--color--subtle)" }}>
-          Not scanned — re-run with --include-unmanaged to catalog files from /opt, /srv, and /usr/local.
+          Not scanned. Re-run with --include-unmanaged to catalog files from /opt, /srv, and /usr/local.
         </Content>
       );
     }

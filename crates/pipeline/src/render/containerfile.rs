@@ -765,7 +765,7 @@ fn from_lines(base: Option<&str>, baseline: Option<&BaselineData>) -> Vec<String
                 language_packages::sanitize_for_comment(b)
             ),
         },
-        None => "# FROM line omitted \u{2014} target image could not be determined. Use --base-image to specify.".to_string(),
+        None => "# FROM line omitted: target image could not be determined. Use --base-image to specify.".to_string(),
     };
     let mut lines = vec![from];
     match baseline {
@@ -2058,7 +2058,7 @@ fn scheduled_tasks_section_lines(
 
     if !st.at_jobs.is_empty() {
         body.push(format!(
-            "# FIXME: {} at job(s) found — convert to systemd timers or cron",
+            "# FIXME: {} at job(s) found. Convert to systemd timers or cron",
             st.at_jobs.len()
         ));
         for a in &st.at_jobs {
@@ -2425,7 +2425,7 @@ fn compose_comment_lines(snap: &InspectionSnapshot) -> Vec<String> {
         "# These are application workloads, not OS configuration.".into(),
         "# See compose/ in the build context for the original files.".into(),
         "#".into(),
-        "# Consider converting to Quadlet units \u{2014} .container files under".into(),
+        "# Consider converting to Quadlet units: .container files under".into(),
         "# /etc/containers/systemd/ that let systemd manage your container".into(),
         "# workloads natively.".into(),
         "#   man quadlet(5)".into(),
@@ -2495,7 +2495,7 @@ fn non_rpm_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
 
     let mut body: Vec<String> = Vec::new();
     body.push(
-        "# WARNING: These stubs are advisory — source files are NOT in the build context.".into(),
+        "# WARNING: These stubs are advisory. Source files are NOT in the build context.".into(),
     );
     body.push("# You must manually stage each referenced file/package before building.".into());
     body.push("#".into());
@@ -2504,7 +2504,7 @@ fn non_rpm_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         let note = if item.notes.is_empty() {
             String::new()
         } else {
-            format!(" — {}", item.notes)
+            format!(" ({})", item.notes)
         };
 
         if (item.lang == "go" || item.method == "go binary") && item.r#static {
@@ -2527,7 +2527,7 @@ fn non_rpm_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
             ));
         } else if !item.shared_libs.is_empty() {
             body.push(format!(
-                "# {} — dynamic binary, shared libs: {}{}",
+                "# {}: dynamic binary, shared libs: {}{}",
                 item.path,
                 item.shared_libs.join(", "),
                 note
@@ -2544,7 +2544,7 @@ fn non_rpm_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
             ));
         } else {
             body.push(format!(
-                "# {} ({}) — review required for migration{}",
+                "# {} ({}): review required for migration{}",
                 item.path, item.method, note
             ));
         }
@@ -2765,7 +2765,7 @@ fn selinux_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         .is_some_and(|sel| sel.fips_mode == Some(true))
     {
         body.push(
-            "# FIXME: host has FIPS mode enabled — enable FIPS in the bootc image via fips-mode-setup"
+            "# FIXME: host has FIPS mode enabled. Enable FIPS in the bootc image via fips-mode-setup"
                 .into(),
         );
     }
@@ -4207,7 +4207,7 @@ mod tests {
             tool.source_repo = "@commandline".into();
             tool.version = "1.0".into();
             tool.release = "1.el9".into();
-            tool.repoless_annotation = "No repo source \u{2014} manual resolution needed".into();
+            tool.repoless_annotation = "No repo source: manual resolution needed".into();
             tool.uploaded = true;
             tool.repoless_cached = true;
             tool.cache_path = Some("/staging/vendor-tool-1.0-1.el9.x86_64.rpm".into());
@@ -4346,7 +4346,7 @@ mod tests {
             .filter(|p| p.name == "vendor-release")
         {
             pkg.source_repo = "@commandline".into();
-            pkg.repoless_annotation = "No repo source \u{2014} manual resolution needed".into();
+            pkg.repoless_annotation = "No repo source: manual resolution needed".into();
         }
         let output = render_containerfile(&snap, None, None);
 
@@ -4887,7 +4887,7 @@ mod tests {
             pkg.version = "1.0".into();
             pkg.release = "1.el9".into();
             pkg.repoless_cached = true;
-            pkg.repoless_annotation = "No repo source \u{2014} cached RPM bundled".into();
+            pkg.repoless_annotation = "No repo source: cached RPM bundled".into();
         }
         snap.units = Some(inspectah_core::types::units::UnitSection {
             state_changes: vec![
@@ -4977,7 +4977,7 @@ mod tests {
             app.version = "1.0".into();
             app.release = "1".into();
             app.repoless_cached = true;
-            app.repoless_annotation = "No repo source \u{2014} cached RPM bundled".into();
+            app.repoless_annotation = "No repo source: cached RPM bundled".into();
             for provider in &mut rpm.packages_added[1..] {
                 provider.disposition = Disposition::excluded();
             }

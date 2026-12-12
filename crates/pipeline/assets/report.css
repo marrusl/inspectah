@@ -1,4 +1,4 @@
-/* inspectah HTML audit report — custom styles
+/* inspectah HTML audit report: custom styles
    Colors, spacing, and typography use PatternFly 6 design tokens
    with hardcoded fallbacks for properties PF6 tokens don't cover
    (shadows, gradients, zebra striping). */
@@ -346,12 +346,12 @@ details.report-section-inner[open] > summary::before {
   transform: rotate(90deg);
 }
 
-/* Warning section — red left border accent */
+/* Warning section: red left border accent */
 .report-section--warning {
   border-left: 4px solid var(--pf-t--global--color--status--danger--default, #c9190b);
 }
 
-/* Failed section — muted, data unavailable */
+/* Failed section: muted, data unavailable */
 .report-section--failed {
   opacity: 0.65;
   border-left: 4px solid var(--pf-t--global--color--status--danger--default, #c9190b);
@@ -361,7 +361,7 @@ details.report-section-inner[open] > summary::before {
   color: var(--pf-t--global--text--color--subtle, #6a6a6a);
 }
 
-/* Degraded section — warning left border accent */
+/* Degraded section: warning left border accent */
 .report-section--degraded {
   border-left: 4px solid var(--pf-t--global--color--status--warning--default, #f0ab00);
 }

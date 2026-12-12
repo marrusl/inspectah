@@ -19,7 +19,7 @@ COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/
 # === Repo-less RPM packages ===
 # Repo-less package: gateb-probe (cached RPM, no repository provenance)
 # WARNING: This package has no upstream repo and no GPG verification.
-# Pre-excluded — uncomment after verifying provenance:
+# Pre-excluded. Uncomment after verifying provenance:
 # COPY repoless-packages/gateb-probe-1.0-1.noarch.rpm /tmp/
 # RUN dnf localinstall -y /tmp/gateb-probe-1.0-1.noarch.rpm \
 #     && rm /tmp/gateb-probe-1.0-1.noarch.rpm
@@ -100,7 +100,7 @@ RUN systemctl enable -- \
         cron-backup-daily.timer \
         cron-crontab.timer \
         cron-daily-cleanup-sh.timer
-# FIXME: 2 at job(s) found — convert to systemd timers or cron
+# FIXME: 2 at job(s) found. Convert to systemd timers or cron
 #   at job: no command recorded, file var/spool/at/spool
 #   at job: ${SHELL:-/bin/sh} << ''marcinDELIMITER0c863098''; touch /tmp/driftify-at-probe; marcinDELIMITER0c863098
 
@@ -181,7 +181,7 @@ COPY quadlet/ /etc/containers/systemd/
 # These are application workloads, not OS configuration.
 # See compose/ in the build context for the original files.
 #
-# Consider converting to Quadlet units — .container files under
+# Consider converting to Quadlet units: .container files under
 # /etc/containers/systemd/ that let systemd manage your container
 # workloads natively.
 #   man quadlet(5)

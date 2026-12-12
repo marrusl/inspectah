@@ -27,7 +27,7 @@ export function RepoConflictPopover({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dismissRef = useRef<HTMLButtonElement>(null);
 
-  const accessibleName = `Repo conflict for ${packageName} — ${entries.length} sources`;
+  const accessibleName = `Repo conflict for ${packageName}: ${entries.length} sources`;
 
   const open = useCallback(() => {
     setIsOpen(true);
@@ -129,7 +129,7 @@ function PopoverDialog({
       <ul className="repo-conflict-popover__list">
         {entries.map((entry) => (
           <li key={entry.repo}>
-            <strong>{entry.repo}</strong> &mdash; {entry.host_count}{" "}
+            <strong>{entry.repo}</strong>: {entry.host_count}{" "}
             {entry.host_count === 1 ? "host" : "hosts"}
           </li>
         ))}

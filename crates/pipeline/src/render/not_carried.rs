@@ -1163,7 +1163,7 @@ mod tests {
             "{ID} with no annotation is Unneeded"
         );
         assert_eq!(
-            disposition_after_defaults("No repo source \u{2014} manual resolution needed"),
+            disposition_after_defaults("No repo source: manual resolution needed"),
             Disposition::decided(false, Some(DefaultReason::UnknownProvenance)),
             "{ID} annotated repo-less is of unknown provenance"
         );

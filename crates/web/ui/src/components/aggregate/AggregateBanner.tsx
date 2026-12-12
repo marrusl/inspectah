@@ -176,7 +176,7 @@ function BannerItem({
         {name}
       </button>
       <span className="aggregate-banner__item-count">
-        {" — "}
+        {": "}
         {item.variant_count} variants
       </span>
     </li>

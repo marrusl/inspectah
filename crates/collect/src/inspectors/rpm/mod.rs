@@ -617,7 +617,7 @@ impl Inspector for RpmInspector {
         if file_ownership.is_empty() {
             warnings.push(Warning {
                 inspector: "rpm".into(),
-                message: "rpm file ownership query returned no data — \
+                message: "rpm file ownership query returned no data, so \
                           RPM-owned file detection unavailable for Wave 2 inspectors"
                     .into(),
                 ..Default::default()

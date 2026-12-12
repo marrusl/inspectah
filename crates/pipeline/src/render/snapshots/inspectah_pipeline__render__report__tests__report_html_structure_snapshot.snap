@@ -9,7 +9,7 @@ expression: stable
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-  <title>inspectah Audit Report — Unknown System</title>
+  <title>inspectah Audit Report: Unknown System</title>
   <style>/* PF_CSS_PLACEHOLDER */</style>
   <style>/* REPORT_CSS_PLACEHOLDER */</style>
 </head>

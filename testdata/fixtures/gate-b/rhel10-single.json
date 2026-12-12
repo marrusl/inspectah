@@ -1928,7 +1928,7 @@
     "disposition": {"kind": "decided", "include": false, "reason": {"kind": "unknown_provenance"}, "edited": false},
     "source_repo": "@commandline",
     "repo_attribution": {"kind": "pseudo", "which": "commandline", "recorded": "@commandline"},
-    "repoless_annotation": "No repo source — repo '@commandline' not in enabled repos — cached RPM bundled (pre-excluded, no GPG verification)",
+    "repoless_annotation": "No repo source: repo '@commandline' not in enabled repos, cached RPM bundled (pre-excluded, no GPG verification)",
     "repoless_cached": true,
     "cache_path": "/var/cache/dnf/local/packages/gateb-probe-1.0-1.noarch.rpm",
     "aggregate": null
@@ -3745,7 +3745,7 @@
   "config_hash": "14",
   "unresolved_count": 4,
   "unresolved_hints": [
-   {"path": "/etc/fstab", "reason": "Mount point '/mnt/myapp-cifs': references credential file '/etc/myapp/cifs.creds' — ensure it is not included in snapshot", "confidence": "medium"},
+   {"path": "/etc/fstab", "reason": "Mount point '/mnt/myapp-cifs': references credential file '/etc/myapp/cifs.creds'. Ensure it is not included in snapshot", "confidence": "medium"},
    {"path": "/etc/fstab", "reason": "credential reference in mount options for /mnt/myapp-cifs: /etc/myapp/cifs.creds", "confidence": "medium"},
    {"path": "opt/myapp/docker-compose.yml", "reason": "compose env var matches secret pattern 'PASSWORD'", "confidence": null},
    {"path": "/etc/shadow", "reason": "shadow entry for user 'opsadmin' contains password hash", "confidence": null}

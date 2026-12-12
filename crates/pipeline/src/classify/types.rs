@@ -122,21 +122,19 @@ impl TriageReason {
             Self::PackageBaselineMatch => "Matches base image",
             Self::PackageUserAdded => "User-added package",
             Self::PackageVersionChanged => "Version changed from base image",
-            Self::PackageProvenanceUnavailable => "Unknown origin \u{2014} no baseline available",
-            Self::PackageLocalInstall => "Locally installed RPM \u{2014} not from a repository",
-            Self::PackageNoRepoSource => "Unknown origin \u{2014} no repository source",
-            Self::PackageSourceRepoUnknown => {
-                "Source repo unknown \u{2014} re-scan with repository access"
-            }
+            Self::PackageProvenanceUnavailable => "Unknown origin: no baseline available",
+            Self::PackageLocalInstall => "Locally installed RPM, not from a repository",
+            Self::PackageNoRepoSource => "Unknown origin: no repository source",
+            Self::PackageSourceRepoUnknown => "Source repo unknown: re-scan with repository access",
             Self::PackageDnfUnavailable => {
                 "Source repo unknown: make dnf usable on the host, then re-scan"
             }
             Self::PackageConfigCaptured => "Contents captured via config files",
-            Self::ConfigDefault => "RPM default \u{2014} unmodified",
+            Self::ConfigDefault => "RPM default, unmodified",
             Self::ConfigBaselineMatch => "Matches base image",
             Self::ConfigModified => "Modified from RPM default",
             Self::ConfigUnowned => "Not owned by any installed package",
-            Self::ConfigOrphaned => "Orphaned \u{2014} owning package removed",
+            Self::ConfigOrphaned => "Orphaned: owning package removed",
             Self::ServiceBaselineMatch => "Matches base image service state",
             Self::ServiceNonDefaultState => "Non-default service state",
             Self::ServiceUnknownOrigin => "Service not from any installed RPM",
@@ -149,8 +147,8 @@ impl TriageReason {
             Self::TunedNonDefaultProfile => "Non-default tuned profile",
             Self::TunedCustomProfile => "Custom profile in /etc/tuned/",
             Self::TunedUnusualState => "Tuned in unusual state",
-            Self::SensitivePath => "Security-sensitive path \u{2014} verify before including",
-            Self::PackagePlatformPlumbing => "Platform plumbing \u{2014} excluded by boot chain",
+            Self::SensitivePath => "Security-sensitive path: verify before including",
+            Self::PackagePlatformPlumbing => "Platform plumbing: excluded by boot chain",
             Self::PackageInstallerDefault => {
                 "Installed by Anaconda, no active customization detected"
             }
@@ -158,12 +156,8 @@ impl TriageReason {
                 "Installer package with active service and config"
             }
             Self::PackageInstallerPromotedConfig => "Installer package with modified configuration",
-            Self::PackageInstallerAmbiguous => {
-                "Installed by Anaconda \u{2014} review for user intent"
-            }
-            Self::PackageInstallerEvidenceUnavailable => {
-                "Installer package \u{2014} evidence unavailable"
-            }
+            Self::PackageInstallerAmbiguous => "Installed by Anaconda: review for user intent",
+            Self::PackageInstallerEvidenceUnavailable => "Installer package: evidence unavailable",
             Self::UnresolvedRedactionHint => catalog::label(UNRESOLVED_REDACTION_HINT)
                 .expect("the classifier's catalog test covers this key"),
         }

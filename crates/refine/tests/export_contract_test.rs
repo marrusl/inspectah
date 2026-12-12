@@ -1472,7 +1472,7 @@ fn export_allowlist_includes_repoless_packages_root() {
             source_repo: String::new(),
             disposition: Disposition::included(),
             repoless_cached: true,
-            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1544,7 +1544,7 @@ fn export_includes_uploaded_rpms() {
                     .to_string_lossy()
                     .into_owned(),
             ),
-            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            repoless_annotation: "No repo source: cached RPM bundled".into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1594,7 +1594,7 @@ fn export_merges_cached_and_uploaded_rpms() {
                 source_repo: String::new(),
                 disposition: Disposition::included(),
                 repoless_cached: true,
-                repoless_annotation: "No repo source — cached RPM bundled".into(),
+                repoless_annotation: "No repo source: cached RPM bundled".into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -1612,7 +1612,7 @@ fn export_merges_cached_and_uploaded_rpms() {
                         .to_string_lossy()
                         .into_owned(),
                 ),
-                repoless_annotation: "No repo source — cached RPM bundled".into(),
+                repoless_annotation: "No repo source: cached RPM bundled".into(),
                 ..Default::default()
             },
         ],
