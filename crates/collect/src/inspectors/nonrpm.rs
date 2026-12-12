@@ -550,6 +550,7 @@ fn scan_dirs(
     has_file: bool,
     roots: &[String],
 ) {
+    let roots = distinct_roots(exec, roots);
     // One set for every root, holding each root's canonical path before
     // any walk starts, so a tree that two roots reach is walked only
     // through the root that is its own. With `/opt` linked to `/srv/opt`,
@@ -558,14 +559,62 @@ fn scan_dirs(
     // walked, one recorded as `/srv/opt/...` matches as it resolves.
     let mut visited: HashSet<String> = roots
         .iter()
-        .flat_map(|root| visited_from(exec, root))
+        .filter_map(|root| root.canonical.clone())
         .collect();
-    for root in roots {
+    for root in &roots {
+        let root = root.spelling;
         if exec.read_dir(Path::new(root)).is_err() {
             continue; // silent skip if dir doesn't exist
         }
         walk_for_elf_binaries(exec, root, section, rpm_owned, has_file, root, &mut visited);
     }
+}
+
+/// A scan root as given, with its canonical path when it resolves.
+struct ScanRoot<'a> {
+    spelling: &'a str,
+    canonical: Option<String>,
+}
+
+/// The scan roots in the order given, keeping one spelling per canonical
+/// directory. Two roots naming one directory (`/data/b` a link to
+/// `/data/a`) would each be walked from the top, so files directly below
+/// them were reported twice and the spelling the rest got depended on
+/// argument order. The kept spelling is the canonical one when it is
+/// among the roots, else the lexically smallest. A root that does not
+/// resolve is kept as given; the walk skips it.
+fn distinct_roots<'a>(exec: &dyn Executor, roots: &'a [String]) -> Vec<ScanRoot<'a>> {
+    let mut roots: Vec<ScanRoot<'a>> = roots
+        .iter()
+        .map(|root| ScanRoot {
+            spelling: root,
+            canonical: exec
+                .resolve_final_target(Path::new(root))
+                .ok()
+                .map(|real| real.to_string_lossy().into_owned()),
+        })
+        .collect();
+    let mut chosen: HashMap<String, &'a str> = HashMap::new();
+    for root in &roots {
+        let Some(canonical) = &root.canonical else {
+            continue;
+        };
+        let better = |a: &str, b: &str| (a != canonical, a) < (b != canonical, b);
+        chosen
+            .entry(canonical.clone())
+            .and_modify(|kept| {
+                if better(root.spelling, kept) {
+                    *kept = root.spelling;
+                }
+            })
+            .or_insert(root.spelling);
+    }
+    let mut emitted: HashSet<String> = HashSet::new();
+    roots.retain(|root| match &root.canonical {
+        None => true,
+        Some(canonical) => chosen[canonical] == root.spelling && emitted.insert(canonical.clone()),
+    });
+    roots
 }
 
 /// Whether RPM owns the file the walk reached at `path`, by the path as
@@ -3307,6 +3356,47 @@ mod tests {
                      {:?} {:?}",
                     exec.read_log(),
                     exec.command_log()
+                );
+            }
+        }
+    }
+
+    /// Two roots naming one directory are walked once, under one spelling
+    /// that does not depend on argument order: the root that is not a link
+    /// when there is one, else the lexically smallest. Files directly
+    /// beneath the root and inside a subdirectory are each reported once.
+    #[test]
+    fn elf_walk_keeps_one_spelling_for_roots_naming_one_directory() {
+        let roots = ["/data/a".to_string(), "/data/b".to_string()];
+        // (links, directory holding the files)
+        let cases: [(&[(&str, &str)], &str); 2] = [
+            (&[("/data/b", "/data/a")], "/data/a"),
+            (&[("/data/a", "/data/c"), ("/data/b", "/data/c")], "/data/c"),
+        ];
+        for (links, real) in cases {
+            for order in [roots.clone(), [roots[1].clone(), roots[0].clone()]] {
+                let mut exec = MockExecutor::new()
+                    .with_file_bytes(&format!("{real}/top"), ELF_HEAD)
+                    .with_file_bytes(&format!("{real}/bin/tool"), ELF_HEAD)
+                    .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+                for root in &roots {
+                    exec = exec
+                        .with_dir(root, vec!["bin", "top"])
+                        .with_dir(&format!("{root}/bin"), vec!["tool"]);
+                }
+                for (link, target) in links {
+                    exec = exec.with_link(link, target);
+                }
+                let mut section = NonRpmSoftwareSection::default();
+
+                scan_dirs(&exec, &mut section, &HashSet::new(), false, &order);
+
+                let mut paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+                paths.sort_unstable();
+                assert_eq!(
+                    paths,
+                    vec!["data/a/bin/tool", "data/a/top"],
+                    "links {links:?}, roots {order:?}"
                 );
             }
         }
