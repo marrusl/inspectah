@@ -57,10 +57,20 @@ export cut short by the drain timeout. End the runtime with
 ## Test
 
 `crates/cli/tests/refine_shutdown_test.rs` runs the real binary. Two tests
-stall a request with a partial `GET` head and check both Ctrl-C paths
-during the drain. A `POST` carrying a foreign `Origin` is refused 403 by
-the trust-boundary guard before the body is read, so it does not stall the
-server; the partial head does.
+stall a request and check both Ctrl-C paths during the drain. The stalled
+request is a `POST /api/op` head with `Expect: 100-continue` and no body:
+the interim `100 Continue` proves the server accepted the connection and a
+handler is waiting on the body, so the connection is busy before the test
+signals. A `POST` carrying a foreign `Origin` is refused 403 by the
+trust-boundary guard before the body is read, so it does not stall the
+server.
+
+A partial head is the real-world hang but makes a poor test, because
+nothing tells the client when it is busy. On a fresh connection hyper_util's
+auto builder first reads enough bytes to choose HTTP/1 or HTTP/2, and a
+graceful shutdown in that phase drops the connection. On a keep-alive
+connection after a completed response, hyper counts a partial second head
+as idle and closes it on graceful shutdown.
 
 The other two hold the session lock by replacing the tarball with a FIFO
 and posting a mutation, so autosave blocks reading it. Opening the FIFO's
@@ -70,5 +80,7 @@ sees end of file. They check the bounded lock wait and a second Ctrl-C
 during teardown, which the blocked worker pins for its full 2 s.
 
 Tests synchronize on stderr lines read through a channel with a deadline,
-never on sleeps, and assert the drain-timeout line so exit 0 cannot pass
-when the stalled connection was never accepted.
+on the `100 Continue` response and on the FIFO open. The only sleeps are
+polling intervals inside those deadlines. The first test asserts the
+drain-timeout line, so exit 0 cannot pass when the stalled connection was
+not busy.

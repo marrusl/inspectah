@@ -1,13 +1,13 @@
 //! Ctrl-C must stop the refine server even while a request is stalled.
 //!
 //! Each test runs the real binary and stalls it one of two ways, then
-//! sends SIGINT. A connection holding half a request head is one hyper
-//! counts as busy, so a graceful shutdown with no bound never ends. A
-//! mutation whose autosave blocks on reading the tarball holds the session
-//! lock through the drain and into teardown.
+//! sends SIGINT. A request whose body never arrives keeps its connection
+//! busy, so a graceful shutdown with no bound never ends. A mutation whose
+//! autosave blocks on reading the tarball holds the session lock through
+//! the drain and into teardown.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -28,14 +28,13 @@ const FIRST_SIGINT_BOUND: Duration = Duration::from_secs(9);
 const LOCK_WAIT_BOUND: Duration = Duration::from_secs(10);
 /// Upper bound for the second Ctrl-C, which must not wait for the drain.
 const SECOND_SIGINT_BOUND: Duration = Duration::from_secs(2);
-/// Pause after sending a partial head so hyper accepts the connection and
-/// reads it. The drain-timeout assertion catches a run where it did not.
-const HEAD_READ_PAUSE: Duration = Duration::from_millis(300);
 /// Upper bound for exit after the server's last diagnostic: the 2 s
 /// runtime teardown plus slack.
 const TEARDOWN_BOUND: Duration = Duration::from_secs(5);
 /// Polling interval while waiting for the process or the stalled read.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Upper bound for the server to answer `Expect: 100-continue`.
+const CONTINUE_BOUND: Duration = Duration::from_secs(5);
 
 /// Printed when the first Ctrl-C starts the drain.
 const SHUTTING_DOWN: &str = "Shutting down";
@@ -140,12 +139,37 @@ fn start_server(dir: &Path) -> (Server, u16, PathBuf) {
 }
 
 /// Open a connection holding a request hyper treats as in flight.
+///
+/// The request asks for `100 Continue` and never sends its body. The
+/// interim response proves the server accepted the connection, parsed the
+/// head and has a handler waiting on the body, so the connection is busy
+/// before the test signals. Returns with no read timeout set.
 fn stall_a_request(port: u16) -> TcpStream {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to server");
+    write!(
+        stream,
+        "POST /api/op HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Content-Type: application/json\r\nContent-Length: 2\r\n\
+         Expect: 100-continue\r\n\r\n"
+    )
+    .expect("send request head");
     stream
-        .write_all(b"GET /api/view HTTP/1.1\r\nHost: localhost\r\n")
-        .expect("send partial request head");
-    std::thread::sleep(HEAD_READ_PAUSE);
+        .set_read_timeout(Some(CONTINUE_BOUND))
+        .expect("set read timeout");
+    let mut response = Vec::new();
+    let mut byte = [0u8; 1];
+    while !response.ends_with(b"\r\n\r\n") {
+        stream
+            .read_exact(&mut byte)
+            .expect("server answers Expect: 100-continue");
+        response.push(byte[0]);
+    }
+    assert!(
+        response.starts_with(b"HTTP/1.1 100 "),
+        "expected 100 Continue, got {:?}",
+        String::from_utf8_lossy(&response)
+    );
+    stream.set_read_timeout(None).expect("clear read timeout");
     stream
 }
 
