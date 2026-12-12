@@ -21,6 +21,7 @@ import {
 import { EllipsisVIcon } from "@patternfly/react-icons";
 import type { RefineStats } from "../api/types";
 import type { PendingGuard } from "../hooks/usePendingGuard";
+import { useLiveAnnouncement } from "../hooks/useLiveAnnouncement";
 import type { ReferenceSection } from "../api/types";
 import type { HealthResponse } from "../api/types";
 import type { ViewResponse } from "../api/types";
@@ -28,9 +29,6 @@ import type { SectionGroupMeta } from "../api/types";
 import { ApiError } from "../api/types";
 import { NOTHING_TO_CHANGE_PREFIX } from "./repoControl";
 import { sectionHref } from "./sectionHref";
-
-/** How long a batch announcement stays, for screen readers to read it. */
-const BATCH_ANNOUNCEMENT_CLEAR_MS = 5000;
 
 /** localStorage key for persisting group expand/collapse state. */
 const EXPANDED_STORAGE_KEY = "inspectah-sidebar-expanded";
@@ -249,13 +247,7 @@ export function Sidebar({
   // Not shared with the per-item toggles in the main view.
   const { pendingKeys: batchPending, runGuarded: runBatch } = batchGuard;
   const [pkgConfirmSlug, setPkgConfirmSlug] = useState<string | null>(null);
-  // `id` keys the region's content, so each result is new content even
-  // when its text repeats: a live region speaks only when it changes.
-  const [batchAnnouncement, setBatchAnnouncement] = useState({ text: "", id: 0 });
-  const announceBatch = useCallback(
-    (text: string) => setBatchAnnouncement((prev) => ({ text, id: prev.id + 1 })),
-    [],
-  );
+  const [batchAnnouncement, announceBatch] = useLiveAnnouncement();
 
   // Auto-expand the group containing the active section when navigating.
   // This ensures keyboard (1-8) and search navigation reveal the target
@@ -363,16 +355,6 @@ export function Sidebar({
     },
     [activeSection, groups],
   );
-
-  // Clear batch-toggle announcement after screen readers have time to read it
-  useEffect(() => {
-    if (!batchAnnouncement.text) return;
-    const timer = setTimeout(
-      () => setBatchAnnouncement((prev) => ({ ...prev, text: "" })),
-      BATCH_ANNOUNCEMENT_CLEAR_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [batchAnnouncement]);
 
   /** Execute "Exclude all" and announce the result. It is the only bulk
    *  action: an include of every row has no request (spec § 9.1). */

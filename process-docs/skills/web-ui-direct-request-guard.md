@@ -118,8 +118,10 @@ runGuarded(key, () =>
   adding `role="alert"` to a live region, reads it twice.
   A region speaks only when its content changes, so a message that can
   repeat (the same result of the same action twice inside the clear
-  delay) is rendered in a child keyed by a counter, as `Sidebar`'s
-  Exclude all announcement does; setting the same string again is silent.
+  delay) is rendered in a child keyed by a counter; setting the same
+  string again is silent. `useLiveAnnouncement` holds the counter and the
+  clear timer, restarted per message so an older timer never blanks a
+  newer one; render `<span key={a.id}>{a.text}</span>` inside the region.
   The result of an action the operator just took is polite, a failure
   included: it answers their own key or click, so it does not interrupt.
   PatternFly's `isLiveRegion` alerts are polite for every variant, danger

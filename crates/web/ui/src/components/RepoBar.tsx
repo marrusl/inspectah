@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import {
   Alert,
   AlertActionCloseButton,
@@ -21,6 +21,7 @@ import {
   type RepoFailure,
 } from "./repoControl";
 import { HostOwnership } from "./HostOwnership";
+import { useLiveAnnouncement } from "../hooks/useLiveAnnouncement";
 
 export interface RepoBarProps {
   repos: RepoGroupInfo[];
@@ -210,7 +211,7 @@ export function RepoBar({
   const visibleConflicts = (conflictCount ?? 0) - (dismissedCount ?? 0);
 
   // Screen reader announcement for dismiss/restore actions
-  const [announcement, setAnnouncement] = useState("");
+  const [announcement, announce] = useLiveAnnouncement();
   const prevDismissedRef = useRef(dismissedCount ?? 0);
 
   useEffect(() => {
@@ -220,13 +221,11 @@ export function RepoBar({
 
     if (curr > prev) {
       const delta = curr - prev;
-      setAnnouncement(
-        `${delta} ${delta === 1 ? "conflict" : "conflicts"} dismissed`,
-      );
+      announce(`${delta} ${delta === 1 ? "conflict" : "conflicts"} dismissed`);
     } else if (curr < prev) {
-      setAnnouncement("All conflicts restored");
+      announce("All conflicts restored");
     }
-  }, [dismissedCount]);
+  }, [dismissedCount, announce]);
 
   return (
     <div className="inspectah-repo-bar" data-testid="repo-bar">
@@ -397,7 +396,7 @@ export function RepoBar({
         aria-atomic="true"
         data-testid="repo-bar-announcement"
       >
-        {announcement}
+        <span key={announcement.id}>{announcement.text}</span>
       </span>
     </div>
   );

@@ -1,6 +1,7 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { RepoBar } from "../RepoBar";
+import { ANNOUNCEMENT_CLEAR_MS } from "../../hooks/useLiveAnnouncement";
 import type { RepoGroupInfo } from "../../api/types";
 
 const mockRepos: RepoGroupInfo[] = [
@@ -375,6 +376,96 @@ describe("RepoBar", () => {
     );
     const announcement = screen.getByTestId("repo-bar-announcement");
     expect(announcement).toHaveTextContent("All conflicts restored");
+  });
+
+  // A live region speaks when its content changes. Two actions that set
+  // the same text must each still put fresh content in the region.
+  describe("repeated announcements", () => {
+    const at = (dismissedCount: number) => (
+      <RepoBar
+        repos={mockRepos}
+        onToggle={vi.fn()}
+        conflictCount={3}
+        dismissedCount={dismissedCount}
+        onRestoreDismissed={vi.fn()}
+      />
+    );
+
+    /** Counts the mutations that put `text` into the region. */
+    function countInsertions(region: HTMLElement, text: string) {
+      const observer = new MutationObserver(() => {});
+      observer.observe(region, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      let inserted = 0;
+      return {
+        take() {
+          for (const r of observer.takeRecords()) {
+            const added =
+              r.type === "characterData"
+                ? (r.target.textContent ?? "").includes(text)
+                : Array.from(r.addedNodes).some((n) =>
+                    (n.textContent ?? "").includes(text),
+                  );
+            if (added) inserted += 1;
+          }
+          return inserted;
+        },
+        disconnect: () => observer.disconnect(),
+      };
+    }
+
+    it.each([
+      {
+        name: "two dismissals of one conflict each",
+        steps: [0, 1, 2],
+        text: "1 conflict dismissed",
+      },
+      {
+        name: "a restore after each dismissal",
+        steps: [0, 1, 0, 1, 0],
+        text: "All conflicts restored",
+      },
+    ])("announces $name every time", ({ steps, text }) => {
+      const { rerender } = render(at(steps[0]));
+      const region = screen.getByTestId("repo-bar-announcement");
+      const counter = countInsertions(region, text);
+      try {
+        let expected = 0;
+        let lastText = "";
+        for (const count of steps.slice(1)) {
+          rerender(at(count));
+          if (region.textContent === text) expected += 1;
+          lastText = region.textContent ?? "";
+          expect(counter.take()).toBe(expected);
+        }
+        expect(lastText).toBe(text);
+        expect(expected).toBe(2);
+      } finally {
+        counter.disconnect();
+      }
+    });
+
+    // The message clears for the next one, but an older message's timer
+    // must not blank a newer message early.
+    it("clears a message on its own timer, not an older one's", () => {
+      vi.useFakeTimers();
+      try {
+        const { rerender } = render(at(0));
+        const region = screen.getByTestId("repo-bar-announcement");
+        rerender(at(1));
+        act(() => vi.advanceTimersByTime(ANNOUNCEMENT_CLEAR_MS - 1000));
+        rerender(at(0));
+        act(() => vi.advanceTimersByTime(1000));
+        expect(region.textContent).toBe("All conflicts restored");
+        act(() => vi.advanceTimersByTime(ANNOUNCEMENT_CLEAR_MS - 1000));
+        expect(region.textContent).toBe("");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   // Dismiss and restore are routine results of the user's own click.
