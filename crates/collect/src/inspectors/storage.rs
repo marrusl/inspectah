@@ -790,6 +790,12 @@ type TmpfilesIndex = HashMap<String, TmpfilesDirEntry>;
 ///
 /// Fragments are read in systemd precedence order and the first entry
 /// claiming a path wins, both across fragments and within one.
+///
+/// Only a fragment that resolves to a regular file is read: a FIFO would
+/// block the scan. The kind is read through symlinks, because a fragment
+/// linked to a regular file is one systemd reads. Every `.conf` name still
+/// claims its basename, read or not, so a link to `/dev/null` keeps
+/// masking the lower-precedence fragment of that name.
 fn load_tmpfiles_index(exec: &dyn Executor) -> TmpfilesIndex {
     let mut index = TmpfilesIndex::new();
     let mut claimed_basenames = HashSet::new();
@@ -806,7 +812,11 @@ fn load_tmpfiles_index(exec: &dyn Executor) -> TmpfilesIndex {
                 continue;
             }
             let conf = format!("{dir}/{basename}");
-            let Ok(content) = exec.read_file(Path::new(&conf)) else {
+            let conf_path = Path::new(&conf);
+            if !exec.file_metadata(conf_path).is_ok_and(|m| m.is_regular()) {
+                continue;
+            }
+            let Ok(content) = exec.read_file(conf_path) else {
                 continue;
             };
             index_tmpfiles_fragment(&conf, &content, &mut index);
@@ -1600,6 +1610,27 @@ mod tests {
         assert_eq!(
             units.declared_by("StateDirectory", "myapp"),
             vec!["/usr/lib/systemd/system/myapp.service".to_string()]
+        );
+    }
+
+    /// A FIFO in a tmpfiles.d directory is never opened: with no writer,
+    /// reading one blocks the scan. The mock panics if `read_file` opens
+    /// it, and the other fragments are still indexed.
+    #[test]
+    fn a_special_file_in_a_tmpfiles_directory_is_not_read() {
+        const FIFO: &str = "/etc/tmpfiles.d/probe.conf";
+        let exec = MockExecutor::new()
+            .with_dir("/etc/tmpfiles.d", vec!["probe.conf", "myapp.conf"])
+            .with_special_file(FIFO)
+            .with_file(
+                "/etc/tmpfiles.d/myapp.conf",
+                "d /var/lib/myapp 0755 root root -\n",
+            );
+        let index = load_tmpfiles_index(&exec);
+        assert_eq!(
+            index.keys().collect::<Vec<_>>(),
+            vec!["/var/lib/myapp"],
+            "only the regular fragment is indexed"
         );
     }
 
