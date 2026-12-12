@@ -258,7 +258,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     .context("failed to stage the fleet's unmanaged payloads")?;
 
     // --- Step 7: Create tarball ---
-    let stamp = get_output_stamp(&format!("aggregate-{label}"));
+    let stamp = get_output_stamp(&stamp_prefix(&label));
     let tarball_name = format!("{stamp}.tar.gz");
 
     let tarball_path = if let Some(path) = &args.output_file {
@@ -285,7 +285,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     let config_count = merged.config.as_ref().map_or(0, |c| c.files.len());
     let svc_count = merged.units.as_ref().map_or(0, |s| s.state_changes.len());
 
-    eprintln!("Aggregate: {label} ({host_count} hosts)");
+    eprintln!("{}", summary_line(&label, host_count));
 
     // Report baseline provenance
     if let Some(target_image) = &merged.target_image {
@@ -349,6 +349,30 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
 // Input resolution
 // ---------------------------------------------------------------------------
 
+/// The fleet label when the inputs do not name one: tarball arguments, or
+/// a directory with no name of its own. The HTML report and refine's
+/// export show it as the fleet's name.
+const DEFAULT_LABEL: &str = "aggregate";
+
+/// The output stamp's prefix: `aggregate-` and the label, or `aggregate`
+/// alone for the default label, so the file name does not say it twice.
+fn stamp_prefix(label: &str) -> String {
+    if label == DEFAULT_LABEL {
+        DEFAULT_LABEL.to_string()
+    } else {
+        format!("aggregate-{label}")
+    }
+}
+
+/// The summary's first line, naming the label unless it is the default.
+fn summary_line(label: &str, host_count: usize) -> String {
+    if label == DEFAULT_LABEL {
+        format!("Aggregate ({host_count} hosts)")
+    } else {
+        format!("Aggregate: {label} ({host_count} hosts)")
+    }
+}
+
 /// Resolve CLI arguments into a list of tarball paths and a label.
 fn resolve_inputs(args: &AggregateArgs) -> Result<(Vec<PathBuf>, String)> {
     // Mode 1: Single directory input
@@ -357,7 +381,7 @@ fn resolve_inputs(args: &AggregateArgs) -> Result<(Vec<PathBuf>, String)> {
         let label = dir
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("aggregate")
+            .unwrap_or(DEFAULT_LABEL)
             .to_string();
 
         let mut paths = list_tarballs_in_dir(dir)?;
@@ -368,7 +392,7 @@ fn resolve_inputs(args: &AggregateArgs) -> Result<(Vec<PathBuf>, String)> {
 
     // Mode 2: Multiple explicit tarball paths
     if !args.inputs.is_empty() {
-        let label = "aggregate".to_string();
+        let label = DEFAULT_LABEL.to_string();
         let paths = args.inputs.clone();
 
         return Ok((paths, label));
@@ -528,6 +552,21 @@ mod tests {
     }
 
     use super::*;
+
+    /// The default label is not said twice in the file name or the
+    /// summary line; a directory's name still follows `aggregate-`.
+    #[test]
+    fn the_default_label_is_not_repeated() {
+        let cases = [
+            (DEFAULT_LABEL, "aggregate", "Aggregate (2 hosts)"),
+            ("scans", "aggregate-scans", "Aggregate: scans (2 hosts)"),
+            ("web", "aggregate-web", "Aggregate: web (2 hosts)"),
+        ];
+        for (label, prefix, summary) in cases {
+            assert_eq!(stamp_prefix(label), prefix, "{label}");
+            assert_eq!(summary_line(label, 2), summary, "{label}");
+        }
+    }
 
     /// The unreadable-dates warning names the hosts and says the stale
     /// check left them out, apart from the stale scan dates warning.

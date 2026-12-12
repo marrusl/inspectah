@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The EPEL alternative names the target base's release**: the commented `epel-release-latest` line in the Containerfile used the source host's major version, so an EL9 host moving to an EL10 base was offered EPEL 9. It now uses the base image's major, and is left out when the scan recorded no base image.
 - **`scan --inspect-only -o <dir>` writes into the directory**: given an existing directory or a path ending in `/`, the scan writes `inspection-snapshot.json` inside it, as `--help` says. It used to run the whole scan and then fail with `Is a directory`.
 - **`inspectah build --keep-context` says where it kept the context**: the build now prints `Build context kept at <path>` on stderr, also when it stops with an error, so you no longer have to look for it in the cache directory.
+- **The aggregate file name no longer says `aggregate` twice**: with tarball arguments, `inspectah aggregate` wrote `aggregate-aggregate-<timestamp>.tar.gz` and printed `Aggregate: aggregate (N hosts)`. It now writes `aggregate-<timestamp>.tar.gz` and prints `Aggregate (N hosts)`. A directory input still gives `aggregate-<directory>-<timestamp>.tar.gz`.
 
 ## [0.9.1-beta.1] - 2026-12-07
 

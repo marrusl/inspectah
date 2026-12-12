@@ -277,11 +277,13 @@ snapshot and renders a combined tarball.
 
 ```
 aggregate-<label>-<YYYYMMDD>-<HHMMSS>Z.tar.gz
+aggregate-<YYYYMMDD>-<HHMMSS>Z.tar.gz
 ```
 
-This pattern is schematic: it has placeholders, so there is nothing to
-capture. A real name from a directory input is
-`aggregate-scans-20261104-234031.tar.gz`.
+These patterns are schematic: they have placeholders, so there is nothing to
+capture. The first is for a directory input, whose name is the label: a real
+name is `aggregate-scans-20261104-234031.tar.gz`. The second is for tarball
+arguments, which give no label to add.
 
 ### Artifacts
 

@@ -102,10 +102,10 @@ current directory:
 
 ```
 $ inspectah aggregate scans/rhel9-20261104-222606.tar.gz scans/rhel9-b-20261104-223850.tar.gz
-Aggregate: aggregate (2 hosts)
+Aggregate (2 hosts)
 Baseline (unanimous): registry.redhat.io/rhel9/rhel-bootc:9.8
 Merged: 25 packages, 62 config files, 5 services
-Output: aggregate-aggregate-20261104-233953.tar.gz
+Output: aggregate-20261104-233953.tar.gz
 ```
 
 ```
@@ -116,9 +116,9 @@ Merged: 25 packages, 62 config files, 5 services
 Output: aggregate-scans-20261104-234031.tar.gz
 ```
 
-The file name is `aggregate-`, then a label, then a timestamp. With a
-directory input the label is the directory name. With tarball arguments it is
-a generic default, which is why the first name above repeats a word.
+With a directory input, the file name is `aggregate-`, then the directory
+name, then a timestamp. With tarball arguments there is no name to add, so
+the file name is `aggregate-` and the timestamp.
 
 ### Output options
 
