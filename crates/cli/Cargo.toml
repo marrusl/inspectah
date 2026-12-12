@@ -24,6 +24,9 @@ open = "5"
 tar = "0.4"
 flate2 = "1"
 ctrlc = "3"
+# Force-quits refine on a second Ctrl-C from the signal handler itself, so it
+# works while the async runtime is stuck or tearing down.
+signal-hook = { version = "0.3", default-features = false }
 clap-markdown = "0.1.5"
 time = { version = "0.3", features = ["formatting"] }
 

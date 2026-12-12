@@ -1,6 +1,6 @@
 # Refine server shutdown
 
-`inspectah refine` promises "Press Ctrl-C to stop." Three facts make that
+`inspectah refine` promises "Press Ctrl-C to stop." Four facts make that
 promise easy to break, and `serve_until_ctrl_c` in
 `crates/cli/src/commands/refine.rs` exists because of them.
 
@@ -19,10 +19,26 @@ own timer (`SHUTDOWN_DRAIN_TIMEOUT`).
 Once any tokio SIGINT listener exists (`tokio::signal::ctrl_c()` or
 `signal(SignalKind::interrupt())`), SIGINT's default terminate action is
 replaced process-wide and is never restored. Every later Ctrl-C goes to the
-signal driver; if nothing reads it, it is silently dropped. So the code that
-handles the first Ctrl-C must keep listening for a second one. Use one
-`Signal` stream and call `recv()` twice; calling `ctrl_c()` again opens a
-new listener that misses a signal sent in between.
+signal driver; if nothing reads it, it is silently dropped. A second
+`recv()` on the same stream is not enough either: it only works while some
+task polls it, and the session-lock wait and runtime teardown below run
+with nothing polling.
+
+So the force quit lives in the signal handler itself (`arm_force_quit`,
+using `signal-hook`): `register_conditional_shutdown` exits 130 when a flag
+is set, and `flag::register`, registered after it, sets the flag. The first
+SIGINT checks the flag, then arms it; every later one exits, whatever the
+runtime is doing. The registration order is load-bearing. The tokio stream
+still receives the first SIGINT and starts the drain.
+
+## A handler can outlive the drain while holding the session lock
+
+When the drain times out, the connection tasks keep running. A mutation
+handler holds the session `Mutex` through its autosave, which hashes the
+tarball and writes the sidecar, so a stalled read can hold the lock for
+good. Post-serve code must not call `lock()` on it: `unexported_changes`
+retries `try_lock` for at most `POST_SERVE_LOCK_WAIT` and otherwise skips
+the unsaved-changes warning, which is all it loses.
 
 ## Dropping the runtime waits on blocking tasks
 
@@ -32,7 +48,19 @@ export cut short by the drain timeout. End the runtime with
 
 ## Test
 
-`crates/cli/tests/refine_shutdown_test.rs` runs the real binary, stalls a
-request with a partial `GET` head, and checks both Ctrl-C paths. A `POST`
-from a test client is refused 403 by the trust-boundary guard before the
-body is read, so it does not stall the server; the partial head does.
+`crates/cli/tests/refine_shutdown_test.rs` runs the real binary. Two tests
+stall a request with a partial `GET` head and check both Ctrl-C paths
+during the drain. A `POST` carrying a foreign `Origin` is refused 403 by
+the trust-boundary guard before the body is read, so it does not stall the
+server; the partial head does.
+
+The other two hold the session lock by replacing the tarball with a FIFO
+and posting a mutation, so autosave blocks reading it. Opening the FIFO's
+write end with `O_NONBLOCK` fails with `ENXIO` until that read is waiting,
+which tells the test the lock is held; keep the write end open or the read
+sees end of file. They check the bounded lock wait and a second Ctrl-C
+during teardown, which the blocked worker pins for its full 2 s.
+
+Tests synchronize on stderr lines read through a channel with a deadline,
+never on sleeps, and assert the drain-timeout line so exit 0 cannot pass
+when the stalled connection was never accepted.

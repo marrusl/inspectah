@@ -1,6 +1,7 @@
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Duration;
 
 use tokio::signal::unix::{SignalKind, signal};
@@ -228,50 +229,59 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
         }
     };
 
-    let is_dirty_on_exit = {
-        let state = Arc::new(inspectah_web::handlers::AppState {
-            session: Arc::new(Mutex::new(session)),
-        });
+    let state = Arc::new(inspectah_web::handlers::AppState {
+        session: Arc::new(Mutex::new(session)),
+    });
 
-        let rt = tokio::runtime::Runtime::new()?;
-        let dirty = rt.block_on(async {
-            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], args.port));
-            let listener = tokio::net::TcpListener::bind(addr).await?;
-            let actual_addr = listener.local_addr()?;
-            let origin = format!("http://{actual_addr}");
+    let rt = tokio::runtime::Runtime::new()?;
+    let served = rt.block_on(async {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], args.port));
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        let actual_addr = listener.local_addr()?;
+        let origin = format!("http://{actual_addr}");
 
-            eprintln!("Starting refine server on {origin}");
-            eprintln!("Press Ctrl-C to stop.");
+        eprintln!("Starting refine server on {origin}");
+        eprintln!("Press Ctrl-C to stop.");
 
-            if args.open {
-                let url = origin.clone();
-                tokio::task::spawn_blocking(move || {
-                    let _ = open::that(&url);
-                });
-            }
+        if args.open {
+            let url = origin.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = open::that(&url);
+            });
+        }
 
-            let app = inspectah_web::router(state.clone(), &origin);
+        let app = inspectah_web::router(state.clone(), &origin);
 
-            serve_until_ctrl_c(listener, app).await?;
+        serve_until_ctrl_c(listener, app).await?;
 
-            let session = state.session.lock().unwrap();
-            Ok::<bool, anyhow::Error>(session.is_dirty())
-        });
-        // Dropping the runtime waits for every blocking task without limit,
-        // so an export cut short could still pin the process here.
-        rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
-        dirty?
-    };
-
-    if is_dirty_on_exit {
-        eprintln!("Warning: unsaved changes. Use POST /api/tarball to export before stopping.");
-    }
-
-    Ok(())
+        // Before teardown, so a second Ctrl-C after this line is known to
+        // land in teardown.
+        match unexported_changes(&state.session).await {
+            ExitCheck::Clean => {}
+            ExitCheck::Dirty => eprintln!(
+                "Warning: unsaved changes. Use POST /api/tarball to export before stopping."
+            ),
+            ExitCheck::Unknown => eprintln!(
+                "Warning: a request still held the session after {}s, so unsaved changes \
+                 could not be checked.",
+                POST_SERVE_LOCK_WAIT.as_secs()
+            ),
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+    // Dropping the runtime waits for every blocking task without limit,
+    // so an export cut short could still pin the process here.
+    rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+    served
 }
 
 /// How long the first Ctrl-C waits for in-flight requests before exiting.
 const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long shutdown waits for the session lock to check for unsaved
+/// changes. A handler that outlived the drain may hold it for good.
+const POST_SERVE_LOCK_WAIT: Duration = Duration::from_secs(1);
+/// How often shutdown retries the session lock within that wait.
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 /// How long runtime teardown may wait for blocking tasks after the drain.
 const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// Exit code for the second Ctrl-C: 128 + SIGINT, as a shell reports it.
@@ -283,13 +293,13 @@ const FORCE_QUIT_EXIT_CODE: i32 = 130;
 /// [`SHUTDOWN_DRAIN_TIMEOUT`]: hyper counts any connection holding a
 /// partial request as busy, and `axum::serve` gives hyper no timer, so its
 /// header read timeout never fires and an unbounded drain can hang
-/// forever. A second Ctrl-C during the drain exits at once with 130. One
-/// SIGINT stream serves both, because tokio keeps SIGINT's default action
-/// replaced for the life of the process once any listener is installed.
+/// forever. Every Ctrl-C after the first exits at once with 130, through
+/// [`arm_force_quit`], for the rest of the process's life.
 async fn serve_until_ctrl_c(
     listener: tokio::net::TcpListener,
     app: axum::Router,
 ) -> anyhow::Result<()> {
+    arm_force_quit()?;
     let mut sigint = signal(SignalKind::interrupt())?;
     let (start_drain, drain_started) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
@@ -313,9 +323,70 @@ async fn serve_until_ctrl_c(
                 SHUTDOWN_DRAIN_TIMEOUT.as_secs()
             );
         }
-        _ = sigint.recv() => std::process::exit(FORCE_QUIT_EXIT_CODE),
     }
     Ok(())
+}
+
+/// Make every SIGINT after the first exit the process with
+/// [`FORCE_QUIT_EXIT_CODE`], from inside the signal handler.
+///
+/// A tokio signal stream only helps while something polls it, so it cannot
+/// cover the session-lock wait or runtime teardown, where a stalled
+/// handler can pin the process. The handler runs regardless of the
+/// runtime. The first SIGINT arms it from inside the handler, so arming
+/// does not wait for the async side to consume that signal, and the tokio
+/// stream still sees the first to start the drain. Order matters: the conditional exit is
+/// registered before the flag that arms it, so the first SIGINT checks the
+/// flag before setting it. Installed only once serving starts, so the
+/// resume prompt keeps SIGINT's default action.
+fn arm_force_quit() -> std::io::Result<()> {
+    use signal_hook::consts::SIGINT;
+
+    let armed = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register_conditional_shutdown(
+        SIGINT,
+        FORCE_QUIT_EXIT_CODE,
+        Arc::clone(&armed),
+    )?;
+    signal_hook::flag::register(SIGINT, armed)?;
+    Ok(())
+}
+
+/// What shutdown could learn about changes not yet exported.
+enum ExitCheck {
+    /// Nothing to export.
+    Clean,
+    /// Changes the operator has not exported.
+    Dirty,
+    /// A request still held the session after [`POST_SERVE_LOCK_WAIT`].
+    Unknown,
+}
+
+/// Check the session for unexported changes, waiting at most
+/// [`POST_SERVE_LOCK_WAIT`] for its lock.
+///
+/// A handler cut off by the drain timeout keeps running and may hold the
+/// lock through a stalled autosave, so an unbounded `lock()` here could
+/// hang shutdown. Giving up costs only the unsaved-changes warning:
+/// autosave already ran for every completed mutation, and the in-flight
+/// one either finishes or is lost with the process either way. A poisoned
+/// lock is read anyway, since a panicked handler should not turn a clean
+/// stop into a panic.
+async fn unexported_changes(session: &Mutex<RefineSession>) -> ExitCheck {
+    let deadline = tokio::time::Instant::now() + POST_SERVE_LOCK_WAIT;
+    loop {
+        let dirty = match session.try_lock() {
+            Ok(guard) => Some(guard.is_dirty()),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner().is_dirty()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        match dirty {
+            Some(true) => return ExitCheck::Dirty,
+            Some(false) => return ExitCheck::Clean,
+            None if tokio::time::Instant::now() >= deadline => return ExitCheck::Unknown,
+            None => tokio::time::sleep(LOCK_RETRY_INTERVAL).await,
+        }
+    }
 }
 
 #[cfg(test)]
