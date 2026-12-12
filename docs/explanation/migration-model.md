@@ -18,7 +18,7 @@ and manual configuration changes applied directly to the running host. Each host
 accumulates its own history of packages, config edits, enabled services, and
 one-off fixes. Over months and years, hosts that started identical drift apart.
 Two "identical" web servers may have different package versions, different
-firewall rules, and different cron jobs — and nobody can say exactly when they
+firewall rules, and different cron jobs, and nobody can say exactly when they
 diverged.
 
 **Image mode** (built on [bootc](https://containers.github.io/bootc/)) replaces
@@ -30,12 +30,12 @@ the same image tag is identical by construction, not by hope.
 
 The benefits are significant:
 
-- **Reproducibility** — the container image is the source of truth, not the
+- **Reproducibility**: the container image is the source of truth, not the
   running host
-- **Atomic updates** — no partial-upgrade states, no "reboot and pray"
-- **Rollback** — the previous image is one reboot away
-- **Testability** — you can validate an image in CI before it touches production
-- **Drift elimination** — hosts don't accumulate snowflake changes over time
+- **Atomic updates**: no partial-upgrade states, no "reboot and pray"
+- **Rollback**: the previous image is one reboot away
+- **Testability**: you can validate an image in CI before it touches production
+- **Drift elimination**: hosts don't accumulate snowflake changes over time
 
 The trade-off is that you need to know what's actually on your hosts *today*
 before you can define the target image. That's the gap inspectah fills.
@@ -44,13 +44,13 @@ before you can define the target image. That's the gap inspectah fills.
 
 A package-to-image migration has three broad phases:
 
-1. **Analysis** — understand what's on the current hosts
-2. **Build** — create a bootc container image that captures the desired state
-3. **Deploy** — switch hosts to the new image
+1. **Analysis**: understand what's on the current hosts
+2. **Build**: create a bootc container image that captures the desired state
+3. **Deploy**: switch hosts to the new image
 
 inspectah handles **phases 1 and 2**. It scans a running package-mode host,
-classifies everything it finds, generates migration artifacts — a
-Containerfile, reports, and a structured snapshot — and can build the
+classifies everything it finds, generates migration artifacts (a
+Containerfile, reports, and a structured snapshot), and can build the
 resulting bootc container image via `inspectah build`. It answers the
 question: "What is on this host that the base image doesn't already provide?"
 and then automates the image build.
@@ -68,7 +68,7 @@ pipeline:
 <div class="diagram-embed" style="margin: 2em 0;">
   <iframe id="diagram-conceptual-pipeline"
           src="../diagrams/conceptual-pipeline.html"
-          title="Conceptual Pipeline — interactive preview"
+          title="Conceptual Pipeline: interactive preview"
           width="100%" height="450" frameborder="0"
           loading="lazy" tabindex="0"></iframe>
   <div style="margin-top: 0.5em;">
@@ -108,7 +108,7 @@ non-RPM software. Each inspector produces structured data about what it finds.
 
 ### Baseline subtraction
 
-The raw inventory isn't useful on its own — a typical host has hundreds of
+The raw inventory isn't useful on its own: a typical host has hundreds of
 packages, dozens of enabled services, and piles of config files that ship with
 the base OS. You don't need to migrate those; they're already in the base image.
 
@@ -116,7 +116,7 @@ inspectah queries the target bootc base image (detected from the host's
 `/etc/os-release`) and subtracts its contents from the inspection. Packages
 that exist in the base image are removed from the list. Services whose
 enable/disable state matches the base image presets are filtered out. The
-result is a focused view of what the *operator* added or changed — not what
+result is a focused view of what the *operator* added or changed, not what
 the base OS ships by default.
 
 This baseline subtraction is fundamental to the tool's value. Without it, the
@@ -151,7 +151,7 @@ Understanding the boundaries is as important as understanding the capabilities:
 - **Does not make migration decisions for you.** It presents findings and
   classifications. Whether a particular package belongs in your image, whether a
   config file should be baked in or templated at deploy time, whether a cron job
-  should become a systemd timer — those are decisions the sysadmin makes.
+  should become a systemd timer. Those are decisions the sysadmin makes.
 
 ## The role of the sysadmin
 
@@ -164,12 +164,12 @@ serves an interactive UI where the sysadmin reviews every finding: toggling
 packages in or out of the Containerfile, choosing provisioning strategies for
 user accounts, excluding config files that shouldn't be baked into the image.
 The Containerfile re-renders live as decisions are made. This is deliberately
-a human-in-the-loop process — the tool surfaces the data, the sysadmin makes
+a human-in-the-loop process: the tool surfaces the data, the sysadmin makes
 the calls.
 
 For aggregate migrations (multiple hosts moving to the same image), the **aggregate**
-workflow aggregates scans from many hosts and shows item prevalence — "this
-package is on 47 of 50 hosts" — so the sysadmin can make informed decisions
+workflow aggregates scans from many hosts and shows item prevalence, such as "this
+package is on 47 of 50 hosts", so the sysadmin can make informed decisions
 about what belongs in the shared image versus what's host-specific.
 
 The core scan-refine-build-aggregate workflow is available today.
@@ -188,5 +188,5 @@ A typical migration workflow looks like this:
 7. Deploy with `bootc switch` or your provisioning system
 
 inspectah owns steps 1-5. Steps 6-7 are yours. The tool's job is to make
-the scan-refine-build cycle fast, thorough, and auditable — so you can spend
+the scan-refine-build cycle fast, thorough, and auditable, so you can spend
 your time on the decisions that matter instead of manually inventorying hosts.

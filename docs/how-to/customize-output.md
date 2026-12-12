@@ -24,7 +24,7 @@ sudo inspectah scan --progress pretty
 
 Pretty mode renders an append-only receipt with Unicode symbols. Each inspector
 gets a status line written as it completes. This is the default when your
-terminal supports it. Sub-step detail is hidden by default — use `--verbose`
+terminal supports it. Sub-step detail is hidden by default; use `--verbose`
 to show it.
 
 ### Flat mode (CI and pipes)
