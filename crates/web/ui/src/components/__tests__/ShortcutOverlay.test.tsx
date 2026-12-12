@@ -34,7 +34,24 @@ describe("ShortcutOverlay", () => {
     expect(screen.getByText("Previous item")).toBeInTheDocument();
     expect(screen.getByText("First item")).toBeInTheDocument();
     expect(screen.getByText("Last item")).toBeInTheDocument();
-    expect(screen.getByText("Jump to section by index")).toBeInTheDocument();
+  });
+
+  it("lists 1-8 for the single-host sidebar groups", () => {
+    render(<ShortcutOverlay isOpen={true} onClose={vi.fn()} />);
+
+    const nav = screen.getByTestId("shortcuts-navigation");
+    expect(nav).toHaveTextContent("1-8");
+    expect(nav).toHaveTextContent("Jump to sidebar group by position");
+    expect(nav).not.toHaveTextContent("1-9");
+  });
+
+  it("lists 1-9 section jumps in aggregate mode", () => {
+    render(<ShortcutOverlay isOpen={true} onClose={vi.fn()} isAggregateMode />);
+
+    const nav = screen.getByTestId("shortcuts-navigation");
+    expect(nav).toHaveTextContent("1-9");
+    expect(nav).toHaveTextContent("Jump to section by index");
+    expect(nav).not.toHaveTextContent("1-8");
   });
 
   it("shows action shortcuts", () => {
@@ -54,6 +71,22 @@ describe("ShortcutOverlay", () => {
     expect(screen.getByText("Export")).toBeInTheDocument();
     expect(screen.getByText("Show keyboard shortcuts")).toBeInTheDocument();
     expect(screen.getByText("Close search / overlay")).toBeInTheDocument();
+  });
+
+  it("lists the sidebar exclude shortcut", () => {
+    render(<ShortcutOverlay isOpen={true} onClose={vi.fn()} />);
+
+    const global = screen.getByTestId("shortcuts-global");
+    expect(global).toHaveTextContent("Ctrl+Shift+X");
+    expect(global).toHaveTextContent("Exclude all in the focused sidebar group");
+    expect(global).not.toHaveTextContent("Ctrl+Shift+A");
+  });
+
+  it("omits the sidebar exclude shortcut in aggregate mode", () => {
+    render(<ShortcutOverlay isOpen={true} onClose={vi.fn()} isAggregateMode />);
+
+    const global = screen.getByTestId("shortcuts-global");
+    expect(global).not.toHaveTextContent("Ctrl+Shift+X");
   });
 
   it("calls onClose when modal close button is clicked", async () => {

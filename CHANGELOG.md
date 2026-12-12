@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The aggregate file name no longer says `aggregate` twice**: with tarball arguments, `inspectah aggregate` wrote `aggregate-aggregate-<timestamp>.tar.gz` and printed `Aggregate: aggregate (N hosts)`. It now writes `aggregate-<timestamp>.tar.gz` and prints `Aggregate (N hosts)`. A directory input still gives `aggregate-<directory>-<timestamp>.tar.gz`.
 - **A versioned package no longer stands in for a missing runtime**: a host with `python3.11` but no `python3` got no warning above its pip steps, because the check cut the name at its last dot. Names are now compared whole. The warning itself now reads `python3 not found in RPM package list. Add it before this section.`, and the nodejs and rubygems warnings match.
 - **`inspectah build --dry-run` no longer points at a removed directory**: without `--keep-context`, the printed command started with `cd` into a temporary build context that was already gone. It now leaves the `cd` out and says the context was removed and that `--keep-context` keeps it.
+- **The refine shortcut list matches the keys**: the `?` overlay now lists 1-8 for the sidebar groups instead of 1-9, and adds Ctrl+Shift+X, which excludes the focused sidebar group. Fleet review keeps 1-9 and has no Ctrl+Shift+X.
 
 ## [0.9.1-beta.1] - 2026-12-07
 

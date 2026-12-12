@@ -5,43 +5,62 @@ interface ShortcutGroup {
   shortcuts: { keys: string; description: string }[];
 }
 
-const SHORTCUT_GROUPS: ShortcutGroup[] = [
-  {
-    title: "Navigation",
-    shortcuts: [
-      { keys: "j / ArrowDown", description: "Next item" },
-      { keys: "k / ArrowUp", description: "Previous item" },
-      { keys: "g", description: "First item" },
-      { keys: "G", description: "Last item" },
-      { keys: "1-9", description: "Jump to section by index" },
-    ],
-  },
-  {
-    title: "Actions",
-    shortcuts: [
-      { keys: "Space / x", description: "Toggle include/exclude" },
-      { keys: "Enter", description: "Expand/collapse detail" },
-    ],
-  },
-  {
-    title: "Global",
-    shortcuts: [
-      { keys: "/", description: "Open section search" },
-      { keys: "Ctrl+Z", description: "Undo" },
-      { keys: "Ctrl+Shift+Z", description: "Redo" },
-      { keys: "Ctrl+E", description: "Toggle Containerfile panel" },
-      { keys: "Ctrl+Shift+E", description: "Export" },
-      { keys: "?", description: "Show keyboard shortcuts" },
-      { keys: "Escape", description: "Close search / overlay" },
-    ],
-  },
-];
+/**
+ * The shortcuts for one mode. Single host navigates the sidebar's groups by
+ * number (`useKeyboard`, at most 8) and has the sidebar's group exclude
+ * (`Sidebar.tsx`); a fleet's sidebar has neither, and numbers its sections.
+ */
+function shortcutGroups(isAggregateMode: boolean): ShortcutGroup[] {
+  return [
+    {
+      title: "Navigation",
+      shortcuts: [
+        { keys: "j / ArrowDown", description: "Next item" },
+        { keys: "k / ArrowUp", description: "Previous item" },
+        { keys: "g", description: "First item" },
+        { keys: "G", description: "Last item" },
+        isAggregateMode
+          ? { keys: "1-9", description: "Jump to section by index" }
+          : { keys: "1-8", description: "Jump to sidebar group by position" },
+      ],
+    },
+    {
+      title: "Actions",
+      shortcuts: [
+        { keys: "Space / x", description: "Toggle include/exclude" },
+        { keys: "Enter", description: "Expand/collapse detail" },
+      ],
+    },
+    {
+      title: "Global",
+      shortcuts: [
+        { keys: "/", description: "Open section search" },
+        { keys: "Ctrl+Z", description: "Undo" },
+        { keys: "Ctrl+Shift+Z", description: "Redo" },
+        { keys: "Ctrl+E", description: "Toggle Containerfile panel" },
+        { keys: "Ctrl+Shift+E", description: "Export" },
+        ...(isAggregateMode
+          ? []
+          : [
+              {
+                keys: "Ctrl+Shift+X",
+                description: "Exclude all in the focused sidebar group",
+              },
+            ]),
+        { keys: "?", description: "Show keyboard shortcuts" },
+        { keys: "Escape", description: "Close search / overlay" },
+      ],
+    },
+  ];
+}
 
 export interface ShortcutOverlayProps {
   isOpen: boolean;
   onClose: () => void;
   /** Additional shortcuts appended to the Global group. */
   extraShortcuts?: Array<{ key: string; description: string }>;
+  /** Fleet mode: flat section numbering and no sidebar group exclude. */
+  isAggregateMode?: boolean;
 }
 
 /**
@@ -52,12 +71,15 @@ export function ShortcutOverlay({
   isOpen,
   onClose,
   extraShortcuts,
+  isAggregateMode = false,
 }: ShortcutOverlayProps) {
   if (!isOpen) return null;
 
+  const baseGroups = shortcutGroups(isAggregateMode);
+
   // Merge extra shortcuts into the Global group
   const groups = extraShortcuts?.length
-    ? SHORTCUT_GROUPS.map((group) =>
+    ? baseGroups.map((group) =>
         group.title === "Global"
           ? {
               ...group,
@@ -71,7 +93,7 @@ export function ShortcutOverlay({
             }
           : group,
       )
-    : SHORTCUT_GROUPS;
+    : baseGroups;
 
   return (
     <Modal

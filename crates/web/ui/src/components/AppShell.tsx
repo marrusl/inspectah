@@ -339,6 +339,7 @@ export function AppShell({
         isOpen={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
         extraShortcuts={extraShortcuts}
+        isAggregateMode={isAggregateMode}
       />
       <ExportDialog
         isOpen={exportDialogOpen}
