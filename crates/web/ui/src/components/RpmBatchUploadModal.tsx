@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useRef } from "react";
 import {
   Modal,
   ModalVariant,
@@ -85,6 +85,11 @@ export function RpmBatchUploadModal({
   const [isDragActive, setIsDragActive] = useState(false);
   const [isChecklistExpanded, setIsChecklistExpanded] = useState(true);
   const [uploadingCount, setUploadingCount] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  // The file list is fixed while uploads run: the result is matched back to
+  // the list as it was sent, so a file added or removed meanwhile would be
+  // cleared unposted or lose its failure row.
+  const isUploading = uploadingCount > 0;
   const [failures, setFailures] = useState<{
     attempted: number;
     failed: BatchUploadFailure[];
@@ -168,11 +173,14 @@ export function RpmBatchUploadModal({
     };
   }, [files, canonicalSet, bareNameToCanonicals]);
 
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragActive(true);
-  }, []);
+  const handleDragEnter = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!isUploading) setIsDragActive(true);
+    },
+    [isUploading],
+  );
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -185,14 +193,18 @@ export function RpmBatchUploadModal({
     e.stopPropagation();
   }, []);
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragActive(false);
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragActive(false);
+      if (isUploading) return;
 
-    const droppedFiles = Array.from(e.dataTransfer.files);
-    setFiles((prev) => [...prev, ...droppedFiles]);
-  }, []);
+      const droppedFiles = Array.from(e.dataTransfer.files);
+      setFiles((prev) => [...prev, ...droppedFiles]);
+    },
+    [isUploading],
+  );
 
   const handleFileInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -247,7 +259,6 @@ export function RpmBatchUploadModal({
 
   if (!isOpen) return null;
 
-  const isUploading = uploadingCount > 0;
   const canConfirm =
     !isUploading &&
     matchResult.matched.length > 0 &&
@@ -345,22 +356,29 @@ export function RpmBatchUploadModal({
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}
-          className={`inspectah-rpm-batch__dropzone ${isDragActive ? "inspectah-rpm-batch__dropzone--active" : ""}`}
+          data-testid="rpm-batch-dropzone"
+          className={`inspectah-rpm-batch__dropzone${isDragActive ? " inspectah-rpm-batch__dropzone--active" : ""}${isUploading ? " inspectah-rpm-batch__dropzone--disabled" : ""}`}
         >
           <Content component="p">
             Drag and drop RPM files here or{" "}
-            <label
-              htmlFor="rpm-batch-file-input"
-              className="inspectah-rpm-batch__browse-label"
+            {/* A button, not a label for the hidden input: a label is not
+                focusable, so the keyboard had no way to the picker. */}
+            <Button
+              variant="link"
+              isInline
+              isDisabled={isUploading}
+              onClick={() => fileInputRef.current?.click()}
             >
               browse
-            </label>
+            </Button>
           </Content>
           <input
+            ref={fileInputRef}
             id="rpm-batch-file-input"
             type="file"
             multiple
             accept=".rpm"
+            disabled={isUploading}
             onChange={handleFileInputChange}
             className="inspectah-rpm-batch__file-input"
           />
@@ -379,7 +397,9 @@ export function RpmBatchUploadModal({
             {matchResult.matched.length > 0 && (
               <div className="inspectah-rpm-batch__section">
                 <Content
-                  component="h3"
+                  // Under the dialog's h1: an h3 skipped a level whenever
+                  // the failure alert's h2 was not on screen.
+                  component="h2"
                   className="inspectah-rpm-batch__section-title"
                 >
                   Matched RPMs
@@ -396,6 +416,7 @@ export function RpmBatchUploadModal({
                       <Button
                         variant="plain"
                         onClick={() => handleRemoveFile(file)}
+                        isDisabled={isUploading}
                         aria-label={`Remove ${file.name}`}
                         className="inspectah-rpm-batch__remove-btn"
                       >
@@ -410,7 +431,7 @@ export function RpmBatchUploadModal({
             {matchResult.unmatched.length > 0 && (
               <div className="inspectah-rpm-batch__section">
                 <Content
-                  component="h3"
+                  component="h2"
                   className="inspectah-rpm-batch__section-title"
                 >
                   Unmatched Files
@@ -431,6 +452,7 @@ export function RpmBatchUploadModal({
                       <Button
                         variant="plain"
                         onClick={() => handleRemoveFile(file)}
+                        isDisabled={isUploading}
                         aria-label={`Remove ${file.name}`}
                         className="inspectah-rpm-batch__remove-btn"
                       >

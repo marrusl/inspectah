@@ -1,7 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  within,
+  waitFor,
+  fireEvent,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpmBatchUploadModal } from "../RpmBatchUploadModal";
+import type { BatchUploadFailure } from "../../hooks/useRpmUpload";
 
 const PACKAGES = ["httpd.x86_64", "mod_ssl.x86_64", "apr.x86_64"];
 
@@ -183,5 +190,70 @@ describe("RpmBatchUploadModal — upload results", () => {
         screen.getByRole("button", { name: "Cancel" }),
       ).not.toBeDisabled(),
     );
+  });
+
+  /** An upload whose result the test decides, after the dialog shows it running. */
+  function heldUpload() {
+    let finish: (failures: BatchUploadFailure[]) => void = () => {};
+    const onBatchUpload = vi.fn(
+      (_matched: Array<{ packageName: string; file: File }>) =>
+        new Promise<BatchUploadFailure[]>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    return { onBatchUpload, finish: (f: BatchUploadFailure[]) => finish(f) };
+  }
+
+  it("refuses new files while uploading, by picker or by drop", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const held = heldUpload();
+    renderModal({ onBatchUpload: held.onBatchUpload, onClose });
+
+    await chooseAndUpload(user, [httpd()]);
+
+    const input = document.getElementById(
+      "rpm-batch-file-input",
+    ) as HTMLInputElement;
+    expect(input).toBeDisabled();
+    expect(screen.getByRole("button", { name: "browse" })).toBeDisabled();
+    await user.upload(input, apr());
+    fireEvent.drop(screen.getByTestId("rpm-batch-dropzone"), {
+      dataTransfer: { files: [apr()] },
+    });
+    expect(screen.queryByText("apr-1.7.0-1.el9.x86_64.rpm")).toBeNull();
+
+    held.finish([]);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(held.onBatchUpload).toHaveBeenCalledTimes(1);
+    expect(held.onBatchUpload.mock.calls[0][0].map((m) => m.file.name)).toEqual(
+      ["httpd-2.4.57-1.el9.x86_64.rpm"],
+    );
+  });
+
+  it("refuses Remove while uploading, so a failed file stays to retry", async () => {
+    const user = userEvent.setup();
+    const held = heldUpload();
+    renderModal({ onBatchUpload: held.onBatchUpload });
+
+    await chooseAndUpload(user, [httpd()]);
+
+    const remove = screen.getByRole("button", {
+      name: "Remove httpd-2.4.57-1.el9.x86_64.rpm",
+    });
+    expect(remove).toBeDisabled();
+    await user.click(remove);
+
+    const [attempted] = held.onBatchUpload.mock.calls[0];
+    held.finish([{ ...attempted[0], message: "Upload failed (500): boom" }]);
+    await screen.findByTestId("rpm-batch-upload-failures");
+    const matched = screen.getByRole("list", { name: "Matched RPMs" });
+    expect(matched).toHaveTextContent("httpd-2.4.57-1.el9.x86_64.rpm");
+    // The retry path is open again.
+    expect(
+      screen.getByRole("button", { name: "Remove httpd-2.4.57-1.el9.x86_64.rpm" }),
+    ).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "browse" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Confirm upload" })).not.toBeDisabled();
   });
 });

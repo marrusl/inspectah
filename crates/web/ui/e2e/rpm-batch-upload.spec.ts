@@ -98,4 +98,57 @@ test.describe("Batch RPM upload", () => {
       ),
     ).toEqual([]);
   });
+
+  test("the file list is locked while the uploads run", async ({ page }) => {
+    // Hold the upload open; a route added later takes precedence.
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/upload-rpm", async (route) => {
+      await held;
+      await route.fulfill({
+        json: { uploaded: 1, matched: "httpd.x86_64", status: "matched" },
+      });
+    });
+
+    await page.getByRole("button", { name: "Upload RPMs (2)" }).click();
+    const dialog = page.getByRole("dialog");
+    // The picker is reachable from the keyboard.
+    const browse = dialog.getByRole("button", { name: "browse" });
+    await browse.focus();
+    await expect(browse).toBeFocused();
+    await dialog.locator("#rpm-batch-file-input").setInputFiles([
+      {
+        name: "httpd-2.4.57-11.el9_4.1.x86_64.rpm",
+        mimeType: "application/x-rpm",
+        buffer: Buffer.from("rpm"),
+      },
+    ]);
+    await dialog.getByRole("button", { name: "Confirm upload" }).click();
+
+    try {
+      await expect(dialog.getByRole("status")).toHaveText("Uploading 1 RPM");
+      await expect(browse).toBeDisabled();
+      await expect(dialog.locator("#rpm-batch-file-input")).toBeDisabled();
+      await expect(
+        dialog.getByRole("button", {
+          name: "Remove httpd-2.4.57-11.el9_4.1.x86_64.rpm",
+        }),
+      ).toBeDisabled();
+
+      const results = await new AxeBuilder({ page })
+        .include('[role="dialog"]')
+        .analyze();
+      expect(
+        results.violations.map(
+          (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+        ),
+      ).toEqual([]);
+    } finally {
+      // A failed assertion must not leave the route, and the test, hanging.
+      release();
+    }
+    await expect(dialog).toBeHidden();
+  });
 });

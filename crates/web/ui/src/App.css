@@ -1321,10 +1321,9 @@ body,
   background: var(--pf-t--global--background--color--primary--default);
 }
 
-.inspectah-rpm-batch__browse-label {
-  color: var(--pf-t--global--text--color--link--default);
-  text-decoration: underline;
-  cursor: pointer;
+.inspectah-rpm-batch__dropzone--disabled {
+  color: var(--pf-t--global--text--color--disabled);
+  cursor: not-allowed;
 }
 
 .inspectah-rpm-batch__file-input {

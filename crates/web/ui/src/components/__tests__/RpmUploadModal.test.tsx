@@ -350,12 +350,7 @@ describe("RpmBatchUploadModal", () => {
       />,
     );
     // Use the file input instead of drag-drop
-    const fileInput = screen.getByLabelText(/browse/i).closest("label")?.htmlFor
-      ? document.getElementById(
-          screen.getByLabelText(/browse/i).closest("label")!.htmlFor,
-        )
-      : null;
-    const input = fileInput ?? document.querySelector('input[type="file"]')!;
+    const input = document.getElementById("rpm-batch-file-input")!;
     const files = [
       new File(["rpm1"], "nginx-1.24-1.el9.x86_64.rpm", {
         type: "application/x-rpm",
