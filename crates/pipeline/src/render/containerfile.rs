@@ -23,6 +23,9 @@ use inspectah_core::aggregate::notices::AccountNamespace;
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::locale::{LOCALE_CONF_PATH, LocaleOutcome, locale_outcome};
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::timezone::{
+    LOCALTIME_PATH, TimezoneOutcome, ZONEINFO_LINK_PREFIX, timezone_outcome,
+};
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::os::SystemType;
@@ -2647,8 +2650,28 @@ fn kernel_boot_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
     }
 
     body.extend(locale_lines(snap));
+    body.extend(timezone_lines(snap));
 
     section("Kernel and Boot Configuration", body)
+}
+
+/// The lines that give the image the host's timezone
+/// ([`timezone_outcome`]): one link, as `timedatectl set-timezone` writes
+/// it, since a build container has no timedated to ask. A zone that is
+/// not a plain name is named in a FIXME with its value escaped, and the
+/// image keeps the base's zone.
+fn timezone_lines(snap: &InspectionSnapshot) -> Vec<String> {
+    let line = match timezone_outcome(snap) {
+        None => return Vec::new(),
+        Some(TimezoneOutcome::Link(zone)) => {
+            format!("RUN ln -sf {ZONEINFO_LINK_PREFIX}{zone} {LOCALTIME_PATH}")
+        }
+        Some(TimezoneOutcome::Refused(zone)) => format!(
+            "# FIXME: the host's timezone is not a plain zone name, so {LOCALTIME_PATH} is \
+             not set; link it to the zone under /usr/share/zoneinfo by hand: {zone:?}"
+        ),
+    };
+    vec!["# Timezone".to_string(), line]
 }
 
 /// The lines that give the image the host's locale ([`locale_outcome`]).

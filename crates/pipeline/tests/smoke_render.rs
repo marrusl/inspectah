@@ -510,6 +510,104 @@ fn the_audit_reports_the_locale_the_containerfile_writes() {
 }
 
 // ---------------------------------------------------------------------------
+// The host's timezone: the kernel and boot section links /etc/localtime to
+// the host's zone when it is not the base's UTC.
+// ---------------------------------------------------------------------------
+
+/// A host whose `timedatectl` reports `zone`.
+fn snapshot_with_timezone(zone: Option<&str>) -> InspectionSnapshot {
+    let mut snap = snapshot_with_kernelboot();
+    snap.kernel_boot.as_mut().unwrap().timezone = zone.map(str::to_string);
+    snap
+}
+
+/// Each case: the host's zone, and the lines the kernel and boot section
+/// writes for it.
+const TIMEZONE_CASES: &[(Option<&str>, &[&str])] = &[
+    (
+        Some("America/New_York"),
+        &[
+            "# Timezone",
+            "RUN ln -sf ../usr/share/zoneinfo/America/New_York /etc/localtime",
+        ],
+    ),
+    (Some("UTC"), &[]),
+    (Some("Etc/UTC"), &[]),
+    (None, &[]),
+    (
+        Some("../../etc/shadow"),
+        &[
+            "# Timezone",
+            r#"# FIXME: the host's timezone is not a plain zone name, so /etc/localtime is not set; link it to the zone under /usr/share/zoneinfo by hand: "../../etc/shadow""#,
+        ],
+    ),
+];
+
+#[test]
+fn the_host_timezone_is_linked_when_it_is_not_utc() {
+    let mut failures = Vec::new();
+    for (zone, expected) in TIMEZONE_CASES {
+        let snap = snapshot_with_timezone(*zone);
+        let output = containerfile::render_containerfile(&snap, None, None);
+        let lines: Vec<&str> = output.lines().collect();
+        let written: Vec<&str> = lines
+            .iter()
+            .enumerate()
+            .filter(|(i, line)| {
+                line.contains("localtime")
+                    || (**line == "# Timezone"
+                        && lines.get(i + 1).is_some_and(|n| n.contains("localtime")))
+            })
+            .map(|(_, line)| *line)
+            .collect();
+        if written != *expected {
+            failures.push(format!("{zone:?}: wrote {written:?}\n{output}"));
+        }
+
+        // The audit report names the zone the image gets, and only then.
+        let md = audit::render_audit(&snap, &Default::default());
+        let listed = md.contains("#### Timezone");
+        if listed == expected.is_empty() {
+            failures.push(format!(
+                "{zone:?}: the audit lists the timezone: {listed}\n{md}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The audit report says what the Containerfile does with the zone.
+#[test]
+fn the_audit_reports_the_timezone_the_containerfile_sets() {
+    let cases: [(&str, &[&str]); 2] = [
+        ("America/New_York", &["#### Timezone", "`America/New_York`"]),
+        (
+            "Europe/$(id)",
+            &[
+                "#### Timezone",
+                "- **Timezone not carried:** `Europe/$(id)`; it is not a plain zone name, so \
+                 the Containerfile does not set /etc/localtime",
+            ],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (zone, expected) in cases {
+        let md = audit::render_audit(&snapshot_with_timezone(Some(zone)), &Default::default());
+        let mut lines = md.lines().skip_while(|l| *l != "#### Timezone");
+        let got: Vec<&str> = lines
+            .next()
+            .into_iter()
+            .chain(lines.take_while(|l| !l.starts_with('#')))
+            .filter(|l| !l.is_empty())
+            .collect();
+        if got != expected {
+            failures.push(format!("{zone}: {got:#?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+// ---------------------------------------------------------------------------
 // Test 6: kernelboot_configs_in_config_tree
 // The kernel/boot config files materialize in the config tree on their
 // own decision, and the kernel/boot section contributes the kargs

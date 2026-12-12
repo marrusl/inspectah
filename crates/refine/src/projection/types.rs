@@ -5,6 +5,7 @@ use crate::types::{
     ItemId, RefinedFlatpak, RefinedQuadlet, RefinedTunedSelection, RepoProvenance, RepoTier,
 };
 use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
+use inspectah_core::timezone::TimezoneOutcome;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
@@ -565,7 +566,9 @@ pub struct RefKernelBoot {
     /// the export leaves the base's locale alone and the host sets none,
     /// or the host's could not be read.
     pub locale: Option<RefLocale>,
-    pub timezone: Option<String>,
+    /// The host's timezone and what the image gets from it. `None` when
+    /// the scan recorded no zone.
+    pub timezone: Option<RefTimezone>,
     /// Pointers at the `config.files` entries this section's subject
     /// matter lives in. The row mirrors the entry's decision rather than
     /// restating its content, so there is one decision per file and this
@@ -583,6 +586,17 @@ pub enum RefLocale {
     /// The base already holds the host's settings, so the export writes
     /// nothing.
     MatchesBase(LocaleSettings),
+}
+
+/// The host's timezone, by what the export does with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefTimezone {
+    /// The export links or refuses the zone: the one outcome the
+    /// Containerfile writes from
+    /// ([`inspectah_core::timezone::timezone_outcome`]).
+    Export(TimezoneOutcome),
+    /// The host runs at the base's zone, so the export writes nothing.
+    MatchesBase(String),
 }
 
 /// A reference to a `config.files` entry, carried by whichever section

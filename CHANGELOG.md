@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The host's timezone reaches the image**: the Containerfile now links `/etc/localtime` to the host's zone, such as `America/Chicago`, so a migrated host no longer silently runs at the base image's UTC. A host on UTC gets no line. The audit report and refine's Kernel & Boot section show the zone the image gets.
 - **No false python3 warning above working venv steps**: the Containerfile no longer warns that python3, nodejs or rubygems is missing from the package list when the base image ships it.
 - **The scan's containers line counts defined workloads**: `inspectah scan` reported "none found" for containers when quadlet units or compose files were present but nothing was running. It now counts quadlet units, compose files, running containers and Flatpak apps.
 - **Refine's stale-generation error names the numbers the right way round**: a 409 from refine's API now reads `expected <server generation>, got <request generation>`; the two numbers were swapped.

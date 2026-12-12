@@ -3,6 +3,7 @@ use std::path::Path;
 
 use inspectah_core::locale::locale_outcome;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::timezone::timezone_outcome;
 use inspectah_core::types::config::ConfigCategory;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::PathRecord;
@@ -23,8 +24,9 @@ use super::types::{
     RefFirewallDirectRule, RefFirewallZone, RefFlatpakRefItem, RefFstabEntry, RefKernelBoot,
     RefLocale, RefLvmVolume, RefMountPoint, RefNMConnection, RefNetwork, RefOmittedService,
     RefProxyEnv, RefQuadletItem, RefRunningContainerItem, RefServiceAdvisory, RefServiceItem,
-    RefServiceWarning, RefServices, RefStaticRoute, RefStorage, RefVarDirectory, RefVarOutcome,
-    RefVersionChangeItem, RefVersionChanges, ReferenceProjection, ScheduledSource, TimerUnitLink,
+    RefServiceWarning, RefServices, RefStaticRoute, RefStorage, RefTimezone, RefVarDirectory,
+    RefVarOutcome, RefVersionChangeItem, RefVersionChanges, ReferenceProjection, ScheduledSource,
+    TimerUnitLink,
 };
 
 /// A carried row's read-only ownership detail (§ 7 of the carried-file
@@ -433,7 +435,10 @@ pub fn project_ref_kernel_boot(snap: &InspectionSnapshot) -> RefKernelBoot {
                 .filter(|l| !l.is_empty())
                 .map(RefLocale::MatchesBase),
         },
-        timezone: kb.timezone.clone(),
+        timezone: match timezone_outcome(snap) {
+            Some(outcome) => Some(RefTimezone::Export(outcome)),
+            None => kb.timezone.clone().map(RefTimezone::MatchesBase),
+        },
         customizations_from_config,
         alternatives: kb
             .alternatives
@@ -1846,6 +1851,7 @@ mod tests {
     // ── project_ref_kernel_boot tests ───────────────────────────────
 
     use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
+    use inspectah_core::timezone::TimezoneOutcome;
     use inspectah_core::types::kernelboot::{AlternativeEntry, KernelBootSection};
 
     #[test]
@@ -2040,7 +2046,12 @@ mod tests {
                 refused: LocaleSettings::default(),
             }))
         );
-        assert_eq!(result.timezone.as_deref(), Some("America/New_York"));
+        assert_eq!(
+            result.timezone,
+            Some(RefTimezone::Export(TimezoneOutcome::Link(
+                "America/New_York".into()
+            )))
+        );
         assert_eq!(result.alternatives.len(), 1);
         assert_eq!(result.alternatives[0].name, "python3");
         assert_eq!(result.alternatives[0].path, "/usr/bin/python3.11");
@@ -2076,7 +2087,10 @@ mod tests {
                 refused: LocaleSettings::default(),
             }))
         );
-        assert_eq!(result.timezone.as_deref(), Some("UTC"));
+        assert_eq!(
+            result.timezone,
+            Some(RefTimezone::MatchesBase("UTC".into()))
+        );
         assert!(result.customizations_from_config.is_empty());
         assert_eq!(result.alternatives.len(), 1);
         assert_eq!(result.alternatives[0].status, "manual");

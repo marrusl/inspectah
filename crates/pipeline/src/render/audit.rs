@@ -836,6 +836,21 @@ fn render_system_config_sections(
         lines.extend(locale_rows(&outcome));
         lines.push(String::new());
     }
+    // The timezone, as the Containerfile sets it.
+    if let Some(outcome) = inspectah_core::timezone::timezone_outcome(snap) {
+        use inspectah_core::timezone::TimezoneOutcome;
+        lines.push("#### Timezone".into());
+        lines.push(String::new());
+        lines.push(match &outcome {
+            TimezoneOutcome::Link(zone) => md_code(zone),
+            TimezoneOutcome::Refused(zone) => format!(
+                "- **Timezone not carried:** {}; it is not a plain zone name, so the \
+                 Containerfile does not set /etc/localtime",
+                md_code(zone)
+            ),
+        });
+        lines.push(String::new());
+    }
     render_sysctl_section(snap, lines);
 
     // SELinux

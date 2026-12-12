@@ -14,6 +14,7 @@ pub mod repo_ownership;
 pub mod rpm_filename;
 pub mod selinux_config;
 pub mod snapshot;
+pub mod timezone;
 pub mod traits;
 pub mod types;
 pub mod units;

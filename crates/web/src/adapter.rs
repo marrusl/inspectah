@@ -12,6 +12,7 @@ use std::path::Path;
 
 use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::timezone::TimezoneOutcome;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 use inspectah_core::types::network::IFCFG_DEPRECATION_NOTE;
@@ -30,7 +31,7 @@ use inspectah_pipeline::render::var_dirs::EffectiveBacking;
 use inspectah_refine::group_state;
 use inspectah_refine::projection::{
     GeneratedTimerView, GenericRefItem, RefContainers, RefKernelBoot, RefLocale, RefNetwork,
-    RefServices, RefStorage, RefVarDirectory, RefVarOutcome, RefVersionChanges,
+    RefServices, RefStorage, RefTimezone, RefVarDirectory, RefVarOutcome, RefVersionChanges,
     ReferenceProjection, ScheduledSource, config_ref_summary,
 };
 use inspectah_refine::session::RefineSession;
@@ -1319,6 +1320,27 @@ fn locale_item(id: &str, settings: &LocaleSettings) -> ContextItem {
     }
 }
 
+/// The id of the Kernel & Boot row for the host's timezone.
+const TIMEZONE_ROW_ID: &str = "timezone";
+
+/// The id of the Defaults / Context row for a host timezone the
+/// Containerfile refuses to link.
+const TIMEZONE_NOT_WRITTEN_ROW_ID: &str = "timezone_not_written";
+
+/// A Kernel & Boot timezone row naming `zone`. It has no control: what
+/// the image gets follows from the host alone
+/// ([`inspectah_core::timezone::timezone_outcome`]).
+fn timezone_item(id: &str, zone: &str) -> ContextItem {
+    ContextItem {
+        id: id.to_string(),
+        title: "Timezone".to_string(),
+        subtitle: Some(zone.to_string()),
+        detail: None,
+        searchable_text: zone.to_string(),
+        ..Default::default()
+    }
+}
+
 pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
     let mut subsections = Vec::new();
 
@@ -1348,6 +1370,11 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
             custom_items.push(locale_item(LOCALE_ROW_ID, &LocaleSettings::default()));
         }
         _ => {}
+    }
+
+    // timezone → customizations: the zone the Containerfile links
+    if let Some(RefTimezone::Export(TimezoneOutcome::Link(zone))) = &data.timezone {
+        custom_items.push(timezone_item(TIMEZONE_ROW_ID, zone));
     }
 
     // The kernel and boot config files live in `config.files`. These
@@ -1415,16 +1442,16 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
         _ => {}
     }
 
-    // timezone → defaults_context
-    if let Some(tz) = &data.timezone {
-        default_items.push(ContextItem {
-            id: "timezone".to_string(),
-            title: "Timezone".to_string(),
-            subtitle: Some(tz.clone()),
-            detail: None,
-            searchable_text: tz.clone(),
-            ..Default::default()
-        });
+    // timezone → defaults_context: the base's zone, or one the
+    // Containerfile refuses to link
+    match &data.timezone {
+        Some(RefTimezone::MatchesBase(zone)) => {
+            default_items.push(timezone_item(TIMEZONE_ROW_ID, zone));
+        }
+        Some(RefTimezone::Export(TimezoneOutcome::Refused(zone))) => {
+            default_items.push(timezone_item(TIMEZONE_NOT_WRITTEN_ROW_ID, zone));
+        }
+        _ => {}
     }
 
     // alternatives → defaults_context
@@ -3355,6 +3382,53 @@ mod tests {
         ];
         for (case, host, base, expected) in cases {
             assert_eq!(rows_for(host, base), expected, "{case}");
+        }
+    }
+
+    /// The timezone row, by subsection: a zone the Containerfile links is
+    /// a customization; UTC, which the base already runs at, and a zone
+    /// the Containerfile refuses are context.
+    #[test]
+    fn web_kernel_boot_section_shows_the_timezone_the_containerfile_sets() {
+        use inspectah_core::types::kernelboot::KernelBootSection;
+        use inspectah_refine::projection::project_ref_kernel_boot;
+
+        let rows_for = |zone: &str| {
+            let snap = InspectionSnapshot {
+                kernel_boot: Some(KernelBootSection {
+                    timezone: Some(zone.to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let section = web_kernel_boot_section(&project_ref_kernel_boot(&snap));
+            section
+                .subsections
+                .iter()
+                .flat_map(|sub| {
+                    sub.items
+                        .iter()
+                        .filter(|i| i.title == "Timezone")
+                        .map(move |i| (sub.id.clone(), i.id.clone(), i.subtitle.clone()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = |sub: &str, id: &str, subtitle: &str| {
+            vec![(sub.to_string(), id.to_string(), Some(subtitle.to_string()))]
+        };
+        let cases = [
+            (
+                "America/New_York",
+                row("customizations", "timezone", "America/New_York"),
+            ),
+            ("UTC", row("defaults_context", "timezone", "UTC")),
+            (
+                "Europe/$(id)",
+                row("defaults_context", "timezone_not_written", "Europe/$(id)"),
+            ),
+        ];
+        for (zone, expected) in cases {
+            assert_eq!(rows_for(zone), expected, "{zone}");
         }
     }
 
