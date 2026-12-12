@@ -268,14 +268,24 @@ fn a_held_session_lock_does_not_block_exit() {
 fn second_ctrl_c_during_teardown_force_quits_with_130() {
     let dir = tempfile::tempdir().unwrap();
     let (mut server, port, tarball) = start_server(dir.path());
+    let mut stalled = stall_a_request(port);
     let _held = hold_the_session_lock(port, &tarball);
 
     server.sigint();
     server.wait_for_line(SHUTTING_DOWN, DIAGNOSTIC_BOUND);
-    // Printed just before teardown, which the blocked handler pins for
-    // its full 2 s, so the next signal lands in teardown. The exit code
-    // tells force quit from teardown simply running out.
     server.wait_for_line(LOCK_NOT_CHECKED, LOCK_WAIT_BOUND);
+    // The stalled connection's task outlives the drain and is dropped only
+    // when runtime teardown starts, so end of file marks teardown. The
+    // blocked autosave then holds teardown open for its full 2 s, and the
+    // exit code tells force quit from teardown simply running out.
+    stalled
+        .set_read_timeout(Some(TEARDOWN_BOUND))
+        .expect("set read timeout");
+    let read = stalled.read(&mut [0u8; 1]);
+    assert!(
+        matches!(read, Ok(0)),
+        "teardown should close the stalled connection: {read:?}"
+    );
     server.sigint();
     let status = server.wait_exit(SECOND_SIGINT_BOUND).unwrap_or_else(|| {
         panic!("server still running {SECOND_SIGINT_BOUND:?} after Ctrl-C in teardown")

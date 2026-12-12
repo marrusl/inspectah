@@ -79,8 +79,14 @@ which tells the test the lock is held; keep the write end open or the read
 sees end of file. They check the bounded lock wait and a second Ctrl-C
 during teardown, which the blocked worker pins for its full 2 s.
 
+The teardown test also holds a `100-continue` stall. Its connection task
+outlives the drain and the lock wait, and the runtime drops it only when
+`shutdown_timeout` starts, so end of file on that socket marks teardown.
+The test signals as soon as it reads end of file. No stderr line can mark
+teardown, since any print comes before `shutdown_timeout` is entered.
+
 Tests synchronize on stderr lines read through a channel with a deadline,
-on the `100 Continue` response and on the FIFO open. The only sleeps are
-polling intervals inside those deadlines. The first test asserts the
-drain-timeout line, so exit 0 cannot pass when the stalled connection was
-not busy.
+on the `100 Continue` response, on the FIFO open and on end of file. The
+only sleeps are polling intervals inside those deadlines. The first test
+asserts the drain-timeout line, so exit 0 cannot pass when the stalled
+connection was not busy.
