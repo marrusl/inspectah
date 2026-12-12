@@ -31,6 +31,14 @@ SIGINT checks the flag, then arms it; every later one exits, whatever the
 runtime is doing. The registration order is load-bearing. The tokio stream
 still receives the first SIGINT and starts the drain.
 
+`serve_until_ctrl_c` creates the tokio listener before `arm_force_quit`, so
+every SIGINT from then on starts the drain. A SIGINT landing between the
+two `signal-hook` registrations, or between them and the listener, starts
+the drain but does not arm, so force quit takes one extra Ctrl-C. That
+window is back-to-back system calls and is accepted, not tested. The other
+order is worse: a SIGINT before the listener exists arms force quit with
+no drain, and the next one exits 130 without ever draining.
+
 ## A handler can outlive the drain while holding the session lock
 
 When the drain times out, the connection tasks keep running. A mutation

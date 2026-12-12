@@ -299,8 +299,10 @@ async fn serve_until_ctrl_c(
     listener: tokio::net::TcpListener,
     app: axum::Router,
 ) -> anyhow::Result<()> {
-    arm_force_quit()?;
+    // The tokio listener first, so every SIGINT from here on starts the
+    // drain, even one that lands while the force quit is being armed.
     let mut sigint = signal(SignalKind::interrupt())?;
+    arm_force_quit()?;
     let (start_drain, drain_started) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         let _ = drain_started.await;
@@ -339,6 +341,12 @@ async fn serve_until_ctrl_c(
 /// registered before the flag that arms it, so the first SIGINT checks the
 /// flag before setting it. Installed only once serving starts, so the
 /// resume prompt keeps SIGINT's default action.
+///
+/// The caller creates the tokio listener first, so a SIGINT that lands
+/// between these two registrations, or just before them, still starts the
+/// drain but does not arm: force quit then takes one more Ctrl-C than
+/// usual. The window is two back-to-back system calls, so it is accepted
+/// rather than closed with a single hand-written handler.
 fn arm_force_quit() -> std::io::Result<()> {
     use signal_hook::consts::SIGINT;
 
