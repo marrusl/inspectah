@@ -154,6 +154,17 @@ export interface ExportResult {
   blob: Blob;
   /** Parsed `x-export-warnings` entries; `[]` when there is nothing to say. */
   warnings: ExportWarning[];
+  /**
+   * The server's download name from `Content-Disposition`,
+   * `inspectah-<hostname>-refined.tar.gz`; `null` when it sent none.
+   */
+  filename: string | null;
+}
+
+/** The `filename` parameter of a `Content-Disposition` value, or `null`. */
+function dispositionFilename(header: string | null): string | null {
+  const match = header?.match(/filename="([^"]+)"|filename=([^";\s]+)/);
+  return match ? (match[1] ?? match[2]) : null;
 }
 
 export async function exportTarball(
@@ -173,7 +184,11 @@ export async function exportTarball(
   });
   if (!res.ok) return parseJsonError(res);
   const warnings = parseExportWarnings(res.headers.get(EXPORT_WARNINGS_HEADER));
-  return { blob: await res.blob(), warnings };
+  return {
+    blob: await res.blob(),
+    warnings,
+    filename: dispositionFilename(res.headers.get("Content-Disposition")),
+  };
 }
 
 // --- User decision endpoints ---

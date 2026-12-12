@@ -472,6 +472,23 @@ describe("POST mutation endpoints", () => {
       ]);
     });
 
+    it("returns the file name the server's Content-Disposition gives", async () => {
+      mockFetchBlob(new Uint8Array([0x1f]).buffer);
+      const result = await exportTarball(7);
+      expect(result.filename).toBe("export.tar.gz");
+    });
+
+    it("returns no file name when the server sends none", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(new Uint8Array([0x1f]).buffer, {
+          status: 200,
+          headers: { "x-export-warnings": "[]" },
+        }),
+      );
+      const result = await exportTarball(7);
+      expect(result.filename).toBeNull();
+    });
+
     it("throws ApiError on 409 stale generation", async () => {
       mockFetchError(409, "stale generation: expected 7, got 5");
       try {

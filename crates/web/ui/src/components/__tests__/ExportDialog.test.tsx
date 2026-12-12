@@ -239,6 +239,57 @@ describe("ExportDialog", () => {
     URL.revokeObjectURL = origRevokeObjectURL;
   });
 
+  // The server names the tarball after the host
+  // (inspectah-<hostname>-refined.tar.gz); a fixed client name made every
+  // host's export look the same.
+  for (const [disposition, expected] of [
+    ['attachment; filename="inspectah-web01-refined.tar.gz"', "inspectah-web01-refined.tar.gz"],
+    [null, "inspectah-refine-output.tar.gz"],
+  ] as const) {
+    it(`saves the download as ${expected}`, async () => {
+      const user = userEvent.setup();
+      const headers = new Headers({ "x-export-warnings": "[]" });
+      if (disposition) headers.set("Content-Disposition", disposition);
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        headers,
+        blob: () => Promise.resolve(new Blob(["fake tarball"])),
+      });
+      vi.stubGlobal("URL", {
+        ...URL,
+        createObjectURL: vi.fn(() => "blob:http://localhost/fake-url"),
+        revokeObjectURL: vi.fn(),
+      });
+      const anchors: HTMLAnchorElement[] = [];
+      const origCreateElement = document.createElement.bind(document);
+      vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+        const el = origCreateElement(tag);
+        if (tag === "a") {
+          el.click = vi.fn();
+          anchors.push(el as HTMLAnchorElement);
+        }
+        return el;
+      });
+
+      render(
+        <ExportDialog
+          isOpen={true}
+          onClose={vi.fn()}
+          stats={MOCK_STATS}
+          generation={7}
+          sessionIsSensitive={false}
+          onViewUpdate={vi.fn()}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "Export" }));
+
+      await waitFor(() => {
+        const download = anchors.find((a) => a.href.startsWith("blob:"));
+        expect(download?.download).toBe(expected);
+      });
+    });
+  }
+
   it("triggers browser download on successful export", async () => {
     const user = userEvent.setup();
     const mockBlob = new Blob(["fake tarball"], {

@@ -108,4 +108,27 @@ test.describe("Export warnings", () => {
     const dialog = await exportWith(page, "[]");
     await expect(dialog).toBeHidden();
   });
+
+  // The server names the tarball after the host; the browser must keep it.
+  test("saves the download under the server's file name", async ({ page }) => {
+    await page.route("**/api/tarball", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/gzip",
+        headers: {
+          "x-export-warnings": "[]",
+          "content-disposition":
+            'attachment; filename="inspectah-web01-refined.tar.gz"',
+        },
+        body: Buffer.from([0x1f, 0x8b, 0x08, 0x00]),
+      }),
+    );
+    await page.getByRole("button", { name: /export/i }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible({ timeout: 3000 });
+    const downloadPromise = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: /export/i }).first().click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe("inspectah-web01-refined.tar.gz");
+  });
 });

@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The refine shortcut list matches the keys**: the `?` overlay now lists 1-8 for the sidebar groups instead of 1-9, and adds Ctrl+Shift+X, which excludes the focused sidebar group. Fleet review keeps 1-9 and has no Ctrl+Shift+X.
 - **Reference sections no longer show a count in the refine sidebar**: Network, Storage, Secrets and Subscription carry a plain grey badge instead of a number, which read as work to do. Only sections with decisions show a count.
 - **The refine page has a top-level heading**: screen readers can now jump to a page heading in refine; the page had none, which axe reports as `page-has-heading-one`. The heading is visually hidden.
+- **Refine exports are saved under the host's name**: the Export button saved every tarball as `inspectah-refine-output.tar.gz`, so exports of several hosts could not be told apart. It now keeps the server's name, `inspectah-<hostname>-refined.tar.gz`, with the fleet's label in place of the host name in fleet review.
 
 ## [0.9.1-beta.1] - 2026-12-07
 

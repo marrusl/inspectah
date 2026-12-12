@@ -28,6 +28,8 @@ const NO_ROWS: NotCarriedRow[] = [];
 const NO_MACHINE_STATE: MachineStateRowDto[] = [];
 const NO_STEPS: ProvisioningStepDto[] = [];
 const NO_NOTICES: ExportWarning[] = [];
+/** The download name when the response carries no `Content-Disposition`. */
+const FALLBACK_DOWNLOAD_NAME = "inspectah-refine-output.tar.gz";
 
 export interface ExportDialogProps {
   isOpen: boolean;
@@ -118,11 +120,16 @@ export function ExportDialog({
     setStale(null);
 
     try {
-      const { blob, warnings } = await exportTarball(generation, sensitiveAck);
+      const { blob, warnings, filename } = await exportTarball(
+        generation,
+        sensitiveAck,
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "inspectah-refine-output.tar.gz";
+      // `download` overrides the response's own name, so pass the server's
+      // through; the fixed name is only for a response that has none.
+      a.download = filename ?? FALLBACK_DOWNLOAD_NAME;
       a.click();
       URL.revokeObjectURL(url);
       // The notices were on screen before download; do not repeat them.
