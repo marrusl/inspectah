@@ -1,6 +1,9 @@
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::signal::unix::{SignalKind, signal};
 
 use inspectah_refine::session::RefineSession;
 
@@ -231,7 +234,7 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
         });
 
         let rt = tokio::runtime::Runtime::new()?;
-        rt.block_on(async {
+        let dirty = rt.block_on(async {
             let addr = std::net::SocketAddr::from(([127, 0, 0, 1], args.port));
             let listener = tokio::net::TcpListener::bind(addr).await?;
             let actual_addr = listener.local_addr()?;
@@ -249,13 +252,15 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
 
             let app = inspectah_web::router(state.clone(), &origin);
 
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await?;
+            serve_until_ctrl_c(listener, app).await?;
 
             let session = state.session.lock().unwrap();
             Ok::<bool, anyhow::Error>(session.is_dirty())
-        })?
+        });
+        // Dropping the runtime waits for every blocking task without limit,
+        // so an export cut short could still pin the process here.
+        rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+        dirty?
     };
 
     if is_dirty_on_exit {
@@ -265,11 +270,52 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn shutdown_signal() {
-    tokio::signal::ctrl_c()
-        .await
-        .expect("failed to install CTRL+C signal handler");
-    eprintln!("\nShutting down...");
+/// How long the first Ctrl-C waits for in-flight requests before exiting.
+const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long runtime teardown may wait for blocking tasks after the drain.
+const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+/// Exit code for the second Ctrl-C: 128 + SIGINT, as a shell reports it.
+const FORCE_QUIT_EXIT_CODE: i32 = 130;
+
+/// Serve until Ctrl-C, keeping the banner's "Press Ctrl-C to stop" true.
+///
+/// The first Ctrl-C starts a graceful shutdown bounded by
+/// [`SHUTDOWN_DRAIN_TIMEOUT`]: hyper counts any connection holding a
+/// partial request as busy, and `axum::serve` gives hyper no timer, so its
+/// header read timeout never fires and an unbounded drain can hang
+/// forever. A second Ctrl-C during the drain exits at once with 130. One
+/// SIGINT stream serves both, because tokio keeps SIGINT's default action
+/// replaced for the life of the process once any listener is installed.
+async fn serve_until_ctrl_c(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+) -> anyhow::Result<()> {
+    let mut sigint = signal(SignalKind::interrupt())?;
+    let (start_drain, drain_started) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+        let _ = drain_started.await;
+    });
+    let server = server.into_future();
+    tokio::pin!(server);
+
+    tokio::select! {
+        result = &mut server => return Ok(result?),
+        _ = sigint.recv() => {}
+    }
+    eprintln!("\nShutting down (press Ctrl-C again to force quit)...");
+    let _ = start_drain.send(());
+
+    tokio::select! {
+        result = &mut server => result?,
+        () = tokio::time::sleep(SHUTDOWN_DRAIN_TIMEOUT) => {
+            eprintln!(
+                "Connections still open after {}s; exiting anyway.",
+                SHUTDOWN_DRAIN_TIMEOUT.as_secs()
+            );
+        }
+        _ = sigint.recv() => std::process::exit(FORCE_QUIT_EXIT_CODE),
+    }
+    Ok(())
 }
 
 #[cfg(test)]
