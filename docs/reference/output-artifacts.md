@@ -330,7 +330,8 @@ contract.
 
 ### Tarball structure
 
-The Export button saves `inspectah-refine-output.tar.gz`. The archive
+The Export button saves the file under the name the server sends,
+`inspectah-<hostname>-refined.tar.gz`. The archive
 wraps a single prefix directory named `inspectah-<hostname>-refined/`, for
 example `inspectah-rhel9-refined/`. A direct `POST /api/tarball` names the
 file `inspectah-<hostname>-refined.tar.gz` instead.

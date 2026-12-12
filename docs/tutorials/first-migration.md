@@ -246,10 +246,9 @@ On Windows, run the Linux binary inside WSL2 and open the printed URL in
 your Windows browser. This should work but has not been tested yet; if
 the browser does not open automatically, paste the URL refine prints.
 
-The refine UI groups findings into eight sections: Packages, System
+The refine UI groups findings into seven sections: Packages, System
 Configuration, Services & Scheduling, Users & Identity, Network, Storage,
-Software & Files, and Secrets & Subscription. Network, Storage, and
-Secrets & Subscription have nothing to decide.
+and Software & Files. Network and Storage have nothing to decide.
 
 Each item has a bucket and a disposition:
 
@@ -336,7 +335,8 @@ dialog. The browser downloads a tarball that reflects your decisions.
 Nothing in the scan tarball from Step 1 changes: your decisions live only
 in this export.
 
-The browser saves the export as `inspectah-refine-output.tar.gz` in its
+The browser saves the export as `inspectah-rhel9-refined.tar.gz`, named
+for the scanned host, in its
 download directory (often `~/Downloads`) on the machine that runs the
 browser, which is your workstation. Copy the file to the host where you
 will build, for example with `scp`.
@@ -352,10 +352,10 @@ When you are done, stop the refine server with Ctrl-C in the terminal.
 
 Build the export, not the scan tarball. The scan tarball from Step 1
 still describes the host as it was found, so building it would ignore
-every decision from Step 5. From the directory that holds `inspectah-refine-output.tar.gz`:
+every decision from Step 5. From the directory that holds `inspectah-rhel9-refined.tar.gz`:
 
 ```bash
-inspectah build inspectah-refine-output.tar.gz --tag rhel9-refined:v1
+inspectah build inspectah-rhel9-refined.tar.gz --tag rhel9-refined:v1
 ```
 
 This extracts the export and runs `podman build` for you. The build ran
@@ -413,7 +413,7 @@ To see what the build used, extract the export and read its
 Containerfile:
 
 ```bash
-tar xzf inspectah-refine-output.tar.gz
+tar xzf inspectah-rhel9-refined.tar.gz
 cat inspectah-rhel9-refined/Containerfile
 ```
 

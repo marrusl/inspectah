@@ -303,7 +303,8 @@ For details on using the refine UI, see the
 
 The sidebar lists the same groups and section names as a single host, such
 as Systemd units and Security & Access Control, and leaves out a section the
-fleet has nothing in. Each badge is the server's count for that section.
+fleet has nothing in. Each badge on a section where you decide is the server's count for that
+section; a reference section has an empty badge with no count.
 
 Each row that offers a decision has its switch. Beside the switch it shows
 how many hosts have it, how many included it, and how many of those
@@ -357,10 +358,10 @@ leaves them as they were and lists them.
 
 ### Export the fleet
 
-The Export button saves `inspectah-refine-output.tar.gz`, as for a single
-host. A direct `POST /api/tarball` names the file
-`inspectah-<label>-refined.tar.gz` in its `Content-Disposition` header,
-after the aggregate's label. The export stages `unmanaged/` from the aggregate
+The Export button saves the file under the name the server sends,
+`inspectah-<label>-refined.tar.gz`, as for a single host. A direct
+`POST /api/tarball` names the file the same way, in its
+`Content-Disposition` header. The export stages `unmanaged/` from the aggregate
 tarball's payload store, writing only the selected version of each included
 path, and carries the store under `aggregate/unmanaged/`, so a re-opened
 export can still select another version. It carries the aggregate's

@@ -40,7 +40,7 @@ inspectah refine --open false ./scan-output.tar.gz
 ## Navigate the refine UI
 
 The UI opens on Packages. The sidebar header shows the host name, OS name,
-and OS version, and below it the sidebar lists eight groups in a fixed
+and OS version, and below it the sidebar lists seven groups in a fixed
 order. A group with one section is a plain link. A group with several is
 expandable, and its sections are listed beneath it.
 
@@ -53,16 +53,17 @@ expandable, and its sections are listed beneath it.
 | Network | Network | Reference only |
 | Storage | Storage | Reference only, including the `/var` directory summary |
 | Software & Files | Non-RPM Software, Language Packages, Unmanaged Files | Software outside the package manager, pip, npm, and gem environments, and files from `/opt`, `/srv`, and `/usr/local` |
-| Secrets & Subscription | Secrets, Subscription | Placeholders today: each says "Not yet implemented." |
 
-Every section is always in the sidebar. A section with nothing to show says
+Every section refine shows is always in the sidebar. The Secrets and
+Subscription sections are not part of the refine UI; the HTML report still
+shows them. A section with nothing to show says
 so in the content area, for example "No unit differs from its preset, and no drop-in was found."
 Software & Files also tells you when the scan did not collect unmanaged
 files and to re-run with `--include-unmanaged` to review them.
 
-Each section link carries a count badge. The badge is blue on sections where
-you make decisions and grey on reference sections, where you can read the
-findings but not change them. Reference sections are included in the export
+Each section where you make decisions carries a blue count badge. A
+reference section carries an empty grey badge with no count: you can read
+the findings but not change them. Reference sections are included in the export
 as they are.
 
 The stats bar at the top shows a Packages counter and a Configs counter,
@@ -76,15 +77,15 @@ also holds Undo, Redo, Reset to defaults, and Export.
 
 | Key | Action |
 |-----|--------|
-| `1` to `8` | Jump to the sidebar group in that position. In a group with several sections it opens the first one you decide on. |
-| `/` | Filter the items in the current section |
-| `Ctrl+K` | Search across sections |
+| `1` to `7` | Jump to the sidebar group in that position. In a group with several sections it opens the first one you decide on. |
+| `/` | Open section search (current section) |
+| `Ctrl+K` | Focus global search |
 | `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
 | `Ctrl+E` | Show or hide the Containerfile preview |
 | `Ctrl+Shift+E` | Open the Export dialog |
 | `?` | List the keyboard shortcuts |
 
-`Cmd` works in place of `Ctrl`. The single-key shortcuts (`1` to `8`, `/`,
+`Cmd` works in place of `Ctrl`. The single-key shortcuts (`1` to `7`, `/`,
 `?`) do nothing while focus is in a text field, and no shortcut acts while a
 dialog is open.
 
@@ -643,7 +644,8 @@ acknowledge it before it lets you export.
 When you are satisfied with your selections, choose Export, or press
 `Ctrl+Shift+E`. The dialog reports how many packages and configuration files
 are excluded. It reports informational rows apart from exclusions: "Informational
-rows (N) are listed in the audit report." The browser saves `inspectah-refine-output.tar.gz`. The archive
+rows (N) are listed in the audit report." The browser saves the file under the name the server sends,
+`inspectah-<hostname>-refined.tar.gz`. The archive
 inside unpacks to `inspectah-<hostname>-refined/`, which contains:
 
 - The refined Containerfile reflecting all your include/exclude decisions

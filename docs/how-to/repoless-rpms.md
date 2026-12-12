@@ -289,10 +289,12 @@ the batch modal, titled "Upload RPMs (N packages need RPMs)". It has:
   package each. The Upload button stays disabled while a conflict is
   listed.
 
-When you press Upload, the modal closes and the files upload one after
-another. If the server refuses one, the remaining files are not sent and
-the batch view does not report it; check the package list for packages
-still marked "RPM needed".
+When you press Upload, the files upload one after another and the file
+list is locked until they finish. A file the server refuses is reported
+in the dialog, for example "1 of 3 uploads failed", with the reason for
+each. The failed files stay listed so you can retry them or remove them;
+the files that uploaded are dropped from the list. When every file
+uploads, the dialog closes.
 
 ### Including cached RPMs
 
