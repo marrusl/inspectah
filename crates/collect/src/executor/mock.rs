@@ -19,6 +19,10 @@ const DEFAULT_FILE_MODE: u32 = 0o100_644;
 /// The mode a registered directory reports.
 const DIRECTORY_MODE: u32 = 0o040_755;
 
+/// The mode a registered special file reports to `stat`: a FIFO,
+/// `rw-r--r--`, standing in for every kind that is not regular.
+const SPECIAL_FILE_MODE: u32 = 0o010_644;
+
 /// The mode a registered link reports to `symlink_metadata`:
 /// `lrwxrwxrwx`, as Linux gives every symlink.
 const SYMLINK_MODE: u32 = 0o120_777;
@@ -402,8 +406,8 @@ impl MockExecutor {
     }
 
     /// Register a FIFO, socket or device at `path`. `file_kind` reports
-    /// it as [`FileKind::Special`], `file_exists` as present, and
-    /// `read_file` on it panics, so a test proves a collector never opens
+    /// it as [`FileKind::Special`], `file_metadata` with a FIFO's mode,
+    /// `file_exists` as present, and `read_file` on it panics, so a test proves a collector never opens
     /// one: opening a FIFO with no writer blocks on a real host.
     pub fn with_special_file(mut self, path: &str) -> Self {
         self.specials.insert(path.to_string());
@@ -840,7 +844,8 @@ impl Executor for MockExecutor {
 
     /// As `stat`: links are followed, a hard link shares its target's
     /// inode, and each other registered path has its own. Only a
-    /// registered file, error-injected file or directory has metadata.
+    /// registered file, error-injected file, directory or special file
+    /// has metadata.
     fn file_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
         if path.to_str().is_none() {
             return self.raw_metadata(path);
@@ -865,6 +870,8 @@ impl Executor for MockExecutor {
         } else if self.dirs.contains_key(&canonical) {
             let mode = self.modes.get(&canonical).copied();
             (mode.unwrap_or(DIRECTORY_MODE), 0)
+        } else if self.specials.contains(&canonical) {
+            (SPECIAL_FILE_MODE, 0)
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,

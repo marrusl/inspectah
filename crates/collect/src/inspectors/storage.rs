@@ -1613,25 +1613,42 @@ mod tests {
         );
     }
 
-    /// A FIFO in a tmpfiles.d directory is never opened: with no writer,
-    /// reading one blocks the scan. The mock panics if `read_file` opens
-    /// it, and the other fragments are still indexed.
+    /// Only a fragment that resolves to a regular file is read. A FIFO,
+    /// which the mock stats as one and panics on if `read_file` opens it,
+    /// would block the scan on a real host. A link to a regular file is a
+    /// fragment systemd reads, and a link to `/dev/null` still masks the
+    /// vendor fragment of its name.
     #[test]
-    fn a_special_file_in_a_tmpfiles_directory_is_not_read() {
-        const FIFO: &str = "/etc/tmpfiles.d/probe.conf";
+    fn only_fragments_resolving_to_regular_files_are_read() {
         let exec = MockExecutor::new()
-            .with_dir("/etc/tmpfiles.d", vec!["probe.conf", "myapp.conf"])
-            .with_special_file(FIFO)
+            .with_dir(
+                "/etc/tmpfiles.d",
+                vec!["probe.conf", "myapp.conf", "linked.conf", "masked.conf"],
+            )
+            .with_dir("/usr/lib/tmpfiles.d", vec!["masked.conf"])
+            .with_special_file("/etc/tmpfiles.d/probe.conf")
             .with_file(
                 "/etc/tmpfiles.d/myapp.conf",
                 "d /var/lib/myapp 0755 root root -\n",
+            )
+            .with_link(
+                "/etc/tmpfiles.d/linked.conf",
+                "/usr/share/linked/tmpfiles.conf",
+            )
+            .with_file(
+                "/usr/share/linked/tmpfiles.conf",
+                "d /var/lib/linked 0755 root root -\n",
+            )
+            .with_link("/etc/tmpfiles.d/masked.conf", "/dev/null")
+            .with_special_file("/dev/null")
+            .with_file(
+                "/usr/lib/tmpfiles.d/masked.conf",
+                "d /var/lib/masked 0755 root root -\n",
             );
         let index = load_tmpfiles_index(&exec);
-        assert_eq!(
-            index.keys().collect::<Vec<_>>(),
-            vec!["/var/lib/myapp"],
-            "only the regular fragment is indexed"
-        );
+        let mut paths: Vec<&String> = index.keys().collect();
+        paths.sort();
+        assert_eq!(paths, vec!["/var/lib/linked", "/var/lib/myapp"]);
     }
 
     #[test]
