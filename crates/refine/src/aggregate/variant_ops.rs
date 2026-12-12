@@ -14,7 +14,7 @@
 //! persisted -- it is derived state.
 use inspectah_core::types::Disposition;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::VariantSelection;
@@ -29,31 +29,38 @@ use inspectah_pipeline::render::language_packages::language_ecosystem;
 use crate::types::{ContentHash, ItemId, RefineError};
 
 /// Tracks user-created variants and discarded variant hashes during projection.
+///
+/// Every map and set is ordered. Materialization appends edited variants
+/// in the order it walks these maps, and the no-op rules compare two
+/// replays of one timeline, each with a fresh state: a hash map's random
+/// iteration order would place the same edits differently in each, so
+/// identical projections would compare unequal, and the order would
+/// change from one export to the next.
 #[derive(Debug, Default)]
 pub struct VariantProjectionState {
     /// user_variants[path][content_hash] = content_string
-    pub user_variants: HashMap<String, HashMap<ContentHash, String>>,
+    pub user_variants: BTreeMap<String, BTreeMap<ContentHash, String>>,
     /// discarded[path] = set of discarded content hashes
-    pub discarded: HashMap<String, HashSet<ContentHash>>,
+    pub discarded: BTreeMap<String, BTreeSet<ContentHash>>,
     /// selected[path] = content hash of the selected variant (if overridden)
-    pub selected: HashMap<String, ContentHash>,
+    pub selected: BTreeMap<String, ContentHash>,
     /// selected_language_env[identity] = content hash of the selected
     /// language environment. Keyed by the environment's merge identity
     /// (ecosystem plus path, see `language_env_identity`), not by path:
     /// an npm and a gem environment in one directory are separate items
     /// with independent selections.
-    pub selected_language_env: HashMap<String, ContentHash>,
+    pub selected_language_env: BTreeMap<String, ContentHash>,
     /// language_env_include[(ecosystem, path)] = the language environment's
     /// include, as the last `SetInclude` or `SelectVariant` on it left it.
     /// The ecosystem is the renderer's (`is_language_env_at`), the one a
     /// row and a `SetInclude` name. Applied after replay to one variant
     /// only (`materialize_language_env_variants`).
-    pub language_env_include: HashMap<(String, String), bool>,
+    pub language_env_include: BTreeMap<(String, String), bool>,
     /// The language environments a `SelectVariant` named, as
     /// `(ecosystem, path)`. A selection keeps the environment's include
     /// (spec § 6.2); materialization gives that include to the selected
     /// variant and marks the path edited when the selection moved it.
-    pub language_env_selected: HashSet<(String, String)>,
+    pub language_env_selected: BTreeSet<(String, String)>,
     /// The paths an op moved off a variant an earlier op had made them
     /// ship: a selection or an edit replacing an earlier one, or a
     /// discard of the selected edit. Materialization marks them `edited`
@@ -61,10 +68,10 @@ pub struct VariantProjectionState {
     /// with (A, then B, then A): the mark records that the operator
     /// changed what the path ships (spec § 6.2), which comparing only the
     /// first and last selection cannot see.
-    pub reselected: HashSet<String>,
+    pub reselected: BTreeSet<String>,
     /// [`Self::reselected`] for language environments, as
     /// `(ecosystem, path)`.
-    pub language_env_reselected: HashSet<(String, String)>,
+    pub language_env_reselected: BTreeSet<(String, String)>,
     /// selected_repo_file[path] = content hash of the selected repo-file
     /// variant. Kept apart from `selected`: a `.repo` file is also a config
     /// row at the same path, and a repo-file selection must not reselect
@@ -72,7 +79,7 @@ pub struct VariantProjectionState {
     /// as it is replayed ([`select_repo_file`]), since later repo ops read
     /// the sections the selected version defines; this map is what the
     /// session builds its current repo index from.
-    pub selected_repo_file: HashMap<String, ContentHash>,
+    pub selected_repo_file: BTreeMap<String, ContentHash>,
     /// edit_origins[path][edited] = the host variant whose ownership and
     /// mode the `edited` variant ships ([`ship_variant_ownership`],
     /// decision 59). Resolved when the edit is replayed: the variant it was
@@ -80,7 +87,7 @@ pub struct VariantProjectionState {
     /// that is itself an edit, that edit's origin. Fixed at that point, so
     /// a later edit that recreates a discarded ancestor never changes a
     /// surviving descendant's origin.
-    pub edit_origins: HashMap<String, HashMap<ContentHash, ContentHash>>,
+    pub edit_origins: BTreeMap<String, BTreeMap<ContentHash, ContentHash>>,
     /// The default target value selected on a fleet, by the hash of its
     /// stored value ([`value_option_hash`]), when an op selected one (spec
     /// § 9.2, decision 40). Materialization writes the whole selected
@@ -875,13 +882,13 @@ fn mark_changed_selections_edited(
     snap: &mut InspectionSnapshot,
     before: &PathSelections,
     after: &PathSelections,
-    reselected: &HashSet<String>,
+    reselected: &BTreeSet<String>,
 ) {
     fn mark<T>(
         rows: &mut [T],
         before: &HashMap<String, Option<String>>,
         after: &HashMap<String, Option<String>>,
-        reselected: &HashSet<String>,
+        reselected: &BTreeSet<String>,
         path_of: impl Fn(&T) -> &str,
         disposition: impl Fn(&mut T) -> Option<&mut Disposition>,
     ) {

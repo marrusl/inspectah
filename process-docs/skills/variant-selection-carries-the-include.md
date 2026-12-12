@@ -130,6 +130,18 @@ entry holding the carried value standing as the winner, so
 presence and the include and edit counts stay the hosts' merged facts. A single host lists no values, and a selection
 there is refused with 400. Test: `value_choice_test`.
 
+Replay must be **deterministic**: every map and set in
+`VariantProjectionState` is a `BTreeMap` or `BTreeSet`, never a hash
+container. Materialization appends edited variants in the order it walks
+`user_variants`, and the no-op rules (a single op, a repo toggle, an
+Exclude all batch) compare two replays of one timeline, each building a
+fresh state. A hash map's random order placed the same edits differently
+in each, so with two or more retained edits identical projections
+compared unequal and a repeated Exclude all recorded an empty Undo step;
+the exported `inspection-snapshot.json` changed order between exports
+too. Fix the order in the projection, not in the comparison. Test:
+`session_test::a_repeated_batch_with_edited_variants_is_refused`.
+
 Single-host snapshots have one entry per path (`Only`), so the pass leaves
 them alone. A group with no `Selected` entry is also left alone.
 

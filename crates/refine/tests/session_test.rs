@@ -5440,3 +5440,95 @@ fn a_batch_that_changes_nothing_is_refused_and_not_recorded() {
     assert!(included(&session, "i686"), "undo reverts the batch");
     assert!(!included(&session, "x86_64"));
 }
+
+/// How many config paths the edited-variant no-op test edits. Replay
+/// builds its variant maps fresh each time, so with this many paths an
+/// order that followed map iteration would differ between two replays of
+/// the same timeline all but every time.
+const EDITED_PATHS: usize = 12;
+
+/// A fleet of two hosts whose [`EDITED_PATHS`] config files each differ,
+/// so every path has two variants, `h1` selected and included.
+fn edited_paths_snapshot() -> InspectionSnapshot {
+    use inspectah_core::types::aggregate::VariantSelection;
+    let variant = |path: &str, content: &str, host: &str, selection| ConfigFileEntry {
+        path: path.into(),
+        content: content.into(),
+        kind: ConfigFileKind::Unowned,
+        disposition: Disposition::included(),
+        variant_selection: selection,
+        aggregate: Some(aggregate(1, 2, &[host])),
+        ..Default::default()
+    };
+    let files = (0..EDITED_PATHS)
+        .flat_map(|i| {
+            let path = format!("/etc/app{i}.conf");
+            [
+                variant(&path, "h1\n", "h1", VariantSelection::Selected),
+                variant(&path, "h2\n", "h2", VariantSelection::Alternative),
+            ]
+        })
+        .collect();
+    InspectionSnapshot {
+        schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
+        aggregate_meta: Some(AggregateSnapshotMeta {
+            label: "fleet".into(),
+            host_count: 2,
+            hostnames: vec!["h1".into(), "h2".into()],
+            merged_at: "2026-11-30T00:00:00Z".into(),
+            baseline_provisional: false,
+            section_host_counts: Default::default(),
+            hosts: Vec::new(),
+        }),
+        config: Some(ConfigSection {
+            withheld: Vec::new(),
+            files,
+        }),
+        ..Default::default()
+    }
+}
+
+/// With edited variants retained at several paths, an Exclude all that
+/// is repeated changes nothing and is refused. The no-op check compares
+/// two replays, so it holds only if replay places the edited variants in
+/// the same order every time: two edits at each path, so the order within
+/// a path counts as well as the order of the paths.
+#[test]
+fn a_repeated_batch_with_edited_variants_is_refused() {
+    let mut session = RefineSession::new(edited_paths_snapshot());
+    let paths: Vec<ItemId> = (0..EDITED_PATHS)
+        .map(|i| ItemId::Config {
+            path: format!("/etc/app{i}.conf"),
+        })
+        .collect();
+    for item_id in &paths {
+        for content in ["edit a\n", "edit b\n"] {
+            session
+                .apply(RefinementOp::EditVariant {
+                    item_id: item_id.clone(),
+                    content: content.into(),
+                    based_on: Some(hash("h1\n")),
+                    acknowledged: false,
+                })
+                .expect("the edit applies");
+        }
+    }
+    let batch: Vec<RefinementOp> = paths.iter().cloned().map(exclude).collect();
+    session
+        .apply_batch(batch.clone())
+        .expect("the first Exclude all applies");
+    let cursor = session.cursor();
+
+    for attempt in 0..5 {
+        let refused = session.apply_batch(batch.clone());
+        assert!(
+            matches!(&refused, Err(RefineError::NoopTarget(_))),
+            "attempt {attempt}: {refused:?}"
+        );
+        assert_eq!(
+            session.cursor(),
+            cursor,
+            "attempt {attempt}: nothing recorded"
+        );
+    }
+}

@@ -51,7 +51,7 @@ pub struct RefineSession {
     /// ([`Self::refresh_repo_index`]).
     repo_index: RepoIndex,
     /// The repo-file selections `repo_index` was built with, by path.
-    repo_index_selections: HashMap<String, ContentHash>,
+    repo_index_selections: BTreeMap<String, ContentHash>,
     /// The repo index of the original snapshot, with no selection: where
     /// a replay starts before it applies the timeline's selections.
     base_repo_index: RepoIndex,
@@ -966,7 +966,7 @@ impl RefineSession {
         let mut session = Self {
             original: snapshot,
             repo_index,
-            repo_index_selections: HashMap::new(),
+            repo_index_selections: BTreeMap::new(),
             base_repo_index,
             baseline_available,
             refine_mode,
