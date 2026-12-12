@@ -135,6 +135,14 @@ fn classify_connection(text: &str) -> (String, String) {
     (method, conn_type)
 }
 
+/// Legacy initscripts directory holding `ifcfg-*` connection profiles.
+const NETWORK_SCRIPTS_DIR: &str = "/etc/sysconfig/network-scripts";
+
+/// Name prefix of a connection profile in [`NETWORK_SCRIPTS_DIR`]. The
+/// directory also holds `route-*` files, which are static routes, and
+/// the stock `readme-ifcfg-rh.txt`, which is documentation.
+const IFCFG_PREFIX: &str = "ifcfg-";
+
 /// Scans NM system-connections and legacy network-scripts directories for
 /// connection profile files.
 fn collect_nm_connections(
@@ -144,7 +152,7 @@ fn collect_nm_connections(
 ) {
     let dirs = [
         "/etc/NetworkManager/system-connections",
-        "/etc/sysconfig/network-scripts",
+        NETWORK_SCRIPTS_DIR,
     ];
 
     for subdir in &dirs {
@@ -171,6 +179,9 @@ fn collect_nm_connections(
 
         for name in &names {
             if name.starts_with('.') {
+                continue;
+            }
+            if *subdir == NETWORK_SCRIPTS_DIR && !name.starts_with(IFCFG_PREFIX) {
                 continue;
             }
             let path = format!("{subdir}/{name}");
@@ -1023,6 +1034,42 @@ mod tests {
                 "etc/iproute2/rt_tables.d",
             ]
         );
+    }
+
+    /// The same stock network-scripts listing: only `ifcfg-*` files are
+    /// connection profiles. The README is documentation and `route-*`
+    /// files are static routes, so neither is read as a connection.
+    #[test]
+    fn nm_connections_keep_only_ifcfg_files_in_network_scripts() {
+        let exec = MockExecutor::new()
+            .with_dir(
+                "/etc/sysconfig/network-scripts",
+                vec!["ifcfg-eth1", "readme-ifcfg-rh.txt", "route-eth0"],
+            )
+            .with_file(
+                "/etc/sysconfig/network-scripts/ifcfg-eth1",
+                "DEVICE=eth1\nBOOTPROTO=dhcp\n",
+            )
+            .with_file(
+                "/etc/sysconfig/network-scripts/readme-ifcfg-rh.txt",
+                "NetworkManager stores new network profiles in keyfile format\n",
+            )
+            .with_file(
+                "/etc/sysconfig/network-scripts/route-eth0",
+                "10.0.0.0/8 via 192.168.1.1\n",
+            );
+
+        let mut section = NetworkSection::default();
+        let mut degraded = Vec::new();
+        collect_nm_connections(&exec, &mut section, &mut degraded);
+
+        let paths: Vec<&str> = section
+            .connections
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect();
+        assert_eq!(paths, vec!["etc/sysconfig/network-scripts/ifcfg-eth1"]);
+        assert!(degraded.is_empty(), "{degraded:?}");
     }
 
     #[test]
