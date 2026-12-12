@@ -7,8 +7,9 @@ interface ShortcutGroup {
 
 /**
  * The shortcuts for one mode. Single host navigates the sidebar's groups by
- * number (`useKeyboard`, at most 8) and has the sidebar's group exclude
- * (`Sidebar.tsx`); a fleet's sidebar has neither, and numbers its sections.
+ * number (`useKeyboard`; the sidebar shows 7, see `useGroups`) and has the
+ * sidebar's group exclude (`Sidebar.tsx`); a fleet's sidebar has neither,
+ * and numbers its sections.
  */
 function shortcutGroups(isAggregateMode: boolean): ShortcutGroup[] {
   return [
@@ -21,7 +22,7 @@ function shortcutGroups(isAggregateMode: boolean): ShortcutGroup[] {
         { keys: "G", description: "Last item" },
         isAggregateMode
           ? { keys: "1-9", description: "Jump to section by index" }
-          : { keys: "1-8", description: "Jump to sidebar group by position" },
+          : { keys: "1-7", description: "Jump to sidebar group by position" },
       ],
     },
     {

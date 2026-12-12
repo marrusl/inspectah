@@ -1489,5 +1489,6 @@ export function MainContent({
     );
   }
 
-  return <p>Not yet implemented.</p>;
+  // Every section the sidebar lists is handled above.
+  return null;
 }

@@ -36,11 +36,11 @@ describe("ShortcutOverlay", () => {
     expect(screen.getByText("Last item")).toBeInTheDocument();
   });
 
-  it("lists 1-8 for the single-host sidebar groups", () => {
+  it("lists 1-7 for the single-host sidebar groups", () => {
     render(<ShortcutOverlay isOpen={true} onClose={vi.fn()} />);
 
     const nav = screen.getByTestId("shortcuts-navigation");
-    expect(nav).toHaveTextContent("1-8");
+    expect(nav).toHaveTextContent("1-7");
     expect(nav).toHaveTextContent("Jump to sidebar group by position");
     expect(nav).not.toHaveTextContent("1-9");
   });
@@ -51,7 +51,7 @@ describe("ShortcutOverlay", () => {
     const nav = screen.getByTestId("shortcuts-navigation");
     expect(nav).toHaveTextContent("1-9");
     expect(nav).toHaveTextContent("Jump to section by index");
-    expect(nav).not.toHaveTextContent("1-8");
+    expect(nav).not.toHaveTextContent("1-7");
   });
 
   it("shows action shortcuts", () => {

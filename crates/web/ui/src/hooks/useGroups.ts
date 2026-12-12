@@ -2,6 +2,15 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import type { SectionGroupMeta } from "../api/types";
 import { fetchGroups } from "../api/client";
 
+/**
+ * Groups the refine UI leaves out of what the server sends. Secrets and
+ * Subscription have no renderer yet and opened to a placeholder, so their
+ * group is hidden until they do (Mark Russell, 2026-12-11). Filtered here,
+ * not in the shared registry, because the HTML report lists them too; the
+ * sidebar, number-key navigation and the fleet sidebar all read this list.
+ */
+const HIDDEN_GROUP_SLUGS: ReadonlySet<string> = new Set(["secrets"]);
+
 export interface UseGroupsResult {
   data: SectionGroupMeta[] | null;
   loading: boolean;
@@ -28,7 +37,7 @@ export function useGroups(): UseGroupsResult {
     setLoading(true);
     fetchGroups()
       .then((groups) => {
-        setData(groups);
+        setData(groups.filter((g) => !HIDDEN_GROUP_SLUGS.has(g.slug)));
         setError(null);
       })
       .catch((err: unknown) => {

@@ -24,7 +24,10 @@ const REVIEW_SECTIONS = [
   "Unmanaged Files",
 ];
 
-const REFERENCE_SECTIONS = ["Network", "Storage", "Secrets", "Subscription"];
+const REFERENCE_SECTIONS = ["Network", "Storage"];
+
+// Sent by `/api/groups` but left out by the UI until they render anything.
+const HIDDEN_SECTIONS = ["Secrets", "Subscription"];
 
 // Sections with rows in the single-host preset view. The rest render too,
 // but may only show an empty state.
@@ -58,6 +61,15 @@ test.describe("Context sections", () => {
     for (const name of REFERENCE_SECTIONS) {
       await expect(sidebarLink(sidebar, name)).toBeVisible();
     }
+  });
+
+  test("sidebar leaves out Secrets and Subscription", async ({ page }) => {
+    const sidebar = page.locator(".inspectah-layout__sidebar");
+    await expect(sidebarLink(sidebar, "Network")).toBeVisible();
+    for (const name of HIDDEN_SECTIONS) {
+      await expect(sidebarLink(sidebar, name)).toHaveCount(0);
+    }
+    await expect(sidebar.getByText("Secrets & Subscription")).toHaveCount(0);
   });
 
   // Test sections that have fixture data
