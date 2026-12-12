@@ -5376,3 +5376,67 @@ fn nonrpm_set_include_changes_only_the_named_item() {
         "{unknown:?}"
     );
 }
+
+// -- Exclude all: a batch that changes nothing is refused --------------------
+
+fn exclude(item_id: ItemId) -> RefinementOp {
+    RefinementOp::SetInclude {
+        item_id,
+        include: false,
+        acknowledged: false,
+    }
+}
+
+fn glibc(arch: &str) -> ItemId {
+    ItemId::Package {
+        name: "glibc".into(),
+        arch: arch.into(),
+    }
+}
+
+/// A batch whose ops leave the projection as it is is refused with
+/// `NoopTarget` and records nothing, as a repo or group switch that
+/// changes nothing is, so the next Undo reverts a real change. A batch
+/// that changes some of its rows and not others applies, once.
+#[test]
+fn a_batch_that_changes_nothing_is_refused_and_not_recorded() {
+    let mut session = RefineSession::new(test_snapshot());
+    session
+        .apply(exclude(glibc("x86_64")))
+        .expect("the single exclusion applies");
+    assert_eq!(session.cursor(), 1);
+
+    // One row already excluded, one not: the batch applies as one step.
+    session
+        .apply_batch(vec![exclude(glibc("x86_64")), exclude(glibc("i686"))])
+        .expect("a partly new batch applies");
+    assert_eq!(session.cursor(), 2, "the batch is one step");
+    assert_eq!(session.timeline_len(), 2);
+
+    // Every row already excluded: refused, nothing recorded.
+    let generation = session.generation();
+    let refused = session.apply_batch(vec![exclude(glibc("x86_64")), exclude(glibc("i686"))]);
+    assert!(
+        matches!(&refused, Err(RefineError::NoopTarget(_))),
+        "{refused:?}"
+    );
+    assert_eq!(session.cursor(), 2, "the undo cursor does not move");
+    assert_eq!(session.timeline_len(), 2, "nothing recorded");
+    assert_eq!(session.generation(), generation);
+
+    // Undo reverts the batch, which re-includes i686.
+    session.undo().expect("undo");
+    let included = |s: &RefineSession, arch: &str| {
+        s.snapshot_projected()
+            .rpm
+            .unwrap()
+            .packages_added
+            .into_iter()
+            .find(|p| p.name == "glibc" && p.arch == arch)
+            .unwrap()
+            .disposition
+            .is_included()
+    };
+    assert!(included(&session, "i686"), "undo reverts the batch");
+    assert!(!included(&session, "x86_64"));
+}

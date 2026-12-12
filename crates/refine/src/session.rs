@@ -1842,7 +1842,7 @@ impl RefineSession {
             ..
         } = &op
         {
-            self.project_ops_reporting(Some(&op), &mut left_unchanged);
+            self.project_ops_reporting(std::slice::from_ref(&op), &mut left_unchanged);
         }
 
         // Truncate redo history at cursor
@@ -1898,6 +1898,12 @@ impl RefineSession {
     /// `SetInclude { include: false }` on rows that are not locked (spec
     /// § 9.1). Each op goes through [`Self::check_batch_op`] first; one
     /// refused op refuses the batch whole, and nothing is recorded.
+    ///
+    /// A batch that leaves the projection unchanged is refused with
+    /// `NoopTarget`, as a repo or group switch that changes nothing is: a
+    /// 200 that records a step nothing moved would make the next Undo
+    /// appear to do nothing. The batch is replayed, as `check_repo_noop`
+    /// replays a repo op, so a batch that moves any row applies whole.
     pub fn apply_batch(&mut self, ops: Vec<RefinementOp>) -> Result<(), RefineError> {
         for op in &ops {
             self.check_batch_op(op)?;
@@ -1905,6 +1911,13 @@ impl RefineSession {
 
         if ops.is_empty() {
             return Ok(());
+        }
+
+        if self.project_snapshot() == self.project_ops(&ops) {
+            return Err(RefineError::NoopTarget(format!(
+                "all {} rows in the batch are already excluded",
+                ops.len()
+            )));
         }
 
         self.timeline.truncate(self.cursor);
@@ -1968,7 +1981,7 @@ impl RefineSession {
         if acknowledged || !may_be_warn(&self.original, item_id, fleet) {
             return Ok(());
         }
-        let after = warn_shipment(&self.project_ops(Some(op)), item_id, fleet);
+        let after = warn_shipment(&self.project_ops(std::slice::from_ref(op)), item_id, fleet);
         if after.is_some() && after != warn_shipment(&self.project_snapshot(), item_id, fleet) {
             return Err(RefineError::WarnUnacknowledged(item_id.clone()));
         }
@@ -3227,7 +3240,9 @@ impl RefineSession {
                 | ItemId::SelinuxPort { .. }
                 | ItemId::ModuleStream { .. }
                 | ItemId::VersionLock { .. }
-                | ItemId::UnmanagedFile { .. } => projected == self.project_ops(Some(op)),
+                | ItemId::UnmanagedFile { .. } => {
+                    projected == self.project_ops(std::slice::from_ref(op))
+                }
                 // Other item kinds: never noop for now
                 _ => false,
             },
@@ -3383,7 +3398,7 @@ impl RefineSession {
         };
         let mut left = Vec::new();
         if rpm_dispositions(&self.project_snapshot())
-            != rpm_dispositions(&self.project_ops_reporting(Some(&op), &mut left))
+            != rpm_dispositions(&self.project_ops_reporting(std::slice::from_ref(&op), &mut left))
         {
             return Ok(());
         }
@@ -3513,13 +3528,13 @@ impl RefineSession {
     }
 
     fn project_snapshot(&self) -> InspectionSnapshot {
-        self.project_ops(None)
+        self.project_ops(&[])
     }
 
     /// The timeline up to the cursor projected onto the original snapshot,
-    /// with `extra` appended when given: the projection an op would leave,
-    /// which the repo no-op rule compares with the current one (§ 5.3).
-    fn project_ops(&self, extra: Option<&RefinementOp>) -> InspectionSnapshot {
+    /// with `extra` appended: the projection an op or a batch would leave,
+    /// which the no-op rules compare with the current one (§ 5.3).
+    fn project_ops(&self, extra: &[RefinementOp]) -> InspectionSnapshot {
         self.project_ops_reporting(extra, &mut Vec::new())
     }
 
@@ -3528,7 +3543,7 @@ impl RefineSession {
     /// and left unchanged (spec § 9.1, decision 33).
     fn project_ops_reporting(
         &self,
-        extra: Option<&RefinementOp>,
+        extra: &[RefinementOp],
         left_unchanged: &mut Vec<ItemId>,
     ) -> InspectionSnapshot {
         let fleet = self.is_fleet();
@@ -3555,7 +3570,7 @@ impl RefineSession {
 
         {
             let timeline_ops = timeline_ops.map(|op| (op, false));
-            for (op, is_extra) in timeline_ops.chain(extra.map(|op| (op, true))) {
+            for (op, is_extra) in timeline_ops.chain(extra.iter().map(|op| (op, true))) {
                 replay_index.observe(op);
                 // Only the op being tried reports what it left.
                 let mut discarded = Vec::new();
@@ -4089,12 +4104,12 @@ impl RefineSession {
     /// repo it is attributed to, or a group it is a member of. Each op
     /// reaches the packages the projection applies it to.
     fn packages_included_explicitly(&self) -> OperatorIncludes {
-        self.packages_included_explicitly_with(None)
+        self.packages_included_explicitly_with(&[])
     }
 
     /// [`Self::packages_included_explicitly`] with `extra` appended to the
     /// active op stack, as [`Self::project_ops`] replays it.
-    fn packages_included_explicitly_with(&self, extra: Option<&RefinementOp>) -> OperatorIncludes {
+    fn packages_included_explicitly_with(&self, extra: &[RefinementOp]) -> OperatorIncludes {
         let mut included = HashSet::new();
         let Some(rpm) = self.original.rpm.as_ref() else {
             return OperatorIncludes::default();

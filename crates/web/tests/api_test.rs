@@ -956,6 +956,38 @@ fn scheduled_bulk_state() -> Arc<AppState> {
     })
 }
 
+/// A second "Exclude all" on a section already excluded changes nothing:
+/// refused with 422 and recorded nowhere, so the undo cursor stays on the
+/// first and the next Undo reverts it.
+#[tokio::test]
+async fn an_exclude_all_that_changes_nothing_is_422_and_not_recorded() {
+    let state = scheduled_bulk_state();
+    let api = app(state.clone());
+    let exclude_all = || {
+        post_json(
+            &api,
+            "/api/batch-toggle/services-scheduling",
+            serde_json::json!({"include": false}),
+        )
+    };
+    let (status, body) = exclude_all().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ops = ops_len(&api).await;
+    let cursor = state.session.lock().unwrap().cursor();
+    assert_eq!(cursor, 1, "the batch is one step");
+
+    let (status, body) = exclude_all().await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("nothing to change:")),
+        "{body}"
+    );
+    assert_eq!(ops_len(&api).await, ops, "nothing recorded");
+    assert_eq!(state.session.lock().unwrap().cursor(), cursor);
+}
+
 /// A cron job whose file holds no entry, so it generates no unit.
 const QUIET_CRON_PATH: &str = "/etc/cron.d/quiet";
 
