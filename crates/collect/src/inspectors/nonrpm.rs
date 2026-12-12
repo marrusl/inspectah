@@ -550,11 +550,20 @@ fn scan_dirs(
     has_file: bool,
     roots: &[String],
 ) {
+    // One set for every root, holding each root's canonical path before
+    // any walk starts, so a tree that two roots reach is walked only
+    // through the root that is its own. With `/opt` linked to `/srv/opt`,
+    // the `/srv` walk does not enter `/srv/opt`, and only the `/opt` walk
+    // reaches its files: a path RPM recorded as `/opt/...` matches as
+    // walked, one recorded as `/srv/opt/...` matches as it resolves.
+    let mut visited: HashSet<String> = roots
+        .iter()
+        .flat_map(|root| visited_from(exec, root))
+        .collect();
     for root in roots {
         if exec.read_dir(Path::new(root)).is_err() {
             continue; // silent skip if dir doesn't exist
         }
-        let mut visited = visited_from(exec, root);
         walk_for_elf_binaries(exec, root, section, rpm_owned, has_file, root, &mut visited);
     }
 }
@@ -3254,6 +3263,47 @@ mod tests {
             let first = entries[0];
             let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
             assert_eq!(paths, vec![format!("opt/venv/{first}/{so}")], "{entries:?}");
+        }
+    }
+
+    /// `/opt` is a link to `/srv/opt`, as on a host that moved `/opt` to a
+    /// bigger partition, and both are scan roots. An RPM-owned file there
+    /// is not opened through either spelling, whichever one RPM recorded,
+    /// and the unowned file beside it is reported once, under `/opt`.
+    #[test]
+    fn elf_walk_skips_an_rpm_owned_file_under_a_root_linked_into_another_root() {
+        for owned in ["/opt/edr/agent", "/srv/opt/edr/agent"] {
+            let exec = MockExecutor::new()
+                .with_link("/opt", "/srv/opt")
+                .with_dir("/opt", vec!["edr"])
+                .with_dir("/opt/edr", vec!["agent", "tool"])
+                .with_dir("/srv", vec!["opt"])
+                .with_dir("/srv/opt", vec!["edr"])
+                .with_dir("/srv/opt/edr", vec!["agent", "tool"])
+                .with_file_bytes("/srv/opt/edr/agent", ELF_HEAD)
+                .with_file_bytes("/srv/opt/edr/tool", ELF_HEAD)
+                .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+            let mut section = NonRpmSoftwareSection::default();
+
+            scan_dirs(
+                &exec,
+                &mut section,
+                &HashSet::from([owned.to_string()]),
+                false,
+                &["/opt".to_string(), "/srv".to_string()],
+            );
+
+            let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+            assert_eq!(paths, vec!["opt/edr/tool"], "RPM records {owned}");
+            for path in ["/opt/edr/agent", "/srv/opt/edr/agent"] {
+                assert!(
+                    !touched(&exec, path),
+                    "RPM records {owned}, and {path} was read or named in a command: \
+                     {:?} {:?}",
+                    exec.read_log(),
+                    exec.command_log()
+                );
+            }
         }
     }
 
