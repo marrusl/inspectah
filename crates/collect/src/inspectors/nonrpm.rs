@@ -554,7 +554,7 @@ fn scan_dirs(
         if exec.read_dir(Path::new(root)).is_err() {
             continue; // silent skip if dir doesn't exist
         }
-        let mut visited = HashSet::new();
+        let mut visited = visited_from(exec, root);
         walk_for_elf_binaries(exec, root, section, rpm_owned, has_file, root, &mut visited);
     }
 }
@@ -762,7 +762,7 @@ struct VenvInfo {
 /// Find pyvenv.cfg files under a root directory.
 fn find_venvs(exec: &dyn Executor, root: &str) -> Vec<VenvInfo> {
     let mut results = Vec::new();
-    let mut visited = HashSet::new();
+    let mut visited = visited_from(exec, root);
     find_venvs_walk(exec, root, &mut results, root, &mut visited);
     results
 }
@@ -825,7 +825,7 @@ fn scan_venv_packages(exec: &dyn Executor, venv_path: &str) -> Vec<PipPackage> {
 /// Find a site-packages directory under a venv root.
 fn find_site_packages_path(exec: &dyn Executor, root: &str) -> String {
     let mut result = String::new();
-    let mut visited = HashSet::new();
+    let mut visited = visited_from(exec, root);
     find_site_packages_walk(exec, root, &mut result, root, &mut visited);
     result
 }
@@ -883,7 +883,7 @@ fn parse_pip_json(json_str: &str) -> Vec<PipPackage> {
 /// Scan dist-info directories inside a venv for package metadata.
 fn scan_dist_info(exec: &dyn Executor, venv_path: &str) -> Vec<PipPackage> {
     let mut packages = Vec::new();
-    let mut visited = HashSet::new();
+    let mut visited = visited_from(exec, venv_path);
     scan_dist_info_walk(exec, venv_path, &mut packages, venv_path, &mut visited);
     packages
 }
@@ -1083,7 +1083,7 @@ fn scan_npm_packages(
     let mut lockfile_paths: HashSet<String> = HashSet::new();
 
     for root in roots {
-        let mut visited = HashSet::new();
+        let mut visited = visited_from(exec, root);
         find_files_matching(
             exec,
             root,
@@ -1158,7 +1158,7 @@ fn scan_npm_packages(
 
     // Fallback: scan for package.json without a lockfile.
     for root in roots {
-        let mut visited = HashSet::new();
+        let mut visited = visited_from(exec, root);
         find_files_matching(
             exec,
             root,
@@ -1518,7 +1518,7 @@ fn scan_gem_packages(
     roots: &[String],
 ) {
     for root in roots {
-        let mut visited = HashSet::new();
+        let mut visited = visited_from(exec, root);
         find_files_matching(
             exec,
             root,
@@ -1740,7 +1740,7 @@ fn collect_env_files(
 ) {
     for root in roots {
         for env_name in ENV_FILE_NAMES {
-            let mut visited = HashSet::new();
+            let mut visited = visited_from(exec, root);
             find_files_matching(exec, root, env_name, root, &mut visited, &mut |path| {
                 let content = match exec.read_file(Path::new(path)) {
                     Ok(content) => content,
@@ -1797,7 +1797,7 @@ fn collect_git_repos(
     roots: &[String],
 ) {
     for root in roots {
-        let mut visited = HashSet::new();
+        let mut visited = visited_from(exec, root);
         find_git_configs(exec, root, section, redaction_hints, root, &mut visited);
     }
 }
@@ -1973,44 +1973,49 @@ fn deduplicate_items(section: &mut NonRpmSoftwareSection) {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Check if a directory symlink should be skipped during recursive walking.
+/// A walk's `visited` set, holding the canonical path of the scan root it
+/// starts from, so a link back to the root does not walk it a second time.
+fn visited_from(exec: &dyn Executor, root: &str) -> HashSet<String> {
+    exec.resolve_final_target(Path::new(root))
+        .map(|real| HashSet::from([real.to_string_lossy().into_owned()]))
+        .unwrap_or_default()
+}
+
+/// Check whether a recursive walk should skip a directory it is about to
+/// enter, and record the directory as entered when it should not.
+///
+/// Every directory entered goes into `visited` by its canonical path, a
+/// regular directory as well as a symlinked one, so one tree reached two
+/// ways is walked once: a venv's `lib` and its `lib64` link to it, or two
+/// links to one target. Recording only the links let the real directory
+/// and its link both be walked, and both copies reached the snapshot.
 ///
 /// Returns `true` (skip) when:
 /// - The path is a symlink resolving outside `scan_root` (escape)
-/// - The resolved target was already visited (cycle)
+/// - Its canonical path was already visited (a second route or a cycle)
 /// - Symlink resolution fails (fail closed -- dangling or broken chain)
 ///
-/// Regular (non-symlink) directories always return `false`.
+/// A regular directory whose canonical path cannot be read is entered.
 fn should_skip_directory(
     exec: &dyn Executor,
     path: &str,
     scan_root: &str,
     visited: &mut HashSet<String>,
 ) -> bool {
-    // Not a symlink -- regular directory, safe to recurse.
-    if exec.read_link(Path::new(path)).is_err() {
-        return false;
-    }
+    let is_symlink = exec.read_link(Path::new(path)).is_ok();
 
-    // It IS a symlink. Resolve the final target.
     let resolved = match exec.resolve_final_target(Path::new(path)) {
-        Ok(p) => p,
-        Err(_) => return true, // Fail closed: dangling or broken chain.
+        Ok(p) => p.to_string_lossy().into_owned(),
+        // Fail closed on a dangling or broken link chain.
+        Err(_) => return is_symlink,
     };
 
-    let resolved_str = resolved.to_string_lossy().to_string();
-
-    // Reject targets outside the scan root (component-aware check).
-    if !Path::new(&resolved_str).starts_with(scan_root) {
+    // Reject link targets outside the scan root (component-aware check).
+    if is_symlink && !Path::new(&resolved).starts_with(scan_root) {
         return true;
     }
 
-    // Cycle detection: skip if this resolved path was already visited.
-    if !visited.insert(resolved_str) {
-        return true;
-    }
-
-    false
+    !visited.insert(resolved)
 }
 
 /// Recursively find files matching a specific filename under a root.
@@ -3210,6 +3215,69 @@ mod tests {
             "{:?}",
             output.warnings
         );
+    }
+
+    /// A venv's `lib64` is a link to its `lib`: the tree is walked once,
+    /// so each ELF file under it is one item, whichever name the
+    /// directory listing gives first.
+    #[test]
+    fn elf_walk_reports_a_venv_tree_once_through_its_lib64_link() {
+        for entries in [vec!["lib", "lib64"], vec!["lib64", "lib"]] {
+            let so = "python3.9/site-packages/ext.cpython-39-aarch64-linux-gnu.so";
+            let exec = MockExecutor::new()
+                .with_dir("/opt/venv", entries.clone())
+                .with_dir("/opt/venv/lib", vec!["python3.9"])
+                .with_dir("/opt/venv/lib64", vec!["python3.9"])
+                .with_link("/opt/venv/lib64", "lib")
+                .with_dir("/opt/venv/lib/python3.9", vec!["site-packages"])
+                .with_dir("/opt/venv/lib64/python3.9", vec!["site-packages"])
+                .with_dir(
+                    "/opt/venv/lib/python3.9/site-packages",
+                    vec!["ext.cpython-39-aarch64-linux-gnu.so"],
+                )
+                .with_dir(
+                    "/opt/venv/lib64/python3.9/site-packages",
+                    vec!["ext.cpython-39-aarch64-linux-gnu.so"],
+                )
+                .with_file_bytes(&format!("/opt/venv/lib/{so}"), ELF_HEAD)
+                .with_command_prefix("readelf -S /opt/venv/", ok(readelf_c_fixture()));
+            let mut section = NonRpmSoftwareSection::default();
+
+            scan_dirs(
+                &exec,
+                &mut section,
+                &HashSet::new(),
+                false,
+                &["/opt/venv".to_string()],
+            );
+
+            let first = entries[0];
+            let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+            assert_eq!(paths, vec![format!("opt/venv/{first}/{so}")], "{entries:?}");
+        }
+    }
+
+    /// A link back to the scan root does not walk the root a second time.
+    #[test]
+    fn elf_walk_does_not_rewalk_the_root_through_a_link_to_it() {
+        let exec = MockExecutor::new()
+            .with_dir("/opt/app", vec!["self", "tool"])
+            .with_dir("/opt/app/self", vec!["self", "tool"])
+            .with_link("/opt/app/self", "/opt/app")
+            .with_file_bytes("/opt/app/tool", ELF_HEAD)
+            .with_command_prefix("readelf -S /opt/app/", ok(readelf_c_fixture()));
+        let mut section = NonRpmSoftwareSection::default();
+
+        scan_dirs(
+            &exec,
+            &mut section,
+            &HashSet::new(),
+            false,
+            &["/opt/app".to_string()],
+        );
+
+        let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths, vec!["opt/app/tool"]);
     }
 
     // ---- Test 6: test_strings_version_extraction ----
