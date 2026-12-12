@@ -2589,6 +2589,25 @@ Task 15 of the Containerfile simplification plan, at `65e75707`, on RHEL
   build` refuse the export** (an absolute link target); move them aside
   before the scan when the run needs that command.
 
+### Measured, 2026-12-11: the timezone, scan to build
+
+The timezone fix at `7c24f532`, on RHEL 9.8 and 10.2 guests with no
+drift, each set to a different zone with `timedatectl set-timezone`.
+What a later run needs to know:
+
+- **The `New-Oct26` snapshots run at `America/New_York`, not UTC.** A
+  stock scan of either guest therefore already writes the
+  `/etc/localtime` link. To see the line move, set another zone; to
+  check that a UTC host gets no line, set `UTC` first.
+- **The bootc bases ship no `/etc/localtime` at all.** In
+  `rhel9/rhel-bootc:latest` (9.9) and `rhel10/rhel-bootc:latest` (10.3)
+  `readlink /etc/localtime` prints nothing, so the image runs at UTC by
+  absence, and the zoneinfo files are present for the link to point at.
+- **Check the result in the built image**, not in the Containerfile:
+  `podman run --rm <image> sh -c 'readlink -f /etc/localtime; date +%Z'`
+  printed `/usr/share/zoneinfo/Europe/Berlin` and `CET`, and
+  `/usr/share/zoneinfo/Asia/Tokyo` and `JST`.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
