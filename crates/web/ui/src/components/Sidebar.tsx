@@ -29,6 +29,9 @@ import { ApiError } from "../api/types";
 import { NOTHING_TO_CHANGE_PREFIX } from "./repoControl";
 import { sectionHref } from "./sectionHref";
 
+/** How long a batch announcement stays, for screen readers to read it. */
+const BATCH_ANNOUNCEMENT_CLEAR_MS = 5000;
+
 /** localStorage key for persisting group expand/collapse state. */
 const EXPANDED_STORAGE_KEY = "inspectah-sidebar-expanded";
 
@@ -246,7 +249,13 @@ export function Sidebar({
   // Not shared with the per-item toggles in the main view.
   const { pendingKeys: batchPending, runGuarded: runBatch } = batchGuard;
   const [pkgConfirmSlug, setPkgConfirmSlug] = useState<string | null>(null);
-  const [batchAnnouncement, setBatchAnnouncement] = useState("");
+  // `id` keys the region's content, so each result is new content even
+  // when its text repeats: a live region speaks only when it changes.
+  const [batchAnnouncement, setBatchAnnouncement] = useState({ text: "", id: 0 });
+  const announceBatch = useCallback(
+    (text: string) => setBatchAnnouncement((prev) => ({ text, id: prev.id + 1 })),
+    [],
+  );
 
   // Auto-expand the group containing the active section when navigating.
   // This ensures keyboard (1-8) and search navigation reveal the target
@@ -357,8 +366,11 @@ export function Sidebar({
 
   // Clear batch-toggle announcement after screen readers have time to read it
   useEffect(() => {
-    if (!batchAnnouncement) return;
-    const timer = setTimeout(() => setBatchAnnouncement(""), 5000);
+    if (!batchAnnouncement.text) return;
+    const timer = setTimeout(
+      () => setBatchAnnouncement((prev) => ({ ...prev, text: "" })),
+      BATCH_ANNOUNCEMENT_CLEAR_MS,
+    );
     return () => clearTimeout(timer);
   }, [batchAnnouncement]);
 
@@ -367,29 +379,27 @@ export function Sidebar({
   const executeBatchExclude = useCallback(
     (groupSlug: string, groupLabel: string) => {
       if (!onBatchToggle) return;
+      // What the batch leaves out, a default target the view holds, said
+      // in both the success and the no-op announcement.
+      const except =
+        batchScope(groupSlug, viewData) === "all" ? "" : " except the default target";
       runBatch(groupSlug, () =>
         onBatchToggle(groupSlug, false)
-          .then(() => {
-            const items =
-              batchScope(groupSlug, viewData) === "all"
-                ? "All items"
-                : "All items except the default target";
-            setBatchAnnouncement(`${items} excluded from ${groupLabel}`);
-          })
+          .then(() => announceBatch(`All items${except} excluded from ${groupLabel}`))
           .catch((err: unknown) =>
-            setBatchAnnouncement(
+            announceBatch(
               // A 422 `nothing to change:` is the server refusing a batch
               // whose rows are all already excluded: nothing failed.
               err instanceof ApiError &&
                 err.status === 422 &&
                 err.message.startsWith(NOTHING_TO_CHANGE_PREFIX)
-                ? `Nothing to change in ${groupLabel}: all rows are already excluded`
+                ? `Nothing to change in ${groupLabel}: all items${except} are already excluded`
                 : `Failed to update ${groupLabel}`,
             ),
           ),
       );
     },
-    [onBatchToggle, runBatch, viewData],
+    [announceBatch, onBatchToggle, runBatch, viewData],
   );
 
   /** Handle "Exclude all", gating Packages behind confirmation. */
@@ -820,7 +830,7 @@ export function Sidebar({
         className="pf-v6-screen-reader"
         data-testid="batch-toggle-announce"
       >
-        {batchAnnouncement}
+        <span key={batchAnnouncement.id}>{batchAnnouncement.text}</span>
       </div>
     </nav>
   );

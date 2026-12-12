@@ -116,6 +116,10 @@ runGuarded(key, () =>
   already showing, after a section switch, does not announce it again.
   Use one region per message: nesting a live region in an alert, or
   adding `role="alert"` to a live region, reads it twice.
+  A region speaks only when its content changes, so a message that can
+  repeat (the same result of the same action twice inside the clear
+  delay) is rendered in a child keyed by a counter, as `Sidebar`'s
+  Exclude all announcement does; setting the same string again is silent.
 - **A form that can open with a failure is not the announcer.** A region
   inserted with its content is not reliably announced, and a new-password
   failure that lands after the operator closed the form opens the form

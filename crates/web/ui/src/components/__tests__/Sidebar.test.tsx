@@ -1511,11 +1511,11 @@ describe("Sidebar", () => {
     // failure. Any other error still is.
     it.each([
       {
-        name: "a 422 nothing to change announces that every row is already excluded",
+        name: "a 422 nothing to change announces that every item is already excluded",
         error: new ApiError(422, {
           error: "nothing to change: all 3 rows in the batch are already excluded",
         }),
-        text: "Nothing to change in Configuration Files: all rows are already excluded",
+        text: "Nothing to change in Configuration Files: all items are already excluded",
       },
       {
         name: "a 500 announces the failure",
@@ -1546,6 +1546,117 @@ describe("Sidebar", () => {
       await userEvent.click(screen.getByRole("menuitem", { name: "Exclude all" }));
 
       const announceEl = await screen.findByTestId("batch-toggle-announce");
+      await vi.waitFor(() => expect(announceEl).toHaveTextContent(text));
+      expect(announceEl.textContent).toBe(text);
+    });
+
+    // A live region speaks when its content changes. Setting the same
+    // message again inside the clear window changes nothing, so a second
+    // identical result must still put fresh content in the region.
+    it.each([
+      {
+        name: "a repeated no-op",
+        outcome: () =>
+          Promise.reject(
+            new ApiError(422, {
+              error: "nothing to change: all 3 rows in the batch are already excluded",
+            }),
+          ),
+        text: "Nothing to change in Configuration Files: all items are already excluded",
+      },
+      {
+        name: "a repeated success",
+        outcome: () => Promise.resolve(),
+        text: "All items excluded from Configuration Files",
+      },
+      {
+        name: "a repeated failure",
+        outcome: () => Promise.reject(new ApiError(500, { error: "internal error" })),
+        text: "Failed to update Configuration Files",
+      },
+    ])("announces $name each time", async ({ outcome, text }) => {
+      render(
+        <Sidebar
+          activeSection="config"
+          onSelect={vi.fn()}
+          stats={MOCK_STATS}
+          sections={MOCK_SECTIONS}
+          health={MOCK_HEALTH}
+          viewData={MOCK_VIEW_DATA}
+          groups={MOCK_GROUPS}
+          onBatchToggle={vi.fn(outcome)}
+        />,
+      );
+      const announceEl = screen.getByTestId("batch-toggle-announce");
+      // Count every mutation that puts `text` into the region.
+      let announced = 0;
+      const observer = new MutationObserver((records) => {
+        for (const r of records) {
+          const added =
+            r.type === "characterData"
+              ? (r.target.textContent ?? "").includes(text)
+              : Array.from(r.addedNodes).some((n) =>
+                  (n.textContent ?? "").includes(text),
+                );
+          if (added) announced += 1;
+        }
+      });
+      observer.observe(announceEl, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+
+      try {
+        for (const expected of [1, 2]) {
+          await userEvent.click(screen.getByTestId("kebab-config"));
+          await userEvent.click(screen.getByRole("menuitem", { name: "Exclude all" }));
+          await vi.waitFor(() => expect(announced).toBe(expected));
+          expect(announceEl.textContent).toBe(text);
+        }
+      } finally {
+        observer.disconnect();
+      }
+    });
+
+    it("scopes a units no-op to the batch, which leaves the default target out", async () => {
+      const withTarget: ViewResponse = {
+        ...MOCK_VIEW_DATA,
+        default_target: {
+          ...recordedDefaultTarget(),
+          target: "graphical.target",
+          ...decidedRow(true),
+          declined: null,
+        },
+      };
+      const noop = vi.fn(() =>
+        Promise.reject(
+          new ApiError(422, {
+            error: "nothing to change: all 4 rows in the batch are already excluded",
+          }),
+        ),
+      );
+      render(
+        <Sidebar
+          activeSection="units"
+          onSelect={vi.fn()}
+          stats={MOCK_STATS}
+          sections={MOCK_SECTIONS}
+          health={MOCK_HEALTH}
+          viewData={withTarget}
+          groups={MOCK_GROUPS}
+          onBatchToggle={noop}
+        />,
+      );
+
+      await userEvent.click(screen.getByTestId("kebab-units"));
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Exclude all except the default target" }),
+      );
+
+      const announceEl = screen.getByTestId("batch-toggle-announce");
+      const text =
+        "Nothing to change in Services: all items except the default target are already excluded";
       await vi.waitFor(() => expect(announceEl).toHaveTextContent(text));
       expect(announceEl.textContent).toBe(text);
     });
