@@ -9,7 +9,7 @@ import type {
 /**
  * The repo row's switch, its texts, and the words the Repositories section
  * and the Configuration rows use for the files and keys a repo owns
- * (process-docs/specs/proposed/2026-11-21-repo-section-owns-repo-files-and-keys.md,
+ * (process-docs/specs/implemented/2026-11-21-repo-section-owns-repo-files-and-keys.md,
  * § 5.5, § 7.2 and § 7.3). `RepoBar` and `RepoGroupHeader` both read these,
  * so the two rows cannot disagree.
  */

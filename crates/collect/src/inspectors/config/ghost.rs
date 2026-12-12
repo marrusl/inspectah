@@ -498,7 +498,7 @@ pub(crate) fn selection_args(authselect_conf: &str) -> Option<Vec<&str>> {
 // ---------------------------------------------------------------------------
 //
 // The members of the machine-state class, as § 5.2 of
-// `process-docs/specs/proposed/2026-11-21-machine-state-class.md` lists
+// `process-docs/specs/implemented/2026-11-21-machine-state-class.md` lists
 // them: host identity, host credentials and generated files. The ghost
 // branch collects none of them, so nothing host-identifying starts
 // shipping through it before that class lands. When it does, the class's
