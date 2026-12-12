@@ -133,7 +133,7 @@ inspectah build export.tar.gz --tag rhel9-refined:v1 --dry-run
 ```
 
 ```
-Dry run — would execute:
+Dry run, would execute:
 /usr/bin/podman build -t \
   rhel9-refined:v1 --iidfile /tmp/.tmpLGDd53/.inspectah-iidfile -f Containerfile .
 Build context removed: pass --keep-context to keep it and run this command.

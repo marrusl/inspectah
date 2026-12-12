@@ -113,7 +113,7 @@ For a medium-confidence pip virtual environment (detected from
 out:
 
 ```dockerfile
-# pip packages: /apps/reporting/venv (detected via dist-info — transitive deps may differ)
+# pip packages: /apps/reporting/venv (detected via dist-info, transitive deps may differ)
 # Uncomment after verifying package list is complete:
 # RUN python3 -m venv /apps/reporting/venv \
 #     && /apps/reporting/venv/bin/pip install humanize==4.13.0 pip==21.3.1 setuptools==53.0.0 tabulate==0.9.0

@@ -98,7 +98,7 @@ lines commented out:
 ```dockerfile
 # Repo-less package: dos2unix (cached RPM, no repository provenance)
 # WARNING: This package has no upstream repo and no GPG verification.
-# Pre-excluded — uncomment after verifying provenance:
+# Pre-excluded. Uncomment after verifying provenance:
 # COPY repoless-packages/dos2unix-7.4.2-4.el9.aarch64.rpm /tmp/
 # RUN dnf localinstall -y /tmp/dos2unix-7.4.2-4.el9.aarch64.rpm \
 #     && rm /tmp/dos2unix-7.4.2-4.el9.aarch64.rpm

@@ -109,7 +109,7 @@ export function createDiagramShell(config) {
   titleOverlay.className = 'diagram-title-overlay';
   titleOverlay.innerHTML = `
     <h1>inspectah</h1>
-    <div class="subtitle">${escapeHtml(title)}${subtitle ? ` &mdash; ${escapeHtml(subtitle)}` : ''}</div>
+    <div class="subtitle">${escapeHtml(title)}${subtitle ? `: ${escapeHtml(subtitle)}` : ''}</div>
   `;
   document.body.appendChild(titleOverlay);
 
