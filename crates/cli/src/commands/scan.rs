@@ -813,6 +813,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             &ownership,
             &language_env_paths,
             &args.exclude_path,
+            &mut snapshot.warnings,
         ));
         // The walk runs after `redact()`, so its link targets are
         // screened here, before any JSON is written.

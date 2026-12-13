@@ -1,6 +1,6 @@
 //! Integration tests for unmanaged file scanning.
 //!
-//! Tests `scan_unmanaged_files()` which catalogs files in /opt, /srv,
+//! Tests `scan_unmanaged_files(, &mut Vec::new())` which catalogs files in /opt, /srv,
 //! /usr/local that are not owned by RPM or Tier 1 language packages.
 
 use inspectah_collect::executor::mock::MockExecutor;
@@ -138,6 +138,7 @@ fn scan_unmanaged_catalogs_elf_binaries() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
 
     assert_eq!(result.total_count, 2, "should catalog 2 files");
@@ -189,6 +190,7 @@ fn scan_unmanaged_excludes_rpm_owned_paths() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
 
     assert_eq!(
@@ -234,6 +236,7 @@ fn scan_unmanaged_excludes_tier1_language_paths() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &language_env_paths,
         &[],
+        &mut Vec::new(),
     );
 
     assert_eq!(result.items.len(), 1, "should only contain unclaimed file");
@@ -273,6 +276,7 @@ fn scan_unmanaged_applies_exclude_paths() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &exclude,
+        &mut Vec::new(),
     );
 
     assert_eq!(result.items.len(), 1, "should exclude /opt/datadog paths");
@@ -344,6 +348,7 @@ fn scan_unmanaged_path_lists_match_on_path_boundary() {
             &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             &language_envs,
             &exclude,
+            &mut Vec::new(),
         );
         let mut paths: Vec<&str> = result.items.iter().map(|i| i.path.as_str()).collect();
         paths.sort();
@@ -360,6 +365,7 @@ fn scan_unmanaged_path_lists_match_on_path_boundary() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
     let link = result
         .items
@@ -388,6 +394,7 @@ fn scan_unmanaged_does_not_scan_var() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
 
     assert!(
@@ -417,6 +424,7 @@ fn scan_unmanaged_classifies_scripts() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
 
     assert_eq!(result.items.len(), 1);
@@ -448,6 +456,7 @@ fn scan_unmanaged_computes_mutability_signal() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
 
     assert_eq!(result.items.len(), 1);
@@ -477,6 +486,7 @@ fn scan_unmanaged_computes_writable_mount_signal() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
 
     assert_eq!(result.items.len(), 1);
@@ -514,6 +524,7 @@ fn scan_unmanaged_computes_service_working_dir_signal() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
 
     assert_eq!(result.items.len(), 1);
@@ -521,4 +532,72 @@ fn scan_unmanaged_computes_service_working_dir_signal() {
         result.items[0].provenance.service_working_dir,
         "file under WorkingDirectory should have service_working_dir == true"
     );
+}
+
+// ── Test 10: The /usr walk needs the RPM file list ───────────────
+
+/// The owned-set query `rpm_ownership::try_build_rpm_owned_set` runs, as
+/// the `MockExecutor` keys it. Its format constant is crate-private; a
+/// mismatch here reads as a failed query, which fails the control below.
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+
+/// Whether `warnings` says the /usr walk was skipped for lack of RPM
+/// ownership.
+fn usr_walk_skipped(warnings: &[inspectah_core::types::warnings::Warning]) -> bool {
+    warnings.iter().any(|w| {
+        w.inspector == "unmanaged_files"
+            && w.message.contains("/usr unmanaged file scan was skipped")
+    })
+}
+
+/// With the RPM file list unreadable, the /usr walk does not run: no
+/// /usr entry is reported on a guess, and a warning says the scan was
+/// skipped.
+#[test]
+fn usr_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
+    let exec = base_mock().with_dir("/opt", vec![]).with_command(
+        OWNED_SET_QUERY,
+        ExecResult {
+            exit_code: 1,
+            stderr: "error: rpmdb open failed\n".into(),
+            ..Default::default()
+        },
+    );
+    let mut warnings = Vec::new();
+
+    let result = scan_unmanaged_files(
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        &[],
+        &[],
+        &mut warnings,
+    );
+
+    assert!(result.usr_entries.is_empty(), "{:?}", result.usr_entries);
+    assert!(result.items.is_empty(), "{:?}", result.items);
+    assert!(usr_walk_skipped(&warnings), "{warnings:?}");
+}
+
+/// Control: with the RPM file list read, no skip warning is recorded.
+#[test]
+fn usr_walk_records_no_skip_warning_when_rpm_ownership_is_read() {
+    let exec = base_mock().with_dir("/opt", vec![]).with_command(
+        OWNED_SET_QUERY,
+        ExecResult {
+            stdout: "/usr/bin/bash\n".into(),
+            exit_code: 0,
+            ..Default::default()
+        },
+    );
+    let mut warnings = Vec::new();
+
+    scan_unmanaged_files(
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        &[],
+        &[],
+        &mut warnings,
+    );
+
+    assert!(!usr_walk_skipped(&warnings), "{warnings:?}");
 }

@@ -125,6 +125,7 @@ pub(crate) fn scan(
         &ownership,
         &[],
         &[],
+        &mut Vec::new(),
     ));
     // As the scan does: the walk runs after redaction.
     inspectah_pipeline::redaction::engine::redact_unmanaged_link_targets(&mut snap);

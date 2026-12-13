@@ -674,6 +674,7 @@ fn the_unmanaged_walk_withholds_a_hard_link_to_a_key() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     );
 
     let items: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();

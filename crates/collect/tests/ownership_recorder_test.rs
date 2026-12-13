@@ -102,7 +102,7 @@ fn record(
         let _ = inspector.inspect(&ctx, &NullProgress);
     }
     if unmanaged {
-        scan_unmanaged_files(&screened, &ownership, &[], &[]);
+        scan_unmanaged_files(&screened, &ownership, &[], &[], &mut Vec::new());
     }
     ownership.finish(&screened, &accounts)
 }

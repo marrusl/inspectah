@@ -68,10 +68,13 @@ and passes it down. Its rules:
   given: with `/opt` linked to `/srv`, only `/srv` is walked, and a path
   RPM recorded as `/opt/edr/agent` still needs its `/srv/edr/agent`
   spelling.
-- **`None` is not an empty set.** `build_rpm_owned_set` returns an empty
-  set when the query fails, which would read as "nothing is owned" and
-  report every vendor binary. The ELF walk uses the `Option` form and
-  skips itself with a warning when ownership is unknown.
+- **`None` is not an empty set.** `try_build_rpm_owned_set` returns
+  `None` when the query fails; there is no empty-on-failure form, because
+  an empty set reads as "nothing is owned" and reports every file a walk
+  reaches. The ELF walk and the `/usr` unmanaged walk skip themselves
+  with a warning when ownership is unknown. The storage inspector keeps
+  going with an empty set, since "unbacked" is the safe verdict for one
+  host's `/var` directories, and warns that RPM ownership was not checked.
 
 Ownership is per file: a file an RPM's scriptlet generated inside an
 RPM-owned directory is not owned and is still reported.

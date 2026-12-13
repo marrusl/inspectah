@@ -682,7 +682,13 @@ pub fn scan(host: &Host) -> InspectionSnapshot {
     snapshot.baseline = Some(baseline);
     snapshot.preserved_credentials = host.preserve_password_hashes;
     redact(&mut snapshot, &RedactOptions::default());
-    snapshot.unmanaged_files = Some(scan_unmanaged_files(&screened, &ownership, &[], &[]));
+    snapshot.unmanaged_files = Some(scan_unmanaged_files(
+        &screened,
+        &ownership,
+        &[],
+        &[],
+        &mut Vec::new(),
+    ));
     redact_unmanaged_link_targets(&mut snapshot);
     finish_ownership(&mut snapshot, &screened, &accounts, ownership);
     finish_scan(&mut snapshot, &screened);

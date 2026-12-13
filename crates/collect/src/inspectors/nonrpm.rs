@@ -74,6 +74,13 @@ const ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not
      Hand-installed (non-RPM) compiled programs under the scan roots were not \
      detected, because RPM-installed ones could not be told apart from them.";
 
+/// Why the `/usr` unmanaged walk did not run: the RPM file list could not
+/// be read, and without it every file under `/usr` would be reported as
+/// unmanaged.
+const USR_WALK_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not be read, so the /usr unmanaged file scan was skipped. \
+     Files under /usr that no package installed were not detected, because \
+     RPM-installed ones could not be told apart from them.";
+
 /// Scan roots for non-RPM software.
 const SCAN_ROOTS: &[&str] = &["/opt", "/srv", "/usr/local", "/var/www"];
 
@@ -2345,11 +2352,15 @@ fn is_rpm_owned_path(exec: &dyn Executor, path: &str) -> bool {
 ///
 /// Every item, and every directory the walk enters, is recorded in
 /// `ownership` with `lstat`; a withheld entry is not, since it never ships.
+///
+/// When the RPM file list cannot be read, the `/usr` walk is skipped and a
+/// warning is pushed to `warnings`, rather than reporting all of `/usr`.
 pub fn scan_unmanaged_files(
     exec: &ScreenedExecutor<'_>,
     ownership: &OwnershipRecorder,
     language_env_paths: &[String],
     exclude_paths: &[String],
+    warnings: &mut Vec<Warning>,
 ) -> UnmanagedFileSection {
     let mut items = Vec::new();
     let mut withheld = Vec::new();
@@ -2378,14 +2389,25 @@ pub fn scan_unmanaged_files(
 
     // /usr walk: build full RPM-owned set via rpm --dump, then walk /usr
     // with walkdir and collapse to shallowest unowned ancestors. It honors
-    // the same user and Tier 1 exclusions as the walk above.
-    let rpm_owned = crate::rpm_ownership::build_rpm_owned_set(exec);
-    let usr_entries = walk_usr_for_unmanaged(
-        Path::new(HOST_FS_ROOT),
-        &rpm_owned,
-        exclude_paths,
-        language_env_paths,
-    );
+    // the same user and Tier 1 exclusions as the walk above. Without the
+    // owned set every file under /usr would read as unmanaged, so the walk
+    // is skipped instead.
+    let usr_entries = match crate::rpm_ownership::try_build_rpm_owned_set(exec) {
+        Some(rpm_owned) => walk_usr_for_unmanaged(
+            Path::new(HOST_FS_ROOT),
+            &rpm_owned,
+            exclude_paths,
+            language_env_paths,
+        ),
+        None => {
+            warnings.push(Warning {
+                inspector: "unmanaged_files".to_string(),
+                message: USR_WALK_SKIPPED_NO_OWNERSHIP_WARNING.to_string(),
+                ..Default::default()
+            });
+            Vec::new()
+        }
+    };
 
     let total_count = items.len();
     UnmanagedFileSection {
@@ -5396,7 +5418,7 @@ mod tests {
         assert_eq!(paths, vec!["/usr/bin/stray".to_string()]);
     }
 
-    /// Owned set as `build_rpm_owned_set` produces it from rpmdb output,
+    /// Owned set as `try_build_rpm_owned_set` produces it from rpmdb output,
     /// so the walk tests exercise the real normalization.
     fn owned_set_from_rpmdb(recorded: &[&str]) -> HashSet<String> {
         let mut stdout = String::new();
@@ -5415,7 +5437,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        crate::rpm_ownership::build_rpm_owned_set(&exec)
+        crate::rpm_ownership::try_build_rpm_owned_set(&exec).expect("the rpm query succeeds")
     }
 
     #[test]

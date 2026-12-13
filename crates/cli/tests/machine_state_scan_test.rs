@@ -2059,6 +2059,7 @@ fn scan_unmanaged(exec: &MockExecutor) -> InspectionSnapshot {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     ));
     reload(&snap)
 }

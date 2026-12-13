@@ -42,14 +42,9 @@ pub(crate) const USRMERGE_LEGACY_PREFIXES: &[&str] = &["/lib/", "/lib64/", "/bin
 ///
 /// Reused by Task 3 (extended /etc walk).
 ///
-/// A failed query yields an empty set; a caller that must not read that
-/// as "nothing is owned" uses [`try_build_rpm_owned_set`].
-pub fn build_rpm_owned_set(exec: &dyn Executor) -> HashSet<String> {
-    try_build_rpm_owned_set(exec).unwrap_or_default()
-}
-
-/// As [`build_rpm_owned_set`], but `None` when the `rpm` query fails, so
-/// "ownership is unknown" stays apart from "no file is owned".
+/// `None` when the `rpm` query fails, so "ownership is unknown" stays
+/// apart from "no file is owned": a caller that read a failed query as an
+/// empty set would report every file it walks as unowned.
 pub fn try_build_rpm_owned_set(exec: &dyn Executor) -> Option<HashSet<String>> {
     let result = exec.run(
         "rpm",
@@ -110,7 +105,7 @@ mod tests {
         let output = "/usr/bin/bash\n/usr/lib64/libc.so.6\n/etc/passwd\n";
         let exec = mock_owned_set(output);
 
-        let owned = build_rpm_owned_set(&exec);
+        let owned = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
         assert!(owned.contains("/usr/bin/bash"));
         assert!(owned.contains("/usr/lib64/libc.so.6"));
         assert!(owned.contains("/etc/passwd"));
@@ -138,7 +133,7 @@ mod tests {
         let output = format!("/usr/bin/bash\n{}\n", firmware_path);
         let exec = mock_owned_set(&output);
 
-        let owned = build_rpm_owned_set(&exec);
+        let owned = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
         assert!(
             owned.contains(firmware_path),
             "owned set lost the space-containing path; got {:?}",
@@ -166,7 +161,7 @@ mod tests {
         assert_eq!(cases.len(), USRMERGE_LEGACY_PREFIXES.len());
         for (recorded, merged) in cases {
             let exec = mock_owned_set(&format!("{recorded}\n"));
-            let owned = build_rpm_owned_set(&exec);
+            let owned = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
             assert!(owned.contains(recorded), "lost {recorded}: {owned:?}");
             assert!(owned.contains(merged), "missing {merged}: {owned:?}");
             assert_eq!(owned.len(), 2, "{owned:?}");
@@ -180,7 +175,7 @@ mod tests {
     fn test_build_rpm_owned_set_leaves_other_paths_alone() {
         let output = "/usr/lib/modules/x/y.ko\n/library/file\n/binaries/tool\n/etc/passwd\n";
         let exec = mock_owned_set(output);
-        let owned = build_rpm_owned_set(&exec);
+        let owned = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
         let mut got: Vec<&str> = owned.iter().map(String::as_str).collect();
         got.sort_unstable();
         assert_eq!(
@@ -195,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_rpm_owned_set_returns_empty_on_failure() {
+    fn test_build_rpm_owned_set_returns_none_on_failure() {
         let exec = MockExecutor::new().with_command(
             &owned_set_command_key(),
             ExecResult {
@@ -205,8 +200,7 @@ mod tests {
             },
         );
 
-        let owned = build_rpm_owned_set(&exec);
-        assert!(owned.is_empty());
+        assert!(try_build_rpm_owned_set(&exec).is_none());
     }
 
     #[test]

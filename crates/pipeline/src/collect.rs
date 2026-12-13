@@ -1835,6 +1835,7 @@ mod tests {
             &ownership,
             &[],
             &[],
+            &mut Vec::new(),
         );
         finish_ownership(&mut snapshot, &screened, &accounts, ownership);
 
@@ -3776,6 +3777,7 @@ d /run/refused 0750 machine$ - -
                 &ownership,
                 &[],
                 &[],
+                &mut Vec::new(),
             ));
 
         finish_ownership(&mut snapshot, &screened, &accounts, ownership);

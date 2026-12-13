@@ -56,7 +56,7 @@ without usrmerge record `/lib/...`, `/lib64/...`, `/bin/...` or
 `/sbin/...` (on RHEL 10, `kernel-core` records `/lib/modules/<ver>` and
 libgcc records `/lib64/libgcc_s.so.1`), while a walk of the filesystem
 sees `/usr/lib/...`. `rpm -qf` resolves the symlink and answers correctly;
-a set lookup does not. `build_rpm_owned_set` therefore inserts the `/usr`
+a set lookup does not. `try_build_rpm_owned_set` therefore inserts the `/usr`
 form of any path under `USRMERGE_LEGACY_PREFIXES` beside the recorded
 form. Any new consumer that compares walked paths against rpm file lists
 must go through that function, not its own parse of `rpm` output.
@@ -499,7 +499,7 @@ carried none of the `d`, `l`, `r` or trailing-space files.
   `rich_dep.rs` for rich dependencies
 - `crates/collect/src/inspectors/rpm/modules.rs`: `parse_rpm_va`, the
   `rpm -Va` line layout
-- `crates/collect/src/rpm_ownership.rs` — `build_rpm_owned_set`, consumed
+- `crates/collect/src/rpm_ownership.rs` — `try_build_rpm_owned_set`, consumed
   by the `/usr` walk (`inspectors/nonrpm.rs`) and by `/var` directory
   backing analysis (`inspectors/storage.rs`)
 

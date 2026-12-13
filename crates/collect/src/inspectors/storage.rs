@@ -1,6 +1,6 @@
 use crate::executor::stderr_class;
 use crate::inspectors::units::{ExecDirectoryEntry, exec_directory_entries};
-use crate::rpm_ownership::build_rpm_owned_set;
+use crate::rpm_ownership::try_build_rpm_owned_set;
 use inspectah_core::accounts::account_ref;
 use inspectah_core::traits::executor::{Executor, FileKind};
 use inspectah_core::traits::inspector::{
@@ -134,8 +134,18 @@ impl Inspector for StorageInspector {
         let lvm_info = collect_lvs(exec).unwrap_or_default();
 
         // 4. Discover and classify var directories.
-        let (mut var_directories, var_warnings) = discover_var_directories(exec);
-        let rpm_owned = build_rpm_owned_set(exec);
+        let (mut var_directories, mut var_warnings) = discover_var_directories(exec);
+        // Unknown ownership is read as "not RPM-owned": the directories
+        // fall through to Unbacked, the safe direction for one host (see
+        // `detect_var_dir_backing`), and the warning says why.
+        let rpm_owned = try_build_rpm_owned_set(exec).unwrap_or_else(|| {
+            var_warnings.push(Warning {
+                inspector: "storage".to_string(),
+                message: VAR_BACKING_NO_OWNERSHIP_WARNING.to_string(),
+                ..Default::default()
+            });
+            HashSet::new()
+        });
         let tmpfiles = load_tmpfiles_index(exec);
         let units = load_unit_directory_index(exec);
         for dir in &mut var_directories {
@@ -245,6 +255,13 @@ const BASE_VAR_PARENT_MODE: u16 = 0o755;
 
 /// The uid and gid of `root`.
 const ROOT_ID: u32 = 0;
+
+/// Why package-created `/var` directories may read as unbacked: the RPM
+/// file list could not be read, so no directory could be shown to be
+/// RPM-owned.
+const VAR_BACKING_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not be read, so /var directories \
+     were checked for tmpfiles.d and systemd backing only. Directories that a package creates \
+     may be listed as having no declarative backing.";
 
 /// Whether `ownership` is `0755 root:root`, which a parent directory may
 /// be dropped for.

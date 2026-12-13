@@ -460,3 +460,78 @@ fn storage_snapshot() {
 
     insta::assert_json_snapshot!(section);
 }
+
+// ── Test 11: Unknown RPM ownership is warned about ───────────────────
+
+/// The owned-set query `rpm_ownership::try_build_rpm_owned_set` runs, as
+/// the `MockExecutor` keys it. Its format constant is crate-private; a
+/// mismatch here reads as a failed query, which fails the control below.
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+
+/// Run the inspector over `/var/lib/pgsql` with the owned-set query
+/// answering `owned_set`.
+fn inspect_pgsql(owned_set: ExecResult) -> inspectah_core::traits::inspector::InspectorOutput {
+    let exec = full_mock()
+        .with_command(
+            "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
+            ExecResult {
+                stdout: "/var/lib/pgsql\n".into(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        )
+        .with_command(OWNED_SET_QUERY, owned_set);
+    let source = pkg_source();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        rpm_state: None,
+        baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+    StorageInspector::new()
+        .inspect(&ctx, &NullProgress)
+        .unwrap()
+}
+
+fn ownership_unknown_warned(output: &inspectah_core::traits::inspector::InspectorOutput) -> bool {
+    output
+        .warnings
+        .iter()
+        .any(|w| w.inspector == "storage" && w.message.contains("RPM file list could not be read"))
+}
+
+/// With the RPM file list unreadable, a directory no tmpfiles.d entry or
+/// unit backs still reads as unbacked (the safe direction for one host),
+/// and a warning says RPM ownership was not checked.
+#[test]
+fn var_backing_warns_when_rpm_ownership_is_unavailable() {
+    let output = inspect_pgsql(ExecResult {
+        exit_code: 1,
+        stderr: "error: rpmdb open failed\n".into(),
+        ..Default::default()
+    });
+    let section = match &output.section {
+        SectionData::Storage(s) => s,
+        other => panic!("expected SectionData::Storage, got {:?}", other),
+    };
+
+    assert_eq!(
+        section.var_directories[0].backing,
+        Some(VarDirBacking::Unbacked)
+    );
+    assert!(ownership_unknown_warned(&output), "{:?}", output.warnings);
+}
+
+/// Control: with the RPM file list read, no such warning is recorded.
+#[test]
+fn var_backing_records_no_ownership_warning_when_rpm_ownership_is_read() {
+    let output = inspect_pgsql(ExecResult {
+        stdout: "/usr/bin/bash\n".into(),
+        exit_code: 0,
+        ..Default::default()
+    });
+
+    assert!(!ownership_unknown_warned(&output), "{:?}", output.warnings);
+}

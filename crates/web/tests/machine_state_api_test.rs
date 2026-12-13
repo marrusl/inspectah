@@ -190,6 +190,7 @@ async fn a_withheld_unmanaged_include_is_refused_over_http() {
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
+        &mut Vec::new(),
     ));
     let snap = reload(&snap);
     let withheld = &snap.unmanaged_files.as_ref().unwrap().withheld;
