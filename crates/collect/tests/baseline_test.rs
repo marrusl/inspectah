@@ -12,7 +12,9 @@ use inspectah_collect::baseline::{
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::baseline::{BaseModule, PortLabelKey};
 use inspectah_core::baseline::{BasePath, NormalizedImageRef};
-use inspectah_core::traits::executor::{ExecResult, Executor, FileKind, FileMagic, FileMetadata};
+use inspectah_core::traits::executor::{
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, FinalLink,
+};
 use inspectah_core::types::Disposition;
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::destination::Destination;
@@ -699,8 +701,8 @@ impl Executor for NamedContainerExecutor {
     fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
         self.0.read_file_bytes(path, max)
     }
-    fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
-        self.0.file_magic(path)
+    fn file_magic(&self, path: &Path, links: FinalLink) -> io::Result<FileMagic> {
+        self.0.file_magic(path, links)
     }
     fn file_exists(&self, path: &Path) -> bool {
         self.0.file_exists(path)

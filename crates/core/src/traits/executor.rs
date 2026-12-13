@@ -162,6 +162,55 @@ impl FileMagic {
     }
 }
 
+/// Which file [`Executor::file_magic`] and [`HostRead::open_regular`]
+/// open when the path's final component is, or has become, a symbolic
+/// link. Every caller names one, so no wrapping executor can drop the
+/// choice on its way to the open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinalLink {
+    /// Follow it to the regular file it names, wherever that is: the
+    /// ELF walk reaches a library through its soname link, as `readelf`
+    /// would.
+    Follow,
+    /// Never follow it, and open only the file an earlier `lstat` of the
+    /// path saw, by that `lstat`'s `(dev, ino)`. A link at the path at
+    /// open time, or another file, is refused unread, so a caller that
+    /// typed the path from its `lstat` reads that file and nothing a
+    /// swap put in its place, outside the tree it walks included.
+    Seen {
+        /// `st_dev` from the caller's `lstat`.
+        dev: u64,
+        /// `st_ino` from the caller's `lstat`.
+        ino: u64,
+    },
+}
+
+impl FinalLink {
+    /// [`FinalLink::Seen`] for the file `lstat` reported
+    /// ([`Executor::symlink_metadata`]).
+    pub fn seen(lstat: &FileMetadata) -> Self {
+        Self::Seen {
+            dev: lstat.dev,
+            ino: lstat.ino,
+        }
+    }
+
+    /// Refuses a handle under [`FinalLink::Seen`] whose `fstat` is not
+    /// the file the caller's `lstat` saw; [`FinalLink::Follow`] accepts
+    /// any. For an open that has not been read from yet.
+    pub fn check(self, path: &Path, opened: &FileMetadata) -> io::Result<()> {
+        match self {
+            Self::Seen { dev, ino } if (opened.dev, opened.ino) != (dev, ino) => {
+                Err(io::Error::other(format!(
+                    "another file than the one lstat saw: {}",
+                    path.display()
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// All of `reader`, or a [`io::ErrorKind::FileTooLarge`] error when it
 /// yields more than `max` bytes. Reads at most `max + 1`, so a long
 /// stream costs bounded memory. The error names no path.
@@ -248,7 +297,10 @@ pub trait Executor: Send + Sync {
     /// waited on ([`HostRead::open_regular`]); a FIFO or device is an
     /// `InvalidInput` error, never opened. Through the machine-state gate the path and
     /// then the open file's inode are screened before anything is read.
-    fn file_magic(&self, path: &Path) -> io::Result<FileMagic>;
+    /// `links` says whether a final symlink is followed
+    /// ([`FinalLink::Follow`]) or the open must be the file the caller's
+    /// `lstat` saw ([`FinalLink::Seen`]), checked before a byte is read.
+    fn file_magic(&self, path: &Path, links: FinalLink) -> io::Result<FileMagic>;
     fn file_exists(&self, path: &Path) -> bool;
     fn read_dir(&self, path: &Path) -> io::Result<Vec<String>>;
 
@@ -310,8 +362,16 @@ pub trait HostRead: Executor {
     /// with [`not_a_regular_file`]; off Linux nothing is opened. Another
     /// file can take the path between a caller's screen of it and the
     /// open; the handle's metadata says which file was opened, so the
-    /// caller screens that before it reads.
-    fn open_regular(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)>;
+    /// caller screens that before it reads. Under [`FinalLink::Seen`] a
+    /// final symlink is not followed (the real pin adds `O_NOFOLLOW`, so
+    /// it pins the link itself, which is not a regular file) and the
+    /// pinned file must be the one the caller's `lstat` saw
+    /// ([`FinalLink::check`]); either refusal opens nothing for I/O.
+    fn open_regular(
+        &self,
+        path: &Path,
+        links: FinalLink,
+    ) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)>;
 
     /// Every entry name in `path` as the bytes the directory holds, which
     /// need not be UTF-8, and never a partial listing, as

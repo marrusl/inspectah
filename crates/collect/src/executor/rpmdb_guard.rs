@@ -18,7 +18,7 @@
 //! when no backend's file is in it.
 
 use inspectah_core::traits::executor::{
-    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, FinalLink, HostRead,
 };
 use inspectah_core::types::warnings::{WARNING_CODE_KEY, Warning, WarningSeverity};
 use std::collections::HashMap;
@@ -205,8 +205,8 @@ impl Executor for RpmDbGuard<'_> {
         self.inner.read_file_bytes(path, max)
     }
 
-    fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
-        self.inner.file_magic(path)
+    fn file_magic(&self, path: &Path, links: FinalLink) -> io::Result<FileMagic> {
+        self.inner.file_magic(path, links)
     }
 
     fn file_exists(&self, path: &Path) -> bool {
@@ -251,8 +251,12 @@ impl HostRead for RpmDbGuard<'_> {
         self.inner.read_head(path, n)
     }
 
-    fn open_regular(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
-        self.inner.open_regular(path)
+    fn open_regular(
+        &self,
+        path: &Path,
+        links: FinalLink,
+    ) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
+        self.inner.open_regular(path, links)
     }
 
     fn read_dir_raw(&self, path: &Path) -> io::Result<Vec<std::ffi::OsString>> {

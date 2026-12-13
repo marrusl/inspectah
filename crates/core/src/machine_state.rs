@@ -1830,8 +1830,8 @@ fn pem_label<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
 // ---------------------------------------------------------------------------
 
 use crate::traits::executor::{
-    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead, READ_FILE_SIZE_CAP,
-    read_capped,
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, FinalLink, HostRead,
+    READ_FILE_SIZE_CAP, read_capped,
 };
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -2509,8 +2509,10 @@ impl<'a> ScreenedExecutor<'a> {
     /// the path between the path screen and the open, and only the handle
     /// says which one was opened: a withheld member's file is refused as
     /// that member, a carriable member's under another name as its alias,
-    /// and a FIFO or device is an error, all unread.
-    fn open_screened(&self, path: &Path) -> io::Result<Box<dyn io::Read + '_>> {
+    /// and a FIFO or device is an error, all unread. `links` goes to the
+    /// open, which under [`FinalLink::Seen`] follows no final link and
+    /// opens only the file the caller's `lstat` saw.
+    fn open_screened(&self, path: &Path, links: FinalLink) -> io::Result<Box<dyn io::Read + '_>> {
         let screened = self.screen(&path.to_string_lossy());
         match screened {
             Screened::Withheld(member) => return Err(refused(member)),
@@ -2519,7 +2521,7 @@ impl<'a> ScreenedExecutor<'a> {
             }
             Screened::Carriable(_) | Screened::Ordinary => {}
         }
-        let (opened, file) = self.inner.open_regular(path)?;
+        let (opened, file) = self.inner.open_regular(path, links)?;
         if let Some(member) = self.screen.member_by_inode(&opened) {
             return Err(refused(member));
         }
@@ -2610,7 +2612,7 @@ impl Executor for ScreenedExecutor<'_> {
                 }
                 if within_cap
                     && nss_key_records(&head).is_some()
-                    && let Ok((_, mut file)) = self.inner.open_regular(path)
+                    && let Ok((_, mut file)) = self.inner.open_regular(path, FinalLink::Follow)
                     && let Ok(Some(member)) = payload_credential(&mut file)
                 {
                     return Err(refused(member));
@@ -2629,8 +2631,8 @@ impl Executor for ScreenedExecutor<'_> {
     /// open file by its inode before reading a byte of it
     /// ([`ScreenedExecutor::open_screened`]). Returns what the first
     /// bytes are, never the bytes.
-    fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
-        FileMagic::read(&mut self.open_screened(path)?)
+    fn file_magic(&self, path: &Path, links: FinalLink) -> io::Result<FileMagic> {
+        FileMagic::read(&mut self.open_screened(path, links)?)
     }
 
     /// Screen the path and open the file once, screening the open file by
@@ -2641,7 +2643,7 @@ impl Executor for ScreenedExecutor<'_> {
     /// [`DER_HEAD_MAX`] bytes, or a keystore or whole-file credential
     /// ([`credential_content`]).
     fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
-        let bytes = read_capped(self.open_screened(path)?, max)?;
+        let bytes = read_capped(self.open_screened(path, FinalLink::Follow)?, max)?;
         let head = &bytes[..bytes.len().min(DER_HEAD_MAX)];
         if let Some(member) = der_credential(head).or_else(|| credential_content(&bytes)) {
             drop(bytes);

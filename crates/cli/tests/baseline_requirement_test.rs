@@ -31,7 +31,9 @@ use std::time::Duration;
 use inspectah_collect::baseline::{ContainerStep, ExtractionError, extract_baseline};
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::baseline::NormalizedImageRef;
-use inspectah_core::traits::executor::{ExecResult, Executor, FileKind, FileMagic, FileMetadata};
+use inspectah_core::traits::executor::{
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, FinalLink,
+};
 
 const BASE_IMAGE: &str = "registry.redhat.io/rhel10/rhel-bootc:10.2";
 const NSENTER: &str = "nsenter -t 1 -m -u -i -n --";
@@ -120,8 +122,8 @@ impl Executor for FailingRead {
     fn read_file_bytes(&self, path: &Path, max: usize) -> io::Result<Vec<u8>> {
         self.mock.read_file_bytes(path, max)
     }
-    fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
-        self.mock.file_magic(path)
+    fn file_magic(&self, path: &Path, links: FinalLink) -> io::Result<FileMagic> {
+        self.mock.file_magic(path, links)
     }
     fn file_exists(&self, path: &Path) -> bool {
         self.mock.file_exists(path)

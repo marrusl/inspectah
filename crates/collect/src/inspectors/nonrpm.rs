@@ -1,6 +1,6 @@
 use inspectah_core::machine_state::{Screened, ScreenedExecutor};
 use inspectah_core::ownership_recorder::OwnershipRecorder;
-use inspectah_core::traits::executor::{Executor, FileMagic};
+use inspectah_core::traits::executor::{Executor, FileMagic, FinalLink};
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
 };
@@ -580,7 +580,7 @@ fn readelf_can_read(exec: &dyn Executor, path: &str) -> bool {
     let path = Path::new(path);
     exec.file_metadata(path).is_ok_and(|m| m.is_regular())
         && matches!(
-            exec.file_magic(path),
+            exec.file_magic(path, FinalLink::Follow),
             Ok(FileMagic::Elf | FileMagic::ArArchive)
         )
 }
@@ -3034,10 +3034,13 @@ fn collapse_to_ancestors(
 /// single-file entries left after the collapse are typed, so this costs
 /// a stat and a short read per reported file, not per walked file.
 ///
-/// A link is typed as a link and never followed. A JAR is a zip archive,
-/// which no magic number here tells from any other zip, so its name is
-/// the only signal for it. A file that cannot be stat'ed or read, and
-/// anything not a regular file or link, is `Other`.
+/// A link is typed as a link and never followed. The magic read opens
+/// only the file `lstat` saw ([`FinalLink::Seen`]): a link or another
+/// file put at the path between the two is refused unread and the entry
+/// is `Other`, so nothing outside /usr is ever read through it. A JAR
+/// is a zip archive, which no magic number here tells from any other
+/// zip, so its name is the only signal for it. A file that cannot be
+/// stat'ed or read, and anything not a regular file or link, is `Other`.
 fn classify_usr_file_type(exec: &dyn Executor, path: &str) -> FileType {
     let path = Path::new(path);
     let Ok(meta) = exec.symlink_metadata(path) else {
@@ -3049,7 +3052,7 @@ fn classify_usr_file_type(exec: &dyn Executor, path: &str) -> FileType {
     if !meta.is_regular() {
         return FileType::Other;
     }
-    match exec.file_magic(path) {
+    match exec.file_magic(path, FinalLink::seen(&meta)) {
         Ok(FileMagic::Elf) => FileType::ElfBinary,
         Ok(FileMagic::Shebang) => FileType::Script,
         Ok(FileMagic::ArArchive | FileMagic::Other)
@@ -6123,6 +6126,42 @@ mod tests {
             typed.get("/usr/lib64/libcustom.so"),
             Some(&FileType::Symlink)
         );
+    }
+
+    /// Between the classifier's `lstat` of a regular /usr file and its
+    /// magic read, the path is replaced by a link to an ELF file outside
+    /// /usr, or by another ELF file. The read refuses both unread, so
+    /// the entry is `Other`, never typed from a file outside the tree or
+    /// from a file other than the one `lstat` saw, directly or through
+    /// the gate, which hands the choice on to the open.
+    #[test]
+    fn test_usr_file_typing_never_reads_what_replaced_the_file() {
+        const ELF: &[u8] = b"\x7fELF\x02\x01\x01\x00";
+        let root = MockExecutor::new()
+            .with_dir("/home/u", vec!["prog"])
+            .with_file_bytes("/home/u/prog", ELF)
+            .with_dir("/usr/bin", vec!["linked", "replaced", "other", "to-prog"])
+            .with_file_bytes("/usr/bin/linked", b"plain words\n")
+            .with_file_bytes("/usr/bin/replaced", b"plain words\n")
+            .with_file_bytes("/usr/bin/other", ELF)
+            .with_link("/usr/bin/to-prog", "/home/u/prog")
+            .with_swap_at_open("/usr/bin/linked", "/usr/bin/to-prog")
+            .with_swap_at_open("/usr/bin/replaced", "/usr/bin/other");
+
+        let gate = ScreenedExecutor::new(&root);
+        let execs: [(&str, &dyn Executor); 2] = [("direct", &root), ("gated", &gate)];
+        for (how, exec) in execs {
+            for path in ["/usr/bin/linked", "/usr/bin/replaced"] {
+                assert_eq!(
+                    classify_usr_file_type(exec, path),
+                    FileType::Other,
+                    "{how} {path}"
+                );
+            }
+        }
+        for path in ["/usr/bin/linked", "/usr/bin/replaced", "/home/u/prog"] {
+            assert!(!root.was_read(path), "{path}: {:?}", root.read_log());
+        }
     }
 
     #[test]

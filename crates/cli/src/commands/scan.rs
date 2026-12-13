@@ -1678,6 +1678,7 @@ VARIANT_ID="workstation"
         fn file_magic(
             &self,
             _path: &std::path::Path,
+            _links: inspectah_core::traits::executor::FinalLink,
         ) -> Result<inspectah_core::traits::executor::FileMagic, std::io::Error> {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -1765,6 +1766,7 @@ VARIANT_ID="workstation"
         fn open_regular(
             &self,
             _path: &std::path::Path,
+            _links: inspectah_core::traits::executor::FinalLink,
         ) -> std::io::Result<(
             inspectah_core::traits::executor::FileMetadata,
             Box<dyn std::io::Read + '_>,

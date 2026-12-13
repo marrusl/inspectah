@@ -8,7 +8,9 @@ use inspectah_core::machine_state::{
     KEYTAB_HEADER_LEN, ScreenBypass, Screened, ScreenedExecutor, refusal, validate,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::traits::executor::{ExecResult, Executor, FileMagic, READ_FILE_SIZE_CAP};
+use inspectah_core::traits::executor::{
+    ExecResult, Executor, FileMagic, FinalLink, READ_FILE_SIZE_CAP,
+};
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::completeness::SectionData;
@@ -513,7 +515,9 @@ fn the_magic_read_screens_the_path_and_returns_no_bytes() {
     let gate = ScreenedExecutor::new(&exec);
 
     for path in ["/etc/pki/tls/private/server.key", "/opt/app/k"] {
-        let err = gate.file_magic(Path::new(path)).expect_err("withheld");
+        let err = gate
+            .file_magic(Path::new(path), FinalLink::Follow)
+            .expect_err("withheld");
         assert_eq!(
             refusal(&err),
             Some(MachineStateMember::PrivateKeyFile),
@@ -522,7 +526,7 @@ fn the_magic_read_screens_the_path_and_returns_no_bytes() {
         assert!(!exec.was_read(path), "{path}");
     }
     let err = gate
-        .file_magic(Path::new("/opt/app/fifo"))
+        .file_magic(Path::new("/opt/app/fifo"), FinalLink::Follow)
         .expect_err("a FIFO");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     assert!(!exec.was_read("/opt/app/fifo"));
@@ -531,7 +535,11 @@ fn the_magic_read_screens_the_path_and_returns_no_bytes() {
         ("/opt/app/tool", FileMagic::Elf),
         ("/opt/app/libv.a", FileMagic::ArArchive),
     ] {
-        assert_eq!(gate.file_magic(Path::new(path)).unwrap(), magic, "{path}");
+        assert_eq!(
+            gate.file_magic(Path::new(path), FinalLink::Follow).unwrap(),
+            magic,
+            "{path}"
+        );
     }
 }
 
@@ -567,7 +575,9 @@ fn the_magic_read_screens_the_file_it_opens() {
     ];
     for (path, member) in cases {
         assert_eq!(gate.screen(path), Screened::Ordinary, "{path}");
-        let err = gate.file_magic(Path::new(path)).expect_err("swapped");
+        let err = gate
+            .file_magic(Path::new(path), FinalLink::Follow)
+            .expect_err("swapped");
         assert_eq!(refusal(&err), member, "{path}");
         if member.is_none() {
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{path}");
@@ -1075,6 +1085,7 @@ impl Executor for RootedHost {
     fn file_magic(
         &self,
         _path: &Path,
+        _links: FinalLink,
     ) -> std::io::Result<inspectah_core::traits::executor::FileMagic> {
         unimplemented!("the inventory does not read a magic number")
     }
@@ -1157,6 +1168,7 @@ impl inspectah_core::traits::executor::HostRead for RootedHost {
     fn open_regular(
         &self,
         _path: &Path,
+        _links: FinalLink,
     ) -> std::io::Result<(
         inspectah_core::traits::executor::FileMetadata,
         Box<dyn std::io::Read + '_>,

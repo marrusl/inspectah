@@ -149,6 +149,18 @@ recovers it. Rules for a collector:
   file, and reopens the pinned object, never the path, through
   `/proc/self/fd/<n>` with `O_NONBLOCK`, checking the read handle has the
   pinned `(dev, ino)`; without `/proc`, and off Linux, nothing is opened.
+  Both `file_magic` and `open_regular` take a `FinalLink`: `Follow`
+  follows a final link (the ELF walk, which reaches libraries through
+  soname links), and `Seen { dev, ino }`, built with `FinalLink::seen`
+  from the caller's `lstat`, adds `O_NOFOLLOW` to the pin, so a final
+  link pins as itself and is refused as not a regular file, and refuses
+  a pinned file whose `(dev, ino)` is not the one `lstat` saw. A
+  collector that types a path from its `lstat` and then reads its magic
+  (the unmanaged `/usr` classifier) passes `Seen`; otherwise a link
+  swapped in between the two reads a file outside the walked tree. Only
+  the final component is held: a directory above it swapped for a link
+  before the `lstat` is not caught. A wrapping executor forwards the
+  value; the parameter exists so none can drop it.
   The gate screens the handle's `(dev, ino)` against the withheld and
   carriable identities before reading, so a FIFO, device or member file
   swapped in after the path screen is refused unread, and a FIFO or

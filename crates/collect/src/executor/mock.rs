@@ -1,6 +1,6 @@
 use inspectah_core::traits::executor::{
-    DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
-    READ_FILE_SIZE_CAP, not_a_regular_file, read_capped, timed_out_result,
+    DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, FinalLink,
+    HostRead, READ_FILE_SIZE_CAP, not_a_regular_file, read_capped, timed_out_result,
 };
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -748,8 +748,8 @@ impl Executor for MockExecutor {
     }
 
     /// As the real executor: through [`HostRead::open_regular`].
-    fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
-        let (_, mut file) = self.open_regular(path)?;
+    fn file_magic(&self, path: &Path, links: FinalLink) -> io::Result<FileMagic> {
+        let (_, mut file) = self.open_regular(path, links)?;
         FileMagic::read(&mut file)
     }
 
@@ -966,10 +966,23 @@ impl HostRead for MockExecutor {
     /// there. A special file is refused as the real open's `fstat` check
     /// refuses it, without the panic a read of one gives; an injected
     /// read error fails the open. Nothing is logged until the handle is
-    /// read.
-    fn open_regular(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
+    /// read. Under [`FinalLink::Seen`] a link at what is opened is
+    /// refused as the real `O_NOFOLLOW` pin refuses it, and so is a file
+    /// whose `(dev, ino)` is not the seen one.
+    fn open_regular(
+        &self,
+        path: &Path,
+        links: FinalLink,
+    ) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
         let key = path.to_str().unwrap_or("");
         let opened = Path::new(self.swapped_at_open.get(key).map_or(key, String::as_str));
+        if let FinalLink::Seen { .. } = links {
+            let pinned = self.symlink_metadata(opened)?;
+            if !pinned.is_regular() {
+                return Err(not_a_regular_file(path));
+            }
+            links.check(path, &pinned)?;
+        }
         let physical = self.resolve(opened, true)?;
         if self.specials.contains(physical.to_str().unwrap_or("")) {
             return Err(not_a_regular_file(path));
