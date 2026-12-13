@@ -641,8 +641,9 @@ mod tests {
     fn file_magic_reads_only_a_regular_file_and_never_waits() {
         let exec = RealExecutor::new();
         let tmp = tempfile::tempdir().expect("a temp directory");
-        let cases: [(&str, &[u8], FileMagic); 5] = [
+        let cases: [(&str, &[u8], FileMagic); 6] = [
             ("tool", b"\x7fELF\x02\x01\x01\x00rest", FileMagic::Elf),
+            ("run.sh", b"#!/bin/sh\n", FileMagic::Shebang),
             (
                 "libvendor.a",
                 b"!<arch>\n/               ",

@@ -2904,7 +2904,9 @@ fn walk_usr_for_unmanaged(
     if !pruned(USR_DIR) {
         walk_usr_dir(exec, USR_DIR, &pruned, rpm_owned, &mut unmanaged);
     }
-    collapse_to_ancestors(&unmanaged, rpm_owned)
+    collapse_to_ancestors(&unmanaged, rpm_owned, &|path| {
+        classify_usr_file_type(exec, path)
+    })
 }
 
 /// Collect every file below `dir` that `rpm_owned` does not hold, with its
@@ -2941,10 +2943,12 @@ fn walk_usr_dir(
 
 /// Collapse a list of unmanaged file paths to their shallowest unowned
 /// ancestor directories. Files whose parent is RPM-owned are reported
-/// individually; files under a shared unowned ancestor are grouped.
+/// individually, typed by `classify`; files under a shared unowned
+/// ancestor are grouped.
 fn collapse_to_ancestors(
     unmanaged_files: &[(String, u64)],
     rpm_owned: &HashSet<String>,
+    classify: &dyn Fn(&str) -> FileType,
 ) -> Vec<UnmanagedUsrEntry> {
     let mut dir_groups: BTreeMap<String, (Vec<String>, u64)> = BTreeMap::new();
 
@@ -2962,7 +2966,7 @@ fn collapse_to_ancestors(
         .map(|(ancestor, (children, total_size))| {
             let file_type = if children.len() == 1 && children[0] == ancestor {
                 // Single file directly under an RPM-owned parent
-                classify_usr_file_type(&children[0])
+                classify(&children[0])
             } else {
                 // Directory grouping
                 FileType::Other
@@ -2979,16 +2983,37 @@ fn collapse_to_ancestors(
         .collect()
 }
 
-/// Classify a /usr file's type based on extension/path patterns.
-fn classify_usr_file_type(path: &str) -> FileType {
-    if path.ends_with(".so") || path.contains(".so.") {
-        FileType::ElfBinary
-    } else if path.ends_with(".jar") {
-        FileType::Jar
-    } else {
-        // Conservative default for /usr files — most custom files placed
-        // in /usr are scripts or executables.
-        FileType::Script
+/// Type a single unmanaged /usr file from the file itself: `lstat`, then,
+/// for a regular file only, its magic number ([`Executor::file_magic`],
+/// at most eight bytes, none of which leave the executor). Only the
+/// single-file entries left after the collapse are typed, so this costs
+/// a stat and a short read per reported file, not per walked file.
+///
+/// A link is typed as a link and never followed. A JAR is a zip archive,
+/// which no magic number here tells from any other zip, so its name is
+/// the only signal for it. A file that cannot be stat'ed or read, and
+/// anything not a regular file or link, is `Other`.
+fn classify_usr_file_type(exec: &dyn Executor, path: &str) -> FileType {
+    let path = Path::new(path);
+    let Ok(meta) = exec.symlink_metadata(path) else {
+        return FileType::Other;
+    };
+    if meta.is_symlink() {
+        return FileType::Symlink;
+    }
+    if !meta.is_regular() {
+        return FileType::Other;
+    }
+    match exec.file_magic(path) {
+        Ok(FileMagic::Elf) => FileType::ElfBinary,
+        Ok(FileMagic::Shebang) => FileType::Script,
+        Ok(FileMagic::ArArchive | FileMagic::Other)
+            if path.extension().is_some_and(|ext| ext == "jar") =>
+        {
+            FileType::Jar
+        }
+        Ok(FileMagic::ArArchive | FileMagic::Other) => FileType::DataFile,
+        Err(_) => FileType::Other,
     }
 }
 
@@ -5603,7 +5628,7 @@ mod tests {
             ("/usr/lib64/myapp/libfoo.so".to_string(), 1024u64),
             ("/usr/lib64/myapp/libbar.so".to_string(), 2048u64),
         ];
-        let result = collapse_to_ancestors(&files, &rpm);
+        let result = collapse_to_ancestors(&files, &rpm, &|_| FileType::Script);
         assert_eq!(result.len(), 1, "siblings should collapse to one entry");
         assert_eq!(result[0].path, "/usr/lib64/myapp");
         assert_eq!(result[0].file_count, 2);
@@ -5613,33 +5638,17 @@ mod tests {
 
     #[test]
     fn test_collapse_single_file_gets_type() {
-        // A single file under an RPM-owned parent should get a file type.
+        // A single file under an RPM-owned parent takes the classifier's
+        // type (`test_usr_walk_types_a_single_file_by_its_content_not_its_name`).
         let rpm = owned_set(&["/usr/bin"]);
         let files = vec![("/usr/bin/custom-tool".to_string(), 512u64)];
-        let result = collapse_to_ancestors(&files, &rpm);
+        let result = collapse_to_ancestors(&files, &rpm, &|_| FileType::ElfBinary);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].path, "/usr/bin/custom-tool");
         assert_eq!(result[0].file_count, 1);
         assert_eq!(result[0].total_size_bytes, 512);
-        assert_eq!(result[0].file_type, FileType::Script); // default for /usr files
-        assert!(result[0].disposition.is_included());
-    }
-
-    #[test]
-    fn test_collapse_so_file_classified_as_elf() {
-        let rpm = owned_set(&["/usr/lib64"]);
-        let files = vec![("/usr/lib64/libcustom.so".to_string(), 4096u64)];
-        let result = collapse_to_ancestors(&files, &rpm);
         assert_eq!(result[0].file_type, FileType::ElfBinary);
-    }
-
-    #[test]
-    fn test_collapse_jar_file_classified() {
-        // Include /usr/share in owned set (realistic: owned by `filesystem` RPM)
-        let rpm = owned_set(&["/usr/share", "/usr/share/java"]);
-        let files = vec![("/usr/share/java/custom.jar".to_string(), 8192u64)];
-        let result = collapse_to_ancestors(&files, &rpm);
-        assert_eq!(result[0].file_type, FileType::Jar);
+        assert!(result[0].disposition.is_included());
     }
 
     // ---- /usr walk: prune tests ----
@@ -5932,6 +5941,53 @@ mod tests {
         assert_eq!(
             paths,
             vec!["/usr/bin/custom-link", "/usr/lib/app", "/usr/lib/applink"]
+        );
+    }
+
+    #[test]
+    fn test_usr_walk_types_a_single_file_by_its_content_not_its_name() {
+        // The path told the old classifier nothing true about these: an
+        // extensionless ELF read as a script, a link named `.so` and a
+        // text file named `.so.conf` read as ELF, and a text file read as
+        // a script.
+        let cases: &[(&str, &[u8], FileType)] = &[
+            (
+                "/usr/bin/tool",
+                b"\x7fELF\x02\x01\x01\x00",
+                FileType::ElfBinary,
+            ),
+            (
+                "/usr/sbin/helper",
+                b"#!/bin/sh\necho hi\n",
+                FileType::Script,
+            ),
+            ("/usr/share/notes.txt", b"plain words\n", FileType::DataFile),
+            ("/usr/lib/tool.so.conf", b"key=value\n", FileType::DataFile),
+            (
+                "/usr/lib64/libstatic.a",
+                b"!<arch>\nmember",
+                FileType::DataFile,
+            ),
+            ("/usr/share/custom.jar", b"PK\x03\x04rest", FileType::Jar),
+        ];
+        let mut root = MockExecutor::new();
+        for (path, bytes, _) in cases {
+            root = with_ancestor_dirs(root.with_file_bytes(path, bytes), path);
+        }
+        let root = with_ancestor_dirs(root, "/usr/lib64/libcustom.so")
+            .with_link("/usr/lib64/libcustom.so", "libstatic.a");
+
+        let entries = walk_usr_for_unmanaged(&root, &owned_set(FIXTURE_OWNED_DIRS), &[], &[]);
+        let typed: HashMap<&str, FileType> = entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.file_type.clone()))
+            .collect();
+        for (path, _, expected) in cases {
+            assert_eq!(typed.get(path), Some(expected), "{path}");
+        }
+        assert_eq!(
+            typed.get("/usr/lib64/libcustom.so"),
+            Some(&FileType::Symlink)
         );
     }
 

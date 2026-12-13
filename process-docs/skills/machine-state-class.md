@@ -141,7 +141,7 @@ recovers it. Rules for a collector:
   `mount_id`) is not on `Executor`, and the gate does not implement it:
   no collector can make a partial or raw read. A collector that needs a
   magic number asks `Executor::file_magic`, which returns a `FileMagic`
-  (`Elf`, `ArArchive`, `Other`) and never bytes. No byte cap makes a
+  (`Elf`, `ArArchive`, `Shebang`, `Other`) and never bytes. No byte cap makes a
   prefix safe: a whole DER EC key fits in eight bytes. The gate screens
   the path as `read_file` does, then `open_regular` pins the target with
   `O_PATH` (no driver open: opening a watchdog arms it, a tape rewinds on

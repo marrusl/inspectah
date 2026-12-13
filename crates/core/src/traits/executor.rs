@@ -130,13 +130,17 @@ pub enum FileMagic {
     /// The `ar` archive magic, `!<arch>\n`: a static library, whose
     /// members are usually ELF objects `readelf` reads.
     ArArchive,
-    /// Anything else, a file shorter than either magic number included.
+    /// The interpreter line's `#!`: a script the kernel runs through the
+    /// interpreter it names.
+    Shebang,
+    /// Anything else, a file shorter than every magic number included.
     Other,
 }
 
 impl FileMagic {
     const ELF: &[u8] = b"\x7fELF";
     const AR: &[u8] = b"!<arch>\n";
+    const SHEBANG: &[u8] = b"#!";
     /// The most bytes a classification reads: the longer magic number.
     const HEAD_LEN: u64 = 8;
 
@@ -150,6 +154,8 @@ impl FileMagic {
             Self::Elf
         } else if head.starts_with(Self::AR) {
             Self::ArArchive
+        } else if head.starts_with(Self::SHEBANG) {
+            Self::Shebang
         } else {
             Self::Other
         })
