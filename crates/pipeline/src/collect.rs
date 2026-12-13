@@ -1093,12 +1093,12 @@ mod tests {
     #[test]
     fn a_missing_rpm_database_runs_no_rpm_or_dnf_command_in_a_scan() {
         use inspectah_collect::executor::rpmdb_guard::{RPM_DATABASE_MISSING_CODE, RpmDbGuard};
-        const LOCATION_QUERY: &str = "rpm --eval %{_dbpath} %{_db_backend}";
+        const LOCATION_QUERY: &str = "rpm --eval %{_dbpath}";
         let exec = MockExecutor::new()
             .with_command(
                 LOCATION_QUERY,
                 ExecResult {
-                    stdout: "/var/lib/rpm sqlite\n".into(),
+                    stdout: "/var/lib/rpm\n".into(),
                     ..Default::default()
                 },
             )
@@ -1131,7 +1131,11 @@ mod tests {
             .warning()
             .expect("the missing database is warned about");
         assert_eq!(warning.code(), Some(RPM_DATABASE_MISSING_CODE));
-        assert!(warning.message.contains("/var/lib/rpm/rpmdb.sqlite"));
+        assert!(
+            warning
+                .message
+                .contains("no rpm database was found in /var/lib/rpm")
+        );
         // The rest of the snapshot takes the unknown paths: no package
         // section, and the scan reported as incomplete rather than clean.
         let snapshot = pipeline.state.snapshot;
@@ -1148,9 +1152,9 @@ mod tests {
         use inspectah_collect::executor::rpmdb_guard::RpmDbGuard;
         let exec = build_test_mock()
             .with_command(
-                "rpm --eval %{_dbpath} %{_db_backend}",
+                "rpm --eval %{_dbpath}",
                 ExecResult {
-                    stdout: "/var/lib/rpm sqlite\n".into(),
+                    stdout: "/var/lib/rpm\n".into(),
                     ..Default::default()
                 },
             )

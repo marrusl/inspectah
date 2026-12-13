@@ -446,11 +446,8 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     // that would create a missing rpm database runs.
     let real_executor = RealExecutor::new();
     let rpmdb = RpmDbGuard::new(&real_executor);
-    if let Some(path) = rpmdb.missing_database() {
-        eprintln!(
-            "Warning: the rpm database was not found at {}; no rpm or dnf command will run.",
-            path.display()
-        );
+    if let Some(blocked) = rpmdb.blocked() {
+        eprintln!("Warning: {blocked}; no rpm or dnf command will run.");
     }
     let executor = open_gate(&rpmdb)?;
 
