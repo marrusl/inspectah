@@ -63,7 +63,11 @@ cannot end a comment, but bidi overrides and isolates reorder the text
 an editor or terminal shows and the zero-width space hides it, so a
 reviewer could read a comment that differs from what it holds. The list
 is explicit, not all of category Cf, because `std` has no category test;
-add a character there, not at a site.
+add a character there, not at a site. `needs_escape()` in
+`render/comment.rs` is the whole set (terminators, controls but tab, and
+that list) and the one predicate every surface uses: comment lines, the
+instruction note below, the Markdown and HTML report text, the report's
+embedded JSON and the blueprint TOML.
 
 The zero-width non-joiner U+200C and joiner U+200D pass through
 unescaped (Mark Russell, 2026-12-13): Persian and Indic text needs them
@@ -77,10 +81,24 @@ comment as it is. A row whose own comment is a refusal of a terminator
 gets no refusal for a format character, so that check accepts any
 comment carrying the escaped value. The tuned profile refusal writes its
 value in Rust's `{:?}` form, which escapes the joiners at the site, so
-that row (`DEBUG_QUOTED_ROWS`) expects the `{:?}` form instead. Format
-characters in an instruction value are not refused: a quoted
-language-package path carries a bidi override raw into its `RUN` and
-`COPY` lines.
+that row (`DEBUG_QUOTED_ROWS`) expects the `{:?}` form instead.
+
+**Hidden characters in an instruction are noted, never refused or
+rewritten** (Mark Russell, 2026-12-13). A bidi override in a quoted
+path is still that path, and the image must get what the host has. The
+Containerfile join first runs `note_hidden_characters()`, which finds
+each instruction (its first line through its last `\` continuation)
+holding a `needs_escape()` character and puts one
+`# NOTE: the instruction below holds hidden characters, shown escaped: ...`
+line directly above it, naming each affected word as the line has it,
+quotes included. The instruction is byte for byte what the renderer
+wrote. `finish_scan` adds a matching scan warning from
+`containerfile::hidden_character_warnings()`, so the operator sees it
+outside the file. `hidden_characters_test.rs` checks both, per field.
+Only the Containerfile join does this. tmpfiles.d values are
+ASCII-proved, but two kickstart lines are not and get no note: the
+`/etc/hosts` `printf` lines in `kickstart-suggestion.ks` and the
+`sshkey` lines in `inspectah-users.ks`.
 
 Per-site escaping was the rule until 2026-11-10 and it kept failing: a
 sweep after the `# Omitted:` fix found raw values in more than twenty

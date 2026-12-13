@@ -50,6 +50,9 @@ pub enum PipelineError {
 ///   its key. Settling repo ownership again excludes such a key, which no
 ///   stored repo file names any more, and keeps every config twin shadowed.
 /// - A generated timer follows its cron job's decision.
+/// - Last, once every decision is written: a warning for each
+///   Containerfile instruction that holds hidden characters, so the
+///   operator learns of them outside the file.
 pub fn finish_scan(snapshot: &mut InspectionSnapshot, executor: &dyn Executor) {
     if let Some(rpm) = snapshot.rpm.as_mut() {
         let refresh = rpm.metadata_refresh;
@@ -59,6 +62,8 @@ pub fn finish_scan(snapshot: &mut InspectionSnapshot, executor: &dyn Executor) {
     crate::defaults::decide_host(snapshot);
     inspectah_core::repo_ownership::settle_repo_ownership(snapshot);
     crate::defaults::exclude_timers_of_excluded_cron_jobs(snapshot);
+    let hidden = render::containerfile::hidden_character_warnings(snapshot);
+    snapshot.warnings.extend(hidden);
 }
 
 /// Run the full pipeline: collect -> validate -> redact -> render -> tarball.

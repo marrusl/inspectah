@@ -23,7 +23,11 @@
 //! passes through. It covers comment lines only. A value reaching an
 //! instruction is refused or proved before it gets there (see
 //! `process-docs/skills/containerfile-value-quoting.md`): escaping it at
-//! the join would silently change the command.
+//! the join would silently change the command. A Containerfile
+//! instruction that holds a character [`needs_escape`] lists, such as a
+//! bidi override in a quoted path, is kept as it is and gets a note
+//! directly above it naming the value escaped
+//! ([`note_hidden_characters`], applied before the join).
 //!
 //! A file assembled some other way does not get this guard, so build any
 //! new one as a `Vec<String>` of lines and join it here. Each element is
@@ -68,14 +72,25 @@ pub(crate) fn escape_comment_text(s: &str) -> String {
         match c {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
-            '\t' => out.push(c),
-            c if c.is_control() || LINE_TERMINATORS.contains(&c) || is_invisible_format(c) => {
-                out.extend(c.escape_unicode())
-            }
+            c if needs_escape(c) => out.extend(c.escape_unicode()),
             c => out.push(c),
         }
     }
     out
+}
+
+/// Whether `c` is a character a person could be misled by when a host
+/// value is shown as text: every line terminator in [`LINE_TERMINATORS`],
+/// every other control character except tab, and the invisible format
+/// characters [`is_invisible_format`] lists.
+///
+/// The one character set every surface escapes, or notes, when it shows a
+/// host value: comment lines ([`escape_comment_text`]), the note above a
+/// Containerfile instruction ([`note_hidden_characters`]), the Markdown
+/// and HTML report text, the report's embedded JSON and the blueprint
+/// TOML. Add a character here, not at a surface.
+pub(crate) fn needs_escape(c: char) -> bool {
+    c != '\t' && (c.is_control() || LINE_TERMINATORS.contains(&c) || is_invisible_format(c))
 }
 
 /// Whether `c` is a Unicode format character that reorders or hides text
@@ -160,6 +175,126 @@ pub(crate) fn join_lines<S: AsRef<str>>(lines: &[S]) -> String {
 /// check, and a release build never panics on snapshot input.
 fn buried_comment_line(element: &str) -> bool {
     element.split(LINE_TERMINATORS).skip(1).any(is_comment_line)
+}
+
+/// The note [`note_hidden_characters`] writes above an instruction,
+/// before the escaped words.
+const HIDDEN_CHARACTERS_NOTE: &str =
+    "# NOTE: the instruction below holds hidden characters, shown escaped: ";
+
+/// The note above an instruction whose `words` hold a character
+/// [`needs_escape`] lists, each word in [`escape_comment_text`] form.
+fn hidden_characters_note(words: &[String]) -> String {
+    let escaped: Vec<String> = words.iter().map(|w| escape_comment_text(w)).collect();
+    format!("{HIDDEN_CHARACTERS_NOTE}{}", escaped.join(" "))
+}
+
+/// Each instruction in a Containerfile's `lines` that holds a character
+/// [`needs_escape`] lists: the index of its first element, and its
+/// affected words as they stand in it, in order and without repeats.
+///
+/// An instruction runs from a line that is not a comment or blank to the
+/// first line that does not end in the `\` continuation; comment and
+/// blank lines inside a continuation belong to it. Words are split on
+/// spaces and tabs outside single and double quotes, with `\` outside
+/// single quotes escaping the next character, so a quoted path with a
+/// space is one word, written with its quotes as the line has it.
+pub(crate) fn instructions_with_hidden_characters<S: AsRef<str>>(
+    lines: &[S],
+) -> Vec<(usize, Vec<String>)> {
+    let mut found = Vec::new();
+    let mut current: Option<(usize, String)> = None;
+    let mut continuing = false;
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.as_ref();
+        if is_comment_line(line) || line.trim_matches([' ', '\t']).is_empty() {
+            continue;
+        }
+        if !continuing {
+            found.extend(current.take().and_then(affected_words));
+            current = Some((i, String::new()));
+        }
+        let (_, text) = current.as_mut().expect("an instruction was started above");
+        for physical in line.split('\n') {
+            let trimmed = physical.trim_end_matches([' ', '\t']);
+            continuing = trimmed.ends_with('\\');
+            text.push_str(trimmed.strip_suffix('\\').unwrap_or(trimmed));
+            text.push(' ');
+        }
+    }
+    found.extend(current.and_then(affected_words));
+    found
+}
+
+/// The instruction at `start` with its words that hold a character
+/// [`needs_escape`] lists, or `None` when it has none.
+fn affected_words((start, text): (usize, String)) -> Option<(usize, Vec<String>)> {
+    let mut words: Vec<String> = Vec::new();
+    for word in shell_words(&text) {
+        if word.chars().any(needs_escape) && !words.iter().any(|w| w == word) {
+            words.push(word.to_string());
+        }
+    }
+    (!words.is_empty()).then_some((start, words))
+}
+
+/// `text` split into words on spaces and tabs outside quotes, each word
+/// as written, quotes included.
+fn shell_words(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut start = None;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, c) {
+            (Some('\''), '\'') => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => escaped = true,
+            (Some('"'), '"') => quote = None,
+            (Some(_), _) => {}
+            (None, ' ' | '\t') => {
+                if let Some(s) = start.take() {
+                    words.push(&text[s..i]);
+                }
+                continue;
+            }
+            (None, '\'' | '"') => quote = Some(c),
+            (None, _) => {}
+        }
+        start.get_or_insert(i);
+    }
+    if let Some(s) = start {
+        words.push(&text[s..]);
+    }
+    words
+}
+
+/// A Containerfile's `lines` with a note directly above each instruction
+/// that holds a character [`needs_escape`] lists, naming the affected
+/// words escaped. The instruction itself is left exactly as it is.
+///
+/// The value is not refused or rewritten (Mark Russell, 2026-12-13): the
+/// image has to get what the host has, and a bidi override in a path is
+/// still that path. But such a character makes the line read differently
+/// from what it runs, so a reviewer is told, once per instruction, and
+/// sees the value in a form that cannot disguise itself. A file with no
+/// such value gets no note.
+pub(crate) fn note_hidden_characters<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
+    let mut notes = instructions_with_hidden_characters(lines)
+        .into_iter()
+        .peekable();
+    let mut out = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        if let Some((_, words)) = notes.next_if(|(start, _)| *start == i) {
+            out.push(hidden_characters_note(&words));
+        }
+        out.push(line.as_ref().to_string());
+    }
+    out
 }
 
 #[cfg(test)]
@@ -266,6 +401,100 @@ mod tests {
         for (element, buried) in cases {
             let caught = !is_comment_line(element) && buried_comment_line(element);
             assert_eq!(caught, buried, "{element:?}");
+        }
+    }
+
+    /// Words split on unquoted spaces and tabs and keep their quotes; a
+    /// backslash outside single quotes keeps the next character in the
+    /// word.
+    #[test]
+    fn shell_words_split_outside_quotes() {
+        let cases: &[(&str, &[&str])] = &[
+            ("RUN a b", &["RUN", "a", "b"]),
+            ("RUN  a\tb ", &["RUN", "a", "b"]),
+            ("RUN 'a b' c", &["RUN", "'a b'", "c"]),
+            ("RUN 'a b'/bin/x", &["RUN", "'a b'/bin/x"]),
+            ("RUN \"a 'b\" c", &["RUN", "\"a 'b\"", "c"]),
+            ("RUN a\\ b c", &["RUN", "a\\ b", "c"]),
+            ("RUN 'a\\' b", &["RUN", "'a\\'", "b"]),
+            ("RUN 'a'\\''b' c", &["RUN", "'a'\\''b'", "c"]),
+            ("RUN a\u{2028}b", &["RUN", "a\u{2028}b"]),
+            ("", &[]),
+        ];
+        for (text, words) in cases {
+            assert_eq!(shell_words(text), *words, "{text:?}");
+        }
+    }
+
+    /// Each instruction holding a hidden character is found at its first
+    /// element, its continuation lines and multi-line elements included,
+    /// and comment and blank lines inside a continuation do not end it.
+    /// Comments, joiners and plain instructions are not found.
+    #[test]
+    fn instructions_with_hidden_characters_are_found_at_their_first_line() {
+        /// The lines, and each instruction expected with its words.
+        type Case<'a> = (&'a [&'a str], &'a [(usize, &'a [&'a str])]);
+        let cases: &[Case] = &[
+            (&["FROM x", "RUN a\u{202e}b"], &[(1, &["a\u{202e}b"])]),
+            (
+                &["RUN a \\", "    b\u{200b} \\", "    && c"],
+                &[(0, &["b\u{200b}"])],
+            ),
+            (
+                &["RUN a \\", "# note", "", "    b\u{200b}"],
+                &[(0, &["b\u{200b}"])],
+            ),
+            (&["RUN a \\\n    b\u{feff}"], &[(0, &["b\u{feff}"])]),
+            (
+                &["COPY a\u{2066} b\u{2066}", "RUN a\u{2066} a\u{2066}"],
+                &[(0, &["a\u{2066}", "b\u{2066}"]), (1, &["a\u{2066}"])],
+            ),
+            (&["# a\u{202e}", "RUN x"], &[]),
+            (&["RUN \u{645}\u{6cc}\u{200c}\u{62e}"], &[]),
+            (&["RUN a \\", "    b", "RUN c"], &[]),
+            (&[], &[]),
+        ];
+        for (lines, found) in cases {
+            let expected: Vec<(usize, Vec<String>)> = found
+                .iter()
+                .map(|(i, words)| (*i, words.iter().map(|w| w.to_string()).collect()))
+                .collect();
+            assert_eq!(
+                instructions_with_hidden_characters(lines),
+                expected,
+                "{lines:?}"
+            );
+        }
+    }
+
+    /// The note goes directly above the affected instruction's first
+    /// line, once, and every line given comes out unchanged.
+    #[test]
+    fn notes_go_above_the_instruction_and_change_no_line() {
+        let note = |w: &str| format!("{HIDDEN_CHARACTERS_NOTE}{w}");
+        let cases: &[(&[&str], Vec<String>)] = &[
+            (&["FROM x", "RUN y"], vec!["FROM x".into(), "RUN y".into()]),
+            (
+                &["# why", "RUN a \\", "    b\u{202e}"],
+                vec![
+                    "# why".into(),
+                    note("b\\u{202e}"),
+                    "RUN a \\".into(),
+                    "    b\u{202e}".into(),
+                ],
+            ),
+            (
+                &["COPY a\u{ad} /a", "RUN b\u{61c}"],
+                vec![
+                    note("a\\u{ad}"),
+                    "COPY a\u{ad} /a".into(),
+                    note("b\\u{61c}"),
+                    "RUN b\u{61c}".into(),
+                ],
+            ),
+        ];
+        for (lines, expected) in cases {
+            assert_eq!(note_hidden_characters(lines), *expected, "{lines:?}");
         }
     }
 

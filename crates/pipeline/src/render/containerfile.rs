@@ -35,6 +35,7 @@ use inspectah_core::types::repo::{LookupFailure, RepoAttribution, parse_repo_sec
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
 use inspectah_core::types::units::UnitAction;
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_core::types::warnings::{Warning, WarningSeverity};
 
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 
@@ -112,7 +113,12 @@ pub fn render_containerfile(
     materialized_roots: Option<&[String]>,
     render_ctx: Option<&RenderContext>,
 ) -> String {
-    render_containerfile_inner(snap, materialized_roots, None, render_ctx)
+    join_containerfile(&containerfile_lines(
+        snap,
+        materialized_roots,
+        None,
+        render_ctx,
+    ))
 }
 
 pub fn render_containerfile_with_originals(
@@ -121,20 +127,62 @@ pub fn render_containerfile_with_originals(
     original_includes: &std::collections::HashMap<String, bool>,
     render_ctx: Option<&RenderContext>,
 ) -> String {
-    render_containerfile_inner(
+    join_containerfile(&containerfile_lines(
         snap,
         materialized_roots,
         Some(original_includes),
         render_ctx,
-    )
+    ))
 }
 
-fn render_containerfile_inner(
+/// The Containerfile text from its lines: a note above each instruction
+/// that holds hidden characters, then the comment-escaping join.
+fn join_containerfile(lines: &[String]) -> String {
+    super::comment::join_lines(&super::comment::note_hidden_characters(lines))
+}
+
+/// Where a scan warning about hidden characters comes from.
+const HIDDEN_CHARACTERS_WARNING_SOURCE: &str = "containerfile";
+
+/// A scan warning for each Containerfile instruction that holds hidden
+/// characters: a bidi control, an invisible format character or a
+/// control, the set `comment::needs_escape` lists. Each names the
+/// affected words escaped, as the note above the instruction does, so the
+/// operator learns of them outside the file.
+///
+/// Renders the Containerfile as the scan does, with the installed groups
+/// untouched. The config roots come from the snapshot rather than from
+/// the tree the export writes, which derives them from the same paths.
+pub fn hidden_character_warnings(snap: &InspectionSnapshot) -> Vec<Warning> {
+    let ctx = super::scan_render_context(snap);
+    let lines = containerfile_lines(snap, None, None, Some(&ctx));
+    super::comment::instructions_with_hidden_characters(&lines)
+        .into_iter()
+        .map(|(_, words)| {
+            let escaped: Vec<String> = words.iter().map(|w| escape_comment_text(w)).collect();
+            Warning {
+                inspector: HIDDEN_CHARACTERS_WARNING_SOURCE.into(),
+                message: format!(
+                    "A Containerfile instruction holds hidden characters, which can make it \
+                     read differently from what it runs: {}. The instruction keeps the value \
+                     as the host has it, under a NOTE comment that shows it escaped; check it \
+                     before building.",
+                    escaped.join(" ")
+                ),
+                severity: Some(WarningSeverity::Warning),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+/// The Containerfile as a line vector, before notes and the join.
+fn containerfile_lines(
     snap: &InspectionSnapshot,
     materialized_roots: Option<&[String]>,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
-) -> String {
+) -> Vec<String> {
     let base = base_image_from_snapshot(snap);
     let base_str = base.as_deref().unwrap_or("");
     let mut lines: Vec<String> = Vec::new();
@@ -345,7 +393,7 @@ fn render_containerfile_inner(
     lines.extend(tmpfiles_lines());
     lines.extend(validate_lines());
 
-    super::comment::join_lines(&lines)
+    lines
 }
 
 /// Check whether a specific inspector section is degraded (not failed).

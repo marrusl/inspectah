@@ -182,14 +182,7 @@ pub fn render_all(
     //    The installed groups render in their untouched states, as an
     //    untouched refine export renders them (spec § 12.2); nothing else
     //    in the context applies to a scan.
-    let group_ctx = inspectah_core::types::group_render::RenderContext {
-        group_states: snap
-            .rpm
-            .as_ref()
-            .map(inspectah_core::group_state::untouched_group_states)
-            .unwrap_or_default(),
-        ..Default::default()
-    };
+    let group_ctx = scan_render_context(snap);
     let containerfile =
         containerfile::render_containerfile(snap, Some(&materialized_roots), Some(&group_ctx));
     std::fs::write(output_dir.join("Containerfile"), containerfile)?;
@@ -233,6 +226,21 @@ pub fn render_all(
     write_schema_placeholder(output_dir)?;
 
     Ok(())
+}
+
+/// The group render context a scan renders its Containerfile with: the
+/// installed groups in their untouched states, nothing else.
+pub(crate) fn scan_render_context(
+    snap: &InspectionSnapshot,
+) -> inspectah_core::types::group_render::RenderContext {
+    inspectah_core::types::group_render::RenderContext {
+        group_states: snap
+            .rpm
+            .as_ref()
+            .map(inspectah_core::group_state::untouched_group_states)
+            .unwrap_or_default(),
+        ..Default::default()
+    }
 }
 
 /// A sandbox for tests of export writers that take names from the

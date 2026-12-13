@@ -1,0 +1,263 @@
+//! Host values with hidden characters reach an instruction unchanged,
+//! under a note that shows them escaped.
+//!
+//! A bidirectional control or an invisible format character in a package
+//! name or a path makes a Containerfile line read differently from what
+//! it runs. The renderer does not refuse or alter the value, because the
+//! image has to get what the host has. It writes the instruction as it is
+//! and puts a `# NOTE:` line directly above it naming each affected word
+//! in `\u{...}` form, and the scan adds a warning saying the same. Each
+//! row poisons one field that reaches an instruction, for every character
+//! in [`HIDDEN`], renders the whole file and checks: the instruction
+//! lines are the ones the raw value gives, byte for byte; a note sits
+//! directly above the instruction, naming the escaped value, and there is
+//! one note for each instruction that carries the value;
+//! and no comment line holds the raw character. Values that need a joiner
+//! get no note.
+
+use inspectah_collect::executor::mock::MockExecutor;
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
+use inspectah_core::types::nonrpm::{
+    NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
+};
+use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+use inspectah_core::util::METHOD_PYTHON_VENV;
+use inspectah_pipeline::render::containerfile::{hidden_character_warnings, render_containerfile};
+
+/// The start of the note the renderer writes above an affected
+/// instruction.
+const NOTE: &str = "# NOTE: the instruction below holds hidden characters, shown escaped: ";
+
+/// A sample of what the comment escaper escapes and an instruction can
+/// carry: a bidi override, an isolate, a direction mark, the zero-width
+/// space, the byte-order mark, the soft hyphen and the Arabic letter mark.
+const HIDDEN: &[char] = &[
+    '\u{202e}', '\u{2066}', '\u{200f}', '\u{200b}', '\u{feff}', '\u{ad}', '\u{61c}',
+];
+
+/// Text that needs a joiner, which the escaper leaves alone: a Persian
+/// word with a non-joiner and an emoji ZWJ sequence.
+const JOINER_TEXTS: &[&str] = &[
+    "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+    "\u{1f469}\u{200d}\u{1f4bb}",
+];
+
+/// One poisoned field that reaches an instruction.
+struct Row {
+    field: &'static str,
+    /// The snapshot with `v` in the field.
+    snapshot: fn(&str) -> InspectionSnapshot,
+    /// The instruction's lines as the raw value gives them, first line
+    /// first; the note goes directly above the first.
+    instruction: fn(&str) -> Vec<String>,
+    /// The word the note names, as it stands in the instruction.
+    word: fn(&str) -> String,
+    /// How many instructions in the file carry the value: each gets its
+    /// own note and its own warning.
+    instructions: usize,
+}
+
+fn with_package(name: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![PackageEntry {
+            name: name.into(),
+            version: "1.0".into(),
+            release: "1.el9".into(),
+            arch: "x86_64".into(),
+            state: PackageState::Added,
+            disposition: Disposition::included(),
+            source_repo: "appstream".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap
+}
+
+fn with_venv(path: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![NonRpmItem {
+            path: path.into(),
+            name: "app".into(),
+            method: METHOD_PYTHON_VENV.into(),
+            confidence: "high".into(),
+            manifest_files: [("requirements.txt".to_string(), "{}".to_string())]
+                .into_iter()
+                .collect(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap
+}
+
+fn with_unmanaged(path: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.unmanaged_files = Some(UnmanagedFileSection {
+        items: vec![UnmanagedFile {
+            path: path.into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap
+}
+
+const ROWS: &[Row] = &[
+    Row {
+        field: "package name in the install RUN",
+        snapshot: |v| with_package(&format!("vim{v}")),
+        instruction: |v| vec!["RUN dnf install -y \\".into(), format!("    vim{v} \\")],
+        word: |v| format!("vim{v}"),
+        instructions: 1,
+    },
+    Row {
+        field: "venv path in the pip RUN",
+        snapshot: |v| with_venv(&format!("opt/my app{v}")),
+        instruction: |v| {
+            vec![
+                format!("RUN python3 -m venv '/opt/my app{v}' \\"),
+                format!(
+                    "    && '/opt/my app{v}'/bin/pip install -r '/tmp/my app{v}-requirements.txt' \\"
+                ),
+                format!("    && rm '/tmp/my app{v}-requirements.txt'"),
+            ]
+        },
+        word: |v| format!("'/opt/my app{v}'"),
+        // The manifest COPY names the requirements file too.
+        instructions: 2,
+    },
+    Row {
+        field: "unmanaged file path in its COPY",
+        snapshot: |v| with_unmanaged(&format!("/opt/tool{v}")),
+        instruction: |v| vec![format!("COPY unmanaged/opt/tool{v} /opt/tool{v}")],
+        word: |v| format!("unmanaged/opt/tool{v}"),
+        instructions: 1,
+    },
+];
+
+/// Why `output` fails row `row` for the value `v`, or `None`.
+fn failure(row: &Row, output: &str, v: &str, c: char) -> Option<String> {
+    let lines: Vec<&str> = output.split('\n').collect();
+    let expected = (row.instruction)(v);
+    let Some(start) = lines
+        .windows(expected.len())
+        .position(|w| w.iter().zip(&expected).all(|(a, b)| a == b))
+    else {
+        return Some(format!(
+            "the instruction is not in the file byte for byte: {expected:?}"
+        ));
+    };
+    let note = start.checked_sub(1).map(|i| lines[i]).unwrap_or_default();
+    let escaped = (row.word)(v).replace(c, &c.escape_unicode().to_string());
+    if !note.starts_with(NOTE) || !note[NOTE.len()..].contains(&escaped) {
+        return Some(format!(
+            "the line above the instruction is not a note naming {escaped:?}: {note:?}"
+        ));
+    }
+    let notes = lines.iter().filter(|l| l.starts_with(NOTE)).count();
+    if notes != row.instructions {
+        return Some(format!("{notes} notes, not {}", row.instructions));
+    }
+    lines
+        .iter()
+        .find(|l| l.trim_start().starts_with('#') && l.contains(c))
+        .map(|l| format!("a comment holds the raw character: {l:?}"))
+}
+
+/// Every row, every hidden character: the instruction is unchanged and
+/// one note above it names the escaped value.
+#[test]
+fn an_instruction_with_hidden_characters_is_kept_and_noted() {
+    let mut failures = Vec::new();
+    for row in ROWS {
+        for &c in HIDDEN {
+            let v = c.to_string();
+            let output = render_containerfile(&(row.snapshot)(&v), None, None);
+            if let Some(why) = failure(row, &output, &v, c) {
+                failures.push(format!("{} ({c:?}): {why}\n{output}", row.field));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A plain value, or one that needs a joiner, renders its instruction
+/// with no note.
+#[test]
+fn an_instruction_without_hidden_characters_gets_no_note() {
+    let mut failures = Vec::new();
+    for row in ROWS {
+        for v in std::iter::once("").chain(JOINER_TEXTS.iter().copied()) {
+            let output = render_containerfile(&(row.snapshot)(v), None, None);
+            let lines: Vec<&str> = output.split('\n').collect();
+            let expected = (row.instruction)(v);
+            if !lines
+                .windows(expected.len())
+                .any(|w| w.iter().zip(&expected).all(|(a, b)| a == b))
+            {
+                failures.push(format!(
+                    "{} ({v:?}): instruction missing\n{output}",
+                    row.field
+                ));
+            }
+            if output.contains("# NOTE: the instruction below holds hidden") {
+                failures.push(format!("{} ({v:?}): a note\n{output}", row.field));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The scan warns once per affected instruction, naming the escaped
+/// value, and not at all when no instruction is affected.
+#[test]
+fn the_scan_warns_about_an_instruction_with_hidden_characters() {
+    for row in ROWS {
+        for &c in HIDDEN {
+            let v = c.to_string();
+            let escaped = (row.word)(&v).replace(c, &c.escape_unicode().to_string());
+            let warnings = hidden_character_warnings(&(row.snapshot)(&v));
+            assert_eq!(
+                warnings.len(),
+                row.instructions,
+                "{} ({c:?}): {warnings:?}",
+                row.field
+            );
+            assert!(
+                warnings.iter().any(|w| w.message.contains(&escaped)),
+                "{} ({c:?}): no warning names {escaped:?}: {warnings:?}",
+                row.field
+            );
+            assert!(
+                !warnings.iter().any(|w| w.message.contains(c)),
+                "{} ({c:?}): a warning holds the raw character",
+                row.field
+            );
+        }
+        for v in JOINER_TEXTS {
+            let warnings = hidden_character_warnings(&(row.snapshot)(v));
+            assert!(warnings.is_empty(), "{} ({v:?}): {warnings:?}", row.field);
+        }
+    }
+}
+
+/// `finish_scan`, the scan's last snapshot pass, adds the warning to the
+/// snapshot the report and refine read.
+#[test]
+fn finish_scan_adds_the_hidden_character_warning() {
+    let mut snap = with_venv("opt/app\u{202e}");
+    inspectah_pipeline::orchestrate::finish_scan(&mut snap, &MockExecutor::new());
+    assert!(
+        snap.warnings
+            .iter()
+            .any(|w| w.message.contains("'/opt/app\\u{202e}'")),
+        "{:?}",
+        snap.warnings
+    );
+}
