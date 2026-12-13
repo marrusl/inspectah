@@ -27,6 +27,11 @@ use super::safety::shell_word;
 const HIGH_CONFIDENCE: &str = "high";
 const MEDIUM_CONFIDENCE: &str = "medium";
 
+/// What joins a package name to its version: `pip install name==1.0`,
+/// `gem install name:1.0`.
+const PIP_VERSION_SEPARATOR: &str = "==";
+const GEM_VERSION_SEPARATOR: &str = ":";
+
 /// Runtime RPM package names checked for each ecosystem.
 const RUNTIME_PYTHON: &str = "python3";
 const RUNTIME_NODEJS: &str = "nodejs";
@@ -154,14 +159,16 @@ fn missing_runtime_warning(runtime: &str) -> String {
     format!("# WARNING: {runtime} not found in RPM package list. Add it before this section.")
 }
 
-/// Format a pinned package list: `pkg1==ver1 pkg2==ver2`.
+/// Format a pinned package list, each name joined to its version by
+/// `separator`: `pkg1==ver1 pkg2==ver2` for pip (`==`), `gem1:ver1` for
+/// `gem install` (`:`).
 ///
 /// The result only ever lands in commented-out `RUN` lines, so it is
 /// sanitized for a comment context rather than rejected: a newline in a
 /// package name would otherwise close the comment and turn the rest of
 /// the name into an active instruction. pip names come from `.dist-info`
 /// directory names, which an app-owned venv's service account can write.
-fn pinned_package_list(item: &NonRpmItem) -> String {
+fn pinned_package_list(item: &NonRpmItem, separator: &str) -> String {
     let joined = item
         .packages
         .iter()
@@ -169,7 +176,7 @@ fn pinned_package_list(item: &NonRpmItem) -> String {
             if p.version.is_empty() {
                 p.name.clone()
             } else {
-                format!("{}=={}", p.name, p.version)
+                format!("{}{separator}{}", p.name, p.version)
             }
         })
         .collect::<Vec<_>>()
@@ -311,7 +318,7 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         lines.push(format!("    && rm {requirements}"));
     } else if is_venv {
         // Medium confidence venv (no requirements.txt): commented out.
-        let pkgs = pinned_package_list(item);
+        let pkgs = pinned_package_list(item, PIP_VERSION_SEPARATOR);
         lines.push(format!(
             "# pip packages: {abs_path} (detected via dist-info, \
              transitive deps may differ)"
@@ -331,7 +338,7 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         }
     } else {
         // System-level pip (always medium confidence): commented out.
-        let pkgs = pinned_package_list(item);
+        let pkgs = pinned_package_list(item, PIP_VERSION_SEPARATOR);
         let fidelity = if item.rpm_filtered {
             "detected via pip list, RPM-filtered"
         } else {
@@ -580,6 +587,28 @@ fn render_gem_item(item: &NonRpmItem) -> Vec<String> {
         lines.push(format!(
             "# gem packages: {project_path} (low confidence, review required)"
         ));
+        return lines;
+    }
+
+    // System gems come from `gem list`, with no Gemfile or Gemfile.lock
+    // collected or staged, so the bundler recipe below would copy files
+    // the export does not have. They render a commented `gem install`
+    // list instead, as system pip renders `pip install`, and never an
+    // active instruction.
+    if item.method == METHOD_GEM_SYSTEM {
+        let pkgs = pinned_package_list(item, GEM_VERSION_SEPARATOR);
+        let fidelity = if item.rpm_filtered {
+            "detected via gem list, RPM-filtered"
+        } else {
+            "detected via gem list"
+        };
+        lines.push(format!("# gem packages: system ({fidelity})"));
+        lines.push("# Uncomment after verifying package list is complete:".into());
+        if pkgs.is_empty() {
+            lines.push("# RUN gem install <packages>".into());
+        } else {
+            lines.push(format!("# RUN gem install {pkgs}"));
+        }
         return lines;
     }
 
@@ -1955,6 +1984,61 @@ mod tests {
             !output.contains("bundle install --deployment"),
             "must NOT use deprecated --deployment flag: {output}"
         );
+    }
+
+    /// System gems collect no Gemfile or Gemfile.lock, so they render a
+    /// commented `gem install` list, never the bundler recipe whose `COPY`
+    /// lines name manifests the export does not stage. Every confidence a
+    /// snapshot can hold is covered: medium, as an ownership-checked scan
+    /// writes it for an environment of only unowned gems, and high, which
+    /// no scan writes but which must still not render active.
+    #[test]
+    fn system_gems_render_gem_install_not_a_gemfile_recipe() {
+        const INJECTED: &str = "RUN echo pwned-via-gem-name";
+        for confidence in [MEDIUM_CONFIDENCE, HIGH_CONFIDENCE] {
+            let item = NonRpmItem {
+                path: "usr/share/gems".into(),
+                name: "system-gems".into(),
+                method: METHOD_GEM_SYSTEM.into(),
+                confidence: confidence.into(),
+                disposition: Disposition::from_bool(confidence == HIGH_CONFIDENCE),
+                packages: vec![
+                    LanguagePackage {
+                        name: "rake".into(),
+                        version: "13.0.6".into(),
+                        pinned: false,
+                    },
+                    LanguagePackage {
+                        name: format!("sinatra\n{INJECTED}"),
+                        version: "3.1.0".into(),
+                        pinned: false,
+                    },
+                ],
+                rpm_filtered: true,
+                ..Default::default()
+            };
+            let snap = test_snap(vec![item], &["rubygems"]);
+            let output = language_package_lines(&snap).join("\n");
+
+            assert!(
+                output.contains("# gem packages: system (detected via gem list, RPM-filtered)"),
+                "{confidence}: {output}"
+            );
+            assert!(
+                output.contains(&format!(
+                    "# RUN gem install rake:13.0.6 sinatra\\n{INJECTED}:3.1.0"
+                )),
+                "{confidence}: the gem list renders as a commented install: {output}"
+            );
+            assert!(
+                !output.contains("Gemfile") && !output.contains("bundle"),
+                "{confidence}: a system gem has no Gemfile to copy: {output}"
+            );
+            assert!(
+                active_lines(&output).is_empty(),
+                "{confidence}: a system gem block emits no active instruction: {output}"
+            );
+        }
     }
 
     #[test]

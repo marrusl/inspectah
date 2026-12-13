@@ -1925,6 +1925,7 @@ fn scan_system_gems(
         confidence: confidence.to_string(),
         disposition: Disposition::included(),
         packages,
+        rpm_filtered: true,
         ..Default::default()
     });
 }
@@ -5020,6 +5021,7 @@ mod tests {
         let item = &section.items[0];
         assert_eq!(item.method, "gem system");
         assert_eq!(item.confidence, "medium", "RPM-filtered should be medium");
+        assert!(item.rpm_filtered, "ownership was checked");
         // bundler filtered out (RPM-owned), rake and rspec remain.
         assert_eq!(
             item.packages.len(),
