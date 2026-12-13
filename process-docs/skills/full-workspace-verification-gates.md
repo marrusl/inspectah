@@ -1,6 +1,6 @@
 ---
 name: full-workspace-verification-gates
-description: Running the full clippy/test/frontend gate suite correctly: the single clippy command the pre-commit hook and CI both run, the pinned toolchain in `rust-toolchain.toml` and how to bump it, what that hook does and does not gate (`tsc && vite build` and vitest for any commit that changes the UI, refused without npm, never Playwright), measured gate timings (2026-10-31 table, superseded figures noted) and why a slower run means something is wrong, why an agent cannot time its own run, and why periodic `cargo clean` is maintenance rather than risk.
+description: Running the full clippy/test/frontend gate suite correctly: the single clippy command the pre-commit hook and CI both run, the pinned toolchain in `rust-toolchain.toml` and how to bump it, what that hook does and does not gate (`tsc && vite build` and vitest for any commit that changes the UI, refused without npm, never Playwright), `scripts/setup-dev.sh` to install it, measured gate timings (2026-10-31 table, superseded figures noted) and why a slower run means something is wrong, why an agent cannot time its own run, and why periodic `cargo clean` is maintenance rather than risk.
 ---
 
 # Running the Full Verification Gate Suite
@@ -67,6 +67,11 @@ build, and the hook passes a UI change it never type-checked.
 builds of a throwaway crate that copies `build.rs`. It never runs
 Playwright (`npm run test:e2e`); a passing hook on a frontend change says
 nothing about it.
+
+**Installing the hook.** `scripts/setup-dev.sh` sets
+`core.hooksPath` to `.githooks` in the clone's local config and says what
+it did; a second run changes nothing. Git never runs a tracked hook on
+its own, so a clone that skips it commits ungated with no warning.
 
 **A new hook gate needs a stand-in in every test that runs the real hook.**
 `scripts/tests/pre-commit-hook-test.sh` and

@@ -47,6 +47,9 @@ jobs:
       - name: Test the pre-commit hook
         if: ${{ !cancelled() }}
         run: scripts/tests/pre-commit-hook-test.sh
+      - name: Test the dev setup script
+        if: ${{ !cancelled() }}
+        run: scripts/tests/setup-dev-test.sh
       - name: Check that no build input reads a docs-only path
         if: ${{ !cancelled() }}
         run: scripts/tests/docs-only-paths-test.sh

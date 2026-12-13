@@ -211,8 +211,10 @@ Full documentation is available at [marrusl.github.io/inspectah](https://marrusl
 After cloning, enable the repo's git hooks:
 
 ```bash
-git config core.hooksPath .githooks
+scripts/setup-dev.sh
 ```
+
+It sets `git config core.hooksPath .githooks` for this clone and prints what it did; running it again changes nothing.
 
 Git does not run hooks from a tracked directory by default: it only ever runs hooks from `.git/hooks`, which is not version controlled. The committed `.githooks/` directory does nothing until `core.hooksPath` points at it, and nothing sets that for you automatically. Skip this step and nothing visible happens: no warning, no error, your commits just go unchecked until a reviewer notices.
 
