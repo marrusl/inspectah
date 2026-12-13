@@ -103,10 +103,24 @@ marked safe goes through `multiline_text` before the autoescape, so a
 table cell, an attribute or a `<pre>` block never shows a hidden
 character raw, and no template has to remember a filter. Safe strings
 (the embedded CSS, script and filter JSON) skip it; the filter JSON is
-escaped losslessly by `script_safe_json` instead, so the filter matches
-the raw values. `the_html_report_shows_hidden_characters_escaped`
+escaped losslessly by `script_safe_json` instead, so it decodes to the
+raw values. `the_html_report_shows_hidden_characters_escaped`
 checks package, config and warning cells with the style and script
 blocks removed.
+
+The table filter in `assets/report.js` matches a query against each
+raw value and against the value as the page displays it, so a name
+copied from a cell (`vim\u{202e}`) finds its row and a pasted raw value
+does too. Its `displayed` function repeats `multiline_text` in
+JavaScript: every character in `HIDDEN_RANGES` but the newline as
+`\u{hex}`. `HIDDEN_RANGES` is the `needs_escape` set as code point
+ranges, written out by hand; `report_js_hidden_ranges_match_needs_escape`
+in `report.rs` computes the ranges from `needs_escape` and fails when
+the two differ, so a character added on the Rust side has to be added
+there too. The filter's behavior is tested under Node's built-in test
+runner (`crates/pipeline/tests/js/report_filter.test.mjs`, a DOM stub
+around the production file), which `report_js_test.rs` runs, so
+`cargo test` and the pre-commit hook run it and need `node` on PATH.
 
 MiniJinja's autoescape writes `/` as `&#x2f;` (and `'` as `&#x27;`), so a
 raw `html.contains("/etc/sysctl.d/..")` never matches, and a negative

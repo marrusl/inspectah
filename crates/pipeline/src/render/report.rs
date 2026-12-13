@@ -3989,6 +3989,43 @@ mod tests {
         );
     }
 
+    /// `report.js` matches a filter query against each value as the page
+    /// displays it, so it escapes the characters `comment::needs_escape`
+    /// lists. It holds that set as `HIDDEN_RANGES`, code point ranges; this
+    /// fails when the two differ. The filter's behavior is tested under
+    /// Node (`tests/js/report_filter.test.mjs`).
+    #[test]
+    fn report_js_hidden_ranges_match_needs_escape() {
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        for cp in (0..=u32::from(char::MAX))
+            .filter_map(char::from_u32)
+            .filter(|&c| crate::render::comment::needs_escape(c))
+            .map(u32::from)
+        {
+            match ranges.last_mut() {
+                Some((_, end)) if *end + 1 == cp => *end = cp,
+                _ => ranges.push((cp, cp)),
+            }
+        }
+        let expected = ranges
+            .iter()
+            .map(|(start, end)| format!("[{start:#x},{end:#x}]"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let declared: String = REPORT_JS
+            .split_once("var HIDDEN_RANGES = [")
+            .and_then(|(_, rest)| rest.split_once("];"))
+            .map(|(body, _)| body)
+            .expect("report.js must declare `var HIDDEN_RANGES = [...];`")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert_eq!(
+            declared, expected,
+            "report.js HIDDEN_RANGES must list the needs_escape set"
+        );
+    }
+
     // -----------------------------------------------------------------------
     // Structure snapshot test (T13 — spec proof #11)
     // -----------------------------------------------------------------------

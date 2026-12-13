@@ -33,6 +33,7 @@ mod parallel_test;
 mod redaction_2b_surfaces_test;
 mod redaction_2c_surfaces_test;
 mod redaction_new_surfaces_test;
+mod report_js_test;
 mod report_labels_test;
 mod selinux_install_line_test;
 mod selinux_mode_test;

@@ -246,6 +246,7 @@ Playwright end-to-end tests live beside `src/`, in `crates/web/ui/e2e/`.
 | `crates/cli/tests/staged_writes_parity_test.rs` | The scan and refine exports stage the same files from one snapshot |
 | `crates/collect/tests/units_test.rs` | The units inspector over `MockExecutor` |
 | `crates/pipeline/tests/unit_plan_test.rs` | `plan_units` and the unit state section on hand-built `UnitSection`s |
+| `crates/pipeline/tests/js/` | Node built-in test runner tests of the HTML report's `assets/report.js` against a DOM stub; `report_js_test.rs` runs them with `node --test`, so `cargo test` does, and run alone with `node --test crates/pipeline/tests/js/report_filter.test.mjs` |
 | `crates/web/ui/e2e/` | Playwright browser tests (React UI). The single-host presets' and the aggregate fixtures under `e2e/fixtures/` are recorded from the real router by `e2e_fixtures_test`; the few still written by hand are named in `e2e-fixtures-are-hand-maintained.md`. |
 | `crates/web/ui/src/**/__tests__/` | Vitest unit tests (React components and hooks) |
 | `tests/e2e/fixtures/` | Fixture tarballs (`factor-topology/`); no test code at the top level |

@@ -4,6 +4,27 @@
 
 document.addEventListener("DOMContentLoaded", function () {
   // ── Table filtering ─────────────────────────────────────────
+  // The characters the report displays in \u{..} form, as code point
+  // ranges: the set comment::needs_escape defines on the Rust side. The
+  // test report_js_hidden_ranges_match_needs_escape fails if they differ.
+  var HIDDEN_RANGES = [
+    [0x0, 0x8], [0xa, 0x1f], [0x7f, 0x9f], [0xad, 0xad], [0x61c, 0x61c],
+    [0x200b, 0x200b], [0x200e, 0x200f], [0x2028, 0x202e], [0x2060, 0x2064],
+    [0x2066, 0x2069], [0xfeff, 0xfeff]
+  ];
+  var HIDDEN_RE = new RegExp("[" + HIDDEN_RANGES.map(function (r) {
+    return "\\u{" + r[0].toString(16) + "}-\\u{" + r[1].toString(16) + "}";
+  }).join("") + "]", "gu");
+
+  // A value as the page displays it, which md_literal::multiline_text
+  // produces: each hidden character but the newline as \u{hex}. The filter
+  // data holds the raw value, so a query copied from the page matches this.
+  function displayed(value) {
+    return value.replace(HIDDEN_RE, function (c) {
+      return c === "\n" ? c : "\\u{" + c.codePointAt(0).toString(16) + "}";
+    });
+  }
+
   var dataEl = document.getElementById("report-filter-data");
   if (dataEl) {
     var filterData;
@@ -36,7 +57,9 @@ document.addEventListener("DOMContentLoaded", function () {
             if (i >= total) return;
             var fields = items[i];
             var match = !query || Object.values(fields).some(function (v) {
-              return String(v).toLowerCase().indexOf(query) !== -1;
+              var raw = String(v);
+              return raw.toLowerCase().indexOf(query) !== -1 ||
+                displayed(raw).toLowerCase().indexOf(query) !== -1;
             });
             row.style.display = match ? "" : "none";
             if (match) shown++;
