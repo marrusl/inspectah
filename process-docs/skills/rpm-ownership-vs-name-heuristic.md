@@ -46,9 +46,9 @@ and passes it down. Its rules:
   fixes only the walked side; RPM's paths stay as recorded. With
   `/opt/edr` linked to `/srv/edr` and RPM recording `/opt/edr/agent`, the
   `/opt` walk refuses the escaping link and the `/srv` walk reaches
-  `/srv/edr/agent`. So `OwnedPaths` also holds each recorded path below a
-  scan root (as given or canonical) spelled through its directory's
-  canonical path, resolving each distinct directory once. A stat per owned
+  `/srv/edr/agent`. So `OwnedPaths` also holds each recorded path below
+  any supplied scan root (as given or canonical) spelled through its
+  directory's canonical path, resolving each distinct directory once. A stat per owned
   file would cost far more, and the final component is never resolved, so
   a link RPM recorded stays owned by its own name. A stock RHEL 9 host
   owns little below the default roots (the `filesystem` package's
@@ -64,7 +64,10 @@ and passes it down. Its rules:
   not enter `/srv/opt`. Roots naming one directory (`/data/b` linked to
   `/data/a`) are first cut to one spelling, the canonical one when given,
   else the lexically smallest, so item paths do not depend on argument
-  order.
+  order. `OwnedPaths` is built before that cut, from every root as
+  given: with `/opt` linked to `/srv`, only `/srv` is walked, and a path
+  RPM recorded as `/opt/edr/agent` still needs its `/srv/edr/agent`
+  spelling.
 - **`None` is not an empty set.** `build_rpm_owned_set` returns an empty
   set when the query fails, which would read as "nothing is owned" and
   report every vendor binary. The ELF walk uses the `Option` form and

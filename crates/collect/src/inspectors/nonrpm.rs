@@ -550,8 +550,13 @@ fn scan_dirs(
     has_file: bool,
     roots: &[String],
 ) {
-    let roots = distinct_roots(exec, roots);
+    // Ownership sees every root as given, and only the walk is narrowed
+    // to one spelling per directory: with `/opt` linked to `/srv`, only
+    // `/srv` is walked, and a path RPM recorded as `/opt/...` still needs
+    // its `/srv` spelling.
+    let roots = resolve_roots(exec, roots);
     let owned = OwnedPaths::new(exec, rpm_owned, &roots);
+    let roots = distinct_roots(roots);
     // One set for every root, holding each root's canonical path before
     // any walk starts, so a tree that two roots reach is walked only
     // through the root that is its own. With `/opt` linked to `/srv/opt`,
@@ -577,15 +582,9 @@ struct ScanRoot<'a> {
     canonical: Option<String>,
 }
 
-/// The scan roots in the order given, keeping one spelling per canonical
-/// directory. Two roots naming one directory (`/data/b` a link to
-/// `/data/a`) would each be walked from the top, so files directly below
-/// them were reported twice and the spelling the rest got depended on
-/// argument order. The kept spelling is the canonical one when it is
-/// among the roots, else the lexically smallest. A root that does not
-/// resolve is kept as given; the walk skips it.
-fn distinct_roots<'a>(exec: &dyn Executor, roots: &'a [String]) -> Vec<ScanRoot<'a>> {
-    let mut roots: Vec<ScanRoot<'a>> = roots
+/// The scan roots in the order given, each with its canonical path.
+fn resolve_roots<'a>(exec: &dyn Executor, roots: &'a [String]) -> Vec<ScanRoot<'a>> {
+    roots
         .iter()
         .map(|root| ScanRoot {
             spelling: root,
@@ -594,7 +593,17 @@ fn distinct_roots<'a>(exec: &dyn Executor, roots: &'a [String]) -> Vec<ScanRoot<
                 .ok()
                 .map(|real| real.to_string_lossy().into_owned()),
         })
-        .collect();
+        .collect()
+}
+
+/// The scan roots in the order given, keeping one spelling per canonical
+/// directory. Two roots naming one directory (`/data/b` a link to
+/// `/data/a`) would each be walked from the top, so files directly below
+/// them were reported twice and the spelling the rest got depended on
+/// argument order. The kept spelling is the canonical one when it is
+/// among the roots, else the lexically smallest. A root that does not
+/// resolve is kept as given; the walk skips it.
+fn distinct_roots<'a>(mut roots: Vec<ScanRoot<'a>>) -> Vec<ScanRoot<'a>> {
     let mut chosen: HashMap<String, &'a str> = HashMap::new();
     for root in &roots {
         let Some(canonical) = &root.canonical else {
@@ -3460,6 +3469,45 @@ mod tests {
                         exec.command_log()
                     );
                 }
+            }
+        }
+    }
+
+    /// `/opt` is a link to `/srv` and RPM recorded the agent as
+    /// `/opt/edr/agent`. Only `/srv` is walked, and the agent is not opened
+    /// through either spelling in either root order; the unowned file
+    /// beside it is still reported.
+    #[test]
+    fn elf_walk_skips_an_rpm_owned_file_recorded_under_a_root_linked_to_another() {
+        let roots = default_scan_roots();
+        let reversed: Vec<String> = roots.iter().rev().cloned().collect();
+        for order in [roots, reversed] {
+            let exec = MockExecutor::new()
+                .with_link("/opt", "/srv")
+                .with_dir("/srv", vec!["edr"])
+                .with_dir("/srv/edr", vec!["agent", "tool"])
+                .with_file_bytes("/srv/edr/agent", ELF_HEAD)
+                .with_file_bytes("/srv/edr/tool", ELF_HEAD)
+                .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+            let mut section = NonRpmSoftwareSection::default();
+
+            scan_dirs(
+                &exec,
+                &mut section,
+                &HashSet::from(["/opt/edr/agent".to_string()]),
+                false,
+                &order,
+            );
+
+            let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+            assert_eq!(paths, vec!["srv/edr/tool"], "roots {order:?}");
+            for path in ["/opt/edr/agent", "/srv/edr/agent"] {
+                assert!(
+                    !touched(&exec, path),
+                    "roots {order:?}, and {path} was read or named in a command: {:?} {:?}",
+                    exec.read_log(),
+                    exec.command_log()
+                );
             }
         }
     }
