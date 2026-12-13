@@ -238,9 +238,11 @@ private keys and PKCS#12 archives are also recognized by their content
 wherever they are, including `--include-unmanaged` files: a keytab by its
 header, a PEM private key anywhere in the file, and a DER private key or
 PKCS#12 archive by the structure the file opens with. Java JKS and JCEKS
-keystores, PuTTY `.ppk` keys and NSS key databases (`key4.db`, legacy
-`key3.db`) are recognized by their first bytes and withheld as private
-keys; NSS certificate databases (`cert9.db`, `cert8.db`) are not. Every
+keystores and PuTTY `.ppk` keys are recognized by their first bytes, and
+NSS key databases (`key4.db`, legacy `key3.db`) by their key records
+anywhere in the file, and each is withheld as a private key; NSS
+certificate and module databases (`cert9.db`, `cert8.db`, `secmod.db`)
+are not. Every
 PKCS#12 archive is withheld, a truststore included, because an encrypted
 archive hides whether it holds a key, and so is every Java keystore,
 because telling a truststore from a keystore means reading every entry.

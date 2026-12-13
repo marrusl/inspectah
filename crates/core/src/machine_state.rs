@@ -247,15 +247,19 @@ pub fn is_keytab_header(head: &[u8]) -> bool {
 }
 
 /// The credential member `content` is by its bytes, whatever its path: a
-/// keytab by its header, a keystore by its first [`DER_HEAD_MAX`] bytes
-/// ([`keystore_credential`]), or a file that is a private key and nothing
-/// else ([`is_whole_file_private_key`]).
+/// keytab by its header, a Java or PuTTY keystore by its first
+/// [`DER_HEAD_MAX`] bytes ([`keystore_credential`]), an NSS key database
+/// by its records anywhere in it ([`is_nss_key_database`]), or a file
+/// that is a private key and nothing else ([`is_whole_file_private_key`]).
 pub fn credential_content(content: &[u8]) -> Option<MachineStateMember> {
     if is_keytab_header(content) {
         return Some(MachineStateMember::KerberosKeytab);
     }
     if let Some(member) = keystore_credential(&content[..content.len().min(DER_HEAD_MAX)]) {
         return Some(member);
+    }
+    if is_nss_key_database(content) {
+        return Some(MachineStateMember::PrivateKeyFile);
     }
     let text = std::str::from_utf8(content).ok()?;
     is_whole_file_private_key(text).then_some(MachineStateMember::PrivateKeyFile)
@@ -404,17 +408,19 @@ const UNICODE_ESCAPE_DIGITS: u8 = 4;
 /// `reader` to its end, binary-safe and in bounded memory
 /// ([`PAYLOAD_READ_CHUNK`] and [`DER_HEAD_MAX`]): a keytab by its first
 /// two bytes, which wins; a DER private key or a PKCS#12 archive by the
-/// structure its first bytes open ([`der_credential`]), or a Java, PuTTY or
-/// NSS keystore by its first bytes ([`keystore_credential`]); else a private key
-/// when a PEM private-key block appears anywhere in it ([`PemKeyFinder`]).
+/// structure its first bytes open ([`der_credential`]), or a Java or PuTTY
+/// keystore by its first bytes ([`keystore_credential`]); else a private
+/// key when an NSS key database's records ([`NssKeyScan`]) or a PEM
+/// private-key block ([`PemKeyFinder`]) appear anywhere in it.
 /// The verdict is reached only from what the file holds; no part of a
 /// file stands in for the whole of it, except that a DER structure is
-/// read from the start, where its outer header is, and a keystore from
-/// its first [`DER_HEAD_MAX`] bytes.
+/// read from the start, where its outer header is, and a Java or PuTTY
+/// keystore from its first [`DER_HEAD_MAX`] bytes.
 pub fn payload_credential(reader: &mut dyn io::Read) -> io::Result<Option<MachineStateMember>> {
     let mut buf = vec![0; PAYLOAD_READ_CHUNK];
     let mut head = Vec::with_capacity(KEYTAB_HEADER_LEN);
     let mut der_judged = false;
+    let mut nss = NssKeyScan::default();
     let mut finder = PemKeyFinder::default();
     loop {
         let n = match reader.read(&mut buf) {
@@ -424,13 +430,18 @@ pub fn payload_credential(reader: &mut dyn io::Read) -> io::Result<Option<Machin
             Err(e) => return Err(e),
         };
         let chunk = &buf[..n];
+        let mut past_head = chunk;
         if head.len() < DER_HEAD_MAX {
             let had = head.len();
             let take = (DER_HEAD_MAX - had).min(n);
             head.extend_from_slice(&chunk[..take]);
+            past_head = &chunk[take..];
             if had < KEYTAB_HEADER_LEN && is_keytab_header(&head) {
                 return Ok(Some(MachineStateMember::KerberosKeytab));
             }
+        }
+        if nss.feed(&head, chunk, past_head) {
+            return Ok(Some(MachineStateMember::PrivateKeyFile));
         }
         if !der_judged && head.len() == DER_HEAD_MAX {
             der_judged = true;
@@ -444,6 +455,9 @@ pub fn payload_credential(reader: &mut dyn io::Read) -> io::Result<Option<Machin
     }
     if !der_judged && let Some(member) = head_credential(&head) {
         return Ok(Some(member));
+    }
+    if nss.finish(&head) {
+        return Ok(Some(MachineStateMember::PrivateKeyFile));
     }
     Ok(finder
         .finish()
@@ -469,18 +483,40 @@ const JAVA_KEYSTORE_VERSIONS: [[u8; 4]; 2] = [[0, 0, 0, 1], [0, 0, 0, 2]];
 const PPK_PREFIX: &[u8] = b"PuTTY-User-Key-File-";
 /// The header every SQLite 3 database opens with.
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
-/// The statement NSS creates its private-key table with, which SQLite
-/// keeps as written in the schema on the database's first page. Only an
-/// NSS key database (`key4.db`) has it; the certificate database
-/// (`cert9.db`) has `nssPublic` instead.
-const NSS_KEY_TABLE: &[u8] = b"CREATE TABLE nssPrivate";
+/// The schema record of NSS's private-key table in each of SQLite's text
+/// encodings (UTF-8, UTF-16LE, UTF-16BE): the record's `type` and `name`
+/// fields, `table` and `nssPrivate`, which SQLite stores side by side.
+/// Only an NSS key database (`key4.db`) has that table; the certificate
+/// database (`cert9.db`) has `nssPublic` instead.
+///
+/// Which page holds the record depends on the page size and the length of
+/// the schema, so it is searched for through the whole file. A page never
+/// splits it: a table leaf keeps at least the first 39 bytes of a record
+/// on its own page when pages are 512 bytes, the smallest, and more on
+/// larger pages, and these two fields end by byte 23 of the record in
+/// UTF-8 and byte 38 in UTF-16. Only 512-byte pages that also reserve 14
+/// or more bytes per page could split the UTF-16 form.
+const NSS_KEY_TABLE_RECORDS: [&[u8]; 3] = [
+    b"tablenssPrivate",
+    b"t\0a\0b\0l\0e\0n\0s\0s\0P\0r\0i\0v\0a\0t\0e\0",
+    b"\0t\0a\0b\0l\0e\0n\0s\0s\0P\0r\0i\0v\0a\0t\0e",
+];
 /// The Berkeley DB 1.85 hash magic (0x061561) at offset 0, in either byte
 /// order: the format of NSS's legacy `key3.db`, and of its `cert8.db` and
 /// `secmod.db` too.
 const DBM_HASH_MAGICS: [[u8; 4]; 2] = [[0x00, 0x06, 0x15, 0x61], [0x61, 0x15, 0x06, 0x00]];
-/// Record keys only a legacy NSS key database holds: its password salt
-/// and password check entries.
-const NSS_LEGACY_KEY_ENTRIES: [&[u8]; 2] = [b"global-salt", b"password-check"];
+/// The DER encoding of the PKCS#12 arc, 1.2.840.113549.1.12, which opens
+/// every PKCS#12 password-based encryption algorithm OID.
+const PKCS12_OID_ARC: [u8; 8] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x0c];
+/// What only a legacy NSS key database holds, searched for through the
+/// whole file: the keys of its password salt and password check records,
+/// which NSS writes when it creates the database, and [`PKCS12_OID_ARC`],
+/// which opens the encryption algorithm of each private key entry. Either
+/// kind names the file alone. Where they sit depends on the hash of every
+/// key in the file: a real 40-key database had its password records at
+/// byte 24491 and its first key entry at 4705. NSS's dbm `cert8.db` and
+/// `secmod.db` hold none of them.
+const NSS_LEGACY_KEY_RECORDS: [&[u8]; 3] = [b"global-salt", b"password-check", &PKCS12_OID_ARC];
 
 /// Every fixed prefix [`keystore_credential`] recognizes a file by.
 const KEYSTORE_PREFIXES: [&[u8]; 6] = [
@@ -498,15 +534,12 @@ const KEYSTORE_PREFIXES: [&[u8]; 6] = [
 /// - a Java JKS or JCEKS keystore: its magic, then version 1 or 2;
 /// - a PuTTY private key (`.ppk`): its first line opens
 ///   `PuTTY-User-Key-File-`, a version and a colon;
-/// - an NSS key database: SQLite (`key4.db`) whose schema creates the
-///   `nssPrivate` table, or legacy Berkeley DB 1.85 hash (`key3.db`)
-///   holding a `global-salt` or `password-check` record;
 ///
 /// each a [`MachineStateMember::PrivateKeyFile`]. A Java keystore is
 /// withheld whatever it holds, a truststore of certificates only
 /// included: telling the two apart means walking every entry, which can
-/// run past the prefix. NSS certificate databases (`cert9.db`, `cert8.db`)
-/// hold certificates and public keys only and are not credentials.
+/// run past the prefix. An NSS key database is not decided here, from
+/// the first bytes: its records can sit anywhere ([`is_nss_key_database`]).
 fn keystore_credential(head: &[u8]) -> Option<MachineStateMember> {
     let java = [JKS_MAGIC, JCEKS_MAGIC].iter().any(|magic| {
         head.strip_prefix(magic.as_slice())
@@ -516,10 +549,107 @@ fn keystore_credential(head: &[u8]) -> Option<MachineStateMember> {
         let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
         digits > 0 && rest.get(digits) == Some(&b':')
     });
-    let nss = head.starts_with(SQLITE_HEADER) && contains(head, NSS_KEY_TABLE);
-    let nss_legacy = DBM_HASH_MAGICS.iter().any(|m| head.starts_with(m))
-        && NSS_LEGACY_KEY_ENTRIES.iter().any(|e| contains(head, e));
-    (java || ppk || nss || nss_legacy).then_some(MachineStateMember::PrivateKeyFile)
+    (java || ppk).then_some(MachineStateMember::PrivateKeyFile)
+}
+
+/// The records that make the NSS database `head` opens a key database:
+/// [`NSS_KEY_TABLE_RECORDS`] for SQLite, [`NSS_LEGACY_KEY_RECORDS`] for
+/// Berkeley DB 1.85 hash, `None` for any other file. `head` is at least
+/// [`SQLITE_HEADER`]'s length, or all of a shorter file.
+fn nss_key_records(head: &[u8]) -> Option<&'static [&'static [u8]]> {
+    if head.starts_with(SQLITE_HEADER) {
+        Some(&NSS_KEY_TABLE_RECORDS)
+    } else if DBM_HASH_MAGICS.iter().any(|m| head.starts_with(m)) {
+        Some(&NSS_LEGACY_KEY_RECORDS)
+    } else {
+        None
+    }
+}
+
+/// Whether `content`, a whole file, is an NSS key database: SQLite
+/// (`key4.db`) or Berkeley DB 1.85 hash (`key3.db`) holding one of its
+/// format's key records anywhere ([`nss_key_records`]). The certificate
+/// and module databases (`cert9.db`, `cert8.db`, `secmod.db`) hold
+/// certificates, public keys and module settings only and are not
+/// credentials.
+fn is_nss_key_database(content: &[u8]) -> bool {
+    nss_key_records(content).is_some_and(|records| records.iter().any(|r| contains(content, r)))
+}
+
+/// [`is_nss_key_database`] a read at a time, for [`payload_credential`],
+/// which reads every payload to its end.
+#[derive(Default)]
+enum NssKeyScan {
+    /// Fewer bytes than [`SQLITE_HEADER`] read: the format is not known.
+    #[default]
+    Undecided,
+    /// Not an NSS database.
+    Other,
+    /// An NSS database, and the records that make it a key database.
+    Searching {
+        records: &'static [&'static [u8]],
+        /// The last bytes searched, one fewer than the longest record, so
+        /// a record split across two reads is still found.
+        tail: Vec<u8>,
+    },
+}
+
+impl NssKeyScan {
+    /// Take one read: `head` is the payload's first bytes so far, this
+    /// read's share included, `read` the whole read and `past_head` what
+    /// of it `head` did not take. Returns whether a key record is found.
+    fn feed(&mut self, head: &[u8], read: &[u8], past_head: &[u8]) -> bool {
+        if let Self::Undecided = self {
+            if head.len() < SQLITE_HEADER.len() {
+                return false;
+            }
+            *self = Self::start(head);
+            return self.search(head) || self.search(past_head);
+        }
+        self.search(read)
+    }
+
+    /// At the payload's end: decide a file too short to have been
+    /// decided, from `head`, all of it.
+    fn finish(&mut self, head: &[u8]) -> bool {
+        if let Self::Undecided = self {
+            *self = Self::start(head);
+            return self.search(head);
+        }
+        false
+    }
+
+    /// The scan for a payload that opens with `head`.
+    fn start(head: &[u8]) -> Self {
+        match nss_key_records(head) {
+            Some(records) => Self::Searching {
+                records,
+                tail: Vec::new(),
+            },
+            None => Self::Other,
+        }
+    }
+
+    /// Whether a record occurs in the bytes searched so far followed by
+    /// `bytes`, ending in `bytes`.
+    fn search(&mut self, bytes: &[u8]) -> bool {
+        let Self::Searching { records, tail } = self else {
+            return false;
+        };
+        let records: &[&[u8]] = records;
+        let keep = records.iter().map(|r| r.len()).max().unwrap_or(0) - 1;
+        let mut seam = std::mem::take(tail);
+        seam.extend_from_slice(&bytes[..bytes.len().min(keep)]);
+        let found = records
+            .iter()
+            .any(|r| contains(&seam, r) || contains(bytes, r));
+        *tail = if bytes.len() >= keep {
+            bytes[bytes.len() - keep..].to_vec()
+        } else {
+            seam[seam.len().saturating_sub(keep)..].to_vec()
+        };
+        found
+    }
 }
 
 /// Whether `head`, a file's first bytes, can open one of the prefixes
@@ -2376,7 +2506,11 @@ impl Executor for ScreenedExecutor<'_> {
     /// reads ([`opens_der_sequence`], which [`der_credential`] also starts
     /// with) or a keystore's prefix ([`may_open_keystore`]), its first
     /// [`DER_HEAD_MAX`] bytes for a DER private key, PKCS#12 archive or
-    /// keystore, read, check the content. A keytab is refused on its two header bytes. The
+    /// Java or PuTTY keystore, and for an NSS database
+    /// ([`nss_key_records`]) the whole file, a read at a time, for its key
+    /// records ([`payload_credential`]); then read, check the content. An
+    /// NSS database is binary, so the text read alone would only fail on
+    /// it, unchecked. A keytab is refused on its two header bytes. The
     /// sniffs run only on a regular file, so the gate never opens a FIFO a
     /// caller did not; a failed sniff falls through to the read, which
     /// reports its own error.
@@ -2400,9 +2534,16 @@ impl Executor for ScreenedExecutor<'_> {
             }
             if (opens_der_sequence(&head) || may_open_keystore(&head))
                 && let Ok(head) = self.inner.read_head(path, DER_HEAD_MAX)
-                && let Some(member) = head_credential(&head)
             {
-                return Err(refused(member));
+                if let Some(member) = head_credential(&head) {
+                    return Err(refused(member));
+                }
+                if nss_key_records(&head).is_some()
+                    && let Ok((_, mut file)) = self.inner.open_regular(path)
+                    && let Ok(Some(member)) = payload_credential(&mut file)
+                {
+                    return Err(refused(member));
+                }
             }
         }
         let content = self.inner.read_file(path)?;
@@ -3147,23 +3288,22 @@ mod tests {
     /// The fixtures under `testdata/keystores` are described in its
     /// README.
     ///
-    /// Java JKS and JCEKS keystores, a JKS truststore included, PuTTY key
-    /// files and NSS key databases are private keys by their first bytes;
-    /// NSS certificate databases, an ordinary SQLite database, near-miss
-    /// magics and text that mentions PuTTY are not. Each case is read
-    /// whole, a few bytes at a time, with trailing bytes, and through the
-    /// whole-content check; every positive passes the gate's two-byte
-    /// sniff.
+    /// Java JKS and JCEKS keystores, a JKS truststore included, and PuTTY
+    /// key files, made by keytool and puttygen, are private keys by their
+    /// first bytes; near-miss magics and text that mentions PuTTY are not.
+    /// Each case is read whole, a few bytes at a time, with trailing
+    /// bytes, and through the whole-content check; every positive passes
+    /// the gate's two-byte sniff.
     #[test]
     fn keystores_are_found_by_their_first_bytes() {
         let key = Some(M::PrivateKeyFile);
-        let ppk = include_str!("../testdata/keystores/id.ppk");
+        let ppk_v2 = include_str!("../testdata/keystores/id_rsa_v2.ppk");
+        let mut jks_v1 = include_bytes!("../testdata/keystores/truststore.jks").to_vec();
+        jks_v1[7] = 1;
         let mut jks_v3 = include_bytes!("../testdata/keystores/keystore.jks").to_vec();
         jks_v3[7] = 3;
         let mut mach_o = b"\xfe\xed\xfa\xcf\x00\x00\x00\x02".to_vec();
         mach_o.resize(256, 0);
-        let mut dbm_salt_le = include_bytes!("../testdata/keystores/key3.db").to_vec();
-        dbm_salt_le[..4].copy_from_slice(&[0x61, 0x15, 0x06, 0x00]);
         let cases: Vec<(&str, Vec<u8>, Option<M>)> = vec![
             (
                 "JKS keystore",
@@ -3175,52 +3315,35 @@ mod tests {
                 include_bytes!("../testdata/keystores/truststore.jks").to_vec(),
                 key,
             ),
+            ("JKS truststore, version 1", jks_v1, key),
             (
                 "JCEKS keystore",
                 include_bytes!("../testdata/keystores/keystore.jceks").to_vec(),
                 key,
             ),
-            ("PuTTY key, version 3", ppk.as_bytes().to_vec(), key),
+            (
+                "JCEKS secret key",
+                include_bytes!("../testdata/keystores/secret.jceks").to_vec(),
+                key,
+            ),
+            (
+                "PuTTY key, version 3",
+                include_bytes!("../testdata/keystores/id_ed25519_v3.ppk").to_vec(),
+                key,
+            ),
+            (
+                "PuTTY key, version 3, encrypted",
+                include_bytes!("../testdata/keystores/id_ecdsa_v3_enc.ppk").to_vec(),
+                key,
+            ),
+            ("PuTTY key, version 2", ppk_v2.as_bytes().to_vec(), key),
             (
                 "PuTTY key, version 2, CRLF",
-                ppk.replacen("File-3:", "File-2:", 1)
-                    .replace('\n', "\r\n")
-                    .into_bytes(),
+                ppk_v2.replace('\n', "\r\n").into_bytes(),
                 key,
-            ),
-            (
-                "NSS key4.db",
-                include_bytes!("../testdata/keystores/key4.db").to_vec(),
-                key,
-            ),
-            (
-                "NSS key3.db",
-                include_bytes!("../testdata/keystores/key3.db").to_vec(),
-                key,
-            ),
-            ("NSS key3.db, little-endian header", dbm_salt_le, key),
-            (
-                "NSS cert9.db",
-                include_bytes!("../testdata/keystores/cert9.db").to_vec(),
-                None,
-            ),
-            (
-                "NSS cert8.db",
-                include_bytes!("../testdata/keystores/cert8.db").to_vec(),
-                None,
-            ),
-            (
-                "ordinary SQLite naming the table in a row",
-                include_bytes!("../testdata/keystores/plain.db").to_vec(),
-                None,
             ),
             ("JKS magic, version 3", jks_v3, None),
             ("Mach-O magic", mach_o, None),
-            (
-                "the table statement without the SQLite header",
-                b"-- CREATE TABLE nssPrivate (id)\n".to_vec(),
-                None,
-            ),
             (
                 "PuTTY in prose",
                 b"Convert the key with puttygen; the file opens \
@@ -3252,6 +3375,150 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every offset at which `needle` occurs in `haystack`.
+    fn offsets(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
+        haystack
+            .windows(needle.len())
+            .enumerate()
+            .filter_map(|(i, w)| (w == needle).then_some(i))
+            .collect()
+    }
+
+    /// `bytes` with every occurrence of each of `needles` overwritten
+    /// with zeros.
+    fn blanked(bytes: &[u8], needles: &[&[u8]]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        for needle in needles {
+            for at in offsets(bytes, needle) {
+                out[at..at + needle.len()].fill(0);
+            }
+        }
+        out
+    }
+
+    /// NSS key databases are private keys wherever in the file the
+    /// records that name them sit; NSS certificate and module databases
+    /// and an ordinary SQLite database are not.
+    ///
+    /// The legacy cases are certutil's own files (README). The 40-key
+    /// `key3.db` is 24 KiB, and its `global-salt` and `password-check`
+    /// records sit at 24491 and 24554, past the 16 KiB the first bytes
+    /// checks read: it shipped from a real scan. Its PKCS#12 PBE OIDs and
+    /// its password records are each blanked in turn, so each signal is
+    /// shown to withhold it alone, the records from past the prefix. The
+    /// SQLite cases are certutil's `key4.db`, with and without a password,
+    /// and the NSS schema and rows rebuilt with 32 KiB pages, where the
+    /// table record sits at 31296, and in UTF-16LE and UTF-16BE, the last
+    /// with 512-byte pages, where the schema spans several pages.
+    ///
+    /// Each case is read whole, 7 bytes at a time (every record is longer,
+    /// so each is split across reads), with trailing bytes, and through
+    /// the whole-content check; every positive passes the gate's sniff.
+    #[test]
+    fn nss_key_databases_are_found_wherever_their_records_sit() {
+        let key = Some(M::PrivateKeyFile);
+        let key3_40 = include_bytes!("../testdata/keystores/key3-40-keys.db");
+        let pbe_oid: &[u8] = b"\x2a\x86\x48\x86\xf7\x0d\x01\x0c";
+        let password_records: [&[u8]; 2] = [b"global-salt", b"password-check"];
+        let records_only = blanked(key3_40, &[pbe_oid]);
+        let oids_only = blanked(key3_40, &password_records);
+        assert!(offsets(&records_only, pbe_oid).is_empty());
+        assert!(
+            password_records
+                .iter()
+                .flat_map(|r| offsets(&records_only, r))
+                .all(|at| at > DER_HEAD_MAX),
+            "the 40-key database's password records sit past the prefix"
+        );
+        let mut key3_le = include_bytes!("../testdata/keystores/key3.db").to_vec();
+        key3_le[..4].copy_from_slice(&[0x61, 0x15, 0x06, 0x00]);
+        let cases: Vec<(&str, Vec<u8>, Option<M>)> = vec![
+            (
+                "key3.db, one key",
+                include_bytes!("../testdata/keystores/key3.db").to_vec(),
+                key,
+            ),
+            ("key3.db, 40 keys", key3_40.to_vec(), key),
+            ("key3.db, 40 keys, password records only", records_only, key),
+            ("key3.db, 40 keys, PBE OIDs only", oids_only, key),
+            ("key3.db, little-endian header", key3_le, key),
+            (
+                "key4.db, empty password",
+                include_bytes!("../testdata/keystores/key4.db").to_vec(),
+                key,
+            ),
+            (
+                "key4.db, password",
+                include_bytes!("../testdata/keystores/key4-password.db").to_vec(),
+                key,
+            ),
+            (
+                "key4.db, 32 KiB pages",
+                include_bytes!("../testdata/keystores/key4-32k-pages.db").to_vec(),
+                key,
+            ),
+            (
+                "key4.db, UTF-16LE",
+                include_bytes!("../testdata/keystores/key4-utf16le.db").to_vec(),
+                key,
+            ),
+            (
+                "key4.db, UTF-16BE, 512-byte pages",
+                include_bytes!("../testdata/keystores/key4-utf16be-512.db").to_vec(),
+                key,
+            ),
+            (
+                "cert9.db",
+                include_bytes!("../testdata/keystores/cert9.db").to_vec(),
+                None,
+            ),
+            (
+                "cert8.db",
+                include_bytes!("../testdata/keystores/cert8.db").to_vec(),
+                None,
+            ),
+            (
+                "secmod.db",
+                include_bytes!("../testdata/keystores/secmod.db").to_vec(),
+                None,
+            ),
+            (
+                "ordinary SQLite naming the table in a row",
+                include_bytes!("../testdata/keystores/plain.db").to_vec(),
+                None,
+            ),
+            (
+                "the table statement without the SQLite header",
+                b"-- CREATE TABLE nssPrivate (id)\n".to_vec(),
+                None,
+            ),
+            (
+                "the password records without the dbm header",
+                b"global-salt password-check\n".to_vec(),
+                None,
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, bytes, member) in &cases {
+            let trailing = [bytes.as_slice(), &[0x5a; 64]].concat();
+            let verdicts = [
+                ("whole reads", judge(bytes, PAYLOAD_READ_CHUNK)),
+                ("7-byte reads", judge(bytes, 7)),
+                ("trailing bytes", judge(&trailing, 7)),
+                ("whole content", credential_content(bytes)),
+            ];
+            for (how, got) in verdicts {
+                if got != *member {
+                    failures.push(format!("{name}, {how}: {got:?}, want {member:?}"));
+                }
+            }
+            if member.is_some() && !may_open_keystore(&bytes[..KEYTAB_HEADER_LEN]) {
+                failures.push(format!("{name}: the gate's sniff does not read on"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// The fixtures under `testdata/der-credentials` were generated once

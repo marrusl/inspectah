@@ -100,8 +100,12 @@ visibly; never put one back on a silent list.
    multi-byte universal constructed tag such as `3f 10` or `3f 80`) or
    start a keystore prefix (`may_open_keystore`), reads up to
    `DER_HEAD_MAX` (16 KiB) and refuses a DER private key, a PKCS#12
-   archive or a keystore (`head_credential`: `der_credential` then
-   `keystore_credential`, below). `der_credential` starts with the same
+   archive or a Java or PuTTY keystore (`head_credential`:
+   `der_credential` then `keystore_credential`, below); when that prefix
+   opens an NSS database (`nss_key_records`: SQLite or Berkeley DB 1.85
+   hash), it streams the whole file through `payload_credential` for the
+   key records, since they can sit anywhere and the text read in step 3
+   only fails on a binary file. `der_credential` starts with the same
    predicate, and `may_open_keystore` is built from the same
    `KEYSTORE_PREFIXES` the classifier reads, so the sniff and the
    classifier cannot disagree; never sniff the first byte by hand. A
@@ -109,8 +113,9 @@ visibly; never put one back on a silent list.
    gate never reads far enough to see it. Keep the two-byte read
    first: `a_keytab_anywhere_is_refused_by_its_header` pins it;
 3. reads the file and refuses a keystore or a whole-file private key
-   (`credential_content`: `keystore_credential` on the first 16 KiB, then
-   `is_whole_file_private_key`), dropping the string.
+   (`credential_content`: `keystore_credential` on the first 16 KiB,
+   `is_nss_key_database` on all of it, then `is_whole_file_private_key`),
+   dropping the string.
 
 A refusal is an `io::Error` carrying the member; `machine_state::refusal`
 recovers it. Rules for a collector:
@@ -300,8 +305,9 @@ The rules:
   archive hides its entries (Mark Russell, 2026-11-25); its step
   `SupplyPkcs12Archive` says so on every surface.
 
-Keystores are read from the same prefix by `keystore_credential`, after
-`der_credential`, by content and never by file name:
+Java and PuTTY keystores are read from the same prefix by
+`keystore_credential`, after `der_credential`, and NSS key databases
+from the whole file, all by content and never by file name:
 
 - Java JKS (`FE ED FE ED`) or JCEKS (`CE CE CE CE`), then a big-endian
   version 1 or 2. Withheld whatever it holds, a truststore of
@@ -314,25 +320,44 @@ Keystores are read from the same prefix by `keystore_credential`, after
 - PuTTY `.ppk`: the file opens `PuTTY-User-Key-File-`, one or more
   digits and a colon. The prefix elsewhere in a file (prose) is not a key.
 - NSS key database, SQLite (`key4.db`): the `SQLite format 3\0` header
-  and the statement `CREATE TABLE nssPrivate` anywhere in the prefix,
-  which SQLite keeps verbatim in the schema on page 1. The certificate
-  database (`cert9.db`) has only `nssPublic` and is not a credential;
-  any other SQLite file, one that holds the word `nssPrivate` as data
-  included, is not one either.
+  and, anywhere in the file, the schema record of the `nssPrivate`
+  table, whose `type` and `name` fields SQLite stores side by side as
+  `tablenssPrivate`, searched in UTF-8, UTF-16LE and UTF-16BE. Page 1 is
+  the schema's root, not a promise that the record is in the first
+  16 KiB: with 32 KiB pages it sat at byte 31296, and a small page size
+  spreads the schema over several pages. The record is searched for
+  rather than the `CREATE TABLE` text because a table leaf always keeps
+  the first 39 bytes of a record on its page, and the two fields end by
+  byte 38 even in UTF-16, while the statement after them can run onto an
+  overflow page. The certificate database (`cert9.db`) has only
+  `nssPublic`; any other SQLite file, one that holds the word
+  `nssPrivate` as data included, is not a credential either.
 - NSS legacy key database, Berkeley DB 1.85 hash (`key3.db`): the hash
-  magic `0x061561` at offset 0 in either byte order and a `global-salt`
-  or `password-check` record in the prefix. `cert8.db` and `secmod.db`
-  share the magic and not the records. A `key3.db` whose records hash
-  to a bucket past 16 KiB is missed; RHEL 8 and later write `key4.db`.
+  magic `0x061561` at offset 0 in either byte order and, anywhere in the
+  file, a `global-salt` or `password-check` record or the PKCS#12 OID
+  arc `2a 86 48 86 f7 0d 01 0c` that opens each encrypted key entry.
+  Where the records land depends on the hash of every key: a real
+  40-key database had its password records at byte 24491, and a check of
+  the first 16 KiB shipped it. `cert8.db` and `secmod.db` share the
+  magic and hold none of these.
+
+`payload_credential` reads every payload to its end anyway, so the NSS
+search (`NssKeyScan`) costs no extra read: it decides the format from
+the first 16 bytes, searches only an SQLite or dbm file, and keeps the
+last bytes of each read so a record split across two reads is found.
+No bounded read decides an NSS file, so there is no undecided case to
+fail open on.
 
 Each is a `PrivateKeyFile`, so no new member and no schema bump: the
 member's step (re-issue the key or deliver it at deploy time) is what
 the operator does for each. The fixtures in
-`crates/core/testdata/keystores/` were written with Python from the
-published layouts, not by keytool, certutil or puttygen; their README
-says how. Test the formats in `keystores_are_found_by_their_first_bytes`,
-the `/etc` route in `keystores_anywhere_are_refused_by_their_first_bytes`
-and both exports in the DER export test below.
+`crates/core/testdata/keystores/` are keytool, certutil and puttygen
+output from a scratch host, plus SQLite files rebuilt in other page sizes
+and encodings; their README says how each was made. Test the Java and
+PuTTY formats in `keystores_are_found_by_their_first_bytes`, NSS in
+`nss_key_databases_are_found_wherever_their_records_sit`, the `/etc`
+route in `keystores_anywhere_are_refused_by_their_first_bytes` and both
+exports in the DER export test below.
 
 A key's version is not checked against the value its standard writes,
 because OpenSSL does not check it: it reads a traditional key's version

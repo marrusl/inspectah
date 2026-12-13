@@ -1,36 +1,60 @@
 Throwaway keystore fixtures for the unmanaged payload credential check
-(`machine_state::keystore_credential`). No key here protects anything,
-and none was made by the tool that owns its format: keytool, certutil
-and puttygen were not available. Each was written with Python from the
-format's published layout, so it carries the bytes the check reads and
-plausible bytes after them, not a keystore a JDK, NSS or PuTTY would
-load.
+(`machine_state::keystore_credential` and `is_nss_key_database`). No key
+here protects anything. All but plain.db and the three rebuilt key4
+files were made by the tool that owns the format, on a scratch RHEL 10.2
+aarch64 guest on 2026-12-13, with fresh keys and the password test1234
+wherever one was set.
 
-key4.db, cert9.db, plain.db: real SQLite 3 databases (Python's sqlite3,
-SQLite 3.54.1, 4 KiB pages), created with the statements NSS's sdb.c
-issues, the attribute column list shortened:
+Made by keytool, java-21-openjdk-headless 21.0.13.1:
 
-  key4.db   CREATE TABLE nssPrivate (id PRIMARY KEY UNIQUE ON CONFLICT
-            ABORT, a0, a1, ...) and CREATE TABLE metaData (id PRIMARY KEY
-            UNIQUE ON CONFLICT REPLACE, item1, item2), one row in each
-  cert9.db  CREATE TABLE nssPublic (...), one row
-  plain.db  an ordinary table whose one row holds the text nssPrivate
+keystore.jks    JKS, one RSA 2048 private key entry
+                (keytool -genkeypair -storetype JKS)
+truststore.jks  JKS, one trusted certificate entry, no key
+                (keytool -importcert -storetype JKS)
+keystore.jceks  JCEKS, one RSA 2048 private key entry
+secret.jceks    JCEKS, one AES 128 secret key (keytool -genseckey)
 
-keystore.jks    JKS version 2 (magic FEEDFEED), one private key entry
-                (tag 1, alias, timestamp, opaque key bytes, empty chain),
-                then the SHA-1 integrity digest over password "fixture"
-truststore.jks  JKS version 1, one trusted certificate entry (tag 2,
-                opaque certificate bytes), then the digest
-keystore.jceks  JCEKS version 2 (magic CECECECE), one secret key entry
-                (tag 3, opaque serialized key), then the digest
-key3.db         Berkeley DB 1.85 hash: a 4 KiB header page opening with
-                the hash magic 0x061561, version 2, lorder 1234 and
-                bucket size 4096, big-endian as NSS's dbm writes it, then
-                one bucket page holding the records Version, global-salt
-                and password-check
-cert8.db        the same header, and a bucket page holding other records
-id.ppk          a PuTTY version 3 key file, Ed25519, unencrypted, with
-                made-up public and private lines and MAC
+Made by puttygen, putty 0.84 (Fedora 45 container):
 
-Positives: key4.db, key3.db, keystore.jks, truststore.jks,
-keystore.jceks, id.ppk. Negatives: cert9.db, cert8.db, plain.db.
+id_ed25519_v3.ppk    PPK version 3, Ed25519, unencrypted
+id_rsa_v2.ppk        PPK version 2, RSA 2048, unencrypted
+                     (--ppk-param version=2)
+id_ecdsa_v3_enc.ppk  PPK version 3, ECDSA P-256, encrypted (aes256-cbc)
+
+Made by certutil, nss-tools 3.124.0-5.el10_0, SQLite format:
+
+key4.db           certutil -N --empty-password, then one self-signed
+                  RSA 2048 key and certificate (certutil -S)
+key4-password.db  certutil -N with a password, then one self-signed
+                  EC P-256 key and certificate
+cert9.db          the certificate database beside key4-password.db
+
+Made by certutil in a UBI 8 container (nss-softokn 3.124.0-5.el8_10,
+which still has libnssdbm3.so; RHEL 9 and 10 certutil refuse the
+format), legacy dbm format, Berkeley DB 1.85 hash, big-endian:
+
+key3.db          certutil -N -d dbm:, then one self-signed RSA 2048 key
+                 and certificate; its records sit in the first 16 KiB
+key3-40-keys.db  certutil -N -d dbm:, then 40 EC P-256 keys
+                 (certutil -G); 24 KiB, its global-salt and
+                 password-check records at bytes 24491 and 24554. It
+                 shipped from a real scan when the check read only the
+                 first 16 KiB.
+cert8.db         the certificate database beside key3.db
+secmod.db        the module database beside key3.db
+
+Rebuilt with Python's sqlite3 (SQLite 3.54.1) from key4-password.db:
+its tables, indexes and rows copied into a new database with a
+non-default layout, each passing PRAGMA integrity_check:
+
+key4-32k-pages.db    32 KiB pages, UTF-8, the indexes left out; the
+                     nssPrivate schema record sits at byte 31296
+key4-utf16le.db      4 KiB pages, UTF-16LE
+key4-utf16be-512.db  512-byte pages, UTF-16BE; the schema spans pages
+
+Hand-built with Python's sqlite3:
+
+plain.db  an ordinary table whose one row holds the text nssPrivate
+
+Positives: every keystore, PuTTY key and key*.db file. Negatives:
+cert9.db, cert8.db, secmod.db, plain.db.

@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **Breaking: Java keystores, PuTTY keys and NSS key databases are withheld**: with `--include-unmanaged`, a Java JKS or JCEKS keystore, a PuTTY `.ppk` key or an NSS key database (`key4.db`, or legacy `key3.db`) was copied into the export and the image. Each is now recognized by its first bytes, whatever its name, and withheld as a private key, also under `--no-redaction` and under `/etc`. Every Java keystore is withheld, truststores included; supply it at deploy time. NSS certificate databases (`cert9.db`, `cert8.db`) still ship. Re-scan the host.
+- **Breaking: Java keystores, PuTTY keys and NSS key databases are withheld**: with `--include-unmanaged`, a JKS or JCEKS keystore, a PuTTY `.ppk` key or an NSS key database (`key4.db`, `key3.db`) was copied into the export and the image. Each is now recognized by its content, whatever its name, and withheld as a private key, also under `--no-redaction` and under `/etc`. Java truststores are withheld too; supply them at deploy time. NSS certificate databases still ship. Re-scan the host.
 
 ### Fixed
 - **Comments no longer hide or reorder text with invisible characters**: a host value carrying a bidirectional override or isolate, a zero-width character, a byte-order mark or a soft hyphen reached the Containerfile, kickstart and tmpfiles.d comments as it was, so an editor or terminal could show a reviewer a comment that read differently from what it held. These characters are now written in `\u{...}` form, as control characters already were.

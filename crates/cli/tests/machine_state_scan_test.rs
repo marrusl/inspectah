@@ -276,13 +276,17 @@ fn der_keys_and_pkcs12_archives_anywhere_are_refused_like_pem_keys() {
     assert_eq!(member("/etc/myapp/ca.der"), None);
 }
 
-/// Java keystores, a JKS truststore included, a PuTTY key and NSS key
-/// databases at paths no rule names are refused by the gate's sniff of
-/// their start; NSS certificate databases and an ordinary SQLite database
-/// are not.
+/// Java keystores, a JKS truststore included, PuTTY keys and NSS key
+/// databases at paths no rule names are refused by the gate, the Java and
+/// PuTTY files by their start and the NSS key databases by their records
+/// wherever they sit: the 40-key `key3.db` holds its password records
+/// past the first 16 KiB, and the rebuilt `key4.db` files move or
+/// re-encode the schema. NSS certificate and module databases and an
+/// ordinary SQLite database are not refused. All but `plain.db` and the
+/// rebuilt `key4.db` files are the real tools' output.
 #[test]
 fn keystores_anywhere_are_refused_by_their_first_bytes() {
-    let positives: [(&str, &[u8]); 6] = [
+    let positives: [(&str, &[u8]); 14] = [
         (
             "/etc/myapp/server.jks",
             include_bytes!("../../core/testdata/keystores/keystore.jks"),
@@ -296,19 +300,51 @@ fn keystores_anywhere_are_refused_by_their_first_bytes() {
             include_bytes!("../../core/testdata/keystores/keystore.jceks"),
         ),
         (
-            "/etc/myapp/id.ppk",
-            include_bytes!("../../core/testdata/keystores/id.ppk"),
+            "/etc/myapp/secret.jceks",
+            include_bytes!("../../core/testdata/keystores/secret.jceks"),
+        ),
+        (
+            "/etc/myapp/id_ed25519.ppk",
+            include_bytes!("../../core/testdata/keystores/id_ed25519_v3.ppk"),
+        ),
+        (
+            "/etc/myapp/id_rsa.ppk",
+            include_bytes!("../../core/testdata/keystores/id_rsa_v2.ppk"),
+        ),
+        (
+            "/etc/myapp/id_ecdsa.ppk",
+            include_bytes!("../../core/testdata/keystores/id_ecdsa_v3_enc.ppk"),
         ),
         (
             "/etc/myapp/nssdb/key4.db",
             include_bytes!("../../core/testdata/keystores/key4.db"),
         ),
         (
+            "/etc/myapp/nssdb-password/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-password.db"),
+        ),
+        (
+            "/etc/myapp/nssdb-32k/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-32k-pages.db"),
+        ),
+        (
+            "/etc/myapp/nssdb-utf16le/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-utf16le.db"),
+        ),
+        (
+            "/etc/myapp/nssdb-utf16be/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-utf16be-512.db"),
+        ),
+        (
             "/etc/myapp/legacy/key3.db",
             include_bytes!("../../core/testdata/keystores/key3.db"),
         ),
+        (
+            "/etc/myapp/legacy-40/key3.db",
+            include_bytes!("../../core/testdata/keystores/key3-40-keys.db"),
+        ),
     ];
-    let negatives: [(&str, &[u8]); 3] = [
+    let negatives: [(&str, &[u8]); 4] = [
         (
             "/etc/myapp/nssdb/cert9.db",
             include_bytes!("../../core/testdata/keystores/cert9.db"),
@@ -316,6 +352,10 @@ fn keystores_anywhere_are_refused_by_their_first_bytes() {
         (
             "/etc/myapp/legacy/cert8.db",
             include_bytes!("../../core/testdata/keystores/cert8.db"),
+        ),
+        (
+            "/etc/myapp/legacy/secmod.db",
+            include_bytes!("../../core/testdata/keystores/secmod.db"),
         ),
         (
             "/etc/myapp/app.db",

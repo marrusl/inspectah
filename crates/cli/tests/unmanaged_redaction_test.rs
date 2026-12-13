@@ -1736,12 +1736,32 @@ fn pem_key() -> String {
 /// on a normal scan and under `--no-redaction`, take
 /// the same surfaces a PEM key does, and a symlink or hard link to one
 /// gets the same answer as one to a PEM key. Certificates, CRLs, public
-/// keys, NSS certificate databases, ordinary SQLite and binaries ship
-/// byte for byte.
+/// keys, NSS certificate and module databases, ordinary SQLite and
+/// binaries ship byte for byte.
+///
+/// The keystores are the real tools' files (`testdata/keystores/README`).
+/// Among them is the 40-key `key3.db` that shipped from a real scan, its
+/// password records past the first 16 KiB, and a copy of it with its
+/// PKCS#12 OIDs blanked, so only those late records name it.
 #[test]
 fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
     use inspectah_core::types::machine_state::MachineStateMember as M;
     use inspectah_refine::types::{ItemId, RefineError, RefinementOp};
+    let key3_40 = include_bytes!("../../core/testdata/keystores/key3-40-keys.db");
+    let pkcs12_oid_arc = b"\x2a\x86\x48\x86\xf7\x0d\x01\x0c";
+    let mut key3_late = key3_40.to_vec();
+    let oid_offsets: Vec<usize> = key3_40
+        .windows(pkcs12_oid_arc.len())
+        .enumerate()
+        .filter_map(|(i, w)| (w == pkcs12_oid_arc).then_some(i))
+        .collect();
+    assert!(
+        !oid_offsets.is_empty(),
+        "the 40-key database holds key entries"
+    );
+    for at in oid_offsets {
+        key3_late[at..at + pkcs12_oid_arc.len()].fill(0);
+    }
     let positives: Vec<(&str, Vec<u8>, M)> = vec![
         (PEM_KEY_PATH, pem_key().into_bytes(), M::PrivateKeyFile),
         (
@@ -1814,7 +1834,8 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
             .concat(),
             M::Pkcs12Archive,
         ),
-        // Keystores, by their first bytes.
+        // Keystores, by their first bytes, and NSS key databases by their
+        // records anywhere.
         (
             "/opt/certs/server.jks",
             include_bytes!("../../core/testdata/keystores/keystore.jks").to_vec(),
@@ -1831,8 +1852,23 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
             M::PrivateKeyFile,
         ),
         (
-            "/opt/certs/id.ppk",
-            include_bytes!("../../core/testdata/keystores/id.ppk").to_vec(),
+            "/opt/certs/secret.jceks",
+            include_bytes!("../../core/testdata/keystores/secret.jceks").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/id_ed25519.ppk",
+            include_bytes!("../../core/testdata/keystores/id_ed25519_v3.ppk").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/id_rsa.ppk",
+            include_bytes!("../../core/testdata/keystores/id_rsa_v2.ppk").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/id_ecdsa.ppk",
+            include_bytes!("../../core/testdata/keystores/id_ecdsa_v3_enc.ppk").to_vec(),
             M::PrivateKeyFile,
         ),
         (
@@ -1841,8 +1877,38 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
             M::PrivateKeyFile,
         ),
         (
+            "/opt/certs/nssdb-password/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-password.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/nssdb-32k/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-32k-pages.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/nssdb-utf16le/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-utf16le.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/nssdb-utf16be/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-utf16be-512.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
             "/opt/certs/legacy/key3.db",
             include_bytes!("../../core/testdata/keystores/key3.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/legacy-40/key3.db",
+            key3_40.to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/legacy-late/key3.db",
+            key3_late,
             M::PrivateKeyFile,
         ),
     ];
@@ -1878,6 +1944,10 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
         (
             "/opt/certs/legacy/cert8.db",
             include_bytes!("../../core/testdata/keystores/cert8.db").to_vec(),
+        ),
+        (
+            "/opt/certs/legacy/secmod.db",
+            include_bytes!("../../core/testdata/keystores/secmod.db").to_vec(),
         ),
         (
             "/opt/certs/app.db",
