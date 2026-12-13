@@ -497,6 +497,44 @@ paths as `d /etc/...`, `l /etc/...`, `r /etc/...`, `g /etc/...`,
 the config section, which takes verify paths that start with `/etc`,
 carried none of the `d`, `l`, `r` or trailing-space files.
 
+## rpm and dnf create a missing rpm database
+
+Measured 2026-12-13 as root on RHEL 9.8 (rpm 4.16, `%_dbpath`
+`/var/lib/rpm`) and RHEL 10.2 (rpm 4.19, `/usr/lib/sysimage/rpm`, with
+`/var/lib/rpm` a symlink to it), both with the sqlite backend: with
+`rpmdb.sqlite` moved aside, every query creates a new, empty
+`rpmdb.sqlite` with its `-shm` and `-wal` files in `%_dbpath` and exits
+as if the database were empty. That holds for `rpm -qa` with or without
+`--queryformat`, `rpm -qf` and `rpm -q <name>` (exit 1, "not installed"),
+`rpm -q --whatprovides`, `rpm -Va` (exit 0, no output, which reads as
+"every file verifies"), and for every dnf command, `dnf --version`
+included, since dnf 4 opens the database at start-up. Nothing was
+created under the other candidate directory.
+
+What does not write: `rpm --eval` (expands macros, opens no database),
+`-D '_db_backend dummy'` and `-D '_db_backend bdb_ro'` (the second fails
+with "could not open .../Packages"), and `--dbpath <elsewhere>` (nothing
+appeared in `%_dbpath`; the other directory was not checked). None of
+these reads the real database when it is present, so none is a
+read-only switch for the normal query. rpm has no option that opens the
+database read-only and fails when it is missing; the only reliable guard
+is to check the file first.
+
+So the scan does: `RpmDbGuard` (`crates/collect/src/executor/rpmdb_guard.rs`)
+sits between the real executor and the machine-state read gate, asks
+`rpm --eval '%{_dbpath} %{_db_backend}'` once, and checks the backend's
+file (`rpmdb.sqlite`, `Packages` for bdb, `Packages.db` for ndb) under
+the executor's host root. When it is missing, it refuses `rpm`, `dnf`,
+`dnf5`, `yum` and `env ... dnf` with exit 1, and the scan adds one
+`rpm_database_missing` warning. An rpm or dnf call added later is
+covered without touching it. Another program that opens the database
+through librpm (a Python script importing `rpm`, likely
+`subscription-manager`; not measured) is not, and would need adding to
+`DATABASE_COMMANDS`.
+
+A leftover `Packages` next to a sqlite `%_dbpath` does not count as
+present: rpm would still create `rpmdb.sqlite`.
+
 ## Where this applies
 
 - `crates/collect/src/inspectors/rpm/mod.rs`: `ProviderIndex`, the
@@ -504,6 +542,8 @@ carried none of the `d`, `l`, `r` or trailing-space files.
   `rich_dep.rs` for rich dependencies
 - `crates/collect/src/inspectors/rpm/modules.rs`: `parse_rpm_va`, the
   `rpm -Va` line layout
+- `crates/collect/src/executor/rpmdb_guard.rs`: no rpm or dnf command
+  runs when the rpm database is missing
 - `crates/collect/src/rpm_ownership.rs`: `try_build_rpm_owned_set`, consumed
   by the ELF walk and both unmanaged walks (`inspectors/nonrpm.rs`) and by
   `/var` directory backing analysis (`inspectors/storage.rs`)
