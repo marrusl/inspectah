@@ -1830,7 +1830,8 @@ fn pem_label<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
 // ---------------------------------------------------------------------------
 
 use crate::traits::executor::{
-    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead, read_capped,
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead, READ_FILE_SIZE_CAP,
+    read_capped,
 };
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -2578,8 +2579,11 @@ impl Executor for ScreenedExecutor<'_> {
     /// NSS database is binary, so the text read alone would only fail on
     /// it, unchecked. A keytab is refused on its two header bytes. The
     /// sniffs run only on a regular file, so the gate never opens a FIFO a
-    /// caller did not; a failed sniff falls through to the read, which
-    /// reports its own error.
+    /// caller did not, and the whole-file read only on one within
+    /// [`READ_FILE_SIZE_CAP`] by its metadata: the read refuses a larger
+    /// one unread, whatever it holds. A failed or skipped sniff falls
+    /// through to the read, which reports its own error, and whatever the
+    /// read returns is checked whole.
     fn read_file(&self, path: &Path) -> io::Result<String> {
         let text = path.to_string_lossy();
         match self.screen(&text) {
@@ -2589,11 +2593,11 @@ impl Executor for ScreenedExecutor<'_> {
             }
             Screened::Carriable(_) | Screened::Ordinary => {}
         }
-        let regular = self
-            .inner
-            .file_metadata(path)
-            .map(|m| m.is_regular())
-            .unwrap_or(true);
+        let metadata = self.inner.file_metadata(path).ok();
+        let regular = metadata.as_ref().is_none_or(FileMetadata::is_regular);
+        let within_cap = metadata
+            .as_ref()
+            .is_some_and(|m| m.size <= READ_FILE_SIZE_CAP);
         if regular && let Ok(head) = self.inner.read_head(path, KEYTAB_HEADER_LEN) {
             if is_keytab_header(&head) {
                 return Err(refused(MachineStateMember::KerberosKeytab));
@@ -2604,7 +2608,8 @@ impl Executor for ScreenedExecutor<'_> {
                 if let Some(member) = head_credential(&head) {
                     return Err(refused(member));
                 }
-                if nss_key_records(&head).is_some()
+                if within_cap
+                    && nss_key_records(&head).is_some()
                     && let Ok((_, mut file)) = self.inner.open_regular(path)
                     && let Ok(Some(member)) = payload_credential(&mut file)
                 {

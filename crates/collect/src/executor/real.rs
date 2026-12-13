@@ -6,7 +6,7 @@
 
 use inspectah_core::traits::executor::{
     DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
-    read_capped, timed_out_result,
+    READ_FILE_SIZE_CAP, read_capped, timed_out_result,
 };
 use std::io;
 use std::io::Read;
@@ -18,9 +18,6 @@ use wait_timeout::ChildExt;
 
 /// Maximum bytes read from stdout before truncation (64 MB).
 const STDOUT_SIZE_CAP: usize = 64 * 1024 * 1024;
-
-/// Maximum file size for `read_file()` (1 MB).
-const FILE_SIZE_CAP: u64 = 1024 * 1024;
 
 /// Phase 1: live-host only. No --host-root flag — all commands and
 /// file reads target /. Containerized/offline inspection is deferred.
@@ -378,7 +375,7 @@ impl Executor for RealExecutor {
 
     fn read_file(&self, path: &Path) -> io::Result<String> {
         let metadata = std::fs::metadata(path)?;
-        if metadata.len() > FILE_SIZE_CAP {
+        if metadata.len() > READ_FILE_SIZE_CAP {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(

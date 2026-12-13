@@ -8,7 +8,7 @@ use inspectah_core::machine_state::{
     KEYTAB_HEADER_LEN, ScreenBypass, Screened, ScreenedExecutor, refusal, validate,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::traits::executor::{ExecResult, Executor, FileMagic};
+use inspectah_core::traits::executor::{ExecResult, Executor, FileMagic, READ_FILE_SIZE_CAP};
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::completeness::SectionData;
@@ -639,6 +639,40 @@ fn read_file_bytes_gated() {
         .expect_err("one byte over");
     assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
     assert_eq!(refusal(&err), None);
+}
+
+/// The gate's whole-file NSS read is bounded by the read's own size cap:
+/// an SQLite file under `/etc` over the cap is not read to its end (not
+/// streamed at all) for the credential check, and gets the read's size
+/// error, as it did before the gate read NSS files whole. Its marker sits
+/// at its end, where only a read to EOF would find it, and the file is
+/// text, so no other check names it first.
+#[test]
+fn an_sqlite_file_over_the_read_cap_is_not_streamed() {
+    const PATH: &str = "/etc/myapp/big.db";
+    let mut big = b"SQLite format 3\0".to_vec();
+    big.resize(100, 0);
+    big[16..18].copy_from_slice(&4096u16.to_be_bytes());
+    big[59] = 1;
+    big.resize(READ_FILE_SIZE_CAP as usize + 1, b'x');
+    big.extend_from_slice(b"tablenssPrivate");
+    let exec = MockExecutor::new()
+        .with_dir("/etc", vec!["myapp"])
+        .with_dir("/etc/myapp", vec!["big.db"])
+        .with_file_bytes(PATH, &big);
+    let gate = ScreenedExecutor::new(&exec);
+
+    let err = gate.read_file(Path::new(PATH)).expect_err("over the cap");
+    assert_eq!(refusal(&err), None, "{err}");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("size cap"), "{err}");
+    let streamed: usize = exec
+        .read_log()
+        .iter()
+        .filter(|r| r.path == PATH && r.kind == ReadKind::Opened)
+        .map(|r| r.bytes)
+        .sum();
+    assert_eq!(streamed, 0, "the credential check read the file");
 }
 
 /// Collect case 31, the collect half: a hard link in `/opt` to a private

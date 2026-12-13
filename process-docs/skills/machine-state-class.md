@@ -105,7 +105,12 @@ visibly; never put one back on a silent list.
    opens an NSS database (`nss_key_records`: SQLite or Berkeley DB 1.85
    hash), it streams the whole file through `payload_credential` for the
    key records, since they can sit anywhere and the text read in step 3
-   only fails on a binary file. `der_credential` starts with the same
+   only fails on a binary file. It streams only a file within
+   `READ_FILE_SIZE_CAP` by its metadata: the real executor's read refuses
+   a larger one unread, so the stream would buy nothing, and a skipped
+   stream still leaves step 3 checking whatever the read returns.
+   `an_sqlite_file_over_the_read_cap_is_not_streamed` pins it.
+   `der_credential` starts with the same
    predicate, and `may_open_keystore` is built from the same
    `KEYSTORE_PREFIXES` the classifier reads, so the sniff and the
    classifier cannot disagree; never sniff the first byte by hand. A

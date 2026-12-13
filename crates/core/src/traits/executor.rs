@@ -5,6 +5,11 @@ use std::time::Duration;
 /// How long [`Executor::run`] lets a command run before it kills it.
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The largest file, in bytes, the real executor's
+/// [`read_file`](Executor::read_file) reads: a larger one is an error
+/// from its metadata, before a byte is read (1 MiB).
+pub const READ_FILE_SIZE_CAP: u64 = 1024 * 1024;
+
 /// How the stderr of a command an executor killed for running past its
 /// budget begins: `command timed out after <N>s: <command line>`. Every
 /// executor writes it through [`timed_out_result`], and

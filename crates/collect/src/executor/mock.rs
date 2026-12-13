@@ -1,6 +1,6 @@
 use inspectah_core::traits::executor::{
     DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
-    not_a_regular_file, read_capped, timed_out_result,
+    READ_FILE_SIZE_CAP, not_a_regular_file, read_capped, timed_out_result,
 };
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -675,6 +675,9 @@ impl Executor for MockExecutor {
         result
     }
 
+    /// The registered bytes as text, logged as a full read, after any
+    /// injected error. A file over [`READ_FILE_SIZE_CAP`] is the real
+    /// executor's error, logged as a read of no bytes.
     fn read_file(&self, path: &Path) -> io::Result<String> {
         let key = path.to_str().unwrap_or("");
         self.events
@@ -697,6 +700,13 @@ impl Executor for MockExecutor {
                 path.display().to_string(),
             ));
         };
+        if bytes.len() as u64 > READ_FILE_SIZE_CAP {
+            self.log_read(path, ReadKind::Full, 0);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("file exceeds 1 MB size cap ({} bytes): {key}", bytes.len()),
+            ));
+        }
         self.log_read(path, ReadKind::Full, bytes.len());
         String::from_utf8(bytes.clone()).map_err(|_| {
             io::Error::new(
