@@ -143,7 +143,11 @@ these probes to recorded paths below the probed directory's own and
 canonical spellings: the probe that lists `/usr/lib` then never
 identifies a dist-info RPM recorded through the `/usr/lib64` link, and
 reports it. They miss a directory RPM recorded under another name (a
-`site-packages` it reaches only as `/opt/py`). None of these probes
+`site-packages` it reaches only as `/opt/py`). The same link means the
+pip probe lists one site-packages under both spellings, so it keeps each
+directory once by identity, under its canonical spelling when listed
+(`distinct_site_packages`); without that every unowned package is
+reported twice. None of these probes
 resolves the entry's own name, because they carry links as links: a
 link someone made to a packaged file is not packaged. Where they still
 differ from `rpm -qf`: the uncovered cases above, and a path a package

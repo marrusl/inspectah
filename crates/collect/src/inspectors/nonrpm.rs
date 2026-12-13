@@ -1232,99 +1232,63 @@ fn scan_pip_packages(
     let mut skipped_without_ownership = false;
     // Built once, at the first site-packages directory that needs it.
     let mut owned: Option<OwnedPaths<'_>> = None;
-    let search_roots = &[
-        "/usr/lib/python3",
-        "/usr/lib64/python3",
-        "/usr/local/lib/python3",
-    ];
-
-    for search_root in search_roots {
-        let parent_dir = Path::new(search_root)
-            .parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let prefix = Path::new(search_root)
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-
-        let entries = match exec.read_dir(Path::new(&parent_dir)) {
-            Ok(e) => e,
-            Err(_) => continue,
+    for site in distinct_site_packages(exec, is_ostree) {
+        let SitePackages {
+            dir: sp_dir,
+            identity: sp_identity,
+            entries: sp_entries,
+        } = site;
+        let Some(rpm_owned) = rpm_owned else {
+            skipped_without_ownership = true;
+            continue;
         };
+        // Ownership is read from the RPM file list, by the dist-info
+        // directory's own path, not by name: a user-installed
+        // `requests` in /usr/local is not the `python3-requests` RPM.
+        let owned = owned.get_or_insert_with(|| {
+            OwnedPaths::entries_named(exec, rpm_owned, SITE_PACKAGES, DIST_INFO_SUFFIX)
+        });
 
-        for entry in &entries {
-            if !entry.starts_with(&prefix) {
-                continue;
-            }
-            let python_dir = format!("{}/{}", parent_dir, entry);
-            let sp_dir = format!("{python_dir}/{SITE_PACKAGES}");
-            let sp_entries = match exec.read_dir(Path::new(&sp_dir)) {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-
-            let rel_path = sp_dir.trim_start_matches('/').to_string();
-            if is_ostree && rel_path.starts_with("var/") {
-                continue;
-            }
-
-            if !sp_entries.iter().any(|e| e.ends_with(DIST_INFO_SUFFIX)) {
-                continue;
-            }
-            let Some(rpm_owned) = rpm_owned else {
-                skipped_without_ownership = true;
-                continue;
-            };
-            // Ownership is read from the RPM file list, by the dist-info
-            // directory's own path, not by name: a user-installed
-            // `requests` in /usr/local is not the `python3-requests` RPM.
-            let owned = owned.get_or_insert_with(|| {
-                OwnedPaths::entries_named(exec, rpm_owned, SITE_PACKAGES, DIST_INFO_SUFFIX)
-            });
-            let sp_identity = dir_identity(exec, Path::new(&sp_dir));
-
-            // Collect ALL user-managed packages from this site-packages
-            // directory into a single NonRpmItem. Emitting one item per
-            // dist-info caused dedup to collapse to a single package.
-            let mut packages = Vec::new();
-            for sp_entry in &sp_entries {
-                if sp_entry.ends_with(DIST_INFO_SUFFIX) {
-                    let dist_info_path = format!("{}/{}", sp_dir, sp_entry);
-                    if owned.contains_entry(&dist_info_path, sp_identity, sp_entry) {
-                        continue;
-                    }
-                    let (name, version) =
-                        parse_dist_info_name(sp_entry.trim_end_matches(DIST_INFO_SUFFIX));
-                    packages.push(PipPackage {
-                        name,
-                        version,
-                        pinned: false,
-                    });
+        // Collect ALL user-managed packages from this site-packages
+        // directory into a single NonRpmItem. Emitting one item per
+        // dist-info caused dedup to collapse to a single package.
+        let mut packages = Vec::new();
+        for sp_entry in &sp_entries {
+            if sp_entry.ends_with(DIST_INFO_SUFFIX) {
+                let dist_info_path = format!("{}/{}", sp_dir, sp_entry);
+                if owned.contains_entry(&dist_info_path, sp_identity, sp_entry) {
+                    continue;
                 }
-            }
-
-            if !packages.is_empty() {
-                // Dist-info detection, RPM-filtered: medium. High needs a
-                // collected requirements.txt, which system site-packages
-                // never has.
-                let confidence = "medium";
-
-                // Detect C extensions in system site-packages.
-                let has_c_extensions = detect_c_extensions(exec, &sp_dir);
-
-                section.items.push(NonRpmItem {
-                    path: rel_path,
-                    name: "system-pip".to_string(),
-                    method: METHOD_PIP_DIST_INFO.to_string(),
-                    confidence: confidence.to_string(),
-                    packages,
-                    rpm_filtered: true,
-                    has_c_extensions,
-                    disposition: Disposition::included(),
-                    ..Default::default()
+                let (name, version) =
+                    parse_dist_info_name(sp_entry.trim_end_matches(DIST_INFO_SUFFIX));
+                packages.push(PipPackage {
+                    name,
+                    version,
+                    pinned: false,
                 });
             }
+        }
+
+        if !packages.is_empty() {
+            // Dist-info detection, RPM-filtered: medium. High needs a
+            // collected requirements.txt, which system site-packages
+            // never has.
+            let confidence = "medium";
+
+            // Detect C extensions in system site-packages.
+            let has_c_extensions = detect_c_extensions(exec, &sp_dir);
+
+            section.items.push(NonRpmItem {
+                path: sp_dir.trim_start_matches('/').to_string(),
+                name: "system-pip".to_string(),
+                method: METHOD_PIP_DIST_INFO.to_string(),
+                confidence: confidence.to_string(),
+                packages,
+                rpm_filtered: true,
+                has_c_extensions,
+                disposition: Disposition::included(),
+                ..Default::default()
+            });
         }
     }
 
@@ -1335,6 +1299,83 @@ fn scan_pip_packages(
             ..Default::default()
         });
     }
+}
+
+/// A system site-packages directory holding at least one dist-info.
+struct SitePackages {
+    /// The spelling the probe reports it under.
+    dir: String,
+    identity: Option<DirIdentity>,
+    entries: Vec<String>,
+}
+
+/// Every system site-packages directory holding a dist-info, once each.
+///
+/// One directory can be reached by two spellings: `/usr/lib/python3.9`
+/// and `/usr/lib64/python3.9` are distinct directories on RHEL, but one
+/// can be a link to the other, or a bind mount. Listed under both, every
+/// package in it would be reported twice. Directories are told apart by
+/// identity (device and inode), as [`OwnedPaths`] does, and each is kept
+/// under its canonical spelling when that is one of those listed, else
+/// the first listed. A directory that cannot be stat'ed is kept as is.
+fn distinct_site_packages(exec: &dyn Executor, is_ostree: bool) -> Vec<SitePackages> {
+    let search_roots = &[
+        "/usr/lib/python3",
+        "/usr/lib64/python3",
+        "/usr/local/lib/python3",
+    ];
+
+    let mut found: Vec<SitePackages> = Vec::new();
+    for search_root in search_roots {
+        let parent_dir = Path::new(search_root)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let prefix = Path::new(search_root)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        let Ok(entries) = exec.read_dir(Path::new(&parent_dir)) else {
+            continue;
+        };
+
+        for entry in &entries {
+            if !entry.starts_with(&prefix) {
+                continue;
+            }
+            let sp_dir = format!("{parent_dir}/{entry}/{SITE_PACKAGES}");
+            let Ok(sp_entries) = exec.read_dir(Path::new(&sp_dir)) else {
+                continue;
+            };
+            if is_ostree && sp_dir.starts_with("/var/") {
+                continue;
+            }
+            if !sp_entries.iter().any(|e| e.ends_with(DIST_INFO_SUFFIX)) {
+                continue;
+            }
+            let identity = dir_identity(exec, Path::new(&sp_dir));
+            let is_canonical = |dir: &str| {
+                exec.resolve_final_target(Path::new(dir))
+                    .is_ok_and(|real| real == Path::new(dir))
+            };
+            let seen = identity.and_then(|id| found.iter().position(|f| f.identity == Some(id)));
+            match seen {
+                Some(i) => {
+                    if !is_canonical(&found[i].dir) && is_canonical(&sp_dir) {
+                        found[i].dir = sp_dir;
+                        found[i].entries = sp_entries;
+                    }
+                }
+                None => found.push(SitePackages {
+                    dir: sp_dir,
+                    identity,
+                    entries: sp_entries,
+                }),
+            }
+        }
+    }
+    found
 }
 
 // ---------------------------------------------------------------------------
@@ -5459,6 +5500,51 @@ mod tests {
             .flat_map(|item| item.packages.iter().map(|p| p.name.as_str()))
             .collect();
         assert_eq!(lib64, ["flask"]);
+    }
+
+    /// One site-packages directory reached as both `/usr/lib/python3.9`
+    /// and `/usr/lib64/python3.9` (one a link to the other) holds each
+    /// package once, so it is reported once, under its canonical path,
+    /// whichever spelling the probe lists first. Before, it was reported
+    /// under both spellings, every unowned package twice.
+    #[test]
+    fn pip_probe_reports_a_site_packages_reached_by_two_spellings_once() {
+        const SP: &str = "python3.9/site-packages";
+        const DIST_INFOS: [&str; 1] = ["flask-2.3.3.dist-info"];
+        for (link, target) in [("/usr/lib64", "/usr/lib"), ("/usr/lib", "/usr/lib64")] {
+            let exec = MockExecutor::new()
+                .with_dir("/usr/lib", vec!["python3.9"])
+                .with_dir("/usr/lib64", vec!["python3.9"])
+                .with_link(&format!("{link}/python3.9"), &format!("{target}/python3.9"))
+                .with_dir(&format!("{target}/python3.9"), vec!["site-packages"])
+                // The mock lists a directory only by the spelling registered.
+                .with_dir(&format!("/usr/lib/{SP}"), DIST_INFOS.to_vec())
+                .with_dir(&format!("/usr/lib64/{SP}"), DIST_INFOS.to_vec());
+
+            let mut section = NonRpmSoftwareSection::default();
+            scan_pip_packages(
+                &exec,
+                &mut section,
+                &mut Vec::new(),
+                false,
+                Some(&owned_set(&[])),
+            );
+
+            let found: Vec<(&str, Vec<&str>)> = section
+                .items
+                .iter()
+                .map(|item| {
+                    let names = item.packages.iter().map(|p| p.name.as_str()).collect();
+                    (item.path.as_str(), names)
+                })
+                .collect();
+            let canonical = format!("{}/{SP}", target.trim_start_matches('/'));
+            assert_eq!(
+                found,
+                [(canonical.as_str(), vec!["flask"])],
+                "{link} links to {target}"
+            );
+        }
     }
 
     /// RPM recorded the dist-info under one spelling of a directory the
