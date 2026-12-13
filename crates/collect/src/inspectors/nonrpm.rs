@@ -641,23 +641,39 @@ fn distinct_roots<'a>(mut roots: Vec<ScanRoot<'a>>) -> Vec<ScanRoot<'a>> {
     roots
 }
 
-/// The paths the ELF walk treats as RPM-owned: each path RPM recorded,
-/// and each one below a scan root also as spelled through its directory's
-/// canonical path. RPM records a file as packaged; with `/opt/edr` linked
-/// to `/srv/edr` and RPM recording `/opt/edr/agent`, the `/opt` walk
-/// refuses the escaping link and the `/srv` walk reaches the agent as
-/// `/srv/edr/agent`, a spelling RPM never recorded. Only the directory is
-/// resolved, once per directory and not per file, and the file's own name
-/// is kept: a link RPM recorded stays owned by its own name.
+/// A directory's identity as `stat` gives it, following links: its
+/// device and inode.
+type DirIdentity = (u64, u64);
+
+/// The identity of the directory `dir` resolves to, when it can be read.
+fn dir_identity(exec: &dyn Executor, dir: &Path) -> Option<DirIdentity> {
+    exec.file_metadata(dir)
+        .ok()
+        .filter(|meta| meta.is_directory())
+        .map(|meta| (meta.dev, meta.ino))
+}
+
+/// The paths a walk treats as RPM-owned, matched as `rpm -qf` matches
+/// them: by the path RPM recorded, or by its directory's identity (device
+/// and inode) and its own name (upstream `lib/fprint.c`). RPM records a
+/// file as packaged, and a walk can reach its directory by another
+/// spelling: a symlink either way round (`/opt/edr` linked to `/srv/edr`,
+/// RPM recording `/opt/edr/agent`, the walk reaching `/srv/edr/agent`),
+/// or a bind mount (`/srv/acme` mounted at `/opt/acme`), which no path
+/// resolution can see. Only the directory is identified, once per
+/// distinct directory and not per file, and the file's own name is kept:
+/// a link RPM recorded stays owned by its own name.
 struct OwnedPaths<'a> {
     recorded: &'a HashSet<String>,
-    via_canonical_parent: HashSet<String>,
+    /// The names RPM recorded in each directory below a scan root, by the
+    /// directory's identity.
+    by_directory: HashMap<DirIdentity, HashSet<String>>,
 }
 
 impl<'a> OwnedPaths<'a> {
-    /// Resolve the directory of every recorded path below one of `roots`
+    /// Identify the directory of every recorded path below one of `roots`
     /// (as given or canonical). The walk visits nothing else, so a path
-    /// elsewhere needs no second spelling.
+    /// elsewhere needs no identity.
     fn new(exec: &dyn Executor, recorded: &'a HashSet<String>, roots: &[ScanRoot<'_>]) -> Self {
         let prefixes: Vec<&Path> = roots
             .iter()
@@ -665,8 +681,8 @@ impl<'a> OwnedPaths<'a> {
             .flatten()
             .map(Path::new)
             .collect();
-        let mut parents: HashMap<&Path, Option<std::path::PathBuf>> = HashMap::new();
-        let mut via_canonical_parent = HashSet::new();
+        let mut identities: HashMap<&Path, Option<DirIdentity>> = HashMap::new();
+        let mut by_directory: HashMap<DirIdentity, HashSet<String>> = HashMap::new();
         for path in recorded.iter().map(Path::new) {
             if !prefixes
                 .iter()
@@ -677,36 +693,66 @@ impl<'a> OwnedPaths<'a> {
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
                 continue;
             };
-            let canonical = parents
+            let identity = *identities
                 .entry(parent)
-                .or_insert_with(|| exec.resolve_final_target(parent).ok());
-            if let Some(canonical) = canonical
-                && canonical != parent
-            {
-                via_canonical_parent.insert(canonical.join(name).to_string_lossy().into_owned());
+                .or_insert_with(|| dir_identity(exec, parent));
+            if let (Some(identity), Some(name)) = (identity, name.to_str()) {
+                by_directory
+                    .entry(identity)
+                    .or_default()
+                    .insert(name.to_string());
             }
         }
         Self {
             recorded,
-            via_canonical_parent,
+            by_directory,
         }
     }
 
-    fn contains(&self, path: &str) -> bool {
-        self.recorded.contains(path) || self.via_canonical_parent.contains(path)
+    /// Whether RPM owns the entry `name`, reached at `path` in a directory
+    /// whose identity is `dir`.
+    fn contains_entry(&self, path: &str, dir: Option<DirIdentity>, name: &str) -> bool {
+        self.recorded.contains(path)
+            || dir.is_some_and(|dir| {
+                self.by_directory
+                    .get(&dir)
+                    .is_some_and(|names| names.contains(name))
+            })
+    }
+
+    /// Whether RPM owns `path`, identifying its directory here: for a path
+    /// the walk did not list, such as where a link resolves.
+    fn contains_path(&self, exec: &dyn Executor, path: &Path) -> bool {
+        let (Some(text), Some(parent), Some(name)) = (
+            path.to_str(),
+            path.parent(),
+            path.file_name().and_then(|name| name.to_str()),
+        ) else {
+            return false;
+        };
+        self.contains_entry(text, dir_identity(exec, parent), name)
     }
 }
 
-/// Whether RPM owns the file the walk reached at `path`, by the path as
-/// walked or as it resolves. RPM records a file as packaged, and the walk
-/// can reach it another way: through a symlinked directory, or as a link
-/// to it (a venv's `bin/python3` is a link to the system interpreter).
-/// Resolving reads links and nothing else; the file is not opened.
-fn rpm_owns_walked_file(exec: &dyn Executor, owned: &OwnedPaths<'_>, path: &str) -> bool {
-    owned.contains(path)
+/// Whether RPM owns the file the walk reached as `name` at `path`, in a
+/// directory whose identity is `dir`, by the path as walked or as it
+/// resolves. RPM records a file as packaged, and the walk can reach it
+/// another way: through a symlinked or bind-mounted directory, or as a
+/// link to it (a venv's `bin/python3` is a link to the system
+/// interpreter). Resolving reads links and nothing else; the file is not
+/// opened, and the resolved path's directory is identified only when it
+/// differs from the walked path.
+fn rpm_owns_walked_file(
+    exec: &dyn Executor,
+    owned: &OwnedPaths<'_>,
+    dir: Option<DirIdentity>,
+    path: &str,
+    name: &str,
+) -> bool {
+    owned.contains_entry(path, dir, name)
         || exec
             .resolve_final_target(Path::new(path))
-            .is_ok_and(|real| real.to_str().is_some_and(|real| owned.contains(real)))
+            .is_ok_and(|real| real != Path::new(path) && owned.contains_path(exec, &real))
 }
 
 /// Recursively walk a directory tree looking for ELF binaries.
@@ -722,6 +768,8 @@ fn walk_for_elf_binaries(
     let Some(entries) = read_dir_sorted(exec, dir) else {
         return;
     };
+    // Identified once per directory, for the ownership check below.
+    let dir_id = dir_identity(exec, Path::new(dir));
 
     for entry in &entries {
         let child = child_path(dir, entry);
@@ -740,7 +788,7 @@ fn walk_for_elf_binaries(
 
         // An RPM-owned file is neither reported nor read, so this comes
         // before the magic check opens it.
-        if rpm_owns_walked_file(exec, owned, &child) {
+        if rpm_owns_walked_file(exec, owned, dir_id, &child, entry) {
             continue;
         }
 
@@ -2339,20 +2387,21 @@ fn is_rpm_owned_path(exec: &dyn Executor, path: &str) -> bool {
     result.exit_code == 0
 }
 
-/// Whether RPM owns the entry `name` the unmanaged walk reached in `dir`.
+/// Whether RPM owns the entry `name` the unmanaged walk reached at
+/// `child`, in a directory whose identity is `dir`.
 ///
-/// Matches as `rpm -qf` does: the directory may be spelled through a
-/// symlink either way round, and the entry's own name is never resolved,
-/// so a link someone made to a packaged file is not itself owned.
-/// `dir_canonical` is `dir` resolved, when that differs from `dir`.
+/// Matches as `rpm -qf` does: by the recorded path, or by the directory's
+/// identity, so the directory may be spelled through a symlink either way
+/// round or reached through a bind mount ([`OwnedPaths`]). The entry's own
+/// name is never resolved, so a link someone made to a packaged file is
+/// not itself owned.
 fn rpm_owns_unmanaged_entry(
     owned: &OwnedPaths<'_>,
-    dir_canonical: Option<&str>,
+    dir: Option<DirIdentity>,
     child: &str,
     name: &str,
 ) -> bool {
-    owned.contains(child)
-        || dir_canonical.is_some_and(|dir| owned.contains(&format!("{dir}/{name}")))
+    owned.contains_entry(child, dir, name)
 }
 
 /// Scan for unmanaged files not claimed by RPM or Tier 1 language packages.
@@ -2499,12 +2548,8 @@ fn walk_for_unmanaged(
     // The carried roots `/opt` and `/usr/local` are the base image's and
     // are never recorded.
     ownership.record_unmanaged_directory(exec, dir);
-    // Resolved once per directory, for the ownership check below.
-    let dir_canonical = exec
-        .resolve_final_target(Path::new(dir))
-        .ok()
-        .and_then(|real| real.to_str().map(str::to_string))
-        .filter(|real| real != dir);
+    // Identified once per directory, for the ownership check below.
+    let dir_id = dir_identity(exec, Path::new(dir));
 
     for entry in &entries {
         let child = format!("{}/{}", dir, entry);
@@ -2521,7 +2566,7 @@ fn walk_for_unmanaged(
             }
 
             // Layer 2: RPM-owned path exclusion.
-            if rpm_owns_unmanaged_entry(owned, dir_canonical.as_deref(), &child, entry) {
+            if rpm_owns_unmanaged_entry(owned, dir_id, &child, entry) {
                 continue;
             }
 
@@ -2606,7 +2651,7 @@ fn walk_for_unmanaged(
         }
 
         // Layer 2: RPM-owned path exclusion.
-        if rpm_owns_unmanaged_entry(owned, dir_canonical.as_deref(), &child, entry) {
+        if rpm_owns_unmanaged_entry(owned, dir_id, &child, entry) {
             continue;
         }
 
@@ -3536,6 +3581,54 @@ mod tests {
                         exec.command_log()
                     );
                 }
+            }
+        }
+    }
+
+    /// `/srv/edr` is bind-mounted at `/opt/edr`: one directory under two
+    /// spellings, with no link to resolve. As `rpm -qf` does, ownership
+    /// matches by the directory's device and inode, so the agent is not
+    /// opened under either spelling, whichever one RPM recorded, and the
+    /// unowned file beside it is still classified.
+    #[test]
+    fn elf_walk_skips_an_rpm_owned_file_under_a_bind_mounted_directory() {
+        const BIND_MOUNT_ID: u64 = 2;
+        let roots = ["/opt".to_string(), "/srv".to_string()];
+        for owned in ["/opt/edr/agent", "/srv/edr/agent"] {
+            let exec = MockExecutor::new()
+                .with_dir("/opt", vec!["edr"])
+                .with_dir("/opt/edr", vec!["agent", "tool"])
+                .with_bind_mount("/opt/edr", "/srv/edr", BIND_MOUNT_ID)
+                .with_file_bytes("/opt/edr/agent", ELF_HEAD)
+                .with_file_bytes("/opt/edr/tool", ELF_HEAD)
+                .with_dir("/srv", vec!["edr"])
+                .with_dir("/srv/edr", vec!["agent", "tool"])
+                .with_file_bytes("/srv/edr/agent", ELF_HEAD)
+                .with_file_bytes("/srv/edr/tool", ELF_HEAD)
+                .with_command_prefix("readelf -S /", ok(readelf_c_fixture()));
+            let mut section = NonRpmSoftwareSection::default();
+
+            scan_dirs(
+                &exec,
+                &mut section,
+                &HashSet::from([owned.to_string()]),
+                false,
+                &roots,
+            );
+
+            let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+            assert!(
+                paths.contains(&"opt/edr/tool"),
+                "RPM records {owned}: {paths:?}"
+            );
+            for path in ["/opt/edr/agent", "/srv/edr/agent"] {
+                assert!(
+                    !touched(&exec, path),
+                    "RPM records {owned}, and {path} was read or named in a command: \
+                     {:?} {:?}",
+                    exec.read_log(),
+                    exec.command_log()
+                );
             }
         }
     }
@@ -6550,7 +6643,7 @@ mod tests {
             &mut section,
             &OwnedPaths {
                 recorded: &HashSet::new(),
-                via_canonical_parent: HashSet::new(),
+                by_directory: HashMap::new(),
             },
             true,
             "/opt",
@@ -6599,7 +6692,7 @@ mod tests {
             &mut section,
             &OwnedPaths {
                 recorded: &HashSet::new(),
-                via_canonical_parent: HashSet::new(),
+                by_directory: HashMap::new(),
             },
             true,
             "/opt",

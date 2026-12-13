@@ -835,3 +835,44 @@ fn tier2_walk_reports_a_path_rpm_lists_but_never_installed() {
     let paths: Vec<&str> = result.items.iter().map(|i| i.path.as_str()).collect();
     assert_eq!(paths, vec!["/opt/acme/app.conf"]);
 }
+
+/// `/srv/acme` is bind-mounted at `/opt/acme`: one directory under two
+/// spellings, with no link to resolve. As `rpm -qf` does, ownership
+/// matches by the directory's device and inode and the entry's own name,
+/// so the packaged agent is reported under neither spelling, whichever
+/// one RPM recorded, while the unowned file beside it is reported.
+#[test]
+fn tier2_ownership_matches_through_a_directory_bind_mount() {
+    const BIND_MOUNT_ID: u64 = 2;
+    for recorded in ["/srv/acme/agent", "/opt/acme/agent"] {
+        let exec = base_mock()
+            .with_dir("/opt", vec!["acme"])
+            .with_dir("/opt/acme", vec!["agent", "mine"])
+            .with_bind_mount("/opt/acme", "/srv/acme", BIND_MOUNT_ID)
+            .with_file("/opt/acme/agent", "agent\n")
+            .with_file("/opt/acme/mine", "mine\n")
+            .with_dir("/srv", vec!["acme"])
+            .with_dir("/srv/acme", vec!["agent", "mine"])
+            .with_file("/srv/acme/agent", "agent\n")
+            .with_file("/srv/acme/mine", "mine\n")
+            .with_command(OWNED_SET_QUERY, owned_set(&[recorded]));
+
+        let result = scan_unmanaged_files(
+            &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            &[],
+            &[],
+            &mut Vec::new(),
+        );
+
+        let paths: Vec<&str> = result.items.iter().map(|i| i.path.as_str()).collect();
+        assert!(
+            paths.contains(&"/opt/acme/mine"),
+            "RPM records {recorded}: {paths:?}"
+        );
+        assert!(
+            !paths.iter().any(|p| p.ends_with("/agent")),
+            "RPM records {recorded}: {paths:?}"
+        );
+    }
+}
