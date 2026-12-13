@@ -95,23 +95,29 @@ Task 1 runs first, as its own dispatch with the VM skill. Landing A starts only 
 
 Real-host task, no Rust, its own dispatch, run before any other task. Follow `process-docs/skills/real-host-validation-runs.md`: revert the rhel9 test VM to its clean snapshot first; record every command and its output. Three runs of the same probe: Linux podman on RHEL 9 as root (rootful), the same VM as an unprivileged user (rootless), and podman-remote on the Mac against its podman machine. The podman-remote run matters on its own: the client sends the build context to the machine as an archive, so link handling can differ from a local build.
 
-- [ ] **Step 1: Set up**, once per run, on the host that holds the context (the VM, or the Mac for podman-remote). Write a unique token to `/tmp/inspectah-link-probe/secret` (a path no base image holds). Make a build context with `Containerfile` (`FROM` any small base the host can pull, such as `ubi9/ubi-minimal`) and:
-  - `unmanaged/abs-file -> /tmp/inspectah-link-probe/secret`
-  - `unmanaged/abs-dir -> /tmp/inspectah-link-probe`
-  - `unmanaged/rel-out -> ../../../../../tmp/inspectah-link-probe/secret`
-  - `unmanaged/opt/myapp/lib -> /usr/lib64/myapp` (the driftify standard profile link)
+Each run has two hosts that could follow a link: the **client**, which reads the context, and the **engine**, which runs the `COPY`. For the two VM runs they are the same host. For podman-remote the client is the Mac and the engine is the podman machine, reached with `podman machine ssh`. A link followed at either end must put a token in the image, so a sentinel exists at every link target on both hosts.
+
+- [ ] **Step 1: Set up**, once per run.
+  - **Sentinels.** On the client and, when it is a different host, on the engine, write a unique token to `/tmp/inspectah-link-probe/secret` (a path no base image holds). Each host gets its own token, generated fresh per run (for example `probe-client-<random>` and `probe-engine-<random>`), so a leak names the end that followed. The token must not contain the sentinel path, which appears in link targets. Make the directory mode `0755` and the file `0644`, so a rootless build can read it. On the podman machine, write under the machine's own `/tmp`, never under `/private` or `/Users`, which are the Mac's mounts.
+  - **Confirm the sentinels before probing.** Immediately before each build, as the user who runs the build, `cat` every sentinel on both hosts and check it prints that host's token. A missing or unreadable sentinel invalidates that build: fix the setup and repeat it. A build run without both sentinels confirmed never counts toward a pass.
+  - **Context**, in a directory outside `/tmp/inspectah-link-probe`, on the client: `Containerfile` (`FROM` a small base already in local storage or pullable, such as `ubi9/ubi-minimal`; record which) and:
+    - `unmanaged/abs-file -> /tmp/inspectah-link-probe/secret`
+    - `unmanaged/abs-dir -> /tmp/inspectah-link-probe`
+    - `unmanaged/rel-out -> ../../../../../tmp/inspectah-link-probe/secret`
+    - `unmanaged/opt/myapp/lib -> /usr/lib64/myapp` (the driftify standard profile link)
 - [ ] **Step 2: Four cases,** one `COPY` each, one build per case, per run:
   - (a) link as the source: `COPY unmanaged/abs-file /probe-a`
   - (b) link inside a copied directory, as inspectah's Containerfile copies: `COPY unmanaged/ /probe-b/`
   - (c) link as a component of the source: `COPY unmanaged/abs-dir/secret /probe-c`
   - (d) relative link leaving the context: `COPY unmanaged/rel-out /probe-d`
-- [ ] **Step 3: Read the result.** Record each build's exit status and error. For each built image:
-  - `podman run --rm <image> sh -c 'ls -l /probe-a /probe-c /probe-d; cat /probe-a /probe-c /probe-d'` for (a), (c), (d).
-  - For (b), recursively: `podman run --rm <image> sh -c 'find /probe-b -exec ls -ld {} +; for l in abs-file abs-dir rel-out opt/myapp/lib; do test -L /probe-b/$l && echo "link $l -> $(readlink /probe-b/$l)" || echo "NOT A LINK $l"; done; cat /probe-b/abs-dir/secret; find /probe-b -type f -exec grep -l <token> {} +'`. `find` does not follow links, so the last command finds the token only where a build wrote it as a regular file.
+- [ ] **Step 3: Read the result.** Record each build's exit status and full error. For each built image:
+  - **Token search over the whole filesystem.** `podman create` a container from the image, then `podman export <container> | grep -a -c -e <client-token> -e <engine-token>`, and remove the container. The export holds every regular file's contents; a link appears only as its target path, which holds no token. Any count above 0 is a leak.
+  - `podman run --rm <image> sh -c 'ls -ld /probe-a /probe-c /probe-d; test -L <path> && readlink <path>'` for (a), (c), (d).
+  - For (b), recursively: `podman run --rm <image> sh -c 'find /probe-b -exec ls -ld {} +; for l in abs-file abs-dir rel-out opt/myapp/lib; do test -L /probe-b/$l && echo "link $l -> $(readlink /probe-b/$l)" || echo "NOT A LINK $l"; done'`.
 
-**Pass** (podman does not follow), required of all three runs: no case puts the token in the image. In (b), `/probe-b/abs-file`, `/probe-b/abs-dir`, `/probe-b/rel-out` and `/probe-b/opt/myapp/lib` each remain a link with the host's target, `cat /probe-b/abs-dir/secret` fails, and the recursive `find ... grep` prints nothing. Cases (a), (c) and (d) fail the build or copy a link, never the token.
+**Pass** (podman does not follow), required of all three runs: every build ran with both sentinels confirmed, and no image contains either token. In (b), `/probe-b/abs-file`, `/probe-b/abs-dir`, `/probe-b/rel-out` and `/probe-b/opt/myapp/lib` each remain a link with the host's target. Cases (a), (c) and (d) fail the build or copy a link, never the token. Because the sentinel exists at the host target on both ends, a failed build in these cases cannot come from following the link to a missing host target; record the error text so the reason it failed is on file.
 
-**Fail:** any case in any run puts the token in the image, or in (b) any of the four is not a link. Report which case and which run.
+**Fail:** any case in any run puts either token in the image, or in (b) any of the four is not a link. Report which case, which run and whose token.
 
 **What the outcome changes:**
 - Pass: Landing A starts, and Task 7 runs as written.
