@@ -4,7 +4,7 @@ inspectah is designed to work on both EL8 and EL9+ systems. This document captur
 
 ## RPM Database Format
 
-`rpm` query output is stable across EL8 and EL9 and requires no version-specific guards. `rpm_ownership.rs` reads owned paths with `--qf '[%{FILENAMES}\n]'`, which works identically on both.
+`rpm` query output is stable across EL8 and EL9 and requires no version-specific guards. `rpm_ownership.rs` reads owned paths with `--qf '[%{FILESTATES} %{FILENAMES}\n]'`, which works identically on both.
 
 It previously parsed `rpm -qa --dump` positionally, and that was a correctness bug on every platform, not a compatibility one — see [rpm-output-field-parsing](rpm-output-field-parsing.md). Do not reintroduce whitespace-splitting of rpm output here on the grounds that the field layout is stable. The layout is stable; the paths are not delimiter-free.
 

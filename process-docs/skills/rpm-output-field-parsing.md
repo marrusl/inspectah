@@ -5,16 +5,21 @@ parser that recovers a path by splitting a line on whitespace is wrong,
 including "take the first field," which looks safe because the path
 comes first.
 
-Ask `rpm` for one value per line instead:
+Ask `rpm` for the path last on its own line, after only values that
+cannot hold a space:
 
 ```rust
 // crates/collect/src/rpm_ownership.rs
-const OWNED_PATHS_QUERY_FORMAT: &str = "[%{FILENAMES}\\n]";
+const OWNED_PATHS_QUERY_FORMAT: &str = "[%{FILESTATES} %{FILENAMES}\\n]";
 exec.run("rpm", &["--query", "--all", "--qf", OWNED_PATHS_QUERY_FORMAT]);
 ```
 
-The whole line is then the path. Do not `trim()` it either: leading and
-trailing spaces are legal in a path.
+The numeric file state has no space in it, so the line splits once, at
+its first space, and the rest is the path. Do not `trim()` it or split it
+further: leading and trailing spaces are legal in a path. Do not use the
+`fstate` formatter here: `not installed` and `net shared` contain a
+space. Why the state is read at all: see
+[rpm-ownership-vs-name-heuristic](rpm-ownership-vs-name-heuristic.md).
 
 ## Why positional parsing of `--dump` cannot be fixed
 
@@ -500,8 +505,8 @@ carried none of the `d`, `l`, `r` or trailing-space files.
 - `crates/collect/src/inspectors/rpm/modules.rs`: `parse_rpm_va`, the
   `rpm -Va` line layout
 - `crates/collect/src/rpm_ownership.rs`: `try_build_rpm_owned_set`, consumed
-  by the `/usr` walk (`inspectors/nonrpm.rs`) and by `/var` directory
-  backing analysis (`inspectors/storage.rs`)
+  by the ELF walk and both unmanaged walks (`inspectors/nonrpm.rs`) and by
+  `/var` directory backing analysis (`inspectors/storage.rs`)
 
 ## Not affected
 

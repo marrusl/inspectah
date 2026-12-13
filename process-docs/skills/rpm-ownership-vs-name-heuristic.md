@@ -39,24 +39,41 @@ and passes it down. Its rules:
 - **Check before any read.** The ownership test runs before the magic
   check, so an RPM-owned file is never opened, and `readelf` and
   `strings` never run on it. EDR agents under `/opt` object to being read.
+- **Only installed file states count.** `%{FILENAMES}` alone lists every
+  path a package declares, including ones it never wrote. The query is
+  `[%{FILESTATES} %{FILENAMES}\n]` and the set keeps a path only in state
+  normal (0) or net shared (3), the states `rpm -qf` keeps
+  (`RPMFILE_IS_INSTALLED` in `rpmdbFindByFile`, upstream `lib/rpmdb.c`,
+  RPM 4.16 and 4.19). Not installed (2: `--excludepath`,
+  `--excludedocs`, `%_install_langs`, an unshared `%_netshared_path`),
+  replaced (1), wrong color (4) and a missing state array (`(none)`) are
+  left out: a file someone created at an excluded path is theirs, and a
+  replaced or wrong-color path stays owned through the package that lists
+  it as normal. The state is numeric so the line splits at its first
+  space; the `fstate` names `not installed` and `net shared` contain one.
 - **Match the path as walked or as it resolves.** RPM records a file as
   packaged; the walk can reach it through a symlinked directory or as a
   link to it (a venv's `bin/python3` links to the RPM-owned system
   interpreter). `resolve_final_target` reads links only and opens nothing.
-- **Resolve RPM's directories, not its files.** Resolving the walked path
-  fixes only the walked side; RPM's paths stay as recorded. With
-  `/opt/edr` linked to `/srv/edr` and RPM recording `/opt/edr/agent`, the
-  `/opt` walk refuses the escaping link and the `/srv` walk reaches
-  `/srv/edr/agent`. So `OwnedPaths` also holds each recorded path below
-  any supplied scan root (as given or canonical) spelled through its
-  directory's canonical path, resolving each distinct directory once. A stat per owned
-  file would cost far more, and the final component is never resolved, so
-  a link RPM recorded stays owned by its own name. A stock RHEL 9 host
-  owns little below the default roots (the `filesystem` package's
-  `/usr/local` tree), so this is a handful of resolutions; `--scan-path /`
-  resolves every owned directory. Still uncovered: a path RPM recorded
-  outside every scan root whose directory is a link into one
-  (`/usr/lib/acme` linked to `/opt/acme`, RPM recording
+  The resolved path's directory is identified (below) only when the
+  resolved path differs from the walked one.
+- **Match RPM's directories by identity, not spelling.** `rpm -qf`
+  compares a path's directory by device and inode, plus the file's own
+  name (upstream `lib/fprint.c`). So `OwnedPaths` keys each recorded path
+  below any supplied scan root (as given or canonical) by its directory's
+  `(dev, ino)` from `file_metadata` and its name, stat'ing each distinct
+  directory once, and the walk identifies each directory it lists once.
+  That matches a directory reached through a symlink either way round
+  (`/opt/edr` linked to `/srv/edr`, RPM recording `/opt/edr/agent`, the
+  `/srv` walk reaching `/srv/edr/agent`) and through a bind mount
+  (`/srv/acme` mounted at `/opt/acme`), which no path resolution sees. A
+  stat per owned file would cost far more, and the final component is
+  never resolved, so a link RPM recorded stays owned by its own name. A
+  stock RHEL 9 host owns little below the default roots (the `filesystem`
+  package's `/usr/local` tree), so this is a handful of stats;
+  `--scan-path /` stats every owned directory. Still uncovered: a path RPM
+  recorded outside every scan root whose directory is a link or bind
+  mount into one (`/usr/lib/acme` linked to `/opt/acme`, RPM recording
   `/usr/lib/acme/agent`, root `/opt`). The walk reads it as
   `/opt/acme/agent`.
 - **One visited set for every root, one spelling per root.** The walk
@@ -90,20 +107,27 @@ prints the not-owned message for any NULL iterator (upstream
 `lib/query.cc`, `RPMQV_PATH`). Parsing the message does not separate the
 two. `rpm --query --all` returns 1 on the same failure, so the owned set
 does. That is why the unmanaged walk of `/opt`, `/srv` and `/usr/local`
-reads the owned set, not `rpm -qf` per file. Its matching follows
-`rpm -qf`, which compares directories by inode: an entry is owned when
-RPM recorded it as walked, or with its directory spelled through a
-symlink either way round (`OwnedPaths` for a recorded spelling through a
-link, the walked directory's canonical path for the reverse). Unlike the
-ELF walk it never resolves the entry's own name, because it carries
-links as links: a link someone made to a packaged file is not packaged.
-It shares the ELF walk's uncovered case, and also misses a path a
-package declares only as a file `Provides`, which `rpm -qf` would match.
+reads the owned set, not `rpm -qf` per file. For an entry under those
+roots the set answers as `rpm -qf` does on both of its rules: file state
+(normal or net shared only) and directory identity plus name, through
+the same `OwnedPaths` as the ELF walk. Unlike the ELF walk it never
+resolves the entry's own name, because it carries links as links: a
+link someone made to a packaged file is not packaged. Where it still
+differs from `rpm -qf`: the ELF walk's uncovered case above, and a path
+a package declares only as a file `Provides`, which `rpm -qf` would
+match and the set does not hold.
 
-The `/usr` walk reads the filesystem with walkdir, not the executor, so
-it runs only when the executor can list `/usr`. On a host the two agree;
-a test mock that registers no `/usr` keeps the walk off the test
-machine's own `/usr`.
+The `/usr` walk and storage `/var` backing read the same set, so the
+file-state rule applies to them, but they look paths up by spelling
+only: the recorded path, plus the `/usr` form of a pre-usrmerge path
+(`rpm-output-field-parsing`). Neither matches by directory identity, so
+a `/usr` or `/var` directory reached through a bind mount or a link RPM
+did not record is not matched as `rpm -qf` would.
+
+The `/usr` walk lists and stats through the executor, as the Tier 2
+walk does, classifying each entry with `lstat` so links are checked by
+their own path and never followed. A test mock is the only `/usr` it can
+reach.
 
 The inspector does not read ownership from `RpmState` because its
 `owned_paths` holds only `/etc` (above). That is the whole reason behind
