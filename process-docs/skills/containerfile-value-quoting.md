@@ -57,19 +57,30 @@ do not; see the last item below.
 
 `escape_comment_text()` escapes, in `\u{...}` form, every line
 terminator, every control but tab, and the invisible format characters
-`is_invisible_format()` lists: U+00AD, U+061C, U+200B to U+200F, U+202A
-to U+202E, U+2060 to U+2064, U+2066 to U+2069 and U+FEFF. Those cannot
-end a comment, but bidi overrides and isolates reorder the text an
-editor or terminal shows and zero-width characters hide it, so a
+`is_invisible_format()` lists: U+00AD, U+061C, U+200B, U+200E, U+200F,
+U+202A to U+202E, U+2060 to U+2064, U+2066 to U+2069 and U+FEFF. Those
+cannot end a comment, but bidi overrides and isolates reorder the text
+an editor or terminal shows and the zero-width space hides it, so a
 reviewer could read a comment that differs from what it holds. The list
 is explicit, not all of category Cf, because `std` has no category test;
-add a character there, not at a site. `comment_escape_test.rs` drives
-every row with one character from each end of each range as well as
-every terminator; a row whose own comment is a refusal of a terminator
+add a character there, not at a site.
+
+The zero-width non-joiner U+200C and joiner U+200D pass through
+unescaped (Mark Russell, 2026-12-13): Persian and Indic text needs them
+to choose letter forms, emoji sequences are joined by them, and neither
+can reorder text, so escaping them garbles real names for no gain.
+
+`comment_escape_test.rs` drives every row with every listed character,
+every terminator, and text that needs a joiner (a Persian word, a
+Devanagari half form, an emoji ZWJ sequence), which must reach a
+comment as it is. A row whose own comment is a refusal of a terminator
 gets no refusal for a format character, so that check accepts any
-comment carrying the escaped value. Format characters in an instruction
-value are not refused: a quoted language-package path carries a bidi
-override raw into its `RUN` and `COPY` lines.
+comment carrying the escaped value. The tuned profile refusal writes its
+value in Rust's `{:?}` form, which escapes the joiners at the site, so
+that row (`DEBUG_QUOTED_ROWS`) expects the `{:?}` form instead. Format
+characters in an instruction value are not refused: a quoted
+language-package path carries a bidi override raw into its `RUN` and
+`COPY` lines.
 
 Per-site escaping was the rule until 2026-11-10 and it kept failing: a
 sweep after the `# Omitted:` fix found raw values in more than twenty

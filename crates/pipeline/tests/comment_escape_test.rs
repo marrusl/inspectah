@@ -7,9 +7,10 @@
 //! every terminator in `LINE_TERMINATORS` and for CRLF, renders the whole
 //! file, and checks the result split on every terminator: the payload is
 //! present, it never opens a line, and every line holding it is a comment.
-//! Each row is also driven with the invisible format characters (bidi
-//! controls, zero-width characters), which must reach the comment in
-//! escaped form, never raw.
+//! Each row is also driven with every invisible format character the
+//! escaper lists (bidi controls, zero-width characters), which must reach
+//! the comment in escaped form, never raw, and with text that needs the
+//! zero-width joiner or non-joiner, which must reach it as it is.
 //! One field per row, because a fixture that poisons two fields only
 //! reaches the first one the renderer refuses.
 
@@ -96,12 +97,29 @@ fn escape_failure(comment: &str, output: &str) -> Option<String> {
     None
 }
 
-/// Invisible format characters: one from each end of every range the
-/// comment escaper lists. None ends a line; each reorders or hides text
-/// when a person reads the file.
+/// Every invisible format character the comment escaper lists. None
+/// ends a line; each reorders or hides text when a person reads the file.
 const FORMAT_CHARS: &[char] = &[
-    '\u{ad}', '\u{61c}', '\u{200b}', '\u{200f}', '\u{202a}', '\u{202e}', '\u{2060}', '\u{2064}',
-    '\u{2066}', '\u{2069}', '\u{feff}',
+    '\u{ad}', '\u{61c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}',
+    '\u{202d}', '\u{202e}', '\u{2060}', '\u{2061}', '\u{2062}', '\u{2063}', '\u{2064}', '\u{2066}',
+    '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
+];
+
+/// The zero-width non-joiner and joiner, which the escaper leaves as they
+/// are: they choose letter forms in Persian and Indic scripts and join
+/// emoji sequences, and cannot reorder text.
+const JOINERS: &[char] = &['\u{200c}', '\u{200d}'];
+
+/// Text that needs a joiner: each joiner alone, a Persian word with a
+/// non-joiner ("mi-khaham", I want), a Devanagari half form whose joiner
+/// follows the virama, a combining mark, and an emoji ZWJ sequence
+/// (woman technologist).
+const JOINER_TEXTS: &[&str] = &[
+    "\u{200c}",
+    "\u{200d}",
+    "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+    "\u{915}\u{94d}\u{200d}\u{937}",
+    "\u{1f469}\u{200d}\u{1f4bb}",
 ];
 
 /// Why `output` fails for a value carrying the format character `c`, or
@@ -125,8 +143,44 @@ fn format_failure(output: &str, c: char) -> Option<String> {
         .map(|l| format!("a comment holds the raw character: {l:?}"))
 }
 
-/// Run every row for every separator and every format character, and
-/// report all the failures at once.
+/// Rows whose site writes the refused value in Rust's `{:?}` form, which
+/// escapes the joiners itself; the comment escaper leaves that text alone.
+const DEBUG_QUOTED_ROWS: &[&str] = &["tuned profile"];
+
+/// Why `output` fails for row `field` and a value carrying `text`, which
+/// holds a joiner, or `None` when a comment shows the value as the site
+/// wrote it: as it is, or in `{:?}` form for a [`DEBUG_QUOTED_ROWS`] row.
+/// Outside those rows no line may show a joiner escaped.
+fn joiner_failure(field: &str, output: &str, text: &str) -> Option<String> {
+    let value = format!("x{text}{PAYLOAD}");
+    let debug_quoted = DEBUG_QUOTED_ROWS.contains(&field);
+    let shown = if debug_quoted {
+        format!("{value:?}")
+    } else {
+        value
+    };
+    let lines: Vec<&str> = output.split('\n').map(str::trim_start).collect();
+    if !lines
+        .iter()
+        .any(|l| l.starts_with('#') && l.contains(&shown))
+    {
+        return Some(format!("no comment line carries {shown:?}"));
+    }
+    if debug_quoted {
+        return None;
+    }
+    let escaped: Vec<String> = JOINERS
+        .iter()
+        .map(|c| c.escape_unicode().to_string())
+        .collect();
+    lines
+        .iter()
+        .find(|l| escaped.iter().any(|e| l.contains(e.as_str())))
+        .map(|l| format!("a line holds an escaped joiner: {l:?}"))
+}
+
+/// Run every row for every separator, every format character and every
+/// joiner text, and report all the failures at once.
 fn check_rows(rows: &[Row]) {
     let mut failures = Vec::new();
     for row in rows {
@@ -140,6 +194,12 @@ fn check_rows(rows: &[Row]) {
             let output = (row.render)(&hostile(&c.to_string()));
             if let Some(why) = format_failure(&output, c) {
                 failures.push(format!("{} ({c:?}): {why}\n{output}", row.field));
+            }
+        }
+        for text in JOINER_TEXTS {
+            let output = (row.render)(&hostile(text));
+            if let Some(why) = joiner_failure(row.field, &output, text) {
+                failures.push(format!("{} ({text:?}): {why}\n{output}", row.field));
             }
         }
     }
@@ -711,14 +771,19 @@ fn var_fragment_comments_keep_every_hostile_value_inside_the_comment() {
 // Flatpak provisioning unit
 // ---------------------------------------------------------------------------
 
-/// The remote comment in the generated unit stays one line, and shows a
-/// format character escaped. Only that line is checked: the same remote
-/// name also reaches the unit's `ExecStart` directive, which is not a
-/// comment site.
+/// The remote comment in the generated unit stays one line, shows a
+/// format character escaped and a joiner as it is. Only that line is
+/// checked: the same remote name also reaches the unit's `ExecStart`
+/// directive, which is not a comment site.
 #[test]
 fn flatpak_unit_remote_comment_keeps_a_hostile_remote_inside_the_comment() {
     let format_chars = FORMAT_CHARS.iter().map(char::to_string);
-    for sep in separators().into_iter().chain(format_chars) {
+    let joiner_texts = JOINER_TEXTS.iter().map(|t| t.to_string());
+    for sep in separators()
+        .into_iter()
+        .chain(format_chars)
+        .chain(joiner_texts)
+    {
         let remote = hostile(&sep);
         let mut snap = InspectionSnapshot::new();
         snap.containers = Some(ContainerSection {
@@ -751,5 +816,12 @@ fn flatpak_unit_remote_comment_keeps_a_hostile_remote_inside_the_comment() {
             "{sep:?}: the comment holds a raw format character: {:?}",
             comments[0]
         );
+        if JOINER_TEXTS.contains(&sep.as_str()) {
+            assert!(
+                comments[0].contains(&remote),
+                "{sep:?}: the comment does not show the joiner text as it is: {:?}",
+                comments[0]
+            );
+        }
     }
 }
