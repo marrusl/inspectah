@@ -9,7 +9,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::comment::LINE_TERMINATORS;
+use super::comment::needs_escape;
 use super::fleet_notices::AccountComment;
 use super::language_packages::sanitize_for_comment;
 use super::ownership::{AccountPlan, Namespace, base_holds, base_ships_package, created_elsewhere};
@@ -666,10 +666,14 @@ fn useradd_refusal(u: &serde_json::Value) -> Option<&'static str> {
 /// kickstart and Containerfile prove them, and only the SSH key relies on
 /// this escaping alone: a key holds spaces and is carried as it is.
 ///
-/// `"` and `\` get a backslash, and every control character and line
-/// terminator is written as a `\uXXXX` escape. U+0085, U+2028 and
-/// U+2029 are legal raw in a TOML string, but an editor may break the
-/// line there, so they are escaped too.
+/// `"` and `\` get a backslash, and every control character, tab
+/// included, and every other character `comment::needs_escape` lists is
+/// written as a `\uXXXX` escape. U+0085, U+2028 and U+2029 are legal raw
+/// in a TOML string, but an editor may break the line there, so they are
+/// escaped too, and so are the bidi and invisible format characters,
+/// which would make the value read differently from what it holds. The
+/// escape is lossless: the parsed string is the value. The zero-width
+/// joiner and non-joiner are kept, as in comments.
 pub(super) fn toml_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -677,7 +681,9 @@ pub(super) fn toml_string(s: &str) -> String {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
-            c if c.is_control() || LINE_TERMINATORS.contains(&c) => {
+            c if c.is_control() || needs_escape(c) => {
+                // Every such character is in the Basic Multilingual
+                // Plane, so four digits hold it.
                 out.push_str(&format!("\\u{:04X}", c as u32))
             }
             c => out.push(c),

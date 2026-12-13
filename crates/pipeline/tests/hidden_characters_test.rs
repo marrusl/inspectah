@@ -27,12 +27,14 @@ use inspectah_core::types::nonrpm::{
     NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
 };
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+use inspectah_core::types::users::UserGroupSection;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::warnings::Warning;
 use inspectah_core::util::METHOD_PYTHON_VENV;
 use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::containerfile::{hidden_character_warnings, render_containerfile};
 use inspectah_pipeline::render::report::render_report;
+use inspectah_pipeline::render::users::render_blueprint_toml;
 
 /// The start of the note the renderer writes above an affected
 /// instruction.
@@ -371,5 +373,62 @@ fn the_report_filter_data_holds_hidden_characters_escaped() {
         assert!(json.contains(&escaped), "{c:?}: no {escaped} in {json}");
         let data: serde_json::Value = serde_json::from_str(json).expect("valid JSON");
         assert_eq!(data["packages"][0]["name"], name, "{c:?}: the data changed");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Blueprint TOML
+// ---------------------------------------------------------------------------
+
+fn with_ssh_key(key: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![serde_json::json!({
+            "name": "alice",
+            "uid": 1001,
+            "gid": 1001,
+            "home": "/home/alice",
+            "shell": "/bin/bash",
+            "include": true,
+            "ssh_keys": [key],
+        })],
+        ..Default::default()
+    });
+    snap
+}
+
+/// The `key` value of the blueprint's first user.
+fn blueprint_key(toml_text: &str) -> String {
+    let doc: toml::Value = toml::from_str(toml_text).expect("the blueprint parses");
+    doc["customizations"]["user"][0]["key"]
+        .as_str()
+        .expect("a key")
+        .to_string()
+}
+
+/// The blueprint writes a hidden character in a key as a TOML `\uXXXX`
+/// escape, never raw, and the key reads back unchanged; joiner text is
+/// written as it is.
+#[test]
+fn the_blueprint_escapes_hidden_characters_losslessly() {
+    for &c in HIDDEN {
+        let key = format!("ssh-ed25519 AAAA alice{c}@host");
+        let toml_text = render_blueprint_toml(&with_ssh_key(&key));
+        let escaped = format!("alice\\u{:04X}@host", u32::from(c));
+        assert!(
+            !toml_text.contains(c),
+            "{c:?}: raw in the blueprint\n{toml_text}"
+        );
+        assert!(
+            toml_text.contains(&escaped),
+            "{c:?}: no {escaped}\n{toml_text}"
+        );
+        assert_eq!(blueprint_key(&toml_text), key, "{c:?}: the key changed");
+    }
+    for text in JOINER_TEXTS {
+        let key = format!("ssh-ed25519 AAAA {text}@host");
+        let toml_text = render_blueprint_toml(&with_ssh_key(&key));
+        assert!(toml_text.contains(&key), "{text:?}: changed\n{toml_text}");
+        assert_eq!(blueprint_key(&toml_text), key, "{text:?}");
     }
 }

@@ -79,8 +79,10 @@ a leading `-` is legitimate.
   file.
 - **Escape with a serializer** where the format defines escaping and the
   value should survive intact: TOML basic strings. `toml_string` escapes
-  `"`, `\` and every control and line terminator as `\uXXXX`, so the
-  value round-trips through a TOML parser unchanged. Escaping keeps the
+  `"`, `\` and every control and every other `comment::needs_escape`
+  character (line terminators, bidi and invisible format characters, not
+  the joiners) as `\uXXXX`, so the value round-trips through a TOML
+  parser unchanged and cannot read differently from what it holds. Escaping keeps the
   file whole and says nothing about what its consumer does with the value,
   so a value another output proves (the blueprint's account names, home,
   shell and hash) is proved here too before it is escaped.
