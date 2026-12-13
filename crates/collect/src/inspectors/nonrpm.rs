@@ -2435,17 +2435,9 @@ pub fn scan_unmanaged_files(
     // shallowest unowned ancestors. It honors the same user and Tier 1
     // exclusions as the walk above.
     let usr_entries = match &rpm_owned {
-        // The walk reads the filesystem itself, not through `exec`, so it
-        // runs only on a /usr that `exec` can list. On a host the two
-        // agree; an executor that presents no /usr, as a test mock does,
-        // does not send the walk to the machine's own /usr.
-        Some(_) if exec.read_dir(&Path::new(HOST_FS_ROOT).join("usr")).is_err() => Vec::new(),
-        Some(rpm_owned) => walk_usr_for_unmanaged(
-            Path::new(HOST_FS_ROOT),
-            rpm_owned,
-            exclude_paths,
-            language_env_paths,
-        ),
+        Some(rpm_owned) => {
+            walk_usr_for_unmanaged(exec, rpm_owned, exclude_paths, language_env_paths)
+        }
         None => {
             warnings.push(Warning {
                 inspector: "unmanaged_files".to_string(),
@@ -2696,9 +2688,8 @@ const USR_PRUNE_DIRS: &[&str] = &[
     "/usr/lib/.build-id/",
 ];
 
-/// Filesystem root the /usr walk runs under on a real host. Tests pass a
-/// temporary directory instead, so the walk can run against a fixture tree.
-const HOST_FS_ROOT: &str = "/";
+/// The directory the /usr walk starts at.
+const USR_DIR: &str = "/usr";
 
 /// The /usr directory, as a prefix, for deciding which Tier 2 scan roots
 /// the /usr walk would otherwise reach.
@@ -2721,85 +2712,84 @@ fn is_pruned_file(path: &str) -> bool {
         .any(|pat| path.ends_with(pat) || path.contains(pat))
 }
 
-/// Walk /usr using `walkdir` and diff against the RPM-owned set to find
+/// Walk /usr through `exec` and diff against the RPM-owned set to find
 /// unmanaged files, then collapse them to their shallowest unowned ancestor.
 ///
 /// Key rules:
-/// - `follow_links(false)`: check the symlink's own path against the RPM
-///   set, NOT the resolved target. A symlink at `/usr/bin/custom-link`
-///   pointing to RPM-owned `/usr/bin/bash` is still unmanaged if the
-///   symlink path itself is not RPM-owned.
-/// - Prune directories are filtered at the walker level for efficiency.
+/// - Every listing and stat goes through `exec`, as the Tier 2 walk's do,
+///   so the walk sees the host the executor presents, and a test mock
+///   never sends it to the test machine's own /usr.
+/// - Entries are classified with `lstat` and links are never followed:
+///   check the symlink's own path against the RPM set, NOT the resolved
+///   target. A symlink at `/usr/bin/custom-link` pointing to RPM-owned
+///   `/usr/bin/bash` is still unmanaged if the symlink path itself is not
+///   RPM-owned.
+/// - Prune directories are skipped before they are listed.
 /// - Every `UNMANAGED_SCAN_ROOTS` entry under /usr (today `/usr/local`) is
 ///   pruned: the Tier 2 walk owns it, and reporting it here too would give
 ///   the same file two COPY lines and two independent toggles.
 /// - `exclude_paths` and `language_env_paths` are honored with the same
 ///   path-containment match (`path_is_within`) the Tier 2 walk uses.
-/// - File metadata (size) is read from `walkdir::DirEntry::metadata()`.
-///
-/// `fs_root` is where the host filesystem is mounted (`HOST_FS_ROOT` on a
-/// real scan). Every comparison uses the host-absolute path, with
-/// `fs_root` stripped.
+/// - A directory that cannot be listed is skipped, and an entry that
+///   cannot be stat'ed counts as a file of size 0.
 fn walk_usr_for_unmanaged(
-    fs_root: &Path,
+    exec: &dyn Executor,
     rpm_owned: &HashSet<String>,
     exclude_paths: &[String],
     language_env_paths: &[String],
 ) -> Vec<UnmanagedUsrEntry> {
-    use walkdir::WalkDir;
-
     let tier2_roots_under_usr: Vec<&str> = UNMANAGED_SCAN_ROOTS
         .iter()
         .copied()
         .filter(|root| root.starts_with(USR_PREFIX))
         .collect();
-    let host_path = |path: &Path| -> String {
-        let rel = path.strip_prefix(fs_root).unwrap_or(path);
-        let joined = format!("/{}", rel.to_string_lossy());
-        joined.trim_end_matches('/').replace("//", "/")
+    let pruned = |path: &str| {
+        let noise = USR_PRUNE_DIRS.iter().any(|p| path.starts_with(p));
+        let tier2 = tier2_roots_under_usr
+            .iter()
+            .any(|root| path_is_within(path, root));
+        let excluded = exclude_paths.iter().any(|ep| path_is_within(path, ep));
+        let language_env = language_env_paths.iter().any(|lp| path_is_within(path, lp));
+        noise || tier2 || excluded || language_env
     };
 
     let mut unmanaged: Vec<(String, u64)> = Vec::new();
+    if !pruned(USR_DIR) {
+        walk_usr_dir(exec, USR_DIR, &pruned, rpm_owned, &mut unmanaged);
+    }
+    collapse_to_ancestors(&unmanaged, rpm_owned)
+}
 
-    for entry in WalkDir::new(fs_root.join("usr"))
-        .follow_links(false) // check symlink's own path, not target
-        .into_iter()
-        .filter_entry(|e| {
-            let path = host_path(e.path());
-            // Prune directories from the walk itself
-            let noise = USR_PRUNE_DIRS.iter().any(|p| path.starts_with(p));
-            let tier2 = tier2_roots_under_usr
-                .iter()
-                .any(|root| path == *root || path.starts_with(&format!("{root}/")));
-            let excluded = exclude_paths.iter().any(|ep| path_is_within(&path, ep));
-            let language_env = language_env_paths
-                .iter()
-                .any(|lp| path_is_within(&path, lp));
-            !(noise || tier2 || excluded || language_env)
-        })
-    {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        if entry.file_type().is_dir() {
+/// Collect every file below `dir` that `rpm_owned` does not hold, with its
+/// size, skipping each path `pruned` names (`walk_usr_for_unmanaged`).
+fn walk_usr_dir(
+    exec: &dyn Executor,
+    dir: &str,
+    pruned: &dyn Fn(&str) -> bool,
+    rpm_owned: &HashSet<String>,
+    unmanaged: &mut Vec<(String, u64)>,
+) {
+    let Ok(entries) = exec.read_dir(Path::new(dir)) else {
+        return;
+    };
+    for entry in entries {
+        let path = format!("{dir}/{entry}");
+        if pruned(&path) {
             continue;
         }
-
-        let normalized = host_path(entry.path());
-
-        if is_pruned_file(&normalized) {
+        let meta = exec.symlink_metadata(Path::new(&path)).ok();
+        if meta.is_some_and(|m| m.is_directory()) {
+            walk_usr_dir(exec, &path, pruned, rpm_owned, unmanaged);
             continue;
         }
-
+        if is_pruned_file(&path) {
+            continue;
+        }
         // Check ONLY the symlink's own path, not resolved target
-        if !rpm_owned.contains(&normalized) {
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            unmanaged.push((normalized, size));
+        if !rpm_owned.contains(&path) {
+            unmanaged.push((path, meta.map_or(0, |m| m.size)));
         }
     }
-
-    collapse_to_ancestors(&unmanaged, rpm_owned)
 }
 
 /// Collapse a list of unmanaged file paths to their shallowest unowned
@@ -5321,25 +5311,36 @@ mod tests {
         "/usr/share",
     ];
 
-    /// Plant `files` (host-absolute paths) under a fresh fs root.
-    fn usr_fixture(files: &[&str]) -> tempfile::TempDir {
-        let root = tempfile::tempdir().expect("create fixture root");
+    /// A mock host holding `files` (host-absolute paths), each directory
+    /// on the way listing what is below it.
+    fn usr_fixture(files: &[&str]) -> MockExecutor {
+        let mut exec = MockExecutor::new();
         for file in files {
-            let path = root.path().join(file.trim_start_matches('/'));
-            std::fs::create_dir_all(path.parent().expect("fixture path has a parent"))
-                .expect("create fixture dirs");
-            std::fs::write(&path, b"x").expect("write fixture file");
+            exec = exec.with_file(file, "x");
+            exec = with_ancestor_dirs(exec, file);
         }
-        root
+        exec
+    }
+
+    /// Register every directory above `path` as listing the next component.
+    fn with_ancestor_dirs(mut exec: MockExecutor, path: &str) -> MockExecutor {
+        let path = Path::new(path);
+        for (dir, entry) in path.ancestors().skip(1).zip(path.ancestors()) {
+            let name = entry.file_name().and_then(|n| n.to_str());
+            if let (Some(dir), Some(name)) = (dir.to_str(), name) {
+                exec = exec.with_dir_entry(dir, name);
+            }
+        }
+        exec
     }
 
     fn walk_fixture(
-        root: &tempfile::TempDir,
+        exec: &MockExecutor,
         rpm_owned: &HashSet<String>,
         exclude_paths: &[String],
         language_env_paths: &[String],
     ) -> Vec<String> {
-        walk_usr_for_unmanaged(root.path(), rpm_owned, exclude_paths, language_env_paths)
+        walk_usr_for_unmanaged(exec, rpm_owned, exclude_paths, language_env_paths)
             .into_iter()
             .map(|e| e.path)
             .collect()
@@ -5348,7 +5349,7 @@ mod tests {
     #[test]
     fn test_usr_walk_reports_unowned_file_in_fixture() {
         // Control for the exclusion tests: without any filter the stray
-        // file is reported, by its host path rather than the fixture path.
+        // file is reported.
         let root = usr_fixture(&["/usr/bin/stray"]);
         let paths = walk_fixture(&root, &owned_set(FIXTURE_OWNED_DIRS), &[], &[]);
         assert_eq!(paths, vec!["/usr/bin/stray".to_string()]);
@@ -5391,14 +5392,34 @@ mod tests {
     fn test_usr_walk_does_not_report_symlink_under_usr_local() {
         // Regression: a symlink reported by both walks made the second
         // bundler fail with EEXIST (`/usr/local/bin/ng`, an npm global).
-        let root = usr_fixture(&["/usr/local/lib/node_modules/ng/cli.js"]);
-        let link = root.path().join("usr/local/bin/ng");
-        std::fs::create_dir_all(link.parent().expect("link has a parent"))
-            .expect("create link dir");
-        std::os::unix::fs::symlink("../lib/node_modules/ng/cli.js", &link).expect("create symlink");
+        let root = with_ancestor_dirs(
+            usr_fixture(&["/usr/local/lib/node_modules/ng/cli.js"]),
+            "/usr/local/bin/ng",
+        )
+        .with_link("/usr/local/bin/ng", "../lib/node_modules/ng/cli.js");
 
         let paths = walk_fixture(&root, &owned_set(FIXTURE_OWNED_DIRS), &[], &[]);
         assert!(paths.is_empty(), "nothing under /usr/local; got {paths:?}");
+    }
+
+    #[test]
+    fn test_usr_walk_checks_a_link_by_its_own_path_and_never_follows_it() {
+        // A link to a packaged file is reported by its own path, and a
+        // link to a directory is reported as itself, not walked into.
+        let root = usr_fixture(&["/usr/bin/bash", "/usr/lib/app/stray.so"]);
+        let root = with_ancestor_dirs(root, "/usr/bin/custom-link")
+            .with_link("/usr/bin/custom-link", "/usr/bin/bash")
+            .with_dir_entry("/usr/lib", "applink")
+            .with_link("/usr/lib/applink", "/usr/lib/app");
+        let mut owned = owned_set(FIXTURE_OWNED_DIRS);
+        owned.insert("/usr/bin/bash".to_string());
+
+        let mut paths = walk_fixture(&root, &owned, &[], &[]);
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec!["/usr/bin/custom-link", "/usr/lib/app", "/usr/lib/applink"]
+        );
     }
 
     #[test]
@@ -5467,7 +5488,7 @@ mod tests {
 
     #[test]
     fn test_usr_walk_stays_under_usr() {
-        // The fs root carries the whole host; only its /usr is walked.
+        // The host holds more than /usr; only its /usr is walked.
         let root = usr_fixture(&["/usr/bin/stray", "/opt/stray/tool", "/etc/stray.conf"]);
         let paths = walk_fixture(&root, &owned_set(FIXTURE_OWNED_DIRS), &[], &[]);
         assert_eq!(paths, vec!["/usr/bin/stray".to_string()]);

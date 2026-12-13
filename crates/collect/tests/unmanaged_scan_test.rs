@@ -568,31 +568,41 @@ fn usr_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
     assert!(usr_walk_skipped(&warnings), "{warnings:?}");
 }
 
-/// Control: with the RPM file list read, no skip warning is recorded.
-/// `/usr` is passed as an exclude path so the walk does not traverse the
-/// test machine's real `/usr`; the skip warning is decided before the
-/// walk, so excluding it leaves the assertion intact.
+/// Control: with the RPM file list read, no skip warning is recorded, and
+/// the walk reads the /usr the executor presents, never the test
+/// machine's own: the mock's unowned file is reported with its size, its
+/// owned neighbour is not, and the Tier 2 root `/usr/local` is left to
+/// the other walk.
 #[test]
-fn usr_walk_records_no_skip_warning_when_rpm_ownership_is_read() {
-    let exec = base_mock().with_dir("/opt", vec![]).with_command(
-        OWNED_SET_QUERY,
-        ExecResult {
-            stdout: "/usr/bin/bash\n".into(),
-            exit_code: 0,
-            ..Default::default()
-        },
-    );
+fn usr_walk_reads_the_executor_usr_when_rpm_ownership_is_read() {
+    let exec = base_mock()
+        .with_dir("/opt", vec![])
+        .with_dir("/usr", vec!["bin", "local"])
+        .with_dir("/usr/bin", vec!["bash", "acme-stray"])
+        .with_file("/usr/bin/bash", "bash\n")
+        .with_file("/usr/bin/acme-stray", "stray\n")
+        .with_dir("/usr/local", vec!["tool"])
+        .with_file("/usr/local/tool", "tool\n")
+        .with_command(
+            OWNED_SET_QUERY,
+            owned_set(&["/usr", "/usr/bin", "/usr/bin/bash", "/usr/local"]),
+        );
     let mut warnings = Vec::new();
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
-        &["/usr".to_string()],
+        &[],
         &mut warnings,
     );
 
-    assert!(result.usr_entries.is_empty(), "{:?}", result.usr_entries);
+    let entries: Vec<(&str, u64)> = result
+        .usr_entries
+        .iter()
+        .map(|e| (e.path.as_str(), e.total_size_bytes))
+        .collect();
+    assert_eq!(entries, vec![("/usr/bin/acme-stray", 6)]);
     assert!(!usr_walk_skipped(&warnings), "{warnings:?}");
 }
 
