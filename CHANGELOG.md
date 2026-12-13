@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Breaking: Java keystores, PuTTY keys and NSS key databases are withheld**: with `--include-unmanaged`, a Java JKS or JCEKS keystore, a PuTTY `.ppk` key or an NSS key database (`key4.db`, or legacy `key3.db`) was copied into the export and the image. Each is now recognized by its first bytes, whatever its name, and withheld as a private key, also under `--no-redaction` and under `/etc`. Every Java keystore is withheld, truststores included; supply it at deploy time. NSS certificate databases (`cert9.db`, `cert8.db`) still ship. Re-scan the host.
+
 ### Fixed
 - **A scan no longer creates an rpm database on the host**: on a host whose rpm database was missing, the scan's rpm and dnf commands made rpm create a new, empty one. The scan now checks first and, when the database is missing, runs no rpm or dnf command and warns that packages, file ownership and verification are unknown.
 - **RPM-installed programs are no longer listed as non-RPM software**: on a host with binutils, every ELF file under `/opt`, `/srv`, `/usr/local` and `/var/www` was reported as hand-installed, vendor RPMs such as monitoring or EDR agents included, after `readelf` and `strings` read it. RPM-owned files are now skipped unopened, including when the scan reaches them through a symlinked or bind-mounted directory or a link like a venv's `bin/python3`. One case is still read: a file RPM recorded outside the scan roots, under a directory that is a link or bind mount into one. If the RPM file list cannot be read, the ELF scan is skipped with a warning.

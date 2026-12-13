@@ -97,14 +97,20 @@ visibly; never put one back on a silent list.
 2. reads two bytes and refuses a keytab header (`05 01`, `05 02`), on a
    regular file only; when those bytes can open a SEQUENCE in any
    spelling the classifier reads (`opens_der_sequence`: `30`, or a
-   multi-byte universal constructed tag such as `3f 10` or `3f 80`),
-   reads up to `DER_HEAD_MAX` (16 KiB) and refuses a DER private key or a
-   PKCS#12 archive (`der_credential`, below). `der_credential` starts
-   with the same predicate, so the sniff and the classifier cannot
-   disagree; never sniff the first byte by hand. Keep the two-byte read
+   multi-byte universal constructed tag such as `3f 10` or `3f 80`) or
+   start a keystore prefix (`may_open_keystore`), reads up to
+   `DER_HEAD_MAX` (16 KiB) and refuses a DER private key, a PKCS#12
+   archive or a keystore (`head_credential`: `der_credential` then
+   `keystore_credential`, below). `der_credential` starts with the same
+   predicate, and `may_open_keystore` is built from the same
+   `KEYSTORE_PREFIXES` the classifier reads, so the sniff and the
+   classifier cannot disagree; never sniff the first byte by hand. A
+   new keystore format adds its prefix to `KEYSTORE_PREFIXES`, or the
+   gate never reads far enough to see it. Keep the two-byte read
    first: `a_keytab_anywhere_is_refused_by_its_header` pins it;
-3. reads the file and refuses a whole-file private key
-   (`is_whole_file_private_key`), dropping the string.
+3. reads the file and refuses a keystore or a whole-file private key
+   (`credential_content`: `keystore_credential` on the first 16 KiB, then
+   `is_whole_file_private_key`), dropping the string.
 
 A refusal is an `io::Error` carrying the member; `machine_state::refusal`
 recovers it. Rules for a collector:
@@ -293,6 +299,40 @@ The rules:
   withheld whatever it holds, truststores included, because an encrypted
   archive hides its entries (Mark Russell, 2026-11-25); its step
   `SupplyPkcs12Archive` says so on every surface.
+
+Keystores are read from the same prefix by `keystore_credential`, after
+`der_credential`, by content and never by file name:
+
+- Java JKS (`FE ED FE ED`) or JCEKS (`CE CE CE CE`), then a big-endian
+  version 1 or 2. Withheld whatever it holds, a truststore of
+  certificates only included: telling a truststore from a keystore means
+  walking every entry (the first entry's tag does not decide it, and the
+  entries can run past 16 KiB). A Mach-O magic (`FE ED FA CF`) and a
+  JKS magic with another version are not keystores. BKS, UBER and other
+  provider formats are not recognized; PKCS#12, the JDK's default since
+  9, is `der_credential`'s.
+- PuTTY `.ppk`: the file opens `PuTTY-User-Key-File-`, one or more
+  digits and a colon. The prefix elsewhere in a file (prose) is not a key.
+- NSS key database, SQLite (`key4.db`): the `SQLite format 3\0` header
+  and the statement `CREATE TABLE nssPrivate` anywhere in the prefix,
+  which SQLite keeps verbatim in the schema on page 1. The certificate
+  database (`cert9.db`) has only `nssPublic` and is not a credential;
+  any other SQLite file, one that holds the word `nssPrivate` as data
+  included, is not one either.
+- NSS legacy key database, Berkeley DB 1.85 hash (`key3.db`): the hash
+  magic `0x061561` at offset 0 in either byte order and a `global-salt`
+  or `password-check` record in the prefix. `cert8.db` and `secmod.db`
+  share the magic and not the records. A `key3.db` whose records hash
+  to a bucket past 16 KiB is missed; RHEL 8 and later write `key4.db`.
+
+Each is a `PrivateKeyFile`, so no new member and no schema bump: the
+member's step (re-issue the key or deliver it at deploy time) is what
+the operator does for each. The fixtures in
+`crates/core/testdata/keystores/` were written with Python from the
+published layouts, not by keytool, certutil or puttygen; their README
+says how. Test the formats in `keystores_are_found_by_their_first_bytes`,
+the `/etc` route in `keystores_anywhere_are_refused_by_their_first_bytes`
+and both exports in the DER export test below.
 
 A key's version is not checked against the value its standard writes,
 because OpenSSL does not check it: it reads a traditional key's version

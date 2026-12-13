@@ -388,7 +388,9 @@ What you can do with a row depends on what it is:
   The scan does not keep their contents, so there is nothing to include.
   Deliver them at deploy time. A PKCS#12 archive is withheld whether or
   not it holds a private key, since an encrypted archive hides its
-  entries, so a truststore is left out too: supply it yourself.
+  entries, so a truststore is left out too: supply it yourself. A Java
+  keystore is listed as a private key and is withheld the same way,
+  truststore or not. So are PuTTY keys and NSS key databases.
 - **Host identity** files the scan captured, such as the hostname or
   `/etc/nvme/hostnqn`, can be included. The iSCSI initiator name and the
   Salt minion id ask you to confirm first, since every machine built from

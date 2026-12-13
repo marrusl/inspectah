@@ -1732,10 +1732,12 @@ fn pem_key() -> String {
 }
 
 /// DER private keys and PKCS#12 archives (key-bearing and truststore
-/// only) are withheld on a normal scan and under `--no-redaction`, take
+/// only), Java keystores, PuTTY keys and NSS key databases are withheld
+/// on a normal scan and under `--no-redaction`, take
 /// the same surfaces a PEM key does, and a symlink or hard link to one
 /// gets the same answer as one to a PEM key. Certificates, CRLs, public
-/// keys and ordinary binaries ship byte for byte.
+/// keys, NSS certificate databases, ordinary SQLite and binaries ship
+/// byte for byte.
 #[test]
 fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
     use inspectah_core::types::machine_state::MachineStateMember as M;
@@ -1812,6 +1814,37 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
             .concat(),
             M::Pkcs12Archive,
         ),
+        // Keystores, by their first bytes.
+        (
+            "/opt/certs/server.jks",
+            include_bytes!("../../core/testdata/keystores/keystore.jks").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/trust.jks",
+            include_bytes!("../../core/testdata/keystores/truststore.jks").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/secrets.jceks",
+            include_bytes!("../../core/testdata/keystores/keystore.jceks").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/id.ppk",
+            include_bytes!("../../core/testdata/keystores/id.ppk").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/nssdb/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/legacy/key3.db",
+            include_bytes!("../../core/testdata/keystores/key3.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
     ];
     let mut elf = b"\x7fELF\x02\x01\x01\x00".to_vec();
     elf.extend_from_slice(include_bytes!(
@@ -1837,6 +1870,22 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
         (
             "/opt/certs/pub.der",
             include_bytes!("../../core/testdata/der-credentials/spki-ec.der").to_vec(),
+        ),
+        (
+            "/opt/certs/nssdb/cert9.db",
+            include_bytes!("../../core/testdata/keystores/cert9.db").to_vec(),
+        ),
+        (
+            "/opt/certs/legacy/cert8.db",
+            include_bytes!("../../core/testdata/keystores/cert8.db").to_vec(),
+        ),
+        (
+            "/opt/certs/app.db",
+            include_bytes!("../../core/testdata/keystores/plain.db").to_vec(),
+        ),
+        (
+            "/opt/certs/README.txt",
+            b"Convert the key with puttygen; the file opens PuTTY-User-Key-File-3:\n".to_vec(),
         ),
         ("/opt/app/tool", elf),
         ("/opt/app/data.gz", gzip),

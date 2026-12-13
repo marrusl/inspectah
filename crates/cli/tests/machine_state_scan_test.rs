@@ -276,6 +276,71 @@ fn der_keys_and_pkcs12_archives_anywhere_are_refused_like_pem_keys() {
     assert_eq!(member("/etc/myapp/ca.der"), None);
 }
 
+/// Java keystores, a JKS truststore included, a PuTTY key and NSS key
+/// databases at paths no rule names are refused by the gate's sniff of
+/// their start; NSS certificate databases and an ordinary SQLite database
+/// are not.
+#[test]
+fn keystores_anywhere_are_refused_by_their_first_bytes() {
+    let positives: [(&str, &[u8]); 6] = [
+        (
+            "/etc/myapp/server.jks",
+            include_bytes!("../../core/testdata/keystores/keystore.jks"),
+        ),
+        (
+            "/etc/myapp/trust.jks",
+            include_bytes!("../../core/testdata/keystores/truststore.jks"),
+        ),
+        (
+            "/etc/myapp/secrets.jceks",
+            include_bytes!("../../core/testdata/keystores/keystore.jceks"),
+        ),
+        (
+            "/etc/myapp/id.ppk",
+            include_bytes!("../../core/testdata/keystores/id.ppk"),
+        ),
+        (
+            "/etc/myapp/nssdb/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4.db"),
+        ),
+        (
+            "/etc/myapp/legacy/key3.db",
+            include_bytes!("../../core/testdata/keystores/key3.db"),
+        ),
+    ];
+    let negatives: [(&str, &[u8]); 3] = [
+        (
+            "/etc/myapp/nssdb/cert9.db",
+            include_bytes!("../../core/testdata/keystores/cert9.db"),
+        ),
+        (
+            "/etc/myapp/legacy/cert8.db",
+            include_bytes!("../../core/testdata/keystores/cert8.db"),
+        ),
+        (
+            "/etc/myapp/app.db",
+            include_bytes!("../../core/testdata/keystores/plain.db"),
+        ),
+    ];
+    let mut host = SysctlHost::new();
+    for (path, bytes) in positives.iter().chain(&negatives) {
+        host = host.file_bytes(path, bytes);
+    }
+    let exec = host.build();
+    let snap = scan_exec(&exec, std_inspectors());
+
+    for (path, _) in &positives {
+        assert_eq!(
+            withheld(&snap, path).map(|w| w.member),
+            Some(MachineStateMember::PrivateKeyFile),
+            "{path}"
+        );
+    }
+    for (path, _) in &negatives {
+        assert!(withheld(&snap, path).is_none(), "{path} is not withheld");
+    }
+}
+
 /// Collect case 3: text keytabs, the drift tool's fixture form, are
 /// withheld by path and never opened.
 #[test]

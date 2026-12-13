@@ -1,0 +1,36 @@
+Throwaway keystore fixtures for the unmanaged payload credential check
+(`machine_state::keystore_credential`). No key here protects anything,
+and none was made by the tool that owns its format: keytool, certutil
+and puttygen were not available. Each was written with Python from the
+format's published layout, so it carries the bytes the check reads and
+plausible bytes after them, not a keystore a JDK, NSS or PuTTY would
+load.
+
+key4.db, cert9.db, plain.db: real SQLite 3 databases (Python's sqlite3,
+SQLite 3.54.1, 4 KiB pages), created with the statements NSS's sdb.c
+issues, the attribute column list shortened:
+
+  key4.db   CREATE TABLE nssPrivate (id PRIMARY KEY UNIQUE ON CONFLICT
+            ABORT, a0, a1, ...) and CREATE TABLE metaData (id PRIMARY KEY
+            UNIQUE ON CONFLICT REPLACE, item1, item2), one row in each
+  cert9.db  CREATE TABLE nssPublic (...), one row
+  plain.db  an ordinary table whose one row holds the text nssPrivate
+
+keystore.jks    JKS version 2 (magic FEEDFEED), one private key entry
+                (tag 1, alias, timestamp, opaque key bytes, empty chain),
+                then the SHA-1 integrity digest over password "fixture"
+truststore.jks  JKS version 1, one trusted certificate entry (tag 2,
+                opaque certificate bytes), then the digest
+keystore.jceks  JCEKS version 2 (magic CECECECE), one secret key entry
+                (tag 3, opaque serialized key), then the digest
+key3.db         Berkeley DB 1.85 hash: a 4 KiB header page opening with
+                the hash magic 0x061561, version 2, lorder 1234 and
+                bucket size 4096, big-endian as NSS's dbm writes it, then
+                one bucket page holding the records Version, global-salt
+                and password-check
+cert8.db        the same header, and a bucket page holding other records
+id.ppk          a PuTTY version 3 key file, Ed25519, unencrypted, with
+                made-up public and private lines and MAC
+
+Positives: key4.db, key3.db, keystore.jks, truststore.jks,
+keystore.jceks, id.ppk. Negatives: cert9.db, cert8.db, plain.db.
