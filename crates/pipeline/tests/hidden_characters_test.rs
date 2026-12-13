@@ -25,11 +25,22 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
 };
-use inspectah_core::types::network::NetworkSection;
+use inspectah_core::types::network::{
+    FirewallDirectRule, FirewallZone, NMConnection, NetworkSection,
+};
 use inspectah_core::types::nonrpm::{
     NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
 };
-use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+use inspectah_core::types::os::OsRelease;
+use inspectah_core::types::ownership::Ownership;
+use inspectah_core::types::repo::RepoId;
+use inspectah_core::types::rpm::{
+    EnabledModuleStream, InstalledGroup, PackageEntry, PackageState, RepoFile, RpmSection,
+    VersionChange,
+};
+use inspectah_core::types::storage::{
+    FstabEntry, LvmVolume, StorageSection, VarDirBacking, VarDirectory,
+};
 use inspectah_core::types::users::UserGroupSection;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::warnings::Warning;
@@ -347,6 +358,182 @@ fn diff_with(v: &str) -> String {
     format!("-x=1\n+x={v}")
 }
 
+/// The rpm section of `snap`, which the package fixtures all have.
+fn rpm(snap: &mut InspectionSnapshot) -> &mut RpmSection {
+    snap.rpm.as_mut().expect("the fixture has an rpm section")
+}
+
+/// An included package a repo-enabling package serves from `repo`.
+fn with_repo_enabling(name: &str, repo: &str) -> InspectionSnapshot {
+    let mut snap = with_package(name);
+    rpm(&mut snap).packages_added[0].repo_enabling_from = vec![RepoId::new(repo)];
+    snap
+}
+
+/// One version change, host version `host` against base version `base`.
+fn with_version_change(name: &str, host: &str, base: &str) -> InspectionSnapshot {
+    let mut snap = with_package("vim");
+    rpm(&mut snap).version_changes = vec![VersionChange {
+        name: name.into(),
+        arch: "x86_64".into(),
+        host_version: host.into(),
+        base_version: base.into(),
+        ..Default::default()
+    }];
+    snap
+}
+
+/// One enabled module stream the base does not have.
+fn with_module_stream(name: &str, stream: &str) -> InspectionSnapshot {
+    let mut snap = with_package("vim");
+    rpm(&mut snap).module_streams = vec![EnabledModuleStream {
+        module_name: name.into(),
+        stream: stream.into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    }];
+    snap
+}
+
+/// Two installed groups, the first named `group`, sharing one member.
+fn with_overlapping_groups(group: &str) -> InspectionSnapshot {
+    let mut snap = with_package("vim");
+    let installed = |name: &str| InstalledGroup {
+        name: name.into(),
+        members: vec!["vim".into()],
+        ..Default::default()
+    };
+    rpm(&mut snap).installed_groups = Some(vec![installed(group), installed("Editors")]);
+    snap
+}
+
+/// A GPG key at `path` the base image already ships.
+fn with_base_shipped_key(path: &str) -> InspectionSnapshot {
+    let mut snap = with_package("vim");
+    rpm(&mut snap).gpg_keys = vec![RepoFile {
+        path: path.into(),
+        disposition: Disposition::excluded(),
+        shipped_by_base: Some("epel-release".into()),
+        ..Default::default()
+    }];
+    snap
+}
+
+fn with_pretty_name(name: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.os_release = Some(OsRelease {
+        name: "RHEL".into(),
+        pretty_name: name.into(),
+        ..Default::default()
+    });
+    snap
+}
+
+fn with_user(name: &str, shell: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![serde_json::json!({
+            "name": name,
+            "uid": 1001,
+            "gid": 1001,
+            "home": "/home/alice",
+            "shell": shell,
+            "classification": "interactive",
+            "password_choice": "none",
+        })],
+        ..Default::default()
+    });
+    snap
+}
+
+fn with_network(network: NetworkSection) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.network = Some(network);
+    snap
+}
+
+fn with_connection(name: &str, conn_type: &str, method: &str, path: &str) -> InspectionSnapshot {
+    with_network(NetworkSection {
+        connections: vec![NMConnection {
+            name: name.into(),
+            conn_type: conn_type.into(),
+            method: method.into(),
+            path: path.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+}
+
+fn with_zone(name: &str) -> InspectionSnapshot {
+    with_network(NetworkSection {
+        firewall_zones: vec![FirewallZone {
+            name: name.into(),
+            path: "/etc/firewalld/zones/public.xml".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+}
+
+fn with_direct_rule(ipv: &str, table: &str, chain: &str) -> InspectionSnapshot {
+    with_network(NetworkSection {
+        firewall_direct_rules: vec![FirewallDirectRule {
+            ipv: ipv.into(),
+            table: table.into(),
+            chain: chain.into(),
+            args: "-j ACCEPT".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+}
+
+fn with_storage(storage: StorageSection) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.storage = Some(storage);
+    snap
+}
+
+fn with_fstab(device: &str, mount_point: &str, fstype: &str, options: &str) -> InspectionSnapshot {
+    with_storage(StorageSection {
+        fstab_entries: vec![FstabEntry {
+            device: device.into(),
+            mount_point: mount_point.into(),
+            fstype: fstype.into(),
+            options: options.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+}
+
+fn with_lvm(lv: &str, vg: &str, size: &str) -> InspectionSnapshot {
+    with_storage(StorageSection {
+        lvm_info: vec![LvmVolume {
+            lv_name: lv.into(),
+            vg_name: vg.into(),
+            lv_size: size.into(),
+        }],
+        ..Default::default()
+    })
+}
+
+/// A `/var` directory created on the host by `backing`, which the export
+/// provisions.
+fn with_var_dir(backing: VarDirBacking) -> InspectionSnapshot {
+    with_storage(StorageSection {
+        var_directories: vec![VarDirectory {
+            path: "/var/lib/app".into(),
+            backing: Some(backing),
+            ownership: Ownership::Unknown {
+                reason: "not read".into(),
+            },
+        }],
+        ..Default::default()
+    })
+}
+
 /// A field, and the snapshot with a value in it.
 type SnapshotRow = (&'static str, fn(&str) -> InspectionSnapshot);
 
@@ -362,6 +549,99 @@ const AUDIT_ROWS: &[SnapshotRow] = &[
     }),
     ("modified config diff", |v| {
         with_modified_config(&diff_with(v))
+    }),
+    ("repo-enabling package name", |v| {
+        with_repo_enabling(&format!("vim{v}"), "epel")
+    }),
+    ("repo-enabling serving repo", |v| {
+        with_repo_enabling("vim", &format!("epel{v}"))
+    }),
+    ("version change name", |v| {
+        with_version_change(&format!("vim{v}"), "9.1", "9.0")
+    }),
+    ("version change host version", |v| {
+        with_version_change("vim", &format!("9.1{v}"), "9.0")
+    }),
+    ("version change base version", |v| {
+        with_version_change("vim", "9.1", &format!("9.0{v}"))
+    }),
+    ("module stream name", |v| {
+        with_module_stream(&format!("nodejs{v}"), "20")
+    }),
+    ("module stream", |v| {
+        with_module_stream("nodejs", &format!("20{v}"))
+    }),
+    ("group overlap group name", |v| {
+        with_overlapping_groups(&format!("Base{v}"))
+    }),
+    ("GPG key the base ships", |v| {
+        with_base_shipped_key(&format!("/etc/pki/rpm-gpg/KEY{v}"))
+    }),
+    ("source system name", |v| {
+        with_pretty_name(&format!("RHEL{v}"))
+    }),
+    ("user name", |v| {
+        with_user(&format!("alice{v}"), "/bin/bash")
+    }),
+    ("user shell", |v| {
+        with_user("alice", &format!("/bin/bash{v}"))
+    }),
+    ("connection name", |v| {
+        with_connection(&format!("eth0{v}"), "ethernet", "auto", "/etc/nm/eth0")
+    }),
+    ("connection type", |v| {
+        with_connection("eth0", &format!("ethernet{v}"), "auto", "/etc/nm/eth0")
+    }),
+    ("connection method", |v| {
+        with_connection("eth0", "ethernet", &format!("auto{v}"), "/etc/nm/eth0")
+    }),
+    ("connection path", |v| {
+        with_connection("eth0", "ethernet", "auto", &format!("/etc/nm/eth0{v}"))
+    }),
+    ("firewall zone name", |v| with_zone(&format!("public{v}"))),
+    ("direct rule ipv", |v| {
+        with_direct_rule(&format!("ipv4{v}"), "filter", "INPUT")
+    }),
+    ("direct rule table", |v| {
+        with_direct_rule("ipv4", &format!("filter{v}"), "INPUT")
+    }),
+    ("direct rule chain", |v| {
+        with_direct_rule("ipv4", "filter", &format!("INPUT{v}"))
+    }),
+    ("fstab device", |v| {
+        with_fstab(&format!("/dev/sdb1{v}"), "/data", "xfs", "defaults")
+    }),
+    ("fstab mount point", |v| {
+        with_fstab("/dev/sdb1", &format!("/data{v}"), "xfs", "defaults")
+    }),
+    ("fstab type", |v| {
+        with_fstab("/dev/sdb1", "/data", &format!("xfs{v}"), "defaults")
+    }),
+    ("fstab options", |v| {
+        with_fstab("/dev/sdb1", "/data", "xfs", &format!("defaults{v}"))
+    }),
+    ("LVM volume name", |v| {
+        with_lvm(&format!("root{v}"), "rhel", "10g")
+    }),
+    ("LVM group name", |v| {
+        with_lvm("root", &format!("rhel{v}"), "10g")
+    }),
+    ("LVM size", |v| with_lvm("root", "rhel", &format!("10g{v}"))),
+    ("/var directory tmpfiles.d file", |v| {
+        with_var_dir(VarDirBacking::Tmpfiles {
+            conf: format!("/etc/tmpfiles.d/app{v}.conf"),
+            line: "d /var/lib/app 0750 root root -".into(),
+        })
+    }),
+    ("/var directory declaring unit", |v| {
+        with_var_dir(VarDirBacking::StateDirectory {
+            declared_by: vec![format!("/etc/systemd/system/app{v}.service")],
+        })
+    }),
+    ("/var directory package", |v| {
+        with_var_dir(VarDirBacking::RpmOwned {
+            package: format!("app{v}"),
+        })
     }),
 ];
 

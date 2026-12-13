@@ -433,7 +433,7 @@ fn an_owner_needing_a_repo_the_image_does_not_enable_is_not_carried_by_default()
                 surfaces
                     .not_carried_table()
                     .iter()
-                    .any(|row| row.starts_with("| agent |") && row.ends_with(&table_reason)),
+                    .any(|row| row.starts_with("| `agent` |") && row.ends_with(&table_reason)),
                 "{ctx}: {:?}",
                 surfaces.not_carried_table()
             );

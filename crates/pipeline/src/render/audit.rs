@@ -384,7 +384,7 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
         } else {
             &os.pretty_name
         };
-        lines.push(format!("**Source system:** {name}"));
+        lines.push(format!("**Source system:** {}", md_code(name)));
         lines.push(String::new());
     }
 
@@ -585,14 +585,16 @@ fn render_packages_section(
             } else {
                 p.enabled_units.join(", ")
             };
+            // Unit names are `UnitName`s, ASCII by construction, so the
+            // list needs no escaping.
             let repo = if p.source_repo.is_empty() {
-                "-"
+                "-".to_string()
             } else {
-                p.source_repo.as_str()
+                md_code_cell(&p.source_repo)
             };
             lines.push(format!(
                 "| {} | {repo} | {units} | {} |",
-                p.display_name(),
+                md_code_cell(&p.display_name()),
                 p.reason(),
             ));
         }
@@ -620,14 +622,19 @@ fn render_packages_section(
             let serving = p
                 .repo_enabling_from
                 .iter()
-                .map(|id| id.to_string())
+                .map(|id| md_code_cell(id.as_str()))
                 .collect::<Vec<_>>()
                 .join(", ");
             let carried = match super::repo_enabling::repo_enabling_export(rpm, repos, p) {
                 super::repo_enabling::RepoEnablingExport::Served => "yes",
                 _ => "no",
             };
-            lines.push(format!("| {} | {} | {} |", p.name, serving, carried));
+            lines.push(format!(
+                "| {} | {} | {} |",
+                md_code_cell(&p.name),
+                serving,
+                carried
+            ));
         }
         lines.push(String::new());
     }
@@ -645,7 +652,7 @@ fn render_packages_section(
         lines.push("| Key | Reason |".into());
         lines.push("|-----|--------|".into());
         for (path, reason) in &base_shipped {
-            lines.push(format!("| {} | {reason} |", path.replace('|', "\\|")));
+            lines.push(format!("| {} | {reason} |", md_code_cell(path)));
         }
         lines.push(String::new());
     }
@@ -657,7 +664,7 @@ fn render_packages_section(
             for (pkg_name, group_names) in overlaps {
                 let group_list = group_names
                     .iter()
-                    .map(|g| format!("'{}'", g))
+                    .map(|g| md_code(g))
                     .collect::<Vec<_>>()
                     .join(" and ");
                 lines.push(format!(
@@ -685,7 +692,10 @@ fn render_packages_section(
                 .to_string();
             lines.push(format!(
                 "| {} | {} | {} | {} |",
-                vc.name, vc.host_version, vc.base_version, dir
+                md_code_cell(&vc.name),
+                md_code_cell(&vc.host_version),
+                md_code_cell(&vc.base_version),
+                dir
             ));
         }
         lines.push(String::new());
@@ -701,7 +711,10 @@ fn render_packages_section(
         lines.push(format!("### Module Streams ({})", non_baseline.len()));
         lines.push(String::new());
         for ms in &non_baseline {
-            lines.push(format!("- {}:{}", ms.module_name, ms.stream));
+            lines.push(format!(
+                "- {}",
+                md_code(&format!("{}:{}", ms.module_name, ms.stream))
+            ));
         }
         lines.push(String::new());
     }
@@ -1807,9 +1820,9 @@ fn render_identity_section(
                 };
                 lines.push(format!(
                     "| {} | {} | {} | {} | {} | {} |",
-                    u.name,
+                    md_code_cell(&u.name),
                     super::users::id_text(*uid),
-                    u.shell,
+                    md_code_cell(&u.shell),
                     u.classification,
                     sudo,
                     ssh
@@ -1924,7 +1937,10 @@ fn render_network_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
         for conn in &network.connections {
             lines.push(format!(
                 "| {} | {} | {} | {} |",
-                conn.name, conn.conn_type, conn.method, conn.path
+                md_code_cell(&conn.name),
+                md_code_cell(&conn.conn_type),
+                md_code_cell(&conn.method),
+                md_code_cell(&conn.path)
             ));
         }
         lines.push(String::new());
@@ -1939,7 +1955,7 @@ fn render_network_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
         for zone in &network.firewall_zones {
             lines.push(format!(
                 "- **{}** (services: {}, ports: {}, rich rules: {})",
-                zone.name,
+                md_code(&zone.name),
                 zone.services.len(),
                 zone.ports.len(),
                 zone.rich_rules.len()
@@ -1958,9 +1974,9 @@ fn render_network_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
             lines.push(format!(
                 "- {} {} chain={} table={}",
                 md_code(&rule.args),
-                rule.ipv,
-                rule.chain,
-                rule.table
+                md_code(&rule.ipv),
+                md_code(&rule.chain),
+                md_code(&rule.table)
             ));
         }
         lines.push(String::new());
@@ -2031,7 +2047,10 @@ fn render_storage_section(
                 for entry in &storage.fstab_entries {
                     lines.push(format!(
                         "| {} | {} | {} | {} |",
-                        entry.device, entry.mount_point, entry.fstype, entry.options
+                        md_code_cell(&entry.device),
+                        md_code_cell(&entry.mount_point),
+                        md_code_cell(&entry.fstype),
+                        md_code_cell(&entry.options)
                     ));
                 }
                 lines.push(String::new());
@@ -2045,7 +2064,9 @@ fn render_storage_section(
                 for lv in &storage.lvm_info {
                     lines.push(format!(
                         "| {} | {} | {} |",
-                        lv.lv_name, lv.vg_name, lv.lv_size
+                        md_code_cell(&lv.lv_name),
+                        md_code_cell(&lv.vg_name),
+                        md_code_cell(&lv.lv_size)
                     ));
                 }
                 lines.push(String::new());
@@ -2104,15 +2125,18 @@ fn var_dir_outcome_rows(snap: &InspectionSnapshot, uploads: &VerifiedUploads) ->
             let verdict = match &o.source {
                 None | Some(VarDirBacking::Unbacked) => "unbacked on host".to_string(),
                 Some(VarDirBacking::Tmpfiles { conf, .. }) => {
-                    format!("created on host by {conf}")
+                    format!("created on host by {}", md_code_cell(conf))
                 }
                 Some(
                     VarDirBacking::StateDirectory { declared_by }
                     | VarDirBacking::CacheDirectory { declared_by }
                     | VarDirBacking::LogsDirectory { declared_by },
-                ) => format!("created on host by {}", declaring_unit_label(declared_by)),
+                ) => format!(
+                    "created on host by {}",
+                    md_code_cell(&declaring_unit_label(declared_by))
+                ),
                 Some(VarDirBacking::RpmOwned { package }) => {
-                    format!("created on host by {package}")
+                    format!("created on host by {}", md_code_cell(package))
                 }
             };
             let outcome = match &o.outcome {
@@ -2445,7 +2469,7 @@ mod tests {
                 "carried={carried}:\n{md}"
             );
             assert!(
-                md.contains(&format!("| epel-release | epel | {carried} |")),
+                md.contains(&format!("| `epel-release` | `epel` | {carried} |")),
                 "carried={carried}:\n{md}"
             );
         }
@@ -2897,9 +2921,9 @@ mod tests {
             "must annotate httpd overlap"
         );
         assert!(
-            md.contains("'Base'")
-                && md.contains("'Development Tools'")
-                && md.contains("'Web Server'"),
+            md.contains("`Base`")
+                && md.contains("`Development Tools`")
+                && md.contains("`Web Server`"),
             "must list all groups containing httpd"
         );
         assert!(
@@ -3196,7 +3220,7 @@ mod tests {
         use super::super::not_carried::NOT_CARRIED_REASON;
         let md = render_audit(&owners_excluded_host(), &Default::default());
         let row = |name: &str, units: &str| {
-            format!("| {name} | baseos | {units} | {NOT_CARRIED_REASON} |")
+            format!("| `{name}` | `baseos` | {units} | {NOT_CARRIED_REASON} |")
         };
         assert_eq!(
             not_carried_table(&md),
@@ -3223,6 +3247,38 @@ mod tests {
             packages < table && table < next_group,
             "the table sits in the Packages group:\n{md}"
         );
+    }
+
+    /// The Not carried table prints a package's name and source repo as
+    /// literal text, hidden characters escaped.
+    #[test]
+    fn not_carried_table_escapes_hidden_characters() {
+        let mut snap = owners_excluded_host();
+        let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
+        let pkg = rpm
+            .packages_added
+            .iter_mut()
+            .find(|p| p.name == "dracut-config-rescue")
+            .expect("fixture lists the package");
+        pkg.name = "dracut\u{202e}rescue".into();
+        pkg.source_repo = "base\u{200b}os".into();
+        let auto = rpm.auto_packages.as_mut().expect("fixture has leaf data");
+        auto.retain(|id| id != "dracut-config-rescue.x86_64");
+        auto.push("dracut\u{202e}rescue.x86_64".into());
+
+        let md = render_audit(&snap, &Default::default());
+        let table = not_carried_table(&md);
+        assert!(
+            table.contains(
+                &format!(
+                    "| `dracut\\u{{202e}}rescue` | `base\\u{{200b}}os` | - | {} |",
+                    super::super::not_carried::NOT_CARRIED_REASON
+                )
+                .as_str()
+            ),
+            "{md}"
+        );
+        assert!(!md.contains(['\u{202e}', '\u{200b}']), "{md}");
     }
 
     #[test]

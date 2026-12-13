@@ -1378,7 +1378,7 @@ fn users_tables_show_the_delivered_ids() {
         LocalUserDelivery::Image,
     );
     let audit = audit_of(&minority_first);
-    assert!(audit.contains("| appsvc | 1001 |"), "{audit}");
+    assert!(audit.contains("| `appsvc` | 1001 |"), "{audit}");
     let html = render_report(&minority_first, &RenderContext { target: None });
     assert!(
         html.contains("<td>appsvc</td>\n      <td>1001</td>\n      <td>1001</td>"),
@@ -1394,8 +1394,8 @@ fn users_tables_show_the_delivered_ids() {
         LocalUserDelivery::Image,
     );
     let audit = audit_of(&exhausted);
-    assert!(audit.contains("| svc-a | not fixed |"), "{audit}");
-    assert!(audit.contains("| svc-b | 3001 |"), "{audit}");
+    assert!(audit.contains("| `svc-a` | not fixed |"), "{audit}");
+    assert!(audit.contains("| `svc-b` | 3001 |"), "{audit}");
     let html = render_report(&exhausted, &RenderContext { target: None });
     assert!(
         html.contains("<td>svc-a</td>\n      <td>not fixed</td>\n      <td>not fixed</td>"),

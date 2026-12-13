@@ -50,21 +50,35 @@ hand-written backticks now calls the helper, `md_code_cell` in the
 parses the reports; `audit_host_paths_render_literally` is a table with
 one row per audit site, so a site moved to the helper gets a row there.
 
-The Added Packages and Packages Left Out tables print every package
-field through `md_code_cell`, and a modified config file's `diff` fence
-prints its text through `md_literal::multiline_text`: the `needs_escape`
-set as `\u{..}` except the newline, so the diff keeps its lines.
-`hidden_characters_test.rs` covers both.
+Every audit table cell and list entry that prints a free-form host
+string goes through the helpers: every package field in the package
+tables (Added, Left Out, Not carried, Repo-enabling, Version Changes,
+GPG Keys Not Copied), module streams and duplicate-group names, the
+source system name, user names and shells, NM connections, firewall
+zone names and direct rule fields, fstab, LVM, and the `/var` table's
+source verdict. A modified config file's `diff` fence prints its text
+through `md_literal::multiline_text`: the `needs_escape` set as `\u{..}`
+except the newline, so the diff keeps its lines.
+`hidden_characters_test.rs` covers each site with every hidden
+character (Not carried in `audit.rs`,
+`not_carried_table_escapes_hidden_characters`), and
+`audit_host_paths_render_literally` parses the new table sites.
 
-Still raw, never backticked: most other audit table cells (not-carried,
-repo-enabling, service, user, connection, fstab, LVM and version-change
-rows, and the `/var` table's verdict and outcome text), the module-stream
-list, the duplicate-group note's group names, firewall rule
-`ipv`/`chain`/`table`, a credential reference's `source`, and the SELinux
-disposition text, which quotes the rule's own operands. A cell value
-moved to the helper takes `md_code_cell`, never `md_code`: GFM splits
-cells on an unescaped `|` before it sees a code span. These raw cells
-also keep bidi and invisible format characters raw.
+Still raw, with the reason:
+
+- unit names (Unit State Changes, Not carried's Enabled Units): a
+  `UnitName` is ASCII by construction;
+- words inspectah sets, not read from the host: a user's
+  classification, aggregate section names, non-RPM methods, a
+  credential reference's `source`, the completeness reason;
+- the aggregate label: the operator's own input directory name;
+- the GPG Keys Not Copied reason: it names a base image package;
+- advisory rationales and the SELinux disposition text: prose built by
+  inspectah, the SELinux text in `selinux.rs` and shared with the HTML
+  report, which quotes the rule's own operands.
+
+A cell value moved to the helper takes `md_code_cell`, never `md_code`:
+GFM splits cells on an unescaped `|` before it sees a code span.
 
 ## The HTML report is not Markdown
 

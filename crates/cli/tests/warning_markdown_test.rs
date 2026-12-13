@@ -11,15 +11,21 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::network::{
-    FirewallDirectRule, NetworkSection, ProxyEntry, StaticRouteFile,
+    FirewallDirectRule, FirewallZone, NMConnection, NetworkSection, ProxyEntry, StaticRouteFile,
 };
 use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
 use inspectah_core::types::ownership::Ownership;
-use inspectah_core::types::rpm::{InstalledGroup, RpmSection};
+use inspectah_core::types::repo::RepoId;
+use inspectah_core::types::rpm::{
+    EnabledModuleStream, InstalledGroup, PackageEntry, RepoFile, RpmSection, VersionChange,
+};
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, SelinuxContext, SelinuxSection,
 };
-use inspectah_core::types::storage::{CredentialRef, StorageSection, VarDirectory};
+use inspectah_core::types::storage::{
+    CredentialRef, FstabEntry, LvmVolume, StorageSection, VarDirBacking, VarDirectory,
+};
+use inspectah_core::types::users::UserGroupSection;
 use inspectah_core::types::warnings::Warning;
 use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::md_literal::literal_text;
@@ -236,6 +242,10 @@ fn audit_host_paths_render_literally() {
         members: vec![host()],
         ..Default::default()
     };
+    let rpm = |r: RpmSection| InspectionSnapshot {
+        rpm: Some(r),
+        ..Default::default()
+    };
     let lit = literal_text(HOSTILE_PATH);
     let sites = [
         (
@@ -260,7 +270,105 @@ fn audit_host_paths_render_literally() {
             },
             2,
             "Packages",
+            vec![vec![lit.clone(), "a".into(), "b".into()]],
+        ),
+        (
+            rpm(RpmSection {
+                installed_groups: Some(vec![
+                    InstalledGroup {
+                        name: host(),
+                        members: vec!["vim".into()],
+                        ..Default::default()
+                    },
+                    InstalledGroup {
+                        name: "b".into(),
+                        members: vec!["vim".into()],
+                        ..Default::default()
+                    },
+                ]),
+                ..Default::default()
+            }),
+            2,
+            "Packages",
+            vec![vec!["vim".into(), lit.clone(), "b".into()]],
+        ),
+        (
+            rpm(RpmSection {
+                packages_added: vec![PackageEntry {
+                    name: host(),
+                    disposition: Disposition::included(),
+                    repo_enabling_from: vec![RepoId::new(host())],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            3,
+            "Repo-enabling Packages (1)",
+            vec![vec![lit.clone(), lit.clone()]],
+        ),
+        (
+            rpm(RpmSection {
+                version_changes: vec![VersionChange {
+                    name: host(),
+                    host_version: host(),
+                    base_version: host(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            3,
+            "Version Changes (1)",
+            vec![vec![lit.clone(), lit.clone(), lit.clone()]],
+        ),
+        (
+            rpm(RpmSection {
+                module_streams: vec![EnabledModuleStream {
+                    module_name: host(),
+                    stream: host(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            3,
+            "Module Streams (1)",
+            vec![vec![literal_text(&format!(
+                "{HOSTILE_PATH}:{HOSTILE_PATH}"
+            ))]],
+        ),
+        (
+            rpm(RpmSection {
+                gpg_keys: vec![RepoFile {
+                    path: host(),
+                    disposition: Disposition::excluded(),
+                    shipped_by_base: Some("epel-release".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            3,
+            "GPG Keys Not Copied (1)",
             vec![vec![lit.clone()]],
+        ),
+        (
+            InspectionSnapshot {
+                users_groups: Some(UserGroupSection {
+                    users: vec![serde_json::json!({
+                        "name": host(),
+                        "uid": 1001,
+                        "gid": 1001,
+                        "home": "/home/alice",
+                        "shell": host(),
+                        "classification": "interactive",
+                        "password_choice": "none",
+                    })],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            3,
+            "Users & Groups (1)",
+            vec![vec![lit.clone(), lit.clone()]],
         ),
         (
             InspectionSnapshot {
@@ -310,6 +418,53 @@ fn audit_host_paths_render_literally() {
             }),
             4,
             "Firewall Direct Rules (1)",
+            vec![vec![lit.clone()]],
+        ),
+        (
+            network(NetworkSection {
+                firewall_direct_rules: vec![FirewallDirectRule {
+                    ipv: host(),
+                    table: host(),
+                    chain: host(),
+                    args: "-j ACCEPT".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            4,
+            "Firewall Direct Rules (1)",
+            vec![vec![
+                "-j ACCEPT".into(),
+                lit.clone(),
+                lit.clone(),
+                lit.clone(),
+            ]],
+        ),
+        (
+            network(NetworkSection {
+                connections: vec![NMConnection {
+                    name: host(),
+                    conn_type: host(),
+                    method: host(),
+                    path: host(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            4,
+            "NM Connections (1)",
+            vec![vec![lit.clone(), lit.clone(), lit.clone(), lit.clone()]],
+        ),
+        (
+            network(NetworkSection {
+                firewall_zones: vec![FirewallZone {
+                    name: host(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            4,
+            "Firewall Zones (1)",
             vec![vec![lit.clone()]],
         ),
         (
@@ -372,6 +527,55 @@ fn audit_host_paths_render_literally() {
             4,
             "/var Directories (1)",
             vec![vec![lit.clone()]],
+        ),
+        (
+            storage(StorageSection {
+                var_directories: vec![VarDirectory {
+                    path: "/var/lib/app".into(),
+                    ownership: Ownership::Unknown {
+                        reason: "not read".into(),
+                    },
+                    backing: Some(VarDirBacking::Tmpfiles {
+                        conf: format!("/etc/tmpfiles.d/{HOSTILE_PATH}"),
+                        line: "d /var/lib/app 0750 root root -".into(),
+                    }),
+                }],
+                ..Default::default()
+            }),
+            4,
+            "/var Directories (1)",
+            vec![vec![
+                "/var/lib/app".into(),
+                literal_text(&format!("/etc/tmpfiles.d/{HOSTILE_PATH}")),
+            ]],
+        ),
+        (
+            storage(StorageSection {
+                fstab_entries: vec![FstabEntry {
+                    device: host(),
+                    mount_point: host(),
+                    fstype: host(),
+                    options: host(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            4,
+            "Fstab Entries (1)",
+            vec![vec![lit.clone(), lit.clone(), lit.clone(), lit.clone()]],
+        ),
+        (
+            storage(StorageSection {
+                lvm_info: vec![LvmVolume {
+                    lv_name: host(),
+                    vg_name: host(),
+                    lv_size: host(),
+                }],
+                ..Default::default()
+            }),
+            4,
+            "LVM Volumes (1)",
+            vec![vec![lit.clone(), lit.clone(), lit.clone()]],
         ),
         (
             InspectionSnapshot {

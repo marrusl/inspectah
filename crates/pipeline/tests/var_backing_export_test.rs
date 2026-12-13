@@ -1547,14 +1547,14 @@ fn the_audit_report_lists_the_source_verdict_beside_the_export_outcome() {
     );
     assert!(
         audit.contains(
-            "| `/var/lib/appone/cache` | created on host by /etc/tmpfiles.d/appone.conf | \
+            "| `/var/lib/appone/cache` | created on host by `/etc/tmpfiles.d/appone.conf` | \
              not carried, provisioned |"
         ),
         "lost row missing: {audit}"
     );
     assert!(
         audit.contains(
-            "| `/var/lib/vendor` | created on host by /usr/lib/tmpfiles.d/vendor.conf | \
+            "| `/var/lib/vendor` | created on host by `/usr/lib/tmpfiles.d/vendor.conf` | \
              unresolved: no package owns that file |"
         ),
         "unresolved row missing: {audit}"

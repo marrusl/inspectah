@@ -219,7 +219,7 @@ fn carries_its_repo_enabling_package(entries: KeyEntries) {
 
     let audit = render::audit::render_audit(&snap, &Default::default());
     assert!(
-        audit.contains("| epel-release | epel | yes |"),
+        audit.contains("| `epel-release` | `epel` | yes |"),
         "{entries:?}: the audit report says the export carries it:\n{audit}"
     );
 
@@ -396,11 +396,11 @@ fn a_key_the_base_image_ships_is_shown_but_not_copied() {
 
     let audit = render::audit::render_audit(&snap, &Default::default());
     assert!(
-        audit.contains("| corp-release | corp-a | yes |"),
+        audit.contains("| `corp-release` | `corp-a` | yes |"),
         "the audit report says the export carries corp-release's repo:\n{audit}"
     );
     assert!(
-        audit.contains(&format!("| {STOCK_KEY} | {STOCK_REASON} |")),
+        audit.contains(&format!("| `{STOCK_KEY}` | {STOCK_REASON} |")),
         "the audit report names the key and the reason:\n{audit}"
     );
 

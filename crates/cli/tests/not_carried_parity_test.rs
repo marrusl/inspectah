@@ -1021,13 +1021,14 @@ impl Surfaces {
             .collect()
     }
 
-    /// The package names in the `### Not carried` table, in its order.
+    /// The package names in the `### Not carried` table, in its order,
+    /// without the code span each name is printed in.
     pub(crate) fn not_carried_table_names(&self) -> Vec<&str> {
         self.not_carried_table()
             .into_iter()
             .skip(4)
             .filter_map(|row| row.split('|').nth(1))
-            .map(str::trim)
+            .map(|cell| cell.trim().trim_matches('`'))
             .collect()
     }
 }

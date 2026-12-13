@@ -362,7 +362,7 @@ fn excluding_a_repo_drops_its_file_and_key_despite_host_disabled_sections() {
                     .split_once("### Repo-enabling Packages")
                     .map_or("", |(_, rest)| rest.split("\n### ").next().unwrap_or(rest));
                 assert!(
-                    !repo_enabling.contains("| epel-release |"),
+                    !repo_enabling.contains("| `epel-release` |"),
                     "{name}: the audit report agrees:\n{}",
                     after.audit
                 );
@@ -378,7 +378,7 @@ fn excluding_a_repo_drops_its_file_and_key_despite_host_disabled_sections() {
                     "{name}: the Containerfile names the loss:\n{cf}"
                 );
                 assert!(
-                    after.audit.contains("| epel-release | epel | no |"),
+                    after.audit.contains("| `epel-release` | `epel` | no |"),
                     "{name}: the audit report agrees:\n{}",
                     after.audit
                 );

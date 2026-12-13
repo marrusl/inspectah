@@ -3889,8 +3889,12 @@ mod tests {
             .repoless_annotation
             .is_empty();
         let audit = crate::render::audit::render_audit(snap, &Default::default());
-        let carried = audit.lines().any(|l| l == "| epel-release | epel | yes |");
-        let not_carried = audit.lines().any(|l| l == "| epel-release | epel | no |");
+        let carried = audit
+            .lines()
+            .any(|l| l == "| `epel-release` | `epel` | yes |");
+        let not_carried = audit
+            .lines()
+            .any(|l| l == "| `epel-release` | `epel` | no |");
         assert_eq!(installed, fixme.is_none(), "install or FIXME:\n{output}");
         assert_eq!(installed, !demoted, "install and demotion disagree");
         assert_eq!(
