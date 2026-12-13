@@ -13,9 +13,44 @@ use std::collections::HashSet;
 /// the right does not rescue it either, because the trailing symlink
 /// target field can itself contain spaces.
 ///
+/// Each path is preceded by its numeric file state and one space
+/// (`0 /usr/bin/bash`). The state is a decimal number with no space in
+/// it, so the line splits at its first space and the rest of the line is
+/// the path, spaces and all. The `fstate` formatter is not used: two of
+/// its names, `not installed` and `net shared`, contain a space.
+///
 /// The argv is passed to `Command` unshelled, so the `\n` here is the
 /// two-character escape `rpm` expands, not a literal newline.
-pub(crate) const OWNED_PATHS_QUERY_FORMAT: &str = "[%{FILENAMES}\\n]";
+pub(crate) const OWNED_PATHS_QUERY_FORMAT: &str = "[%{FILESTATES} %{FILENAMES}\\n]";
+
+/// `RPMFILE_STATE_NORMAL`, as `%{FILESTATES}` prints it: the package
+/// installed the file.
+const FILE_STATE_NORMAL: &str = "0";
+
+/// `RPMFILE_STATE_NETSHARED`, as `%{FILESTATES}` prints it: the file is
+/// on a `%_netshared_path` another host installs, and counts as installed.
+const FILE_STATE_NETSHARED: &str = "3";
+
+/// Whether a file in `state` is owned as `rpm -qf` decides it.
+///
+/// `rpm -qf` looks a path up with `RPMDBI_INSTFILENAMES`, which keeps a
+/// file only when `RPMFILE_IS_INSTALLED` holds: state normal or net
+/// shared (upstream `lib/rpmdb.c`, `rpmdbFindByFile`, identical in RPM
+/// 4.16 and 4.19). Every other state is left out:
+///
+/// - not installed (2): excluded at install time by `--excludepath`,
+///   `--excludedocs`, `%_install_langs` or a `%_netshared_path` the host
+///   does not share. The package lists the path but never wrote it, so a
+///   file someone later put there is theirs.
+/// - replaced (1): another package's copy took the path, and that
+///   package lists it as normal if it is still installed.
+/// - wrong color (4): the other architecture's copy of a multilib file,
+///   which that package lists as normal.
+/// - missing (`(none)` when the package has no state array): RPM reads it
+///   as `RPMFILE_STATE_MISSING`, not installed.
+fn counts_as_installed(state: &str) -> bool {
+    state == FILE_STATE_NORMAL || state == FILE_STATE_NETSHARED
+}
 
 /// Legacy top-level prefixes that usrmerge turned into symlinks into
 /// `/usr` (`/lib -> usr/lib` and so on).
@@ -30,7 +65,9 @@ pub(crate) const USRMERGE_LEGACY_PREFIXES: &[&str] = &["/lib/", "/lib64/", "/bin
 /// Build the set of all file paths owned by any installed RPM package.
 ///
 /// Queries every installed package for its file list, one path per
-/// line. The returned set contains normalized absolute paths (no
+/// line with its file state, and keeps only the paths `rpm -qf` would
+/// match ([`counts_as_installed`]). The returned set contains normalized
+/// absolute paths (no
 /// trailing slashes, no double slashes). A path recorded under a
 /// `USRMERGE_LEGACY_PREFIXES` prefix is inserted both as recorded and
 /// with `/usr` prepended, so ownership matches on a usrmerged host and
@@ -55,9 +92,16 @@ pub fn try_build_rpm_owned_set(exec: &dyn Executor) -> Option<HashSet<String>> {
     }
     let mut owned = HashSet::new();
     for line in result.stdout.lines() {
-        // The whole line is the path. Do not split on whitespace and do
-        // not trim: both would corrupt paths that legally contain spaces.
-        let normalized = normalize_path(line);
+        // Everything after the state's one space is the path. Do not
+        // split further and do not trim: both would corrupt paths that
+        // legally contain spaces.
+        let Some((state, path)) = line.split_once(' ') else {
+            continue;
+        };
+        if !counts_as_installed(state) {
+            continue;
+        }
+        let normalized = normalize_path(path);
         if normalized.is_empty() {
             continue;
         }
@@ -102,7 +146,7 @@ mod tests {
 
     #[test]
     fn test_build_rpm_owned_set_parses_one_path_per_line() {
-        let output = "/usr/bin/bash\n/usr/lib64/libc.so.6\n/etc/passwd\n";
+        let output = "0 /usr/bin/bash\n0 /usr/lib64/libc.so.6\n0 /etc/passwd\n";
         let exec = mock_owned_set(output);
 
         let owned = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
@@ -130,7 +174,7 @@ mod tests {
     fn test_build_rpm_owned_set_keeps_paths_containing_spaces() {
         let firmware_path =
             "/usr/lib/firmware/brcm/brcmfmac43241b4-sdio.Intel Corp.-VALLEYVIEW C0 PLATFORM.txt.xz";
-        let output = format!("/usr/bin/bash\n{}\n", firmware_path);
+        let output = format!("0 /usr/bin/bash\n0 {}\n", firmware_path);
         let exec = mock_owned_set(&output);
 
         let owned = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
@@ -160,7 +204,7 @@ mod tests {
         ];
         assert_eq!(cases.len(), USRMERGE_LEGACY_PREFIXES.len());
         for (recorded, merged) in cases {
-            let exec = mock_owned_set(&format!("{recorded}\n"));
+            let exec = mock_owned_set(&format!("0 {recorded}\n"));
             let owned = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
             assert!(owned.contains(recorded), "lost {recorded}: {owned:?}");
             assert!(owned.contains(merged), "missing {merged}: {owned:?}");
@@ -173,7 +217,8 @@ mod tests {
     /// elsewhere, is inserted once and not rewritten.
     #[test]
     fn test_build_rpm_owned_set_leaves_other_paths_alone() {
-        let output = "/usr/lib/modules/x/y.ko\n/library/file\n/binaries/tool\n/etc/passwd\n";
+        let output =
+            "0 /usr/lib/modules/x/y.ko\n0 /library/file\n0 /binaries/tool\n0 /etc/passwd\n";
         let exec = mock_owned_set(output);
         let owned = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
         let mut got: Vec<&str> = owned.iter().map(String::as_str).collect();
@@ -187,6 +232,46 @@ mod tests {
                 "/usr/lib/modules/x/y.ko",
             ]
         );
+    }
+
+    /// Regression: `%{FILENAMES}` alone lists every path a package
+    /// declares, the ones it never installed included, while `rpm -qf`
+    /// matches only a file in state normal or net shared. A path excluded
+    /// at install time and later created by hand is the user's, and must
+    /// not read as owned.
+    #[test]
+    fn test_build_rpm_owned_set_keeps_only_installed_file_states() {
+        let cases = [
+            ("0", true),       // normal
+            ("1", false),      // replaced
+            ("2", false),      // not installed
+            ("3", true),       // net shared
+            ("4", false),      // wrong color
+            ("(none)", false), // no state array: missing
+        ];
+        for (state, owned) in cases {
+            let exec = mock_owned_set(&format!(
+                "0 /usr/bin/bash\n{state} /opt/acme/etc/app.conf\n"
+            ));
+            let set = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
+            assert!(set.contains("/usr/bin/bash"), "state {state}: {set:?}");
+            assert_eq!(
+                set.contains("/opt/acme/etc/app.conf"),
+                owned,
+                "state {state}: {set:?}"
+            );
+        }
+    }
+
+    /// A path with spaces after a state prefix stays whole, and a line
+    /// with no state is skipped rather than read as a path.
+    #[test]
+    fn test_build_rpm_owned_set_splits_only_at_the_state() {
+        let exec = mock_owned_set("2 /opt/a b/c d\n0 /opt/x y/z\n/opt/stateless\n");
+        let set = try_build_rpm_owned_set(&exec).expect("the rpm query succeeds");
+        let mut got: Vec<&str> = set.iter().map(String::as_str).collect();
+        got.sort_unstable();
+        assert_eq!(got, vec!["/opt/x y/z"]);
     }
 
     #[test]

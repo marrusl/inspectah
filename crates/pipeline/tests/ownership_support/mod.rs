@@ -59,8 +59,8 @@ const RPM_QA: &str = "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEAS
 /// The `rpm -qa` query the RPM inspector lists owned paths with.
 const RPM_FILE_OWNERSHIP: &str = "rpm -qa --queryformat @@%{NAME}\\n[%{FILENAMES}\\n]";
 /// The query the unmanaged and ELF walks read RPM ownership with: every
-/// owned path, one per line.
-const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+/// owned path, one per line after its file state.
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]";
 /// The `rpm -qa` query the config inspector lists `%ghost` files with.
 const RPM_FILE_FLAGS: &str =
     "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]";
@@ -322,7 +322,7 @@ impl Host {
             ownership.push_str(&format!("@@{package}\n"));
             for path in paths {
                 ownership.push_str(&format!("{path}\n"));
-                owned_set.push_str(&format!("{path}\n"));
+                owned_set.push_str(&format!("0 {path}\n"));
                 let quoted = path.replace('\'', r"'\''");
                 let flags = if self.rpm_va.iter().any(|(_, p)| p == path) {
                     "c"

@@ -3367,8 +3367,8 @@ mod tests {
     /// still classified.
     #[test]
     fn elf_walk_skips_rpm_owned_files_without_reading_them() {
-        let exec = elf_ownership_mock(ok("/opt/vendor\n/opt/vendor/bin\n\
-             /opt/vendor/bin/agent\n/usr/bin/python3.9\n"));
+        let exec = elf_ownership_mock(ok("0 /opt/vendor\n0 /opt/vendor/bin\n\
+             0 /opt/vendor/bin/agent\n0 /usr/bin/python3.9\n"));
 
         let output = inspect_elf_ownership(&exec);
 
@@ -5478,8 +5478,8 @@ mod tests {
     fn owned_set_from_rpmdb(recorded: &[&str]) -> HashSet<String> {
         let mut stdout = String::new();
         for path in FIXTURE_OWNED_DIRS.iter().chain(recorded) {
-            stdout.push_str(path);
-            stdout.push('\n');
+            // State 0: installed, as `rpm -qf` counts it.
+            stdout.push_str(&format!("0 {path}\n"));
         }
         let exec = MockExecutor::new().with_command(
             &format!(

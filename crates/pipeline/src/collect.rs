@@ -943,7 +943,7 @@ mod tests {
 
     /// The query the unmanaged walk reads RPM ownership with. Without an
     /// answer it skips the walk, as on a host whose rpmdb is unreadable.
-    const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+    const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]";
 
     /// Mock inspector that always returns Failed.
     struct FailingInspector;
@@ -3145,7 +3145,7 @@ mod account_pass_tests {
 
     /// The query the unmanaged walk reads RPM ownership with. Without an
     /// answer it skips the walk, as on a host whose rpmdb is unreadable.
-    const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+    const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]";
 
     fn ok(stdout: &str) -> ExecResult {
         ExecResult {

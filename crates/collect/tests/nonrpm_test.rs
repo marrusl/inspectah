@@ -64,9 +64,9 @@ fn full_mock() -> MockExecutor {
         // The RPM file list the ELF walk checks ownership against; the
         // Go binary is not on it.
         .with_command(
-            "rpm --query --all --qf [%{FILENAMES}\\n]",
+            "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]",
             ExecResult {
-                stdout: "/usr/bin/bash\n".into(),
+                stdout: "0 /usr/bin/bash\n".into(),
                 exit_code: 0,
                 ..Default::default()
             },

@@ -37,7 +37,7 @@ const GHOST_QUERY: &str =
 
 /// The query the unmanaged walk reads RPM ownership with; without an
 /// answer the walk is skipped.
-const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]";
 
 /// The rpm inspector's package query.
 const RPM_QA: &str = "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n";

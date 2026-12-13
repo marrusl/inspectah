@@ -2293,7 +2293,7 @@ mod tests {
                     &format!("stat -c %04a %u %g %U %G {DIR}"),
                     ok("0755 5000 5000 UNKNOWN UNKNOWN\n"),
                 )
-                .with_command_prefix("rpm --query --all ", ok(&format!("{DIR}\n")))
+                .with_command_prefix("rpm --query --all ", ok(&format!("0 {DIR}\n")))
                 .with_command_prefix(&format!("rpm --query --file {DIR} "), ok("orphanpkg\n"));
             let source = SourceSystem::PackageBased {
                 os_release: Default::default(),

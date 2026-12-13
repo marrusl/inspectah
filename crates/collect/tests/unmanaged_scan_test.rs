@@ -13,12 +13,13 @@ use inspectah_core::types::nonrpm::FileType;
 /// The owned-set query `rpm_ownership::try_build_rpm_owned_set` runs, as
 /// the `MockExecutor` keys it. Its format constant is crate-private; a
 /// mismatch here reads as a failed query, which fails the controls below.
-const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]";
 
-/// The owned-set query's answer: these paths, one per line.
+/// The owned-set query's answer: these paths, one per line, each in file
+/// state 0 (installed).
 fn owned_set(paths: &[&str]) -> ExecResult {
     ExecResult {
-        stdout: paths.iter().map(|p| format!("{p}\n")).collect(),
+        stdout: paths.iter().map(|p| format!("0 {p}\n")).collect(),
         exit_code: 0,
         ..Default::default()
     }
@@ -790,4 +791,37 @@ fn tier2_ownership_matches_through_a_symlinked_directory_either_way() {
         paths.sort();
         assert_eq!(paths, expected, "{name}");
     }
+}
+
+/// Regression: a package can list a path it never installed (file state
+/// 2, not installed: `--excludepath`, `--excludedocs`, `%_install_langs`).
+/// `rpm -qf` does not match such a path, so a file someone later created
+/// there is theirs and is reported, while the installed file beside it is
+/// still skipped.
+#[test]
+fn tier2_walk_reports_a_path_rpm_lists_but_never_installed() {
+    let exec = base_mock()
+        .with_dir("/opt", vec!["acme"])
+        .with_dir("/opt/acme", vec!["agent", "app.conf"])
+        .with_file("/opt/acme/agent", "agent\n")
+        .with_file("/opt/acme/app.conf", "conf\n")
+        .with_command(
+            OWNED_SET_QUERY,
+            ExecResult {
+                stdout: "0 /opt/acme\n0 /opt/acme/agent\n2 /opt/acme/app.conf\n".into(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        );
+
+    let result = scan_unmanaged_files(
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        &[],
+        &[],
+        &mut Vec::new(),
+    );
+
+    let paths: Vec<&str> = result.items.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(paths, vec!["/opt/acme/app.conf"]);
 }

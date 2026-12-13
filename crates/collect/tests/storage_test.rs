@@ -466,7 +466,7 @@ fn storage_snapshot() {
 /// The owned-set query `rpm_ownership::try_build_rpm_owned_set` runs, as
 /// the `MockExecutor` keys it. Its format constant is crate-private; a
 /// mismatch here reads as a failed query, which fails the control below.
-const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]";
 
 /// Run the inspector over `/var/lib/pgsql` with the owned-set query
 /// answering `owned_set`.
@@ -528,7 +528,7 @@ fn var_backing_warns_when_rpm_ownership_is_unavailable() {
 #[test]
 fn var_backing_records_no_ownership_warning_when_rpm_ownership_is_read() {
     let output = inspect_pgsql(ExecResult {
-        stdout: "/usr/bin/bash\n".into(),
+        stdout: "0 /usr/bin/bash\n".into(),
         exit_code: 0,
         ..Default::default()
     });

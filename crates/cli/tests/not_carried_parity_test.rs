@@ -247,11 +247,15 @@ fn host_mock() -> MockExecutor {
         .iter()
         .map(|(name, arch, repo)| format!("{name} {arch} {repo}\n"))
         .collect();
-    let rpm_owned: String = VAR_DIRS
+    let find_var_lib: String = VAR_DIRS
         .iter()
         .map(|(path, _)| format!("{path}\n"))
         .collect();
-    let find_var_lib: String = rpm_owned.clone();
+    // The owned-set query prints each path after its file state.
+    let owned_set: String = VAR_DIRS
+        .iter()
+        .map(|(path, _)| format!("0 {path}\n"))
+        .collect();
     let provides: String = HOST_PACKAGES
         .iter()
         .map(|(name, arch, _)| format!("{name}.{arch}\t0\t\t{name}\n"))
@@ -318,7 +322,10 @@ fn host_mock() -> MockExecutor {
             "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
             ok(&find_var_lib),
         )
-        .with_command("rpm --query --all --qf [%{FILENAMES}\\n]", ok(&rpm_owned));
+        .with_command(
+            "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]",
+            ok(&owned_set),
+        );
     // Each listed unit's vendor file, and the link `systemctl enable` made
     // for it, since the listing calls all three `enabled`.
     let wants = "/etc/systemd/system/multi-user.target.wants";
