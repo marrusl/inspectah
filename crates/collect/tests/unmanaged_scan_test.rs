@@ -10,13 +10,39 @@ use inspectah_core::types::nonrpm::FileType;
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
+/// The owned-set query `rpm_ownership::try_build_rpm_owned_set` runs, as
+/// the `MockExecutor` keys it. Its format constant is crate-private; a
+/// mismatch here reads as a failed query, which fails the controls below.
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+
+/// The owned-set query's answer: these paths, one per line.
+fn owned_set(paths: &[&str]) -> ExecResult {
+    ExecResult {
+        stdout: paths.iter().map(|p| format!("{p}\n")).collect(),
+        exit_code: 0,
+        ..Default::default()
+    }
+}
+
+/// The owned-set query failing, as it does on a host whose rpmdb cannot
+/// be opened.
+fn owned_set_unreadable() -> ExecResult {
+    ExecResult {
+        exit_code: 1,
+        stderr: "error: rpmdb open failed\n".into(),
+        ..Default::default()
+    }
+}
+
 /// Build a MockExecutor with common provenance signal fixtures.
 ///
 /// Sets up /etc/machine-id ctime for install-date detection,
-/// /proc/mounts for writable-mount detection, and empty systemd dirs
-/// for service-workdir detection. Individual tests override as needed.
+/// /proc/mounts for writable-mount detection, empty systemd dirs for
+/// service-workdir detection, and an RPM file list that owns nothing
+/// under the scan roots. Individual tests override as needed.
 fn base_mock() -> MockExecutor {
     MockExecutor::new()
+        .with_command(OWNED_SET_QUERY, owned_set(&["/usr/bin/bash"]))
         // Install date: /etc/machine-id ctime.
         .with_command(
             "stat -c %Z /etc/machine-id",
@@ -91,24 +117,6 @@ fn file_script_result() -> ExecResult {
     }
 }
 
-/// Mock `rpm -qf` for an unmanaged file (not RPM-owned).
-fn rpm_not_owned() -> ExecResult {
-    ExecResult {
-        stdout: "file /some/path is not owned by any package\n".into(),
-        exit_code: 1,
-        ..Default::default()
-    }
-}
-
-/// Mock `rpm -qf` for an RPM-owned file.
-fn rpm_owned() -> ExecResult {
-    ExecResult {
-        stdout: "httpd24-httpd-2.4.34-1.el7.x86_64\n".into(),
-        exit_code: 0,
-        ..Default::default()
-    }
-}
-
 // ── Test 1: ELF binaries are cataloged with correct file_type ────
 
 #[test]
@@ -124,14 +132,12 @@ fn scan_unmanaged_catalogs_elf_binaries() {
             stat_result(52428800, 1700000000),
         )
         .with_command("file -b /opt/splunk/bin/splunkd", file_elf_result())
-        .with_command("rpm -qf /opt/splunk/bin/splunkd", rpm_not_owned())
         // config.ini: text file, 2 KB
         .with_command(
             "stat -c %s %Y /opt/splunk/etc/config.ini",
             stat_result(2048, 1700000000),
         )
-        .with_command("file -b /opt/splunk/etc/config.ini", file_config_result())
-        .with_command("rpm -qf /opt/splunk/etc/config.ini", rpm_not_owned());
+        .with_command("file -b /opt/splunk/etc/config.ini", file_config_result());
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
@@ -175,10 +181,12 @@ fn scan_unmanaged_excludes_rpm_owned_paths() {
         .with_dir("/opt/rh/httpd24/root", vec!["usr"])
         .with_dir("/opt/rh/httpd24/root/usr", vec!["sbin"])
         .with_dir("/opt/rh/httpd24/root/usr/sbin", vec!["httpd"])
-        .with_command("rpm -qf /opt/rh/httpd24/root/usr/sbin/httpd", rpm_owned())
+        .with_command(
+            OWNED_SET_QUERY,
+            owned_set(&["/opt/rh/httpd24/root/usr/sbin/httpd"]),
+        )
         // Not RPM-owned: /opt/myapp/server
         .with_dir("/opt/myapp", vec!["server"])
-        .with_command("rpm -qf /opt/myapp/server", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/myapp/server",
             stat_result(1024, 1700000000),
@@ -215,14 +223,12 @@ fn scan_unmanaged_excludes_tier1_language_paths() {
         // venv dir contains a python binary -- claimed by Tier 1
         .with_dir("/opt/myapp/venv", vec!["bin"])
         .with_dir("/opt/myapp/venv/bin", vec!["python"])
-        .with_command("rpm -qf /opt/myapp/venv/bin/python", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/myapp/venv/bin/python",
             stat_result(4096, 1700000000),
         )
         .with_command("file -b /opt/myapp/venv/bin/python", file_elf_result())
         // server: ELF binary -- unclaimed
-        .with_command("rpm -qf /opt/myapp/server", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/myapp/server",
             stat_result(1024, 1700000000),
@@ -255,7 +261,6 @@ fn scan_unmanaged_applies_exclude_paths() {
         .with_dir("/opt", vec!["splunk", "datadog"])
         .with_dir("/opt/splunk", vec!["bin"])
         .with_dir("/opt/splunk/bin", vec!["splunkd"])
-        .with_command("rpm -qf /opt/splunk/bin/splunkd", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/splunk/bin/splunkd",
             stat_result(1024, 1700000000),
@@ -263,7 +268,6 @@ fn scan_unmanaged_applies_exclude_paths() {
         .with_command("file -b /opt/splunk/bin/splunkd", file_elf_result())
         .with_dir("/opt/datadog", vec!["agent"])
         .with_dir("/opt/datadog/agent", vec!["dd-agent"])
-        .with_command("rpm -qf /opt/datadog/agent/dd-agent", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/datadog/agent/dd-agent",
             stat_result(2048, 1700000000),
@@ -316,12 +320,11 @@ fn scan_unmanaged_path_lists_match_on_path_boundary() {
     ]
     .iter()
     .fold(exec, |exec, path| {
-        exec.with_command(&format!("rpm -qf {path}"), rpm_not_owned())
-            .with_command(
-                &format!("stat -c %s %Y {path}"),
-                stat_result(1024, 1700000000),
-            )
-            .with_command(&format!("file -b {path}"), file_config_result())
+        exec.with_command(
+            &format!("stat -c %s %Y {path}"),
+            stat_result(1024, 1700000000),
+        )
+        .with_command(&format!("file -b {path}"), file_config_result())
     });
 
     // The no-filter case proves the fixture reports `/opt/app/bin/x` at
@@ -412,7 +415,6 @@ fn scan_unmanaged_classifies_scripts() {
     let exec = base_mock()
         .with_dir("/opt", vec!["app"])
         .with_dir("/opt/app", vec!["run.sh"])
-        .with_command("rpm -qf /opt/app/run.sh", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/app/run.sh",
             stat_result(512, 1700000000),
@@ -444,7 +446,6 @@ fn scan_unmanaged_computes_mutability_signal() {
     let exec = base_mock()
         .with_dir("/opt", vec!["app"])
         .with_dir("/opt/app", vec!["data.log"])
-        .with_command("rpm -qf /opt/app/data.log", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/app/data.log",
             stat_result(256, 1700000000), // mtime > install date (1600000000)
@@ -474,7 +475,6 @@ fn scan_unmanaged_computes_writable_mount_signal() {
     let exec = base_mock()
         .with_dir("/opt", vec!["app"])
         .with_dir("/opt/app", vec!["server"])
-        .with_command("rpm -qf /opt/app/server", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/app/server",
             stat_result(1024, 1700000000),
@@ -512,7 +512,6 @@ fn scan_unmanaged_computes_service_working_dir_signal() {
         )
         .with_dir("/opt", vec!["myapp"])
         .with_dir("/opt/myapp", vec!["data.log"])
-        .with_command("rpm -qf /opt/myapp/data.log", rpm_not_owned())
         .with_command(
             "stat -c %s %Y /opt/myapp/data.log",
             stat_result(128, 1700000000),
@@ -536,11 +535,6 @@ fn scan_unmanaged_computes_service_working_dir_signal() {
 
 // ── Test 10: The /usr walk needs the RPM file list ───────────────
 
-/// The owned-set query `rpm_ownership::try_build_rpm_owned_set` runs, as
-/// the `MockExecutor` keys it. Its format constant is crate-private; a
-/// mismatch here reads as a failed query, which fails the control below.
-const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
-
 /// Whether `warnings` says the /usr walk was skipped for lack of RPM
 /// ownership.
 fn usr_walk_skipped(warnings: &[inspectah_core::types::warnings::Warning]) -> bool {
@@ -555,14 +549,9 @@ fn usr_walk_skipped(warnings: &[inspectah_core::types::warnings::Warning]) -> bo
 /// skipped.
 #[test]
 fn usr_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
-    let exec = base_mock().with_dir("/opt", vec![]).with_command(
-        OWNED_SET_QUERY,
-        ExecResult {
-            exit_code: 1,
-            stderr: "error: rpmdb open failed\n".into(),
-            ..Default::default()
-        },
-    );
+    let exec = base_mock()
+        .with_dir("/opt", vec![])
+        .with_command(OWNED_SET_QUERY, owned_set_unreadable());
     let mut warnings = Vec::new();
 
     let result = scan_unmanaged_files(
@@ -604,4 +593,201 @@ fn usr_walk_records_no_skip_warning_when_rpm_ownership_is_read() {
 
     assert!(result.usr_entries.is_empty(), "{:?}", result.usr_entries);
     assert!(!usr_walk_skipped(&warnings), "{warnings:?}");
+}
+
+// ── Test 11: The /opt, /srv, /usr/local walk needs the RPM file list ─
+
+/// `rpm -qf`'s answer for every path once the rpmdb cannot be opened: it
+/// cannot tell that apart from a file no package owns, and says so.
+fn rpm_qf_on_unreadable_rpmdb() -> ExecResult {
+    ExecResult {
+        stdout: "file /opt/acme/agent is not owned by any package\n".into(),
+        stderr: "error: cannot open Packages database in /var/lib/rpm\n".into(),
+        exit_code: 1,
+    }
+}
+
+/// Whether `warnings` says the /opt, /srv and /usr/local walk was skipped
+/// for lack of RPM ownership.
+fn tier2_walk_skipped(warnings: &[inspectah_core::types::warnings::Warning]) -> bool {
+    warnings.iter().any(|w| {
+        w.inspector == "unmanaged_files"
+            && w.message
+                .contains("unmanaged file scan of /opt, /srv and /usr/local was skipped")
+    })
+}
+
+/// A host with a third-party package's files under every scan root: a regular
+/// file and a symlink in each, all of them RPM-owned, and every stat and
+/// type check answered so nothing but ownership keeps them out.
+fn acme_host() -> MockExecutor {
+    let mut exec = base_mock();
+    for root in ["/opt", "/srv", "/usr/local"] {
+        let dir = format!("{root}/acme");
+        let file = format!("{dir}/agent");
+        let link = format!("{dir}/agent-link");
+        exec = exec
+            .with_dir(root, vec!["acme"])
+            .with_dir(&dir, vec!["agent", "agent-link"])
+            .with_file(&file, "agent\n")
+            .with_link(&link, &file)
+            .with_command(&format!("test -L {link}"), ExecResult::default())
+            .with_command(&format!("rpm -qf {file}"), rpm_qf_on_unreadable_rpmdb())
+            .with_command(&format!("rpm -qf {link}"), rpm_qf_on_unreadable_rpmdb())
+            .with_command(
+                &format!("stat -c %s %Y {file}"),
+                stat_result(1024, 1700000000),
+            )
+            .with_command(
+                &format!("stat -c %s %Y {link}"),
+                stat_result(30, 1700000000),
+            )
+            .with_command(&format!("file -b {file}"), file_elf_result());
+    }
+    exec
+}
+
+/// With the RPM file list unreadable, nothing under /opt, /srv or
+/// /usr/local is reported, so nothing is bundled, neither files nor
+/// symlinks, and a warning says the scan was skipped. `rpm -qf` answers
+/// as it does on such a host, so a walk that still asked it would report
+/// every file.
+#[test]
+fn tier2_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
+    let exec = acme_host().with_command(OWNED_SET_QUERY, owned_set_unreadable());
+    let mut warnings = Vec::new();
+
+    let result = scan_unmanaged_files(
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        &[],
+        &[],
+        &mut warnings,
+    );
+
+    assert!(result.items.is_empty(), "{:?}", result.items);
+    assert!(result.withheld.is_empty(), "{:?}", result.withheld);
+    assert_eq!(result.total_count, 0);
+    assert_eq!(result.total_size, 0);
+    assert!(tier2_walk_skipped(&warnings), "{warnings:?}");
+    assert!(usr_walk_skipped(&warnings), "{warnings:?}");
+}
+
+/// Control: with the RPM file list read, an owned file and an owned link
+/// are skipped while their unowned neighbours are reported, under each
+/// scan root, and no skip warning is recorded.
+#[test]
+fn tier2_walk_skips_owned_entries_and_reports_unowned_ones_when_ownership_is_read() {
+    let mut exec = acme_host();
+    let mut owned = Vec::new();
+    for root in ["/opt", "/srv", "/usr/local"] {
+        let dir = format!("{root}/acme");
+        owned.push(format!("{dir}/agent"));
+        owned.push(format!("{dir}/agent-link"));
+        let tool = format!("{dir}/tool");
+        let tool_link = format!("{dir}/tool-link");
+        exec = exec
+            .with_dir(&dir, vec!["agent", "agent-link", "tool", "tool-link"])
+            .with_file(&tool, "tool\n")
+            .with_link(&tool_link, &format!("{dir}/agent"))
+            .with_command(&format!("test -L {tool_link}"), ExecResult::default())
+            .with_command(
+                &format!("stat -c %s %Y {tool}"),
+                stat_result(512, 1700000000),
+            )
+            .with_command(
+                &format!("stat -c %s %Y {tool_link}"),
+                stat_result(30, 1700000000),
+            )
+            .with_command(&format!("file -b {tool}"), file_script_result());
+    }
+    let owned: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let exec = exec.with_command(OWNED_SET_QUERY, owned_set(&owned));
+    let mut warnings = Vec::new();
+
+    let result = scan_unmanaged_files(
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        &[],
+        &[],
+        &mut warnings,
+    );
+
+    let mut reported: Vec<(&str, &FileType)> = result
+        .items
+        .iter()
+        .map(|i| (i.path.as_str(), &i.file_type))
+        .collect();
+    reported.sort_by_key(|(path, _)| *path);
+    // A link someone made to a packaged file is not itself packaged.
+    assert_eq!(
+        reported,
+        vec![
+            ("/opt/acme/tool", &FileType::Script),
+            ("/opt/acme/tool-link", &FileType::Symlink),
+            ("/srv/acme/tool", &FileType::Script),
+            ("/srv/acme/tool-link", &FileType::Symlink),
+            ("/usr/local/acme/tool", &FileType::Script),
+            ("/usr/local/acme/tool-link", &FileType::Symlink),
+        ]
+    );
+    assert!(!tier2_walk_skipped(&warnings), "{warnings:?}");
+    // The walk reads ownership from the one query, never per file.
+    let per_file: Vec<String> = exec
+        .command_log()
+        .into_iter()
+        .filter(|c| c.starts_with("rpm -qf "))
+        .collect();
+    assert!(per_file.is_empty(), "{per_file:?}");
+}
+
+/// RPM records a file by the path it installed it at, and the walk can
+/// reach that directory by another spelling. As `rpm -qf` does, ownership
+/// matches with the directory spelled through a symlink either way round:
+/// RPM recording the link's spelling while the walk reaches the real
+/// directory, and RPM recording the real directory while the walk reaches
+/// it through a linked scan root.
+#[test]
+fn tier2_ownership_matches_through_a_symlinked_directory_either_way() {
+    // `/srv/data` links to `/opt/data`; RPM recorded `/srv/data/owned`.
+    let link_recorded = base_mock()
+        .with_dir("/opt", vec!["data"])
+        .with_dir("/opt/data", vec!["owned", "mine"])
+        .with_file("/opt/data/owned", "x\n")
+        .with_file("/opt/data/mine", "y\n")
+        .with_dir("/srv", vec!["data"])
+        .with_link("/srv/data", "/opt/data")
+        .with_command("test -L /srv/data", ExecResult::default())
+        .with_command(OWNED_SET_QUERY, owned_set(&["/srv/data/owned"]));
+    // `/usr/local` is a link to `/var/usrlocal`; RPM recorded the real
+    // directory's spelling.
+    let real_recorded = base_mock()
+        .with_dir("/opt", vec![])
+        .with_link("/usr/local", "/var/usrlocal")
+        .with_dir("/usr/local", vec!["owned", "mine"])
+        .with_dir("/var/usrlocal", vec!["owned", "mine"])
+        .with_file("/var/usrlocal/owned", "x\n")
+        .with_file("/var/usrlocal/mine", "y\n")
+        .with_command(OWNED_SET_QUERY, owned_set(&["/var/usrlocal/owned"]));
+
+    let cases: [(&str, &MockExecutor, &[&str]); 2] = [
+        (
+            "link recorded",
+            &link_recorded,
+            &["/opt/data/mine", "/srv/data"],
+        ),
+        ("real recorded", &real_recorded, &["/usr/local/mine"]),
+    ];
+    for (name, exec, expected) in cases {
+        let result = scan_unmanaged_files(
+            &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            &[],
+            &[],
+            &mut Vec::new(),
+        );
+        let mut paths: Vec<&str> = result.items.iter().map(|i| i.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, expected, "{name}");
+    }
 }

@@ -35,6 +35,10 @@ const GETENT_GROUP: &str =
 const GHOST_QUERY: &str =
     "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]";
 
+/// The query the unmanaged walk reads RPM ownership with; without an
+/// answer the walk is skipped.
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+
 /// The rpm inspector's package query.
 const RPM_QA: &str = "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n";
 
@@ -59,11 +63,13 @@ fn ok(stdout: &str) -> ExecResult {
     }
 }
 
-/// A host whose NSS lists `root`, `named` and `appsvc`.
+/// A host whose NSS lists `root`, `named` and `appsvc`, and whose RPM
+/// file list owns nothing the walks reach.
 fn host() -> MockExecutor {
     MockExecutor::new()
         .with_command("getent passwd", ok(GETENT_PASSWD))
         .with_command("getent group", ok(GETENT_GROUP))
+        .with_command(OWNED_SET_QUERY, ok(""))
 }
 
 fn pkg_source() -> SourceSystem {

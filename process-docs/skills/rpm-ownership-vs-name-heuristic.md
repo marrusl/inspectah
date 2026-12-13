@@ -18,13 +18,14 @@ specific detected `dist-info` path.
 `RpmState.owned_paths` is filtered to `/etc` during construction (for
 config file detection). It cannot answer ownership questions for paths
 under `/opt`, `/srv`, `/usr/local`, or system site-packages. Use
-`rpm -qf` via the executor for those paths.
+`rpm -qf` via the executor for a single path, knowing that its failure
+does not mean "not owned" (below); a walk uses the owned set instead.
 
 ## Where this applies
 
 - `crates/collect/src/inspectors/nonrpm.rs` — pip RPM filtering
-- `crates/collect/src/inspectors/nonrpm.rs` — unmanaged file RPM
-  exclusion (also uses `rpm -qf`)
+- `crates/collect/src/inspectors/nonrpm.rs`: the `--include-unmanaged`
+  walk of `/opt`, `/srv` and `/usr/local` (owned set, below)
 - `crates/collect/src/inspectors/nonrpm.rs`: the always-on ELF walk
   (owned set, below)
 
@@ -71,13 +72,38 @@ and passes it down. Its rules:
 - **`None` is not an empty set.** `try_build_rpm_owned_set` returns
   `None` when the query fails; there is no empty-on-failure form, because
   an empty set reads as "nothing is owned" and reports every file a walk
-  reaches. The ELF walk and the `/usr` unmanaged walk skip themselves
-  with a warning when ownership is unknown. The storage inspector keeps
+  reaches. The ELF walk and both unmanaged walks (`/opt`, `/srv`,
+  `/usr/local`, and `/usr`) skip themselves with a warning when ownership
+  is unknown. The storage inspector keeps
   going with an empty set, since "unbacked" is the safe verdict for one
   host's `/var` directories, and warns that RPM ownership was not checked.
 
 Ownership is per file: a file an RPM's scriptlet generated inside an
 RPM-owned directory is not owned and is still reported.
+
+## A failed `rpm -qf` is not "not owned"
+
+`rpm -qf` exits 1 and prints `file X is not owned by any package` for an
+unowned file, and does exactly the same when it cannot open the rpmdb:
+`rpmtsInitIterator` returns NULL on a failed open, and the query code
+prints the not-owned message for any NULL iterator (upstream
+`lib/query.cc`, `RPMQV_PATH`). Parsing the message does not separate the
+two. `rpm --query --all` returns 1 on the same failure, so the owned set
+does. That is why the unmanaged walk of `/opt`, `/srv` and `/usr/local`
+reads the owned set, not `rpm -qf` per file. Its matching follows
+`rpm -qf`, which compares directories by inode: an entry is owned when
+RPM recorded it as walked, or with its directory spelled through a
+symlink either way round (`OwnedPaths` for a recorded spelling through a
+link, the walked directory's canonical path for the reverse). Unlike the
+ELF walk it never resolves the entry's own name, because it carries
+links as links: a link someone made to a packaged file is not packaged.
+It shares the ELF walk's uncovered case, and also misses a path a
+package declares only as a file `Provides`, which `rpm -qf` would match.
+
+The `/usr` walk reads the filesystem with walkdir, not the executor, so
+it runs only when the executor can list `/usr`. On a host the two agree;
+a test mock that registers no `/usr` keeps the walk off the test
+machine's own `/usr`.
 
 The inspector does not read ownership from `RpmState` because its
 `owned_paths` holds only `/etc` (above). That is the whole reason behind

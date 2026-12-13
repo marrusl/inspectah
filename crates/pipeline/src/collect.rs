@@ -941,6 +941,10 @@ mod tests {
     use inspectah_core::types::system::SourceSystem;
     use std::sync::atomic::AtomicBool;
 
+    /// The query the unmanaged walk reads RPM ownership with. Without an
+    /// answer it skips the walk, as on a host whose rpmdb is unreadable.
+    const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+
     /// Mock inspector that always returns Failed.
     struct FailingInspector;
     impl Inspector for FailingInspector {
@@ -1805,7 +1809,8 @@ mod tests {
             .with_dir("/opt/app", vec!["run"])
             .with_file("/opt/app/run", "#!/bin/sh\n")
             .with_owner("/opt/app/run", 1001, 1001)
-            .with_command("test -L /opt/keys", ExecResult::default());
+            .with_command("test -L /opt/keys", ExecResult::default())
+            .with_command(OWNED_SET_QUERY, ExecResult::default());
         let screened = inspectah_core::machine_state::ScreenedExecutor::new(&exec);
         let source = SourceSystem::PackageBased {
             os_release: test_os_release(),
@@ -3138,6 +3143,10 @@ mod account_pass_tests {
     use inspectah_core::types::os::OsRelease;
     use inspectah_core::types::ownership::{GroupLookup, Mode};
 
+    /// The query the unmanaged walk reads RPM ownership with. Without an
+    /// answer it skips the walk, as on a host whose rpmdb is unreadable.
+    const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
+
     fn ok(stdout: &str) -> ExecResult {
         ExecResult {
             stdout: stdout.into(),
@@ -3752,7 +3761,8 @@ d /run/refused 0750 machine$ - -
             .with_dir("/opt", vec!["app"])
             .with_dir("/opt/app", vec!["run"])
             .with_file("/opt/app/run", "#!/bin/sh\n")
-            .with_owner("/opt/app/run", 1001, 1002);
+            .with_owner("/opt/app/run", 1001, 1002)
+            .with_command(OWNED_SET_QUERY, ok(""));
         let screened = inspectah_core::machine_state::ScreenedExecutor::new(&exec);
         let source = SourceSystem::PackageBased {
             os_release: OsRelease::default(),

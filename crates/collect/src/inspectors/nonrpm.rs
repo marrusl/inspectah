@@ -81,6 +81,13 @@ const USR_WALK_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not
      Files under /usr that no package installed were not detected, because \
      RPM-installed ones could not be told apart from them.";
 
+/// Why the `/opt`, `/srv` and `/usr/local` unmanaged walk did not run: the
+/// RPM file list could not be read, and without it every RPM-installed
+/// file there would be reported as unmanaged and bundled.
+const TIER2_WALK_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not be read, so the unmanaged file scan of /opt, /srv and /usr/local was skipped. \
+     Files there that no package installed were not detected, because \
+     RPM-installed ones could not be told apart from them.";
+
 /// Scan roots for non-RPM software.
 const SCAN_ROOTS: &[&str] = &["/opt", "/srv", "/usr/local", "/var/www"];
 
@@ -2332,12 +2339,28 @@ fn is_rpm_owned_path(exec: &dyn Executor, path: &str) -> bool {
     result.exit_code == 0
 }
 
+/// Whether RPM owns the entry `name` the unmanaged walk reached in `dir`.
+///
+/// Matches as `rpm -qf` does: the directory may be spelled through a
+/// symlink either way round, and the entry's own name is never resolved,
+/// so a link someone made to a packaged file is not itself owned.
+/// `dir_canonical` is `dir` resolved, when that differs from `dir`.
+fn rpm_owns_unmanaged_entry(
+    owned: &OwnedPaths<'_>,
+    dir_canonical: Option<&str>,
+    child: &str,
+    name: &str,
+) -> bool {
+    owned.contains(child)
+        || dir_canonical.is_some_and(|dir| owned.contains(&format!("{dir}/{name}")))
+}
+
 /// Scan for unmanaged files not claimed by RPM or Tier 1 language packages.
 ///
 /// Exclusion layers (applied in order):
 /// 1. `exclude_paths` user-specified filters
-/// 2. RPM-owned paths via `rpm -qf` (direct query, not RpmState.owned_paths
-///    which is /etc-only)
+/// 2. RPM-owned paths, from the one RPM file list query the /usr walk
+///    also uses (not RpmState.owned_paths, which is /etc-only)
 /// 3. Tier 1 language environment paths (no double-counting with Plan 1)
 ///
 /// Also performs the /usr walk with RPM-dump diff and ancestor collapse
@@ -2353,8 +2376,9 @@ fn is_rpm_owned_path(exec: &dyn Executor, path: &str) -> bool {
 /// Every item, and every directory the walk enters, is recorded in
 /// `ownership` with `lstat`; a withheld entry is not, since it never ships.
 ///
-/// When the RPM file list cannot be read, the `/usr` walk is skipped and a
-/// warning is pushed to `warnings`, rather than reporting all of `/usr`.
+/// When the RPM file list cannot be read, both walks are skipped and a
+/// warning for each is pushed to `warnings`, rather than reporting every
+/// RPM-installed file under the scan roots and `/usr` as unmanaged.
 pub fn scan_unmanaged_files(
     exec: &ScreenedExecutor<'_>,
     ownership: &OwnershipRecorder,
@@ -2371,28 +2395,46 @@ pub fn scan_unmanaged_files(
     let mounts = parse_mount_rw_flags(exec);
     let service_workdirs = collect_service_working_dirs(exec);
 
-    for root in UNMANAGED_SCAN_ROOTS {
-        walk_for_unmanaged(
-            exec,
-            ownership,
-            root,
-            language_env_paths,
-            exclude_paths,
-            install_date,
-            &mounts,
-            &service_workdirs,
-            &mut items,
-            &mut withheld,
-            &mut total_size,
-        );
+    // One RPM file list for both walks. Without it every RPM-installed
+    // file would read as unmanaged, so each walk is skipped instead. A
+    // per-file `rpm -qf` cannot stand in: it fails the same way for a
+    // file no package owns and for an rpmdb it cannot open.
+    let rpm_owned = crate::rpm_ownership::try_build_rpm_owned_set(exec);
+
+    if let Some(rpm_owned) = &rpm_owned {
+        let root_names: Vec<String> = UNMANAGED_SCAN_ROOTS
+            .iter()
+            .map(|root| root.to_string())
+            .collect();
+        let owned = OwnedPaths::new(exec, rpm_owned, &resolve_roots(exec, &root_names));
+        for root in UNMANAGED_SCAN_ROOTS {
+            walk_for_unmanaged(
+                exec,
+                ownership,
+                root,
+                &owned,
+                language_env_paths,
+                exclude_paths,
+                install_date,
+                &mounts,
+                &service_workdirs,
+                &mut items,
+                &mut withheld,
+                &mut total_size,
+            );
+        }
+    } else {
+        warnings.push(Warning {
+            inspector: "unmanaged_files".to_string(),
+            message: TIER2_WALK_SKIPPED_NO_OWNERSHIP_WARNING.to_string(),
+            ..Default::default()
+        });
     }
 
-    // /usr walk: build full RPM-owned set via rpm --dump, then walk /usr
-    // with walkdir and collapse to shallowest unowned ancestors. It honors
-    // the same user and Tier 1 exclusions as the walk above. Without the
-    // owned set every file under /usr would read as unmanaged, so the walk
-    // is skipped instead.
-    let usr_entries = match crate::rpm_ownership::try_build_rpm_owned_set(exec) {
+    // /usr walk: diff /usr against the RPM file list and collapse to
+    // shallowest unowned ancestors. It honors the same user and Tier 1
+    // exclusions as the walk above.
+    let usr_entries = match &rpm_owned {
         // The walk reads the filesystem itself, not through `exec`, so it
         // runs only on a /usr that `exec` can list. On a host the two
         // agree; an executor that presents no /usr, as a test mock does,
@@ -2400,7 +2442,7 @@ pub fn scan_unmanaged_files(
         Some(_) if exec.read_dir(&Path::new(HOST_FS_ROOT).join("usr")).is_err() => Vec::new(),
         Some(rpm_owned) => walk_usr_for_unmanaged(
             Path::new(HOST_FS_ROOT),
-            &rpm_owned,
+            rpm_owned,
             exclude_paths,
             language_env_paths,
         ),
@@ -2447,6 +2489,7 @@ fn walk_for_unmanaged(
     exec: &ScreenedExecutor<'_>,
     ownership: &OwnershipRecorder,
     dir: &str,
+    owned: &OwnedPaths<'_>,
     language_env_paths: &[String],
     exclude_paths: &[String],
     install_date: u64,
@@ -2464,6 +2507,12 @@ fn walk_for_unmanaged(
     // The carried roots `/opt` and `/usr/local` are the base image's and
     // are never recorded.
     ownership.record_unmanaged_directory(exec, dir);
+    // Resolved once per directory, for the ownership check below.
+    let dir_canonical = exec
+        .resolve_final_target(Path::new(dir))
+        .ok()
+        .and_then(|real| real.to_str().map(str::to_string))
+        .filter(|real| real != dir);
 
     for entry in &entries {
         let child = format!("{}/{}", dir, entry);
@@ -2479,8 +2528,8 @@ fn walk_for_unmanaged(
                 continue;
             }
 
-            // Layer 2: RPM-owned path exclusion via rpm -qf.
-            if is_rpm_owned_path(exec, &child) {
+            // Layer 2: RPM-owned path exclusion.
+            if rpm_owns_unmanaged_entry(owned, dir_canonical.as_deref(), &child, entry) {
                 continue;
             }
 
@@ -2546,6 +2595,7 @@ fn walk_for_unmanaged(
                 exec,
                 ownership,
                 &child,
+                owned,
                 language_env_paths,
                 exclude_paths,
                 install_date,
@@ -2563,8 +2613,8 @@ fn walk_for_unmanaged(
             continue;
         }
 
-        // Layer 2: RPM-owned path exclusion via rpm -qf.
-        if is_rpm_owned_path(exec, &child) {
+        // Layer 2: RPM-owned path exclusion.
+        if rpm_owns_unmanaged_entry(owned, dir_canonical.as_deref(), &child, entry) {
             continue;
         }
 

@@ -58,6 +58,9 @@ use inspectah_pipeline::validate::validate;
 const RPM_QA: &str = "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n";
 /// The `rpm -qa` query the RPM inspector lists owned paths with.
 const RPM_FILE_OWNERSHIP: &str = "rpm -qa --queryformat @@%{NAME}\\n[%{FILENAMES}\\n]";
+/// The query the unmanaged and ELF walks read RPM ownership with: every
+/// owned path, one per line.
+const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILENAMES}\\n]";
 /// The `rpm -qa` query the config inspector lists `%ghost` files with.
 const RPM_FILE_FLAGS: &str =
     "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]";
@@ -314,10 +317,12 @@ impl Host {
     pub fn executor(&self) -> MockExecutor {
         let mut file_flags = String::new();
         let mut ownership = String::new();
+        let mut owned_set = String::new();
         for (package, paths) in &self.rpm_owned {
             ownership.push_str(&format!("@@{package}\n"));
             for path in paths {
                 ownership.push_str(&format!("{path}\n"));
+                owned_set.push_str(&format!("{path}\n"));
                 let quoted = path.replace('\'', r"'\''");
                 let flags = if self.rpm_va.iter().any(|(_, p)| p == path) {
                     "c"
@@ -360,6 +365,7 @@ impl Host {
         let mut mock = MockExecutor::new()
             .with_command(RPM_QA, ok(&packages))
             .with_command(RPM_FILE_OWNERSHIP, ok(&ownership))
+            .with_command(OWNED_SET_QUERY, ok(&owned_set))
             .with_command(RPM_FILE_FLAGS, ok(&file_flags))
             .with_command("rpm -Va", ok(&rpm_va))
             .with_command_prefix(SOURCE_REPO_QUERY, ok(&from_repo))
