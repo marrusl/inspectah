@@ -2,7 +2,7 @@
 #
 # inspectah pre-commit hook: sensitive-tarball check, then the docs-only
 # read check, fmt, clippy and the workspace tests on the content being
-# committed.
+# committed, and the UI unit tests when the commit touches crates/web/ui/.
 #
 # USAGE:
 #   pre-commit            git calls it with no argument before each commit
@@ -26,7 +26,10 @@
 #      sides of a rename count), print the docs-only line and pass. An empty
 #      commit is docs-only. A docs-only commit is never refused for other
 #      files, so docs writers are not blocked by a code writer's work.
-#   5. Refuse while any path that fails the list differs from the index
+#   5. If a gated path is under crates/web/ui/, refuse when npm is not on
+#      PATH: without it build.rs falls back to a prebuilt ui/dist/, so the
+#      commit would get neither the type check nor the UI unit tests.
+#      Then refuse while any path that fails the list differs from the index
 #      being committed: an unstaged edit, an untracked file, or an ignored
 #      Rust source or Cargo.toml under crates/, which the gates would
 #      compile but the commit would leave out. With --head, also refuse
@@ -43,6 +46,15 @@
 #                         runs first because it takes seconds.
 #        fmt, clippy, test
 #                         the cargo gates.
+#        vitest           only when a gated path is under crates/web/ui/:
+#                         `npm run test` (vitest run) in crates/web/ui.
+#                         It runs after the cargo gates because build.rs
+#                         runs `npm ci` whenever its UI inputs changed, which
+#                         deletes node_modules under a running vitest; that
+#                         install also refreshes node_modules after a
+#                         lockfile change. If node_modules still has no
+#                         vitest (a fresh clone or worktree whose build
+#                         script was cached), the gate runs `npm ci` first.
 #   7. The same refuse check again, and refuse if the index's tree changed
 #      while the gates ran.
 #
@@ -73,6 +85,7 @@
 set -euo pipefail
 
 DOCS_ONLY_FILE=.githooks/docs-only-paths
+UI_DIR=crates/web/ui
 # Ignored files that are still build inputs. A *.rs pattern covers build.rs.
 IGNORED_INPUTS=(':(glob)crates/**/*.rs' ':(glob)crates/**/Cargo.toml')
 CLIPPY_GATE=(cargo clippy --workspace --all-targets -- -D clippy::all)
@@ -187,6 +200,20 @@ if [ -z "$gated" ]; then
     exit 0
 fi
 
+# --- npm, for a commit that touches the UI ---
+
+ui_gated=
+case "
+$gated" in
+    *"
+$UI_DIR/"*) ui_gated=1 ;;
+esac
+if [ -n "$ui_gated" ] && ! command -v npm >/dev/null 2>&1; then
+    refuse "this commit changes $UI_DIR/ but npm is not on PATH, so the UI
+would be neither type-checked nor tested. Install Node.js (which provides npm;
+the version CI uses is in .github/workflows/rust-ci.yml), then retry"
+fi
+
 # --- refuse check ---
 
 # refuse_if_dirty <first|second>: refuse while a path that fails the list is
@@ -272,6 +299,18 @@ EOF
 
 EOF
             ;;
+        vitest)
+            cat <<'EOF'
+
+    !! COMMIT BLOCKED: UI unit tests failed !!
+
+    Fix the failing tests above (run `npm run test` in crates/web/ui),
+    then retry your commit.
+
+    Bypass (last resort): git commit --no-verify
+
+EOF
+            ;;
         test)
             cat <<'EOF'
 
@@ -316,6 +355,22 @@ run_gate fmt cargo fmt --check
 # warning this tree has ever carried lived in a test target.
 run_gate clippy "${CLIPPY_GATE[@]}"
 run_gate test cargo test --workspace
+
+# ui_tests: install the UI dependencies if vitest is missing, then run the
+# UI unit tests. A subshell, so the cd does not move the checks after the
+# gates. run_gate calls it from `||`, where set -e is off, so every status
+# is checked here.
+ui_tests() (
+    cd "$UI_DIR" || exit 1
+    if [ ! -x node_modules/.bin/vitest ]; then
+        npm ci || exit 1
+    fi
+    npm run test
+)
+
+if [ -n "$ui_gated" ]; then
+    run_gate vitest ui_tests
+fi
 
 # --- refuse check, second pass ---
 

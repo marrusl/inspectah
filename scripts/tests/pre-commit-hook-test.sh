@@ -3,7 +3,7 @@
 #
 # Each case builds a fresh throwaway repository seeded with the real hook,
 # the docs-only list and the sensitive-tarball check, then commits into it
-# with a stub cargo first on PATH and a stub in place of
+# with a stub cargo and a stub npm first on PATH and a stub in place of
 # scripts/tests/docs-only-paths-test.sh. The stubs record every call, so a
 # case can assert which gates ran, in which order, and with what environment.
 # Run from anywhere: scripts/tests/pre-commit-hook-test.sh
@@ -34,6 +34,7 @@ ok() {
 
 REFUSED='pre-commit: commit refused:'
 DOCS_ONLY_LINE='pre-commit: docs-only, cargo gates skipped'
+UI_DIR=crates/web/ui
 # A passing commit prints four gate lines and the closing line; the bound
 # leaves room for git's own output without letting gate output through.
 QUIET_OUTPUT_MAX_LINES=10
@@ -79,6 +80,32 @@ exit 0
 EOF
 chmod +x "$STUB_BIN/cargo"
 
+# --- stub npm ---
+#
+# Appends "npm <args> cwd=<directory relative to the repository>
+# INSPECTAH_SKIP_UI=<value or unset>" to $STUB_LOG, then:
+#   npm ci                          creates node_modules/.bin/vitest, as the
+#                                   real install would
+#   STUB_FAIL=vitest                `npm run test` exits 1 after printing
+#                                   "stub vitest failed"
+cat > "$STUB_BIN/npm" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+top=$(git rev-parse --show-toplevel)
+echo "npm $* cwd=${PWD#"$top"/} INSPECTAH_SKIP_UI=${INSPECTAH_SKIP_UI-unset}" >> "$STUB_LOG"
+if [ "$1" = ci ]; then
+    mkdir -p node_modules/.bin
+    printf '#!/bin/sh\nexit 0\n' > node_modules/.bin/vitest
+    chmod +x node_modules/.bin/vitest
+fi
+if [ "$*" = "run test" ] && [ "${STUB_FAIL-}" = vitest ]; then
+    echo "stub vitest failed"
+    exit 1
+fi
+exit 0
+STUB
+chmod +x "$STUB_BIN/npm"
+
 # --- stub docs-only read check ---
 #
 # Seeded at scripts/tests/docs-only-paths-test.sh in each repository.
@@ -99,6 +126,25 @@ STUB
 chmod +x "$STUB_DOCS_CHECK"
 PATH="$STUB_BIN:$PATH"
 export PATH
+
+# NO_NPM_PATH: the same commands as PATH, stubs included, with npm left out.
+# Every executable on PATH is linked into one directory, first match wins,
+# so the hook finds bash, git, jq and the rest but no npm.
+NO_NPM_BIN="$WORK/no-npm-bin"
+mkdir -p "$NO_NPM_BIN"
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+    [ -d "$dir" ] || continue
+    for exe in "$dir"/*; do
+        name=${exe##*/}
+        [ "$name" = npm ] && continue
+        [ -f "$exe" ] && [ -x "$exe" ] || continue
+        [ -e "$NO_NPM_BIN/$name" ] || ln -s "$exe" "$NO_NPM_BIN/$name"
+    done
+done
+IFS=$old_ifs
+NO_NPM_PATH=$NO_NPM_BIN
 
 # --- throwaway repositories ---
 
@@ -128,6 +174,7 @@ new_repo() {
     echo "#[test] fn t() {}" > "$R/crates/a/tests/t.rs"
     echo "# Guide" > "$R/docs/guide.md"
     echo "# Readme" > "$R/README.md"
+    echo "$UI_DIR/node_modules/" > "$R/.gitignore"
     git -C "$R" add -A
     git -C "$R" commit -q --no-verify -m "chore: seed"
 }
@@ -194,14 +241,19 @@ stub_has() {
 stub_lacks() {
     if grep -qE -- "^$1( |\$)" "$STUB_LOG"; then report "stub log has a '$1' line"; fi
 }
-# want_gated: accepted, and the stub log is exactly the four gates, run
-# once each in order. A hook that stops after fmt, or refuses after the
-# gates, fails it.
+# want_gated [line...]: accepted, and the stub log is exactly the four
+# gates, run once each in order, followed by the given lines, each matched
+# as a prefix. A hook that stops after fmt, or refuses after the gates,
+# fails it.
 want_gated() {
     want_accepted || return 1
-    local lines
+    local lines want=$((4 + $#)) n=5 line
     lines=$(wc -l < "$STUB_LOG" | tr -d ' ')
-    [ "$lines" -eq 4 ] || { report "stub log is $lines lines, want 4"; return 1; }
+    [ "$lines" -eq "$want" ] || { report "stub log is $lines lines, want $want"; return 1; }
+    for line in "$@"; do
+        case "$(sed -n "${n}p" "$STUB_LOG")" in "$line "*) ;; *) report "line $n is not '$line'"; return 1 ;; esac
+        n=$((n + 1))
+    done
     case "$(sed -n 1p "$STUB_LOG")" in "docs-only-paths-test "*) ;; *) report "line 1 is not the docs-only read check"; return 1 ;; esac
     case "$(sed -n 2p "$STUB_LOG")" in "fmt --check "*) ;; *) report "line 2 is not fmt --check"; return 1 ;; esac
     case "$(sed -n 3p "$STUB_LOG")" in "clippy --workspace --all-targets -- -D clippy::all "*) ;; *) report "line 3 is not the clippy gate"; return 1 ;; esac
@@ -320,11 +372,62 @@ case_snapshot() {
 }
 check "a snapshot-only commit is gated" case_snapshot
 
+VITEST_CI="npm ci cwd=$UI_DIR"
+VITEST_RUN="npm run test cwd=$UI_DIR"
+
+# A fresh clone or worktree has no node_modules; the hook installs it
+# before running vitest.
 case_ui() {
-    new_repo; edit crates/web/ui/src/App.tsx; stage crates/web/ui/src/App.tsx
-    commit; want_gated
+    new_repo; edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
+    commit; want_gated "$VITEST_CI" "$VITEST_RUN" && has "pre-commit: vitest ok ("
 }
-check "a UI-only commit is gated" case_ui
+check "a UI-only commit is gated, vitest included, installing first when node_modules is missing" case_ui
+
+case_ui_installed() {
+    new_repo; mkdir -p "$R/$UI_DIR/node_modules/.bin"
+    printf '#!/bin/sh\nexit 0\n' > "$R/$UI_DIR/node_modules/.bin/vitest"
+    chmod +x "$R/$UI_DIR/node_modules/.bin/vitest"
+    edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
+    commit; want_gated "$VITEST_RUN"
+}
+check "a UI commit with node_modules installed runs vitest without npm ci" case_ui_installed
+
+case_ui_mixed() {
+    new_repo; edit crates/a/src/lib.rs; edit $UI_DIR/e2e/a.spec.ts
+    stage crates/a/src/lib.rs $UI_DIR/e2e/a.spec.ts
+    commit; want_gated "$VITEST_CI" "$VITEST_RUN"
+}
+check "a commit touching any path under the UI directory runs vitest" case_ui_mixed
+
+case_vitest_fails() {
+    new_repo; edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
+    commit_env STUB_FAIL=vitest
+    want_exit 1 && has "pre-commit: vitest FAILED (" && has "stub vitest failed" \
+        && has "UI unit tests failed" && lacks "all checks passed"
+}
+check "a failing vitest run refuses the commit and prints its output" case_vitest_fails
+
+case_no_npm_ui() {
+    new_repo; edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
+    run env PATH="$NO_NPM_PATH" git commit -q -m "test: commit"
+    want_refused && has "npm is not on PATH" && has "Node.js" && stub_empty
+}
+check "a UI commit with no npm on PATH is refused before the gates" case_no_npm_ui
+
+case_no_npm_code() {
+    new_repo; edit crates/a/src/lib.rs; stage crates/a/src/lib.rs
+    run env PATH="$NO_NPM_PATH" git commit -q -m "test: commit"
+    want_gated
+}
+check "a code commit outside the UI directory needs no npm and runs no vitest" case_no_npm_code
+
+case_head_ui() {
+    new_repo; edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
+    commit_no_verify "test: ui"
+    run .githooks/pre-commit --head
+    want_gated "$VITEST_CI" "$VITEST_RUN"
+}
+check "head mode runs vitest for a UI commit" case_head_ui
 
 case_deletion() {
     new_repo; run git rm -q crates/a/tests/t.rs; commit; want_gated

@@ -1,6 +1,6 @@
 ---
 name: full-workspace-verification-gates
-description: Running the full clippy/test/frontend gate suite correctly: the single clippy command the pre-commit hook and CI both run, the pinned toolchain in `rust-toolchain.toml` and how to bump it, what that hook does and does not gate (`tsc && vite build` for any commit that changes the UI, never vitest or Playwright), measured gate timings (2026-10-31 table, superseded figures noted) and why a slower run means something is wrong, why an agent cannot time its own run, and why periodic `cargo clean` is maintenance rather than risk.
+description: Running the full clippy/test/frontend gate suite correctly: the single clippy command the pre-commit hook and CI both run, the pinned toolchain in `rust-toolchain.toml` and how to bump it, what that hook does and does not gate (`tsc && vite build` and vitest for any commit that changes the UI, refused without npm, never Playwright), measured gate timings (2026-10-31 table, superseded figures noted) and why a slower run means something is wrong, why an agent cannot time its own run, and why periodic `cargo clean` is maintenance rather than risk.
 ---
 
 # Running the Full Verification Gate Suite
@@ -40,12 +40,23 @@ per toolchain; `build-binary.yml`, which builds the release binaries,
 adds its target on every run, so a bump needs nothing more for releases
 (see `release-process.md`).
 
-**The hook type-checks TypeScript but runs no web test.** It gates
-every commit that changes a path outside `.githooks/docs-only-paths`, a
-frontend-only commit included, and runs four gates, one output line
-each: `scripts/tests/docs-only-paths-test.sh` (the docs-only read check CI
-also runs, about 10 s, first because it is the cheapest), then the three
-cargo gates. `crates/web/build.rs:35-40` runs `npm run build`
+**The hook type-checks TypeScript and runs vitest, but not Playwright.**
+It gates every commit that changes a path outside
+`.githooks/docs-only-paths`, a frontend-only commit included, and runs
+four gates, one output line each: `scripts/tests/docs-only-paths-test.sh`
+(the docs-only read check CI also runs, about 10 s, first because it is
+the cheapest), then the three cargo gates. When a gated path is under
+`crates/web/ui/` a fifth gate, `vitest`, runs `npm run test` in
+`crates/web/ui` after the cargo gates; about 43 s on its own for 2427
+tests (`time npm run test`, M3 Pro, 2026-12-13, with a warm-up build
+running beside it). It runs last because of the `npm ci` race below: by
+then any `npm ci` from `build.rs` has finished, and that install also
+covers a lockfile change. If `node_modules/.bin/vitest` is still missing
+(a fresh worktree whose build script result was cached, or a deleted
+`node_modules`), the gate runs `npm ci` first. Such a commit is refused
+before the gates when `npm` is not on PATH, because `build.rs` would then
+fall back to a prebuilt `ui/dist/` and the commit would get neither the
+type check nor the tests. `crates/web/build.rs:35-40` runs `npm run build`
 (`tsc && vite build`) inside the clippy gate whenever the UI source or
 build files changed, and the hook unsets `INSPECTAH_SKIP_UI`, so setting
 it does not skip that step. The unset only works because `build.rs`
@@ -53,16 +64,19 @@ prints `cargo:rerun-if-env-changed=INSPECTAH_SKIP_UI` before its early
 return: without that line Cargo reuses a result cached by a skipped
 build, and the hook passes a UI change it never type-checked.
 `scripts/tests/web-build-skip-ui-test.sh` guards it with real cargo
-builds of a throwaway crate that copies `build.rs`. It never runs vitest (`npm test`) or
-Playwright (`npm run test:e2e`). A passing hook on a frontend change
-says nothing about either.
+builds of a throwaway crate that copies `build.rs`. It never runs
+Playwright (`npm run test:e2e`); a passing hook on a frontend change says
+nothing about it.
 
 **A new hook gate needs a stand-in in every test that runs the real hook.**
 `scripts/tests/pre-commit-hook-test.sh` and
 `scripts/tests/check-sensitive-tarballs-test.sh` both seed a throwaway
 repository with `.githooks/pre-commit` and only the scripts it calls. A gate
 script missing from that seed fails with "No such file or directory" and
-refuses commits the test expects accepted. The docs-only gate shipped
+refuses commits the test expects accepted. The same holds for a command
+on PATH: `pre-commit-hook-test.sh` puts a stub `npm` beside its stub
+`cargo`, and proves the npm refusal with a PATH that links every other
+executable but leaves npm out. The docs-only gate shipped
 without a stub in the tarball test, which then failed in CI for two weeks.
 
 **The hook tests the commit, not just the working tree.** Before fmt and
@@ -92,7 +106,7 @@ repository.
 runs `npm ci` in `crates/web/ui` whenever the build script reruns, and `npm ci`
 deletes and reinstalls `node_modules`, so a vitest run started beside a
 cargo command loses its dependencies partway through and fails for no
-reason in the code. Run the frontend gate after cargo finishes.
+reason in the code. Run the frontend gate after cargo finishes, as the hook does.
 The same race hits any `npm ci`, `npm install` or `npm audit fix` run while
 a worktree's warm-up build is still going: it fails with `ENOTEMPTY` on a
 `rmdir` under `node_modules`. Wait for the warm-up, then rerun.
