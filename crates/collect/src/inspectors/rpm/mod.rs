@@ -138,14 +138,29 @@ impl RpmInspector {
         Self
     }
 
-    /// Query all installed packages via `rpm -qa --queryformat`.
-    fn query_packages(&self, exec: &dyn Executor) -> Vec<PackageEntry> {
+    /// Query all installed packages via `rpm -qa --queryformat`. A failed
+    /// query with stderr fails with that text (the rpm database guard's
+    /// "not run" refusal among them), not a claim that rpm listed nothing.
+    fn query_packages(&self, exec: &dyn Executor) -> Result<Vec<PackageEntry>, InspectorError> {
         let format_arg = format!("{}\n", RPM_QA_FORMAT);
         let result = exec.run("rpm", &["-qa", "--queryformat", &format_arg]);
-        if !result.success() {
-            return Vec::new();
+        let stderr = result.stderr.trim();
+        if !result.success() && !stderr.is_empty() {
+            return Err(InspectorError::Failed {
+                reason: format!("rpm -qa: {stderr}"),
+            });
         }
-        parser::parse_rpm_qa(&result.stdout)
+        let packages = if result.success() {
+            parser::parse_rpm_qa(&result.stdout)
+        } else {
+            Vec::new()
+        };
+        if packages.is_empty() {
+            return Err(InspectorError::Failed {
+                reason: "rpm -qa returned no packages".into(),
+            });
+        }
+        Ok(packages)
     }
 
     /// Build baseline lookup from extracted baseline data.
@@ -354,12 +369,7 @@ impl Inspector for RpmInspector {
             inspector: inspector_id,
             step: StepId::QueryingPackages,
         });
-        let host_packages = self.query_packages(exec);
-        if host_packages.is_empty() {
-            return Err(InspectorError::Failed {
-                reason: "rpm -qa returned no packages".into(),
-            });
-        }
+        let host_packages = self.query_packages(exec)?;
         progress.emit(ProgressEvent::Metric {
             inspector: inspector_id,
             kind: MetricKind::PackagesFound,
@@ -2078,6 +2088,37 @@ mod tests {
         };
         let result = RpmInspector::new().inspect(&ctx, &NullProgress);
         assert!(matches!(result, Err(InspectorError::Failed { .. })));
+    }
+
+    /// A query that did not run reports why, not that rpm listed nothing.
+    #[test]
+    fn test_rpm_inspector_failure_carries_the_query_stderr() {
+        const NOT_RUN: &str = "not run: no rpm database was found in /var/lib/rpm";
+        let exec = MockExecutor::new().with_command(
+            &format!("rpm -qa --queryformat {}\n", RPM_QA_FORMAT),
+            ExecResult {
+                stderr: format!("{NOT_RUN}\n"),
+                exit_code: 1,
+                ..Default::default()
+            },
+        );
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            rpm_state: None,
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let Err(InspectorError::Failed { reason }) =
+            RpmInspector::new().inspect(&ctx, &NullProgress)
+        else {
+            panic!("expected the inspector to fail");
+        };
+        assert_eq!(reason, format!("rpm -qa: {NOT_RUN}"));
     }
 
     // --- build_baseline tests ---
