@@ -103,7 +103,7 @@ Each run has two hosts that could follow a link: the **client**, which reads the
   - **Context**, in a directory outside `/tmp/inspectah-link-probe`, on the client: `Containerfile` (`FROM` a small base already in local storage or pullable, such as `ubi9/ubi-minimal`; record which) and:
     - `unmanaged/abs-file -> /tmp/inspectah-link-probe/secret`
     - `unmanaged/abs-dir -> /tmp/inspectah-link-probe`
-    - `unmanaged/rel-out -> ../../../../../tmp/inspectah-link-probe/secret`
+    - `unmanaged/rel-out -> ../` repeated 16 times, then `tmp/inspectah-link-probe/secret`. Sixteen levels reach `/` from any context up to 15 directories deep, on the client and in the engine's own copy of the context (`/var/tmp/buildah-context-*/overlay/*/merge` on the podman machine, 6 deep). Five levels did not reach `/` from either end of the podman-remote run.
     - `unmanaged/opt/myapp/lib -> /usr/lib64/myapp` (the driftify standard profile link)
 - [ ] **Step 2: Four cases,** one `COPY` each, one build per case, per run:
   - (a) link as the source: `COPY unmanaged/abs-file /probe-a`
@@ -118,6 +118,20 @@ Each run has two hosts that could follow a link: the **client**, which reads the
 **Pass** (podman does not follow), required of all three runs: every build ran with both sentinels confirmed, and no image contains either token. In (b), `/probe-b/abs-file`, `/probe-b/abs-dir`, `/probe-b/rel-out` and `/probe-b/opt/myapp/lib` each remain a link with the host's target. Cases (a), (c) and (d) fail the build or copy a link, never the token. Because the sentinel exists at the host target on both ends, a failed build in these cases cannot come from following the link to a missing host target; record the error text so the reason it failed is on file.
 
 **Fail:** any case in any run puts either token in the image, or in (b) any of the four is not a link. Report which case, which run and whose token.
+
+**Measured, 2026-12-13: Fail.** rhel9 is RHEL 9.8 aarch64 with podman 5.8.2 and base `registry.access.redhat.com/ubi9/ubi-minimal:latest` (`860c46b4c366`), pulled for the run. podman-remote is client 6.1.4 on the Mac against `podman-machine-default` (libkrun, rootful, Fedora CoreOS 44, podman 6.1.4 built from an upstream pull request), base `registry.access.redhat.com/ubi9/ubi:latest` (`a12ca37280f3`) from local storage. Every build ran with every sentinel confirmed, and no image held either token.
+
+| Case | rhel9 rootful | rhel9 rootless | podman-remote |
+|---|---|---|---|
+| (a) link as source | build fails | build fails | build fails |
+| (b) directory copy | builds; all four links kept with the host's target | builds; all four links kept | builds; `opt/myapp/lib` **missing** from the image, the other three kept as links |
+| (c) link as a component | build fails | build fails | build fails |
+| (d) relative link out | build fails | build fails | build fails |
+
+- **podman-remote drops a link whose target does not exist on the client.** `opt/myapp/lib -> /usr/lib64/myapp` is absent from `/probe-b`, neither a link nor a file. A follow-up build with two dangling links and two links whose targets exist on the Mac kept the two with targets and dropped both dangling ones, absolute and relative. Most `unmanaged/` links point at paths that exist on the scanned host and not on a Mac, so a podman-remote build loses them without an error.
+- **(a), (c) and (d) do follow the link, inside the context.** Each error names the target resolved inside the copier's root at the context directory (`lstat /tmp/inspectah-link-probe/secret: no such file or directory` while the host sentinel was present). A follow-up build on rhel9 rootful and on podman-remote, with a decoy token placed in the context at `tmp/inspectah-link-probe/secret`, built all three and copied the decoy into the image as a regular file; the host token appeared in none. So a `COPY` whose source is a link, or passes through one, copies whatever the link names inside the context, never a host file.
+
+Logs: the run report of 2026-12-13, kept outside this repository.
 
 **What the outcome changes:**
 - Pass: Landing A starts, and Task 7 runs as written.
