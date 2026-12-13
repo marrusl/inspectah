@@ -56,7 +56,15 @@ covers a lockfile change. If `node_modules/.bin/vitest` is still missing
 `node_modules`), the gate runs `npm ci` first. Such a commit is refused
 before the gates when `npm` is not on PATH, because `build.rs` would then
 fall back to a prebuilt `ui/dist/` and the commit would get neither the
-type check nor the tests. `crates/web/build.rs:35-40` runs `npm run build`
+type check nor the tests.
+
+`vitest related` was tried to run only the affected tests and dropped. It
+never selects tests whose dependencies vitest cannot see: the two
+source-tree guard tests, `noSysctlItemId.test.ts` and
+`noSystemdTimerItemId.test.ts`, read files through `import.meta.glob` with
+`?raw`, which records no dependencies in vitest 4.1.12, so a commit could
+pass with a broken guard. Skipping vitest for e2e-only commits is also out,
+because six unit tests import `e2e/fixtures/*.json`. `crates/web/build.rs:35-40` runs `npm run build`
 (`tsc && vite build`) inside the clippy gate whenever the UI source or
 build files changed, and the hook unsets `INSPECTAH_SKIP_UI`, so setting
 it does not skip that step. The unset only works because `build.rs`
