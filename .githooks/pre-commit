@@ -46,8 +46,21 @@
 #                         runs first because it takes seconds.
 #        fmt, clippy, test
 #                         the cargo gates.
-#        vitest           only when a gated path is under crates/web/ui/:
-#                         `npm run test` (vitest run) in crates/web/ui.
+#        vitest           only when a gated path is under crates/web/ui/,
+#                         in crates/web/ui, after one line naming the mode:
+#                         related: `vitest related --run --passWithNoTests`
+#                         on the changed UI paths, read NUL-terminated and
+#                         passed one argument each as ./<path>, so a quoted
+#                         or spaced name is never split or read as an
+#                         option. full suite (`npm run test`): when a path
+#                         was deleted or renamed, when a path matches
+#                         UI_FULL_SUITE_RE (manifest, lockfile, vite or
+#                         vitest config, a tsconfig, the setup file, the
+#                         test helpers, a __mocks__ directory), or when the
+#                         paths cannot be listed. An e2e-only commit is not
+#                         skipped: unit tests import e2e fixtures, so it
+#                         runs whatever tests relate to its paths, often
+#                         none, and still needs npm.
 #                         It runs after the cargo gates because build.rs
 #                         runs `npm ci` whenever its UI inputs changed, which
 #                         deletes node_modules under a running vitest; that
@@ -91,6 +104,12 @@ UI_DIR=crates/web/ui
 # Ignored files that are still build inputs. A *.rs pattern covers build.rs.
 IGNORED_INPUTS=(':(glob)crates/**/*.rs' ':(glob)crates/**/Cargo.toml')
 CLIPPY_GATE=(cargo clippy --workspace --all-targets -- -D clippy::all)
+# UI paths, relative to UI_DIR, that change vitest results without a test
+# importing them, so `vitest related` cannot see them: the package manifest
+# and lockfile, the vite and vitest configs, every tsconfig, the setup file
+# vite.config.ts names in setupFiles (keep the two in step; a test checks),
+# the shared test helpers and any __mocks__ directory vitest loads by name.
+UI_FULL_SUITE_RE='^(package\.json|package-lock\.json|vite\.config\.[^/]+|vitest\.config\.[^/]+|src/test-setup\.ts|src/test-utils/.*)$|(^|/)tsconfig[^/]*\.json$|(^|/)__mocks__/'
 
 GATE_DIR=
 cleanup() {
@@ -360,8 +379,53 @@ run_gate fmt cargo fmt --check
 run_gate clippy "${CLIPPY_GATE[@]}"
 run_gate test cargo test --workspace
 
+# ui_paths_z [--diff-filter=...]: the changed paths under UI_DIR,
+# NUL-terminated and never quoted, from the index (HEAD with --head).
+ui_paths_z() {
+    if [ "$mode" = head ]; then
+        git diff-tree -z -m -r --no-commit-id --name-only --no-renames --root "$@" HEAD -- "$UI_DIR/"
+    else
+        git diff --cached -z --name-only --no-renames "$@" -- "$UI_DIR/"
+    fi
+}
+
+# ui_test_mode: set UI_MODE to related or full and UI_WHY to the reason.
+# For related, UI_RELATED holds the changed paths relative to UI_DIR, each
+# prefixed with ./ so a name starting with - is never read as an option.
+# A deleted path (a rename counts, under --no-renames) has no importers
+# left for `related` to find, so it runs the full suite, as does any path
+# matching UI_FULL_SUITE_RE and any failure to list the paths.
+ui_test_mode() {
+    local list="$GATE_DIR/ui-paths" deleted="$GATE_DIR/ui-deleted" path rel
+    UI_MODE=full
+    UI_RELATED=()
+    if ! ui_paths_z >"$list" || ! ui_paths_z --diff-filter=D >"$deleted"; then
+        UI_WHY="the changed UI paths could not be listed"
+        return 0
+    fi
+    if [ -s "$deleted" ]; then
+        UI_WHY="a UI path was deleted or renamed"
+        return 0
+    fi
+    while IFS= read -r -d '' path; do
+        rel=${path#"$UI_DIR/"}
+        if [[ $rel =~ $UI_FULL_SUITE_RE ]]; then
+            UI_WHY="$path changed"
+            return 0
+        fi
+        UI_RELATED+=("./$rel")
+    done <"$list"
+    if [ "${#UI_RELATED[@]}" -eq 0 ]; then
+        UI_WHY="no changed UI path was listed"
+        return 0
+    fi
+    UI_MODE=related
+    UI_WHY="${#UI_RELATED[@]} changed UI paths"
+}
+
 # ui_tests: install the UI dependencies if vitest is missing, then run the
-# UI unit tests. A subshell, so the cd does not move the checks after the
+# UI unit tests the mode picked: the tests related to the changed paths, or
+# the whole suite. A subshell, so the cd does not move the checks after the
 # gates. run_gate calls it from `||`, where set -e is off, so every status
 # is checked here.
 ui_tests() (
@@ -369,10 +433,23 @@ ui_tests() (
     if [ ! -x node_modules/.bin/vitest ]; then
         npm ci || exit 1
     fi
-    npm run test
+    if [ "$UI_MODE" = related ]; then
+        # --run: without it vitest watches when stdin is a terminal.
+        # --passWithNoTests: a path no test imports, such as an e2e spec,
+        # has no related tests, which is a pass, not a failure.
+        node_modules/.bin/vitest related --run --passWithNoTests "${UI_RELATED[@]}"
+    else
+        npm run test
+    fi
 )
 
 if [ -n "$ui_gated" ]; then
+    ui_test_mode
+    if [ "$UI_MODE" = related ]; then
+        echo "pre-commit: vitest mode: related, $UI_WHY"
+    else
+        echo "pre-commit: vitest mode: full suite, $UI_WHY"
+    fi
     run_gate vitest ui_tests
 fi
 

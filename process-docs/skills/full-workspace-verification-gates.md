@@ -1,6 +1,6 @@
 ---
 name: full-workspace-verification-gates
-description: Running the full clippy/test/frontend gate suite correctly: the single clippy command the pre-commit hook and CI both run, the pinned toolchain in `rust-toolchain.toml` and how to bump it, what that hook does and does not gate (`tsc && vite build` and vitest for any commit that changes the UI, refused without npm, never Playwright), `scripts/setup-dev.sh` to install it, measured gate timings (2026-10-31 table, superseded figures noted) and why a slower run means something is wrong, why an agent cannot time its own run, and why periodic `cargo clean` is maintenance rather than risk.
+description: Running the full clippy/test/frontend gate suite correctly: the single clippy command the pre-commit hook and CI both run, the pinned toolchain in `rust-toolchain.toml` and how to bump it, what that hook does and does not gate (`tsc && vite build` and vitest for any commit that changes the UI, related tests or the full suite, refused without npm, never Playwright), `scripts/setup-dev.sh` to install it, measured gate timings (2026-10-31 table, superseded figures noted) and why a slower run means something is wrong, why an agent cannot time its own run, and why periodic `cargo clean` is maintenance rather than risk.
 ---
 
 # Running the Full Verification Gate Suite
@@ -46,10 +46,36 @@ It gates every commit that changes a path outside
 four gates, one output line each: `scripts/tests/docs-only-paths-test.sh`
 (the docs-only read check CI also runs, about 10 s, first because it is
 the cheapest), then the three cargo gates. When a gated path is under
-`crates/web/ui/` a fifth gate, `vitest`, runs `npm run test` in
-`crates/web/ui` after the cargo gates; about 43 s on its own for 2427
-tests (`time npm run test`, M3 Pro, 2026-12-13, with a warm-up build
-running beside it). It runs last because of the `npm ci` race below: by
+`crates/web/ui/` a fifth gate, `vitest`, runs in `crates/web/ui` after
+the cargo gates, after a `pre-commit: vitest mode:` line that says which
+of two modes it picked. **related** runs `node_modules/.bin/vitest related
+--run --passWithNoTests ./<path>...` on the changed UI paths: vitest walks
+each test file's imports, static and literal dynamic ones, JSON included,
+and runs the tests that reach a changed file. The paths come from
+`git diff -z` (`diff-tree -z` with `--head`), so a name with a space or a
+quote is one unquoted argument, and the `./` keeps a leading `-` from
+reading as an option (vitest's CLI puts anything after `--` in an options
+field, not in the file list, so `--` is no fix). `--run` stops vitest
+watching when stdin is a terminal, and `--passWithNoTests` makes a path
+no test imports (an e2e spec, a CSS file) a pass. **full suite** runs
+`npm run test` when a UI path was deleted or renamed (no importers are
+left to find, and `related` on a missing file finds no tests and passes),
+when a path matches `UI_FULL_SUITE_RE` in the hook (`package.json`,
+`package-lock.json`, `vite.config.*`, `vitest.config.*`, any
+`tsconfig*.json`, `src/test-setup.ts`, `src/test-utils/`, any
+`__mocks__/`: files that change results without a test importing them),
+or when the paths cannot be listed. `src/test-setup.ts` is the
+`setupFiles` entry in `vite.config.ts`; a hook test reads that entry and
+fails if the hook stops treating it as a full-suite trigger, so add a new
+setup file to `UI_FULL_SUITE_RE`. There is no e2e skip: vitest excludes
+`e2e/**` as test files, but unit tests import `e2e/fixtures/` JSON, so an
+e2e fixture change runs the tests that read it (5 files for
+`aggregate-diff/success.json`) and an e2e spec change runs none. Such a
+commit still needs npm. The graph is dense, because app-level tests
+import most components: on 2026-12-13 (M3 Pro)
+related runs took 11 to 23 s for one component (16 to 74 of 146 test
+files) against 33 s for the full 2427 tests; an earlier full run took
+about 43 s with a warm-up build beside it. It runs last because of the `npm ci` race below: by
 then any `npm ci` from `build.rs` has finished, and that install also
 covers a lockfile change. If `node_modules/.bin/vitest` is still missing
 (a fresh worktree whose build script result was cached, or a deleted

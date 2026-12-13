@@ -42,7 +42,10 @@ work for a matching path fails open on a quoted name: a prefix match of
 `"crates/web/ui/src/a\"b.test.ts"` and skipped vitest and the npm check.
 For such a test, let git match the prefix with a pathspec
 (`git diff --cached --name-only -- crates/web/ui/`, the same `-- <dir>/` on
-`diff-tree` for `--head`) and test whether anything was printed.
+`diff-tree` for `--head`) and test whether anything was printed. To pass
+the names on to a command, as the vitest gate does for `vitest related`,
+list them with `-z` (git never quotes a `-z` name) and read them with
+`while IFS= read -r -d '' path` into an array, one argument each.
 
 ## 3. `git diff-tree` prints nothing for a merge commit
 
