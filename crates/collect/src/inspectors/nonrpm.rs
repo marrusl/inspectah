@@ -1976,7 +1976,7 @@ fn scan_system_gems(
     let mut packages: Vec<LanguagePackage> = result
         .stdout
         .lines()
-        .filter_map(parse_gem_list_line)
+        .flat_map(parse_gem_list_line)
         .collect();
 
     if packages.is_empty() {
@@ -2014,7 +2014,9 @@ fn scan_system_gems(
 }
 
 /// Parse one `gem list --local --no-details` line, `name (v1, v2, ...)`,
-/// into the gem and its first version that is not a default gem.
+/// into one package per installed version that is not a default gem.
+/// Versions installed side by side are separate installs, each with its
+/// own gemspec, so each is kept.
 ///
 /// A default gem ships with Ruby itself, so `gem list` marks it
 /// `default: <version>` (`bundler (default: 2.4.19)`, or
@@ -2022,21 +2024,23 @@ fn scan_system_gems(
 /// it). The image's Ruby brings its own, so a default version is never an
 /// install candidate, and its gemspec is not in the `specifications/`
 /// directory the ownership check reads. A gem whose only version is the
-/// default yields `None`.
-fn parse_gem_list_line(line: &str) -> Option<LanguagePackage> {
-    let (name, rest) = line.trim().split_once(' ')?;
-    let version = rest
-        .trim()
+/// default yields nothing.
+fn parse_gem_list_line(line: &str) -> Vec<LanguagePackage> {
+    let Some((name, rest)) = line.trim().split_once(' ') else {
+        return Vec::new();
+    };
+    rest.trim()
         .trim_start_matches('(')
         .trim_end_matches(')')
         .split(',')
         .map(str::trim)
-        .find(|v| !v.starts_with(GEM_DEFAULT_VERSION_PREFIX))?;
-    Some(LanguagePackage {
-        name: name.to_string(),
-        version: version.to_string(),
-        pinned: false,
-    })
+        .filter(|v| !v.starts_with(GEM_DEFAULT_VERSION_PREFIX))
+        .map(|version| LanguagePackage {
+            name: name.to_string(),
+            version: version.to_string(),
+            pinned: false,
+        })
+        .collect()
 }
 
 /// Filter out gems whose gemspec RPM owns, by the paths in `rpm_owned`.
@@ -5155,11 +5159,12 @@ mod tests {
         assert_eq!(item.method, "gem system");
         assert_eq!(item.confidence, "medium", "RPM-filtered should be medium");
         assert!(item.rpm_filtered, "ownership was checked");
-        // bundler filtered out (RPM-owned), rake and rspec remain.
+        // bundler filtered out (RPM-owned); rake and both rspec versions
+        // remain.
         assert_eq!(
             item.packages.len(),
-            2,
-            "bundler should be filtered, leaving rake+rspec"
+            3,
+            "bundler should be filtered, leaving rake and rspec twice"
         );
         assert!(
             !item.packages.iter().any(|p| p.name == "bundler"),
@@ -5174,7 +5179,7 @@ mod tests {
     /// the probe kept `default: 2.4.19` as a version, which rendered as
     /// `gem install bundler:default: 2.4.19`, two gem names to RubyGems.
     /// A default version is never an install candidate, owned or not, and
-    /// a line keeps its first version that is not a default.
+    /// a line keeps every version that is not a default.
     #[test]
     fn system_gems_leave_out_default_gem_versions() {
         let exec = MockExecutor::new()
@@ -5209,6 +5214,49 @@ mod tests {
             .map(|p| (p.name.as_str(), p.version.as_str()))
             .collect();
         assert_eq!(found, [("bigdecimal", "3.0.0"), ("rake", "13.1.0")]);
+    }
+
+    /// Two versions of a gem installed side by side are two installs:
+    /// `gem list` prints `rspec (3.12.0, 3.11.0)`, and each version is
+    /// recorded, each checked against its own gemspec. Before, only the
+    /// first was kept, so the image's `gem install` lost the other.
+    #[test]
+    fn system_gems_record_every_installed_version() {
+        let exec = MockExecutor::new()
+            .with_command("gem --version", ok("3.4.10\n"))
+            .with_command(
+                "gem list --local --no-details",
+                ok("rspec (3.12.0, 3.11.0)\n\
+                    rake (13.1.0, 13.0.6, 12.3.3)\n\
+                    json (2.7.1, default: 2.6.1)\n"),
+            )
+            .with_command("gem environment gemdir", ok("/usr/share/gems\n"))
+            .with_dir("/usr/share/gems/specifications", vec![]);
+        // rake 13.0.6 is RPM-owned; its siblings are not.
+        let owned = owned_set(&[
+            "/usr/share/gems/specifications",
+            "/usr/share/gems/specifications/rake-13.0.6.gemspec",
+        ]);
+
+        let mut section = NonRpmSoftwareSection::default();
+        scan_system_gems(&exec, &mut section, &mut Vec::new(), Some(&owned));
+
+        assert_eq!(section.items.len(), 1);
+        let found: Vec<(&str, &str)> = section.items[0]
+            .packages
+            .iter()
+            .map(|p| (p.name.as_str(), p.version.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("rspec", "3.12.0"),
+                ("rspec", "3.11.0"),
+                ("rake", "13.1.0"),
+                ("rake", "12.3.3"),
+                ("json", "2.7.1"),
+            ]
+        );
     }
 
     #[test]
