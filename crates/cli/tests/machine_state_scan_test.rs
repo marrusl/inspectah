@@ -281,12 +281,13 @@ fn der_keys_and_pkcs12_archives_anywhere_are_refused_like_pem_keys() {
 /// PuTTY files by their start and the NSS key databases by their records
 /// wherever they sit: the 40-key `key3.db` holds its password records
 /// past the first 16 KiB, and the rebuilt `key4.db` files move or
-/// re-encode the schema. NSS certificate and module databases and an
+/// re-encode the schema, two of them so that no marker survives and only
+/// their layout names them. NSS certificate and module databases and an
 /// ordinary SQLite database are not refused. All but `plain.db` and the
 /// rebuilt `key4.db` files are the real tools' output.
 #[test]
 fn keystores_anywhere_are_refused_by_their_first_bytes() {
-    let positives: [(&str, &[u8]); 14] = [
+    let positives: [(&str, &[u8]); 16] = [
         (
             "/etc/myapp/server.jks",
             include_bytes!("../../core/testdata/keystores/keystore.jks"),
@@ -334,6 +335,14 @@ fn keystores_anywhere_are_refused_by_their_first_bytes() {
         (
             "/etc/myapp/nssdb-utf16be/key4.db",
             include_bytes!("../../core/testdata/keystores/key4-utf16be-512.db"),
+        ),
+        (
+            "/etc/myapp/nssdb-split-le/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-utf16le-512-reserved.db"),
+        ),
+        (
+            "/etc/myapp/nssdb-split-be/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-utf16be-512-reserved.db"),
         ),
         (
             "/etc/myapp/legacy/key3.db",

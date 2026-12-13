@@ -490,17 +490,37 @@ const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 /// database (`cert9.db`) has `nssPublic` instead.
 ///
 /// Which page holds the record depends on the page size and the length of
-/// the schema, so it is searched for through the whole file. A page never
-/// splits it: a table leaf keeps at least the first 39 bytes of a record
-/// on its own page when pages are 512 bytes, the smallest, and more on
-/// larger pages, and these two fields end by byte 23 of the record in
-/// UTF-8 and byte 38 in UTF-16. Only 512-byte pages that also reserve 14
-/// or more bytes per page could split the UTF-16 form.
+/// the schema, so it is searched for through the whole file. A page can
+/// split it only where its layout keeps too few of the record's bytes on
+/// its own page ([`sqlite_schema_record_may_split`]), and such a file is
+/// withheld without the search.
 const NSS_KEY_TABLE_RECORDS: [&[u8]; 3] = [
     b"tablenssPrivate",
     b"t\0a\0b\0l\0e\0n\0s\0s\0P\0r\0i\0v\0a\0t\0e\0",
     b"\0t\0a\0b\0l\0e\0n\0s\0s\0P\0r\0i\0v\0a\0t\0e",
 ];
+/// The length of the database header that opens an SQLite file.
+const SQLITE_DB_HEADER_LEN: usize = 100;
+/// Where the SQLite header holds the page size, a big-endian u16 in
+/// which 1 stands for [`SQLITE_PAGE_SIZE_MAX`].
+const SQLITE_PAGE_SIZE_AT: usize = 16;
+/// The largest SQLite page size, which the header writes as 1.
+const SQLITE_PAGE_SIZE_MAX: usize = 65536;
+/// Where the SQLite header holds the bytes reserved at the end of every
+/// page, one byte.
+const SQLITE_RESERVED_AT: usize = 20;
+/// Where the SQLite header holds the text encoding, a big-endian u32 of
+/// which SQLite reads the low two bits: 2 is UTF-16LE, 3 UTF-16BE, and 1
+/// or 0 UTF-8.
+const SQLITE_ENCODING_AT: usize = 56;
+/// The highest of SQLite's text encoding values that means UTF-8.
+const SQLITE_UTF8_MAX: u32 = 1;
+/// The longest record header the `nssPrivate` schema record can have:
+/// its own length, one byte while the header is under 128, then the
+/// serial types of `type`, `name`, `tbl_name` and `rootpage`, a byte
+/// each for these values, and of `sql`, a varint of up to 9 bytes.
+const SQLITE_SCHEMA_RECORD_HEADER_MAX: usize = 14;
+
 /// The Berkeley DB 1.85 hash magic (0x061561) at offset 0, in either byte
 /// order: the format of NSS's legacy `key3.db`, and of its `cert8.db` and
 /// `secmod.db` too.
@@ -566,21 +586,61 @@ fn nss_key_records(head: &[u8]) -> Option<&'static [&'static [u8]]> {
     }
 }
 
+/// Whether an SQLite database opening with `head` can keep too few bytes
+/// of a schema record on its page for [`NSS_KEY_TABLE_RECORDS`] to show
+/// in it: the rest of the record runs onto an overflow page, so no
+/// contiguous marker exists. A header too short to read can.
+///
+/// A table leaf keeps at least `((U - 12) * 32 / 255) - 23` bytes of a
+/// record on its page, where `U` is the page size less the reserved
+/// bytes (SQLite's file format, "B-tree Pages"). The marker ends by
+/// [`SQLITE_SCHEMA_RECORD_HEADER_MAX`] plus its own length: 15 bytes in
+/// UTF-8 and 30 in UTF-16. So UTF-8 is always safe, `U` being at least
+/// 480, and UTF-16 is not on 512-byte pages, where at most 39 bytes are
+/// sure to stay. NSS writes neither UTF-16 nor reserved bytes, so a file
+/// this withholds is one NSS did not make, or one rebuilt from it.
+fn sqlite_schema_record_may_split(head: &[u8]) -> bool {
+    let Some(header) = head.get(..SQLITE_DB_HEADER_LEN) else {
+        return true;
+    };
+    let field = |at: usize, len: usize| {
+        header[at..at + len]
+            .iter()
+            .fold(0, |n, &b| n << 8 | u32::from(b))
+    };
+    let marker_len = if field(SQLITE_ENCODING_AT, 4) & 3 <= SQLITE_UTF8_MAX {
+        NSS_KEY_TABLE_RECORDS[0].len()
+    } else {
+        NSS_KEY_TABLE_RECORDS[1].len()
+    };
+    let page_size = match field(SQLITE_PAGE_SIZE_AT, 2) {
+        1 => SQLITE_PAGE_SIZE_MAX,
+        n => n as usize,
+    };
+    let usable = page_size.saturating_sub(field(SQLITE_RESERVED_AT, 1) as usize);
+    let kept = (usable.saturating_sub(12) * 32 / 255).saturating_sub(23);
+    kept < SQLITE_SCHEMA_RECORD_HEADER_MAX + marker_len
+}
+
 /// Whether `content`, a whole file, is an NSS key database: SQLite
 /// (`key4.db`) or Berkeley DB 1.85 hash (`key3.db`) holding one of its
-/// format's key records anywhere ([`nss_key_records`]). The certificate
-/// and module databases (`cert9.db`, `cert8.db`, `secmod.db`) hold
-/// certificates, public keys and module settings only and are not
-/// credentials.
+/// format's key records anywhere ([`nss_key_records`]), or an SQLite
+/// file whose layout can split the record that would name it
+/// ([`sqlite_schema_record_may_split`]). The certificate and module
+/// databases (`cert9.db`, `cert8.db`, `secmod.db`) hold certificates,
+/// public keys and module settings only and are not credentials.
 fn is_nss_key_database(content: &[u8]) -> bool {
-    nss_key_records(content).is_some_and(|records| records.iter().any(|r| contains(content, r)))
+    (content.starts_with(SQLITE_HEADER) && sqlite_schema_record_may_split(content))
+        || nss_key_records(content)
+            .is_some_and(|records| records.iter().any(|r| contains(content, r)))
 }
 
 /// [`is_nss_key_database`] a read at a time, for [`payload_credential`],
 /// which reads every payload to its end.
 #[derive(Default)]
 enum NssKeyScan {
-    /// Fewer bytes than [`SQLITE_HEADER`] read: the format is not known.
+    /// Fewer bytes than [`SQLITE_DB_HEADER_LEN`] read: the format, and an
+    /// SQLite file's layout, are not known.
     #[default]
     Undecided,
     /// Not an NSS database.
@@ -600,11 +660,10 @@ impl NssKeyScan {
     /// of it `head` did not take. Returns whether a key record is found.
     fn feed(&mut self, head: &[u8], read: &[u8], past_head: &[u8]) -> bool {
         if let Self::Undecided = self {
-            if head.len() < SQLITE_HEADER.len() {
+            if head.len() < SQLITE_DB_HEADER_LEN {
                 return false;
             }
-            *self = Self::start(head);
-            return self.search(head) || self.search(past_head);
+            return self.start(head) || self.search(past_head);
         }
         self.search(read)
     }
@@ -613,21 +672,28 @@ impl NssKeyScan {
     /// decided, from `head`, all of it.
     fn finish(&mut self, head: &[u8]) -> bool {
         if let Self::Undecided = self {
-            *self = Self::start(head);
-            return self.search(head);
+            return self.start(head);
         }
         false
     }
 
-    /// The scan for a payload that opens with `head`.
-    fn start(head: &[u8]) -> Self {
-        match nss_key_records(head) {
+    /// Decide the scan for a payload that opens with `head`, then search
+    /// `head`. An SQLite file whose layout can split the schema record
+    /// is a key database without the search
+    /// ([`sqlite_schema_record_may_split`]).
+    fn start(&mut self, head: &[u8]) -> bool {
+        if head.starts_with(SQLITE_HEADER) && sqlite_schema_record_may_split(head) {
+            *self = Self::Other;
+            return true;
+        }
+        *self = match nss_key_records(head) {
             Some(records) => Self::Searching {
                 records,
                 tail: Vec::new(),
             },
             None => Self::Other,
-        }
+        };
+        self.search(head)
     }
 
     /// Whether a record occurs in the bytes searched so far followed by
@@ -3398,6 +3464,19 @@ mod tests {
         out
     }
 
+    /// An SQLite file with the given layout, its header's page size,
+    /// reserved bytes and text encoding, then `body`.
+    fn sqlite_file(page_size: u16, reserved: u8, encoding: u8, body: &[u8]) -> Vec<u8> {
+        let mut file = vec![0; SQLITE_DB_HEADER_LEN];
+        file[..SQLITE_HEADER.len()].copy_from_slice(SQLITE_HEADER);
+        file[SQLITE_PAGE_SIZE_AT..SQLITE_PAGE_SIZE_AT + 2]
+            .copy_from_slice(&page_size.to_be_bytes());
+        file[SQLITE_RESERVED_AT] = reserved;
+        file[SQLITE_ENCODING_AT + 3] = encoding;
+        file.extend_from_slice(body);
+        file
+    }
+
     /// NSS key databases are private keys wherever in the file the
     /// records that name them sit; NSS certificate and module databases
     /// and an ordinary SQLite database are not.
@@ -3411,7 +3490,13 @@ mod tests {
     /// SQLite cases are certutil's `key4.db`, with and without a password,
     /// and the NSS schema and rows rebuilt with 32 KiB pages, where the
     /// table record sits at 31296, and in UTF-16LE and UTF-16BE, the last
-    /// with 512-byte pages, where the schema spans several pages.
+    /// with 512-byte pages, where the schema spans several pages. Two more
+    /// rebuilds reserve 32 bytes of each 512-byte page, in UTF-16LE and
+    /// UTF-16BE, and hold no marker: the schema record runs onto an
+    /// overflow page after 35 bytes, and only their layout withholds
+    /// them. Built headers show where that line falls: UTF-16 on
+    /// 512-byte pages is withheld without a marker, UTF-8 there and
+    /// UTF-16 on larger pages are not, and a header cut short is.
     ///
     /// Each case is read whole, 7 bytes at a time (every record is longer,
     /// so each is split across reads), with trailing bytes, and through
@@ -3432,6 +3517,15 @@ mod tests {
                 .all(|at| at > DER_HEAD_MAX),
             "the 40-key database's password records sit past the prefix"
         );
+        let split_le = include_bytes!("../testdata/keystores/key4-utf16le-512-reserved.db");
+        let split_be = include_bytes!("../testdata/keystores/key4-utf16be-512-reserved.db");
+        for split in [split_le.as_slice(), split_be] {
+            assert!(
+                NSS_KEY_TABLE_RECORDS.iter().all(|r| !contains(split, r)),
+                "the reserved-byte rebuilds split the schema record"
+            );
+        }
+        let (utf8, utf16le, utf16be) = (1, 2, 3);
         let mut key3_le = include_bytes!("../testdata/keystores/key3.db").to_vec();
         key3_le[..4].copy_from_slice(&[0x61, 0x15, 0x06, 0x00]);
         let cases: Vec<(&str, Vec<u8>, Option<M>)> = vec![
@@ -3468,6 +3562,42 @@ mod tests {
                 "key4.db, UTF-16BE, 512-byte pages",
                 include_bytes!("../testdata/keystores/key4-utf16be-512.db").to_vec(),
                 key,
+            ),
+            (
+                "key4.db, UTF-16LE, 512-byte pages, 32 reserved",
+                split_le.to_vec(),
+                key,
+            ),
+            (
+                "key4.db, UTF-16BE, 512-byte pages, 32 reserved",
+                split_be.to_vec(),
+                key,
+            ),
+            (
+                "UTF-16LE, 512-byte pages, no marker",
+                sqlite_file(512, 0, utf16le, &[0; 412]),
+                key,
+            ),
+            (
+                "UTF-16BE, 4 KiB pages, the marker",
+                sqlite_file(4096, 0, utf16be, NSS_KEY_TABLE_RECORDS[2]),
+                key,
+            ),
+            ("an SQLite header cut short", SQLITE_HEADER.repeat(2), key),
+            (
+                "UTF-16BE, 4 KiB pages, no marker",
+                sqlite_file(4096, 0, utf16be, &[0; 3996]),
+                None,
+            ),
+            (
+                "UTF-16LE, 1 KiB pages, 255 reserved, no marker",
+                sqlite_file(1024, 255, utf16le, &[0; 924]),
+                None,
+            ),
+            (
+                "UTF-8, 512-byte pages, 32 reserved, no marker",
+                sqlite_file(512, 32, utf8, &[0; 412]),
+                None,
             ),
             (
                 "cert9.db",

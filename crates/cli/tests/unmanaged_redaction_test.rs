@@ -1742,7 +1742,9 @@ fn pem_key() -> String {
 /// The keystores are the real tools' files (`testdata/keystores/README`).
 /// Among them is the 40-key `key3.db` that shipped from a real scan, its
 /// password records past the first 16 KiB, and a copy of it with its
-/// PKCS#12 OIDs blanked, so only those late records name it.
+/// PKCS#12 OIDs blanked, so only those late records name it, and two
+/// UTF-16 `key4.db` rebuilds whose schema record splits across pages,
+/// so only their layout names them.
 #[test]
 fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
     use inspectah_core::types::machine_state::MachineStateMember as M;
@@ -1894,6 +1896,16 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
         (
             "/opt/certs/nssdb-utf16be/key4.db",
             include_bytes!("../../core/testdata/keystores/key4-utf16be-512.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/nssdb-split-le/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-utf16le-512-reserved.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/nssdb-split-be/key4.db",
+            include_bytes!("../../core/testdata/keystores/key4-utf16be-512-reserved.db").to_vec(),
             M::PrivateKeyFile,
         ),
         (

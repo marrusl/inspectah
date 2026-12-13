@@ -1,6 +1,6 @@
 Throwaway keystore fixtures for the unmanaged payload credential check
 (`machine_state::keystore_credential` and `is_nss_key_database`). No key
-here protects anything. All but plain.db and the three rebuilt key4
+here protects anything. All but plain.db and the five rebuilt key4
 files were made by the tool that owns the format, on a scratch RHEL 10.2
 aarch64 guest on 2026-12-13, with fresh keys and the password test1234
 wherever one was set.
@@ -51,6 +51,18 @@ key4-32k-pages.db    32 KiB pages, UTF-8, the indexes left out; the
                      nssPrivate schema record sits at byte 31296
 key4-utf16le.db      4 KiB pages, UTF-16LE
 key4-utf16be-512.db  512-byte pages, UTF-16BE; the schema spans pages
+
+Rebuilt the same way with 512-byte pages, UTF-16LE or UTF-16BE, then
+reserved bytes set with the sqlite3 shell (3.54.0) and the file
+rewritten: `.filectrl reserve_bytes 32` then `VACUUM`. Each passes
+PRAGMA integrity_check and holds every row of key4-password.db:
+
+key4-utf16le-512-reserved.db  32 reserved bytes per page, UTF-16LE
+key4-utf16be-512-reserved.db  32 reserved bytes per page, UTF-16BE
+
+Only 35 bytes of a record stay on a page here, so the nssPrivate schema
+record runs onto an overflow page and neither file holds it whole in
+any encoding.
 
 Hand-built with Python's sqlite3:
 

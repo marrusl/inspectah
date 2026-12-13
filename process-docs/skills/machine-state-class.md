@@ -326,10 +326,17 @@ from the whole file, all by content and never by file name:
   the schema's root, not a promise that the record is in the first
   16 KiB: with 32 KiB pages it sat at byte 31296, and a small page size
   spreads the schema over several pages. The record is searched for
-  rather than the `CREATE TABLE` text because a table leaf always keeps
-  the first 39 bytes of a record on its page, and the two fields end by
-  byte 38 even in UTF-16, while the statement after them can run onto an
-  overflow page. The certificate database (`cert9.db`) has only
+  rather than the `CREATE TABLE` text because a table leaf keeps at
+  least `((U - 12) * 32 / 255) - 23` bytes of a record on its page, `U`
+  being the page size less the reserved bytes, while the statement can
+  run onto an overflow page. The two fields end by byte 29 in UTF-8 and
+  byte 44 in UTF-16 at most (a record header of up to 14 bytes). UTF-8
+  always fits, `U` being at least 480; UTF-16 on 512-byte pages may not:
+  with 32 reserved bytes only 35 stay, and a rebuilt `key4.db` holds no
+  marker at all. `sqlite_schema_record_may_split` reads the header's
+  page size, reserved bytes and encoding and withholds such a file, and
+  one with a header cut short, without the search. NSS never writes
+  UTF-16 or reserved bytes, so this is not worth a b-tree parser. The certificate database (`cert9.db`) has only
   `nssPublic`; any other SQLite file, one that holds the word
   `nssPrivate` as data included, is not a credential either.
 - NSS legacy key database, Berkeley DB 1.85 hash (`key3.db`): the hash
@@ -342,9 +349,10 @@ from the whole file, all by content and never by file name:
   magic and hold none of these.
 
 `payload_credential` reads every payload to its end anyway, so the NSS
-search (`NssKeyScan`) costs no extra read: it decides the format from
-the first 16 bytes, searches only an SQLite or dbm file, and keeps the
-last bytes of each read so a record split across two reads is found.
+search (`NssKeyScan`) costs no extra read: it decides the format and
+an SQLite file's layout from the first 100 bytes, the SQLite header's
+length, searches only an SQLite or dbm file, and keeps the last bytes
+of each read so a record split across two reads is found.
 No bounded read decides an NSS file, so there is no undecided case to
 fail open on.
 
