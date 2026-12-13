@@ -150,6 +150,11 @@ const HIDDEN_CHARACTERS_WARNING_SOURCE: &str = "containerfile";
 /// affected words escaped, as the note above the instruction does, so the
 /// operator learns of them outside the file.
 ///
+/// The message says what the scan saw, not what the exported file holds:
+/// refine can exclude or change the instruction afterwards, and the
+/// warning is not recomputed on export. The export's own join notes
+/// whatever instructions it then writes.
+///
 /// Renders the Containerfile as the scan does, with the installed groups
 /// untouched. The config roots come from the snapshot rather than from
 /// the tree the export writes, which derives them from the same paths.
@@ -163,10 +168,11 @@ pub fn hidden_character_warnings(snap: &InspectionSnapshot) -> Vec<Warning> {
             Warning {
                 inspector: HIDDEN_CHARACTERS_WARNING_SOURCE.into(),
                 message: format!(
-                    "A Containerfile instruction holds hidden characters, which can make it \
-                     read differently from what it runs: {}. The instruction keeps the value \
-                     as the host has it, under a NOTE comment that shows it escaped; check it \
-                     before building.",
+                    "At scan time, a Containerfile instruction held hidden characters, which \
+                     can make it read differently from what it runs: {}. An exported \
+                     Containerfile that still has the instruction keeps the value as the host \
+                     has it, under a NOTE comment that shows it escaped; check it before \
+                     building.",
                     escaped.join(" ")
                 ),
                 severity: Some(WarningSeverity::Warning),

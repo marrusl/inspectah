@@ -94,7 +94,9 @@ line directly above it, naming each affected word as the line has it,
 quotes included. The instruction is byte for byte what the renderer
 wrote. `finish_scan` adds a matching scan warning from
 `containerfile::hidden_character_warnings()`, so the operator sees it
-outside the file. `hidden_characters_test.rs` checks both, per field.
+outside the file. The warning opens "At scan time": refine can exclude
+or change the instruction afterwards and the warning is not recomputed,
+so it never claims what the exported file holds. `hidden_characters_test.rs` checks both, per field.
 The grouping reads a subset of Containerfile grammar: an instruction is
 one element plus its `\` continuation lines, and words split outside
 quotes. It does not know heredocs and takes an element as at most one

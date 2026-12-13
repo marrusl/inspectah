@@ -232,7 +232,8 @@ fn an_instruction_without_hidden_characters_gets_no_note() {
 }
 
 /// The scan warns once per affected instruction, naming the escaped
-/// value, and not at all when no instruction is affected.
+/// value as a scan-time observation, and not at all when no instruction
+/// is affected.
 #[test]
 fn the_scan_warns_about_an_instruction_with_hidden_characters() {
     for row in ROWS {
@@ -254,6 +255,15 @@ fn the_scan_warns_about_an_instruction_with_hidden_characters() {
             assert!(
                 !warnings.iter().any(|w| w.message.contains(c)),
                 "{} ({c:?}): a warning holds the raw character",
+                row.field
+            );
+            // Refine can exclude or change the instruction after the
+            // scan, so the warning reports what the scan saw.
+            assert!(
+                warnings
+                    .iter()
+                    .all(|w| w.message.starts_with("At scan time, ")),
+                "{} ({c:?}): a warning is not a scan-time observation: {warnings:?}",
                 row.field
             );
         }
