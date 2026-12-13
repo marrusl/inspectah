@@ -1,5 +1,6 @@
 pub mod mock;
 pub mod real;
+pub mod rpmdb_guard;
 
 /// The errors [`stderr_class`] names, each with the text a coreutils or
 /// libc message reports for it, compared with a line's

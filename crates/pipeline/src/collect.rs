@@ -1063,6 +1063,116 @@ mod tests {
         assert_eq!(rpm.packages_added.len(), 2);
     }
 
+    /// Every inspector the scan runs, as `run_scan` lists them.
+    fn every_scan_inspector() -> Vec<Box<dyn Inspector>> {
+        use inspectah_collect::inspectors::{
+            containers::ContainersInspector, kernelboot::KernelbootInspector,
+            network::NetworkInspector, nonrpm::NonRpmInspector, scheduled::ScheduledTasksInspector,
+            selinux::SelinuxInspector, storage::StorageInspector,
+            subscription::SubscriptionInspector, units::UnitsInspector,
+            users::UsersGroupsInspector,
+        };
+        vec![
+            Box::new(RpmInspector::new()),
+            Box::new(UnitsInspector::new()),
+            Box::new(StorageInspector::new()),
+            Box::new(KernelbootInspector::new()),
+            Box::new(NetworkInspector::new()),
+            Box::new(ContainersInspector::new()),
+            Box::new(UsersGroupsInspector::new()),
+            Box::new(ScheduledTasksInspector::new()),
+            Box::new(ConfigInspector::new()),
+            Box::new(SelinuxInspector::new()),
+            Box::new(NonRpmInspector::new()),
+            Box::new(SubscriptionInspector::new()),
+        ]
+    }
+
+    /// A host whose rpm database is missing: rpm, as it does on a real
+    /// host, answers every query from the empty one it would create.
+    #[test]
+    fn a_missing_rpm_database_runs_no_rpm_or_dnf_command_in_a_scan() {
+        use inspectah_collect::executor::rpmdb_guard::{RPM_DATABASE_MISSING_CODE, RpmDbGuard};
+        const LOCATION_QUERY: &str = "rpm --eval %{_dbpath} %{_db_backend}";
+        let exec = MockExecutor::new()
+            .with_command(
+                LOCATION_QUERY,
+                ExecResult {
+                    stdout: "/var/lib/rpm sqlite\n".into(),
+                    ..Default::default()
+                },
+            )
+            .with_command_prefix("rpm ", ExecResult::default())
+            .with_command_prefix("dnf ", ExecResult::default())
+            .with_command_prefix("env ", ExecResult::default());
+        let guard = RpmDbGuard::new(&exec);
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        let pipeline = collect(
+            &source,
+            &ScreenedExecutor::new(&guard),
+            &every_scan_inspector(),
+            None,
+            &NullProgress,
+            &AtomicBool::new(false),
+        );
+
+        let database_commands: Vec<String> = exec
+            .command_log()
+            .into_iter()
+            .filter(|c| {
+                c != LOCATION_QUERY
+                    && (c.starts_with("rpm ") || c.starts_with("dnf ") || c.contains(" dnf "))
+            })
+            .collect();
+        assert_eq!(database_commands, Vec::<String>::new());
+        let warning = guard
+            .warning()
+            .expect("the missing database is warned about");
+        assert_eq!(warning.code(), Some(RPM_DATABASE_MISSING_CODE));
+        assert!(warning.message.contains("/var/lib/rpm/rpmdb.sqlite"));
+        // The rest of the snapshot takes the unknown paths: no package
+        // section, and the scan reported as incomplete rather than clean.
+        let snapshot = pipeline.state.snapshot;
+        assert!(snapshot.rpm.is_none());
+        assert!(matches!(
+            snapshot.completeness,
+            Completeness::Incomplete { .. }
+        ));
+    }
+
+    /// The same host with its database in place runs rpm as before.
+    #[test]
+    fn a_present_rpm_database_runs_rpm_in_a_scan() {
+        use inspectah_collect::executor::rpmdb_guard::RpmDbGuard;
+        let exec = build_test_mock()
+            .with_command(
+                "rpm --eval %{_dbpath} %{_db_backend}",
+                ExecResult {
+                    stdout: "/var/lib/rpm sqlite\n".into(),
+                    ..Default::default()
+                },
+            )
+            .with_file("/var/lib/rpm/rpmdb.sqlite", "");
+        let guard = RpmDbGuard::new(&exec);
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        let inspectors: Vec<Box<dyn Inspector>> = vec![Box::new(RpmInspector::new())];
+        let pipeline = collect(
+            &source,
+            &ScreenedExecutor::new(&guard),
+            &inspectors,
+            None,
+            &NullProgress,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(guard.warning(), None);
+        let rpm = pipeline.state.snapshot.rpm.expect("rpm section");
+        assert_eq!(rpm.packages_added.len(), 2);
+    }
+
     #[test]
     fn test_collect_handles_inspector_failure() {
         // Empty rpm output triggers a Failed error from RpmInspector

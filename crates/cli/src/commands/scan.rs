@@ -17,6 +17,7 @@ use crate::progress::receipt::{ScanEndState, ScanFinalize, VersionChangeSummary}
 use crate::progress::{TerminalProgress, detect_mode, use_color};
 use inspectah_collect::accounts::index_host_accounts;
 use inspectah_collect::executor::real::RealExecutor;
+use inspectah_collect::executor::rpmdb_guard::RpmDbGuard;
 use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::containers::ContainersInspector;
 use inspectah_collect::inspectors::kernelboot::KernelbootInspector;
@@ -441,9 +442,17 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     let has_subscription = preserved.contains(&PreserveItem::Subscription);
 
     // The only production executor, wrapped at once: every host read the
-    // scan makes goes through the machine-state read gate.
+    // scan makes goes through the machine-state read gate, and no command
+    // that would create a missing rpm database runs.
     let real_executor = RealExecutor::new();
-    let executor = open_gate(&real_executor)?;
+    let rpmdb = RpmDbGuard::new(&real_executor);
+    if let Some(path) = rpmdb.missing_database() {
+        eprintln!(
+            "Warning: the rpm database was not found at {}; no rpm or dnf command will run.",
+            path.display()
+        );
+    }
+    let executor = open_gate(&rpmdb)?;
 
     // Build effective scan roots from defaults + CLI flags.
     let (effective_roots, home_users, extra_paths) =
@@ -744,6 +753,7 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     snapshot.target_image = target_image;
     snapshot.baseline = baseline_data;
     snapshot.warnings.extend(baseline_warnings);
+    snapshot.warnings.extend(rpmdb.warning());
     // Set sensitivity metadata from CLI flags
     snapshot.sensitive_snapshot =
         has_password_hashes || has_ssh_keys || has_subscription || args.no_redaction;
