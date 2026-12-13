@@ -31,12 +31,22 @@ const FILE_STATE_NORMAL: &str = "0";
 /// on a `%_netshared_path` another host installs, and counts as installed.
 const FILE_STATE_NETSHARED: &str = "3";
 
+/// What `%{FILESTATES}` prints for a package that lists files but has no
+/// state array. `rpm -qf` matches such a file (see [`counts_as_installed`]).
+const FILE_STATE_ABSENT: &str = "(none)";
+
 /// Whether a file in `state` is owned as `rpm -qf` decides it.
 ///
 /// `rpm -qf` looks a path up with `RPMDBI_INSTFILENAMES`, which keeps a
 /// file only when `RPMFILE_IS_INSTALLED` holds: state normal or net
 /// shared (upstream `lib/rpmdb.c`, `rpmdbFindByFile`, identical in RPM
-/// 4.16 and 4.19). Every other state is left out:
+/// 4.16 and 4.19).
+///
+/// A package with no state array prints `(none)` and counts as installed
+/// too. `rpmdbFindByFile` ignores a failed `FILESTATES` fetch and tests
+/// the reset container, whose `rpmtdGetNumber` is 0, state normal.
+///
+/// Every other state is left out:
 ///
 /// - not installed (2): excluded at install time by `--excludepath`,
 ///   `--excludedocs`, `%_install_langs` or a `%_netshared_path` the host
@@ -46,10 +56,8 @@ const FILE_STATE_NETSHARED: &str = "3";
 ///   package lists it as normal if it is still installed.
 /// - wrong color (4): the other architecture's copy of a multilib file,
 ///   which that package lists as normal.
-/// - missing (`(none)` when the package has no state array): RPM reads it
-///   as `RPMFILE_STATE_MISSING`, not installed.
 fn counts_as_installed(state: &str) -> bool {
-    state == FILE_STATE_NORMAL || state == FILE_STATE_NETSHARED
+    state == FILE_STATE_NORMAL || state == FILE_STATE_NETSHARED || state == FILE_STATE_ABSENT
 }
 
 /// Legacy top-level prefixes that usrmerge turned into symlinks into
@@ -242,12 +250,12 @@ mod tests {
     #[test]
     fn test_build_rpm_owned_set_keeps_only_installed_file_states() {
         let cases = [
-            ("0", true),       // normal
-            ("1", false),      // replaced
-            ("2", false),      // not installed
-            ("3", true),       // net shared
-            ("4", false),      // wrong color
-            ("(none)", false), // no state array: missing
+            ("0", true),      // normal
+            ("1", false),     // replaced
+            ("2", false),     // not installed
+            ("3", true),      // net shared
+            ("4", false),     // wrong color
+            ("(none)", true), // no state array: read as normal
         ];
         for (state, owned) in cases {
             let exec = mock_owned_set(&format!(

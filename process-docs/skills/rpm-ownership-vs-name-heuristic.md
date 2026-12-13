@@ -44,12 +44,16 @@ and passes it down. Its rules:
   `[%{FILESTATES} %{FILENAMES}\n]` and the set keeps a path only in state
   normal (0) or net shared (3), the states `rpm -qf` keeps
   (`RPMFILE_IS_INSTALLED` in `rpmdbFindByFile`, upstream `lib/rpmdb.c`,
-  RPM 4.16 and 4.19). Not installed (2: `--excludepath`,
-  `--excludedocs`, `%_install_langs`, an unshared `%_netshared_path`),
-  replaced (1), wrong color (4) and a missing state array (`(none)`) are
-  left out: a file someone created at an excluded path is theirs, and a
-  replaced or wrong-color path stays owned through the package that lists
-  it as normal. The state is numeric so the line splits at its first
+  RPM 4.16 and 4.19), or with no state array at all (`(none)`), which
+  `rpm -qf` also matches: it ignores the failed `FILESTATES` fetch and
+  reads the empty container's state as 0. A stock RHEL 9 or 10 host
+  prints no `(none)` line (a package with no files prints nothing), so
+  this is for unusual or old-built packages. Not installed (2:
+  `--excludepath`, `--excludedocs`, `%_install_langs`, an unshared
+  `%_netshared_path`), replaced (1) and wrong color (4) are left out: a
+  file someone created at an excluded path is theirs, and a replaced or
+  wrong-color path stays owned through the package that lists it as
+  normal. The state is numeric so the line splits at its first
   space; the `fstate` names `not installed` and `net shared` contain one.
 - **Match the path as walked or as it resolves.** RPM records a file as
   packaged; the walk can reach it through a symlinked directory or as a
