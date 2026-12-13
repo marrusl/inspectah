@@ -662,7 +662,7 @@ fn the_unmanaged_walk_withholds_a_hard_link_to_a_key() {
         .with_command("stat -c %s %Y /opt/app/k", stat)
         .with_command(
             "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]",
-            ok(""),
+            ok("0 /usr/bin/bash\n"),
         )
         .with_command("file -b /opt/app/app.conf", ok("ASCII text\n"));
     let gate = ScreenedExecutor::new(&exec);

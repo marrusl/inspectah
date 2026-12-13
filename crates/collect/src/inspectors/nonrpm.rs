@@ -3432,29 +3432,33 @@ mod tests {
 
     /// With the RPM file list unreadable, the walk does not run: nothing
     /// is reported as non-RPM on a guess, nothing is opened, and a warning
-    /// says the scan was skipped.
+    /// says the scan was skipped. Unreadable covers a failed query and one
+    /// that exits 0 with no output, as `rpm` does with its database missing.
     #[test]
     fn elf_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
-        let exec = elf_ownership_mock(ExecResult {
+        let failed = ExecResult {
             exit_code: 1,
             stderr: "error: rpmdb open failed\n".to_string(),
             ..Default::default()
-        });
+        };
+        for owned_query in [failed, ok("")] {
+            let exec = elf_ownership_mock(owned_query);
 
-        let output = inspect_elf_ownership(&exec);
+            let output = inspect_elf_ownership(&exec);
 
-        assert!(item_paths(&output).is_empty(), "{:?}", item_paths(&output));
-        for path in ["/opt/vendor/bin/agent", "/opt/probe/bin/tool"] {
-            assert!(!touched(&exec, path), "{path} was touched");
+            assert!(item_paths(&output).is_empty(), "{:?}", item_paths(&output));
+            for path in ["/opt/vendor/bin/agent", "/opt/probe/bin/tool"] {
+                assert!(!touched(&exec, path), "{path} was touched");
+            }
+            assert!(
+                output
+                    .warnings
+                    .iter()
+                    .any(|w| w.message == ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING),
+                "{:?}",
+                output.warnings
+            );
         }
-        assert!(
-            output
-                .warnings
-                .iter()
-                .any(|w| w.message == ELF_SCAN_SKIPPED_NO_OWNERSHIP_WARNING),
-            "{:?}",
-            output.warnings
-        );
     }
 
     /// A venv's `lib64` is a link to its `lib`: the tree is walked once,

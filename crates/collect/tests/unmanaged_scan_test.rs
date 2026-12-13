@@ -35,6 +35,15 @@ fn owned_set_unreadable() -> ExecResult {
     }
 }
 
+/// The owned-set query succeeding with no output, as it does on a host
+/// whose rpmdb is missing: `rpm` creates an empty one and lists nothing.
+fn owned_set_empty() -> ExecResult {
+    ExecResult {
+        exit_code: 0,
+        ..Default::default()
+    }
+}
+
 /// Build a MockExecutor with common provenance signal fixtures.
 ///
 /// Sets up /etc/machine-id ctime for install-date detection,
@@ -547,25 +556,30 @@ fn usr_walk_skipped(warnings: &[inspectah_core::types::warnings::Warning]) -> bo
 
 /// With the RPM file list unreadable, the /usr walk does not run: no
 /// /usr entry is reported on a guess, and a warning says the scan was
-/// skipped.
+/// skipped. Unreadable covers a failed query and an empty answer.
 #[test]
 fn usr_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
-    let exec = base_mock()
-        .with_dir("/opt", vec![])
-        .with_command(OWNED_SET_QUERY, owned_set_unreadable());
-    let mut warnings = Vec::new();
+    for owned_query in [owned_set_unreadable(), owned_set_empty()] {
+        let exec = base_mock()
+            .with_dir("/opt", vec![])
+            .with_dir("/usr", vec!["bin"])
+            .with_dir("/usr/bin", vec!["bash"])
+            .with_file("/usr/bin/bash", "bash\n")
+            .with_command(OWNED_SET_QUERY, owned_query);
+        let mut warnings = Vec::new();
 
-    let result = scan_unmanaged_files(
-        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
-        &[],
-        &[],
-        &mut warnings,
-    );
+        let result = scan_unmanaged_files(
+            &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            &[],
+            &[],
+            &mut warnings,
+        );
 
-    assert!(result.usr_entries.is_empty(), "{:?}", result.usr_entries);
-    assert!(result.items.is_empty(), "{:?}", result.items);
-    assert!(usr_walk_skipped(&warnings), "{warnings:?}");
+        assert!(result.usr_entries.is_empty(), "{:?}", result.usr_entries);
+        assert!(result.items.is_empty(), "{:?}", result.items);
+        assert!(usr_walk_skipped(&warnings), "{warnings:?}");
+    }
 }
 
 /// Control: with the RPM file list read, no skip warning is recorded, and
@@ -662,26 +676,28 @@ fn acme_host() -> MockExecutor {
 /// /usr/local is reported, so nothing is bundled, neither files nor
 /// symlinks, and a warning says the scan was skipped. `rpm -qf` answers
 /// as it does on such a host, so a walk that still asked it would report
-/// every file.
+/// every file. Unreadable covers a failed query and an empty answer.
 #[test]
 fn tier2_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
-    let exec = acme_host().with_command(OWNED_SET_QUERY, owned_set_unreadable());
-    let mut warnings = Vec::new();
+    for owned_query in [owned_set_unreadable(), owned_set_empty()] {
+        let exec = acme_host().with_command(OWNED_SET_QUERY, owned_query);
+        let mut warnings = Vec::new();
 
-    let result = scan_unmanaged_files(
-        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
-        &[],
-        &[],
-        &mut warnings,
-    );
+        let result = scan_unmanaged_files(
+            &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            &[],
+            &[],
+            &mut warnings,
+        );
 
-    assert!(result.items.is_empty(), "{:?}", result.items);
-    assert!(result.withheld.is_empty(), "{:?}", result.withheld);
-    assert_eq!(result.total_count, 0);
-    assert_eq!(result.total_size, 0);
-    assert!(tier2_walk_skipped(&warnings), "{warnings:?}");
-    assert!(usr_walk_skipped(&warnings), "{warnings:?}");
+        assert!(result.items.is_empty(), "{:?}", result.items);
+        assert!(result.withheld.is_empty(), "{:?}", result.withheld);
+        assert_eq!(result.total_count, 0);
+        assert_eq!(result.total_size, 0);
+        assert!(tier2_walk_skipped(&warnings), "{warnings:?}");
+        assert!(usr_walk_skipped(&warnings), "{warnings:?}");
+    }
 }
 
 /// Control: with the RPM file list read, an owned file and an owned link

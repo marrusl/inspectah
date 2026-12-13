@@ -317,7 +317,9 @@ impl Host {
     pub fn executor(&self) -> MockExecutor {
         let mut file_flags = String::new();
         let mut ownership = String::new();
-        let mut owned_set = String::new();
+        // Never empty: an empty owned set reads as unknown ownership and
+        // skips the unmanaged walk, as on a host whose rpmdb is missing.
+        let mut owned_set = String::from("0 /usr/bin/bash\n");
         for (package, paths) in &self.rpm_owned {
             ownership.push_str(&format!("@@{package}\n"));
             for path in paths {

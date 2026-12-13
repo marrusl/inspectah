@@ -93,9 +93,14 @@ and passes it down. Its rules:
 - **`None` is not an empty set.** `try_build_rpm_owned_set` returns
   `None` when the query fails; there is no empty-on-failure form, because
   an empty set reads as "nothing is owned" and reports every file a walk
-  reaches. The ELF walk and both unmanaged walks (`/opt`, `/srv`,
-  `/usr/local`, and `/usr`) skip themselves with a warning when ownership
-  is unknown. The storage inspector keeps
+  reaches. It returns `None` for an empty result too: with its database
+  missing, `rpm --query --all` creates an empty one and exits 0 with no
+  output (seen on RHEL 10 with the rpmdb moved aside), and an installed
+  RPM system always owns something (`filesystem` owns `/` and its tree).
+  The test is "empty", not "lacks `/`": the set normalizes `/` to an
+  empty string and drops it. The ELF walk and both unmanaged walks
+  (`/opt`, `/srv`, `/usr/local`, and `/usr`) skip themselves with a
+  warning when ownership is unknown. The storage inspector keeps
   going with an empty set, since "unbacked" is the safe verdict for one
   host's `/var` directories, and warns that RPM ownership was not checked.
 

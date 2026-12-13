@@ -942,7 +942,8 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     /// The query the unmanaged walk reads RPM ownership with. Without an
-    /// answer it skips the walk, as on a host whose rpmdb is unreadable.
+    /// answer, or with an empty one, it skips the walk, as on a host whose
+    /// rpmdb is unreadable.
     const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]";
 
     /// Mock inspector that always returns Failed.
@@ -1810,7 +1811,13 @@ mod tests {
             .with_file("/opt/app/run", "#!/bin/sh\n")
             .with_owner("/opt/app/run", 1001, 1001)
             .with_command("test -L /opt/keys", ExecResult::default())
-            .with_command(OWNED_SET_QUERY, ExecResult::default());
+            .with_command(
+                OWNED_SET_QUERY,
+                ExecResult {
+                    stdout: "0 /usr/bin/bash\n".into(),
+                    ..Default::default()
+                },
+            );
         let screened = inspectah_core::machine_state::ScreenedExecutor::new(&exec);
         let source = SourceSystem::PackageBased {
             os_release: test_os_release(),
@@ -3144,7 +3151,8 @@ mod account_pass_tests {
     use inspectah_core::types::ownership::{GroupLookup, Mode};
 
     /// The query the unmanaged walk reads RPM ownership with. Without an
-    /// answer it skips the walk, as on a host whose rpmdb is unreadable.
+    /// answer, or with an empty one, it skips the walk, as on a host whose
+    /// rpmdb is unreadable.
     const OWNED_SET_QUERY: &str = "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]";
 
     fn ok(stdout: &str) -> ExecResult {
@@ -3762,7 +3770,7 @@ d /run/refused 0750 machine$ - -
             .with_dir("/opt/app", vec!["run"])
             .with_file("/opt/app/run", "#!/bin/sh\n")
             .with_owner("/opt/app/run", 1001, 1002)
-            .with_command(OWNED_SET_QUERY, ok(""));
+            .with_command(OWNED_SET_QUERY, ok("0 /usr/bin/bash\n"));
         let screened = inspectah_core::machine_state::ScreenedExecutor::new(&exec);
         let source = SourceSystem::PackageBased {
             os_release: OsRelease::default(),

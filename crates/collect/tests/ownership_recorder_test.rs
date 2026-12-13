@@ -64,12 +64,13 @@ fn ok(stdout: &str) -> ExecResult {
 }
 
 /// A host whose NSS lists `root`, `named` and `appsvc`, and whose RPM
-/// file list owns nothing the walks reach.
+/// file list owns nothing the walks reach. It is not empty: an empty
+/// list reads as unknown ownership and skips the walk.
 fn host() -> MockExecutor {
     MockExecutor::new()
         .with_command("getent passwd", ok(GETENT_PASSWD))
         .with_command("getent group", ok(GETENT_GROUP))
-        .with_command(OWNED_SET_QUERY, ok(""))
+        .with_command(OWNED_SET_QUERY, ok("0 /usr/bin/bash\n"))
 }
 
 fn pkg_source() -> SourceSystem {

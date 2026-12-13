@@ -504,24 +504,33 @@ fn ownership_unknown_warned(output: &inspectah_core::traits::inspector::Inspecto
 
 /// With the RPM file list unreadable, a directory no tmpfiles.d entry or
 /// unit backs still reads as unbacked (the safe direction for one host),
-/// and a warning says RPM ownership was not checked.
+/// and a warning says RPM ownership was not checked. Unreadable covers a
+/// failed query and one that exits 0 with no output, as `rpm` does with
+/// its database missing.
 #[test]
 fn var_backing_warns_when_rpm_ownership_is_unavailable() {
-    let output = inspect_pgsql(ExecResult {
+    let failed = ExecResult {
         exit_code: 1,
         stderr: "error: rpmdb open failed\n".into(),
         ..Default::default()
-    });
-    let section = match &output.section {
-        SectionData::Storage(s) => s,
-        other => panic!("expected SectionData::Storage, got {:?}", other),
     };
+    let empty = ExecResult {
+        exit_code: 0,
+        ..Default::default()
+    };
+    for owned_query in [failed, empty] {
+        let output = inspect_pgsql(owned_query);
+        let section = match &output.section {
+            SectionData::Storage(s) => s,
+            other => panic!("expected SectionData::Storage, got {:?}", other),
+        };
 
-    assert_eq!(
-        section.var_directories[0].backing,
-        Some(VarDirBacking::Unbacked)
-    );
-    assert!(ownership_unknown_warned(&output), "{:?}", output.warnings);
+        assert_eq!(
+            section.var_directories[0].backing,
+            Some(VarDirBacking::Unbacked)
+        );
+        assert!(ownership_unknown_warned(&output), "{:?}", output.warnings);
+    }
 }
 
 /// Control: with the RPM file list read, no such warning is recorded.

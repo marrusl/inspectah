@@ -90,6 +90,12 @@ pub(crate) const USRMERGE_LEGACY_PREFIXES: &[&str] = &["/lib/", "/lib64/", "/bin
 /// `None` when the `rpm` query fails, so "ownership is unknown" stays
 /// apart from "no file is owned": a caller that read a failed query as an
 /// empty set would report every file it walks as unowned.
+///
+/// `None` too when the query succeeds but no path counts as owned. An
+/// installed RPM system owns at least the `filesystem` package's tree, so
+/// an empty set means the database is unusable, not that nothing is
+/// packaged. `rpm` exits 0 with no output when its database is
+/// missing: it creates a fresh empty one and lists no packages.
 pub fn try_build_rpm_owned_set(exec: &dyn Executor) -> Option<HashSet<String>> {
     let result = exec.run(
         "rpm",
@@ -120,6 +126,9 @@ pub fn try_build_rpm_owned_set(exec: &dyn Executor) -> Option<HashSet<String>> {
             owned.insert(format!("/usr{normalized}"));
         }
         owned.insert(normalized);
+    }
+    if owned.is_empty() {
+        return None;
     }
     Some(owned)
 }
@@ -294,6 +303,27 @@ mod tests {
         );
 
         assert!(try_build_rpm_owned_set(&exec).is_none());
+    }
+
+    /// Regression: with its database missing, `rpm` creates an empty one
+    /// and exits 0 with no output. A successful query that leaves nothing
+    /// owned is unknown ownership, not "nothing is owned", or every walk
+    /// reports every file it reaches. Seen on a real RHEL 10 host with the
+    /// rpmdb moved aside.
+    #[test]
+    fn test_build_rpm_owned_set_returns_none_when_nothing_is_owned() {
+        for stdout in [
+            "",
+            "2 /opt/acme/excluded
+1 /usr/bin/replaced
+",
+        ] {
+            let exec = mock_owned_set(stdout);
+            assert!(
+                try_build_rpm_owned_set(&exec).is_none(),
+                "stdout {stdout:?}"
+            );
+        }
     }
 
     #[test]
