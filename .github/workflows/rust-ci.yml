@@ -6,6 +6,12 @@ on:
     paths:
       - 'crates/*/src/**'
       - 'crates/*/tests/**'
+      # include_str! sources outside src/: the report script, stylesheet and
+      # templates, the keystore fixtures, and the clippy config.
+      - 'crates/*/assets/**'
+      - 'crates/*/templates/**'
+      - 'crates/*/testdata/**'
+      - 'crates/*/clippy.toml'
       - 'crates/*/Cargo.toml'
       - 'crates/web/ui/src/**'
       - 'crates/web/ui/package.json'

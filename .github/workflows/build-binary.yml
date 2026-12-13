@@ -11,6 +11,9 @@ on:
     branches: [main]
     paths:
       - 'crates/*/src/**'
+      # The report script, stylesheet and templates are include_str! sources.
+      - 'crates/*/assets/**'
+      - 'crates/*/templates/**'
       - 'crates/*/Cargo.toml'
       # build.rs in web embeds the UI and in cli stamps the version.
       - 'crates/*/build.rs'
