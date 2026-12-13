@@ -88,6 +88,20 @@ const TIER2_WALK_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could n
      Files there that no package installed were not detected, because \
      RPM-installed ones could not be told apart from them.";
 
+/// Why the system pip probe did not run: the RPM file list could not be
+/// read, and without it every RPM-installed Python package would be
+/// reported as installed with pip.
+const PIP_SCAN_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not be read, so the system Python package scan was skipped. \
+     Packages installed with pip into system site-packages were not detected, \
+     because RPM-installed ones could not be told apart from them.";
+
+/// Why the system gem probe did not run: the RPM file list could not be
+/// read, and without it every RPM-installed gem would be reported as
+/// installed with `gem`.
+const GEM_SCAN_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not be read, so the system gem scan was skipped. \
+     Gems installed with gem into the system gem directory were not detected, \
+     because RPM-installed ones could not be told apart from them.";
+
 /// Scan roots for non-RPM software.
 const SCAN_ROOTS: &[&str] = &["/opt", "/srv", "/usr/local", "/var/www"];
 
@@ -152,8 +166,8 @@ impl Inspector for NonRpmInspector {
         // None means RPM inspector failed entirely.
         // Some(_) means proceed. Ownership is not read from rpm_state: its
         // `owned_paths` holds only `/etc`, so it cannot say whether RPM owns
-        // a file under `/opt` or `/usr/local`. The probes that need that ask
-        // `rpm` through the executor instead.
+        // a file under `/opt` or `/usr/local`. The probes that need that read
+        // the full RPM file list below instead.
         if ctx.rpm_state.is_none() {
             return Err(InspectorError::Failed {
                 reason: "RPM state unavailable (non-RPM inspector requires RPM phase to complete)"
@@ -193,14 +207,14 @@ impl Inspector for NonRpmInspector {
             });
         }
 
-        // The ELF walk reads file content, so it needs RPM's file list
-        // first: an RPM-owned file is not non-RPM software, and is never
-        // opened (vendor agents under `/opt` object to being read).
-        let rpm_owned = if has_readelf {
-            crate::rpm_ownership::try_build_rpm_owned_set(exec)
-        } else {
-            None
-        };
+        // One RPM file list for every probe that asks whether RPM owns a
+        // path: the ELF walk, and the pip and gem probes. The ELF walk
+        // reads file content, so it needs the list first: an RPM-owned
+        // file is not non-RPM software, and is never opened (vendor agents
+        // under `/opt` object to being read). Without the list each of
+        // them is skipped, since a per-file `rpm -qf` fails the same way
+        // for a path no package owns and for an rpmdb it cannot open.
+        let rpm_owned = crate::rpm_ownership::try_build_rpm_owned_set(exec);
         if has_readelf && rpm_owned.is_none() {
             warnings.push(Warning {
                 inspector: "non_rpm_software".to_string(),
@@ -215,7 +229,7 @@ impl Inspector for NonRpmInspector {
             probe: ProbeId::ElfBinaries,
         });
         let pre = section.items.len();
-        if let Some(rpm_owned) = &rpm_owned {
+        if let (true, Some(rpm_owned)) = (has_readelf, &rpm_owned) {
             scan_dirs(
                 exec,
                 &mut section,
@@ -265,7 +279,13 @@ impl Inspector for NonRpmInspector {
             probe: ProbeId::PipPackages,
         });
         let pre = section.items.len();
-        scan_pip_packages(exec, &mut section, is_ostree, ctx.rpm_state);
+        scan_pip_packages(
+            exec,
+            &mut section,
+            &mut warnings,
+            is_ostree,
+            rpm_owned.as_ref(),
+        );
         let found = section.items.len() - pre;
         progress.emit(ProgressEvent::ProbeFinished {
             inspector: InspectorId::NonRpmSoftware,
@@ -303,7 +323,7 @@ impl Inspector for NonRpmInspector {
         });
         let pre = section.items.len();
         scan_gem_packages(exec, &mut section, is_ostree, &self.effective_roots);
-        scan_system_gems(exec, &mut section);
+        scan_system_gems(exec, &mut section, &mut warnings, rpm_owned.as_ref());
         let found = section.items.len() - pre;
         progress.emit(ProgressEvent::ProbeFinished {
             inspector: InspectorId::NonRpmSoftware,
@@ -1138,17 +1158,22 @@ fn detect_c_extensions(exec: &dyn Executor, site_packages_path: &str) -> bool {
 
 /// Scan system-level pip packages via dist-info directories.
 ///
-/// When `rpm_state` is `Some`, packages whose dist-info path is owned by
-/// an RPM (verified via `rpm -qf`) are excluded from the inventory. All
-/// surviving items get `rpm_filtered: true` to signal that RPM
-/// cross-referencing was performed.
+/// Packages whose dist-info directory RPM owns are excluded from the
+/// inventory, matched in `rpm_owned` as `rpm -qf` matches ([`OwnedPaths`]).
+/// Every surviving item gets `rpm_filtered: true`.
+///
+/// When `rpm_owned` is `None` (the RPM file list could not be read) no
+/// package is classified: a site-packages directory holding dist-info
+/// entries is skipped and one warning is pushed to `warnings`, rather
+/// than reporting every RPM-installed Python package as installed with pip.
 fn scan_pip_packages(
     exec: &dyn Executor,
     section: &mut NonRpmSoftwareSection,
+    warnings: &mut Vec<Warning>,
     is_ostree: bool,
-    rpm_state: Option<&RpmState>,
+    rpm_owned: Option<&HashSet<String>>,
 ) {
-    let has_rpm_state = rpm_state.is_some();
+    let mut skipped_without_ownership = false;
     let search_roots = &[
         "/usr/lib/python3",
         "/usr/lib64/python3",
@@ -1186,27 +1211,32 @@ fn scan_pip_packages(
                 continue;
             }
 
+            if !sp_entries.iter().any(|e| e.ends_with(".dist-info")) {
+                continue;
+            }
+            let Some(rpm_owned) = rpm_owned else {
+                skipped_without_ownership = true;
+                continue;
+            };
+            // Ownership is read from the RPM file list, by the dist-info
+            // directory's own path, not by name: a user-installed
+            // `requests` in /usr/local is not the `python3-requests` RPM.
+            let sp_root = [sp_dir.clone()];
+            let owned = OwnedPaths::new(exec, rpm_owned, &resolve_roots(exec, &sp_root));
+            let sp_identity = dir_identity(exec, Path::new(&sp_dir));
+
             // Collect ALL user-managed packages from this site-packages
             // directory into a single NonRpmItem. Emitting one item per
             // dist-info caused dedup to collapse to a single package.
             let mut packages = Vec::new();
             for sp_entry in &sp_entries {
                 if sp_entry.ends_with(".dist-info") {
+                    let dist_info_path = format!("{}/{}", sp_dir, sp_entry);
+                    if owned.contains_entry(&dist_info_path, sp_identity, sp_entry) {
+                        continue;
+                    }
                     let (name, version) =
                         parse_dist_info_name(sp_entry.trim_end_matches(".dist-info"));
-
-                    // Skip packages owned by an RPM. Uses `rpm -qf` on the
-                    // actual dist-info path to prove ownership, avoiding
-                    // false positives from the old name-matching heuristic
-                    // (e.g., a user-installed `requests` in /usr/local
-                    // colliding with the `python3-requests` RPM name).
-                    if has_rpm_state {
-                        let dist_info_path = format!("{}/{}", sp_dir, sp_entry);
-                        if is_rpm_owned_path(exec, &dist_info_path) {
-                            continue;
-                        }
-                    }
-
                     packages.push(PipPackage {
                         name,
                         version,
@@ -1216,12 +1246,10 @@ fn scan_pip_packages(
             }
 
             if !packages.is_empty() {
-                // Three-tier confidence:
-                // - "high": requirements.txt collected AND rpm_filtered
-                //   (wired in Task 3 — manifest_files populated there)
-                // - "medium": dist-info detection AND rpm_filtered
-                // - "low": no RPM filtering available
-                let confidence = if !has_rpm_state { "low" } else { "medium" };
+                // Dist-info detection, RPM-filtered: medium. High needs a
+                // collected requirements.txt, which system site-packages
+                // never has.
+                let confidence = "medium";
 
                 // Detect C extensions in system site-packages.
                 let has_c_extensions = detect_c_extensions(exec, &sp_dir);
@@ -1232,13 +1260,21 @@ fn scan_pip_packages(
                     method: METHOD_PIP_DIST_INFO.to_string(),
                     confidence: confidence.to_string(),
                     packages,
-                    rpm_filtered: has_rpm_state,
+                    rpm_filtered: true,
                     has_c_extensions,
                     disposition: Disposition::included(),
                     ..Default::default()
                 });
             }
         }
+    }
+
+    if skipped_without_ownership {
+        warnings.push(Warning {
+            inspector: "non_rpm_software".to_string(),
+            message: PIP_SCAN_SKIPPED_NO_OWNERSHIP_WARNING.to_string(),
+            ..Default::default()
+        });
     }
 }
 
@@ -1800,10 +1836,20 @@ fn parse_gemfile_lock(content: &str) -> Vec<GemPackage> {
 /// Scan for system-installed gems via `gem list --local`.
 ///
 /// Only runs if the `gem` command is available. Filters out gems whose
-/// spec directory is owned by an RPM package (via `rpm -qf`). Emits a
-/// single `NonRpmItem` with method `"gem system"` if any non-RPM gems
-/// are found.
-fn scan_system_gems(exec: &dyn Executor, section: &mut NonRpmSoftwareSection) {
+/// gemspec RPM owns, matched in `rpm_owned` as `rpm -qf` matches
+/// ([`OwnedPaths`]). Emits a single `NonRpmItem` with method
+/// `"gem system"` if any non-RPM gems are found.
+///
+/// When `rpm_owned` is `None` (the RPM file list could not be read) no
+/// gem is classified: the probe emits no item and pushes a warning to
+/// `warnings`, rather than reporting every RPM-installed gem as installed
+/// with `gem`.
+fn scan_system_gems(
+    exec: &dyn Executor,
+    section: &mut NonRpmSoftwareSection,
+    warnings: &mut Vec<Warning>,
+    rpm_owned: Option<&HashSet<String>>,
+) {
     // Check if gem is available.
     let probe = exec.run("gem", &["--version"]);
     if !probe.success() {
@@ -1854,10 +1900,18 @@ fn scan_system_gems(exec: &dyn Executor, section: &mut NonRpmSoftwareSection) {
         return;
     }
 
-    // Filter out RPM-owned gems by checking spec file ownership.
-    let rpm_filtered = filter_rpm_owned_gems_with_gemdir(exec, &mut packages, gemdir);
+    let Some(rpm_owned) = rpm_owned else {
+        warnings.push(Warning {
+            inspector: "non_rpm_software".to_string(),
+            message: GEM_SCAN_SKIPPED_NO_OWNERSHIP_WARNING.to_string(),
+            ..Default::default()
+        });
+        return;
+    };
+    filter_rpm_owned_gems_with_gemdir(exec, rpm_owned, &mut packages, gemdir);
 
-    let confidence = if rpm_filtered { "medium" } else { "low" };
+    // RPM-filtered: medium.
+    let confidence = "medium";
 
     // Strip every leading '/' to match the relative-path convention used by
     // other language environment detectors. `strip_prefix` removes only one,
@@ -1875,31 +1929,22 @@ fn scan_system_gems(exec: &dyn Executor, section: &mut NonRpmSoftwareSection) {
     });
 }
 
-/// Filter out gems whose gemspec is owned by an RPM package.
-///
-/// Returns `true` if RPM filtering was applied (rpm -qf succeeded for
-/// at least one gem), `false` if filtering was skipped entirely.
+/// Filter out gems whose gemspec RPM owns, by the paths in `rpm_owned`.
 fn filter_rpm_owned_gems_with_gemdir(
     exec: &dyn Executor,
+    rpm_owned: &HashSet<String>,
     packages: &mut Vec<LanguagePackage>,
     gemdir: &str,
-) -> bool {
+) {
     let spec_dir = format!("{}/specifications", gemdir);
-
-    let mut filtered = false;
+    let spec_root = [spec_dir.clone()];
+    let owned = OwnedPaths::new(exec, rpm_owned, &resolve_roots(exec, &spec_root));
+    let spec_identity = dir_identity(exec, Path::new(&spec_dir));
     packages.retain(|pkg| {
-        let spec_path = format!("{}/{}-{}.gemspec", spec_dir, pkg.name, pkg.version);
-        let rpm_check = exec.run("rpm", &["-qf", &spec_path]);
-        if rpm_check.success() {
-            // Owned by RPM — filter out.
-            filtered = true;
-            false
-        } else {
-            true
-        }
+        let spec_name = format!("{}-{}.gemspec", pkg.name, pkg.version);
+        let spec_path = format!("{}/{}", spec_dir, spec_name);
+        !owned.contains_entry(&spec_path, spec_identity, &spec_name)
     });
-
-    filtered
 }
 
 // ---------------------------------------------------------------------------
@@ -2374,17 +2419,6 @@ fn get_file_metadata(exec: &dyn Executor, path: &str) -> (u64, u64) {
         }
     }
     (0, 0)
-}
-
-/// Check if a path is owned by an RPM package.
-///
-/// `RpmState.owned_paths` is filtered to `/etc` during construction
-/// and cannot contain paths under /opt, /srv, /usr/local. For these
-/// scan roots we query `rpm -qf <path>` directly: exit code 0 means
-/// the file is RPM-owned.
-fn is_rpm_owned_path(exec: &dyn Executor, path: &str) -> bool {
-    let result = exec.run("rpm", &["-qf", path]);
-    result.exit_code == 0
 }
 
 /// Whether RPM owns the entry `name` the unmanaged walk reached at
@@ -3896,44 +3930,35 @@ mod tests {
 
     // ---- Test 10b: test_pip_rpm_path_ownership_filter ----
 
-    #[test]
-    fn test_pip_rpm_path_ownership_filter() {
-        // System site-packages with two dist-info dirs.
-        // `requests` dist-info is RPM-owned (rpm -qf returns 0),
-        // `flask` dist-info is user-managed (rpm -qf returns 1).
-        let exec = MockExecutor::new()
+    /// System site-packages with an RPM-owned `requests` dist-info and a
+    /// user-installed `flask` one.
+    fn system_pip_mock() -> MockExecutor {
+        MockExecutor::new()
             .with_dir("/usr/lib", vec!["python3.9"])
             .with_dir("/usr/lib/python3.9", vec!["site-packages"])
             .with_dir(
                 "/usr/lib/python3.9/site-packages",
                 vec!["requests-2.31.0.dist-info", "flask-2.3.3.dist-info"],
             )
-            // requests is RPM-owned.
-            .with_command(
-                "rpm -qf /usr/lib/python3.9/site-packages/requests-2.31.0.dist-info",
-                ExecResult {
-                    stdout: "python3-requests-2.31.0-1.el9.noarch".into(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            // flask is NOT RPM-owned.
-            .with_command(
-                "rpm -qf /usr/lib/python3.9/site-packages/flask-2.3.3.dist-info",
-                ExecResult {
-                    stderr: "file is not owned by any package".into(),
-                    exit_code: 1,
-                    ..Default::default()
-                },
-            );
+    }
+
+    #[test]
+    fn test_pip_rpm_path_ownership_filter() {
+        // `requests` dist-info is on the RPM file list, `flask` is not.
+        let exec = system_pip_mock();
+        let owned = owned_set(&[
+            "/usr/lib/python3.9/site-packages",
+            "/usr/lib/python3.9/site-packages/requests-2.31.0.dist-info",
+        ]);
 
         let mut section = NonRpmSoftwareSection::default();
-        let mut rpm_state = empty_rpm_state();
-        rpm_state
-            .installed_packages
-            .insert("python3-requests".into());
-
-        scan_pip_packages(&exec, &mut section, false, Some(&rpm_state));
+        let mut warnings = Vec::new();
+        scan_pip_packages(&exec, &mut section, &mut warnings, false, Some(&owned));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(
+            !exec.command_log().iter().any(|c| c.starts_with("rpm ")),
+            "ownership comes from the owned set, not per-file rpm queries"
+        );
 
         // Should produce one item (the site-packages) with only flask.
         assert_eq!(
@@ -4975,32 +5000,17 @@ mod tests {
                     ..Default::default()
                 },
             )
-            // bundler is RPM-owned, rake and rspec are not.
-            .with_command(
-                "rpm -qf /usr/share/gems/specifications/bundler-2.4.19.gemspec",
-                ExecResult {
-                    stdout: "rubygem-bundler-2.4.19-1.el9.noarch\n".into(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "rpm -qf /usr/share/gems/specifications/rake-13.1.0.gemspec",
-                ExecResult {
-                    exit_code: 1,
-                    ..Default::default()
-                },
-            )
-            .with_command(
-                "rpm -qf /usr/share/gems/specifications/rspec-3.12.0.gemspec",
-                ExecResult {
-                    exit_code: 1,
-                    ..Default::default()
-                },
-            );
+            .with_dir("/usr/share/gems/specifications", vec![]);
+        // bundler is RPM-owned, rake and rspec are not.
+        let owned = owned_set(&[
+            "/usr/share/gems/specifications",
+            "/usr/share/gems/specifications/bundler-2.4.19.gemspec",
+        ]);
 
         let mut section = NonRpmSoftwareSection::default();
-        scan_system_gems(&exec, &mut section);
+        let mut warnings = Vec::new();
+        scan_system_gems(&exec, &mut section, &mut warnings, Some(&owned));
+        assert!(warnings.is_empty(), "{warnings:?}");
 
         assert_eq!(
             section.items.len(),
@@ -5035,7 +5045,12 @@ mod tests {
         );
 
         let mut section = NonRpmSoftwareSection::default();
-        scan_system_gems(&exec, &mut section);
+        scan_system_gems(
+            &exec,
+            &mut section,
+            &mut Vec::new(),
+            Some(&owned_set(&["/usr/bin/bash"])),
+        );
 
         assert!(
             section.items.is_empty(),
@@ -5073,7 +5088,12 @@ mod tests {
             );
 
         let mut section = NonRpmSoftwareSection::default();
-        scan_system_gems(&exec, &mut section);
+        scan_system_gems(
+            &exec,
+            &mut section,
+            &mut Vec::new(),
+            Some(&owned_set(&["/usr/bin/bash"])),
+        );
 
         let gem_item = section
             .items
@@ -5120,7 +5140,12 @@ mod tests {
             );
 
         let mut section = NonRpmSoftwareSection::default();
-        scan_system_gems(&exec, &mut section);
+        scan_system_gems(
+            &exec,
+            &mut section,
+            &mut Vec::new(),
+            Some(&owned_set(&["/usr/bin/bash"])),
+        );
 
         let gem_item = section
             .items
@@ -5131,6 +5156,173 @@ mod tests {
             gem_item.path, "usr/local/share/gems",
             "every leading slash must be stripped, not just the first"
         );
+    }
+
+    // ---- pip and gem probes: ownership from the RPM file list ----
+
+    /// [`system_pip_mock`] plus system gems: `bundler` (RPM-installed on a
+    /// real host) and `rake`, with `rpm_query` as the RPM file list
+    /// query's result.
+    fn pip_and_gem_mock(rpm_query: ExecResult) -> MockExecutor {
+        let ok = |stdout: &str| ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        };
+        system_pip_mock()
+            .with_command("gem --version", ok("3.3.26\n"))
+            .with_command("gem environment gemdir", ok("/usr/share/gems\n"))
+            .with_command(
+                "gem list --local --no-details",
+                ok("bundler (2.4.19)\nrake (13.1.0)\n"),
+            )
+            .with_dir(
+                "/usr/share/gems/specifications",
+                vec!["bundler-2.4.19.gemspec", "rake-13.1.0.gemspec"],
+            )
+            .with_command(
+                &format!(
+                    "rpm --query --all --qf {}",
+                    crate::rpm_ownership::OWNED_PATHS_QUERY_FORMAT
+                ),
+                rpm_query,
+            )
+    }
+
+    /// Run the whole inspector with no scan roots, so only the system pip
+    /// and gem probes find anything.
+    fn inspect_language_probes(exec: &MockExecutor) -> InspectorOutput {
+        let rpm_state = empty_rpm_state();
+        let source = test_source_system();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            rpm_state: Some(&rpm_state),
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        NonRpmInspector::with_roots(Vec::new())
+            .inspect(&ctx, &NullProgress)
+            .expect("the inspector completes")
+    }
+
+    /// Package names of the items with `method`.
+    fn package_names(output: &InspectorOutput, method: &str) -> Vec<String> {
+        let SectionData::NonRpmSoftware(section) = &output.section else {
+            panic!("expected NonRpmSoftware, got {:?}", output.section);
+        };
+        section
+            .items
+            .iter()
+            .filter(|item| item.method == method)
+            .flat_map(|item| item.packages.iter().map(|p| p.name.clone()))
+            .collect()
+    }
+
+    fn warning_messages(output: &InspectorOutput) -> Vec<&str> {
+        output.warnings.iter().map(|w| w.message.as_str()).collect()
+    }
+
+    #[test]
+    fn pip_and_gem_probes_classify_nothing_without_the_rpm_file_list() {
+        // A failed query, and one that succeeds with no file (a missing
+        // rpmdb). Per-file `rpm -qf` answered "not owned" for every path
+        // here too, so both read every RPM-installed package as installed
+        // with pip or gem.
+        let cases = [
+            (
+                "query fails",
+                ExecResult {
+                    stderr: "error: cannot open Packages database\n".into(),
+                    exit_code: 1,
+                    ..Default::default()
+                },
+            ),
+            (
+                "query lists nothing",
+                ExecResult {
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            ),
+        ];
+        for (case, rpm_query) in cases {
+            let exec = pip_and_gem_mock(rpm_query);
+            let output = inspect_language_probes(&exec);
+
+            assert!(
+                package_names(&output, METHOD_PIP_DIST_INFO).is_empty(),
+                "{case}: no Python package may read as installed with pip"
+            );
+            assert!(
+                package_names(&output, METHOD_GEM_SYSTEM).is_empty(),
+                "{case}: no gem may read as installed with gem"
+            );
+            let messages = warning_messages(&output);
+            assert!(
+                messages.contains(&PIP_SCAN_SKIPPED_NO_OWNERSHIP_WARNING),
+                "{case}: {messages:?}"
+            );
+            assert!(
+                messages.contains(&GEM_SCAN_SKIPPED_NO_OWNERSHIP_WARNING),
+                "{case}: {messages:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pip_and_gem_probes_skip_only_what_the_rpm_file_list_owns() {
+        let exec = pip_and_gem_mock(ExecResult {
+            stdout: "0 /usr/lib/python3.9/site-packages/requests-2.31.0.dist-info\n\
+                     0 /usr/share/gems/specifications/bundler-2.4.19.gemspec\n"
+                .into(),
+            exit_code: 0,
+            ..Default::default()
+        });
+        let output = inspect_language_probes(&exec);
+
+        assert_eq!(package_names(&output, METHOD_PIP_DIST_INFO), ["flask"]);
+        assert_eq!(package_names(&output, METHOD_GEM_SYSTEM), ["rake"]);
+        let messages = warning_messages(&output);
+        assert!(
+            !messages.contains(&PIP_SCAN_SKIPPED_NO_OWNERSHIP_WARNING)
+                && !messages.contains(&GEM_SCAN_SKIPPED_NO_OWNERSHIP_WARNING),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn pip_probe_matches_a_dist_info_rpm_recorded_under_another_spelling() {
+        // `/usr/lib64/python3.9` is a link to `/usr/lib/python3.9`, and RPM
+        // recorded the dist-info under `/usr/lib`. `rpm -qf` matches the
+        // `/usr/lib64` spelling by the directory's identity; so must the
+        // owned set.
+        let exec = MockExecutor::new()
+            .with_dir("/usr/lib64", vec!["python3.9"])
+            .with_link("/usr/lib64/python3.9", "/usr/lib/python3.9")
+            .with_dir("/usr/lib/python3.9", vec!["site-packages"])
+            .with_dir(
+                "/usr/lib/python3.9/site-packages",
+                vec!["requests-2.31.0.dist-info", "flask-2.3.3.dist-info"],
+            )
+            // The mock lists a directory only by the spelling registered.
+            .with_dir(
+                "/usr/lib64/python3.9/site-packages",
+                vec!["requests-2.31.0.dist-info", "flask-2.3.3.dist-info"],
+            );
+        let owned = owned_set(&["/usr/lib/python3.9/site-packages/requests-2.31.0.dist-info"]);
+
+        let mut section = NonRpmSoftwareSection::default();
+        scan_pip_packages(&exec, &mut section, &mut Vec::new(), false, Some(&owned));
+
+        let lib64: Vec<&str> = section
+            .items
+            .iter()
+            .filter(|item| item.path == "usr/lib64/python3.9/site-packages")
+            .flat_map(|item| item.packages.iter().map(|p| p.name.as_str()))
+            .collect();
+        assert_eq!(lib64, ["flask"]);
     }
 
     // ---- /usr walk: ancestor collapse tests ----

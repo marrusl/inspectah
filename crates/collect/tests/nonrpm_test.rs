@@ -465,21 +465,14 @@ fn test_nonrpm_pip_filtering_excludes_rpm_owned() {
             "/usr/lib/python3.9/site-packages",
             vec!["requests-2.31.0.dist-info", "flask-2.3.3.dist-info"],
         )
-        // rpm -qf proves requests dist-info is RPM-owned.
+        // The RPM file list records the requests dist-info, not flask's.
         .with_command(
-            "rpm -qf /usr/lib/python3.9/site-packages/requests-2.31.0.dist-info",
+            "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]",
             ExecResult {
-                stdout: "python3-requests-2.31.0-1.el9.noarch".into(),
+                stdout: "0 /usr/lib/python3.9/site-packages/requests-2.31.0.dist-info\n\
+                         0 /usr/lib/python3.9/site-packages/requests-2.31.0.dist-info/METADATA\n"
+                    .into(),
                 exit_code: 0,
-                ..Default::default()
-            },
-        )
-        // flask dist-info is NOT RPM-owned.
-        .with_command(
-            "rpm -qf /usr/lib/python3.9/site-packages/flask-2.3.3.dist-info",
-            ExecResult {
-                stderr: "file is not owned by any package".into(),
-                exit_code: 1,
                 ..Default::default()
             },
         );
@@ -510,7 +503,7 @@ fn test_nonrpm_pip_filtering_excludes_rpm_owned() {
     };
 
     // System pip now produces a single aggregated item per site-packages.
-    // Only flask should survive — requests is RPM-owned (rpm -qf says so).
+    // Only flask should survive: requests is on the RPM file list.
     let pip_items: Vec<_> = section
         .items
         .iter()
