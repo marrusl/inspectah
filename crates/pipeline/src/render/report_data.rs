@@ -3,6 +3,8 @@ use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::users::UserGroupDecision;
 use serde::Serialize;
 
+use super::comment::needs_escape;
+
 // ---------------------------------------------------------------------------
 // SectionState (from T1)
 // ---------------------------------------------------------------------------
@@ -51,14 +53,26 @@ pub fn section_state(id: InspectorId, completeness: &Completeness) -> SectionSta
 ///
 /// Uses JSON-valid unicode escape sequences so the result is still valid JSON
 /// but cannot break out of a `<script>` context.
+///
+/// Every character `comment::needs_escape` lists is escaped the same way:
+/// U+2028 and U+2029, the C1 controls and DEL, and the bidi and invisible
+/// format characters, which would otherwise sit raw in the page source
+/// and reorder or hide it in a viewer. The decoded data is unchanged. A
+/// character below U+0020 is left alone: serde_json already escapes it
+/// inside a string, and outside one it can only be JSON whitespace, which
+/// a `\\u` escape would make invalid.
 pub fn script_safe_json(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for ch in json.chars() {
         match ch {
             '<' => out.push_str("\\u003c"),
             '>' => out.push_str("\\u003e"),
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
+            c if c >= ' ' && needs_escape(c) => {
+                let mut units = [0; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
             _ => out.push(ch),
         }
     }
@@ -329,6 +343,39 @@ mod tests {
             !output.contains("<!--"),
             "output must not contain literal HTML comment open"
         );
+    }
+
+    /// Every hidden character the comment escaper lists, and the line
+    /// terminators JSON allows raw, are written `\\uXXXX` in the page
+    /// source, and the JSON still decodes to the original value. The
+    /// joiners and their neighbours stay raw.
+    #[test]
+    fn script_safe_escapes_hidden_characters() {
+        let cases = [
+            ("a\u{202e}b", "a\\u202eb"),
+            ("a\u{2066}b\u{2069}", "a\\u2066b\\u2069"),
+            ("a\u{200b}b", "a\\u200bb"),
+            ("a\u{200e}b", "a\\u200eb"),
+            ("\u{feff}a", "\\ufeffa"),
+            ("a\u{ad}b", "a\\u00adb"),
+            ("a\u{61c}b", "a\\u061cb"),
+            ("a\u{2060}b", "a\\u2060b"),
+            ("a\u{85}b", "a\\u0085b"),
+            ("a\u{7f}b", "a\\u007fb"),
+            ("a\u{9b}b", "a\\u009bb"),
+            ("a\u{2028}b", "a\\u2028b"),
+            ("a\u{200c}b", "a\u{200c}b"),
+            ("\u{1f469}\u{200d}\u{1f4bb}", "\u{1f469}\u{200d}\u{1f4bb}"),
+            ("a\u{2065}b", "a\u{2065}b"),
+            ("caf\u{e9}", "caf\u{e9}"),
+        ];
+        for (value, escaped) in cases {
+            let json = serde_json::to_string(&serde_json::json!({ "v": value })).unwrap();
+            let output = script_safe_json(&json);
+            assert_eq!(output, format!(r#"{{"v":"{escaped}"}}"#), "{value:?}");
+            let back: serde_json::Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(back["v"], value, "{value:?}: the data changed");
+        }
     }
 
     #[test]

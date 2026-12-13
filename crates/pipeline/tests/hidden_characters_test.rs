@@ -18,6 +18,7 @@
 
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
@@ -31,6 +32,7 @@ use inspectah_core::types::warnings::Warning;
 use inspectah_core::util::METHOD_PYTHON_VENV;
 use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::containerfile::{hidden_character_warnings, render_containerfile};
+use inspectah_pipeline::render::report::render_report;
 
 /// The start of the note the renderer writes above an affected
 /// instruction.
@@ -342,4 +344,32 @@ fn the_audit_report_shows_hidden_characters_escaped() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+// ---------------------------------------------------------------------------
+// HTML report filter data
+// ---------------------------------------------------------------------------
+
+/// The JSON the HTML report embeds for its table filter.
+fn filter_data(html: &str) -> &str {
+    const OPEN: &str = r#"<script type="application/json" id="report-filter-data">"#;
+    let start = html.find(OPEN).expect("the report embeds filter data") + OPEN.len();
+    let len = html[start..].find("</script>").expect("the script ends");
+    &html[start..start + len]
+}
+
+/// The report's embedded JSON holds no hidden character raw, writes it
+/// `\uXXXX`, and decodes to the package name the snapshot holds.
+#[test]
+fn the_report_filter_data_holds_hidden_characters_escaped() {
+    for &c in HIDDEN {
+        let name = format!("vim{c}");
+        let html = render_report(&with_package(&name), &RenderContext { target: None });
+        let json = filter_data(&html);
+        assert!(!json.contains(c), "{c:?}: raw in the page source: {json}");
+        let escaped = format!("\\u{:04x}", u32::from(c));
+        assert!(json.contains(&escaped), "{c:?}: no {escaped} in {json}");
+        let data: serde_json::Value = serde_json::from_str(json).expect("valid JSON");
+        assert_eq!(data["packages"][0]["name"], name, "{c:?}: the data changed");
+    }
 }
