@@ -579,6 +579,9 @@ fn usr_walk_is_skipped_with_a_warning_when_rpm_ownership_is_unavailable() {
 }
 
 /// Control: with the RPM file list read, no skip warning is recorded.
+/// `/usr` is passed as an exclude path so the walk does not traverse the
+/// test machine's real `/usr`; the skip warning is decided before the
+/// walk, so excluding it leaves the assertion intact.
 #[test]
 fn usr_walk_records_no_skip_warning_when_rpm_ownership_is_read() {
     let exec = base_mock().with_dir("/opt", vec![]).with_command(
@@ -591,13 +594,14 @@ fn usr_walk_records_no_skip_warning_when_rpm_ownership_is_read() {
     );
     let mut warnings = Vec::new();
 
-    scan_unmanaged_files(
+    let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
-        &[],
+        &["/usr".to_string()],
         &mut warnings,
     );
 
+    assert!(result.usr_entries.is_empty(), "{:?}", result.usr_entries);
     assert!(!usr_walk_skipped(&warnings), "{warnings:?}");
 }

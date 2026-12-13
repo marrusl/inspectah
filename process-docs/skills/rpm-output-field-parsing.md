@@ -499,7 +499,7 @@ carried none of the `d`, `l`, `r` or trailing-space files.
   `rich_dep.rs` for rich dependencies
 - `crates/collect/src/inspectors/rpm/modules.rs`: `parse_rpm_va`, the
   `rpm -Va` line layout
-- `crates/collect/src/rpm_ownership.rs` — `try_build_rpm_owned_set`, consumed
+- `crates/collect/src/rpm_ownership.rs`: `try_build_rpm_owned_set`, consumed
   by the `/usr` walk (`inspectors/nonrpm.rs`) and by `/var` directory
   backing analysis (`inspectors/storage.rs`)
 
