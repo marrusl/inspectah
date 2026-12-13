@@ -13,16 +13,23 @@
 //! directly above the instruction, naming the escaped value, and there is
 //! one note for each instruction that carries the value;
 //! and no comment line holds the raw character. Values that need a joiner
-//! get no note.
+//! get no note. The text surfaces escape the same characters: the
+//! Markdown audit report in `\u{...}` form.
 
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::config::{
+    ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
+};
 use inspectah_core::types::nonrpm::{
     NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
 };
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_core::types::warnings::Warning;
 use inspectah_core::util::METHOD_PYTHON_VENV;
+use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::containerfile::{hidden_character_warnings, render_containerfile};
 
 /// The start of the note the renderer writes above an affected
@@ -260,4 +267,79 @@ fn finish_scan_adds_the_hidden_character_warning() {
         "{:?}",
         snap.warnings
     );
+}
+
+// ---------------------------------------------------------------------------
+// Markdown audit report
+// ---------------------------------------------------------------------------
+
+fn with_warning(message: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.warnings = vec![Warning {
+        inspector: "test".into(),
+        message: message.into(),
+        ..Default::default()
+    }];
+    snap
+}
+
+fn with_unowned_config(path: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.config = Some(ConfigSection {
+        files: vec![ConfigFileEntry {
+            path: path.into(),
+            kind: ConfigFileKind::Unowned,
+            category: ConfigCategory::Other,
+            content: "x=1\n".into(),
+            rpm_va_flags: None,
+            package: None,
+            diff_against_rpm: None,
+            disposition: Disposition::included(),
+            variant_selection: Default::default(),
+            aggregate: None,
+            shadowed_by: None,
+        }],
+        withheld: Vec::new(),
+    });
+    snap
+}
+
+/// A field, and the snapshot with a value in it.
+type SnapshotRow = (&'static str, fn(&str) -> InspectionSnapshot);
+
+/// A host value the audit report shows as text, one field per row.
+const AUDIT_ROWS: &[SnapshotRow] = &[
+    ("warning message", |v| with_warning(&format!("odd {v}"))),
+    ("unowned config path", |v| {
+        with_unowned_config(&format!("/etc/app{v}.conf"))
+    }),
+];
+
+/// The audit report shows every hidden character in `\u{...}` form and
+/// never raw, and keeps the joiners as they are.
+#[test]
+fn the_audit_report_shows_hidden_characters_escaped() {
+    let mut failures = Vec::new();
+    for (field, snapshot) in AUDIT_ROWS {
+        for &c in HIDDEN {
+            let v = format!("a{c}b");
+            let output = render_audit(&snapshot(&v), &VerifiedUploads::new());
+            let escaped = format!("a{}b", c.escape_unicode());
+            if !output.contains(&escaped) {
+                failures.push(format!("{field} ({c:?}): no {escaped:?}\n{output}"));
+            }
+            if output.contains(c) {
+                failures.push(format!("{field} ({c:?}): the raw character\n{output}"));
+            }
+        }
+        for text in JOINER_TEXTS {
+            let output = render_audit(&snapshot(text), &VerifiedUploads::new());
+            if !output.contains(text) {
+                failures.push(format!(
+                    "{field} ({text:?}): the joiner text changed\n{output}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

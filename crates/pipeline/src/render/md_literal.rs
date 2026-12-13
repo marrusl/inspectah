@@ -7,7 +7,8 @@
 //!
 //! - control characters other than tab, and U+2028 and U+2029, become
 //!   `\u{..}` escapes, so no value can end a line, a table row or a list
-//!   item;
+//!   item, and so do the bidi and invisible format characters the comment
+//!   escaper lists, so no value can reorder or hide what a reader sees;
 //! - the fence is one backtick longer than the longest backtick run in the
 //!   value, so an embedded run cannot close it;
 //! - in a table cell, `|` becomes `\|`. GFM splits a row into cells before
@@ -20,12 +21,15 @@
 //!
 //! An empty value renders as the fixed text `(empty)`.
 
+use super::comment::needs_escape;
+
 /// What an empty value renders as.
 const EMPTY: &str = "(empty)";
 
 /// A host value as literal text, the escaping every surface shares:
-/// control characters other than tab, and U+2028 and U+2029, as `\u{..}`
-/// escapes, and `(empty)` for "". No fence and no pipe escape; the HTML
+/// control characters other than tab, U+2028 and U+2029, and the bidi and
+/// invisible format characters, as `\u{..}` escapes, and `(empty)` for
+/// "". No fence and no pipe escape; the HTML
 /// report prints this through MiniJinja's autoescape.
 pub fn literal_text(value: &str) -> String {
     if value.is_empty() {
@@ -81,13 +85,17 @@ pub fn md_code_cell(value: &str) -> String {
     md_code(&kept).replace('|', "\\|")
 }
 
-/// Escape every character that could end a line: control characters
-/// other than tab, and the Unicode line and paragraph separators.
+/// Escape every character that could end a line or disguise the text:
+/// the set `comment::needs_escape` lists, that is control characters
+/// other than tab, the Unicode line and paragraph separators, and the
+/// bidi and invisible format characters, whose raw form would let a
+/// reader see text the value does not hold. The zero-width joiner and
+/// non-joiner are kept, as in comments.
 fn escape_line_breaking(value: &str) -> String {
     value
         .chars()
         .map(|c| {
-            if (c.is_control() && c != '\t') || c == '\u{2028}' || c == '\u{2029}' {
+            if needs_escape(c) {
                 format!("\\u{{{:x}}}", u32::from(c))
             } else {
                 c.to_string()
@@ -125,10 +133,11 @@ mod tests {
         }
     }
 
-    /// The escaping every surface shares: line breaks and `(empty)`, with
-    /// no fence and no pipe escape.
+    /// The escaping every surface shares: line breaks, bidi and invisible
+    /// format characters (not the joiners) and `(empty)`, with no fence and
+    /// no pipe escape.
     #[test]
-    fn literal_text_escapes_line_breaks_only() {
+    fn literal_text_escapes_line_breaks_and_hidden_characters() {
         let cases = [
             ("plain", "vm.swappiness", "vm.swappiness"),
             ("empty", "", "(empty)"),
@@ -138,6 +147,24 @@ mod tests {
             ("backticks kept", "a```b", "a```b"),
             ("pipe kept", "a|b", "a|b"),
             ("html stays as written", "<img src=x>", "<img src=x>"),
+            (
+                "bidi override",
+                "a\u{202e}cba\u{202c}",
+                "a\\u{202e}cba\\u{202c}",
+            ),
+            ("isolate", "a\u{2066}b\u{2069}", "a\\u{2066}b\\u{2069}"),
+            ("zero-width space", "a\u{200b}b", "a\\u{200b}b"),
+            ("byte-order mark", "\u{feff}a", "\\u{feff}a"),
+            ("soft hyphen", "a\u{ad}b", "a\\u{ad}b"),
+            ("arabic letter mark", "a\u{61c}b", "a\\u{61c}b"),
+            ("next line", "a\u{85}b", "a\\u{85}b"),
+            ("non-joiner kept", "a\u{200c}b", "a\u{200c}b"),
+            (
+                "joiner kept",
+                "\u{1f469}\u{200d}\u{1f4bb}",
+                "\u{1f469}\u{200d}\u{1f4bb}",
+            ),
+            ("neighbour kept", "a\u{2065}b", "a\u{2065}b"),
         ];
         for (name, value, expected) in cases {
             assert_eq!(literal_text(value), expected, "{name}");

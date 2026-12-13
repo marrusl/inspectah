@@ -11,8 +11,10 @@ span nothing can reinterpret:
 
 - `md_code(value)` for running text, `md_code_cell(value)` inside a GFM table
   cell. Never wrap a value in backticks by hand.
-- Control characters other than tab, and U+2028/U+2029, become `\u{..}`
-  escapes. Tab stays.
+- Control characters other than tab, U+2028/U+2029, and the bidi and
+  invisible format characters the comment escaper lists become `\u{..}`
+  escapes: the one set `comment::needs_escape` defines. Tab stays, and so
+  do the zero-width joiner and non-joiner, which real names need.
 - The fence is one backtick longer than the longest backtick run in the
   value. The span is padded with one space at each end only when it has to
   be: the value holds a backtick, or begins and ends with a space. CommonMark
@@ -55,15 +57,17 @@ duplicate-group note's group names, firewall rule `ipv`/`chain`/`table`,
 a credential reference's `source`, and the SELinux disposition text,
 which quotes the rule's own operands. A cell value moved to the helper
 takes `md_code_cell`, never `md_code`: GFM splits cells on an unescaped
-`|` before it sees a code span.
+`|` before it sees a code span. These raw cells, and the `diff` fences
+of modified config files, also keep bidi and invisible format characters
+raw.
 
 ## The HTML report is not Markdown
 
 The HTML report's sysctl block (`templates/report/kernel.html`) states
 the same sentences, but never through `md_code`: its backticks would
 print as text. Every value goes through `md_literal::literal_text`, the
-escaping `md_code` itself calls (control characters other than tab and
-U+2028/U+2029 as `\u{..}`, `(empty)` for ""), with no fence and no pipe
+escaping `md_code` itself calls (the `needs_escape` set as `\u{..}`,
+`(empty)` for ""), with no fence and no pipe
 escape. `report.rs` (`sysctl_runs`) turns each copy template into runs of
 text: the copy's own backtick spans and every filled `{hole}` are `code`
 runs, except `(empty)`, which is plain text as in the audit. The template
