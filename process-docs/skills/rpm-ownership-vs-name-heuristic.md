@@ -128,14 +128,27 @@ For an entry under those roots, a site-packages directory or the gem
 `specifications` directory, the set answers as `rpm -qf` does on both of
 its rules: file state (normal or net shared, or a missing state array,
 treated as normal) and directory identity plus name, through the same
-`OwnedPaths` as the ELF walk. So a dist-info reached as
-`/usr/lib64/python3.9/...`, with that directory a link to the
-`/usr/lib/python3.9` RPM recorded, still matches. Unlike the ELF walk it never
-resolves the entry's own name, because it carries links as links: a
-link someone made to a packaged file is not packaged. Where it still
-differs from `rpm -qf`: the ELF walk's uncovered case above, and a path
-a package declares only as a file `Provides`, which `rpm -qf` would
-match and the set does not hold.
+`OwnedPaths` as the ELF walk. The unmanaged walk identifies the recorded
+paths below its roots, as the ELF walk does, and has the same uncovered
+case. The pip and gem probes ask about one kind of entry only, so they
+identify every recorded `*.dist-info` in a directory named
+`site-packages`, and every `*.gemspec` in one named `specifications`,
+wherever RPM recorded it (`OwnedPaths::entries_named`), at one stat per
+distinct directory so named. The link may then point either way and RPM
+may record either spelling: with `/usr/lib64/python3.9` a link to
+`/usr/lib/python3.9`, a dist-info RPM recorded under either spelling
+matches when the probe lists it under either, and so does one recorded
+under the source of a bind mount the probe never lists. Do not narrow
+these probes to recorded paths below the probed directory's own and
+canonical spellings: the probe that lists `/usr/lib` then never
+identifies a dist-info RPM recorded through the `/usr/lib64` link, and
+reports it. They miss a directory RPM recorded under another name (a
+`site-packages` it reaches only as `/opt/py`). None of these probes
+resolves the entry's own name, because they carry links as links: a
+link someone made to a packaged file is not packaged. Where they still
+differ from `rpm -qf`: the uncovered cases above, and a path a package
+declares only as a file `Provides`, which `rpm -qf` would match and the
+set does not hold.
 
 The `/usr` walk and storage `/var` backing read the same set, so the
 file-state rule applies to them, but they look paths up by spelling

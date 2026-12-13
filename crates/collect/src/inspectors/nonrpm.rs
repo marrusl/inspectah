@@ -102,6 +102,18 @@ const GEM_SCAN_SKIPPED_NO_OWNERSHIP_WARNING: &str = "The RPM file list could not
      Gems installed with gem into the system gem directory were not detected, \
      because RPM-installed ones could not be told apart from them.";
 
+/// The directory system pip packages are installed in, below each
+/// interpreter's directory, and the suffix of each package's metadata
+/// directory there: the entry the pip probe looks ownership up by.
+const SITE_PACKAGES: &str = "site-packages";
+const DIST_INFO_SUFFIX: &str = ".dist-info";
+
+/// The directory below the gem directory holding each installed gem's
+/// gemspec, and the gemspec's suffix: the entry the system gem probe
+/// looks ownership up by.
+const GEM_SPECIFICATIONS: &str = "specifications";
+const GEMSPEC_SUFFIX: &str = ".gemspec";
+
 /// Scan roots for non-RPM software.
 const SCAN_ROOTS: &[&str] = &["/opt", "/srv", "/usr/local", "/var/www"];
 
@@ -701,13 +713,53 @@ impl<'a> OwnedPaths<'a> {
             .flatten()
             .map(Path::new)
             .collect();
+        Self::indexing(exec, recorded, |path| {
+            prefixes
+                .iter()
+                .any(|prefix| path != *prefix && path.starts_with(prefix))
+        })
+    }
+
+    /// Identify the directory of every recorded entry whose name ends in
+    /// `suffix` and whose directory is named `dir_name`, wherever RPM
+    /// recorded it: every `*.dist-info` in a `site-packages`, every
+    /// `*.gemspec` in a `specifications`. A probe that asks only about
+    /// such entries needs no other, and selecting them by name rather
+    /// than below the probed directory's spellings also matches a
+    /// spelling the probe cannot list: RPM recording the dist-info under
+    /// `/usr/lib64/python3.9`, a link to the `/usr/lib/python3.9` the
+    /// probe reads, or under a directory bind-mounted at it. The cost is
+    /// one stat per distinct directory so named in the RPM file list. A
+    /// directory RPM recorded under another name (a `site-packages` it
+    /// reaches only as `/opt/py`) is not matched.
+    fn entries_named(
+        exec: &dyn Executor,
+        recorded: &'a HashSet<String>,
+        dir_name: &str,
+        suffix: &str,
+    ) -> Self {
+        Self::indexing(exec, recorded, |path| {
+            path.parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == dir_name)
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with(suffix))
+        })
+    }
+
+    /// Identify the directory of every recorded path `wanted` accepts,
+    /// stat'ing each distinct directory once.
+    fn indexing(
+        exec: &dyn Executor,
+        recorded: &'a HashSet<String>,
+        wanted: impl Fn(&Path) -> bool,
+    ) -> Self {
         let mut identities: HashMap<&Path, Option<DirIdentity>> = HashMap::new();
         let mut by_directory: HashMap<DirIdentity, HashSet<String>> = HashMap::new();
         for path in recorded.iter().map(Path::new) {
-            if !prefixes
-                .iter()
-                .any(|prefix| path != *prefix && path.starts_with(prefix))
-            {
+            if !wanted(path) {
                 continue;
             }
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -1174,6 +1226,8 @@ fn scan_pip_packages(
     rpm_owned: Option<&HashSet<String>>,
 ) {
     let mut skipped_without_ownership = false;
+    // Built once, at the first site-packages directory that needs it.
+    let mut owned: Option<OwnedPaths<'_>> = None;
     let search_roots = &[
         "/usr/lib/python3",
         "/usr/lib64/python3",
@@ -1200,7 +1254,7 @@ fn scan_pip_packages(
                 continue;
             }
             let python_dir = format!("{}/{}", parent_dir, entry);
-            let sp_dir = format!("{}/site-packages", python_dir);
+            let sp_dir = format!("{python_dir}/{SITE_PACKAGES}");
             let sp_entries = match exec.read_dir(Path::new(&sp_dir)) {
                 Ok(e) => e,
                 Err(_) => continue,
@@ -1211,7 +1265,7 @@ fn scan_pip_packages(
                 continue;
             }
 
-            if !sp_entries.iter().any(|e| e.ends_with(".dist-info")) {
+            if !sp_entries.iter().any(|e| e.ends_with(DIST_INFO_SUFFIX)) {
                 continue;
             }
             let Some(rpm_owned) = rpm_owned else {
@@ -1221,8 +1275,9 @@ fn scan_pip_packages(
             // Ownership is read from the RPM file list, by the dist-info
             // directory's own path, not by name: a user-installed
             // `requests` in /usr/local is not the `python3-requests` RPM.
-            let sp_root = [sp_dir.clone()];
-            let owned = OwnedPaths::new(exec, rpm_owned, &resolve_roots(exec, &sp_root));
+            let owned = owned.get_or_insert_with(|| {
+                OwnedPaths::entries_named(exec, rpm_owned, SITE_PACKAGES, DIST_INFO_SUFFIX)
+            });
             let sp_identity = dir_identity(exec, Path::new(&sp_dir));
 
             // Collect ALL user-managed packages from this site-packages
@@ -1230,13 +1285,13 @@ fn scan_pip_packages(
             // dist-info caused dedup to collapse to a single package.
             let mut packages = Vec::new();
             for sp_entry in &sp_entries {
-                if sp_entry.ends_with(".dist-info") {
+                if sp_entry.ends_with(DIST_INFO_SUFFIX) {
                     let dist_info_path = format!("{}/{}", sp_dir, sp_entry);
                     if owned.contains_entry(&dist_info_path, sp_identity, sp_entry) {
                         continue;
                     }
                     let (name, version) =
-                        parse_dist_info_name(sp_entry.trim_end_matches(".dist-info"));
+                        parse_dist_info_name(sp_entry.trim_end_matches(DIST_INFO_SUFFIX));
                     packages.push(PipPackage {
                         name,
                         version,
@@ -1937,12 +1992,11 @@ fn filter_rpm_owned_gems_with_gemdir(
     packages: &mut Vec<LanguagePackage>,
     gemdir: &str,
 ) {
-    let spec_dir = format!("{}/specifications", gemdir);
-    let spec_root = [spec_dir.clone()];
-    let owned = OwnedPaths::new(exec, rpm_owned, &resolve_roots(exec, &spec_root));
+    let spec_dir = format!("{gemdir}/{GEM_SPECIFICATIONS}");
+    let owned = OwnedPaths::entries_named(exec, rpm_owned, GEM_SPECIFICATIONS, GEMSPEC_SUFFIX);
     let spec_identity = dir_identity(exec, Path::new(&spec_dir));
     packages.retain(|pkg| {
-        let spec_name = format!("{}-{}.gemspec", pkg.name, pkg.version);
+        let spec_name = format!("{}-{}{GEMSPEC_SUFFIX}", pkg.name, pkg.version);
         let spec_path = format!("{}/{}", spec_dir, spec_name);
         !owned.contains_entry(&spec_path, spec_identity, &spec_name)
     });
@@ -5325,6 +5379,119 @@ mod tests {
             .flat_map(|item| item.packages.iter().map(|p| p.name.as_str()))
             .collect();
         assert_eq!(lib64, ["flask"]);
+    }
+
+    /// RPM recorded the dist-info under one spelling of a directory the
+    /// probe lists under another, in every combination: the link either
+    /// way round between `/usr/lib/python3.9` and `/usr/lib64/python3.9`,
+    /// with RPM recording either spelling, and a bind mount whose source
+    /// the probe never lists. `rpm -qf` matches each by the directory's
+    /// identity, so every listed spelling leaves `requests` out. Before,
+    /// a recorded path was identified only when it lay below the listed
+    /// directory's own spelling or its canonical one, so RPM recording
+    /// the link's spelling, or the mount's source, went unmatched.
+    #[test]
+    fn pip_probe_matches_a_dist_info_under_every_spelling_of_its_directory() {
+        const SP: &str = "python3.9/site-packages";
+        const DIST_INFOS: [&str; 2] = ["requests-2.31.0.dist-info", "flask-2.3.3.dist-info"];
+        let linked = |link: &str, target: &str| {
+            MockExecutor::new()
+                .with_dir("/usr/lib", vec!["python3.9"])
+                .with_dir("/usr/lib64", vec!["python3.9"])
+                .with_link(&format!("{link}/python3.9"), &format!("{target}/python3.9"))
+                .with_dir(&format!("{target}/python3.9"), vec!["site-packages"])
+                // The mock lists a directory only by the spelling registered.
+                .with_dir(&format!("/usr/lib/{SP}"), DIST_INFOS.to_vec())
+                .with_dir(&format!("/usr/lib64/{SP}"), DIST_INFOS.to_vec())
+        };
+        let cases = [
+            (
+                "lib64 links to lib, RPM records lib",
+                linked("/usr/lib64", "/usr/lib"),
+                "/usr/lib",
+            ),
+            (
+                "lib64 links to lib, RPM records lib64",
+                linked("/usr/lib64", "/usr/lib"),
+                "/usr/lib64",
+            ),
+            (
+                "lib links to lib64, RPM records lib64",
+                linked("/usr/lib", "/usr/lib64"),
+                "/usr/lib64",
+            ),
+            (
+                "lib links to lib64, RPM records lib",
+                linked("/usr/lib", "/usr/lib64"),
+                "/usr/lib",
+            ),
+            (
+                "site-packages bind-mounted from a directory never listed",
+                MockExecutor::new()
+                    .with_dir("/usr/lib", vec!["python3.9"])
+                    .with_dir("/usr/lib/python3.9", vec!["site-packages"])
+                    .with_dir(&format!("/usr/lib/{SP}"), DIST_INFOS.to_vec())
+                    .with_bind_mount(&format!("/usr/lib/{SP}"), &format!("/opt/py/{SP}"), 2)
+                    .with_dir(&format!("/opt/py/{SP}"), DIST_INFOS.to_vec()),
+                "/opt/py",
+            ),
+        ];
+        for (case, exec, recorded_under) in cases {
+            let owned = owned_set(&[&format!("{recorded_under}/{SP}/requests-2.31.0.dist-info")]);
+
+            let mut section = NonRpmSoftwareSection::default();
+            scan_pip_packages(&exec, &mut section, &mut Vec::new(), false, Some(&owned));
+
+            assert!(!section.items.is_empty(), "{case}: flask is reported");
+            for item in &section.items {
+                let names: Vec<&str> = item.packages.iter().map(|p| p.name.as_str()).collect();
+                assert_eq!(names, ["flask"], "{case}: {}", item.path);
+            }
+        }
+    }
+
+    /// As for pip: RPM recorded the gemspec under one spelling of the gem
+    /// directory and `gem environment gemdir` prints the other, the link
+    /// pointing either way.
+    #[test]
+    fn gem_probe_matches_a_gemspec_under_every_spelling_of_its_directory() {
+        const LINK: &str = "/usr/local/share/gems";
+        const TARGET: &str = "/usr/share/gems";
+        for (gemdir, recorded_under) in [(LINK, TARGET), (TARGET, LINK)] {
+            let ok = |stdout: &str| ExecResult {
+                stdout: stdout.into(),
+                exit_code: 0,
+                ..Default::default()
+            };
+            let specs = vec!["bundler-2.4.19.gemspec", "rake-13.1.0.gemspec"];
+            let exec = MockExecutor::new()
+                .with_command("gem --version", ok("3.3.26\n"))
+                .with_command("gem environment gemdir", ok(&format!("{gemdir}\n")))
+                .with_command(
+                    "gem list --local --no-details",
+                    ok("bundler (2.4.19)\nrake (13.1.0)\n"),
+                )
+                .with_link(LINK, TARGET)
+                .with_dir(&format!("{TARGET}/specifications"), specs.clone())
+                .with_dir(&format!("{LINK}/specifications"), specs);
+            let owned = owned_set(&[&format!(
+                "{recorded_under}/specifications/bundler-2.4.19.gemspec"
+            )]);
+
+            let mut section = NonRpmSoftwareSection::default();
+            scan_system_gems(&exec, &mut section, &mut Vec::new(), Some(&owned));
+
+            let names: Vec<&str> = section
+                .items
+                .iter()
+                .flat_map(|item| item.packages.iter().map(|p| p.name.as_str()))
+                .collect();
+            assert_eq!(
+                names,
+                ["rake"],
+                "gemdir {gemdir}, RPM records {recorded_under}"
+            );
+        }
     }
 
     // ---- /usr walk: ancestor collapse tests ----
