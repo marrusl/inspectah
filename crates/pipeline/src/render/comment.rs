@@ -48,6 +48,13 @@ pub use inspectah_core::types::destination::LINE_TERMINATORS;
 /// escape sequences, which can move the cursor, erase or recolor what was
 /// printed, so a `cat` of the file can show text it does not hold.
 ///
+/// It also escapes the invisible format characters
+/// [`is_invisible_format`] lists: bidirectional embeddings, overrides,
+/// isolates and marks, zero-width characters and the soft hyphen. None of
+/// them can end a comment, but each changes what an editor or terminal
+/// shows without printing itself, so a reviewer could read a comment that
+/// differs from what it holds.
+///
 /// A newline prints as the two characters `\n`, a carriage return as
 /// `\r`, and the rest in `\u{1b}` form.
 ///
@@ -61,11 +68,36 @@ pub(crate) fn escape_comment_text(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push(c),
-            c if c.is_control() || LINE_TERMINATORS.contains(&c) => out.extend(c.escape_unicode()),
+            c if c.is_control() || LINE_TERMINATORS.contains(&c) || is_invisible_format(c) => {
+                out.extend(c.escape_unicode())
+            }
             c => out.push(c),
         }
     }
     out
+}
+
+/// Whether `c` is a Unicode format character that reorders or hides text
+/// without printing: the soft hyphen U+00AD, the Arabic letter mark
+/// U+061C, the zero-width space, joiners and direction marks U+200B to
+/// U+200F, the embeddings and overrides U+202A to U+202E, the word joiner
+/// and invisible operators U+2060 to U+2064, the isolates U+2066 to
+/// U+2069, and the byte-order mark U+FEFF.
+///
+/// An explicit list rather than all of category Cf: `std` has no category
+/// test, and these are the ones that disguise text in an editor or
+/// terminal.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
 }
 
 /// Whether a rendered line is a comment: `#` after any leading spaces or
@@ -127,9 +159,10 @@ fn buried_comment_line(element: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Every line terminator and every control but tab is escaped to
-    /// visible text, so comment text stays on one line in the file and
-    /// prints as itself in a terminal.
+    /// Every line terminator, every control but tab and every invisible
+    /// format character is escaped to visible text, so comment text stays
+    /// on one line in the file and prints as itself in a terminal or
+    /// editor. Neighbours of the listed ranges are left alone.
     #[test]
     fn comment_text_keeps_no_line_terminator_or_control() {
         let cases = [
@@ -149,6 +182,18 @@ mod tests {
             ("it's", "it's"),
             ("tab\there", "tab\there"),
             ("caf\u{e9} \u{2014}", "caf\u{e9} \u{2014}"),
+            ("a\u{ad}b", "a\\u{ad}b"),
+            ("a\u{61c}b", "a\\u{61c}b"),
+            ("a\u{200b}b", "a\\u{200b}b"),
+            ("a\u{200f}b", "a\\u{200f}b"),
+            ("a\u{202a}b", "a\\u{202a}b"),
+            ("a\u{202e}cba\u{202c}", "a\\u{202e}cba\\u{202c}"),
+            ("a\u{2060}b", "a\\u{2060}b"),
+            ("a\u{2064}b", "a\\u{2064}b"),
+            ("a\u{2066}b\u{2069}", "a\\u{2066}b\\u{2069}"),
+            ("\u{feff}a", "\\u{feff}a"),
+            ("a\u{2065}b", "a\u{2065}b"),
+            ("a\u{2010}b", "a\u{2010}b"),
         ];
         for (input, escaped) in cases {
             let out = escape_comment_text(input);
@@ -160,6 +205,10 @@ mod tests {
             assert!(
                 !out.chars().any(|c| c.is_control() && c != '\t'),
                 "{input:?}: escaped text holds a control"
+            );
+            assert!(
+                !out.chars().any(is_invisible_format),
+                "{input:?}: escaped text holds a format character"
             );
         }
     }

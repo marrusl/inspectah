@@ -7,6 +7,9 @@
 //! every terminator in `LINE_TERMINATORS` and for CRLF, renders the whole
 //! file, and checks the result split on every terminator: the payload is
 //! present, it never opens a line, and every line holding it is a comment.
+//! Each row is also driven with the invisible format characters (bidi
+//! controls, zero-width characters), which must reach the comment in
+//! escaped form, never raw.
 //! One field per row, because a fixture that poisons two fields only
 //! reaches the first one the renderer refuses.
 
@@ -93,7 +96,37 @@ fn escape_failure(comment: &str, output: &str) -> Option<String> {
     None
 }
 
-/// Run every row for every separator and report all the failures at once.
+/// Invisible format characters: one from each end of every range the
+/// comment escaper lists. None ends a line; each reorders or hides text
+/// when a person reads the file.
+const FORMAT_CHARS: &[char] = &[
+    '\u{ad}', '\u{61c}', '\u{200b}', '\u{200f}', '\u{202a}', '\u{202e}', '\u{2060}', '\u{2064}',
+    '\u{2066}', '\u{2069}', '\u{feff}',
+];
+
+/// Why `output` fails for a value carrying the format character `c`, or
+/// `None` when a comment shows it escaped and no comment line holds it
+/// raw. Any comment counts, not only the row's: a row whose comment is a
+/// refusal of a value with a terminator gets no refusal for a format
+/// character, which ends no line, and the value reaches the section's
+/// other comments instead.
+fn format_failure(output: &str, c: char) -> Option<String> {
+    let escaped = format!("x{}{PAYLOAD}", c.escape_unicode());
+    let lines: Vec<&str> = output.split('\n').map(str::trim_start).collect();
+    if !lines
+        .iter()
+        .any(|l| l.starts_with('#') && l.contains(&escaped))
+    {
+        return Some("no comment line carries the escaped value".to_string());
+    }
+    lines
+        .iter()
+        .find(|l| l.starts_with('#') && l.contains(c))
+        .map(|l| format!("a comment holds the raw character: {l:?}"))
+}
+
+/// Run every row for every separator and every format character, and
+/// report all the failures at once.
 fn check_rows(rows: &[Row]) {
     let mut failures = Vec::new();
     for row in rows {
@@ -101,6 +134,12 @@ fn check_rows(rows: &[Row]) {
             let output = (row.render)(&hostile(&sep));
             if let Some(why) = escape_failure(row.comment, &output) {
                 failures.push(format!("{} ({sep:?}): {why}\n{output}", row.field));
+            }
+        }
+        for &c in FORMAT_CHARS {
+            let output = (row.render)(&hostile(&c.to_string()));
+            if let Some(why) = format_failure(&output, c) {
+                failures.push(format!("{} ({c:?}): {why}\n{output}", row.field));
             }
         }
     }
@@ -672,12 +711,14 @@ fn var_fragment_comments_keep_every_hostile_value_inside_the_comment() {
 // Flatpak provisioning unit
 // ---------------------------------------------------------------------------
 
-/// The remote comment in the generated unit stays one line. Only that line
-/// is checked: the same remote name also reaches the unit's `ExecStart`
-/// directive, which is not a comment site.
+/// The remote comment in the generated unit stays one line, and shows a
+/// format character escaped. Only that line is checked: the same remote
+/// name also reaches the unit's `ExecStart` directive, which is not a
+/// comment site.
 #[test]
 fn flatpak_unit_remote_comment_keeps_a_hostile_remote_inside_the_comment() {
-    for sep in separators() {
+    let format_chars = FORMAT_CHARS.iter().map(char::to_string);
+    for sep in separators().into_iter().chain(format_chars) {
         let remote = hostile(&sep);
         let mut snap = InspectionSnapshot::new();
         snap.containers = Some(ContainerSection {
@@ -703,6 +744,11 @@ fn flatpak_unit_remote_comment_keeps_a_hostile_remote_inside_the_comment() {
         assert!(
             !comments[0].contains(LINE_TERMINATORS) && comments[0].contains(PAYLOAD),
             "{sep:?}: the remote left its comment: {:?}",
+            comments[0]
+        );
+        assert!(
+            !comments[0].contains(FORMAT_CHARS),
+            "{sep:?}: the comment holds a raw format character: {:?}",
             comments[0]
         );
     }
