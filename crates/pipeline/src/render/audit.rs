@@ -16,7 +16,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use super::advisory::{FileCarriage, catalog_label, reason_sentence, unit_advisories};
 use super::baseline_fmt;
-use super::md_literal::{md_code, md_code_cell, multiline_text};
+use super::md_literal::{md_code, md_code_cell, md_fenced_block};
 use super::not_carried::{NotCarriedPackage, not_carried_packages};
 use super::selinux;
 use super::sysctl_report::{
@@ -760,9 +760,7 @@ fn render_system_config_sections(
                 if let Some(ref diff) = f.diff_against_rpm
                     && !diff.is_empty()
                 {
-                    lines.push("```diff".into());
-                    lines.push(multiline_text(diff));
-                    lines.push("```".into());
+                    lines.extend(md_fenced_block("diff", diff));
                     lines.push(String::new());
                 }
             }
@@ -1614,9 +1612,7 @@ fn render_fcontext_rules(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
         ));
         lines.push(String::new());
         if let Some(command) = selinux::summary_command(row) {
-            lines.push("```sh".into());
-            lines.extend(command.lines().map(str::to_string));
-            lines.push("```".into());
+            lines.extend(md_fenced_block("sh", command));
             lines.push(String::new());
         }
     }

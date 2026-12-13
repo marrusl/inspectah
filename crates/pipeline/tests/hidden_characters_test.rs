@@ -38,6 +38,7 @@ use inspectah_core::types::rpm::{
     EnabledModuleStream, InstalledGroup, PackageEntry, PackageState, RepoFile, RpmSection,
     VersionChange,
 };
+use inspectah_core::types::selinux::FcontextFileType;
 use inspectah_core::types::storage::{
     FstabEntry, LvmVolume, StorageSection, VarDirBacking, VarDirectory,
 };
@@ -643,6 +644,13 @@ const AUDIT_ROWS: &[SnapshotRow] = &[
             package: format!("app{v}"),
         })
     }),
+    ("file context rule command", |v| {
+        crate::selinux_support::snapshot_rules(vec![crate::selinux_support::label(
+            &format!("/opt/app{v}(/.*)?"),
+            FcontextFileType::All,
+            "httpd_sys_content_t",
+        )])
+    }),
 ];
 
 /// The audit report shows every hidden character in `\u{...}` form and
@@ -684,6 +692,38 @@ fn the_audit_report_keeps_a_diff_on_its_lines() {
     );
     assert!(
         output.contains("```diff\n-x=1\n+x=a\\u{202e}b\n```"),
+        "{output}"
+    );
+}
+
+/// A diff line of three backticks cannot close the diff's fence: the
+/// fence is longer than any backtick run in the diff.
+#[test]
+fn a_diff_line_of_backticks_stays_inside_its_fence() {
+    let output = render_audit(
+        &with_modified_config("-x=1\n```\n+x=2"),
+        &VerifiedUploads::new(),
+    );
+    assert!(
+        output.contains("````diff\n-x=1\n```\n+x=2\n````\n"),
+        "{output}"
+    );
+}
+
+/// A file context rule whose path holds three backticks keeps its whole
+/// command inside the `sh` fence.
+#[test]
+fn a_file_context_command_with_backticks_stays_inside_its_fence() {
+    let snap = crate::selinux_support::snapshot_rules(vec![crate::selinux_support::label(
+        "/opt/a```b(/.*)?",
+        FcontextFileType::All,
+        "httpd_sys_content_t",
+    )]);
+    let output = render_audit(&snap, &VerifiedUploads::new());
+    let command =
+        crate::selinux_support::label_command("'/opt/a```b(/.*)?'", "-t httpd_sys_content_t");
+    assert!(
+        output.contains(&format!("````sh\n{command}\n````\n")),
         "{output}"
     );
 }

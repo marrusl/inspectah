@@ -56,9 +56,12 @@ tables (Added, Left Out, Not carried, Repo-enabling, Version Changes,
 GPG Keys Not Copied), module streams and duplicate-group names, the
 source system name, user names and shells, NM connections, firewall
 zone names and direct rule fields, fstab, LVM, and the `/var` table's
-source verdict. A modified config file's `diff` fence prints its text
-through `md_literal::multiline_text`: the `needs_escape` set as `\u{..}`
-except the newline, so the diff keeps its lines.
+source verdict. A fenced block of host text, a modified config file's
+`diff` or a file context rule's `sh` command, goes through
+`md_literal::md_fenced_block`: the text through `multiline_text` (the
+`needs_escape` set as `\u{..}` except the newline, so it keeps its
+lines), inside a fence one backtick longer than any backtick run in
+it, never shorter than three, so a line of backticks cannot close it.
 `hidden_characters_test.rs` covers each site with every hidden
 character (Not carried in `audit.rs`,
 `not_carried_table_escapes_hidden_characters`), and

@@ -101,6 +101,24 @@ pub fn multiline_text(value: &str) -> String {
         .join("\n")
 }
 
+/// The shortest fence CommonMark allows for a fenced code block.
+const MIN_FENCE: usize = 3;
+
+/// Multi-line host text as a Markdown fenced code block: the opening
+/// fence with its `info` string, the text through [`multiline_text`], and
+/// the closing fence, one line each.
+///
+/// The fence is three backticks, or one longer than the longest backtick
+/// run in the text. A closing fence must be at least as long as the
+/// opening one (CommonMark § Fenced code blocks), so no line of the text,
+/// a line of three backticks included, can close the block early.
+pub fn md_fenced_block(info: &str, text: &str) -> [String; 3] {
+    let escaped = multiline_text(text);
+    let longest_run = escaped.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat((longest_run + 1).max(MIN_FENCE));
+    [format!("{fence}{info}"), escaped, fence]
+}
+
 /// Escape every character that could end a line or disguise the text:
 /// the set `comment::needs_escape` lists, that is control characters
 /// other than tab, the Unicode line and paragraph separators, and the
@@ -202,6 +220,38 @@ mod tests {
         ];
         for (name, value, expected) in cases {
             assert_eq!(multiline_text(value), expected, "{name}");
+        }
+    }
+
+    /// The fence outgrows every backtick run in the text, and the text is
+    /// escaped as [`multiline_text`] escapes it.
+    #[test]
+    fn md_fenced_block_fence_outgrows_the_text() {
+        let cases = [
+            ("plain", "-a\n+b", "```diff", "-a\n+b", "```"),
+            ("one backtick", "+`x`", "```diff", "+`x`", "```"),
+            (
+                "three backticks",
+                " ```\n+x",
+                "````diff",
+                " ```\n+x",
+                "````",
+            ),
+            ("five backticks", "+`````", "``````diff", "+`````", "``````"),
+            (
+                "bidi override",
+                "+a\u{202e}b",
+                "```diff",
+                "+a\\u{202e}b",
+                "```",
+            ),
+        ];
+        for (name, text, open, body, close) in cases {
+            assert_eq!(
+                md_fenced_block("diff", text),
+                [open.to_string(), body.to_string(), close.to_string()],
+                "{name}"
+            );
         }
     }
 
