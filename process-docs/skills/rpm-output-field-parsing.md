@@ -522,18 +522,41 @@ is to check the file first.
 
 So the scan does: `RpmDbGuard` (`crates/collect/src/executor/rpmdb_guard.rs`)
 sits between the real executor and the machine-state read gate, asks
-`rpm --eval '%{_dbpath} %{_db_backend}'` once, and checks the backend's
-file (`rpmdb.sqlite`, `Packages` for bdb, `Packages.db` for ndb) under
-the executor's host root. When it is missing, it refuses `rpm`, `dnf`,
-`dnf5`, `yum` and `env ... dnf` with exit 1, and the scan adds one
-`rpm_database_missing` warning. An rpm or dnf call added later is
-covered without touching it. Another program that opens the database
-through librpm (a Python script importing `rpm`, likely
-`subscription-manager`; not measured) is not, and would need adding to
-`DATABASE_COMMANDS`.
+`rpm --eval '%{_dbpath}'` once, and checks that directory under the
+executor's host root for any backend's database file: `rpmdb.sqlite`
+(sqlite), `Packages.db` (ndb) or `Packages` (bdb and bdb_ro). The whole
+answer less its one trailing newline is the path, so a directory with
+spaces is checked as itself; never split it on whitespace. When none of
+the files is there, or rpm exits 0 without printing an absolute path,
+it refuses `rpm`, `dnf`, `dnf5`, `yum` and `env ... dnf` with exit 1 and
+a `not run:` stderr, the rpm inspector's failure carries that text, and
+the scan adds one `rpm_database_missing` warning. An unreadable answer
+blocks because a scan must not write to the host, and an rpm with no
+usable `%_dbpath` has nothing to read. When `rpm --eval` itself fails,
+nothing is blocked: there is no rpm to write with. An rpm or dnf call
+added later is covered without touching the guard. Another program that
+opens the database through librpm (a Python script importing `rpm`,
+likely `subscription-manager`; not measured) is not, and would need
+adding to `DATABASE_COMMANDS`.
 
-A leftover `Packages` next to a sqlite `%_dbpath` does not count as
-present: rpm would still create `rpmdb.sqlite`.
+Why any backend's file counts, from `dbDetectBackend` in
+`lib/backend/dbi.c` (the same in rpm 4.16.1.3 and 4.19.1.1): rpm opens
+the configured backend when its file exists. Otherwise it checks every
+backend it was built with, in the order sqlite, ndb, bdb (4.16 only, not
+built on RHEL), bdb_ro, opens the first whose file exists, and warns
+"Found ... database while attempting ... backend". Only when no file
+exists does it create a database with the configured backend, and an
+unknown configured backend then gets the dummy backend, which writes
+nothing. So a leftover `Packages` next to a sqlite `%_dbpath` with no
+`rpmdb.sqlite` is read with bdb_ro and counts as present (from the
+source, not measured on a host). CentOS Stream 9 and 10 and Fedora build
+sqlite, ndb and bdb_ro (their `rpm.spec`), so each file in the list
+maps to a backend their rpm has; an rpm built without bdb_ro would
+create `rpmdb.sqlite` next to a lone `Packages`, and the guard would not
+stop it. Blocking when no file exists loses nothing even where rpm would
+not create one (dummy, or bdb_ro without `Packages`): there is no
+database to read. The configured `%_db_backend` never changes the
+decision, so the guard does not ask for it.
 
 ## Where this applies
 
