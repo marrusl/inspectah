@@ -1,6 +1,6 @@
 ---
 name: git-hook-shell-pitfalls
-description: Git and bash behaviors that made the pre-commit hook and the docs-only read check fail open, each with the fix in place: set -e is off inside a function called from `||`, git quotes non-ASCII path names unless core.quotePath is off, diff-tree prints nothing for a merge without -m, and --exclude-standard hides ignored files that are still build inputs.
+description: Git and bash behaviors that made the pre-commit hook and the docs-only read check fail open, each with the fix in place: set -e is off inside a function called from `||`, git quotes non-ASCII path names unless core.quotePath is off (and still quotes a name with a double quote, so a prefix match that adds a gate fails open), diff-tree prints nothing for a merge without -m, and --exclude-standard hides ignored files that are still build inputs.
 ---
 
 # Git and Shell Pitfalls in the Hook Scripts
@@ -35,6 +35,14 @@ which prints UTF-8 names as they are. git still quotes a name holding a
 double quote, a backslash or a control character; such a name keeps its
 leading `"`, fails every pattern in the docs-only list, and is gated or
 refused. That is the safe direction: never strip the quotes to "fix" it.
+
+It is safe only for a test that exempts a matching path. A test that adds
+work for a matching path fails open on a quoted name: a prefix match of
+`crates/web/ui/` against the listed names missed
+`"crates/web/ui/src/a\"b.test.ts"` and skipped vitest and the npm check.
+For such a test, let git match the prefix with a pathspec
+(`git diff --cached --name-only -- crates/web/ui/`, the same `-- <dir>/` on
+`diff-tree` for `--head`) and test whether anything was printed.
 
 ## 3. `git diff-tree` prints nothing for a merge commit
 

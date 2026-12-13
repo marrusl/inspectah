@@ -746,6 +746,37 @@ case_quoted_docs() {
 }
 check "a docs path git must still quote is gated" case_quoted_docs
 
+# A quoted UI name starts with the quote, so a prefix match on the listed
+# names would miss it and skip vitest and the npm check.
+case_quoted_ui() {
+    new_repo; edit "$UI_DIR/src/a\"b.test.ts"; stage "$UI_DIR/src/a\"b.test.ts"
+    commit; want_gated "$VITEST_CI" "$VITEST_RUN"
+}
+check "a UI path git must still quote runs vitest" case_quoted_ui
+
+case_no_npm_quoted_ui() {
+    new_repo; edit "$UI_DIR/src/a\"b.test.ts"; stage "$UI_DIR/src/a\"b.test.ts"
+    run env PATH="$NO_NPM_PATH" git commit -q -m "test: commit"
+    want_refused && has "npm is not on PATH" && stub_empty
+}
+check "a quoted UI path with no npm on PATH is refused before the gates" case_no_npm_quoted_ui
+
+case_head_quoted_ui() {
+    new_repo; edit "$UI_DIR/src/a\"b.test.ts"; stage "$UI_DIR/src/a\"b.test.ts"
+    commit_no_verify "test: ui"
+    run .githooks/pre-commit --head
+    want_gated "$VITEST_CI" "$VITEST_RUN"
+}
+check "head mode runs vitest for a UI path git must still quote" case_head_quoted_ui
+
+case_head_no_npm_quoted_ui() {
+    new_repo; edit "$UI_DIR/src/a\"b.test.ts"; stage "$UI_DIR/src/a\"b.test.ts"
+    commit_no_verify "test: ui"
+    run env PATH="$NO_NPM_PATH" .githooks/pre-commit --head
+    want_refused && has "npm is not on PATH" && stub_empty
+}
+check "head mode refuses a quoted UI path with no npm on PATH" case_head_no_npm_quoted_ui
+
 case_head_unicode_docs() {
     new_repo; edit "docs/café.md"; stage "docs/café.md"; commit_no_verify "test: docs"
     run .githooks/pre-commit --head

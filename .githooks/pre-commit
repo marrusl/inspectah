@@ -68,7 +68,9 @@
 # Paths are listed with core.quotePath off, so a non-ASCII name such as
 # docs/café.md is matched as written. A name git must still quote (one
 # holding a double quote, a backslash or a control character) keeps its
-# quotes, fails the list, and so is gated or refused, never exempt.
+# quotes, fails the list, and so is gated or refused, never exempt. The UI
+# check adds a gate rather than exempting one, so it asks git with a
+# pathspec instead of matching the quoted name.
 #
 # EXIT: 0 passed or skipped; 1 for everything else: a refusal, a failed
 # gate, a usage error, and any non-zero status from gate 0's helper (which
@@ -202,12 +204,14 @@ fi
 
 # --- npm, for a commit that touches the UI ---
 
-ui_gated=
-case "
-$gated" in
-    *"
-$UI_DIR/"*) ui_gated=1 ;;
-esac
+# A pathspec, not a prefix match on $gated: git prints a name it must quote
+# with a leading double quote, so "crates/web/ui/a\"b.ts" would not match.
+if [ "$mode" = head ]; then
+    ui_changed=$(git_paths diff-tree -m -r --no-commit-id --name-only --no-renames --root HEAD -- "$UI_DIR/")
+else
+    ui_changed=$(git_paths diff --cached --name-only --no-renames -- "$UI_DIR/")
+fi
+ui_gated=$(non_docs_paths "$ui_changed")
 if [ -n "$ui_gated" ] && ! command -v npm >/dev/null 2>&1; then
     refuse "this commit changes $UI_DIR/ but npm is not on PATH, so the UI
 would be neither type-checked nor tested. Install Node.js (which provides npm;
