@@ -80,37 +80,12 @@ exit 0
 EOF
 chmod +x "$STUB_BIN/cargo"
 
-# --- stub vitest ---
-#
-# Installed at node_modules/.bin/vitest by the stub `npm ci` or by
-# install_vitest. Appends "vitest <args> cwd=<directory relative to the
-# repository> INSPECTAH_SKIP_UI=<value or unset>" to $STUB_LOG and writes
-# its arguments one per line to $STUB_LOG.vitest-args, so a case can check
-# argument boundaries the joined log line hides. With STUB_FAIL=vitest it
-# prints "stub vitest failed" and exits 1.
-VITEST_STUB="$WORK/vitest-stub"
-export VITEST_STUB
-cat > "$VITEST_STUB" <<'STUB'
-#!/usr/bin/env bash
-set -eu
-top=$(git rev-parse --show-toplevel)
-echo "vitest $* cwd=${PWD#"$top"/} INSPECTAH_SKIP_UI=${INSPECTAH_SKIP_UI-unset}" >> "$STUB_LOG"
-printf '%s\n' "$@" > "$STUB_LOG.vitest-args"
-if [ "${STUB_FAIL-}" = vitest ]; then
-    echo "stub vitest failed"
-    exit 1
-fi
-exit 0
-STUB
-chmod +x "$VITEST_STUB"
-
 # --- stub npm ---
 #
 # Appends "npm <args> cwd=<directory relative to the repository>
 # INSPECTAH_SKIP_UI=<value or unset>" to $STUB_LOG, then:
-#   npm ci                          installs the stub vitest at
-#                                   node_modules/.bin/vitest, as the real
-#                                   install would install vitest
+#   npm ci                          creates node_modules/.bin/vitest, as the
+#                                   real install would
 #   STUB_FAIL=vitest                `npm run test` exits 1 after printing
 #                                   "stub vitest failed"
 cat > "$STUB_BIN/npm" <<'STUB'
@@ -120,7 +95,8 @@ top=$(git rev-parse --show-toplevel)
 echo "npm $* cwd=${PWD#"$top"/} INSPECTAH_SKIP_UI=${INSPECTAH_SKIP_UI-unset}" >> "$STUB_LOG"
 if [ "$1" = ci ]; then
     mkdir -p node_modules/.bin
-    cp "$VITEST_STUB" node_modules/.bin/vitest
+    printf '#!/bin/sh\nexit 0\n' > node_modules/.bin/vitest
+    chmod +x node_modules/.bin/vitest
 fi
 if [ "$*" = "run test" ] && [ "${STUB_FAIL-}" = vitest ]; then
     echo "stub vitest failed"
@@ -398,80 +374,30 @@ check "a snapshot-only commit is gated" case_snapshot
 
 VITEST_CI="npm ci cwd=$UI_DIR"
 VITEST_RUN="npm run test cwd=$UI_DIR"
-VITEST_RELATED="vitest related --run --passWithNoTests"
-RELATED_LINE='pre-commit: vitest mode: related'
-FULL_LINE='pre-commit: vitest mode: full suite'
-
-# install_vitest: put the stub vitest in $R's node_modules, as an earlier
-# install would have.
-install_vitest() {
-    mkdir -p "$R/$UI_DIR/node_modules/.bin"
-    cp "$VITEST_STUB" "$R/$UI_DIR/node_modules/.bin/vitest"
-}
-
-# want_related_args <path...>: the last vitest call was `related` with
-# exactly these paths, each one argument.
-want_related_args() {
-    local want got
-    want=$(printf '%s\n' related --run --passWithNoTests "$@")
-    got=$(cat "$STUB_LOG.vitest-args" 2>/dev/null) || { report "vitest never ran"; return 1; }
-    [ "$got" = "$want" ] || report "vitest arguments are
-$got
-want
-$want"
-}
 
 # A fresh clone or worktree has no node_modules; the hook installs it
 # before running vitest.
 case_ui() {
     new_repo; edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
-    commit; want_gated "$VITEST_CI" "$VITEST_RELATED" && has "pre-commit: vitest ok (" \
-        && has "$RELATED_LINE" && want_related_args ./src/App.tsx
+    commit; want_gated "$VITEST_CI" "$VITEST_RUN" && has "pre-commit: vitest ok ("
 }
-check "a UI-only commit runs vitest on the related tests, installing first when node_modules is missing" case_ui
+check "a UI-only commit is gated, vitest included, installing first when node_modules is missing" case_ui
 
 case_ui_installed() {
-    new_repo; install_vitest
+    new_repo; mkdir -p "$R/$UI_DIR/node_modules/.bin"
+    printf '#!/bin/sh\nexit 0\n' > "$R/$UI_DIR/node_modules/.bin/vitest"
+    chmod +x "$R/$UI_DIR/node_modules/.bin/vitest"
     edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
-    commit; want_gated "$VITEST_RELATED" && want_related_args ./src/App.tsx
+    commit; want_gated "$VITEST_RUN"
 }
 check "a UI commit with node_modules installed runs vitest without npm ci" case_ui_installed
 
 case_ui_mixed() {
-    new_repo; edit crates/a/src/lib.rs; edit $UI_DIR/src/App.tsx
-    stage crates/a/src/lib.rs $UI_DIR/src/App.tsx
-    commit; want_gated "$VITEST_CI" "$VITEST_RELATED" && want_related_args ./src/App.tsx
+    new_repo; edit crates/a/src/lib.rs; edit $UI_DIR/e2e/a.spec.ts
+    stage crates/a/src/lib.rs $UI_DIR/e2e/a.spec.ts
+    commit; want_gated "$VITEST_CI" "$VITEST_RUN"
 }
-check "a commit touching code and the UI directory runs vitest" case_ui_mixed
-
-# Unit tests import e2e fixtures, so an e2e-only commit is not skipped: it
-# runs whatever tests relate to the e2e paths, often none.
-case_e2e_only() {
-    new_repo; edit $UI_DIR/e2e/a.spec.ts; edit $UI_DIR/e2e/fixtures/b.json
-    stage $UI_DIR/e2e/a.spec.ts $UI_DIR/e2e/fixtures/b.json
-    commit; want_gated "$VITEST_CI" "$VITEST_RELATED" \
-        && want_related_args ./e2e/a.spec.ts ./e2e/fixtures/b.json
-}
-check "an e2e-only commit runs vitest on the tests related to the e2e paths" case_e2e_only
-
-case_e2e_and_src() {
-    new_repo; edit $UI_DIR/e2e/a.spec.ts; edit $UI_DIR/src/App.tsx
-    stage $UI_DIR/e2e/a.spec.ts $UI_DIR/src/App.tsx
-    commit; want_gated "$VITEST_CI" "$VITEST_RELATED" \
-        && want_related_args ./e2e/a.spec.ts ./src/App.tsx
-}
-check "an e2e plus src commit runs vitest on both paths" case_e2e_and_src
-
-# A name with a space, a double quote or a leading dash reaches vitest as
-# one argument, unquoted, and never as an option.
-case_ui_odd_names() {
-    new_repo
-    edit "$UI_DIR/src/a b.tsx"; edit "$UI_DIR/src/a\"b.test.ts"; edit "$UI_DIR/-x.ts"
-    stage "$UI_DIR/src/a b.tsx" "$UI_DIR/src/a\"b.test.ts" "$UI_DIR/-x.ts"
-    commit; want_gated "$VITEST_CI" "$VITEST_RELATED" \
-        && want_related_args ./-x.ts "./src/a b.tsx" "./src/a\"b.test.ts"
-}
-check "UI names with a space, a quote or a leading dash each reach vitest as one path" case_ui_odd_names
+check "a commit touching any path under the UI directory runs vitest" case_ui_mixed
 
 case_vitest_fails() {
     new_repo; edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
@@ -479,67 +405,7 @@ case_vitest_fails() {
     want_exit 1 && has "pre-commit: vitest FAILED (" && has "stub vitest failed" \
         && has "UI unit tests failed" && lacks "all checks passed"
 }
-check "a failing related vitest run refuses the commit and prints its output" case_vitest_fails
-
-case_vitest_full_fails() {
-    new_repo; edit $UI_DIR/package.json; stage $UI_DIR/package.json
-    commit_env STUB_FAIL=vitest
-    want_exit 1 && has "pre-commit: vitest FAILED (" && has "stub vitest failed" \
-        && has "UI unit tests failed" && lacks "all checks passed"
-}
-check "a failing full vitest run refuses the commit and prints its output" case_vitest_full_fails
-
-# Paths that change test results without being imported by a test, so
-# `vitest related` cannot see them. Each alone runs the full suite.
-FULL_SUITE_TRIGGERS="package.json package-lock.json vite.config.ts vitest.config.mts
-tsconfig.json tsconfig.node.json src/tsconfig.app.json src/test-utils/x.ts
-src/api/__mocks__/client.ts"
-
-# want_full: accepted after the full suite, with the full mode line.
-want_full() {
-    want_gated "$@" "$VITEST_RUN" && has "$FULL_LINE" && lacks "$RELATED_LINE"
-}
-
-full_trigger() {
-    new_repo; install_vitest
-    edit "$UI_DIR/src/App.tsx"; edit "$UI_DIR/$TRIGGER"
-    stage "$UI_DIR/src/App.tsx" "$UI_DIR/$TRIGGER"
-    commit; want_full && has "$UI_DIR/$TRIGGER"
-}
-for TRIGGER in $FULL_SUITE_TRIGGERS; do
-    check "a commit changing $TRIGGER runs the full vitest suite" full_trigger
-done
-
-# Every setup file the real vitest config names runs the full suite, so the
-# hook's list cannot fall behind the config.
-SETUP_FILES=$(sed -n 's/.*setupFiles: *\[\(.*\)\].*/\1/p' "$REPO_ROOT/$UI_DIR/vite.config.ts" | tr -d '" ' | tr , ' ')
-case_setup_files_found() {
-    [ -n "$SETUP_FILES" ] || report "no setupFiles found in $UI_DIR/vite.config.ts"
-}
-check "the real vitest config names a setup file" case_setup_files_found
-for TRIGGER in $SETUP_FILES; do
-    check "a commit changing the setup file $TRIGGER runs the full vitest suite" full_trigger
-done
-
-# A deleted file has no importers left for `related` to find, and a rename
-# is a deletion under --no-renames.
-seed_ui_file() {
-    mkdir -p "$R/$UI_DIR/src"
-    echo "export const a = 1;" > "$R/$UI_DIR/src/gone.ts"
-    git -C "$R" add -- "$UI_DIR/src/gone.ts"
-    commit_no_verify "test: seed ui"
-}
-case_ui_deletion() {
-    new_repo; install_vitest; seed_ui_file
-    run git rm -q "$UI_DIR/src/gone.ts"; commit; want_full && has "deleted"
-}
-check "a commit deleting a UI file runs the full vitest suite" case_ui_deletion
-
-case_ui_rename() {
-    new_repo; install_vitest; seed_ui_file
-    run git mv "$UI_DIR/src/gone.ts" "$UI_DIR/src/moved.ts"; commit; want_full
-}
-check "a commit renaming a UI file runs the full vitest suite" case_ui_rename
+check "a failing vitest run refuses the commit and prints its output" case_vitest_fails
 
 case_no_npm_ui() {
     new_repo; edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
@@ -547,13 +413,6 @@ case_no_npm_ui() {
     want_refused && has "npm is not on PATH" && has "Node.js" && stub_empty
 }
 check "a UI commit with no npm on PATH is refused before the gates" case_no_npm_ui
-
-case_no_npm_e2e() {
-    new_repo; edit $UI_DIR/e2e/a.spec.ts; stage $UI_DIR/e2e/a.spec.ts
-    run env PATH="$NO_NPM_PATH" git commit -q -m "test: commit"
-    want_refused && has "npm is not on PATH" && stub_empty
-}
-check "an e2e-only commit with no npm on PATH is refused before the gates" case_no_npm_e2e
 
 case_no_npm_code() {
     new_repo; edit crates/a/src/lib.rs; stage crates/a/src/lib.rs
@@ -563,40 +422,12 @@ case_no_npm_code() {
 check "a code commit outside the UI directory needs no npm and runs no vitest" case_no_npm_code
 
 case_head_ui() {
-    new_repo; edit $UI_DIR/src/App.tsx; edit "$UI_DIR/src/a b.tsx"
-    stage $UI_DIR/src/App.tsx "$UI_DIR/src/a b.tsx"
+    new_repo; edit $UI_DIR/src/App.tsx; stage $UI_DIR/src/App.tsx
     commit_no_verify "test: ui"
     run .githooks/pre-commit --head
-    want_gated "$VITEST_CI" "$VITEST_RELATED" && has "$RELATED_LINE" \
-        && want_related_args ./src/App.tsx "./src/a b.tsx"
+    want_gated "$VITEST_CI" "$VITEST_RUN"
 }
-check "head mode runs vitest on the tests related to a UI commit" case_head_ui
-
-case_head_e2e_only() {
-    new_repo; edit $UI_DIR/e2e/a.spec.ts; stage $UI_DIR/e2e/a.spec.ts
-    commit_no_verify "test: e2e"
-    run .githooks/pre-commit --head
-    want_gated "$VITEST_CI" "$VITEST_RELATED" && want_related_args ./e2e/a.spec.ts
-}
-check "head mode runs vitest on the tests related to an e2e-only commit" case_head_e2e_only
-
-case_head_full() {
-    new_repo; install_vitest
-    edit $UI_DIR/src/App.tsx; edit $UI_DIR/package-lock.json
-    stage $UI_DIR/src/App.tsx $UI_DIR/package-lock.json
-    commit_no_verify "test: lockfile"
-    run .githooks/pre-commit --head
-    want_full
-}
-check "head mode runs the full vitest suite for a lockfile change" case_head_full
-
-case_head_deletion() {
-    new_repo; install_vitest; seed_ui_file
-    run git rm -q "$UI_DIR/src/gone.ts"; commit_no_verify "test: delete"
-    run .githooks/pre-commit --head
-    want_full
-}
-check "head mode runs the full vitest suite for a UI deletion" case_head_deletion
+check "head mode runs vitest for a UI commit" case_head_ui
 
 case_deletion() {
     new_repo; run git rm -q crates/a/tests/t.rs; commit; want_gated
@@ -919,7 +750,7 @@ check "a docs path git must still quote is gated" case_quoted_docs
 # names would miss it and skip vitest and the npm check.
 case_quoted_ui() {
     new_repo; edit "$UI_DIR/src/a\"b.test.ts"; stage "$UI_DIR/src/a\"b.test.ts"
-    commit; want_gated "$VITEST_CI" "$VITEST_RELATED" && want_related_args "./src/a\"b.test.ts"
+    commit; want_gated "$VITEST_CI" "$VITEST_RUN"
 }
 check "a UI path git must still quote runs vitest" case_quoted_ui
 
@@ -934,7 +765,7 @@ case_head_quoted_ui() {
     new_repo; edit "$UI_DIR/src/a\"b.test.ts"; stage "$UI_DIR/src/a\"b.test.ts"
     commit_no_verify "test: ui"
     run .githooks/pre-commit --head
-    want_gated "$VITEST_CI" "$VITEST_RELATED" && want_related_args "./src/a\"b.test.ts"
+    want_gated "$VITEST_CI" "$VITEST_RUN"
 }
 check "head mode runs vitest for a UI path git must still quote" case_head_quoted_ui
 
