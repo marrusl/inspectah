@@ -114,6 +114,10 @@ const DIST_INFO_SUFFIX: &str = ".dist-info";
 const GEM_SPECIFICATIONS: &str = "specifications";
 const GEMSPEC_SUFFIX: &str = ".gemspec";
 
+/// How `gem list` marks the version of a gem that ships with Ruby itself:
+/// `bundler (default: 2.4.19)`.
+const GEM_DEFAULT_VERSION_PREFIX: &str = "default:";
+
 /// Scan roots for non-RPM software.
 const SCAN_ROOTS: &[&str] = &["/opt", "/srv", "/usr/local", "/var/www"];
 
@@ -1890,8 +1894,9 @@ fn parse_gemfile_lock(content: &str) -> Vec<GemPackage> {
 
 /// Scan for system-installed gems via `gem list --local`.
 ///
-/// Only runs if the `gem` command is available. Filters out gems whose
-/// gemspec RPM owns, matched in `rpm_owned` as `rpm -qf` matches
+/// Only runs if the `gem` command is available. Leaves out default gems,
+/// which ship with Ruby ([`parse_gem_list_line`]), and filters out gems
+/// whose gemspec RPM owns, matched in `rpm_owned` as `rpm -qf` matches
 /// ([`OwnedPaths`]). Emits a single `NonRpmItem` with method
 /// `"gem system"` if any non-RPM gems are found.
 ///
@@ -1927,29 +1932,11 @@ fn scan_system_gems(
         return;
     }
 
-    let mut packages = Vec::new();
-    for line in result.stdout.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        // Format: "name (version1, version2)" — take the first version.
-        if let Some((name, rest)) = line.split_once(' ') {
-            let version = rest
-                .trim_start_matches('(')
-                .trim_end_matches(')')
-                .split(',')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            packages.push(LanguagePackage {
-                name: name.to_string(),
-                version,
-                pinned: false,
-            });
-        }
-    }
+    let mut packages: Vec<LanguagePackage> = result
+        .stdout
+        .lines()
+        .filter_map(parse_gem_list_line)
+        .collect();
 
     if packages.is_empty() {
         return;
@@ -1983,6 +1970,32 @@ fn scan_system_gems(
         rpm_filtered: true,
         ..Default::default()
     });
+}
+
+/// Parse one `gem list --local --no-details` line, `name (v1, v2, ...)`,
+/// into the gem and its first version that is not a default gem.
+///
+/// A default gem ships with Ruby itself, so `gem list` marks it
+/// `default: <version>` (`bundler (default: 2.4.19)`, or
+/// `json (2.6.3, default: 2.6.1)` when a newer copy was installed beside
+/// it). The image's Ruby brings its own, so a default version is never an
+/// install candidate, and its gemspec is not in the `specifications/`
+/// directory the ownership check reads. A gem whose only version is the
+/// default yields `None`.
+fn parse_gem_list_line(line: &str) -> Option<LanguagePackage> {
+    let (name, rest) = line.trim().split_once(' ')?;
+    let version = rest
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .split(',')
+        .map(str::trim)
+        .find(|v| !v.starts_with(GEM_DEFAULT_VERSION_PREFIX))?;
+    Some(LanguagePackage {
+        name: name.to_string(),
+        version: version.to_string(),
+        pinned: false,
+    })
 }
 
 /// Filter out gems whose gemspec RPM owns, by the paths in `rpm_owned`.
@@ -5088,6 +5101,48 @@ mod tests {
         );
         assert!(item.packages.iter().any(|p| p.name == "rake"));
         assert!(item.packages.iter().any(|p| p.name == "rspec"));
+    }
+
+    /// A default gem ships with Ruby: `gem list` prints its version as
+    /// `default: x`, alone or beside installed versions. Before review,
+    /// the probe kept `default: 2.4.19` as a version, which rendered as
+    /// `gem install bundler:default: 2.4.19`, two gem names to RubyGems.
+    /// A default version is never an install candidate, owned or not, and
+    /// a line keeps its first version that is not a default.
+    #[test]
+    fn system_gems_leave_out_default_gem_versions() {
+        let exec = MockExecutor::new()
+            .with_command("gem --version", ok("3.4.10\n"))
+            .with_command(
+                "gem list --local --no-details",
+                ok("bundler (default: 2.4.19)\n\
+                    psych (default: 5.0.1)\n\
+                    json (2.6.3, default: 2.6.1)\n\
+                    bigdecimal (default: 3.1.1, 3.0.0)\n\
+                    rake (13.1.0)\n"),
+            )
+            .with_command("gem environment gemdir", ok("/usr/share/gems\n"))
+            .with_dir("/usr/share/gems/specifications", vec![]);
+        // bundler's default gemspec is RPM-owned, psych's is not; the
+        // installed json copy is RPM-owned.
+        let owned = owned_set(&[
+            "/usr/share/gems/specifications",
+            "/usr/share/gems/specifications/default/bundler-2.4.19.gemspec",
+            "/usr/share/gems/specifications/json-2.6.3.gemspec",
+        ]);
+
+        let mut section = NonRpmSoftwareSection::default();
+        let mut warnings = Vec::new();
+        scan_system_gems(&exec, &mut section, &mut warnings, Some(&owned));
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        assert_eq!(section.items.len(), 1);
+        let found: Vec<(&str, &str)> = section.items[0]
+            .packages
+            .iter()
+            .map(|p| (p.name.as_str(), p.version.as_str()))
+            .collect();
+        assert_eq!(found, [("bigdecimal", "3.0.0"), ("rake", "13.1.0")]);
     }
 
     #[test]

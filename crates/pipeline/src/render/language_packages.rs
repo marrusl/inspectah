@@ -200,6 +200,17 @@ fn contains_unsafe_chars(s: &str) -> bool {
     s.contains('\'') || s.contains(LINE_TERMINATORS)
 }
 
+/// Returns true if `version` is a plain RubyGems version, one
+/// `gem install name:version` passes as a single argument: a digit, then
+/// only ASCII letters, digits, `.` and `-` (`2.4.19`, `1.0.0.pre1`,
+/// `1.0.0-rc1`).
+fn is_plain_gem_version(version: &str) -> bool {
+    version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
 /// Sanitize a value for display in Containerfile comments.
 ///
 /// Doubles single quotes, then applies [`escape_comment_text`].
@@ -595,8 +606,29 @@ fn render_gem_item(item: &NonRpmItem) -> Vec<String> {
     // the export does not have. They render a commented `gem install`
     // list instead, as system pip renders `pip install`, and never an
     // active instruction.
+    //
+    // A version that is not a plain gem version (`default: 2.4.19`, as an
+    // older collector stored a default gem's) would split into
+    // more than one argument, so that entry is named in an advisory and
+    // left out of the install list.
     if item.method == METHOD_GEM_SYSTEM {
-        let pkgs = pinned_package_list(item, GEM_VERSION_SEPARATOR);
+        let (installable, refused): (Vec<_>, Vec<_>) = item
+            .packages
+            .iter()
+            .partition(|p| p.version.is_empty() || is_plain_gem_version(&p.version));
+        let pkgs = sanitize_for_comment(
+            &installable
+                .iter()
+                .map(|p| {
+                    if p.version.is_empty() {
+                        p.name.clone()
+                    } else {
+                        format!("{}{GEM_VERSION_SEPARATOR}{}", p.name, p.version)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
         let fidelity = if item.rpm_filtered {
             "detected via gem list, RPM-filtered"
         } else {
@@ -604,10 +636,17 @@ fn render_gem_item(item: &NonRpmItem) -> Vec<String> {
         };
         lines.push(format!("# gem packages: system ({fidelity})"));
         lines.push("# Uncomment after verifying package list is complete:".into());
-        if pkgs.is_empty() {
-            lines.push("# RUN gem install <packages>".into());
-        } else {
+        if !pkgs.is_empty() {
             lines.push(format!("# RUN gem install {pkgs}"));
+        } else if refused.is_empty() {
+            lines.push("# RUN gem install <packages>".into());
+        }
+        for p in refused {
+            lines.push(format!(
+                "# Not in the install list, version is not a plain gem version: {} ({})",
+                sanitize_for_comment(&p.name),
+                sanitize_for_comment(&p.version)
+            ));
         }
         return lines;
     }
@@ -2038,6 +2077,74 @@ mod tests {
                 active_lines(&output).is_empty(),
                 "{confidence}: a system gem block emits no active instruction: {output}"
             );
+        }
+    }
+
+    /// A system gem whose version is not a plain gem version never reaches
+    /// the install line. Before review, `bundler (default: 2.4.19)`
+    /// collected as version `default: 2.4.19` and rendered
+    /// `# RUN gem install bundler:default: 2.4.19`, which RubyGems reads
+    /// as two gem names. Such an entry renders as an advisory instead.
+    #[test]
+    fn system_gem_with_a_version_that_is_not_plain_renders_as_an_advisory() {
+        let gem = |name: &str, version: &str| LanguagePackage {
+            name: name.into(),
+            version: version.into(),
+            pinned: false,
+        };
+        let cases = [
+            (
+                vec![gem("rake", "13.0.6"), gem("bundler", "default: 2.4.19")],
+                Some("# RUN gem install rake:13.0.6"),
+            ),
+            (
+                vec![
+                    gem("bundler", "default: 2.4.19"),
+                    gem("json", "2.6.3, 2.6.1"),
+                ],
+                None,
+            ),
+        ];
+        for (packages, install_line) in cases {
+            let refused: Vec<LanguagePackage> = packages
+                .iter()
+                .filter(|p| p.name != "rake")
+                .cloned()
+                .collect();
+            let item = NonRpmItem {
+                path: "usr/share/gems".into(),
+                name: "system-gems".into(),
+                method: METHOD_GEM_SYSTEM.into(),
+                confidence: MEDIUM_CONFIDENCE.into(),
+                disposition: Disposition::included(),
+                packages,
+                rpm_filtered: true,
+                ..Default::default()
+            };
+            let snap = test_snap(vec![item], &["rubygems"]);
+            let lines = language_package_lines(&snap);
+            let output = lines.join("\n");
+
+            let install: Vec<&String> = lines
+                .iter()
+                .filter(|l| l.starts_with("# RUN gem install"))
+                .collect();
+            assert_eq!(
+                install.first().map(|l| l.as_str()),
+                install_line,
+                "{output}"
+            );
+            assert!(install.len() <= 1, "{output}");
+            for p in refused {
+                assert!(
+                    output.contains(&format!(
+                        "# Not in the install list, version is not a plain gem version: {} ({})",
+                        p.name, p.version
+                    )),
+                    "{}: {output}",
+                    p.name
+                );
+            }
         }
     }
 
