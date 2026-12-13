@@ -199,6 +199,18 @@ fn hidden_characters_note(words: &[String]) -> String {
 /// spaces and tabs outside single and double quotes, with `\` outside
 /// single quotes escaping the next character, so a quoted path with a
 /// space is one word, written with its quotes as the line has it.
+///
+/// **That is the whole grammar it reads, and it is less than a
+/// Containerfile's.** It does not know heredocs: given
+/// `COPY <<EOF /payload`, a body line and `EOF`, it would take the body
+/// as instructions and put a note inside it, changing what is copied.
+/// It also takes each element as at most one instruction: an element
+/// holding two, on separate lines with no continuation, gets one note
+/// for both. No renderer emits either today. A renderer that starts to
+/// emit a heredoc, or several instructions in one element, extends this
+/// grouping first. Debug builds assert that no instruction holds a
+/// heredoc marker (see [`heredoc_marker`]), so a test that renders the
+/// new branch finds it.
 pub(crate) fn instructions_with_hidden_characters<S: AsRef<str>>(
     lines: &[S],
 ) -> Vec<(usize, Vec<String>)> {
@@ -229,6 +241,11 @@ pub(crate) fn instructions_with_hidden_characters<S: AsRef<str>>(
 /// The instruction at `start` with its words that hold a character
 /// [`needs_escape`] lists, or `None` when it has none.
 fn affected_words((start, text): (usize, String)) -> Option<(usize, Vec<String>)> {
+    debug_assert!(
+        heredoc_marker(&text).is_none(),
+        "a rendered Containerfile instruction opens a heredoc, which the \
+         hidden-character grouping does not read; extend it first: {text:?}"
+    );
     let mut words: Vec<String> = Vec::new();
     for word in shell_words(&text) {
         if word.chars().any(needs_escape) && !words.iter().any(|w| w == word) {
@@ -236,6 +253,18 @@ fn affected_words((start, text): (usize, String)) -> Option<(usize, Vec<String>)
         }
     }
     (!words.is_empty()).then_some((start, words))
+}
+
+/// The first word of an instruction's `text` that opens a heredoc, as
+/// BuildKit reads one: an unquoted word of optional digits, then `<<`.
+///
+/// Words keep their quotes, as BuildKit's heredoc scan does (raw quotes),
+/// so a quoted `'<<none>>'`, the SELinux "no label" type, is not one.
+fn heredoc_marker(text: &str) -> Option<&str> {
+    shell_words(text).into_iter().find(|word| {
+        word.trim_start_matches(|c: char| c.is_ascii_digit())
+            .starts_with("<<")
+    })
 }
 
 /// `text` split into words on spaces and tabs outside quotes, each word
@@ -496,6 +525,31 @@ mod tests {
         for (lines, expected) in cases {
             assert_eq!(note_hidden_characters(lines), *expected, "{lines:?}");
         }
+    }
+
+    /// An unquoted word opening with `<<`, after optional digits, is a
+    /// heredoc marker; a quoted one, or `<<` inside a word, is not.
+    #[test]
+    fn heredoc_markers_are_found_unquoted_only() {
+        let cases = [
+            ("COPY <<EOF /payload", Some("<<EOF")),
+            ("RUN <<-EOT bash", Some("<<-EOT")),
+            ("RUN cat 3<<'X'", Some("3<<'X'")),
+            ("RUN semanage fcontext -a -t '<<none>>' '/x'", None),
+            ("RUN echo \"<<a\"", None),
+            ("RUN a<<b", None),
+            ("RUN dnf install -y vim", None),
+        ];
+        for (text, marker) in cases {
+            assert_eq!(heredoc_marker(text), marker, "{text:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "opens a heredoc")]
+    #[cfg(debug_assertions)]
+    fn the_grouping_refuses_a_heredoc_in_debug_builds() {
+        note_hidden_characters(&["COPY <<EOF /payload", "x", "EOF"]);
     }
 
     #[test]

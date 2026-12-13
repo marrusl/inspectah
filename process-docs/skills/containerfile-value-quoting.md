@@ -95,6 +95,14 @@ quotes included. The instruction is byte for byte what the renderer
 wrote. `finish_scan` adds a matching scan warning from
 `containerfile::hidden_character_warnings()`, so the operator sees it
 outside the file. `hidden_characters_test.rs` checks both, per field.
+The grouping reads a subset of Containerfile grammar: an instruction is
+one element plus its `\` continuation lines, and words split outside
+quotes. It does not know heredocs and takes an element as at most one
+instruction. No renderer emits a heredoc or several instructions in one
+element today; one that starts to must extend
+`instructions_with_hidden_characters()` first, or a note can land inside
+a heredoc body and change what is copied. Debug builds assert that no
+instruction holds an unquoted `<<` word.
 Only the Containerfile join does this. tmpfiles.d values are
 ASCII-proved, but two kickstart lines are not and get no note: the
 `/etc/hosts` `printf` lines in `kickstart-suggestion.ks` and the
