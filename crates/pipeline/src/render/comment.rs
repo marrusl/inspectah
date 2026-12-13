@@ -189,6 +189,21 @@ fn hidden_characters_note(words: &[String]) -> String {
     format!("{HIDDEN_CHARACTERS_NOTE}{}", escaped.join(" "))
 }
 
+/// The note to put above a kickstart line whose host `value` holds a
+/// character [`needs_escape`] lists, naming the value escaped, or `None`
+/// when it has none.
+///
+/// The same note as above a Containerfile instruction, for a line the
+/// renderer builds from one value it already holds, so it needs no
+/// grouping: the `/etc/hosts` `printf` lines and the `sshkey` lines. The
+/// line itself is written unchanged.
+pub(crate) fn hidden_characters_note_for(value: &str) -> Option<String> {
+    value
+        .chars()
+        .any(needs_escape)
+        .then(|| hidden_characters_note(&[value.to_string()]))
+}
+
 /// Each instruction in a Containerfile's `lines` that holds a character
 /// [`needs_escape`] lists: the index of its first element, and its
 /// affected words as they stand in it, in order and without repeats.

@@ -9,7 +9,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::comment::needs_escape;
+use super::comment::{hidden_characters_note_for, needs_escape};
 use super::fleet_notices::AccountComment;
 use super::language_packages::sanitize_for_comment;
 use super::ownership::{AccountPlan, Namespace, base_holds, base_ships_package, created_elsewhere};
@@ -1020,7 +1020,10 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
         let keys = ssh_keys(u);
         for key in &keys {
             match double_quoted_word_refusal(key) {
-                None => lines.push(format!("sshkey --username={name} \"{key}\"")),
+                None => {
+                    lines.extend(hidden_characters_note_for(key));
+                    lines.push(format!("sshkey --username={name} \"{key}\""));
+                }
                 Some(why) => lines.push(format!(
                     "# FIXME: SSH key for user {name} not written: the key {why}: {}",
                     sanitize_for_comment(key)

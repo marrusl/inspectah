@@ -2,6 +2,7 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 
+use super::comment::hidden_characters_note_for;
 use super::language_packages::sanitize_for_comment;
 use super::safety::{BareWord, has_line_break_or_non_tab_control, single_quote};
 
@@ -115,6 +116,7 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
                         sanitize_for_comment(h)
                     ));
                 } else {
+                    lines.extend(hidden_characters_note_for(h));
                     lines.push(format!("printf '%s\\n' {} >> /etc/hosts", single_quote(h)));
                 }
             }

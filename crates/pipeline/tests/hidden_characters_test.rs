@@ -15,7 +15,8 @@
 //! and no comment line holds the raw character. Values that need a joiner
 //! get no note. The text surfaces escape the same characters: the
 //! Markdown audit report and the HTML report's visible text in `\u{...}`
-//! form, a config diff keeping its lines.
+//! form, a config diff keeping its lines. The kickstart `/etc/hosts` and
+//! `sshkey` lines get the same note as an instruction.
 
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -24,6 +25,7 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
 };
+use inspectah_core::types::network::NetworkSection;
 use inspectah_core::types::nonrpm::{
     NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
 };
@@ -34,8 +36,11 @@ use inspectah_core::types::warnings::Warning;
 use inspectah_core::util::METHOD_PYTHON_VENV;
 use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::containerfile::{hidden_character_warnings, render_containerfile};
+use inspectah_pipeline::render::kickstart::render_kickstart;
 use inspectah_pipeline::render::report::render_report;
-use inspectah_pipeline::render::users::render_blueprint_toml;
+use inspectah_pipeline::render::users::{
+    render_blueprint_toml, render_kickstart as render_users_kickstart,
+};
 
 /// The start of the note the renderer writes above an affected
 /// instruction.
@@ -538,4 +543,82 @@ fn the_blueprint_escapes_hidden_characters_losslessly() {
         assert!(toml_text.contains(&key), "{text:?}: changed\n{toml_text}");
         assert_eq!(blueprint_key(&toml_text), key, "{text:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Kickstart lines
+// ---------------------------------------------------------------------------
+
+fn with_hosts_line(line: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.network = Some(NetworkSection {
+        hosts_additions: vec![line.into()],
+        ..Default::default()
+    });
+    snap
+}
+
+/// A kickstart line carrying a host value, and how it is rendered.
+struct KickstartRow {
+    field: &'static str,
+    /// The rendered file with `v` in the field.
+    render: fn(&str) -> String,
+    /// The line as the raw value gives it.
+    line: fn(&str) -> String,
+}
+
+const KICKSTART_ROWS: &[KickstartRow] = &[
+    KickstartRow {
+        field: "/etc/hosts line in the suggestion's %post",
+        render: |v| render_kickstart(&with_hosts_line(&format!("10.0.0.5 db{v}.example"))),
+        line: |v| format!("printf '%s\\n' '10.0.0.5 db{v}.example' >> /etc/hosts"),
+    },
+    KickstartRow {
+        field: "sshkey line in the users kickstart",
+        render: |v| {
+            render_users_kickstart(&with_ssh_key(&format!("ssh-ed25519 AAAA alice{v}@host")))
+        },
+        line: |v| format!("sshkey --username=alice \"ssh-ed25519 AAAA alice{v}@host\""),
+    },
+];
+
+/// A kickstart line holding a hidden character is written as it is,
+/// under one note naming the value escaped; a plain or joiner value gets
+/// no note.
+#[test]
+fn a_kickstart_line_with_hidden_characters_is_kept_and_noted() {
+    let mut failures = Vec::new();
+    for row in KICKSTART_ROWS {
+        for &c in HIDDEN {
+            let v = c.to_string();
+            let output = (row.render)(&v);
+            let lines: Vec<&str> = output.split('\n').collect();
+            let expected = (row.line)(&v);
+            let Some(at) = lines.iter().position(|l| *l == expected) else {
+                failures.push(format!("{} ({c:?}): no {expected:?}\n{output}", row.field));
+                continue;
+            };
+            let note = at.checked_sub(1).map(|i| lines[i]).unwrap_or_default();
+            let escaped = c.escape_unicode().to_string();
+            if !note.starts_with(NOTE) || !note.contains(&escaped) {
+                failures.push(format!(
+                    "{} ({c:?}): the line above is not a note naming {escaped:?}: {note:?}",
+                    row.field
+                ));
+            }
+            if lines.iter().filter(|l| l.starts_with(NOTE)).count() != 1 {
+                failures.push(format!("{} ({c:?}): not one note\n{output}", row.field));
+            }
+        }
+        for v in std::iter::once("").chain(JOINER_TEXTS.iter().copied()) {
+            let output = (row.render)(v);
+            if !output.split('\n').any(|l| l == (row.line)(v)) {
+                failures.push(format!("{} ({v:?}): line missing\n{output}", row.field));
+            }
+            if output.contains(NOTE) {
+                failures.push(format!("{} ({v:?}): a note\n{output}", row.field));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

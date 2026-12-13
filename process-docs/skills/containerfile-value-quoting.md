@@ -103,10 +103,12 @@ element today; one that starts to must extend
 `instructions_with_hidden_characters()` first, or a note can land inside
 a heredoc body and change what is copied. Debug builds assert that no
 instruction holds an unquoted `<<` word.
-Only the Containerfile join does this. tmpfiles.d values are
-ASCII-proved, but two kickstart lines are not and get no note: the
-`/etc/hosts` `printf` lines in `kickstart-suggestion.ks` and the
-`sshkey` lines in `inspectah-users.ks`.
+tmpfiles.d values are ASCII-proved. The two kickstart lines that carry
+an unproved host value, the `/etc/hosts` `printf` lines in
+`kickstart-suggestion.ks` and the `sshkey` lines in `inspectah-users.ks`,
+get the same note from `hidden_characters_note_for()`, pushed by the
+site directly above the line, since each line is built from one value
+and needs no grouping. `hidden_characters_test.rs` checks both.
 
 Per-site escaping was the rule until 2026-11-10 and it kept failing: a
 sweep after the `# Omitted:` fix found raw values in more than twenty
