@@ -1,9 +1,10 @@
 # RPM Ownership: Path Proof vs Name Heuristic
 
-When filtering pip packages to exclude RPM-managed ones, use `rpm -qf
-<dist-info-path>` to prove the RPM database actually owns that specific
-path. Do NOT use the `python3-<normalized-name>` name heuristic against
-`RpmState.installed_packages`.
+When filtering pip packages to exclude RPM-managed ones, look the
+specific dist-info path up in the RPM file list (the owned set, below) to
+prove the RPM database owns it. Do NOT use the `python3-<normalized-name>`
+name heuristic against `RpmState.installed_packages`. System gems follow
+the same rule by their gemspec path.
 
 ## Why
 
@@ -17,13 +18,14 @@ specific detected `dist-info` path.
 
 `RpmState.owned_paths` is filtered to `/etc` during construction (for
 config file detection). It cannot answer ownership questions for paths
-under `/opt`, `/srv`, `/usr/local`, or system site-packages. Use
-`rpm -qf` via the executor for a single path, knowing that its failure
-does not mean "not owned" (below); a walk uses the owned set instead.
+under `/opt`, `/srv`, `/usr/local`, or system site-packages. Read the
+owned set instead, for a single path as for a walk: a failed `rpm -qf`
+does not mean "not owned" (below).
 
 ## Where this applies
 
-- `crates/collect/src/inspectors/nonrpm.rs` — pip RPM filtering
+- `crates/collect/src/inspectors/nonrpm.rs`: the system pip
+  (dist-info) and system gem (gemspec) probes (owned set, below)
 - `crates/collect/src/inspectors/nonrpm.rs`: the `--include-unmanaged`
   walk of `/opt`, `/srv` and `/usr/local` (owned set, below)
 - `crates/collect/src/inspectors/nonrpm.rs`: the always-on ELF walk
@@ -34,7 +36,7 @@ does not mean "not owned" (below); a walk uses the owned set instead.
 The ELF walk visits every file under its roots, so a per-file `rpm -qf`
 would cost a process per file. It builds the full owned set once with
 `rpm_ownership::try_build_rpm_owned_set` (one `rpm` call) in `inspect()`
-and passes it down. Its rules:
+and passes it down; the pip and gem probes share that one set. Its rules:
 
 - **Check before any read.** The ownership test runs before the magic
   check, so an RPM-owned file is never opened, and `readelf` and
@@ -100,7 +102,12 @@ and passes it down. Its rules:
   The test is "empty", not "lacks `/`": the set normalizes `/` to an
   empty string and drops it. The ELF walk and both unmanaged walks
   (`/opt`, `/srv`, `/usr/local`, and `/usr`) skip themselves with a
-  warning when ownership is unknown. The storage inspector keeps
+  warning when ownership is unknown, and so do the system pip and gem
+  probes: they emit no item, so no package reads as installed with pip
+  or gem, and warn only when they found something to classify (a
+  site-packages directory with dist-info entries, a non-empty
+  `gem list`). Marking the packages "ownership unknown" instead would
+  still put every RPM-installed package in the non-RPM inventory. The storage inspector keeps
   going with an empty set, since "unbacked" is the safe verdict for one
   host's `/var` directories, and warns that RPM ownership was not checked.
 
@@ -115,11 +122,15 @@ unowned file, and does exactly the same when it cannot open the rpmdb:
 prints the not-owned message for any NULL iterator (upstream
 `lib/query.cc`, `RPMQV_PATH`). Parsing the message does not separate the
 two. `rpm --query --all` returns 1 on the same failure, so the owned set
-does. That is why the unmanaged walk of `/opt`, `/srv` and `/usr/local`
-reads the owned set, not `rpm -qf` per file. For an entry under those
-roots the set answers as `rpm -qf` does on both of its rules: file state
-(normal or net shared only) and directory identity plus name, through
-the same `OwnedPaths` as the ELF walk. Unlike the ELF walk it never
+does. That is why the unmanaged walk of `/opt`, `/srv` and `/usr/local`,
+and the pip and gem probes, read the owned set, not `rpm -qf` per path.
+For an entry under those roots, a site-packages directory or the gem
+`specifications` directory, the set answers as `rpm -qf` does on both of
+its rules: file state (normal or net shared, or a missing state array,
+treated as normal) and directory identity plus name, through the same
+`OwnedPaths` as the ELF walk. So a dist-info reached as
+`/usr/lib64/python3.9/...`, with that directory a link to the
+`/usr/lib/python3.9` RPM recorded, still matches. Unlike the ELF walk it never
 resolves the entry's own name, because it carries links as links: a
 link someone made to a packaged file is not packaged. Where it still
 differs from `rpm -qf`: the ELF walk's uncovered case above, and a path
@@ -142,4 +153,4 @@ The inspector does not read ownership from `RpmState` because its
 `owned_paths` holds only `/etc` (above). That is the whole reason behind
 the old "deliberately do NOT call any rpm_state methods" comment; no
 layering rule keeps the inspector from asking `rpm` through the executor,
-and its pip, gem and unmanaged probes already do.
+and its ELF, pip, gem and unmanaged probes all read the owned set that way.
