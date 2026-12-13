@@ -46,15 +46,16 @@ its harness setup in a private team repository.
 ```bash
 git clone https://github.com/marrusl/inspectah.git
 cd inspectah
-git config core.hooksPath .githooks
+scripts/setup-dev.sh
 cargo build
 ```
 
-`git config core.hooksPath .githooks` is once per clone. Git only runs
-hooks from `.git/hooks`, which is not tracked, so the committed
-`.githooks/` directory does nothing until this setting points at it.
-Skip it and nothing warns you; your commits go unchecked until a
-reviewer notices.
+`scripts/setup-dev.sh` is once per clone. It sets `core.hooksPath` to
+`.githooks` in the clone's local config and prints what it did; running
+it again changes nothing. Git only runs hooks from `.git/hooks`, which
+is not tracked, so the committed `.githooks/` directory does nothing
+until that setting points at it. Skip it and nothing warns you; your
+commits go unchecked until a reviewer notices.
 
 The first `cargo build` compiles the six crates in dependency order
 and, through `crates/web/build.rs`, runs `npm ci` and `npm run build`
@@ -237,13 +238,17 @@ file, renames one, or changes a `.snap` file, a fixture under
    the check that no Rust source under `crates/` reads a docs-only path,
    then `cargo fmt --check`,
    `cargo clippy --workspace --all-targets -- -D clippy::all`, and
-   `cargo test --workspace`. Each prints one line, such as
+   `cargo test --workspace`. When the commit changes a path under
+   `crates/web/ui/`, a fifth gate, `vitest`, runs the full web UI unit
+   suite (`npm run test` in `crates/web/ui`) after the cargo gates. If
+   `crates/web/ui/node_modules/.bin/vitest` is missing, the gate runs
+   `npm ci` first. Each gate prints one line, such as
    `pre-commit: clippy ok (41 s)`. The first to fail prints its output
    and blocks the commit.
 3. Repeats the refusal in step 1, and also refuses if the index changed
    while the gates ran.
 
-Four things follow.
+Five things follow.
 
 - **The gates test your commit, except for ignored files outside
   `crates/**/*.rs` and `crates/**/Cargo.toml`.** They run on the files
@@ -260,8 +265,12 @@ Four things follow.
 - **`INSPECTAH_SKIP_UI` has no effect on the hook.** The hook unsets it,
   so the gates never embed a stale `crates/web/ui/dist/`. A commit that
   changes the web UI runs `tsc && vite build` through
-  `crates/web/build.rs` inside the gates. Vitest and Playwright run only
-  in CI.
+  `crates/web/build.rs` inside the gates, and the `vitest` gate then
+  runs the UI unit suite. Playwright runs only in CI.
+- **A commit that changes `crates/web/ui/` is refused when `npm` is not
+  on your PATH.** Without it the UI would be neither type-checked nor
+  tested. Install Node.js (the version CI uses is in
+  `.github/workflows/rust-ci.yml`) and retry.
 - **The hook exists only if you installed it**, and
   `git commit --no-verify` bypasses it. Use `--no-verify` as a last
   resort only.

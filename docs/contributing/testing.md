@@ -41,12 +41,12 @@ whatever row it matches.
 | Format | `cargo fmt --check` | Formatting drift | Only on the trigger below | Yes, blocks (as `cargo fmt --all -- --check`) | Every PR that adds, copies, modifies, or renames a `.rs` file (build scripts included), a `Cargo.toml`, or `Cargo.lock`. A manifest-only or lockfile-only PR is in scope |
 | Clippy | `cargo clippy --workspace --all-targets -- -D clippy::all` | Lint in every target, tests included, and compile errors. When the web crate's build script reruns, a TypeScript error surfaces here too, as `npm run build failed` from `crates/web/build.rs` | Only on the trigger below | Yes, blocks | Same as Format |
 | Rust tests | `cargo test --workspace` | Unit and integration tests, insta snapshots, every tarball under `testdata/` loading at the current schema, the e2e fixture JSON structure, and a refine server driven over HTTP on an ephemeral port | Only on the trigger below | Yes, blocks | Same as Format, plus any change under `testdata/` |
-| Vitest | `npm run test` | Web UI unit tests, in jsdom | Never | Yes, blocks | Every PR that touches `crates/web/ui/`, and every PR that changes a web DTO or handler under `crates/web/src/`, because the hook does not run them |
+| Vitest | `npm run test` | Web UI unit tests, in jsdom | Only when the commit changes a path under `crates/web/ui/`. It runs the full suite, after the cargo gates, and refuses the commit when `npm` is not on PATH | Yes, blocks | Every PR that touches `crates/web/ui/`, and every PR that changes a web DTO or handler under `crates/web/src/`, because the hook runs vitest only for commits under `crates/web/ui/` |
 | Type check and bundle | `npm run build`, which is `tsc && vite build` | TypeScript errors under `crates/web/ui/src/` | Indirectly: `crates/web/build.rs` runs it inside the clippy and test gates when the UI source or build files changed since the last build. Any commit that changes those files gets it, a frontend-only commit included | Indirectly, the same way, inside the clippy, test, and build steps. There is no separate step | Same as Vitest |
 | Playwright e2e | `npm run test:e2e` | The UI in a real Chromium against a mocked API, plus one spec against a real refine server when one answers on `127.0.0.1:8642` | Never | Yes, blocks. One test is marked `test.fixme` and reported as skipped, with its reason in the spec | Same as Vitest. Report the skipped count separately from the passed count, every time |
 
 **The hook's trigger.** `.githooks/pre-commit` runs the three Rust
-gates on every commit that adds, changes, deletes or renames a path
+gates, plus vitest when a path under `crates/web/ui/` changed, on every commit that adds, changes, deletes or renames a path
 outside the docs-only list in `.githooks/docs-only-paths`: `docs/`,
 `process-docs/`, `.github/`, `packaging/`, `.copr/`, top-level `*.md`
 files and `LICENSE`. A commit whose every path is on that list skips the gates and is never refused for other files. For any
@@ -57,6 +57,15 @@ the content being committed. Other ignored files are not checked. It prints one 
 and unsets `INSPECTAH_SKIP_UI`. Before any of this it always checks
 staged tarballs for preserved sensitive content; see the developer
 guide, § Fixture tarballs are local-only.
+
+**The vitest gate.** When the commit changes a path under
+`crates/web/ui/`, the hook runs the full suite (`npm run test` in
+`crates/web/ui`) after the cargo gates, and prints a `vitest` line. If
+`node_modules/.bin/vitest` is missing, it runs `npm ci` first. It
+refuses the commit before any gate when `npm` is not on PATH. It runs
+the whole suite, not only the tests related to the change, because
+vitest's related-test selection misses the guard tests that read the
+source tree through `import.meta.glob`.
 
 **CI's trigger.** Every pull request to `main` runs the full job. Direct
 pushes to `main` run it only when a listed path changes; a docs-only
@@ -162,8 +171,11 @@ rather than the screen alone. Stop the server with Ctrl-C.
 
 ### The hook
 
-- **A passing hook says nothing about vitest or Playwright.** It runs
-  the Rust gates only, and `tsc` only through `crates/web/build.rs`.
+- **A passing hook says nothing about Playwright, and says nothing
+  about vitest for a commit outside `crates/web/ui/`.** It runs
+  vitest only when the commit changes a path under that directory, so
+  a change to a web DTO or handler under `crates/web/src/` is not
+  covered. It runs `tsc` only through `crates/web/build.rs`.
 - **A docs-only commit skips the gates on trust.** That is safe only
   while no build input reads a path on the docs-only list.
   `scripts/tests/docs-only-paths-test.sh` checks every Rust source under
@@ -172,8 +184,8 @@ rather than the screen alone. Stop the server with Ctrl-C.
   read from the environment or a file, or a read by a non-Rust build
   input such as the web UI's sources and config.
 - **The hook exists only if you installed it** with
-  `git config core.hooksPath .githooks`, and `git commit --no-verify`
-  bypasses it.
+  `scripts/setup-dev.sh`, which sets `core.hooksPath` to `.githooks`,
+  and `git commit --no-verify` bypasses it.
 
 ### CI
 
@@ -252,8 +264,8 @@ rather than the screen alone. Stop the server with Ctrl-C.
   only for being a string.
 - **Playwright is the only gate that runs UI code in a real browser.**
   `cargo test` runs no browser code and vitest runs in jsdom, and the
-  hook runs neither vitest nor Playwright, so a browser regression
-  surfaces in CI first.
+  hook never runs Playwright, so a browser regression surfaces in CI
+  first.
 - **The type check is narrower than "tsc".** `tsconfig.json` includes
   `src` only, so nothing under `crates/web/ui/e2e/` is ever type-checked:
   Playwright transpiles without checking and vitest excludes `e2e/`.
