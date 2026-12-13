@@ -2393,6 +2393,11 @@ pub fn scan_unmanaged_files(
     // owned set every file under /usr would read as unmanaged, so the walk
     // is skipped instead.
     let usr_entries = match crate::rpm_ownership::try_build_rpm_owned_set(exec) {
+        // The walk reads the filesystem itself, not through `exec`, so it
+        // runs only on a /usr that `exec` can list. On a host the two
+        // agree; an executor that presents no /usr, as a test mock does,
+        // does not send the walk to the machine's own /usr.
+        Some(_) if exec.read_dir(&Path::new(HOST_FS_ROOT).join("usr")).is_err() => Vec::new(),
         Some(rpm_owned) => walk_usr_for_unmanaged(
             Path::new(HOST_FS_ROOT),
             &rpm_owned,
