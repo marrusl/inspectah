@@ -533,7 +533,14 @@ a `not run:` stderr, the rpm inspector's failure carries that text, and
 the scan adds one `rpm_database_missing` warning. An unreadable answer
 blocks because a scan must not write to the host, and an rpm with no
 usable `%_dbpath` has nothing to read. When `rpm --eval` itself fails,
-nothing is blocked: there is no rpm to write with. An rpm or dnf call
+the guard passes everything through, because that normally means there
+is no usable rpm. One known gap, derived from rpm 4.19.1.1 source and
+not tested: a `%_dbpath` macro whose expansion errors (for example
+`/var/lib/rpm%{error:bad}`) makes `--eval` fail, yet `rpmExpand()` in
+`rpmio/macro.c` ignores the expansion status when `rpmio/rpmfileutil.c`
+builds the database path, and `lib/backend/sqlite.c` retries a missing
+database with CREATE. So a broken macro config could still let rpm
+create a database while the guard passes the call through. An rpm or dnf call
 added later is covered without touching the guard. Another program that
 opens the database through librpm (a Python script importing `rpm`,
 likely `subscription-manager`; not measured) is not, and would need
