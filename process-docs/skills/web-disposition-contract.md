@@ -510,6 +510,15 @@ an operator sees them.
   with it, so a name shared with another path never reaches the other
   item. Sending one row per entry gave the UI duplicate keys and the
   stats a count per entry.
+- **A language package is its name and version.** One environment can
+  hold two versions of a name (RubyGems installs them side by side, a
+  `Gemfile.lock` lists platform builds, a venv can keep a stale
+  `.dist-info`), so `ItemId::LanguagePackage` carries `version` beside
+  `package`, `/api/set-package-pin` takes it, the projection pins every
+  entry with both (`is_language_package`), and the UI keys a package
+  row, its pin guard and its announcement by both. The fleet package
+  comparison (`buildPackageDiff`) lists every version a variant holds,
+  sorted, in one cell, and never keeps one version per name.
 - **An option's `hash` is the key `SelectVariant` checks**, or the picker
   sends a selection the server refuses with 422. A compose file's is the
   SHA-256 of `serde_json::to_string(&images)` (`validate_select`);

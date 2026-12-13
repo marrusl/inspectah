@@ -289,16 +289,22 @@ export function fetchUserPreview(reveal = false): Promise<UserPreviewResponse> {
 
 // --- Language package pin endpoints ---
 
+/**
+ * Pin one language package, named by name and version: an environment can
+ * hold two versions of one name.
+ */
 export function setPackagePin(
   ecosystem: string,
   envPath: string,
   pkg: string,
+  version: string,
   pinned: boolean,
 ): Promise<ViewResponse> {
   return postJson("/api/set-package-pin", {
     ecosystem,
     env_path: envPath,
     package: pkg,
+    version,
     pinned,
   });
 }

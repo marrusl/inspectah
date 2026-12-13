@@ -195,6 +195,7 @@ pub struct SetPackagePinRequest {
     pub ecosystem: String,
     pub env_path: String,
     pub package: String,
+    pub version: String,
     pub pinned: bool,
 }
 
@@ -669,6 +670,7 @@ pub async fn set_package_pin(
             ecosystem: req.ecosystem,
             env_path: req.env_path,
             package: req.package,
+            version: req.version,
         },
         pinned: req.pinned,
     };
@@ -2144,6 +2146,7 @@ mod tests {
             "ecosystem": "pip",
             "env_path": "/opt/venv",
             "package": "flask",
+            "version": "2.0",
             "pinned": true,
         });
         let body = axum::body::Bytes::from(serde_json::to_vec(&payload).unwrap());
@@ -2267,6 +2270,7 @@ mod tests {
             "ecosystem": "pip",
             "env_path": "/opt/venv",
             "package": "django",
+            "version": "4.2",
             "pinned": true,
         });
         let body = axum::body::Bytes::from(serde_json::to_vec(&payload).unwrap());

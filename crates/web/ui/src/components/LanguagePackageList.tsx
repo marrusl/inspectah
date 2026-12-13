@@ -23,8 +23,21 @@ const MANIFEST_LABELS: Record<string, string> = {
  * Guard keys, one per request kind, built from the fields the request
  * sends to name its target, JSON-encoded so no field value can collide.
  */
-function pinGuardKey(ecosystem: string, envPath: string, pkg: string): string {
-  return JSON.stringify(["pin", ecosystem, envPath, pkg]);
+function pinGuardKey(
+  ecosystem: string,
+  envPath: string,
+  pkg: string,
+  version: string,
+): string {
+  return JSON.stringify(["pin", ecosystem, envPath, pkg, version]);
+}
+
+/**
+ * A package row's React key. An environment can hold two versions of one
+ * name (RubyGems installs them side by side), so the name alone repeats.
+ */
+function packageRowKey(name: string, version: string): string {
+  return JSON.stringify([name, version]);
 }
 
 function bulkPinGuardKey(ecosystem: string, envPath: string): string {
@@ -42,13 +55,14 @@ export interface LanguagePackageListProps {
   /** Item to scroll into view (from global search). Format: "ecosystem:path". */
   revealItemId?: string;
   /**
-   * Callback to pin/unpin a single package. The pin stays disabled until a
-   * returned promise settles.
+   * Callback to pin/unpin a single package, named by name and version. The
+   * pin stays disabled until a returned promise settles.
    */
   onSetPackagePin?: (
     ecosystem: string,
     envPath: string,
     pkg: string,
+    version: string,
     pinned: boolean,
   ) => Promise<unknown> | void;
   /**
@@ -171,12 +185,18 @@ export function LanguagePackageList({
 
   /** Pin/unpin one package and announce the result. */
   const handlePackagePin = useCallback(
-    (ecosystem: string, envPath: string, pkg: string, pinned: boolean) => {
+    (
+      ecosystem: string,
+      envPath: string,
+      pkg: string,
+      version: string,
+      pinned: boolean,
+    ) => {
       if (isPending || !onSetPackagePin) return;
-      runGuarded(pinGuardKey(ecosystem, envPath, pkg), async () => {
-        await onSetPackagePin(ecosystem, envPath, pkg, pinned);
+      runGuarded(pinGuardKey(ecosystem, envPath, pkg, version), async () => {
+        await onSetPackagePin(ecosystem, envPath, pkg, version, pinned);
       });
-      setAnnouncement(`${pinned ? "Pinned" : "Unpinned"} ${pkg}`);
+      setAnnouncement(`${pinned ? "Pinned" : "Unpinned"} ${pkg} ${version}`.trim());
     },
     [onSetPackagePin, isPending, runGuarded],
   );
@@ -361,7 +381,7 @@ export function LanguagePackageList({
                     pkg.name.toLowerCase().includes(queryLower);
                   return (
                     <div
-                      key={pkg.name}
+                      key={packageRowKey(pkg.name, pkg.detected_version)}
                       role="listitem"
                       tabIndex={0}
                       className={`inspectah-lang-pkg-sublist__item${isSearchMatch ? " inspectah-lang-pkg-sublist__item--search-match" : ""}`}
@@ -385,6 +405,7 @@ export function LanguagePackageList({
                                 env.ecosystem,
                                 env.path,
                                 pkg.name,
+                                pkg.detected_version,
                                 !pkg.pinned,
                               );
                             }
@@ -404,7 +425,12 @@ export function LanguagePackageList({
                           disabled={
                             isPending ||
                             pinPending.has(
-                              pinGuardKey(env.ecosystem, env.path, pkg.name),
+                              pinGuardKey(
+                                env.ecosystem,
+                                env.path,
+                                pkg.name,
+                                pkg.detected_version,
+                              ),
                             )
                           }
                           aria-label={`Pin ${pkg.name} to version ${pkg.detected_version}`}
@@ -413,6 +439,7 @@ export function LanguagePackageList({
                               env.ecosystem,
                               env.path,
                               pkg.name,
+                              pkg.detected_version,
                               !pkg.pinned,
                             )
                           }

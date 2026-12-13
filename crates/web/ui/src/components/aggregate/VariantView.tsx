@@ -72,8 +72,11 @@ interface PackageDiffRow {
 }
 
 function buildPackageDiff(variants: VariantPackageList[]): PackageDiffRow[] {
-  // Map: package name -> Map<content_hash, version>
-  const pkgMap = new Map<string, Map<string, string>>();
+  // Map: package name -> Map<content_hash, versions>. One environment can
+  // hold two versions of a name (RubyGems installs them side by side), so a
+  // variant's cell lists every version it holds, sorted, so that two
+  // variants holding the same set compare equal.
+  const pkgMap = new Map<string, Map<string, string[]>>();
   const variantHashes = variants.map((v) => v.content_hash);
 
   for (const variant of variants) {
@@ -83,12 +86,17 @@ function buildPackageDiff(variants: VariantPackageList[]): PackageDiffRow[] {
         hashMap = new Map();
         pkgMap.set(pkg.name, hashMap);
       }
-      hashMap.set(variant.content_hash, pkg.detected_version);
+      const held = hashMap.get(variant.content_hash) ?? [];
+      held.push(pkg.detected_version);
+      hashMap.set(variant.content_hash, held);
     }
   }
 
   const rows: PackageDiffRow[] = [];
-  for (const [name, versions] of pkgMap) {
+  for (const [name, held] of pkgMap) {
+    const versions = new Map(
+      [...held].map(([hash, list]) => [hash, [...list].sort().join(", ")]),
+    );
     const presentIn = variantHashes.filter((h) => versions.has(h));
     const uniqueVersions = new Set(versions.values());
 

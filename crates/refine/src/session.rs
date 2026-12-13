@@ -24,7 +24,9 @@ use inspectah_pipeline::render::not_carried::{named_unit_owners, not_carried_not
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
 use inspectah_pipeline::render::unmanaged::{PayloadModes, payload_dir};
 
-use crate::aggregate::variant_ops::{self, VariantProjectionState, is_language_env_at};
+use crate::aggregate::variant_ops::{
+    self, VariantProjectionState, is_language_env_at, is_language_package,
+};
 use crate::baseline_summary::{BaselineSummary, derive_baseline_summary};
 use crate::classify::{classify_configs, classify_packages};
 use crate::group_state::{self, GroupEvalContext, derive_group_state};
@@ -2990,6 +2992,7 @@ impl RefineSession {
                     ecosystem,
                     env_path,
                     package,
+                    version,
                 } = item_id
                 {
                     let found = self
@@ -3001,11 +3004,14 @@ impl RefineSession {
                                 .iter()
                                 .find(|i| is_language_env_at(i, ecosystem, env_path))
                         })
-                        .and_then(|item| item.packages.iter().find(|p| p.name == *package))
-                        .is_some();
+                        .is_some_and(|item| {
+                            item.packages
+                                .iter()
+                                .any(|p| is_language_package(p, package, version))
+                        });
                     if !found {
                         return Err(RefineError::UnknownTarget(format!(
-                            "{ecosystem}:{env_path}:{package}"
+                            "{ecosystem}:{env_path}:{package}:{version}"
                         )));
                     }
                 } else {
@@ -3257,6 +3263,7 @@ impl RefineSession {
                     ecosystem,
                     env_path,
                     package,
+                    version,
                 } = item_id
                 {
                     projected
@@ -3267,9 +3274,15 @@ impl RefineSession {
                                 .iter()
                                 .find(|i| is_language_env_at(i, ecosystem, env_path))
                         })
-                        .and_then(|item| item.packages.iter().find(|p| p.name == *package))
-                        .map(|pkg| pkg.pinned == *pinned)
-                        .unwrap_or(false)
+                        .is_some_and(|item| {
+                            // An unknown package is never a no-op.
+                            let mut held = item
+                                .packages
+                                .iter()
+                                .filter(|p| is_language_package(p, package, version))
+                                .peekable();
+                            held.peek().is_some() && held.all(|p| p.pinned == *pinned)
+                        })
                 } else {
                     false
                 }
@@ -3982,15 +3995,21 @@ impl RefineSession {
                             ecosystem,
                             env_path,
                             package,
+                            version,
                         } = item_id
                             && let Some(ref mut nrs) = snap.non_rpm_software
                             && let Some(item) = nrs
                                 .items
                                 .iter_mut()
                                 .find(|i| is_language_env_at(i, ecosystem, env_path))
-                            && let Some(pkg) = item.packages.iter_mut().find(|p| p.name == *package)
                         {
-                            pkg.pinned = *pinned;
+                            for pkg in item
+                                .packages
+                                .iter_mut()
+                                .filter(|p| is_language_package(p, package, version))
+                            {
+                                pkg.pinned = *pinned;
+                            }
                         }
                     }
                     RefinementOp::SetBulkPackagePin {
@@ -10206,6 +10225,7 @@ mod tests {
                     ecosystem: "pip".into(),
                     env_path: "/opt/venv".into(),
                     package: "requests".into(),
+                    version: "2.31.0".into(),
                 },
                 pinned: true,
             })
@@ -10222,6 +10242,78 @@ mod tests {
         assert!(!flask.pinned, "flask should remain unpinned");
     }
 
+    /// RubyGems installs versions side by side, so one environment can hold
+    /// `rake 13.1.0` and `rake 12.3.3`. A pin names its package by name and
+    /// version, so pinning one version leaves the other alone, and pinning
+    /// the second after the first is a change, not a no-op.
+    #[test]
+    fn set_package_pin_on_one_version_leaves_the_other_alone() {
+        use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem, NonRpmSoftwareSection};
+
+        let rake = |version: &str| LanguagePackage {
+            name: "rake".into(),
+            version: version.into(),
+            pinned: false,
+        };
+        let snap = InspectionSnapshot {
+            schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
+            rpm: Some(RpmSection::default()),
+            non_rpm_software: Some(NonRpmSoftwareSection {
+                items: vec![NonRpmItem {
+                    path: "/usr/share/gems".into(),
+                    name: "system gems".into(),
+                    method: inspectah_core::util::METHOD_GEM_SYSTEM.into(),
+                    confidence: "medium".into(),
+                    disposition: Disposition::included(),
+                    packages: vec![rake("13.1.0"), rake("12.3.3")],
+                    ..Default::default()
+                }],
+                env_files: vec![],
+            }),
+            ..Default::default()
+        };
+        let mut session = RefineSession::new(snap);
+        let pin = |version: &str| RefinementOp::SetPackagePin {
+            item_id: ItemId::LanguagePackage {
+                ecosystem: "gem".into(),
+                env_path: "/usr/share/gems".into(),
+                package: "rake".into(),
+                version: version.into(),
+            },
+            pinned: true,
+        };
+        let pins = |session: &RefineSession| -> Vec<(String, bool)> {
+            session.project_snapshot().non_rpm_software.unwrap().items[0]
+                .packages
+                .iter()
+                .map(|p| (p.version.clone(), p.pinned))
+                .collect()
+        };
+
+        session.apply(pin("12.3.3")).unwrap();
+        assert_eq!(
+            pins(&session),
+            [("13.1.0".to_string(), false), ("12.3.3".to_string(), true)]
+        );
+
+        let generation = session.generation;
+        session.apply(pin("13.1.0")).unwrap();
+        assert_ne!(
+            session.generation, generation,
+            "a pin on the other version is a change"
+        );
+        assert_eq!(
+            pins(&session),
+            [("13.1.0".to_string(), true), ("12.3.3".to_string(), true)]
+        );
+
+        let unknown = session.validate_target(&pin("1.0.0"));
+        assert!(
+            matches!(unknown, Err(RefineError::UnknownTarget(_))),
+            "a version the environment does not hold is refused: {unknown:?}"
+        );
+    }
+
     #[test]
     fn set_package_pin_is_idempotent() {
         let snap = test_snapshot_with_lang_packages();
@@ -10232,6 +10324,7 @@ mod tests {
                 ecosystem: "pip".into(),
                 env_path: "/opt/venv".into(),
                 package: "requests".into(),
+                version: "2.31.0".into(),
             },
             pinned: true,
         };
@@ -10300,6 +10393,7 @@ mod tests {
                 ecosystem: "pip".into(),
                 env_path: "/opt/venv".into(),
                 package: "nonexistent".into(),
+                version: "1.0".into(),
             },
             pinned: true,
         });
@@ -10354,6 +10448,7 @@ mod tests {
                     ecosystem: "pip".into(),
                     env_path: "/opt/venv".into(),
                     package: "requests".into(),
+                    version: "2.31.0".into(),
                 },
                 pinned: true,
             })

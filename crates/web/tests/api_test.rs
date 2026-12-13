@@ -7888,7 +7888,7 @@ async fn acknowledgement_request_table_rows_that_need_none() {
     let (status, body) = post_json(
         &api,
         "/api/set-package-pin",
-        serde_json::json!({"ecosystem": "pip", "env_path": ACK_VENV, "package": "flask", "pinned": false}),
+        serde_json::json!({"ecosystem": "pip", "env_path": ACK_VENV, "package": "flask", "version": "3.0", "pinned": false}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "SetPackagePin: {body}");

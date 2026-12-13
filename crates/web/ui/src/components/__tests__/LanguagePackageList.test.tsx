@@ -438,6 +438,7 @@ describe("LanguagePackageList expandable sublist", () => {
       "npm",
       "/usr/lib/node_modules",
       "typescript",
+      "5.4.0",
       true,
     );
   });
@@ -852,6 +853,7 @@ describe("LanguagePackageList package pin keyboard toggle", () => {
       "npm",
       "/usr/lib/node_modules",
       "typescript",
+      "5.4.0",
       true,
     );
   });
@@ -865,6 +867,7 @@ describe("LanguagePackageList package pin keyboard toggle", () => {
       "npm",
       "/usr/lib/node_modules",
       "typescript",
+      "5.4.0",
       true,
     );
   });
@@ -878,6 +881,7 @@ describe("LanguagePackageList package pin keyboard toggle", () => {
       "npm",
       "/usr/lib/node_modules",
       "eslint",
+      "8.57.0",
       false,
     );
   });
@@ -1038,5 +1042,82 @@ describe("LanguagePackageList pin pending guard", () => {
 
     act(() => bulk.click());
     expect(callback).toHaveBeenCalledTimes(2);
+  });
+});
+
+// RubyGems installs versions side by side, so one environment can list the
+// same name twice. A row is the package's name and version, never the name
+// alone.
+describe("LanguagePackageList two versions of one package", () => {
+  const env = makeLangEnv(
+    "npm",
+    "/usr/lib/node_modules",
+    [
+      { name: "rake", detected_version: "13.1.0", pinned: false },
+      { name: "rake", detected_version: "12.3.3", pinned: false },
+    ],
+    { method: "npm global" },
+  );
+
+  async function expand(onSetPackagePin = vi.fn()) {
+    render(
+      <LanguagePackageList
+        environments={[env]}
+        onToggle={vi.fn()}
+        isPending={false}
+        onSetPackagePin={onSetPackagePin}
+      />,
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByTestId("lang-env-expand-npm:/usr/lib/node_modules"));
+    return onSetPackagePin;
+  }
+
+  it("renders both rows without a duplicate key warning", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expand();
+      const keyWarnings = error.mock.calls.filter((args) =>
+        String(args[0]).includes("same key"),
+      );
+      expect(keyWarnings).toEqual([]);
+    } finally {
+      error.mockRestore();
+    }
+    expect(screen.getByText("13.1.0")).toBeInTheDocument();
+    expect(screen.getByText("12.3.3")).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Pin rake to version 13.1.0" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Pin rake to version 12.3.3" }),
+    ).toBeInTheDocument();
+  });
+
+  it("pins the version whose row was used, and holds only that one", async () => {
+    const { callback } = heldCallback();
+    await expand(callback);
+    const older = screen.getByRole("checkbox", {
+      name: "Pin rake to version 12.3.3",
+    });
+    const newer = screen.getByRole("checkbox", {
+      name: "Pin rake to version 13.1.0",
+    });
+
+    act(() => older.click());
+
+    expect(callback).toHaveBeenCalledWith(
+      "npm",
+      "/usr/lib/node_modules",
+      "rake",
+      "12.3.3",
+      true,
+    );
+    expect(older).toBeDisabled();
+    expect(newer).toBeEnabled();
+    expect(screen.getByTestId("lang-pkg-announcement")).toHaveTextContent(
+      "Pinned rake 12.3.3",
+    );
   });
 });

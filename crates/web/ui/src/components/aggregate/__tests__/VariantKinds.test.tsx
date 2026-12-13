@@ -142,6 +142,27 @@ describe("§ 9.2 kinds with a picker", () => {
     expect(within(comparison).getByText("requests").closest("tr")).toHaveTextContent("common");
   });
 
+  // RubyGems installs versions side by side, so one host's environment can
+  // list `rake` twice. The comparison shows every version a host holds, and
+  // two hosts holding the same set are the same.
+  it("Language environment: a package held at two versions shows both", () => {
+    const item = kindRow("language_packages", "LanguageEnv");
+    const payload = item.variant_payload;
+    if (payload?.kind !== "language_env") throw new Error("not a language env payload");
+    const [first, second] = payload.variant_packages;
+    const rake = (detected_version: string) => ({ name: "rake", detected_version, pinned: false });
+    first.packages = [rake("13.1.0"), rake("12.3.3")];
+    second.packages = [rake("12.3.3"), rake("13.1.0")];
+    payload.variant_packages = [first, second];
+    renderVariantView(item);
+    const comparison = screen.getByTestId("variant-package-comparison");
+    const row = within(comparison).getByText("rake").closest("tr")!;
+    const cells = within(row).getAllByRole("cell");
+    expect(cells[1]).toHaveTextContent("12.3.3, 13.1.0");
+    expect(cells[2]).toHaveTextContent("12.3.3, 13.1.0");
+    expect(row).toHaveTextContent("common");
+  });
+
   it("Unmanaged file with two offered builds: a picker over them, the link listed apart by its target", () => {
     renderVariantView(recordedRow(variantKindsView, "unmanaged_files", "/opt/tool/bin"));
     expect(screen.getAllByRole("radio")).toHaveLength(2);

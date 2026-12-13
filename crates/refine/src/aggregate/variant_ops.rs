@@ -21,7 +21,7 @@ use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::QuadletUnit;
 use inspectah_core::types::destination::Destination;
-use inspectah_core::types::nonrpm::NonRpmItem;
+use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
 use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::units::SystemdDropIn;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
@@ -216,6 +216,12 @@ fn materialize_value_selections(snap: &mut InspectionSnapshot, state: &VariantPr
 /// a row's include and pins reach the item the export renders.
 pub fn is_language_env_at(item: &NonRpmItem, ecosystem: &str, path: &str) -> bool {
     item.path == path && language_ecosystem(item) == Some(ecosystem)
+}
+
+/// Whether `pkg` is the package a `LanguagePackage` target names: its name
+/// and its version, since one environment can hold two versions of a name.
+pub fn is_language_package(pkg: &LanguagePackage, name: &str, version: &str) -> bool {
+    pkg.name == name && pkg.version == version
 }
 
 /// The identity of a language environment: its ecosystem plus its path,

@@ -176,7 +176,7 @@ runGuarded(key, () =>
 | Generated timer row | `ContextItem` (Scheduled Tasks) | `MainContent` | `["generated-timer", name]` |
 | User password | `UsersGroupsSection` | `MainContent` | username |
 | Local user delivery switch | `UsersGroupsSection` | `MainContent` | `local-user-delivery` (its own guard and failure) |
-| Language package pin | `LanguagePackageList` | `MainContent` | `["pin", ecosystem, env_path, package]` |
+| Language package pin | `LanguagePackageList` | `MainContent` | `["pin", ecosystem, env_path, package, version]` |
 | Bulk pin | `LanguagePackageList` | `MainContent` | `["bulk-pin", ecosystem, env_path]` |
 | Batch toggle | `Sidebar` | App | group or section slug |
 | Reset | `StatsBar` | `StatsBar` | `reset` |

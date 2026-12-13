@@ -143,10 +143,14 @@ pub enum ItemId {
         ecosystem: String,
         path: String,
     },
+    /// One package in a language environment, by name and version: an
+    /// environment can hold two versions of one name (RubyGems installs
+    /// them side by side), so a name alone does not name a package.
     LanguagePackage {
         ecosystem: String,
         env_path: String,
         package: String,
+        version: String,
     },
 
     // Unmanaged files section
@@ -999,6 +1003,7 @@ mod item_id_tests {
             ecosystem: "npm".into(),
             env_path: "/usr/lib/node_modules".into(),
             package: "pm2".into(),
+            version: "5.3.0".into(),
         };
         let json = serde_json::to_string(&id).unwrap();
         assert!(json.contains("LanguagePackage"));
@@ -1013,6 +1018,7 @@ mod item_id_tests {
                 ecosystem: "npm".into(),
                 env_path: "/usr/lib/node_modules".into(),
                 package: "pm2".into(),
+                version: "5.3.0".into(),
             },
             pinned: true,
         };

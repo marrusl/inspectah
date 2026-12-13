@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking: Java keystores, PuTTY keys and NSS key databases are withheld**: with `--include-unmanaged`, a JKS or JCEKS keystore, a PuTTY `.ppk` key or an NSS key database (`key4.db`, `key3.db`) was copied into the export and the image. Each is now recognized by its content, whatever its name, and withheld as a private key, also under `--no-redaction` and under `/etc`. Java truststores are withheld too; supply them at deploy time. NSS certificate databases still ship. Re-scan the host.
+- **Breaking: a language package pin names the version**: one environment can hold two versions of a package, such as the system gems `rake 13.1.0` and `rake 12.3.3`, but a refine pin named the package alone, so it could reach the other version. A pin now names the package and its version, and fleet refine's package comparison lists every version a host holds. A saved refine session holding a package pin no longer resumes. Re-scan the host.
 
 ### Fixed
 - **Every installed version of a system gem is listed**: with two or more versions of a gem installed side by side, such as `rake 13.1.0` and `rake 12.3.3`, the scan kept only the first, so the Containerfile's commented `gem install` left the others out. Each version is now listed and checked against its own gemspec.

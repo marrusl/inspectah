@@ -454,8 +454,14 @@ function SingleHostApp({
   // Each returns its request, so the pin control can hold its pending guard
   // until the request settles.
   const handleSetPackagePin = useCallback(
-    (ecosystem: string, envPath: string, pkg: string, pinned: boolean) =>
-      setPackagePin(ecosystem, envPath, pkg, pinned)
+    (
+      ecosystem: string,
+      envPath: string,
+      pkg: string,
+      version: string,
+      pinned: boolean,
+    ) =>
+      setPackagePin(ecosystem, envPath, pkg, version, pinned)
         .then(() => view.invalidate())
         .catch((err: unknown) =>
           console.error("Failed to set package pin:", err),
