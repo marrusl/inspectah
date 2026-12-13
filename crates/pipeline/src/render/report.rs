@@ -18,10 +18,10 @@ use inspectah_core::types::sysctl::{
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::{Disposition, ReportAdvisory};
-use minijinja::{Environment, Value, context};
+use minijinja::{Environment, Output, State, Value, context, escape_formatter};
 
 use super::advisory::{catalog_label, config_advisories, no_escape, reason_sentence};
-use super::md_literal::literal_text;
+use super::md_literal::{literal_text, multiline_text};
 use super::report_data::{SectionState, build_filter_data, script_safe_json, section_state};
 use super::selinux;
 use super::sysctl_report::{
@@ -142,9 +142,37 @@ const TEMPLATES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Print a template value: a string not marked safe has its hidden
+/// characters written in `\u{...}` form ([`multiline_text`]) before the
+/// HTML autoescape, and every other value goes to the autoescape as it is.
+///
+/// HTML escaping leaves bidi overrides, isolates and zero-width
+/// characters alone, so a package name, path or warning holding one would
+/// display in its cell differently from what the scan recorded. Doing it
+/// here covers every `{{ ... }}` in every template, host values and
+/// attributes alike, without each template site having to remember a
+/// filter. A newline is kept: outside `<pre>` it displays as a space, and
+/// the `<pre>` blocks need their lines. A safe string is left alone: those
+/// are the embedded CSS and script, and the filter data, which
+/// `script_safe_json` escapes losslessly so the filter still matches the
+/// raw values.
+fn display_formatter(
+    out: &mut Output,
+    state: &State,
+    value: &Value,
+) -> Result<(), minijinja::Error> {
+    match value.as_str() {
+        Some(text) if !value.is_safe() => {
+            escape_formatter(out, state, &Value::from(multiline_text(text)))
+        }
+        _ => escape_formatter(out, state, value),
+    }
+}
+
 /// Render a self-contained PatternFly HTML report from the snapshot.
 pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> String {
     let mut env = Environment::new();
+    env.set_formatter(display_formatter);
     for &(name, source) in TEMPLATES {
         env.add_template_owned(name.to_string(), source.to_string())
             .expect("embedded template must parse");

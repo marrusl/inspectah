@@ -16,7 +16,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use super::advisory::{FileCarriage, catalog_label, reason_sentence, unit_advisories};
 use super::baseline_fmt;
-use super::md_literal::{md_code, md_code_cell};
+use super::md_literal::{md_code, md_code_cell, multiline_text};
 use super::not_carried::{NotCarriedPackage, not_carried_packages};
 use super::selinux;
 use super::sysctl_report::{
@@ -529,7 +529,11 @@ fn render_packages_section(
             }
             let mut row = format!(
                 "| {} | {} | {} | {} | {} |",
-                p.name, p.version, p.release, p.arch, p.source_repo
+                md_code_cell(&p.name),
+                md_code_cell(&p.version),
+                md_code_cell(&p.release),
+                md_code_cell(&p.arch),
+                md_code_cell(&p.source_repo)
             );
             if has_reasons {
                 let reason = reason_sentence(&p.disposition, &md_code_cell).unwrap_or_default();
@@ -558,7 +562,10 @@ fn render_packages_section(
                 .unwrap_or_else(|| NO_REASON.to_string());
             lines.push(format!(
                 "| {} | {} | {} | {} | {reason} |",
-                p.name, p.version, p.release, p.arch
+                md_code_cell(&p.name),
+                md_code_cell(&p.version),
+                md_code_cell(&p.release),
+                md_code_cell(&p.arch)
             ));
         }
         lines.push(String::new());
@@ -741,7 +748,7 @@ fn render_system_config_sections(
                     && !diff.is_empty()
                 {
                     lines.push("```diff".into());
-                    lines.push(diff.clone());
+                    lines.push(multiline_text(diff));
                     lines.push("```".into());
                     lines.push(String::new());
                 }
@@ -3263,7 +3270,9 @@ mod tests {
             ("glibc", false),
         ] {
             assert_eq!(
-                added.iter().any(|l| l.starts_with(&format!("| {name} |"))),
+                added
+                    .iter()
+                    .any(|l| l.starts_with(&format!("| `{name}` |"))),
                 carried,
                 "{name}: a unit owner is an added package, the rest are not:\n{md}"
             );

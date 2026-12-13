@@ -14,7 +14,8 @@
 //! one note for each instruction that carries the value;
 //! and no comment line holds the raw character. Values that need a joiner
 //! get no note. The text surfaces escape the same characters: the
-//! Markdown audit report in `\u{...}` form.
+//! Markdown audit report and the HTML report's visible text in `\u{...}`
+//! form, a config diff keeping its lines.
 
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -308,6 +309,29 @@ fn with_unowned_config(path: &str) -> InspectionSnapshot {
     snap
 }
 
+fn with_left_out_package(name: &str) -> InspectionSnapshot {
+    let mut snap = with_package(name);
+    if let Some(rpm) = snap.rpm.as_mut() {
+        rpm.packages_added[0].disposition = Disposition::excluded();
+    }
+    snap
+}
+
+fn with_modified_config(diff: &str) -> InspectionSnapshot {
+    let mut snap = with_unowned_config("/etc/app.conf");
+    if let Some(config) = snap.config.as_mut() {
+        config.files[0].kind = ConfigFileKind::RpmOwnedModified;
+        config.files[0].package = Some("app".into());
+        config.files[0].diff_against_rpm = Some(diff.into());
+    }
+    snap
+}
+
+/// A modified file's diff, two lines, the second holding `v`.
+fn diff_with(v: &str) -> String {
+    format!("-x=1\n+x={v}")
+}
+
 /// A field, and the snapshot with a value in it.
 type SnapshotRow = (&'static str, fn(&str) -> InspectionSnapshot);
 
@@ -316,6 +340,13 @@ const AUDIT_ROWS: &[SnapshotRow] = &[
     ("warning message", |v| with_warning(&format!("odd {v}"))),
     ("unowned config path", |v| {
         with_unowned_config(&format!("/etc/app{v}.conf"))
+    }),
+    ("added package name", |v| with_package(&format!("vim{v}"))),
+    ("left-out package name", |v| {
+        with_left_out_package(&format!("vim{v}"))
+    }),
+    ("modified config diff", |v| {
+        with_modified_config(&diff_with(v))
     }),
 ];
 
@@ -346,6 +377,82 @@ fn the_audit_report_shows_hidden_characters_escaped() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A modified file's diff keeps its lines: only the hidden character in
+/// it is escaped, not the newline between them.
+#[test]
+fn the_audit_report_keeps_a_diff_on_its_lines() {
+    let output = render_audit(
+        &with_modified_config(&diff_with("a\u{202e}b")),
+        &VerifiedUploads::new(),
+    );
+    assert!(
+        output.contains("```diff\n-x=1\n+x=a\\u{202e}b\n```"),
+        "{output}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// HTML report visible text
+// ---------------------------------------------------------------------------
+
+/// The report page without its `<style>` and `<script>` blocks: the
+/// markup a reader sees, attributes included.
+fn visible_html(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    loop {
+        let next = ["<style", "<script"]
+            .iter()
+            .filter_map(|open| rest.find(open).map(|i| (i, *open)))
+            .min();
+        let Some((start, open)) = next else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..start]);
+        let close = format!("</{}>", &open[1..]);
+        let end = rest[start..].find(&close).expect("the block closes") + close.len();
+        rest = &rest[start + end..];
+    }
+}
+
+/// A host value the HTML report shows in a table cell, one field per row.
+const REPORT_ROWS: &[SnapshotRow] = &[
+    ("package name", |v| with_package(&format!("vim{v}"))),
+    ("config file path", |v| {
+        with_unowned_config(&format!("/etc/app{v}.conf"))
+    }),
+    ("warning message", |v| with_warning(&format!("odd {v}"))),
+];
+
+/// The HTML report's visible text shows every hidden character in
+/// `\u{...}` form and never raw, and keeps the joiners as they are.
+#[test]
+fn the_html_report_shows_hidden_characters_escaped() {
+    let ctx = RenderContext { target: None };
+    let mut failures = Vec::new();
+    for (field, snapshot) in REPORT_ROWS {
+        for &c in HIDDEN {
+            let v = format!("a{c}b");
+            let page = visible_html(&render_report(&snapshot(&v), &ctx));
+            let escaped = format!("a{}b", c.escape_unicode());
+            if !page.contains(&escaped) {
+                failures.push(format!("{field} ({c:?}): no {escaped:?}"));
+            }
+            if page.contains(c) {
+                failures.push(format!("{field} ({c:?}): the raw character"));
+            }
+        }
+        for text in JOINER_TEXTS {
+            let page = visible_html(&render_report(&snapshot(text), &ctx));
+            if !page.contains(text) {
+                failures.push(format!("{field} ({text:?}): the joiner text changed"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 // ---------------------------------------------------------------------------

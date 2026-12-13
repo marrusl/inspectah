@@ -462,9 +462,9 @@ fn report_rows_render_reason_sentence() {
     let cell = |reason: &dyn erased::Reason| reason.sentence_with(&md_code_cell);
     let list = |reason: &dyn erased::Reason| reason.sentence_with(&md_code);
     for (subject, sentence) in [
-        ("| mod_ssl |", cell(&context)),
-        ("| anaconda-tools |", cell(&host_fact)),
-        ("| anaconda-core |", cell(&package_lock)),
+        ("| `mod_ssl` |", cell(&context)),
+        ("| `anaconda-tools` |", cell(&host_fact)),
+        ("| `anaconda-core` |", cell(&package_lock)),
         ("| dnf-automatic.service |", cell(&name_reason)),
         ("| kdump.service |", cell(&lock)),
         ("- `/etc/hostname`", list(&machine_state)),

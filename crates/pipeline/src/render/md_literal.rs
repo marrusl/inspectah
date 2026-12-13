@@ -85,6 +85,22 @@ pub fn md_code_cell(value: &str) -> String {
     md_code(&kept).replace('|', "\\|")
 }
 
+/// Multi-line host text, such as a config file's diff, with every
+/// character [`literal_text`] escapes written the same way except the
+/// newline, which stays as it is so the text keeps its lines.
+///
+/// For text shown on several lines: a Markdown fenced block, or an HTML
+/// page, where a newline outside `<pre>` displays as a space. A carriage
+/// return is still escaped, so a CRLF line shows its `\u{d}`. No `(empty)`
+/// for "", no fence and no pipe escape.
+pub fn multiline_text(value: &str) -> String {
+    value
+        .split('\n')
+        .map(escape_line_breaking)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Escape every character that could end a line or disguise the text:
 /// the set `comment::needs_escape` lists, that is control characters
 /// other than tab, the Unicode line and paragraph separators, and the
@@ -168,6 +184,24 @@ mod tests {
         ];
         for (name, value, expected) in cases {
             assert_eq!(literal_text(value), expected, "{name}");
+        }
+    }
+
+    /// Every hidden character is escaped as [`literal_text`] escapes it;
+    /// the newline is kept.
+    #[test]
+    fn multiline_text_keeps_newlines_only() {
+        let cases = [
+            ("plain", "a\nb", "a\nb"),
+            ("empty", "", ""),
+            ("carriage return", "a\r\nb", "a\\u{d}\nb"),
+            ("bidi override", "a\n\u{202e}b", "a\n\\u{202e}b"),
+            ("line separator", "a\u{2028}b", "a\\u{2028}b"),
+            ("tab kept", "a\tb", "a\tb"),
+            ("joiner kept", "a\u{200d}b", "a\u{200d}b"),
+        ];
+        for (name, value, expected) in cases {
+            assert_eq!(multiline_text(value), expected, "{name}");
         }
     }
 

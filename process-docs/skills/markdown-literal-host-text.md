@@ -50,16 +50,21 @@ hand-written backticks now calls the helper, `md_code_cell` in the
 parses the reports; `audit_host_paths_render_literally` is a table with
 one row per audit site, so a site moved to the helper gets a row there.
 
-Still raw, never backticked: most audit table cells (package, service,
-user, connection, fstab, LVM and version-change rows, and the `/var`
-table's verdict and outcome text), the module-stream list, the
-duplicate-group note's group names, firewall rule `ipv`/`chain`/`table`,
-a credential reference's `source`, and the SELinux disposition text,
-which quotes the rule's own operands. A cell value moved to the helper
-takes `md_code_cell`, never `md_code`: GFM splits cells on an unescaped
-`|` before it sees a code span. These raw cells, and the `diff` fences
-of modified config files, also keep bidi and invisible format characters
-raw.
+The Added Packages and Packages Left Out tables print every package
+field through `md_code_cell`, and a modified config file's `diff` fence
+prints its text through `md_literal::multiline_text`: the `needs_escape`
+set as `\u{..}` except the newline, so the diff keeps its lines.
+`hidden_characters_test.rs` covers both.
+
+Still raw, never backticked: most other audit table cells (not-carried,
+repo-enabling, service, user, connection, fstab, LVM and version-change
+rows, and the `/var` table's verdict and outcome text), the module-stream
+list, the duplicate-group note's group names, firewall rule
+`ipv`/`chain`/`table`, a credential reference's `source`, and the SELinux
+disposition text, which quotes the rule's own operands. A cell value
+moved to the helper takes `md_code_cell`, never `md_code`: GFM splits
+cells on an unescaped `|` before it sees a code span. These raw cells
+also keep bidi and invisible format characters raw.
 
 ## The HTML report is not Markdown
 
@@ -74,6 +79,17 @@ runs, except `(empty)`, which is plain text as in the audit. The template
 prints every run through MiniJinja's HTML autoescape, inside `<code>` for
 a code run. Nothing in the block is marked `|safe`;
 `sysctl_block_has_no_safe_filter` guards that.
+
+Every other `{{ ... }}` in the HTML templates passes through
+`report.rs`'s `display_formatter`, set on the environment: a string not
+marked safe goes through `multiline_text` before the autoescape, so a
+table cell, an attribute or a `<pre>` block never shows a hidden
+character raw, and no template has to remember a filter. Safe strings
+(the embedded CSS, script and filter JSON) skip it; the filter JSON is
+escaped losslessly by `script_safe_json` instead, so the filter matches
+the raw values. `the_html_report_shows_hidden_characters_escaped`
+checks package, config and warning cells with the style and script
+blocks removed.
 
 MiniJinja's autoescape writes `/` as `&#x2f;` (and `'` as `&#x27;`), so a
 raw `html.contains("/etc/sysctl.d/..")` never matches, and a negative
