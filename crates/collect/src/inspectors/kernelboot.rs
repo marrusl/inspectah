@@ -144,7 +144,9 @@ impl Inspector for KernelbootInspector {
             alternatives: Vec::new(),
             tuned_values: None,
             tuned_aggregate: None,
-            argument_tallies: None,
+            // `decide_host` writes the rows from the redacted line.
+            argument_tallies: Vec::new(),
+            argument_order: Vec::new(),
         };
 
         // Check for primary failure → Degraded

@@ -3615,9 +3615,10 @@ pub fn merge_kernelboot_sections(
         alternatives,
         tuned_values,
         tuned_aggregate,
-        // The fleet pass tallies the arguments from each host's command
-        // line, which `MergedFacts` records.
-        argument_tallies: None,
+        // The fleet pass tallies the arguments and orders them from each
+        // host's command line, which `MergedFacts` records.
+        argument_tallies: Vec::new(),
+        argument_order: Vec::new(),
     })
 }
 

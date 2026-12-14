@@ -31,10 +31,11 @@ use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::ValueEntry;
+use inspectah_core::types::kernelboot::merge_argument_orders;
 use inspectah_core::types::selinux::FcontextRule;
 use inspectah_core::types::units::{CarriedUnit, UnitFragment};
 
-use super::host::package_facts;
+use super::host::{host_argument_rows, package_facts};
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
 use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
@@ -652,7 +653,7 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
         let tally = fleet_kernel_argument(name.to_string(), observed, total, |winner| {
             first_holder(winner).is_some_and(|mut occ| occ.all(|a| a.text.is_some()))
         });
-        if tally.carried
+        if tally.disposition.is_included()
             && let Some(occ) = tally.values.first().and_then(first_holder)
         {
             carried.extend(occ.filter_map(|a| a.text.as_deref()));
@@ -660,7 +661,12 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
         tallies.push(tally);
     }
     kernel.cmdline = carried.join(" ");
-    kernel.argument_tallies = Some(tallies);
+    kernel.argument_tallies = tallies;
+    let host_orders: Vec<Vec<String>> = host_cmdlines
+        .iter()
+        .map(|(host, cmdline)| host_argument_rows(cmdline, host).1)
+        .collect();
+    kernel.argument_order = merge_argument_orders(&host_orders);
 }
 
 /// One host's argument and how the fleet's line writes it: `None` when

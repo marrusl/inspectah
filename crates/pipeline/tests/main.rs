@@ -27,6 +27,7 @@ mod fleet_notices_test;
 mod fleet_payload_groups_test;
 mod gate_b_golden_test;
 mod hidden_characters_test;
+mod host_kernel_arguments_test;
 mod instruction_injection_test;
 mod links_tar_test;
 mod no_guard_invariant_test;

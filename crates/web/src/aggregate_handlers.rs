@@ -1787,11 +1787,14 @@ fn build_kernel_arguments(
 ) -> Vec<AggregateKernelArgument> {
     snap.kernel_boot
         .iter()
-        .flat_map(|k| k.argument_tallies.iter().flatten())
+        .flat_map(|k| &k.argument_tallies)
         .map(|argument| AggregateKernelArgument {
             name: argument.name.clone(),
-            carried: argument.carried,
-            reason: argument.reason.clone(),
+            carried: argument.disposition.is_included(),
+            reason: match &argument.disposition {
+                Disposition::Decided { reason, .. } => reason.clone(),
+                Disposition::Locked { .. } | Disposition::Informational { .. } => None,
+            },
             values: argument
                 .values
                 .iter()

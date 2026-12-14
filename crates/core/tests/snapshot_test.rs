@@ -340,6 +340,8 @@ fn schema_37_refused() {
     }
 
     current["kernel_boot"]["locale"] = serde_json::json!({"LANG": "en_GB.UTF-8"});
+    current["kernel_boot"]["argument_tallies"] = serde_json::json!([]);
+    current["kernel_boot"]["argument_order"] = serde_json::json!([]);
     let loaded = InspectionSnapshot::load(&current.to_string())
         .expect("the locale as settings loads at the current version");
     let locale = loaded.kernel_boot.unwrap().locale.unwrap();
@@ -1154,7 +1156,8 @@ fn snapshot_with_sysctl_runtime(runtime: &str, redacted_runtime: &str) -> String
         r#"{{"schema_version": {SCHEMA_VERSION}, "meta": {{}}, "system_type": "package-mode",
         "preflight": {{"status": "ok"}}, "warnings": [], "redactions": [],
         "kernel_boot": {{"sysctl": {{"files": [], "runtime": {runtime},
-            "redacted_runtime": {redacted_runtime}}}}}}}"#
+            "redacted_runtime": {redacted_runtime}}},
+            "argument_tallies": [], "argument_order": []}}}}"#
     )
 }
 
@@ -1333,15 +1336,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 38 and the key sets of the package
+/// The snapshot format guard: schema 39 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_38_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 38);
+fn schema_39_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 39);
 
     let package = PackageEntry {
         acknowledged: true,
@@ -1410,4 +1413,234 @@ fn a_default_target_naming_a_socket_fails_to_load() {
         .expect_err("a socket is not a default target")
         .to_string();
     assert!(err.contains("cockpit.socket"), "{err}");
+}
+
+/// A schema-38 snapshot: its kernel section holds the host's command line
+/// and no argument rows. The other production loaders' refusal tests read
+/// the same fixture file with `include_str!`.
+const SCHEMA_38_SNAPSHOT: &str = include_str!(
+    "../../../testdata/fixtures/snapshot/schema-38-kernel-arguments-without-decisions.json"
+);
+
+/// Schema 38 is the last version whose kernel section records no argument
+/// rows and no argument order. The version gate refuses it; at the
+/// current version the same payload is a missing-field error, and with
+/// the rows a scan now writes it loads.
+#[test]
+fn schema_38_is_refused() {
+    match InspectionSnapshot::load(SCHEMA_38_SNAPSHOT) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 38),
+        other => panic!("expected UnsupportedVersion(38), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_38_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    match InspectionSnapshot::load(&current.to_string()) {
+        Err(SnapshotError::Json(e)) => assert!(e.to_string().contains("missing field"), "{e}"),
+        other => panic!("expected a field error at the current version, got {other:?}"),
+    }
+
+    current["kernel_boot"]["argument_tallies"] = serde_json::json!([
+        host_tally("hugepagesz", serde_json::json!(["1G", "2M"]), true),
+        host_tally("hugepages", serde_json::json!(["4", "1500"]), true),
+        host_tally("nosmt", serde_json::json!([null]), true),
+    ]);
+    current["kernel_boot"]["argument_order"] = serde_json::json!([
+        "hugepagesz",
+        "hugepages",
+        "hugepagesz",
+        "hugepages",
+        "nosmt"
+    ]);
+    InspectionSnapshot::load(&current.to_string()).expect("the rows load at the current version");
+}
+
+/// One host's tally of `value` on `web01`, observed and selected.
+fn host_tally(name: &str, value: serde_json::Value, include: bool) -> serde_json::Value {
+    serde_json::json!({
+        "name": name,
+        "disposition": {"kind": "decided", "include": include, "edited": false},
+        "selected": {"kind": "observed", "value": value},
+        "values": [{"value": value, "hosts": ["web01"]}],
+    })
+}
+
+/// A current-version single host whose kernel section holds `tallies` and
+/// `order`; `fleet` adds an aggregate's metadata.
+fn kernel_payload(
+    tallies: serde_json::Value,
+    order: serde_json::Value,
+    fleet: bool,
+) -> serde_json::Value {
+    let mut snap: serde_json::Value = serde_json::from_str(SCHEMA_38_SNAPSHOT).unwrap();
+    snap["schema_version"] = SCHEMA_VERSION.into();
+    snap["kernel_boot"]["argument_tallies"] = tallies;
+    snap["kernel_boot"]["argument_order"] = order;
+    if fleet {
+        snap["aggregate_meta"] = serde_json::json!({
+            "label": "fleet",
+            "host_count": 2,
+            "hostnames": ["web01", "web02"],
+            "merged_at": "2026-12-14T00:00:00Z",
+        });
+    }
+    snap
+}
+
+/// Each § 5.1 load check refuses a kernel section that breaks it, through
+/// `load` and through `to_validated_json`, naming the argument and the
+/// rule.
+#[test]
+fn kernel_argument_load_checks() {
+    use inspectah_core::types::kernelboot::KernelArgumentRule as Rule;
+    use serde_json::json;
+
+    let good = host_tally("nosmt", json!([null]), true);
+    let typed = |selected: serde_json::Value| {
+        let mut t = host_tally("hugepages", json!(["4"]), true);
+        t["selected"] = json!({"kind": "typed", "value": selected});
+        t
+    };
+    let observed_other = {
+        let mut t = host_tally("hugepages", json!(["4"]), true);
+        t["selected"] = json!({"kind": "observed", "value": ["8"]});
+        t
+    };
+    let two_values = {
+        let mut t = host_tally("hugepages", json!(["4"]), true);
+        t["values"] = json!([
+            {"value": ["4"], "hosts": ["web01"]},
+            {"value": ["8"], "hosts": ["web02"]},
+        ]);
+        t
+    };
+    let no_values = {
+        let mut t = host_tally("hugepages", json!(["4"]), true);
+        t["values"] = json!([]);
+        t
+    };
+    let cases: Vec<(&str, serde_json::Value, serde_json::Value, bool, &str, Rule)> = vec![
+        (
+            "two names the kernel reads as one",
+            json!([
+                host_tally("opt-x", json!(["1"]), true),
+                host_tally("opt_x", json!(["2"]), true)
+            ]),
+            json!(["opt-x", "opt_x"]),
+            false,
+            "opt_x",
+            Rule::DuplicateName,
+        ),
+        (
+            "no value",
+            json!([no_values]),
+            json!(["hugepages"]),
+            false,
+            "hugepages",
+            Rule::NoValue,
+        ),
+        (
+            "a value with no occurrence",
+            json!([host_tally("hugepages", json!([]), true)]),
+            json!(["hugepages"]),
+            false,
+            "hugepages",
+            Rule::EmptyValue,
+        ),
+        (
+            "two values on a single host",
+            json!([two_values.clone()]),
+            json!(["hugepages"]),
+            false,
+            "hugepages",
+            Rule::SingleHostValues,
+        ),
+        (
+            "an observed selection that is no value",
+            json!([observed_other]),
+            json!(["hugepages"]),
+            false,
+            "hugepages",
+            Rule::ObservedNotListed,
+        ),
+        (
+            "a typed selection that is a value",
+            json!([typed(json!(["4"]))]),
+            json!(["hugepages"]),
+            false,
+            "hugepages",
+            Rule::TypedListed,
+        ),
+        (
+            "a typed selection with no occurrence",
+            json!([typed(json!([]))]),
+            json!(["hugepages"]),
+            false,
+            "hugepages",
+            Rule::EmptyValue,
+        ),
+        (
+            "an included selection no spelling writes",
+            json!([host_tally("opt", json!(["a\"b"]), true)]),
+            json!(["opt"]),
+            false,
+            "opt",
+            Rule::IncludedUnwritable,
+        ),
+        (
+            "an order entry naming no argument",
+            json!([good.clone()]),
+            json!(["nosmt", "zed"]),
+            false,
+            "zed",
+            Rule::OrderUnknown,
+        ),
+        (
+            "an argument the order never names",
+            json!([good.clone(), host_tally("zed", json!(["1"]), true)]),
+            json!(["nosmt"]),
+            false,
+            "zed",
+            Rule::OrderMissing,
+        ),
+    ];
+    for (what, tallies, order, fleet, name, rule) in cases {
+        let payload = kernel_payload(tallies, order, fleet).to_string();
+        let check = |err: SnapshotError, via: &str| match err {
+            SnapshotError::KernelArgument {
+                name: got_name,
+                rule: got_rule,
+            } => {
+                assert_eq!(got_name, name, "{what} via {via}");
+                assert_eq!(got_rule, rule, "{what} via {via}");
+            }
+            other => panic!("{what} via {via}: expected a kernel argument refusal, got {other:?}"),
+        };
+        check(InspectionSnapshot::load(&payload).expect_err(what), "load");
+        let parsed: InspectionSnapshot = serde_json::from_str(&payload).expect(what);
+        check(
+            parsed.to_validated_json().expect_err(what),
+            "to_validated_json",
+        );
+        let message = InspectionSnapshot::load(&payload).unwrap_err().to_string();
+        assert!(message.contains(name), "{what}: {message}");
+        assert!(message.contains(&rule.to_string()), "{what}: {message}");
+    }
+
+    // The same rows hold where they should: two values in a fleet, an
+    // excluded unwritable selection, and a typed selection held by no host.
+    let mut unwritable_excluded = host_tally("opt", json!(["a\"b"]), false);
+    unwritable_excluded["disposition"]["reason"] = json!({"kind": "unwritable_kernel_argument"});
+    for (tallies, order, fleet) in [
+        (json!([two_values]), json!(["hugepages"]), true),
+        (json!([unwritable_excluded]), json!(["opt"]), false),
+        (
+            json!([typed(json!(["8", "1500"]))]),
+            json!(["hugepages"]),
+            false,
+        ),
+    ] {
+        let payload = kernel_payload(tallies, order, fleet).to_string();
+        InspectionSnapshot::load(&payload).unwrap_or_else(|e| panic!("{payload}: {e}"));
+    }
 }

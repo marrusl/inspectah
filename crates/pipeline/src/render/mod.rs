@@ -701,9 +701,10 @@ mod tests {
             tuned_aggregate: _, // host names and counts
             // each host's scrubbed cmdline, parsed into names and values
             argument_tallies: _,
-            locale: _,       // locale names; only plain ones reach the Containerfile
-            timezone: _,     // a zone name
-            alternatives: _, // `alternatives`: names and paths
+            argument_order: _, // argument names, as `argument_tallies` holds them
+            locale: _,         // locale names; only plain ones reach the Containerfile
+            timezone: _,       // a zone name
+            alternatives: _,   // `alternatives`: names and paths
         } = KernelBootSection::default();
 
         // `users_groups`.

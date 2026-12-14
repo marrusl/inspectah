@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use inspectah_core::defaults::leaves::{LeafFacts, leaf_facts};
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::defaults::rules::{
     AutoCarriageFact, ConfigFacts, LanguageEnvFacts, PackageFacts, RepoFileFacts, UnitFacts,
     UnitOwnerFact, decide_config, decide_language_env, decide_package, decide_repo_file,
@@ -10,12 +11,15 @@ use inspectah_core::defaults::rules::{
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::aggregate::ValueEntry;
+use inspectah_core::types::kernelboot::{ArgumentSelection, ArgumentTally, value_writable};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use crate::classify::{TriageBucket, TriageReason, classify_configs, classify_packages};
 use crate::render::language_packages::is_language_env;
 use crate::render::not_carried::{AutoCarriage, classify_auto_carriage, unit_owner_holds};
 use crate::render::repoless::{InstallRepos, PackageRoute, route_for};
+use crate::render::safety::{kernel_name_eq, operator_kargs};
 use crate::render::unit_plan::pulled_in_by_carried_owners;
 
 /// The confidence at which a language environment is included.
@@ -51,6 +55,74 @@ pub fn decide_host(snapshot: &mut InspectionSnapshot) {
     decide_units(snapshot);
     decide_language_envs(snapshot);
     decide_packages(snapshot);
+    decide_kernel_arguments(snapshot);
+}
+
+/// The host's kernel argument rows (kernel argument rows spec § 4.4),
+/// from the redacted `cmdline`, so a redacted value is tallied redacted.
+fn decide_kernel_arguments(snapshot: &mut InspectionSnapshot) {
+    let hostname = snapshot
+        .meta
+        .get("hostname")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let Some(kernel) = snapshot.kernel_boot.as_mut() else {
+        return;
+    };
+    let (tallies, order) = host_argument_rows(&kernel.cmdline, &hostname);
+    kernel.argument_tallies = tallies;
+    kernel.argument_order = order;
+}
+
+/// One host line's kernel argument rows and their order (§ 4.4, § 5.1):
+/// the operator arguments ([`operator_kargs`]) grouped by name as the
+/// kernel compares names ([`kernel_name_eq`]), each named as its first
+/// occurrence spells it, in order of first occurrence. A row's one value
+/// is every occurrence of the name, in order, held by `hostname`, and is
+/// the selection. The row is included, or excluded with
+/// `unwritable_kernel_argument` when an occurrence has no canonical
+/// spelling. The order names each occurrence's row.
+pub(crate) fn host_argument_rows(
+    cmdline: &str,
+    hostname: &str,
+) -> (Vec<ArgumentTally>, Vec<String>) {
+    let mut tallies: Vec<ArgumentTally> = Vec::new();
+    let mut order = Vec::new();
+    for arg in operator_kargs(cmdline) {
+        let occurrence = arg.value().map(str::to_string);
+        let index = match tallies
+            .iter()
+            .position(|t| kernel_name_eq(&t.name, arg.name()))
+        {
+            Some(index) => index,
+            None => {
+                tallies.push(ArgumentTally {
+                    name: arg.name().to_string(),
+                    disposition: Disposition::included(),
+                    selected: ArgumentSelection::Observed(Vec::new()),
+                    values: vec![ValueEntry {
+                        value: Vec::new(),
+                        hosts: vec![hostname.to_string()],
+                    }],
+                    aggregate: None,
+                });
+                tallies.len() - 1
+            }
+        };
+        let tally = &mut tallies[index];
+        tally.values[0].value.push(occurrence);
+        order.push(tally.name.clone());
+    }
+    for tally in &mut tallies {
+        let value = tally.values[0].value.clone();
+        if !value_writable(&tally.name, &value) {
+            tally.disposition =
+                Disposition::decided(false, Some(DefaultReason::UnwritableKernelArgument));
+        }
+        tally.selected = ArgumentSelection::Observed(value);
+    }
+    (tallies, order)
 }
 
 /// Set `slot` to `decided` when it offers a decision and a rule matched

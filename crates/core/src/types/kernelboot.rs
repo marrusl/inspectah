@@ -5,7 +5,7 @@ use super::advisory::CarryAdvisory;
 use super::aggregate::{AggregatePrevalence, ValueEntry};
 use super::sysctl::SysctlSection;
 use crate::aggregate::advisories::ItemTally;
-use crate::defaults::reasons::DefaultReason;
+use crate::cmdline::{canonical_spelling, kernel_name_eq};
 use crate::locale::LocaleSettings;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,12 +68,19 @@ pub struct KernelBootSection {
     /// Absent on a single host and when no host has a profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuned_aggregate: Option<AggregatePrevalence>,
-    /// In a fleet, every operator kernel argument any host has, one tally
-    /// per name, in the order the carried `cmdline` writes them (spec
-    /// § 6.6). Each holds facts only; its advisories are computed
-    /// ([`ArgumentTally::advisories`]). Absent on a single host.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub argument_tallies: Option<Vec<ArgumentTally>>,
+    /// Every operator kernel argument, one row per name, in the order of
+    /// each name's first occurrence: on a single host the host's own
+    /// arguments, in a fleet every argument any host has (kernel argument
+    /// rows spec § 5.1). Empty when the line has no operator argument.
+    /// Each records a decision and a selection; its advisories are
+    /// computed ([`ArgumentTally::advisories`]). Required: a payload
+    /// without it is refused.
+    pub argument_tallies: Vec<ArgumentTally>,
+    /// One entry per occurrence of an operator argument, naming its
+    /// tally's `name`, in the order the line holds them (§ 5.1): the order
+    /// the kargs.d file writes. A fleet's is its hosts' orders merged
+    /// ([`merge_argument_orders`]). Required.
+    pub argument_order: Vec<String>,
     /// Every setting the host's `/etc/locale.conf` holds: empty when the
     /// file is absent or sets nothing, `None` when it could not be read.
     /// [`crate::locale::locale_outcome`] decides what the image gets.
@@ -99,6 +106,7 @@ impl KernelBootSection {
             tuned_values,
             tuned_aggregate,
             argument_tallies,
+            argument_order: _, // the order of `argument_tallies`' occurrences
             locale,
             timezone,
             alternatives,
@@ -109,7 +117,7 @@ impl KernelBootSection {
             || !tuned_active.is_empty()
             || tuned_values.as_ref().is_some_and(|v| !v.is_empty())
             || tuned_aggregate.is_some()
-            || argument_tallies.as_ref().is_some_and(|t| !t.is_empty())
+            || !argument_tallies.is_empty()
             // An absent or empty locale file is known, but holds nothing:
             // every file on a host whose reads all failed reads as absent.
             || locale.as_ref().is_some_and(|l| !l.is_empty())
@@ -118,10 +126,15 @@ impl KernelBootSection {
     }
 }
 
-/// One kernel argument across a fleet (spec § 6.6): its name, whether the
-/// fleet carries it and why not, and each value the hosts give it with
-/// the hosts that give it. Facts only: the carry advisories are computed
-/// from them ([`Self::advisories`]) and never stored (§ 3.4 rule 2).
+/// One kernel argument's value on one host (spec § 6.6): every occurrence
+/// of the name on the host's line, in order, each `None` for a bare flag
+/// and the text after the `=` otherwise.
+pub type ArgumentValue = Vec<Option<String>>;
+
+/// One operator kernel argument as a row (kernel argument rows spec
+/// § 5.1): its name, the row's decision, the value it ships when included,
+/// and each value the hosts give it with the hosts that give it. The carry
+/// advisories are computed ([`Self::advisories`]) and never stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArgumentTally {
@@ -129,19 +142,45 @@ pub struct ArgumentTally {
     /// Names that differ only in `-` and `_` are one argument, as the
     /// kernel compares them.
     pub name: String,
-    /// Whether the fleet's `cmdline` carries the argument.
-    pub carried: bool,
-    /// Why it is not carried: `not_on_every_host` or `per_host_content`.
-    /// `None` when it is carried.
+    /// The row's decision: included, or excluded with its reason
+    /// (`not_on_every_host`, `per_host_content`,
+    /// `unwritable_kernel_argument`, or the hosts' own).
+    pub disposition: Disposition,
+    /// The value the row ships when included.
+    pub selected: ArgumentSelection,
+    /// Each value with its hosts, in rank order: the most hosts first, a
+    /// tie broken by the value's hash
+    /// ([`crate::types::hash::value_hash`]). Never a typed value. Exactly
+    /// one on a single host.
+    pub values: Vec<ValueEntry<ArgumentValue>>,
+    /// In a fleet, the row's prevalence and host decision counts, as
+    /// `tuned_aggregate`. Absent on a single host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<DefaultReason>,
-    /// Each value with its hosts, in rank order, the winner first: the
-    /// most hosts first, a tie broken by the value's hash
-    /// ([`crate::types::hash::value_hash`]). A host's value is every
-    /// occurrence of the name on its line, in order, each `None` for a
-    /// bare flag (`nosmt`) and the text after the `=` otherwise, which may
-    /// be empty.
-    pub values: Vec<ValueEntry<Vec<Option<String>>>>,
+    pub aggregate: Option<AggregatePrevalence>,
+}
+
+/// The value a kernel argument row ships when included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum ArgumentSelection {
+    /// One of the row's `values`.
+    Observed(ArgumentValue),
+    /// The one value the operator typed in refine, held by no host.
+    Typed(ArgumentValue),
+}
+
+impl ArgumentSelection {
+    /// The selected value, observed or typed.
+    pub fn value(&self) -> &ArgumentValue {
+        match self {
+            Self::Observed(value) | Self::Typed(value) => value,
+        }
+    }
+
+    /// Whether the operator typed the value.
+    pub fn is_typed(&self) -> bool {
+        matches!(self, Self::Typed(_))
+    }
 }
 
 impl ArgumentTally {
@@ -151,6 +190,134 @@ impl ArgumentTally {
     pub fn advisories(&self, total: usize) -> Vec<CarryAdvisory> {
         let total = u32::try_from(total).unwrap_or(u32::MAX);
         ItemTally::of_values(&self.values, total).advisories()
+    }
+
+    /// Whether every occurrence of the selection has a canonical spelling
+    /// under the row's name ([`canonical_spelling`]).
+    pub fn selection_writable(&self) -> bool {
+        value_writable(&self.name, self.selected.value())
+    }
+}
+
+/// Whether every occurrence of `value` has a canonical spelling under
+/// `name` ([`canonical_spelling`]).
+pub fn value_writable(name: &str, value: &ArgumentValue) -> bool {
+    value
+        .iter()
+        .all(|occurrence| canonical_spelling(name, occurrence.as_deref()).is_some())
+}
+
+/// A fleet's argument order (kernel argument rows spec § 5.1), from each
+/// host's `argument_order` in hostname order: the first host's, followed,
+/// for each later host, by its entries for names no earlier host holds, in
+/// that host's order. A later host's name is matched to an earlier one by
+/// [`kernel_name_eq`] and spelled as the first host that holds it spells
+/// it.
+pub fn merge_argument_orders(orders: &[Vec<String>]) -> Vec<String> {
+    let mut merged: Vec<String> = Vec::new();
+    for order in orders {
+        let known = merged.clone();
+        for entry in order {
+            if !known.iter().any(|name| kernel_name_eq(name, entry)) {
+                let spelled = merged
+                    .iter()
+                    .find(|name| kernel_name_eq(name, entry))
+                    .cloned()
+                    .unwrap_or_else(|| entry.clone());
+                merged.push(spelled);
+            }
+        }
+    }
+    merged
+}
+
+/// The § 5.1 load check a kernel section breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum KernelArgumentRule {
+    /// Two tallies whose names the kernel reads as one.
+    #[error("another argument has the same name, as the kernel compares names")]
+    DuplicateName,
+    /// A tally with no value.
+    #[error("it records no value")]
+    NoValue,
+    /// A value, listed or selected, with no occurrence.
+    #[error("a value has no occurrence")]
+    EmptyValue,
+    /// A single host's tally with more than one value.
+    #[error("a single host records more than one value for it")]
+    SingleHostValues,
+    /// An observed selection that is none of the tally's values.
+    #[error("its observed selection is none of its values")]
+    ObservedNotListed,
+    /// A typed selection that is one of the tally's values.
+    #[error("its typed selection is one of its values")]
+    TypedListed,
+    /// An included tally whose selection has no canonical spelling.
+    #[error("it is included with a selection that cannot be written")]
+    IncludedUnwritable,
+    /// An `argument_order` entry that names no tally.
+    #[error("the argument order names it, but no argument has that name")]
+    OrderUnknown,
+    /// A tally `argument_order` never names.
+    #[error("the argument order never names it")]
+    OrderMissing,
+}
+
+impl KernelBootSection {
+    /// The § 5.1 load checks on the argument rows: the first argument
+    /// that breaks one, with the rule. `single_host` is a snapshot with no
+    /// aggregate metadata.
+    pub fn check_arguments(&self, single_host: bool) -> Result<(), (String, KernelArgumentRule)> {
+        use KernelArgumentRule as Rule;
+        let fail = |name: &str, rule| Err((name.to_string(), rule));
+        for (i, tally) in self.argument_tallies.iter().enumerate() {
+            let name = tally.name.as_str();
+            if self.argument_tallies[..i]
+                .iter()
+                .any(|earlier| kernel_name_eq(&earlier.name, name))
+            {
+                return fail(name, Rule::DuplicateName);
+            }
+            if tally.values.is_empty() {
+                return fail(name, Rule::NoValue);
+            }
+            if tally.values.iter().any(|v| v.value.is_empty()) || tally.selected.value().is_empty()
+            {
+                return fail(name, Rule::EmptyValue);
+            }
+            if single_host && tally.values.len() != 1 {
+                return fail(name, Rule::SingleHostValues);
+            }
+            let listed = tally
+                .values
+                .iter()
+                .any(|v| &v.value == tally.selected.value());
+            match (&tally.selected, listed) {
+                (ArgumentSelection::Observed(_), false) => {
+                    return fail(name, Rule::ObservedNotListed);
+                }
+                (ArgumentSelection::Typed(_), true) => return fail(name, Rule::TypedListed),
+                _ => {}
+            }
+            if tally.disposition.is_included() && !tally.selection_writable() {
+                return fail(name, Rule::IncludedUnwritable);
+            }
+        }
+        if let Some(entry) = self
+            .argument_order
+            .iter()
+            .find(|entry| !self.argument_tallies.iter().any(|t| &t.name == *entry))
+        {
+            return fail(entry, Rule::OrderUnknown);
+        }
+        if let Some(tally) = self
+            .argument_tallies
+            .iter()
+            .find(|t| !self.argument_order.contains(&t.name))
+        {
+            return fail(&tally.name, Rule::OrderMissing);
+        }
+        Ok(())
     }
 }
 
@@ -197,7 +364,8 @@ mod tests {
             alternatives: vec![],
             tuned_values: None,
             tuned_aggregate: None,
-            argument_tallies: None,
+            argument_tallies: vec![],
+            argument_order: vec![],
         };
 
         let json = serde_json::to_string(&section).unwrap();
@@ -207,7 +375,8 @@ mod tests {
 
     #[test]
     fn absent_tuned_disposition_deserializes_as_excluded() {
-        let json = r#"{"cmdline":"quiet","tuned_active":"my-custom-profile"}"#;
+        let json = r#"{"cmdline":"quiet","tuned_active":"my-custom-profile",
+            "argument_tallies":[],"argument_order":[]}"#;
         let section: KernelBootSection = serde_json::from_str(json).unwrap();
         assert!(
             !section.tuned_disposition.is_included(),

@@ -4,9 +4,12 @@
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::aggregate::ValueEntry;
-use inspectah_core::types::kernelboot::{ArgumentTally, KernelBootSection};
+use inspectah_core::types::kernelboot::{
+    ArgumentSelection, ArgumentTally, KernelBootSection, merge_argument_orders,
+};
 use inspectah_core::types::network::NetworkSection;
 use inspectah_core::types::os::OsRelease;
 use inspectah_pipeline::defaults::decide_fleet;
@@ -47,10 +50,20 @@ fn kernel(fleet: &InspectionSnapshot) -> &KernelBootSection {
 }
 
 fn tallies(fleet: &InspectionSnapshot) -> &[ArgumentTally] {
-    kernel(fleet)
-        .argument_tallies
-        .as_deref()
-        .expect("a fleet tallies its arguments")
+    &kernel(fleet).argument_tallies
+}
+
+/// Whether the fleet includes the argument.
+fn carried(tally: &ArgumentTally) -> bool {
+    tally.disposition.is_included()
+}
+
+/// Why the fleet excludes the argument.
+fn reason(tally: &ArgumentTally) -> Option<DefaultReason> {
+    match &tally.disposition {
+        Disposition::Decided { reason, .. } => reason.clone(),
+        other => panic!("a kernel argument is decided: {other:?}"),
+    }
 }
 
 fn tally<'a>(fleet: &'a InspectionSnapshot, name: &str) -> &'a ArgumentTally {
@@ -96,29 +109,31 @@ const EXAMPLE_HOSTS: [(&str, &str); 3] = [
 /// two of three is not, `not_on_every_host`; a differing value carries the
 /// most prevalent with `payload_differs`; a per-host `ip=` is not carried,
 /// `per_host_content`; a repeated argument is carried as both, in order.
-/// The bootloader's arguments are tallied nowhere.
+/// The bootloader's arguments are tallied nowhere. On the new tally each
+/// row's selection is its winning value, observed, and it records no
+/// fleet prevalence until the merge reads the hosts' rows.
 #[test]
-fn section_6_6_examples() {
+fn fleet_tallies_on_the_new_type() {
     let fleet = fleet(&EXAMPLE_HOSTS);
     let all = ["host-a", "host-b", "host-c"];
 
     let mitigations = tally(&fleet, "mitigations");
-    assert!(mitigations.carried);
-    assert_eq!(mitigations.reason, None);
+    assert!(carried(mitigations));
+    assert_eq!(reason(mitigations), None);
     assert_eq!(mitigations.values, vec![entry(&[Some("auto,nosmt")], &all)]);
     assert_eq!(mitigations.advisories(3), vec![]);
 
     let hugepages = tally(&fleet, "hugepages");
-    assert!(!hugepages.carried);
-    assert_eq!(hugepages.reason, Some(DefaultReason::NotOnEveryHost));
+    assert!(!carried(hugepages));
+    assert_eq!(reason(hugepages), Some(DefaultReason::NotOnEveryHost));
     assert_eq!(
         hugepages.values,
         vec![entry(&[Some("512")], &["host-a", "host-b"])]
     );
 
     let audit = tally(&fleet, "audit");
-    assert!(audit.carried);
-    assert_eq!(audit.reason, None);
+    assert!(carried(audit));
+    assert_eq!(reason(audit), None);
     assert_eq!(
         audit.values,
         vec![
@@ -135,13 +150,33 @@ fn section_6_6_examples() {
     );
 
     let ip = tally(&fleet, "ip");
-    assert!(!ip.carried);
-    assert_eq!(ip.reason, Some(DefaultReason::PerHostContent));
+    assert!(!carried(ip));
+    assert_eq!(reason(ip), Some(DefaultReason::PerHostContent));
     assert_eq!(ip.values.len(), 3);
 
     let uuid = tally(&fleet, "rd.md.uuid");
-    assert!(uuid.carried);
+    assert!(carried(uuid));
     assert_eq!(uuid.values, vec![entry(&[Some("A"), Some("B")], &all)]);
+
+    for t in tallies(&fleet) {
+        assert_eq!(
+            t.selected,
+            ArgumentSelection::Observed(t.values[0].value.clone()),
+            "{}",
+            t.name
+        );
+    }
+    assert_eq!(
+        kernel(&fleet).argument_order,
+        [
+            "mitigations",
+            "hugepages",
+            "audit",
+            "ip",
+            "rd.md.uuid",
+            "rd.md.uuid"
+        ]
+    );
 
     let names: Vec<&str> = tallies(&fleet).iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
@@ -161,6 +196,64 @@ fn section_6_6_examples() {
             "rd.md.uuid=A",
             "rd.md.uuid=B"
         ]))
+    );
+}
+
+fn order(entries: &[&str]) -> Vec<String> {
+    strings(entries)
+}
+
+/// § 5.1's fleet order: the first host's in hostname order, then each
+/// later host's entries for names no earlier host holds, in that host's
+/// order. A later host's spelling of a name an earlier host holds is the
+/// earlier host's.
+#[test]
+fn fleet_order_follows_the_hosts() {
+    let merged = merge_argument_orders(&[
+        order(&[
+            "hugepagesz",
+            "hugepages",
+            "hugepagesz",
+            "hugepages",
+            "nosmt",
+        ]),
+        order(&["nosmt", "hugepages", "opt_x", "zed", "opt_x"]),
+        order(&["zed", "opt-x", "late"]),
+    ]);
+    assert_eq!(
+        merged,
+        order(&[
+            "hugepagesz",
+            "hugepages",
+            "hugepagesz",
+            "hugepages",
+            "nosmt",
+            "opt_x",
+            "zed",
+            "opt_x",
+            "late"
+        ])
+    );
+
+    let fleet = fleet(&[
+        ("host-b", "nosmt hugepagesz=1G hugepages=4 zed=1"),
+        (
+            "host-a",
+            "hugepagesz=1G hugepages=4 hugepagesz=2M hugepages=1500 nosmt",
+        ),
+        ("host-c", "late=1 hugepagesz=1G"),
+    ]);
+    assert_eq!(
+        kernel(&fleet).argument_order,
+        order(&[
+            "hugepagesz",
+            "hugepages",
+            "hugepagesz",
+            "hugepages",
+            "nosmt",
+            "zed",
+            "late"
+        ])
     );
 }
 
@@ -203,7 +296,7 @@ fn reparsed(line: &str) -> Vec<(String, Option<String>)> {
 fn carried_occurrences(fleet: &InspectionSnapshot) -> Vec<(String, Option<String>)> {
     tallies(fleet)
         .iter()
-        .filter(|t| t.carried)
+        .filter(|t| carried(t))
         .flat_map(|t| {
             t.values[0]
                 .value
@@ -261,8 +354,8 @@ fn unspellable_occurrences_are_tallied() {
             .iter()
             .any(|v| v.value == value(&[Some("x"), Some(r#"a"b"#)]))
     );
-    assert!(!opt.carried);
-    assert_eq!(opt.reason, Some(DefaultReason::PerHostContent));
+    assert!(!carried(opt));
+    assert_eq!(reason(opt), Some(DefaultReason::PerHostContent));
     assert_eq!(kernel(&fleet).cmdline, "nosmt");
 }
 
@@ -282,8 +375,8 @@ fn an_unspellable_winner_is_not_carried() {
         opt.values,
         vec![entry(&[Some(r#"a"b"#)], &["host-a", "host-b", "host-c"])]
     );
-    assert!(!opt.carried);
-    assert_eq!(opt.reason, Some(DefaultReason::UnwritableKernelArgument));
+    assert!(!carried(opt));
+    assert_eq!(reason(opt), Some(DefaultReason::UnwritableKernelArgument));
     assert_eq!(kernel(&fleet).cmdline, "nosmt");
     assert_eq!(
         reparsed(&kernel(&fleet).cmdline),
@@ -310,7 +403,7 @@ fn repeated_argument_is_one_value() {
             entry(&[Some("A")], &["host-b"]),
         ]
     );
-    assert!(uuid.carried);
+    assert!(carried(uuid));
     assert_eq!(kernel(&fleet).cmdline, "rd.md.uuid=A rd.md.uuid=B");
 }
 
@@ -359,7 +452,7 @@ fn bare_flag_and_empty_assignment_stay_apart() {
             ("printk.time=", empty)
         };
         assert_eq!(winner.hosts, vec![holder.to_string()]);
-        assert!(printk.carried, "on every host of two: a tie, carried");
+        assert!(carried(printk), "on every host of two: a tie, carried");
         assert!(
             printk
                 .advisories(2)
@@ -393,7 +486,7 @@ fn quoted_and_nested_equals_kargs_carry_their_raw_spelling() {
         opt.values,
         vec![entry(&[Some("x=y")], &["host-a", "host-b", "host-c"])]
     );
-    assert!(foo.carried && opt.carried);
+    assert!(carried(foo) && carried(opt));
     assert_eq!(kernel(&fleet).cmdline, r#""foo=a b" opt=x=y"#);
 }
 
@@ -407,7 +500,7 @@ fn redacted_argument_left_out_and_owed() {
         ("host-b", "rd.iscsi.password=REDACTED_PASSWORD_1 nosmt"),
     ]);
     let password = tally(&fleet, "rd.iscsi.password");
-    assert!(password.carried);
+    assert!(carried(password));
     assert_eq!(
         password.values,
         vec![entry(&[Some("REDACTED_PASSWORD_1")], &["host-a", "host-b"])]
@@ -499,7 +592,7 @@ fn argument_tallies_store_facts_not_advisories() {
             })
     );
     let tie = tally(&loaded, "tie");
-    assert!(!tie.carried, "on two of three hosts");
+    assert!(!carried(tie), "on two of three hosts");
     assert!(
         tie.advisories(total)
             .iter()

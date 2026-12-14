@@ -1,5 +1,5 @@
 {
- "schema_version": 38,
+ "schema_version": 39,
  "meta": {"hostname": "example-host", "scan_roots": ["/opt", "/srv", "/usr/local", "/var/www"], "timestamp": "2026-12-04T13:26:06.776641986+00:00", "scan_home_users": [], "inspectah_version": "0.9.0-beta.8", "scan_extra_paths": [], "hostname_source": "/etc/hostname"},
  "os_release": {"name": "Red Hat Enterprise Linux", "version_id": "10.2", "version": "10.2 (Coughlan)", "id": "rhel", "id_like": "centos fedora", "pretty_name": "Red Hat Enterprise Linux 10.2 (Coughlan)", "variant_id": ""},
  "system_type": "package-mode",
@@ -3535,7 +3535,9 @@
   "tuned_disposition": {"kind": "decided", "include": true, "edited": false},
   "locale": {"LANG": "en_GB.UTF-8"},
   "timezone": "America/Chicago",
-  "alternatives": []
+  "alternatives": [],
+  "argument_tallies": [],
+  "argument_order": []
  },
  "selinux": {
   "mode": {"kind": "host", "configured": null, "policy_type": null, "kernel_selinux": null, "kernel_enforcing": null, "running": "enforcing"},

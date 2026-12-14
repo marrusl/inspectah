@@ -1,0 +1,12 @@
+{
+  "schema_version": 38,
+  "meta": {"hostname": "web01"},
+  "kernel_boot": {
+    "cmdline": "BOOT_IMAGE=(hd0,gpt2)/vmlinuz root=/dev/mapper/rhel-root ro hugepagesz=1G hugepages=4 hugepagesz=2M hugepages=1500 nosmt",
+    "loaded_modules": [],
+    "tuned_active": "",
+    "locale": {"LANG": "en_US.UTF-8"},
+    "timezone": "America/Chicago",
+    "alternatives": []
+  }
+}

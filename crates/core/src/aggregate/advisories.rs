@@ -381,7 +381,7 @@ pub fn fleet_item_advisories(snapshot: &InspectionSnapshot) -> Vec<ItemAdvisory>
     for argument in snapshot
         .kernel_boot
         .iter()
-        .flat_map(|k| k.argument_tallies.iter().flatten())
+        .flat_map(|k| &k.argument_tallies)
     {
         out.extend(
             argument

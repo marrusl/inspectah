@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 38;
+pub const SCHEMA_VERSION: u32 = 39;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -223,7 +223,15 @@ impl InspectionSnapshot {
     /// `baseline.locale`, required whenever `baseline` is present. A
     /// schema-37 payload does not deserialize at this version, and its
     /// `LC_*` settings were never read: only a re-scan records them.
-    const MIN_SCHEMA: u32 = 38;
+    ///
+    /// Schema 39 records every operator kernel argument as a row on every
+    /// snapshot: `kernel_boot.argument_tallies`, each with its decision
+    /// and the value it ships, and `kernel_boot.argument_order`, the order
+    /// of their occurrences, both required. A schema-38 single host has
+    /// no rows, and a schema-38 fleet's tallies record no decision, so
+    /// neither says what the operator chose; only re-scanning and
+    /// re-aggregating records them.
+    const MIN_SCHEMA: u32 = 39;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -248,6 +256,7 @@ impl InspectionSnapshot {
         let snap: Self = serde_json::from_str(json)?;
         crate::machine_state::validate(&snap)?;
         crate::repo_ownership::check_repo_ownership(&snap)?;
+        snap.check_kernel_arguments()?;
         Ok(snap)
     }
 
@@ -257,7 +266,19 @@ impl InspectionSnapshot {
     /// is written.
     pub fn to_validated_json(&self) -> Result<String, SnapshotError> {
         crate::machine_state::validate(self)?;
+        self.check_kernel_arguments()?;
         Ok(serde_json::to_string_pretty(self)?)
+    }
+
+    /// The kernel argument rows' load checks (kernel argument rows spec
+    /// § 5.1, [`KernelBootSection::check_arguments`]).
+    fn check_kernel_arguments(&self) -> Result<(), SnapshotError> {
+        let Some(kernel) = &self.kernel_boot else {
+            return Ok(());
+        };
+        kernel
+            .check_arguments(self.aggregate_meta.is_none())
+            .map_err(|(name, rule)| SnapshotError::KernelArgument { name, rule })
     }
 }
 
@@ -287,6 +308,16 @@ pub enum SnapshotError {
          by another version. Re-scan the host, or re-aggregate the scans."
     )]
     RepoOwnership(#[from] crate::repo_ownership::RepoOwnershipViolation),
+    /// A kernel argument row breaks a load check. Never repaired: re-scan,
+    /// or re-aggregate.
+    #[error(
+        "kernel argument {name}: {rule}. inspectah always writes snapshots that hold this; this \
+         one was edited or written by another version. Re-scan the host, or re-aggregate the scans."
+    )]
+    KernelArgument {
+        name: String,
+        rule: crate::types::kernelboot::KernelArgumentRule,
+    },
 }
 
 #[cfg(test)]
@@ -369,7 +400,8 @@ mod tests {
                     "firewall_direct_rules": [{{"ipv": "ipv4", "table": "filter",
                                                 "chain": "INPUT"}}]
                 }},
-                "kernel_boot": {{"tuned_active": "my-custom-profile"}}
+                "kernel_boot": {{"tuned_active": "my-custom-profile",
+                                "argument_tallies": [], "argument_order": []}}
             }}"#
         );
         let snap = InspectionSnapshot::load(&json).unwrap();
@@ -397,7 +429,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 39, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 40, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

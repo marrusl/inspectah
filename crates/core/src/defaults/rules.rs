@@ -18,7 +18,7 @@ use crate::types::Disposition;
 use crate::types::aggregate::ValueEntry;
 use crate::types::config::ConfigFileKind;
 use crate::types::hash::value_hash;
-use crate::types::kernelboot::{ArgumentTally, is_stock_tuned_profile};
+use crate::types::kernelboot::{ArgumentSelection, ArgumentTally, is_stock_tuned_profile};
 use crate::types::machine_state::OverrideLevel;
 use crate::types::units::{UnitState, UnitStateChange};
 
@@ -615,10 +615,7 @@ pub fn stock_tuned_profile(profile: &str) -> Option<Candidate> {
     is_stock_tuned_profile(profile).then_some(Candidate::Reason(DefaultReason::StockTunedProfile))
 }
 
-/// One kernel argument's value on one host (spec § 6.6): every occurrence
-/// of the name on the host's line, in order, each `None` for a bare flag
-/// and the text after the `=` otherwise.
-pub type ArgumentValue = Vec<Option<String>>;
+pub use crate::types::kernelboot::ArgumentValue;
 
 /// § 6.6: one kernel argument across a fleet of `total` hosts, from each
 /// host's value for it, `(hostname, value)` in the merge's host order.
@@ -668,11 +665,18 @@ pub fn fleet_kernel_argument(
             .filter(|winner| !writable(winner))
             .map(|_| DefaultReason::UnwritableKernelArgument)
     });
+    let selected = ArgumentSelection::Observed(
+        values
+            .first()
+            .map(|winner| winner.value.clone())
+            .unwrap_or_default(),
+    );
     ArgumentTally {
         name,
-        carried: reason.is_none(),
-        reason,
+        disposition: Disposition::decided(reason.is_none(), reason),
+        selected,
         values,
+        aggregate: None,
     }
 }
 

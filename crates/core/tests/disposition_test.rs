@@ -550,7 +550,7 @@ fn absent_dispositions_snapshot() -> String {
         "config": {"files": [{"path": "/etc/app.conf", "kind": "unowned", "category": "other", "content": "x\n"}]},
         "network": {"connections": [{"path": "/etc/NetworkManager/system-connections/eth0.nmconnection",
                                      "name": "eth0"}]},
-        "kernel_boot": {"tuned_active": "my-profile"},
+        "kernel_boot": {"tuned_active": "my-profile", "argument_tallies": [], "argument_order": []},
     })
     .to_string()
 }
