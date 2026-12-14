@@ -308,6 +308,10 @@ export function AggregateApp({
   // loaded, so it cannot carry this.
   const opFailure = useOpFailure();
   const reportOpFailure = opFailure.report;
+  // The mutation hook's view refresh, set once the hook below is called:
+  // a refused repo op's recovery fetch goes through it, so a failure shows
+  // as a failed refresh with Retry, as one after an applied op does.
+  const refreshViewRef = useRef<() => Promise<void>>(async () => {});
   const handleMutationError = useCallback(
     (err: Error, op?: RefinementOp) => {
       const recordKernelEdit = op ? kernelEditRecorders.current.get(op) : undefined;
@@ -329,18 +333,12 @@ export function AggregateApp({
         const sectionId = op.target.item_id.key.path;
         const failure = repoFailure(err);
         setRepoFailures((prev) => new Map(prev).set(sectionId, failure));
-        if (failure.kind === "nothing_to_change") {
-          fetchAggregateView()
-            .then(publishView)
-            .catch((e: unknown) =>
-              setError(e instanceof Error ? e.message : String(e)),
-            );
-        }
+        if (failure.kind === "nothing_to_change") void refreshViewRef.current();
         return;
       }
       reportOpFailure(err);
     },
-    [publishView, announceLeftUnchanged, reportOpFailure],
+    [announceLeftUnchanged, reportOpFailure],
   );
   const {
     mutate,
@@ -354,6 +352,9 @@ export function AggregateApp({
     handleMutationError,
     announceLeftUnchanged,
   );
+  useEffect(() => {
+    refreshViewRef.current = retry;
+  }, [retry]);
   // A kernel argument row's refused edit or discard, kept here so it
   // survives the row's editor unmounting, and the draft of each one in
   // flight, by argument name. An edit or discard an earlier failure

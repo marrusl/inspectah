@@ -285,6 +285,36 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the members", 
     expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
   });
 
+  // The recovery fetch can fail too. The view on screen is then known to
+  // be stale, so the page says the refresh failed and offers Retry; the
+  // load error renders only while no view has loaded, so it cannot.
+  it("shows a failed recovery fetch with Retry, and keeps the no-op informational", async () => {
+    serveSequence(["00-enabled-all-excluded"]);
+    renderAggregateApp();
+    await waitForContent();
+
+    mockApplyOp.mockRejectedValueOnce(
+      new ApiError(422, {
+        error:
+          "nothing to change: repo 'vendor' is already excluded, with no effective member included and nothing more to drop",
+      }),
+    );
+    mockFetchAggregateView.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.click(screen.getByRole("switch"));
+
+    const notice = await screen.findByTestId("repo-failure-vendor");
+    expect(notice.className).toMatch(/info/);
+    const refetchError = await screen.findByTestId("refetch-error");
+    expect(refetchError).toHaveTextContent("Failed to fetch");
+    expect(screen.queryByTestId("op-failure")).toBeNull();
+    expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
+
+    const fetchesBefore = mockFetchAggregateView.mock.calls.length;
+    fireEvent.click(within(refetchError).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByTestId("refetch-error")).toBeNull());
+    expect(mockFetchAggregateView.mock.calls.length).toBe(fetchesBefore + 1);
+  });
+
   // A refused repo op's recovery fetch runs outside the mutation queue, so
   // a later op's fetch can answer first. Whichever order they answer in,
   // the newer generation stays on screen.
