@@ -127,7 +127,16 @@ by splitting on whitespace or matching raw text:
   aside, for the same reason. The config-file filters (NSS/PAM words,
   `#` comment lines) do not run on the command line: a dropped first
   word (`"rd.iscsi.password=files bravo7k"`) meant no finding, so no
-  argument was redacted at all.
+  argument was redacted at all. The same dracut forms are found in config
+  text and unmanaged payloads (`dracut_credential_matches`), where a
+  command line sits inside another file's syntax, such as
+  `/etc/default/grub`, whose advisory row keeps its content in the
+  snapshot. Each line is read with `kernel_args`, and each value that is
+  not a credential is read again, at most `NESTED_COMMAND_LINE_READS`
+  deep, so `GRUB_CMDLINE_LINUX="..."` and `kernelopts=...` are reached.
+  A value ends at the closing character of a quote the line opened
+  before its name, so the file's quotes stay. This pass runs after
+  `settle_default_grub`, which compares the file as collected.
 
 ## Rows, on a single host and in a fleet
 

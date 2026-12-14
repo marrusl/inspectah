@@ -839,3 +839,135 @@ fn dracut_credential_forms_are_redacted_and_owed() {
         assert_dracut_credential_export(host, &format!("{label}, refine export"), &from_refine);
     }
 }
+
+/// A host whose `/etc/default/grub` configures the same dracut credential
+/// arguments its kernel was booted with.
+struct GrubCredentialHost {
+    label: &'static str,
+    cmdline: &'static str,
+    grub: &'static str,
+    /// The passwords that must reach no file.
+    secrets: &'static [&'static str],
+    /// The arguments owed at install time.
+    owed: &'static [&'static str],
+    /// What the redacted `/etc/default/grub` row starts and ends with:
+    /// its assignment and its quotes stay.
+    grub_starts: &'static str,
+    grub_ends: &'static str,
+}
+
+const GRUB_CREDENTIAL_HOSTS: &[GrubCredentialHost] = &[
+    GrubCredentialHost {
+        label: "double quotes, netroot both directions and cifspass",
+        cmdline: "BOOT_IMAGE=/vmlinuz root=/dev/mapper/rhel-root ro \
+                  netroot=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::\
+                  iqn.2026-12.com.example:disk cifspass=Canary9k nosmt=force\n",
+        grub: "GRUB_TIMEOUT=5\n\
+               GRUB_CMDLINE_LINUX=\"netroot=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::\
+               iqn.2026-12.com.example:disk cifspass=Canary9k nosmt=force\"\n",
+        secrets: &["Canary7k", "Canary8k", "Canary9k"],
+        owed: &["netroot=<value>", "cifspass=<value>"],
+        grub_starts: "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_",
+        grub_ends: " nosmt=force\"\n",
+    },
+    GrubCredentialHost {
+        label: "single quotes, root reverse direction and netroot",
+        cmdline: "BOOT_IMAGE=/vmlinuz root=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::\
+                  iqn.2026-12.com.example:disk ro \
+                  netroot=iscsi:carol:Canary9k@192.0.2.11::::iqn.2026-12.com.example:data \
+                  nosmt=force\n",
+        grub: "GRUB_CMDLINE_LINUX='root=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::\
+               iqn.2026-12.com.example:disk \
+               netroot=iscsi:carol:Canary9k@192.0.2.11::::iqn.2026-12.com.example:data \
+               nosmt=force'\n",
+        secrets: &["Canary7k", "Canary8k", "Canary9k"],
+        owed: &["netroot=<value>"],
+        grub_starts: "GRUB_CMDLINE_LINUX='root=REDACTED_PASSWORD_",
+        grub_ends: " nosmt=force'\n",
+    },
+];
+
+/// When `/etc/default/grub` configures the same credential-bearing dracut
+/// arguments as the running kernel, the comparison with kargs.d is still
+/// made on the collected file: the row stays an advisory in fixed text,
+/// since kargs.d leaves the redacted arguments out and owes them. The
+/// row's retained content is redacted as the command line is, its
+/// assignment and quotes kept, so no password reaches the serialized
+/// snapshot or any file of either export, and kargs.d holds neither a
+/// password nor a placeholder.
+#[test]
+fn dracut_credentials_in_default_grub_are_redacted_and_owed() {
+    for host in GRUB_CREDENTIAL_HOSTS {
+        let label = host.label;
+        let snap = reload(&scan(
+            SysctlHost::new()
+                .file("/proc/cmdline", host.cmdline)
+                .ghost("grub2-tools", "cng", "/etc/default/grub")
+                .file("/etc/default/grub", host.grub),
+        ));
+
+        let grub = snap
+            .config
+            .as_ref()
+            .expect("the config section is present")
+            .files
+            .iter()
+            .find(|f| f.path == "/etc/default/grub")
+            .unwrap_or_else(|| panic!("{label}: the /etc/default/grub advisory stays"));
+        match &grub.disposition {
+            inspectah_core::types::Disposition::Informational {
+                advisory: Some(inspectah_core::types::ReportAdvisory { rationale, .. }),
+            } => assert!(
+                rationale.contains("or ones the scan cannot carry"),
+                "{label}: the not-carried advisory: {rationale}"
+            ),
+            other => panic!("{label}: expected an advisory, got {other:?}"),
+        }
+        assert!(
+            grub.content.starts_with(host.grub_starts) && grub.content.ends_with(host.grub_ends),
+            "{label}: the file's syntax stays:\n{}",
+            grub.content
+        );
+
+        let json = serde_json::to_string(&snap).expect("the snapshot serializes");
+        for secret in host.secrets {
+            assert!(
+                !json.contains(secret),
+                "{label}: the snapshot holds {secret:?}"
+            );
+        }
+
+        for (path, tree) in [
+            ("scan export", render_export(&snap)),
+            ("refine export", export_session(&session(&snap))),
+        ] {
+            let kargs = read(&tree, KARGS_FILE);
+            assert_eq!(parse_kargs(&kargs), ["nosmt=force"], "{label}, {path}");
+            assert!(!kargs.contains("REDACTED"), "{label}, {path}: {kargs}");
+            assert!(!kargs.contains("iscsi"), "{label}, {path}: {kargs}");
+            let containerfile = read(&tree, "Containerfile");
+            for owed in host.owed {
+                assert!(
+                    containerfile.contains(&format!("#   bootc install to-disk --karg {owed}\n")),
+                    "{label}, {path}:\n{containerfile}"
+                );
+            }
+            assert!(
+                !tree.path().join("config/etc/default/grub").exists(),
+                "{label}, {path}: /etc/default/grub is never copied"
+            );
+            for entry in walk(tree.path()) {
+                let Ok(text) = std::fs::read_to_string(&entry) else {
+                    continue;
+                };
+                for secret in host.secrets {
+                    assert!(
+                        !text.contains(secret),
+                        "{label}, {path}: {} holds {secret:?}",
+                        entry.display()
+                    );
+                }
+            }
+        }
+    }
+}

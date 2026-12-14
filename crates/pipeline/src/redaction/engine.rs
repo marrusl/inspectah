@@ -1060,12 +1060,13 @@ fn build_replacement(
 /// Apply pattern-based redaction to a string.
 /// Returns `Cow::Borrowed` if no findings — zero-copy for clean content.
 pub fn redact_string(content: &str) -> Cow<'_, str> {
-    let mut has_match = false;
+    let dracut = dracut_credential_matches(content);
+    let mut has_match = !dracut.is_empty();
     for pat in PATTERNS.iter() {
-        if pat.regex.is_match(content) {
-            has_match = true;
+        if has_match {
             break;
         }
+        has_match = pat.regex.is_match(content);
     }
 
     if !has_match {
@@ -1076,7 +1077,7 @@ pub fn redact_string(content: &str) -> Cow<'_, str> {
     let mut result = content.to_string();
     let mut registry = CounterRegistry::default();
 
-    let mut all_matches: Vec<(usize, EligibleMatch)> = Vec::new();
+    let mut all_matches: Vec<(usize, EligibleMatch)> = dracut;
     for (idx, pat) in PATTERNS.iter().enumerate() {
         for em in collect_eligible_matches(pat, &result, None) {
             all_matches.push((idx, em));
@@ -1193,22 +1194,32 @@ const ISCSI_ROOT_NAMES: &[&str] = &["netroot", "root"];
 /// The scheme that opens an iSCSI root's value.
 const ISCSI_SCHEME: &str = "iscsi:";
 
-/// Returns true if `arg` is an iSCSI root that names CHAP credentials.
-/// `dracut.cmdline(7)` spells it
+/// Returns true if `name` with `value` is an iSCSI root that names CHAP
+/// credentials. `dracut.cmdline(7)` spells it
 /// `iscsi:[<user>:<password>[:<reverse user>:<reverse password>]@]<server>:...`,
 /// so a password, in either direction, sits before an `@`; an iSCSI name,
 /// address or port never holds one. Any `@` makes the whole value secret,
 /// so a password that itself holds `:` or `@` is never cut in two.
-fn is_iscsi_root_with_credentials(arg: &KernelArg<'_>) -> bool {
+fn is_iscsi_root_with_credentials(name: &str, value: Option<&str>) -> bool {
     ISCSI_ROOT_NAMES
         .iter()
-        .any(|name| kernel_name_eq(arg.name(), name))
-        && arg.value().is_some_and(|value| {
+        .any(|root| kernel_name_eq(name, root))
+        && value.is_some_and(|value| {
             value
                 .get(..ISCSI_SCHEME.len())
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case(ISCSI_SCHEME))
                 && value.contains('@')
         })
+}
+
+/// Returns true if dracut reads `name` with `value` as a credential: a
+/// dracut password parameter ([`DRACUT_PASSWORD_NAMES`]), or an iSCSI
+/// root that names credentials ([`is_iscsi_root_with_credentials`]).
+fn is_dracut_credential(name: &str, value: Option<&str>) -> bool {
+    DRACUT_PASSWORD_NAMES
+        .iter()
+        .any(|password| kernel_name_eq(name, password))
+        || is_iscsi_root_with_credentials(name, value)
 }
 
 /// Returns true if the kernel reads `arg` as a credential: its name is one
@@ -1221,10 +1232,165 @@ fn is_iscsi_root_with_credentials(arg: &KernelArg<'_>) -> bool {
 /// `api-key` is `api_key`.
 fn is_credential_kernel_arg(arg: &KernelArg<'_>) -> bool {
     is_credential_name(&arg.name().replace('-', "_"))
-        || DRACUT_PASSWORD_NAMES
+        || is_dracut_credential(arg.name(), arg.value())
+}
+
+/// Returns true if `b` can be part of a kernel parameter name as dracut's
+/// are spelled: letters, digits, `_`, `-` and `.`.
+fn is_parameter_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
+}
+
+/// The quote characters a config file can wrap a kernel command line in.
+const CONFIG_QUOTES: [u8; 2] = *b"\"'";
+
+/// How many times [`dracut_credential_matches`] reads a value again as a
+/// command line of its own. One reaches `GRUB_CMDLINE_LINUX="..."` and
+/// `kernelopts=...`; two also reaches an argument nested in either. The
+/// bound keeps the reading linear in the line: a value lies inside its
+/// argument, so each read covers the line at most once, and a line of
+/// `a=a=a=...` is read a bounded number of times instead of once per `=`.
+const NESTED_COMMAND_LINE_READS: usize = 2;
+
+/// Text every line holding one of dracut's credential arguments holds, so
+/// a line without any is not parsed: `cifspass`, and the end of both
+/// `netroot` and `root`.
+const DRACUT_CREDENTIAL_NAME_TEXT: [&str; 2] = ["cifspass", "root"];
+
+/// The values of dracut's credential arguments ([`is_dracut_credential`])
+/// in config text, where a kernel command line is written inside another
+/// file's syntax: `GRUB_CMDLINE_LINUX="..."` in `/etc/default/grub`, a
+/// kickstart's `--append="..."`, a grubenv's `kernelopts=...`, a BLS
+/// entry's `options` line. The generic pattern reads none of them, since
+/// they hold no credential key, and the URL maskers none, since they hold
+/// no `://`.
+///
+/// Each line is read as a kernel command line ([`kernel_args`]), and the
+/// value of each argument that is not a credential is read again as one
+/// (up to [`NESTED_COMMAND_LINE_READS`] deep), so an argument inside
+/// `NAME="..."` or `kernelopts=...` is found, quoted or not. The name is
+/// the parameter name the argument's name ends in, so `'cifspass` and
+/// `["cifspass` are `cifspass`. A value runs as the kernel reads it,
+/// except that when the line opens a quote before the name and leaves it
+/// open, the value ends at that quote's closing character: the quote is
+/// the file's syntax, not part of the password. The whole value is the
+/// secret, as on the kernel command line, so both directions of an iSCSI
+/// root's CHAP credentials go together. An `iscsi:` value with no `@`
+/// names no credentials and is no match.
+///
+/// Comment lines are read too: a commented-out command line still holds
+/// a password that works.
+fn dracut_credential_matches(content: &str) -> Vec<(usize, EligibleMatch)> {
+    let generic = *GENERIC_CREDENTIAL_PATTERN;
+    let mut matches = Vec::new();
+    let mut offset = 0;
+    for (number, line) in content.split_inclusive('\n').enumerate() {
+        let line_start = offset;
+        offset += line.len();
+        if !DRACUT_CREDENTIAL_NAME_TEXT
             .iter()
-            .any(|name| kernel_name_eq(arg.name(), name))
-        || is_iscsi_root_with_credentials(arg)
+            .any(|text| line.contains(text))
+        {
+            continue;
+        }
+        let reader = CommandLineReader::new(line);
+        let mut spans = Vec::new();
+        reader.read(0..line.len(), NESTED_COMMAND_LINE_READS, &mut spans);
+        matches.extend(spans.into_iter().map(|(claim, value)| {
+            (
+                generic,
+                EligibleMatch {
+                    claim: line_start + claim.start..line_start + claim.end,
+                    start: line_start + value.start,
+                    end: line_start + value.end,
+                    line_num: number + 1,
+                },
+            )
+        }));
+    }
+    matches
+}
+
+/// One config line, read as a kernel command line by
+/// [`dracut_credential_matches`].
+struct CommandLineReader<'l> {
+    line: &'l str,
+    /// For each byte offset, whether an odd number of each of
+    /// [`CONFIG_QUOTES`] comes before it on the line: a quote the line
+    /// opened there and left open.
+    open_quotes: Vec<[bool; 2]>,
+    /// For each byte, whether it is a quote of [`CONFIG_QUOTES`] that no
+    /// backslash escapes: `\"` inside a shell string is a literal quote,
+    /// part of the value, so it neither opens nor closes one.
+    is_quote: Vec<bool>,
+}
+
+impl<'l> CommandLineReader<'l> {
+    fn new(line: &'l str) -> Self {
+        let mut open_quotes = Vec::with_capacity(line.len() + 1);
+        let mut is_quote = Vec::with_capacity(line.len());
+        let mut open = [false; 2];
+        // Whether the byte before is a backslash no backslash escapes.
+        let mut escaping = false;
+        open_quotes.push(open);
+        for b in line.bytes() {
+            let unescaped = !escaping;
+            is_quote.push(unescaped && CONFIG_QUOTES.contains(&b));
+            for (is_open, quote) in open.iter_mut().zip(CONFIG_QUOTES) {
+                *is_open ^= unescaped && b == quote;
+            }
+            open_quotes.push(open);
+            escaping = b == b'\\' && unescaped;
+        }
+        Self {
+            line,
+            open_quotes,
+            is_quote,
+        }
+    }
+
+    /// Reads `self.line[region]` as a kernel command line: pushes each
+    /// credential argument's span and its value's span, both in the line,
+    /// and reads the value of every other argument again while `nested`
+    /// allows.
+    fn read(
+        &self,
+        region: Range<usize>,
+        nested: usize,
+        found: &mut Vec<(Range<usize>, Range<usize>)>,
+    ) {
+        let base = region.start;
+        for arg in kernel_args(&self.line[region]) {
+            let Some(value) = arg.value_span() else {
+                continue;
+            };
+            let name = arg.name();
+            let bare = name.len()
+                - name
+                    .bytes()
+                    .rev()
+                    .take_while(|&b| is_parameter_name_byte(b))
+                    .count();
+            let name_start = base + arg.name_span().start + bare;
+            let start = base + value.start;
+            let mut end = base + value.end;
+            for (quote_index, quote) in CONFIG_QUOTES.into_iter().enumerate() {
+                if self.open_quotes[name_start][quote_index]
+                    && let Some(close) =
+                        (start..end).find(|&i| self.is_quote[i] && self.line.as_bytes()[i] == quote)
+                {
+                    end = close;
+                }
+            }
+            if is_dracut_credential(&name[bare..], Some(&self.line[start..end])) {
+                if end > start {
+                    found.push((name_start..end, start..end));
+                }
+            } else if nested > 0 {
+                self.read(base + value.start..base + value.end, nested - 1, found);
+            }
+        }
+    }
 }
 
 /// The secrets on a kernel command line, for detection and replacement
@@ -1742,7 +1908,8 @@ pub fn scan_content(content: &str, path: &str) -> Vec<RedactionFinding> {
     }
 
     // Generic pattern matching: collect from all patterns, then dedup
-    // overlaps. The kernel command line also finds credentials by name.
+    // overlaps. The kernel command line also finds credentials by name,
+    // and other text finds dracut's credential arguments.
     let all_matches = if is_kernel_cmdline(Some(path)) {
         kernel_cmdline_matches(content)
     } else {
@@ -1752,6 +1919,7 @@ pub fn scan_content(content: &str, path: &str) -> Vec<RedactionFinding> {
                 all_matches.push((idx, em));
             }
         }
+        all_matches.extend(dracut_credential_matches(content));
         dedup_overlapping_matches(&mut all_matches);
         all_matches
     };
@@ -1973,6 +2141,9 @@ fn pattern_edits_of(
         for em in collect_eligible_matches(pat, content, Some(source_path)) {
             all_matches.push((idx, em));
         }
+    }
+    if select(&PATTERNS[*GENERIC_CREDENTIAL_PATTERN]) {
+        all_matches.extend(dracut_credential_matches(content));
     }
     dedup_overlapping_matches(&mut all_matches);
     all_matches.retain(|(_, em)| !within_user_name(em, user_names));
@@ -2306,6 +2477,7 @@ fn payload_matches(content: &str, path: &str) -> Vec<(usize, EligibleMatch)> {
             .into_iter()
             .map(|em| (*PRIVATE_KEY_PATTERN, em)),
     );
+    all.extend(dracut_credential_matches(content));
     dedup_overlapping_matches(&mut all);
     all
 }
@@ -9683,5 +9855,137 @@ PORT=8080
             assert_eq!(out, text);
             assert!(findings.is_empty(), "{findings:?}");
         }
+    }
+
+    /// dracut's credential arguments inside config text, where a kernel
+    /// command line sits in another file's syntax: each credential value
+    /// is replaced whole, both directions of an iSCSI root's CHAP
+    /// credentials, `root=` and `netroot=`, and `cifspass=`, and the
+    /// file's own quotes, assignment and other arguments stay. The same
+    /// text comes out of the config pass and the unmanaged payload pass,
+    /// and the findings name each replacement.
+    #[test]
+    fn test_dracut_credentials_in_config_text_are_redacted_whole() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "/etc/default/grub",
+                "GRUB_CMDLINE_LINUX=\"netroot=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::\
+                 iqn.example:disk cifspass=Canary9k\"\n",
+                "GRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_2 \
+                 cifspass=REDACTED_PASSWORD_1\"\n",
+            ),
+            (
+                "/etc/default/grub",
+                "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX='quiet root=iscsi:alice:Canary7k@192.0.2.10\
+                 ::::iqn.example:disk'\n",
+                "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX='quiet root=REDACTED_PASSWORD_1'\n",
+            ),
+            (
+                "/etc/default/grub",
+                "GRUB_CMDLINE_LINUX='cifspass=Canary7k'\n",
+                "GRUB_CMDLINE_LINUX='cifspass=REDACTED_PASSWORD_1'\n",
+            ),
+            (
+                "/etc/default/grub",
+                "GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX cifspass=\\\"Canary7k\\\"\"\n",
+                "GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX cifspass=REDACTED_PASSWORD_1\"\n",
+            ),
+            (
+                "/etc/default/grub",
+                "#GRUB_CMDLINE_LINUX=\"cifspass=Canary7k\"\n",
+                "#GRUB_CMDLINE_LINUX=\"cifspass=REDACTED_PASSWORD_1\"\n",
+            ),
+            (
+                "/boot/grub2/grubenv",
+                "kernelopts=root=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::iqn.example:disk \
+                 ro\n",
+                "kernelopts=root=REDACTED_PASSWORD_1 ro\n",
+            ),
+            (
+                "/root/anaconda-ks.cfg",
+                "bootloader --append=\"netroot=iscsi:alice:Canary7k@192.0.2.10::::iqn.example:disk \
+                 quiet\" --location=mbr\n",
+                "bootloader --append=\"netroot=REDACTED_PASSWORD_1 quiet\" --location=mbr\n",
+            ),
+            (
+                "/etc/dracut.conf.d/net.conf",
+                "kernel_cmdline+=\" cifsuser=alice cifspass=\"Canary7k \"\n",
+                "kernel_cmdline+=\" cifsuser=alice cifspass=\"REDACTED_PASSWORD_1 \"\n",
+            ),
+            (
+                "/etc/app/boot.conf",
+                "options \"netroot=iscsi:alice:Canary 7k@192.0.2.10::::iqn.example:disk\" rw\n",
+                "options \"netroot=REDACTED_PASSWORD_1\" rw\n",
+            ),
+            (
+                "/etc/app/kargs.toml",
+                "kargs = [\"netroot=iscsi:alice:Canary7k@192.0.2.10::::iqn.example:disk\", \
+                 \"cifspass=Canary9k\"]\n",
+                "kargs = [\"netroot=REDACTED_PASSWORD_2\", \"cifspass=REDACTED_PASSWORD_1\"]\n",
+            ),
+        ];
+        for (path, input, want) in cases {
+            let mut snap = config_snapshot(path, input);
+            redact(&mut snap, &RedactOptions::default());
+            assert_eq!(
+                snap.config.as_ref().unwrap().files[0].content,
+                *want,
+                "config {input:?}"
+            );
+            let tokens = want.matches("REDACTED_PASSWORD_").count();
+            assert_eq!(snap.redactions.len(), tokens, "{:#?}", snap.redactions);
+            assert!(
+                snap.redactions.iter().all(|f| f.path == *path),
+                "{:#?}",
+                snap.redactions
+            );
+
+            let (text, findings) = redact_payload(input, path).expect("redacted");
+            assert_eq!(text, *want, "payload {input:?}");
+            assert_eq!(findings.len(), tokens, "{findings:?}");
+            assert_eq!(scan_content(input, path).len(), tokens, "{input:?}");
+            assert_eq!(redact_string(input), *want, "string {input:?}");
+        }
+    }
+
+    /// Text that names dracut's parameters without a credential stays as
+    /// written: an iSCSI root with no `@`, a root that is not iSCSI, a
+    /// parameter whose name only ends in `root`, a `cifspass=` with no
+    /// value, and prose that mentions `netroot`.
+    #[test]
+    fn test_dracut_parameters_without_credentials_stay() {
+        for text in [
+            "GRUB_CMDLINE_LINUX=\"netroot=iscsi:192.0.2.10::::iqn.example:disk quiet\"\n",
+            "GRUB_CMDLINE_LINUX=\"root=/dev/mapper/rhel-root ro\"\n",
+            "kernelopts=root=UUID=0123 ro rd.lvm.lv=rhel/root\n",
+            "options chroot=iscsi:alice:pw@192.0.2.10::::iqn.example:disk\n",
+            "GRUB_CMDLINE_LINUX=\"cifspass= quiet\"\n",
+            "options cifspass=\"\" quiet\n",
+            "# Set netroot to the iSCSI target, see dracut.cmdline(7).\n",
+            "mail=root@example.com\n",
+        ] {
+            let mut snap = config_snapshot("/etc/default/grub", text);
+            redact(&mut snap, &RedactOptions::default());
+            assert_eq!(snap.config.as_ref().unwrap().files[0].content, text);
+            assert!(snap.redactions.is_empty(), "{:#?}", snap.redactions);
+            assert_eq!(redact_payload(text, "/opt/app/boot.conf"), None, "{text:?}");
+            assert!(
+                scan_content(text, "/etc/default/grub").is_empty(),
+                "{text:?}"
+            );
+        }
+    }
+
+    /// A long line of nested assignments or many arguments is read a
+    /// bounded number of times: no stack depth per `=` and no rescan of
+    /// the line per argument.
+    #[test]
+    fn test_dracut_reading_of_a_long_line_is_bounded() {
+        let nested = format!("{}iscsi:x\n", "root=".repeat(200_000));
+        assert!(dracut_credential_matches(&nested).is_empty());
+        let many = format!("{}cifspass=Canary7k\n", "root=a ".repeat(200_000));
+        let found = dracut_credential_matches(&many);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1.secret(&many), "Canary7k");
     }
 }
