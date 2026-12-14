@@ -1,7 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AggregateItemRow, formatFileType, formatSize } from "../AggregateItemRow";
+import {
+  AggregateItemRow,
+  formatFileType,
+  formatSize,
+  itemDisplayName,
+} from "../AggregateItemRow";
 import type { AggregateItem } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import {
@@ -499,5 +504,13 @@ describe("AggregateItemRow", () => {
       );
       expect(screen.queryByTestId("shadow-owner-link")).toBeNull();
     });
+  });
+});
+
+describe("itemDisplayName", () => {
+  it("names a kernel argument row by its argument name", () => {
+    expect(itemDisplayName({ kind: "KernelArgument", key: { name: "hugepages" } })).toBe(
+      "hugepages",
+    );
   });
 });

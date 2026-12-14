@@ -40,6 +40,36 @@ describe("refusal text", () => {
     expect(err.body).toEqual(body);
   });
 
+  it("fills a refusal's sentence from its typed fields", () => {
+    const item_id = { kind: "KernelArgument", key: { name: "hugepages" } };
+    expect(
+      errorText({ error: "kernel_argument_names_differ", item_id, name: "hugepages" } as {
+        error: string;
+      }),
+    ).toBe("Type only hugepages, once or more, as a kernel command line writes it.");
+    const discard = {
+      error: "kernel_argument_discard_unwritable",
+      item_id: { kind: "KernelArgument", key: { name: "opt" } },
+      name: "opt",
+      value: 'opt=a"b',
+    };
+    const err = new ApiError(422, discard);
+    expect(err.message).toBe(
+      'Discarding would return opt to opt=a"b, which cannot be written while the argument is included. Exclude it first, then discard.',
+    );
+    expect(err.message).not.toContain("{");
+    expect(err.body).toEqual(discard);
+  });
+
+  it("renders a refusal key with no fields as before", () => {
+    expect(
+      errorText({
+        error: "kernel_argument_unclosed_quote",
+        item_id: { kind: "KernelArgument", key: { name: "audit" } },
+      } as { error: string }),
+    ).toBe("A double quote is not closed. Close it or remove it.");
+  });
+
   it("shows any other error as the server sent it", () => {
     expect(errorText({ error: "unknown target: /etc/x" })).toBe("unknown target: /etc/x");
   });

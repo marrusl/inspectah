@@ -835,6 +835,40 @@ export interface GeneratedTimerDto {
   cron_job_excluded?: string;
 }
 
+/** Where a kernel argument value comes from when no host holds it: the operator typed it (Rust: `ValueOrigin`). A catalog label. */
+export interface ValueOrigin {
+  kind: "typed_value";
+}
+
+/** Why a kernel argument value cannot be shipped (Rust: `ValueUnavailable`). A catalog label and sentence. */
+export interface ValueUnavailable {
+  kind: "unwritable_kernel_argument";
+}
+
+/** One value of a single host's kernel argument row (Rust: `ArgumentValueDto`). */
+export interface ArgumentValueDto {
+  /** The value's hash: what `DiscardVariant` names. */
+  hash: string;
+  /** The argument as written, every occurrence. */
+  text: string;
+  typed?: ValueOrigin;
+  unavailable?: ValueUnavailable;
+}
+
+/** One operator kernel argument row on a single host (Rust: `KernelArgumentDto`). */
+export interface KernelArgumentDto {
+  /** The `ItemId::KernelArgument` key. */
+  name: string;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The host's own value. */
+  observed: ArgumentValueDto;
+  /** The value the row ships when included: `observed`, unless a typed value is selected. */
+  selected: ArgumentValueDto;
+}
+
 /** A generated unit's request the export declined, and its row. */
 export interface DeclinedGeneratedView {
   row: GeneratedRowView;
@@ -1294,6 +1328,11 @@ export interface ViewResponse extends RefinedView {
   /** The read-only sysctl panel. Always present. */
   sysctl: SysctlViewDto;
   tuned: TunedDecisionDto[];
+  /**
+   * A single host's operator kernel argument rows, in tally order. Always
+   * present; empty when the host has none, and on an aggregate session.
+   */
+  kernel_arguments: KernelArgumentDto[];
   users_groups_decisions: UserDecision[];
   /**
    * The users section's delivery switch: the kickstart and blueprint
@@ -1513,6 +1552,11 @@ export interface ItemIdKernelModule {
  */
 export interface ItemIdTunedSelection {
   kind: "TunedSelection";
+}
+
+export interface ItemIdKernelArgument {
+  kind: "KernelArgument";
+  key: { name: string };
 }
 
 export interface ItemIdCronJob {
@@ -1874,6 +1918,7 @@ export type ItemId =
   | ItemIdFirewallZone
   | ItemIdKernelModule
   | ItemIdTunedSelection
+  | ItemIdKernelArgument
   | ItemIdCronJob
   | ItemIdAtJob
   | ItemIdGeneratedTimer
@@ -2186,12 +2231,15 @@ export interface SectionGroupMeta {
 
 /**
  * The text an error body shows. A refusal whose `error` is a catalog key
- * (`row_locked`, `locks_contradicted`) carries no display text: its
- * sentence comes from the catalog. Any other `error` is the server's own
- * message and shows as sent.
+ * (`row_locked`, `kernel_argument_names_differ`) carries no display text:
+ * its sentence comes from the catalog, filled from the body's typed
+ * fields (`name`, `value`). Any other `error` is the server's own message
+ * and shows as sent.
  */
 export function errorText(body: { error: string }): string {
-  return isCatalogKey(body.error) ? catalogSentence({ kind: body.error }) : body.error;
+  if (!isCatalogKey(body.error)) return body.error;
+  const { error, ...fields } = body as { error: string } & Record<string, unknown>;
+  return catalogSentence({ ...fields, kind: error });
 }
 
 export class ApiError extends Error {

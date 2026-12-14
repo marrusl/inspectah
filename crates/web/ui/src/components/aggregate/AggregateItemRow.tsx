@@ -137,6 +137,8 @@ export function itemDisplayName(itemId: ItemId): string {
       return itemId.key.name;
     case "TunedSelection":
       return "tuned profile";
+    case "KernelArgument":
+      return itemId.key.name;
     case "CronJob":
       return itemId.key.path;
     case "AtJob":

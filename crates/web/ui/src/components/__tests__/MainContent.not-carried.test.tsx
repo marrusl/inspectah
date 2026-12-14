@@ -79,6 +79,7 @@ function makeView(
     generated_timers: [],
     sysctl: { state: "unavailable", reason: "not collected" },
     tuned: [],
+    kernel_arguments: [],
     users_groups_decisions: [],
     local_user_delivery: "provisioning",
     preserved_hash_in_image: false,
