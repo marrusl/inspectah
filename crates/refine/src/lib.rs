@@ -10,3 +10,6 @@ pub mod repo_index;
 pub mod session;
 pub mod tarball;
 pub mod types;
+
+#[cfg(test)]
+mod archive_agreement_tests;

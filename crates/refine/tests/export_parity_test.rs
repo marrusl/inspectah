@@ -909,7 +909,9 @@ mod manifest_parity {
         let store_dir = tempfile::tempdir().expect("the store");
         let mut store = PayloadStore::new(store_dir.path().to_path_buf());
         for (snap, tarball) in &hosts {
-            let warnings = store.read_input(tarball, snap, &tarball.display().to_string());
+            let warnings = store
+                .read_input(tarball, snap, &tarball.display().to_string())
+                .expect("no limit is crossed");
             assert!(warnings.is_empty(), "{warnings:?}");
         }
         let snapshots = hosts

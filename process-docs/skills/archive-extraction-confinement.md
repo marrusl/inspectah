@@ -63,25 +63,25 @@ file but two seen-set keys. The on-disk checks (`create_confined_dir` and
 ## A reader that writes no archive path
 
 `aggregate` reads each input tarball's `unmanaged/` entries into a
-payload store (`PayloadStore::read_input`, `crates/pipeline/src/fleet_payloads.rs`).
-Nothing there is written at a tarball path: a store file is named by the
-SHA-256 computed over its bytes, and kept only when that equals the
-snapshot row's key. It still applies the same checks, because the
-answer "held or not" must not depend on how an entry was spelled:
+payload store (`PayloadStore::read_input_with_limits`,
+`crates/pipeline/src/fleet_payloads.rs`). Nothing there is written at a
+tarball path: a store file is named by the SHA-256 computed over its
+bytes, and kept only when that equals the snapshot row's key. It is a
+`read_archive` visitor all the same, because the answer "held or not"
+must not depend on how an entry was spelled:
 
-- `confined_rel` on **every** entry's whole path, not only the part below
-  the top-level directory: an entry named `../unmanaged/x` is otherwise
-  stripped to `unmanaged/x`. A refusal refuses the whole input, with
+- The reader's refusal of any member, `../unmanaged/x` or a repeated
+  keyed path included, refuses the whole input as `InputRefused`, with
   nothing held from it, entries read before it included (written first
   as `.incoming-*` files, kept only when the input completes).
-- A second entry at a keyed path (`SeenPaths`) refuses the input: which
-  of the two the hash came from would be ambiguous.
-- Only a regular entry (`EntryKind::Regular`) at a keyed path is hashed;
-  a link, hard link, directory, special file or sparse file there is a
-  warning naming the host, its tarball's path and the entry's path, and is
-  not held. The tarball's path is in the warning because a host label is
-  not unique (two unnamed hosts, or one host scanned twice).
-- The stream is bounded (`BudgetReader`, `INPUT_STREAM_BUDGET`).
+- A limit is not a warning: `read_input_with_limits` returns the
+  `ArchiveError::Limit`, and the aggregate command fails the run and
+  writes nothing. The snapshot read (`fleet_input::load_snapshot`) does
+  the same; any other snapshot failure skips the input with a warning.
+- Only a regular member at a keyed path is hashed; a link or directory
+  there is a warning naming the host, its tarball's path and the entry's
+  path, and is not held. The tarball's path is in the warning because a
+  host label is not unique (two unnamed hosts, or one host scanned twice).
 
 The writer on the other side, `stage_fleet_unmanaged`, does write
 snapshot paths, and uses the primitives in full: `confined_rel` on

@@ -517,7 +517,10 @@ fn crafted_tarball(path: &Path, entries: &[(&str, Kind<'_>)]) {
         file,
         flate2::Compression::fast(),
     ));
-    for (name, kind) in entries {
+    // The reader needs a snapshot member to accept the input; its bytes
+    // are not read here.
+    let snapshot = [("host/inspection-snapshot.json", Kind::File(b"{}"))];
+    for (name, kind) in snapshot.iter().chain(entries) {
         let mut header = tar::Header::new_old();
         let field = &mut header.as_old_mut().name;
         field[..name.len()].copy_from_slice(name.as_bytes());
@@ -603,11 +606,11 @@ fn walk_outside(dir: &Path, skip: &Path) -> Vec<(PathBuf, String)> {
 
 /// Spec Review focus 1, under `archive-extraction-confinement.md`: the
 /// payload read holds only regular-file entries at a keyed row's path
-/// under `unmanaged/` whose bytes hash to the key. A link, a hard link, a
-/// device or a FIFO at the path is a warning and is not held; an entry
-/// that escapes (`..` or an absolute name) or a second entry at one path
-/// refuses the whole input, with nothing held from it, entries read before
-/// it included. Nothing outside the store is created or changed, and the
+/// under `unmanaged/` whose bytes hash to the key. A link at the path is a
+/// warning and is not held; a hard link, a device or a FIFO anywhere, an
+/// entry that escapes (`..` or an absolute name) or a second entry at one
+/// path refuses the whole input, with nothing held from it, entries read
+/// before it included. Nothing outside the store is created or changed, and the
 /// store holds only digest-named files. Positive cases: the plain input,
 /// and a `foo..bar` name.
 #[test]
@@ -652,22 +655,22 @@ fn fleet_payload_read_refuses_non_regular_and_escaping_entries() {
                 (tool, Kind::HardLink("host/unmanaged/opt/app/foo..bar")),
             ],
             false,
-            true,
-            not_regular,
+            false,
+            refused,
         ),
         (
             "char device at the path",
             vec![(tool, Kind::Char), (dotted, Kind::File(&y))],
             false,
-            true,
-            not_regular,
+            false,
+            refused,
         ),
         (
             "FIFO at the path",
             vec![(tool, Kind::Fifo), (dotted, Kind::File(&y))],
             false,
-            true,
-            not_regular,
+            false,
+            refused,
         ),
         (
             "traversal after a held entry",
@@ -720,7 +723,9 @@ fn fleet_payload_read_refuses_non_regular_and_escaping_entries() {
         let before = walk_outside(sandbox.path(), &store_dir);
 
         let mut store = PayloadStore::new(store_dir.clone());
-        let warnings = store.read_input(&tarball, &snap, "host-a");
+        let warnings = store
+            .read_input(&tarball, &snap, "host-a")
+            .expect("no limit is crossed");
 
         assert_eq!(
             walk_outside(sandbox.path(), &store_dir),
@@ -795,8 +800,9 @@ fn sparse_tarball(path: &Path, name: &str, data: &[u8; TAR_BLOCK], real_size: u6
 /// A GNU sparse entry at a keyed path is not read: the `tar` crate makes
 /// its holes out of zeros above the stream budget, so reading one would
 /// let a few KiB of archive write and hash a file of any size. The
-/// scan's packer never writes one. The entry's logical bytes hash to the
-/// row's key here, so a read that followed them would hold the key.
+/// scan's packer never writes one, and the reader refuses the input. The
+/// entry's logical bytes hash to the row's key here, so a read that
+/// followed them would hold the key.
 #[test]
 fn fleet_payload_read_refuses_sparse_entries() {
     let data = [b'S'; TAR_BLOCK];
@@ -817,7 +823,13 @@ fn fleet_payload_read_refuses_sparse_entries() {
     std::fs::create_dir(&store_dir).unwrap();
 
     let mut store = PayloadStore::new(store_dir.clone());
-    let warnings = store.read_input_with_budget(&tarball, &snap, "host-a", SPARSE_STREAM_BUDGET);
+    let limits = inspectah_pipeline::archive::ArchiveLimits {
+        stream_bytes: SPARSE_STREAM_BUDGET,
+        ..inspectah_pipeline::archive::ArchiveLimits::SCAN
+    };
+    let warnings = store
+        .read_input_with_limits(&tarball, &snap, "host-a", &limits)
+        .expect("no limit is crossed");
 
     let stored: Vec<(String, u64)> = std::fs::read_dir(&store_dir)
         .unwrap()
@@ -833,7 +845,7 @@ fn fleet_payload_read_refuses_sparse_entries() {
     assert!(!store.holds(&sha256_hex(&logical)));
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
-        matches!(&warnings[0], PayloadWarning::NotRegular { kind, .. } if *kind == "sparse file"),
+        matches!(&warnings[0], PayloadWarning::InputRefused { reason, .. } if reason.contains("sparse")),
         "{warnings:?}"
     );
 }

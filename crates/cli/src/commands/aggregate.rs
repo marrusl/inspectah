@@ -13,8 +13,10 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_pipeline::archive::{ArchiveError, ArchiveLimits};
 use inspectah_pipeline::defaults::{decide_fleet, merge_fleet};
-use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore};
+use inspectah_pipeline::fleet_input::{self, FleetInputError};
+use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore, PayloadWarning};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
 use inspectah_pipeline::render::tarball::{create_tarball, get_output_stamp};
@@ -89,21 +91,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     }
 
     // --- Step 2: Load snapshots from tarballs ---
-    let mut hosts: Vec<HostInput> = Vec::new();
-    let mut unparseable: Vec<UnparseableFile> = Vec::new();
-
-    for path in &tarball_paths {
-        match load_snapshot_from_tarball(path) {
-            Ok(snapshot) => hosts.push(HostInput {
-                path: path.clone(),
-                snapshot,
-            }),
-            Err(e) => unparseable.push(UnparseableFile {
-                path: path.clone(),
-                reason: format!("{e:#}"),
-            }),
-        }
-    }
+    let (mut hosts, unparseable) = load_inputs(&tarball_paths, &ArchiveLimits::SCAN)?;
 
     // Report unparseable files as warnings, once, here: before any later
     // bail. `--strict` counts them below.
@@ -157,17 +145,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     hosts.sort_by_cached_key(|h| HostIdentity::of(&h.snapshot));
     let store_dir = tempfile::tempdir().context("failed to create temp directory")?;
     let mut store = PayloadStore::new(store_dir.path().to_path_buf());
-    let mut payload_warnings = Vec::new();
-    for host in &hosts {
-        // A host label is not unique (two unnamed hosts, or one host
-        // scanned twice); the input's path is.
-        let name = format!(
-            "{} ({})",
-            HostIdentity::of(&host.snapshot),
-            host.path.display()
-        );
-        payload_warnings.extend(store.read_input(&host.path, &host.snapshot, &name));
-    }
+    let payload_warnings = read_payloads(&mut store, &hosts, &ArchiveLimits::SCAN)?;
     let snapshots: Vec<InspectionSnapshot> = hosts
         .into_iter()
         .map(|mut h| {
@@ -431,41 +409,66 @@ fn list_tarballs_in_dir(dir: &Path) -> Result<Vec<PathBuf>> {
 // Tarball loading
 // ---------------------------------------------------------------------------
 
-/// Extract `inspection-snapshot.json` from a host tarball and parse it.
-fn load_snapshot_from_tarball(tarball_path: &Path) -> Result<InspectionSnapshot> {
-    let file = std::fs::File::open(tarball_path)
-        .with_context(|| format!("failed to open {}", tarball_path.display()))?;
-    let gz = flate2::read::GzDecoder::new(file);
-    let mut archive = tar::Archive::new(gz);
-
-    for entry_result in archive
-        .entries()
-        .context("failed to read tarball entries")?
-    {
-        let mut entry = entry_result.context("failed to read tarball entry")?;
-        let path = entry.path().context("invalid entry path")?;
-
-        // Match inspection-snapshot.json at any prefix depth
-        if path.file_name().and_then(|n| n.to_str()) == Some("inspection-snapshot.json") {
-            let mut json = String::new();
-            std::io::Read::read_to_string(&mut entry, &mut json)
-                .context("failed to read inspection-snapshot.json from tarball")?;
-            let mut snapshot = InspectionSnapshot::load(&json)
-                .map_err(|e| anyhow::anyhow!("failed to parse snapshot: {e}"))?;
-
-            // Normalize: Raw redaction state always implies sensitive data
-            if matches!(snapshot.redaction_state, Some(RedactionState::Raw)) {
-                snapshot.sensitive_snapshot = true;
+/// Each input's snapshot, held to `limits`, and the inputs that could not
+/// be loaded. An input past a limit fails the run: a tarball no reader
+/// accepts is not one to merge around. Any other failure
+/// skips the input with a warning, which `--strict` counts.
+fn load_inputs(
+    paths: &[PathBuf],
+    limits: &ArchiveLimits,
+) -> Result<(Vec<HostInput>, Vec<UnparseableFile>)> {
+    let mut hosts = Vec::new();
+    let mut unparseable = Vec::new();
+    for path in paths {
+        match fleet_input::load_snapshot(path, limits) {
+            Ok(snapshot) => hosts.push(HostInput {
+                path: path.clone(),
+                snapshot,
+            }),
+            Err(FleetInputError::Archive(e @ ArchiveError::Limit { .. })) => {
+                bail!("{}: {e}", path.display())
             }
-
-            return Ok(snapshot);
+            Err(e) => unparseable.push(UnparseableFile {
+                path: path.clone(),
+                reason: e.to_string(),
+            }),
         }
     }
+    Ok((hosts, unparseable))
+}
 
-    bail!(
-        "no inspection-snapshot.json found in {}",
-        tarball_path.display()
-    )
+/// Read every host's unmanaged payloads and cached RPMs into `store`, in
+/// the order given, held to `limits`. A read past a limit fails the run;
+/// every other problem is a warning.
+fn read_payloads(
+    store: &mut PayloadStore,
+    hosts: &[HostInput],
+    limits: &ArchiveLimits,
+) -> Result<Vec<PayloadWarning>> {
+    let mut warnings = Vec::new();
+    for host in hosts {
+        // A host label is not unique (two unnamed hosts, or one host
+        // scanned twice); the input's path is.
+        let name = format!(
+            "{} ({})",
+            HostIdentity::of(&host.snapshot),
+            host.path.display()
+        );
+        let read = store
+            .read_input_with_limits(&host.path, &host.snapshot, &name, limits)
+            .map_err(|e| anyhow::anyhow!("{}: {e}", host.path.display()))?;
+        warnings.extend(read);
+    }
+    Ok(warnings)
+}
+
+#[cfg(test)]
+/// The snapshot in a host tarball, at the production limits.
+fn load_snapshot_from_tarball(tarball_path: &Path) -> Result<InspectionSnapshot> {
+    Ok(fleet_input::load_snapshot(
+        tarball_path,
+        &ArchiveLimits::SCAN,
+    )?)
 }
 
 // ---------------------------------------------------------------------------
@@ -585,6 +588,79 @@ mod tests {
             text,
             "scan dates could not be read: host-2, host-3 (2 of 3 scans); \
              the stale scan dates check did not include them"
+        );
+    }
+
+    /// A host tarball in `dir` holding a snapshot for `hostname`, then each
+    /// of `extra` as a regular member below the top directory. Returns its
+    /// path and its uncompressed length.
+    fn host_tarball(dir: &Path, hostname: &str, extra: &[(&str, &[u8])]) -> (PathBuf, u64) {
+        let mut snap = InspectionSnapshot::new();
+        snap.meta
+            .insert("hostname".into(), serde_json::json!(hostname));
+        let json = serde_json::to_vec(&snap).unwrap();
+        let mut builder = tar::Builder::new(Vec::new());
+        let members = std::iter::once(("inspection-snapshot.json", json.as_slice()))
+            .chain(extra.iter().copied());
+        for (name, data) in members {
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(0o644);
+            header.set_size(data.len() as u64);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, format!("{hostname}/{name}"), data)
+                .unwrap();
+        }
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, &tar_bytes).unwrap();
+        let path = dir.join(format!("{hostname}.tar.gz"));
+        std::fs::write(&path, gz.finish().unwrap()).unwrap();
+        (path, tar_bytes.len() as u64)
+    }
+
+    /// A read past a limit, of a snapshot or of the payloads, fails the
+    /// run naming the file, the limit and the member; it is never one of
+    /// the warnings `--strict` counts.
+    #[test]
+    fn limit_breach_fails_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (over, _) = host_tarball(dir.path(), "host-a", &[("misc/a", b""), ("misc/b", b"")]);
+        let limits = ArchiveLimits {
+            members: 2,
+            ..ArchiveLimits::SCAN
+        };
+        let err = match load_inputs(std::slice::from_ref(&over), &limits) {
+            Ok(_) => panic!("an input past the member count loaded"),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(err.contains("host-a.tar.gz"), "{err}");
+        assert!(err.contains("member count limit of 2"), "{err}");
+        assert!(err.contains("misc/b"), "{err}");
+
+        let payload = vec![b'p'; 4096];
+        let (input, len) = host_tarball(dir.path(), "host-b", &[("unmanaged/opt/x", &payload)]);
+        let hosts = vec![HostInput {
+            snapshot: fleet_input::load_snapshot(&input, &ArchiveLimits::SCAN).unwrap(),
+            path: input,
+        }];
+        let store_dir = tempfile::tempdir().unwrap();
+        let mut store = PayloadStore::new(store_dir.path().to_path_buf());
+        let limits = ArchiveLimits {
+            stream_bytes: len - 1,
+            ..ArchiveLimits::SCAN
+        };
+        let err = match read_payloads(&mut store, &hosts, &limits) {
+            Ok(w) => panic!("a payload read past the stream limit passed: {w:?}"),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(err.contains("host-b.tar.gz"), "{err}");
+        assert!(err.contains("decompressed stream limit"), "{err}");
+        assert!(err.contains("unmanaged/opt/x"), "{err}");
+        assert_eq!(
+            std::fs::read_dir(store_dir.path()).unwrap().count(),
+            0,
+            "nothing from the input is held"
         );
     }
 

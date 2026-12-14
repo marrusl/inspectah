@@ -28,12 +28,11 @@
 //! `repoless-packages/`.
 //!
 //! The input is untrusted. Nothing here writes at a path taken from it: a
-//! store file is named by the digest computed over its bytes. Every entry
-//! path is still checked by component ([`confined_rel`]), and an entry
-//! that escapes, or a second entry at a keyed path, refuses the whole
-//! input. The decompressed stream is bounded ([`BudgetReader`]), because
-//! the `tar` crate reads extension records whole before any entry can be
-//! checked.
+//! store file is named by the digest computed over its bytes. The input
+//! is read through the shared reader ([`read_archive`]), so every member
+//! passes its rules and limits: a member the reader refuses refuses the
+//! whole input, and a read past a limit is an error the aggregate command
+//! fails on, not a warning.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
@@ -44,7 +43,9 @@ use std::path::{Path, PathBuf};
 use inspectah_core::snapshot::InspectionSnapshot;
 use sha2::{Digest, Sha256};
 
-use crate::archive::{BudgetReader, EntryKind, SeenPaths, confined_rel, create_confined_dir};
+use crate::archive::{
+    ArchiveError, ArchiveLimits, Member, confined_rel, create_confined_dir, read_archive,
+};
 use crate::render::configtree::unmanaged_file_withheld;
 use crate::render::repoless::{REPOLESS_DIR, cached_rpm_name, carried_cached_rpms};
 use crate::render::unmanaged::payload_dir;
@@ -53,12 +54,6 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 /// Where a fleet's held payloads are kept, under an export root, one file
 /// per key named by the key.
 pub const FLEET_PAYLOAD_STORE_DIR: &str = "aggregate/unmanaged";
-
-/// The decompressed bytes one input's payload read may consume: refine's
-/// loader limit for one tarball (512 MiB unpacked, plus 8 KiB of headers
-/// for each of 10,000 entries), since a tarball refine cannot open is not
-/// a host export.
-pub const INPUT_STREAM_BUDGET: u64 = 512 * 1024 * 1024 + 10_000 * 8 * 1024;
 
 /// The mode store files are written with, by the aggregate command and
 /// by refine's export of a fleet, which carries the store.
@@ -76,16 +71,16 @@ pub enum PayloadWarning {
     /// The regular-file entry at a keyed row's path hashes to something
     /// other than the row's key.
     DigestMismatch { host: String, path: String },
-    /// The entry at a keyed row's path is not a regular file. A GNU
-    /// sparse file is one of these: its bytes are not read.
+    /// The entry at a keyed row's path is a directory or a link, not a
+    /// regular file. The reader refuses any other kind of member.
     NotRegular {
         host: String,
         path: String,
         kind: &'static str,
     },
-    /// The input's payloads were not read at all: an entry escapes the
-    /// archive, two entries share a keyed path, or the stream cannot be
-    /// read. Nothing from it is held.
+    /// The input's payloads were not read at all: the reader refused it,
+    /// short of a limit, or the store could not be written. Nothing from
+    /// it is held.
     InputRefused { host: String, reason: String },
     /// The input's snapshot names a cached repo-less RPM its tarball does
     /// not hold under `repoless-packages/`.
@@ -146,23 +141,37 @@ pub(crate) fn printable(s: &str) -> String {
         .collect()
 }
 
-/// What a tar entry type is called in a warning.
-fn kind_name(entry_type: tar::EntryType) -> &'static str {
-    match entry_type {
-        tar::EntryType::Symlink => "symbolic link",
-        tar::EntryType::Link => "hard link",
-        tar::EntryType::Directory => "directory",
-        tar::EntryType::Char => "character device",
-        tar::EntryType::Block => "block device",
-        tar::EntryType::Fifo => "FIFO",
-        tar::EntryType::GNUSparse => "sparse file",
-        _ => "special file",
+/// What a member that is not a regular file is called in a warning.
+fn kind_name(member: &Member<'_>) -> &'static str {
+    match member {
+        Member::Symlink { .. } => "symbolic link",
+        Member::Directory { .. } => "directory",
+        Member::Regular { .. } => "regular file",
     }
+}
+
+/// Why one input's payload read stopped.
+enum ReadFailure {
+    /// The reader's error: a limit fails the run, the rest refuse the input.
+    Archive(ArchiveError),
+    /// The payload store could not be written.
+    Store(String),
+}
+
+impl From<ArchiveError> for ReadFailure {
+    fn from(e: ArchiveError) -> Self {
+        Self::Archive(e)
+    }
+}
+
+/// A store write failure, as a read failure.
+fn store_error(e: io::Error) -> ReadFailure {
+    ReadFailure::Store(format!("the payload store cannot be written: {e}"))
 }
 
 /// SHA-256 of everything `from` yields, in lowercase hex, written to `to`
 /// as it is read.
-fn copy_hashing(from: &mut impl Read, to: &mut impl Write) -> io::Result<String> {
+fn copy_hashing(from: &mut (impl Read + ?Sized), to: &mut impl Write) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -230,60 +239,64 @@ impl PayloadStore {
     /// hash to its row's key, and its `repoless-packages/` entries at the
     /// names of the cached RPMs `snap` carries, holding each name not
     /// already held. `host` names the input in the warnings returned; it
-    /// should find the tarball, not only the host.
+    /// should find the tarball, not only the host. The tarball is held to
+    /// [`ArchiveLimits::SCAN`].
     pub fn read_input(
         &mut self,
         tarball: &Path,
         snap: &InspectionSnapshot,
         host: &str,
-    ) -> Vec<PayloadWarning> {
-        self.read_input_with_budget(tarball, snap, host, INPUT_STREAM_BUDGET)
+    ) -> Result<Vec<PayloadWarning>, ArchiveError> {
+        self.read_input_with_limits(tarball, snap, host, &ArchiveLimits::SCAN)
     }
 
-    /// [`Self::read_input`] with the decompressed stream held to
-    /// `stream_budget` bytes.
-    pub fn read_input_with_budget(
+    /// [`Self::read_input`] with the tarball held to `limits`. A read past
+    /// a limit is `Err`, with nothing from the input held; any other
+    /// refusal is a [`PayloadWarning::InputRefused`].
+    pub fn read_input_with_limits(
         &mut self,
         tarball: &Path,
         snap: &InspectionSnapshot,
         host: &str,
-        stream_budget: u64,
-    ) -> Vec<PayloadWarning> {
+        limits: &ArchiveLimits,
+    ) -> Result<Vec<PayloadWarning>, ArchiveError> {
         let mut held = Vec::new();
         let mut held_rpms = Vec::new();
         let outcome = self
-            .read_entries(
-                tarball,
-                snap,
-                host,
-                stream_budget,
-                &mut held,
-                &mut held_rpms,
-            )
-            .and_then(|warnings| self.commit(held, held_rpms).map(|()| warnings));
+            .read_entries(tarball, snap, host, limits, &mut held, &mut held_rpms)
+            .and_then(|warnings| {
+                self.commit(held, held_rpms)
+                    .map(|()| warnings)
+                    .map_err(ReadFailure::Store)
+            });
         match outcome {
-            Ok(warnings) => warnings,
-            Err(reason) => {
+            Ok(warnings) => Ok(warnings),
+            Err(failure) => {
                 self.discard_incoming();
-                vec![PayloadWarning::InputRefused {
+                let reason = match failure {
+                    ReadFailure::Archive(e @ ArchiveError::Limit { .. }) => return Err(e),
+                    ReadFailure::Archive(e) => e.to_string(),
+                    ReadFailure::Store(reason) => reason,
+                };
+                Ok(vec![PayloadWarning::InputRefused {
                     host: printable(host),
-                    reason,
-                }]
+                    reason: printable(&reason),
+                }])
             }
         }
     }
 
-    /// Every entry of `tarball`, held into `held` or warned about. An `Err`
-    /// refuses the input.
+    /// Every member of `tarball`, held into `held` or warned about. An
+    /// `Err` refuses the input.
     fn read_entries(
         &mut self,
         tarball: &Path,
         snap: &InspectionSnapshot,
         host: &str,
-        stream_budget: u64,
+        limits: &ArchiveLimits,
         held: &mut Vec<Held>,
         held_rpms: &mut Vec<HeldRpm>,
-    ) -> Result<Vec<PayloadWarning>, String> {
+    ) -> Result<Vec<PayloadWarning>, ReadFailure> {
         // Keyed rows by their entry path below the tarball's top-level
         // directory, compared by component: the row's path under the
         // directory the bundler staged it in ([`payload_dir`]). A row whose
@@ -312,67 +325,36 @@ impl PayloadStore {
         let wanted_rpms = carried_cached_rpms(snap, &VerifiedUploads::new());
         let mut seen_rpms: BTreeSet<String> = BTreeSet::new();
 
-        let file = std::fs::File::open(tarball)
-            .map_err(|e| format!("the tarball cannot be opened: {e}"))?;
-        let (bounded, probe) = BudgetReader::new(flate2::read::GzDecoder::new(file), stream_budget);
-        let mut archive = tar::Archive::new(bounded);
-        let stream_error = |e: io::Error| {
-            if probe.exhausted() {
-                format!(
-                    "the tarball exceeds the {} MiB read limit",
-                    stream_budget / (1024 * 1024)
-                )
-            } else {
-                format!("the tarball cannot be read: {e}")
-            }
-        };
-
-        let mut seen = SeenPaths::new();
+        // The reader refuses a repeated member, so each path below is
+        // visited once.
         let mut warnings = Vec::new();
-        for entry in archive.entries().map_err(stream_error)? {
-            let mut entry = entry.map_err(stream_error)?;
-            let raw = entry
-                .path()
-                .map_err(stream_error)?
-                .to_string_lossy()
-                .into_owned();
-            // `tar::Entry::path()` does not clean `..`: every entry, a
-            // payload or not, is ordinary components or refuses the
-            // input, since no tarball inspectah wrote holds one.
-            let whole = confined_rel(&raw).map_err(|v| printable(&v.to_string()))?;
-            // Below the tarball's top-level directory, as refine reads it.
-            let mut below_top = whole.as_path().components();
-            below_top.next();
-            if let Ok(rpm) = below_top.as_path().strip_prefix(REPOLESS_DIR) {
+        read_archive(tarball, limits, |member| -> Result<(), ReadFailure> {
+            let below = member.rel().as_path();
+            if let Ok(rpm) = below.strip_prefix(REPOLESS_DIR) {
                 let name = rpm.to_string_lossy();
                 if !wanted_rpms.contains(name.as_ref()) {
-                    continue;
+                    return Ok(());
                 }
                 let name = name.into_owned();
-                if !seen_rpms.insert(name.clone()) {
-                    return Err(printable(&format!("two entries at {REPOLESS_DIR}/{name}")));
-                }
-                let entry_type = entry.header().entry_type();
-                if !matches!(
-                    EntryKind::classify(entry_type, &raw),
-                    Ok(EntryKind::Regular)
-                ) {
+                seen_rpms.insert(name.clone());
+                let Member::Regular { data, .. } = member else {
                     warnings.push(PayloadWarning::RpmNotRegular {
                         host: printable(host),
                         name,
-                        kind: kind_name(entry_type),
+                        kind: kind_name(&member),
                     });
-                    continue;
-                }
+                    return Ok(());
+                };
+                // A read failure here is the reader's to report.
                 if let Some(kept) = self.rpms.get(&name) {
-                    let digest = copy_hashing(&mut entry, &mut io::sink()).map_err(stream_error)?;
+                    let digest = copy_hashing(data, &mut io::sink()).map_err(store_error)?;
                     if digest != *kept {
                         warnings.push(PayloadWarning::RpmDiffers {
                             host: printable(host),
                             name,
                         });
                     }
-                    continue;
+                    return Ok(());
                 }
                 let incoming = self.dir.join(format!("{INCOMING_PREFIX}{}", self.written));
                 self.written += 1;
@@ -381,38 +363,31 @@ impl PayloadStore {
                     .create_new(true)
                     .mode(STORE_FILE_MODE)
                     .open(&incoming)
-                    .map_err(|e| format!("the payload store cannot be written: {e}"))?;
-                let digest = copy_hashing(&mut entry, &mut out).map_err(stream_error)?;
+                    .map_err(store_error)?;
+                let digest = copy_hashing(data, &mut out).map_err(store_error)?;
                 held_rpms.push(HeldRpm {
                     name,
                     digest,
                     incoming,
                 });
-                continue;
+                return Ok(());
             }
-            let below: PathBuf = below_top.as_path().components().collect();
-            let Some(row) = keyed.get(&below) else {
-                continue;
+            let Some(row) = keyed.get(below) else {
+                return Ok(());
             };
-            let entry_type = entry.header().entry_type();
-            let kind = EntryKind::classify(entry_type, &raw);
-            let below_str = below.to_string_lossy();
-            let rel = confined_rel(&below_str).map_err(|v| printable(&v.to_string()))?;
-            seen.record(rel, *kind.as_ref().unwrap_or(&EntryKind::Regular))
-                .map_err(|v| printable(&v.to_string()))?;
-            if !matches!(kind, Ok(EntryKind::Regular)) {
+            let Member::Regular { data, .. } = member else {
                 warnings.push(PayloadWarning::NotRegular {
                     host: printable(host),
                     path: printable(row.path),
-                    kind: kind_name(entry_type),
+                    kind: kind_name(&member),
                 });
-                continue;
-            }
+                return Ok(());
+            };
 
             let known =
                 self.held.contains(row.key) || held.iter().any(|h| h.key.as_str() == row.key);
             let (digest, incoming) = if known {
-                let digest = copy_hashing(&mut entry, &mut io::sink()).map_err(stream_error)?;
+                let digest = copy_hashing(data, &mut io::sink()).map_err(store_error)?;
                 (digest, None)
             } else {
                 let incoming = self.dir.join(format!("{INCOMING_PREFIX}{}", self.written));
@@ -422,8 +397,8 @@ impl PayloadStore {
                     .create_new(true)
                     .mode(STORE_FILE_MODE)
                     .open(&incoming)
-                    .map_err(|e| format!("the payload store cannot be written: {e}"))?;
-                let digest = copy_hashing(&mut entry, &mut out).map_err(stream_error)?;
+                    .map_err(store_error)?;
+                let digest = copy_hashing(data, &mut out).map_err(store_error)?;
                 (digest, Some(incoming))
             };
             if digest == row.key {
@@ -433,15 +408,17 @@ impl PayloadStore {
                 });
             } else {
                 if let Some(incoming) = incoming {
-                    std::fs::remove_file(incoming)
-                        .map_err(|e| format!("the payload store cannot be cleaned: {e}"))?;
+                    std::fs::remove_file(incoming).map_err(|e| {
+                        ReadFailure::Store(format!("the payload store cannot be cleaned: {e}"))
+                    })?;
                 }
                 warnings.push(PayloadWarning::DigestMismatch {
                     host: printable(host),
                     path: printable(row.path),
                 });
             }
-        }
+            Ok(())
+        })?;
         for name in wanted_rpms.difference(&seen_rpms) {
             warnings.push(PayloadWarning::RpmNotInInput {
                 host: printable(host),
