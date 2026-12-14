@@ -4,11 +4,15 @@
 //! decision is counted as every other row's is.
 
 use inspectah_core::aggregate::merge_snapshots;
+use inspectah_core::cmdline::{kernel_args, kernel_name_eq};
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::{AggregatePrevalence, ValueEntry};
 use inspectah_core::types::kernelboot::{ArgumentTally, KernelBootSection};
 use inspectah_core::types::os::OsRelease;
 use inspectah_pipeline::defaults::{decide_fleet, decide_host};
+use inspectah_pipeline::render::configtree::kargs_plan;
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinementOp};
 
@@ -71,6 +75,30 @@ fn hugepages_row(snapshot: &InspectionSnapshot) -> ArgumentTally {
         .expect("a hugepages row")
 }
 
+/// Host-a's exclusion vetoes the fleet row: it is excluded with no
+/// host's reason, and the kargs.d entries leave `hugepages` out.
+fn assert_hugepages_left_out(snapshot: &InspectionSnapshot) {
+    assert_eq!(
+        hugepages_row(snapshot).disposition,
+        Disposition::decided(false, Some(DefaultReason::NotIncludedOnEveryHost))
+    );
+    let plan = kargs_plan(snapshot.kernel_boot.as_ref().expect("a kernel section"));
+    let args = plan
+        .written
+        .iter()
+        .flat_map(|entry| kernel_args(entry))
+        .map(|arg| arg.name().to_string())
+        .collect::<Vec<_>>();
+    assert!(
+        args.iter().any(|name| name == "nosmt"),
+        "the other rows are written: {args:?}"
+    );
+    assert!(
+        !args.iter().any(|name| kernel_name_eq(name, "hugepages")),
+        "{args:?}"
+    );
+}
+
 /// Three hosts refined in refine: one excludes `hugepages` by an edit,
 /// one is untouched, one types `hugepages=4096`. The fleet lists the
 /// typed value as its host's, counts each host's decision, and keeps the
@@ -122,9 +150,11 @@ fn counts_from_refined_exports() {
     assert_eq!(aggregate.edited_on, 1, "{aggregate:?}");
     assert_eq!(aggregate.no_decision, 0, "{aggregate:?}");
     assert!(aggregate.reasons.is_empty(), "{aggregate:?}");
+    assert_hugepages_left_out(&fleet);
 
     let reopened = exported(&RefineSession::new(fleet));
     let again = hugepages_row(&reopened);
     assert_eq!(again.values, row.values);
     assert_eq!(again.aggregate, row.aggregate);
+    assert_hugepages_left_out(&reopened);
 }
