@@ -285,9 +285,15 @@ ordinary member under every other rule. The reader reads at most the magic's
 length to decide, then hands a kept member's visitor those bytes ahead of
 the rest, so a short or empty `._name` is read whole.
 
-A skipped member is checked by every reader rule (a duplicate of it, or a
-member below it, is refused), counts as a member, and counts against the
-stream limit; it is only not visited. The writer counts every host file it
+The signature check, and the guarantee that a same-named host file is kept,
+hold below the top directory only. A top-level `._*` or `.DS_Store` member
+is still skipped by name, whatever its kind or content, and before the type
+and duplicate checks, as before: two top-level `.DS_Store` members, or a
+top-level `._x` symlink, are accepted and not visited.
+
+A skipped member below the top directory is checked by every reader rule (a
+duplicate of it, or a member below it, is refused), counts as a member, and
+counts against the stream limit; it is only not visited. The writer counts every host file it
 packs, so a host file that happens to start with the magic counts on both
 sides, and reader and writer agree on the member count.
 
