@@ -395,8 +395,8 @@ describe("a fleet kernel argument row's options (kernel argument rows spec § 7,
     const onSelect = renderKernelRow(item);
     const group = screen.getByRole("radiogroup", { name: "printk.time value" });
     const options = within(group).getAllByTestId("variant-option");
-    expect(options[0]).toHaveTextContent("printk.time= 1 host: host-b");
-    expect(options[1]).toHaveTextContent("printk.time 1 host: host-a");
+    expect(options[0]).toHaveTextContent("printk.time= 1 host");
+    expect(options[1]).toHaveTextContent("printk.time 1 host");
     expect(screen.queryByRole("button", { name: /diff vs selected/i })).toBeNull();
     const bare = item.variants!.options.find((o) => o.value === "printk.time")!;
     await userEvent.click(within(group).getByRole("radio", { name: /^printk\.time 1 host/ }));
@@ -410,7 +410,7 @@ describe("a fleet kernel argument row's options (kernel argument rows spec § 7,
     expect(typed).toHaveTextContent("hugepages=16 hugepages=1500");
     expect(typed).toHaveTextContent("Typed in refine");
     expect(typed).not.toHaveTextContent(/0 hosts/);
-    expect(options[0]).toHaveTextContent("hugepages=4 hugepages=1500 1 host: host-a");
+    expect(options[0]).toHaveTextContent("hugepages=4 hugepages=1500 1 host");
     expect(options[0]).not.toHaveTextContent("Typed in refine");
   });
 
@@ -426,5 +426,59 @@ describe("a fleet kernel argument row's options (kernel argument rows spec § 7,
     expect(good).not.toHaveAttribute("aria-describedby");
     // The row is off: the choice applies once it is included.
     expect(screen.getByTestId("variant-image-default")).toBeInTheDocument();
+  });
+});
+
+describe("a fleet kernel argument option wraps its value and discloses its hosts (kernel argument rows spec § 7, Fleet)", () => {
+  function renderItem(item: AggregateItem) {
+    render(
+      <VariantView item={item} ack={makeAck()} onSelectVariant={vi.fn()} diffHook={makeDiffHook()} />,
+    );
+  }
+
+  it("shows the value whole, never cut with an ellipsis", () => {
+    renderItem(recordedRow(kernelArgumentsView, "system_tuning", "hugepages"));
+    const option = screen.getAllByTestId("variant-option")[0];
+    const value = within(option).getByText("hugepages=4 hugepages=1500");
+    expect(value).toHaveClass("variant-view__option-value--wrap");
+    expect(option.querySelector(".variant-view__option-hostnames")).toBeNull();
+  });
+
+  it("puts the host names behind a disclosure that opens and closes the full list", async () => {
+    // Forty hosts holding the value: only the host list is changed.
+    const item = recordedRow(kernelArgumentsView, "system_tuning", "nosmt");
+    const hosts = Array.from({ length: 40 }, (_, i) => `host-${String(i + 1).padStart(2, "0")}`);
+    item.variants!.options[0] = { ...item.variants!.options[0], hosts, host_count: 40 };
+    renderItem(item);
+    const option = screen.getByTestId("variant-option");
+    expect(option).toHaveTextContent("40 hosts");
+    expect(within(option).queryByText(/host-01/)).toBeNull();
+    // The disclosure is not part of the radio's name.
+    expect(within(option).getByRole("radio", { name: "nosmt 40 hosts Selected" })).toBeChecked();
+
+    const disclosure = within(option).getByRole("button", { name: "Show 40 hosts" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(within(option).getByText(hosts.join(", "))).toBeInTheDocument();
+    expect(within(option).getByRole("radio")).toBeChecked();
+
+    await userEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(within(option).queryByText(/host-01/)).toBeNull();
+  });
+
+  it("offers no disclosure on a typed value, which no host holds", () => {
+    renderItem(recordedRow(kernelArgumentsView, "system_tuning", "hugepages"));
+    const typed = screen.getAllByTestId("variant-option")[2];
+    expect(typed).toHaveTextContent("Typed in refine");
+    expect(within(typed).queryByRole("button", { name: /^Show/ })).toBeNull();
+  });
+
+  it("keeps the one-line host list on every other kind", () => {
+    renderItem(makeItem());
+    const option = screen.getAllByTestId("variant-option")[0];
+    expect(option.querySelector(".variant-view__option-hostnames")).not.toBeNull();
+    expect(within(option).queryByRole("button", { name: /^Show/ })).toBeNull();
   });
 });

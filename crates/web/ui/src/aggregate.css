@@ -403,6 +403,50 @@
   min-width: 0;
 }
 
+/* A kernel argument option: its value wraps whole and its host names
+   sit behind a disclosure below the choice (kernel argument rows
+   spec § 7). */
+.variant-view__option--disclosing {
+  flex-direction: column;
+  align-items: stretch;
+  cursor: default;
+}
+
+.variant-view__option-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pf-t--global--spacer--sm);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.variant-view__option-choice input[type="radio"] {
+  flex-shrink: 0;
+  margin-top: 0.25em;
+}
+
+.variant-view__option-choice .variant-view__option-info {
+  flex-wrap: wrap;
+}
+
+.variant-view__option-value--wrap {
+  font-family: var(--pf-t--global--font--family--mono);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-width: 0;
+}
+
+.variant-view__option-disclosure {
+  padding-left: calc(var(--pf-t--global--spacer--sm) + 1.25em);
+  font-size: var(--pf-t--global--font--size--body--sm);
+}
+
+.variant-view__option-hostlist {
+  margin: var(--pf-t--global--spacer--xs) 0 0;
+  color: var(--pf-t--global--text--color--subtle);
+  overflow-wrap: anywhere;
+}
+
 .variant-view__selected-indicator {
   flex-shrink: 0;
   display: inline-flex;

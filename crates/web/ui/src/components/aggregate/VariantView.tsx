@@ -309,6 +309,14 @@ export function VariantView({
   const radioName = useId();
   const [showDiff, setShowDiff] = useState(false);
   const [diffTargetHash, setDiffTargetHash] = useState<string | null>(null);
+  // The options whose host list a kernel argument row has disclosed.
+  const [shownHosts, setShownHosts] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleHosts = (hash: string) =>
+    setShownHosts((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(hash)) next.add(hash);
+      return next;
+    });
   const viewRef = useRef<HTMLDivElement>(null);
 
   // Guard: return null for items without variants (after hooks)
@@ -402,6 +410,116 @@ export function VariantView({
             option.host_count === 1 ? "1 host" : `${option.host_count} hosts`;
           const isSelected = option.hash === selectedHash;
           const unavailableId = `${radioName}-${option.hash}-unavailable`;
+          // A kernel argument's value can run past the row's width and its
+          // hosts to forty or more: the value wraps whole and the host
+          // names sit behind a disclosure (kernel argument rows spec § 7).
+          const disclosing = kernelName !== null;
+          const hostsShown = shownHosts.has(option.hash);
+          const hostListId = `${radioName}-${option.hash}-hosts`;
+
+          const radio = (
+            <input
+              type="radio"
+              name={radioName}
+              value={option.hash}
+              checked={isSelected}
+              disabled={pending || option.unavailable !== undefined}
+              aria-describedby={option.unavailable ? unavailableId : undefined}
+              onChange={() => handleSelect(option.hash)}
+            />
+          );
+          const info = (
+            <span className="variant-view__option-info">
+              {option.value !== undefined ? (
+                <span
+                  className={
+                    disclosing
+                      ? "variant-view__option-value variant-view__option-value--wrap"
+                      : "variant-view__option-value"
+                  }
+                >
+                  {option.value}
+                </span>
+              ) : (
+                <span className="variant-view__option-hash">
+                  {option.hash.substring(0, HASH_PREFIX)}
+                </span>
+              )}{" "}
+              {option.typed ? (
+                // A typed value is held by no host: its label stands in
+                // for the host count (kernel argument rows spec § 7).
+                <Label color="purple" isCompact className="variant-view__option-typed">
+                  {catalogLabel(option.typed.kind, "reason")}
+                </Label>
+              ) : disclosing ? (
+                <span className="variant-view__option-hosts">{hostLabel}</span>
+              ) : (
+                <>
+                  <span className="variant-view__option-hosts">{hostLabel}:</span>{" "}
+                  <span className="variant-view__option-hostnames">
+                    {option.hosts.join(", ")}
+                  </span>
+                </>
+              )}
+              {option.unavailable && (
+                <>
+                  {" "}
+                  <Label
+                    id={unavailableId}
+                    color="orange"
+                    isCompact
+                    className="variant-view__option-unavailable"
+                  >
+                    {catalogLabel(option.unavailable.kind, "reason")}
+                  </Label>
+                </>
+              )}
+            </span>
+          );
+          const indicator = isSelected && (
+            <span
+              className="variant-view__selected-indicator"
+              data-testid="variant-selected-indicator"
+            >
+              Selected
+            </span>
+          );
+
+          if (disclosing) {
+            // The disclosure sits outside the label, so it neither selects
+            // the option nor joins the radio's name.
+            return (
+              <div
+                key={option.hash}
+                className="variant-view__option variant-view__option--disclosing"
+                data-testid="variant-option"
+              >
+                <label className="variant-view__option-choice">
+                  {radio}
+                  {info}
+                  {indicator}
+                </label>
+                {!option.typed && option.hosts.length > 0 && (
+                  <div className="variant-view__option-disclosure">
+                    <Button
+                      variant="link"
+                      isInline
+                      aria-expanded={hostsShown}
+                      aria-controls={hostsShown ? hostListId : undefined}
+                      onClick={() => toggleHosts(option.hash)}
+                    >
+                      {`Show ${hostLabel}`}
+                    </Button>
+                    {hostsShown && (
+                      <p id={hostListId} className="variant-view__option-hostlist">
+                        {option.hosts.join(", ")}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          }
 
           return (
             <label
@@ -409,59 +527,9 @@ export function VariantView({
               className="variant-view__option"
               data-testid="variant-option"
             >
-              <input
-                type="radio"
-                name={radioName}
-                value={option.hash}
-                checked={isSelected}
-                disabled={pending || option.unavailable !== undefined}
-                aria-describedby={option.unavailable ? unavailableId : undefined}
-                onChange={() => handleSelect(option.hash)}
-              />
-              <span className="variant-view__option-info">
-                {option.value !== undefined ? (
-                  <span className="variant-view__option-value">{option.value}</span>
-                ) : (
-                  <span className="variant-view__option-hash">
-                    {option.hash.substring(0, HASH_PREFIX)}
-                  </span>
-                )}{" "}
-                {option.typed ? (
-                  // A typed value is held by no host: its label stands in
-                  // for the host count (kernel argument rows spec § 7).
-                  <Label color="purple" isCompact className="variant-view__option-typed">
-                    {catalogLabel(option.typed.kind, "reason")}
-                  </Label>
-                ) : (
-                  <>
-                    <span className="variant-view__option-hosts">{hostLabel}:</span>{" "}
-                    <span className="variant-view__option-hostnames">
-                      {option.hosts.join(", ")}
-                    </span>
-                  </>
-                )}
-                {option.unavailable && (
-                  <>
-                    {" "}
-                    <Label
-                      id={unavailableId}
-                      color="orange"
-                      isCompact
-                      className="variant-view__option-unavailable"
-                    >
-                      {catalogLabel(option.unavailable.kind, "reason")}
-                    </Label>
-                  </>
-                )}
-              </span>
-              {isSelected && (
-                <span
-                  className="variant-view__selected-indicator"
-                  data-testid="variant-selected-indicator"
-                >
-                  Selected
-                </span>
-              )}
+              {radio}
+              {info}
+              {indicator}
               {!isSelected && selectedOption && diffable && variants.options.length >= 2 && (
                 <Button
                   variant="link"

@@ -511,8 +511,10 @@ describe("the value rows' choice and the file-context switch (spec § 9.3)", () 
     );
     const group = screen.getByRole("radiogroup", { name: "hugepages value" });
     const options = within(group).getAllByTestId("variant-option");
-    expect(options[0]).toHaveTextContent(`hugepages=1024 3 hosts: ${THREE.join(", ")}`);
-    expect(options[1]).toHaveTextContent(`hugepages=2048 1 host: ${ODD}`);
+    expect(options[0]).toHaveTextContent("hugepages=1024 3 hosts");
+    expect(options[1]).toHaveTextContent("hugepages=2048 1 host");
+    await userEvent.click(within(options[1]).getByRole("button", { name: "Show 1 host" }));
+    expect(options[1]).toHaveTextContent(ODD);
     expect(screen.queryByRole("button", { name: "Diff vs selected" })).toBeNull();
     expect(screen.queryByTestId("variant-image-default")).toBeNull();
     await userEvent.click(within(group).getByRole("radio", { name: /hugepages=2048/ }));
