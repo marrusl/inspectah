@@ -466,9 +466,11 @@ nothing else would change, the switch is refused with
 
 ### Change a whole section at once
 
-Sections where you decide have an Actions menu beside the section name
-(Exclude all). The menu acts on every unlocked item with a checkbox in
-that section, and one undo reverses the whole change. There is no
+Sections where you decide have an Actions menu, a kebab button (⋮) on the
+section's link in the sidebar, labeled "Actions for" and the section name. Its
+Exclude all item acts on every unlocked item with a checkbox in that section,
+and one undo reverses the whole change. With focus on a sidebar group heading
+or a single-section group, `Ctrl+Shift+X` (`Cmd+Shift+X` on macOS) does the same. There is no
 "Include all": it would include rows that need confirmation with no prompt.
 Include rows one at a time, or by repository or directory. Excluding every package
 asks you to confirm first. There is no menu on Users & Identity, and none on
