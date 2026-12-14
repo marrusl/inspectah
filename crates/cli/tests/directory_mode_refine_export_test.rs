@@ -23,7 +23,6 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
 use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, OwnershipSection, PathRecord};
 use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
-use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
@@ -188,10 +187,14 @@ fn refine_download_keeps_directory_modes() {
 
     let scan_members = directory_members(&scan, SCAN_PREFIX);
     let members = directory_members(&download, EXPORT_PREFIX);
-    let context = dir.path().join("context");
-    TarballExtractor::new(context.clone())
-        .extract(&download)
-        .expect("the build extraction");
+    let staging = inspectah_pipeline::staging::StagingDir::new().expect("staging");
+    inspectah_pipeline::build::extract_context(
+        &download,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        &staging,
+    )
+    .expect("the build extraction");
+    let context = staging.path().to_path_buf();
     for (rel, bits, file) in DIRS {
         let bits = u32::from(bits);
         assert_eq!(

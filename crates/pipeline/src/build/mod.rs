@@ -1,7 +1,7 @@
 //! Build planning and execution -- lives in pipeline, not CLI.
 //!
 //! CLI handles clap args and terminal output. This module handles:
-//! - Tarball extraction with archive safety validation
+//! - Tarball extraction through the shared reader ([`crate::archive`])
 //! - RHEL pass-through detection with ambient bundle validation
 //! - Subscription mount planning
 //! - Bundle completeness preflight
@@ -13,7 +13,6 @@
 //! use manual `podman build` from the extracted working directory, as
 //! documented in the generated README.
 
-pub mod extract;
 pub mod rhel;
 
 use anyhow::{Context, Result, bail};
@@ -21,7 +20,9 @@ use inspectah_core::types::subscription::{SubscriptionFile, match_entitlement_pa
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use self::extract::TarballExtractor;
+use crate::archive::{self, ArchiveLimits};
+use crate::staging::StagingDir;
+
 use self::rhel::{AmbientSubscription, detect_ambient_subscription};
 
 /// Typed build outcome -- encodes all exit conditions.
@@ -86,6 +87,24 @@ pub struct BuildReport {
     pub kept_context: Option<PathBuf>,
 }
 
+/// Extract `tarball` into `staging`: the whole build context, every
+/// member checked by the shared reader under `limits`, as every reader of
+/// an inspectah tarball checks it. The context is the tarball as it
+/// stands: the Containerfile with `unmanaged-links.tar` and
+/// `unmanaged-links.txt` beside it, and links only under `base-links/`,
+/// which no `COPY` reads.
+///
+/// `Err` is the preflight reason: a refusal names the file, the member
+/// and the rule, and a filesystem failure what could not be written.
+pub fn extract_context(
+    tarball: &Path,
+    limits: &ArchiveLimits,
+    staging: &StagingDir,
+) -> Result<(), String> {
+    archive::extract(tarball, limits, staging, |_| true)
+        .map_err(|e| format!("tarball extraction failed: {}", archive::error_text(&e)))
+}
+
 /// Plan and optionally execute a build.
 ///
 /// Returns the outcome, any warnings and the kept context directory. The
@@ -125,56 +144,57 @@ fn plan_and_execute_into(
         None => return Ok(BuildOutcome::PodmanNotFound),
     };
 
-    // Extract tarball with full safety validation.
-    // A StagingDir for automatic cleanup on all exit paths (success,
-    // error, panic), which removes the extracted tree even when it holds
-    // directories without the owner write bit. Only --keep-context
-    // persists material.
-    let temp_dir = crate::staging::StagingDir::new()
-        .context("failed to create temporary extraction directory")?;
-
-    let extract_dir = if config.keep_context {
-        // Move to named location so user can find it after build.
-        let cache_dir = dirs::cache_dir()
+    // Extract into staging, removed on every exit path (success, error,
+    // panic) even when the tree holds directories without the owner write
+    // bit. With --keep-context the staging directory is made beside the
+    // kept one and renamed to it once filled, so nothing is ever written
+    // into a directory this run did not make.
+    let staging = if config.keep_context {
+        let builds = dirs::cache_dir()
             .unwrap_or_else(|| PathBuf::from("/tmp"))
             .join("inspectah/builds");
-        let named_dir = cache_dir.join(format!("build-{}", std::process::id()));
+        std::fs::create_dir_all(&builds)
+            .with_context(|| format!("failed to create {}", builds.display()))?;
+        StagingDir::new_in(&builds)
+    } else {
+        StagingDir::new()
+    }
+    .context("failed to create temporary extraction directory")?;
 
-        // Fail fast if the directory exists and is non-empty.
-        // This prevents reuse of directories that could contain attacker-placed symlinks.
-        if named_dir.exists() {
-            let is_empty = std::fs::read_dir(&named_dir)
-                .context("failed to read keep-context directory")?
-                .next()
-                .is_none();
+    if let Err(reason) = extract_context(&config.tarball, &ArchiveLimits::SCAN, &staging) {
+        return Ok(BuildOutcome::PreflightFailed { reason });
+    }
 
-            if !is_empty {
-                return Ok(BuildOutcome::PreflightFailed {
-                    reason: format!(
+    let extract_dir = if config.keep_context {
+        let named_dir = staging
+            .path()
+            .with_file_name(format!("build-{}", std::process::id()));
+        // A rename onto an empty directory replaces it; onto one that
+        // holds anything it fails, and the staging directory is removed.
+        if let Err(e) = std::fs::rename(staging.path(), &named_dir) {
+            // POSIX allows either error for a non-empty target.
+            let reason = match e.kind() {
+                std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::AlreadyExists => {
+                    format!(
                         "extraction directory already exists and is non-empty: {}. \
-                             Remove it first or omit --keep-context.",
+                         Remove it first or omit --keep-context.",
                         named_dir.display()
-                    ),
-                });
-            }
-        } else {
-            std::fs::create_dir_all(&named_dir)?;
+                    )
+                }
+                _ => format!(
+                    "cannot keep the build context at {}: {e}",
+                    named_dir.display()
+                ),
+            };
+            return Ok(BuildOutcome::PreflightFailed { reason });
         }
-
+        // The kept directory is the caller's now, not the staging's.
+        staging.keep();
         *kept_context = Some(named_dir.clone());
         named_dir
     } else {
-        // StagingDir owns the path -- Drop cleans it up automatically.
-        temp_dir.path().to_path_buf()
+        staging.path().to_path_buf()
     };
-
-    let extractor = TarballExtractor::new(extract_dir.clone());
-    if let Err(e) = extractor.extract(&config.tarball) {
-        // temp_dir Drop fires here -- cleanup is automatic.
-        return Ok(BuildOutcome::PreflightFailed {
-            reason: format!("tarball extraction failed: {e}"),
-        });
-    }
 
     // Find Containerfile.
     let containerfile = extract_dir.join("Containerfile");
@@ -557,6 +577,15 @@ mod tests {
         dir_header.set_mode(0o755);
         dir_header.set_cksum();
         builder.append(&dir_header, std::io::empty()).ok();
+
+        // The snapshot the shared reader requires; build does not parse it.
+        let mut snap_header = tar::Header::new_gnu();
+        snap_header.set_entry_type(tar::EntryType::Regular);
+        snap_header.set_path("output/inspection-snapshot.json").ok();
+        snap_header.set_size(2);
+        snap_header.set_mode(0o644);
+        snap_header.set_cksum();
+        builder.append(&snap_header, &b"{}"[..]).ok();
 
         // Containerfile.
         let cf_bytes = containerfile_content.as_bytes();

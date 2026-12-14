@@ -704,6 +704,22 @@ mod tests {
             .unwrap();
     }
 
+    /// The mode pass checks the chain again, link by link: a mode never
+    /// lands through a link (moved from build's old extractor).
+    #[test]
+    fn set_confined_dir_mode_refuses_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("real", tmp.path().join("link")).unwrap();
+        let err = set_confined_dir_mode(tmp.path(), confined_rel("link").unwrap(), 0o700)
+            .expect_err("a link is not a directory");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotADirectory);
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o755, "the link's target keeps its mode");
+    }
+
     #[test]
     fn create_confined_dir_refuses_a_non_directory_ancestor() {
         let tmp = tempfile::tempdir().unwrap();

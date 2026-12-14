@@ -9,7 +9,6 @@
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
-use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::staging::StagingDir;
 
 use crate::staging_cleanup_test::{
@@ -50,10 +49,14 @@ fn read_only_directories_open_in_every_reader() {
     assert_staged_restrictive(&aggregate, &aggregate_prefix(&aggregate));
     inspectah_refine::tarball::from_tarball(&aggregate).expect("refine opens the aggregate");
 
-    let context = dir.path().join("context");
-    TarballExtractor::new(context.clone())
-        .extract(&scans[0])
-        .expect("the build extraction");
+    let staging = inspectah_pipeline::staging::StagingDir::new().expect("staging");
+    inspectah_pipeline::build::extract_context(
+        &scans[0],
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        &staging,
+    )
+    .expect("the build extraction");
+    let context = staging.path().to_path_buf();
     let config = context.join("config");
     for (path, bits) in [READ_ONLY, SEALED] {
         let on_disk = std::fs::symlink_metadata(config.join(path.trim_start_matches('/')))

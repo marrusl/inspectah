@@ -822,10 +822,14 @@ fn the_cli_scan_export_satisfies_every_copy_it_emits() {
         &inspectah_pipeline::archive::ArchiveLimits::SCAN,
     )
     .expect("the tarball packs");
-    let context = packed.path().join("context");
-    inspectah_pipeline::build::extract::TarballExtractor::new(context.clone())
-        .extract(&tarball)
-        .expect("the tarball extracts");
+    let staging = inspectah_pipeline::staging::StagingDir::new().expect("staging");
+    inspectah_pipeline::build::extract_context(
+        &tarball,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        &staging,
+    )
+    .expect("the tarball extracts");
+    let context = staging.path().to_path_buf();
     assert_private_config_keeps_its_mode("CLI scan export, build context", &context);
 }
 
@@ -970,10 +974,14 @@ fn refused_paths_keep_their_exact_mode_on_both_export_paths() {
         &inspectah_pipeline::archive::ArchiveLimits::SCAN,
     )
     .expect("the tarball packs");
-    let context = dir.path().join("context");
-    inspectah_pipeline::build::extract::TarballExtractor::new(context.clone())
-        .extract(&tarball)
-        .expect("the tarball extracts");
+    let staging = inspectah_pipeline::staging::StagingDir::new().expect("staging");
+    inspectah_pipeline::build::extract_context(
+        &tarball,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        &staging,
+    )
+    .expect("the tarball extracts");
+    let context = staging.path().to_path_buf();
     assert_refused_configs_keep_their_mode("CLI scan export, build context", &context);
 
     let mut session = RefineSession::new(snapshot);

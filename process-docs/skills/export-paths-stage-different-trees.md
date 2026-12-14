@@ -233,9 +233,9 @@ then carried, never re-derived:
    (`PayloadModes` over the projected snapshot), not the scan tarball
    member's, so a member packed wider than the plan is narrowed and its
    re-pack through step 2 keeps that.
-4. **Applied** by `TarballExtractor::extract` (`build/extract.rs`), which
-   sets every regular member's build-context copy to the member's mode,
-   masked the same way.
+4. **Applied** by `inspectah build`'s extraction (`build::extract_context`,
+   the shared reader's `archive::extract`), which sets every regular
+   member's build-context copy to the member's mode, masked the same way.
 
 A directory carries its final mode from staging to the build context, as
 a file does, and a directory `COPY` writes it. `render_all` and refine's

@@ -4,10 +4,12 @@
 //! - Dry-run command includes correct `-v` mounts when subscription is present
 //! - Missing subscription components produce preflight errors
 //! - Tag validation works across build configs
-//! - Archive safety: TarballExtractor rejects malicious entries
+//! - Archive safety: build's extraction, the shared reader, rejects
+//!   malicious entries
 
-use inspectah_pipeline::build::extract::TarballExtractor;
-use inspectah_pipeline::build::{BuildConfig, BuildOutcome, plan_and_execute};
+use inspectah_pipeline::archive::ArchiveLimits;
+use inspectah_pipeline::build::{BuildConfig, BuildOutcome, extract_context, plan_and_execute};
+use inspectah_pipeline::staging::StagingDir;
 use std::io::Write;
 use std::path::Path;
 
@@ -21,6 +23,7 @@ fn build_tarball_with_subscription(dir: &Path) -> std::path::PathBuf {
     let mut builder = tar::Builder::new(Vec::new());
 
     add_dir(&mut builder, "output/");
+    add_file(&mut builder, "output/inspection-snapshot.json", b"{}");
     add_file(
         &mut builder,
         "output/Containerfile",
@@ -76,6 +79,7 @@ fn build_tarball_without_subscription(dir: &Path) -> std::path::PathBuf {
     let mut builder = tar::Builder::new(Vec::new());
 
     add_dir(&mut builder, "output/");
+    add_file(&mut builder, "output/inspection-snapshot.json", b"{}");
     add_file(&mut builder, "output/Containerfile", b"FROM ubi9:latest");
 
     finish_tarball(builder, &tarball_path);
@@ -88,6 +92,7 @@ fn build_tarball_incomplete_subscription(dir: &Path) -> std::path::PathBuf {
     let mut builder = tar::Builder::new(Vec::new());
 
     add_dir(&mut builder, "output/");
+    add_file(&mut builder, "output/inspection-snapshot.json", b"{}");
     add_file(&mut builder, "output/Containerfile", b"FROM ubi9:latest");
 
     // Only entitlement cert, no key, no rhsm.conf, no CA, no redhat.repo
@@ -242,6 +247,13 @@ fn incomplete_subscription_bundle_is_preflight_error() {
 // Archive safety tests
 // ===========================================================================
 
+/// `tarball` extracted as `inspectah build` extracts it into a staging
+/// directory dropped at once, or the preflight reason it is refused with.
+fn build_extract(tarball: &Path) -> Result<(), String> {
+    let staging = StagingDir::new().expect("staging");
+    extract_context(tarball, &ArchiveLimits::SCAN, &staging)
+}
+
 /// Build a .tar.gz with the given entry specifications.
 fn build_evil_tarball(
     dir: &Path,
@@ -250,6 +262,9 @@ fn build_evil_tarball(
 ) -> std::path::PathBuf {
     let tarball_path = dir.join(format!("{name}.tar.gz"));
     let mut builder = tar::Builder::new(Vec::new());
+    // The top directory and snapshot every inspectah tarball holds.
+    add_dir(&mut builder, "prefix/");
+    add_file(&mut builder, "prefix/inspection-snapshot.json", b"{}");
     entries(&mut builder);
     let tar_bytes = builder.into_inner().expect("finish tar");
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -274,8 +289,7 @@ fn archive_rejects_path_traversal() {
         builder.append(&header, b"evil!" as &[u8]).expect("append");
     });
 
-    let extractor = TarballExtractor::new(tmp.path().join("out"));
-    let result = extractor.extract(&tarball);
+    let result = build_extract(&tarball);
     assert!(result.is_err());
     let err = result.unwrap_err().to_string();
     assert!(
@@ -300,8 +314,7 @@ fn archive_rejects_special_file_types() {
         builder.append(&header, std::io::empty()).expect("append");
     });
 
-    let extractor = TarballExtractor::new(tmp.path().join("out-char"));
-    let result = extractor.extract(&tarball);
+    let result = build_extract(&tarball);
     assert!(result.is_err());
     assert!(
         result.unwrap_err().to_string().contains("char device"),
@@ -319,8 +332,7 @@ fn archive_rejects_special_file_types() {
         builder.append(&header, std::io::empty()).expect("append");
     });
 
-    let extractor = TarballExtractor::new(tmp.path().join("out-fifo"));
-    let result = extractor.extract(&tarball);
+    let result = build_extract(&tarball);
     assert!(result.is_err());
     assert!(
         result.unwrap_err().to_string().contains("FIFO"),
@@ -344,8 +356,7 @@ fn archive_rejects_duplicate_paths() {
         }
     });
 
-    let extractor = TarballExtractor::new(tmp.path().join("out-dup"));
-    let result = extractor.extract(&tarball);
+    let result = build_extract(&tarball);
     assert!(result.is_err());
     assert!(
         result.unwrap_err().to_string().contains("duplicate entry"),
@@ -353,7 +364,8 @@ fn archive_rejects_duplicate_paths() {
     );
 }
 
-/// File-type replacement (file at same path as symlink) is rejected.
+/// File-type replacement (a link at a regular file's path, under
+/// `base-links/` so the link rule does not refuse it first) is rejected.
 #[test]
 fn archive_rejects_type_replacement() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -361,7 +373,7 @@ fn archive_rejects_type_replacement() {
         // First entry: regular file
         let mut h1 = tar::Header::new_gnu();
         h1.set_entry_type(tar::EntryType::Regular);
-        h1.set_path("prefix/target").expect("set path");
+        h1.set_path("prefix/base-links/target").expect("set path");
         h1.set_size(4);
         h1.set_mode(0o644);
         h1.set_cksum();
@@ -370,7 +382,7 @@ fn archive_rejects_type_replacement() {
         // Second entry: symlink at same path
         let mut h2 = tar::Header::new_gnu();
         h2.set_entry_type(tar::EntryType::Symlink);
-        h2.set_path("prefix/target").expect("set path");
+        h2.set_path("prefix/base-links/target").expect("set path");
         h2.set_size(0);
         h2.set_mode(0o777);
         h2.set_link_name("elsewhere").expect("set link");
@@ -378,8 +390,7 @@ fn archive_rejects_type_replacement() {
         builder.append(&h2, std::io::empty()).expect("append");
     });
 
-    let extractor = TarballExtractor::new(tmp.path().join("out-replace"));
-    let result = extractor.extract(&tarball);
+    let result = build_extract(&tarball);
     assert!(result.is_err());
     let err = result.unwrap_err().to_string();
     assert!(
@@ -388,7 +399,7 @@ fn archive_rejects_type_replacement() {
     );
 }
 
-/// Symlink pointing outside extraction root is rejected.
+/// A link outside `base-links/` is refused, whatever its target.
 #[test]
 fn archive_rejects_symlink_escape() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -403,12 +414,13 @@ fn archive_rejects_symlink_escape() {
         builder.append(&header, std::io::empty()).expect("append");
     });
 
-    let extractor = TarballExtractor::new(tmp.path().join("out-symlink"));
-    let result = extractor.extract(&tarball);
+    let result = build_extract(&tarball);
     assert!(result.is_err());
     assert!(
-        result.unwrap_err().to_string().contains("symlink escape"),
-        "should reject symlink escape"
+        result
+            .unwrap_err()
+            .contains("evil-link is a symbolic link; links are only accepted under base-links/"),
+        "should reject a link outside base-links/"
     );
 }
 
@@ -427,8 +439,7 @@ fn archive_rejects_hardlink() {
         builder.append(&header, std::io::empty()).expect("append");
     });
 
-    let extractor = TarballExtractor::new(tmp.path().join("out-hardlink"));
-    let result = extractor.extract(&tarball);
+    let result = build_extract(&tarball);
     assert!(result.is_err());
     let err = result.unwrap_err().to_string();
     assert!(
@@ -437,9 +448,10 @@ fn archive_rejects_hardlink() {
     );
 }
 
-/// Duplicate directory entries are allowed (common in real tarballs).
+/// A repeated directory entry is refused, as every repeat is: no
+/// inspectah packer writes one.
 #[test]
-fn archive_allows_duplicate_directories() {
+fn archive_rejects_duplicate_directories() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let tarball = build_evil_tarball(tmp.path(), "dup-dirs", |builder| {
         for _ in 0..2 {
@@ -453,9 +465,13 @@ fn archive_allows_duplicate_directories() {
         }
     });
 
-    let extractor = TarballExtractor::new(tmp.path().join("out-dupdir"));
-    let result = extractor.extract(&tarball);
-    assert!(result.is_ok(), "duplicate directories should be allowed");
+    let result = build_extract(&tarball);
+    assert!(
+        result
+            .err()
+            .is_some_and(|e| e.contains("duplicate entry: subdir")),
+        "a repeated directory is refused"
+    );
 }
 
 /// Valid tarball extracts successfully and files are readable.
@@ -464,13 +480,10 @@ fn archive_extracts_valid_tarball() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let tarball = build_tarball_with_subscription(tmp.path());
 
-    let extract_dir = tmp.path().join("extracted");
-    let extractor = TarballExtractor::new(extract_dir.clone());
-    let result = extractor.extract(&tarball);
-    assert!(
-        result.is_ok(),
-        "valid tarball extraction failed: {result:?}"
-    );
+    let staging = StagingDir::new().expect("staging");
+    extract_context(&tarball, &ArchiveLimits::SCAN, &staging)
+        .unwrap_or_else(|e| panic!("valid tarball extraction failed: {e}"));
+    let extract_dir = staging.path();
 
     // Verify key files exist
     assert!(extract_dir.join("Containerfile").exists());

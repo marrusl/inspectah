@@ -39,7 +39,6 @@ use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, PathRecord};
-use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::ownership::{
     AccountPlan, FallbackCause, FirstLayer, FirstLayerCause, Namespace, NoticeRow, OwnershipPlan,
@@ -819,16 +818,17 @@ fn t15(m: &Matrix) {
     );
 }
 
-/// T16: extracting the scan tarball keeps a `0600` config member's mode.
-/// The refine download's half is in the refine crate. The export without
-/// unmanaged links, which the extractor refuses (backlog item
-/// `inspectah-build-rejects-tarballs-with-unmanaged-symlinks`).
+/// T16: build's extraction of the scan tarball keeps a `0600` config
+/// member's mode. The refine download's half is in the refine crate.
 fn t16(m: &Matrix) {
     let e = m.get("main-without-links");
-    let out = tempfile::tempdir().expect("tempdir");
-    TarballExtractor::new(out.path().to_path_buf())
-        .extract(&e.tarball)
-        .expect("extract");
+    let out = inspectah_pipeline::staging::StagingDir::new().expect("staging");
+    inspectah_pipeline::build::extract_context(
+        &e.tarball,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        &out,
+    )
+    .expect("extract");
     let extracted = fs::metadata(out.path().join("config/etc/ssh/sshd_config"))
         .expect("extracted")
         .permissions()

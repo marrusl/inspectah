@@ -202,7 +202,7 @@ const stages = [
     glow: true,
     tooltip: 'Extracts tarball, validates contents, plans subscription mounts, and executes podman build. Automates what was previously a manual multi-step process.',
     children: [
-      { text: 'Extract tarball', detail: 'TarballExtractor: safe archive extraction with hardlink/symlink validation' },
+      { text: 'Extract tarball', detail: 'The shared archive reader: every member checked, links only under base-links/, the read limits' },
       { text: 'Validate contents', detail: 'Checks for Containerfile, snapshot JSON, and structural integrity' },
       { text: 'RHEL pass-through detection', detail: 'Detects ambient subscription via /usr/share/rhel/secrets on RHEL hosts' },
       { text: 'Subscription mount planning', detail: 'Plans -v bind mounts for entitlement certs from tarball or ambient bundle' },

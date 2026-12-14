@@ -22,7 +22,8 @@ const MODE_BITS: u32 = 0o7777;
 /// with [`remove_tree`] when dropped. A failed removal on drop is printed
 /// as a warning on stderr; [`StagingDir::close`] returns it instead.
 pub struct StagingDir {
-    /// The directory, until [`StagingDir::close`] or drop removes it.
+    /// The directory, until [`StagingDir::close`] or drop removes it, or
+    /// [`StagingDir::keep`] gives it up.
     path: Option<PathBuf>,
 }
 
@@ -34,11 +35,28 @@ impl StagingDir {
         })
     }
 
+    /// Create the directory below `parent`, which must exist, so it can
+    /// be renamed to a sibling once it is filled: how a build kept with
+    /// `--keep-context` extracts beside the directory it keeps.
+    pub fn new_in(parent: &Path) -> io::Result<Self> {
+        Ok(Self {
+            path: Some(tempfile::tempdir_in(parent)?.keep()),
+        })
+    }
+
+    /// Stop owning the directory and return its path: it is no longer
+    /// removed. A caller that renamed it keeps it at the new path.
+    pub fn keep(mut self) -> PathBuf {
+        self.path
+            .take()
+            .expect("only close, keep and drop take the path, and each consumes the directory")
+    }
+
     /// The directory's path.
     pub fn path(&self) -> &Path {
         self.path
             .as_deref()
-            .expect("only close and drop take the path, and both consume the directory")
+            .expect("only close, keep and drop take the path, and each consumes the directory")
     }
 
     /// Remove the directory now, returning the failure rather than
@@ -168,6 +186,26 @@ mod tests {
     fn a_missing_tree_is_nothing_to_remove() {
         let dir = tempfile::tempdir().unwrap();
         remove_tree(&dir.path().join("gone")).expect("nothing to remove");
+    }
+
+    /// A directory made with `new_in` is below its parent and removed on
+    /// drop; one given up with `keep` stays, under its new name too.
+    #[test]
+    fn new_in_and_keep() {
+        let parent = tempfile::tempdir().unwrap();
+        let dropped = StagingDir::new_in(parent.path()).unwrap();
+        let dropped_path = dropped.path().to_path_buf();
+        assert_eq!(dropped_path.parent(), Some(parent.path()));
+        drop(dropped);
+        assert!(!dropped_path.exists());
+
+        let staging = StagingDir::new_in(parent.path()).unwrap();
+        std::fs::write(staging.path().join("a"), "a").unwrap();
+        let renamed = parent.path().join("kept");
+        std::fs::rename(staging.path(), &renamed).unwrap();
+        let old = staging.keep();
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(renamed.join("a")).unwrap(), "a");
     }
 
     #[test]

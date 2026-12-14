@@ -1,10 +1,9 @@
 //! The one reader of inspectah tarballs.
 //!
-//! Refine's load and export and the aggregate command's snapshot and
-//! payload reads go through [`read_archive`], which streams each member
-//! once and checks every reader rule on it, whatever the caller then
-//! selects. `inspectah build` still extracts with its own
-//! `TarballExtractor` until it moves onto this reader. The rules:
+//! Refine's load and export, the aggregate command's snapshot and
+//! payload reads and `inspectah build`'s extraction go through
+//! [`read_archive`], which streams each member once and checks every
+//! reader rule on it, whatever the caller then selects. The rules:
 //!
 //! - exactly one top-level directory, every member below it; top-level
 //!   `._*` and `.DS_Store` members (a macOS repack) are skipped;
@@ -33,8 +32,6 @@ mod confine;
 mod extension;
 
 pub use confine::ArchiveViolation;
-#[cfg(test)]
-pub(crate) use confine::set_confined_dir_mode;
 pub use confine::{
     BudgetProbe, BudgetReader, ConfinedRel, DeferredDirectoryModes, EntryKind, SeenPaths,
     SourceProbe, SourceReader, confined_path, confined_rel, create_confined_dir,

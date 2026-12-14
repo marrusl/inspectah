@@ -575,7 +575,6 @@ mod tests {
     /// starts with `unmanaged` included.
     #[test]
     fn staged_members_keep_their_permission_bits() {
-        use crate::build::extract::TarballExtractor;
         use std::os::unix::fs::PermissionsExt;
         let cases: &[(&str, u32, u32)] = &[
             ("unmanaged/opt/app/.env", 0o600, 0o600),
@@ -601,6 +600,8 @@ mod tests {
             std::fs::write(&path, rel).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(*mode)).unwrap();
         }
+        // The reader every build extraction goes through needs a snapshot.
+        std::fs::write(source.join("inspection-snapshot.json"), "{}").unwrap();
         let tarball_path = dir.path().join("output.tar.gz");
         create_tarball(
             &source,
@@ -622,10 +623,14 @@ mod tests {
                 (name, e.header().mode().unwrap())
             })
             .collect();
-        let context = dir.path().join("context");
-        TarballExtractor::new(context.clone())
-            .extract(&tarball_path)
-            .unwrap();
+        let staging = crate::staging::StagingDir::new().unwrap();
+        crate::build::extract_context(
+            &tarball_path,
+            &crate::archive::ArchiveLimits::SCAN,
+            &staging,
+        )
+        .unwrap();
+        let context = staging.path();
         for (rel, _, expected) in cases {
             assert_eq!(members[&format!("host/{rel}")], *expected, "{rel} member");
             let on_disk = std::fs::metadata(context.join(rel))
@@ -643,7 +648,6 @@ mod tests {
     /// extraction keeps it.
     mod staged_modes {
         use super::*;
-        use crate::build::extract::TarballExtractor;
         use crate::redaction::{RedactOptions, redact};
         use crate::render::configtree::write_config_tree;
         use inspectah_core::snapshot::InspectionSnapshot;
@@ -856,12 +860,14 @@ mod tests {
                 std::fs::write(&copy, "payload").unwrap();
                 std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(*bits)).unwrap();
             }
+            // The reader every build extraction goes through needs a snapshot.
+            std::fs::write(out.join("inspection-snapshot.json"), "{}").unwrap();
             let tarball = dir.path().join("export.tar.gz");
             create_tarball(&out, &tarball, "host", &crate::archive::ArchiveLimits::SCAN).unwrap();
-            let context = dir.path().join("context");
-            TarballExtractor::new(context.clone())
-                .extract(&tarball)
+            let staging = crate::staging::StagingDir::new().unwrap();
+            crate::build::extract_context(&tarball, &crate::archive::ArchiveLimits::SCAN, &staging)
                 .unwrap();
+            let context = staging.path();
             let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
                 std::fs::File::open(&tarball).unwrap(),
             ));

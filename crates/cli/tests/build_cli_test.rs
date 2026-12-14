@@ -9,21 +9,25 @@ use crate::fake_podman::fake_podman;
 /// The stderr line that names a kept build context.
 const KEPT_PREFIX: &str = "Build context kept at ";
 
-/// A build tarball holding only a Containerfile under a prefix directory.
+/// A build tarball holding a snapshot, which the reader requires, and a
+/// Containerfile under a prefix directory.
 fn build_tarball(dir: &Path) -> PathBuf {
     let mut builder = tar::Builder::new(Vec::new());
-    let containerfile = b"FROM registry.example/base:1\n";
-    let mut header = tar::Header::new_gnu();
-    header.set_entry_type(tar::EntryType::Regular);
-    header
-        .set_path("output/Containerfile")
-        .expect("the entry path is valid");
-    header.set_size(containerfile.len() as u64);
-    header.set_mode(0o644);
-    header.set_cksum();
-    builder
-        .append(&header, &containerfile[..])
-        .expect("the Containerfile entry appends");
+    for (name, bytes) in [
+        ("output/inspection-snapshot.json", &b"{}"[..]),
+        (
+            "output/Containerfile",
+            &b"FROM registry.example/base:1\n"[..],
+        ),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_path(name).expect("the entry path is valid");
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append(&header, bytes).expect("the entry appends");
+    }
     let tar_bytes = builder.into_inner().expect("the tar archive finishes");
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     std::io::Write::write_all(&mut gz, &tar_bytes).expect("the archive compresses");

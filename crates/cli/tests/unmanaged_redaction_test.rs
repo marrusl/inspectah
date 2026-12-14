@@ -1614,10 +1614,14 @@ fn unmanaged_files_stage_the_planned_mode_on_both_export_paths() {
     let mut table = Vec::new();
     for (via, tarball) in [("scan", &scan_tarball), ("refine", &refine_tarball)] {
         let members = unmanaged_member_modes(tarball);
-        let context = work.path().join(format!("{via}-context"));
-        inspectah_pipeline::build::extract::TarballExtractor::new(context.clone())
-            .extract(tarball)
-            .unwrap_or_else(|e| panic!("{via}: the build extracts it: {e}"));
+        let staging = inspectah_pipeline::staging::StagingDir::new().expect("staging");
+        inspectah_pipeline::build::extract_context(
+            tarball,
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+            &staging,
+        )
+        .unwrap_or_else(|e| panic!("{via}: the build extracts it: {e}"));
+        let context = staging.path().to_path_buf();
         let containerfile = std::fs::read_to_string(context.join("Containerfile")).unwrap();
         for copy in [
             "COPY unmanaged/opt/myapp/ /opt/myapp/",

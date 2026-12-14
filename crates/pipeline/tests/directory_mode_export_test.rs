@@ -26,7 +26,6 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
 use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, OwnershipSection, PathRecord};
 use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
-use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::render::render_all;
 use inspectah_pipeline::render::tarball::PackError;
 use inspectah_pipeline::render::tarball::create_tarball;
@@ -178,6 +177,18 @@ fn scan_export(
     (out, packed, dir)
 }
 
+/// `tarball` extracted as `inspectah build` extracts it.
+fn build_extraction(tarball: &Path) -> inspectah_pipeline::staging::StagingDir {
+    let staging = inspectah_pipeline::staging::StagingDir::new().expect("staging");
+    inspectah_pipeline::build::extract_context(
+        tarball,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        &staging,
+    )
+    .expect("the build extraction");
+    staging
+}
+
 /// Every directory member below the prefix, by path, with its mode.
 fn directory_members(tarball: &Path) -> BTreeMap<String, u32> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
@@ -213,10 +224,8 @@ fn directory_modes_survive_export_and_build() {
     let (_, packed, dir) = scan_export(&snap);
     let tarball = packed.expect("the export packs");
     let members = directory_members(&tarball);
-    let context = dir.path().join("context");
-    TarballExtractor::new(context.clone())
-        .extract(&tarball)
-        .expect("the build extraction");
+    let staging = build_extraction(&tarball);
+    let context = staging.path();
 
     let staged = CONFIG_DIRS
         .iter()
@@ -334,10 +343,8 @@ fn read_only_directory_takes_a_generated_file() {
     let (_, packed, dir) = scan_export(&snap);
     let tarball = packed.expect("the export packs");
     let members = directory_members(&tarball);
-    let context = dir.path().join("context");
-    TarballExtractor::new(context.clone())
-        .extract(&tarball)
-        .expect("the build extraction");
+    let staging = build_extraction(&tarball);
+    let context = staging.path();
     let fragment = "config/usr/lib/tmpfiles.d/migrated-var.conf";
     assert_eq!(
         members.get("config/usr").copied(),

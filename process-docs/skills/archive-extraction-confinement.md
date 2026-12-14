@@ -27,7 +27,7 @@ member (one top directory, the link zones, the snapshot rule, the
 | `create_confined_dir(root, ConfinedRel) -> io::Result<PathBuf>` | A symlink or non-directory at any ancestor, checked on disk with `symlink_metadata`, creating missing components one at a time with `create_dir`. Also catches a link an earlier export step left under the root, which no in-memory record would see. |
 | `EntryKind::classify(tar::EntryType, &str)` | Hardlinks, special files (char, block, FIFO, unknown, a PAX global header) and GNU sparse files (below). `read_archive` refuses a PAX sparse file, a regular header carrying `GNU.sparse.*` records, as the same sparse file. |
 | `OpenOptions::new().write(true).create_new(true)` on the leaf, inline at the call site | Any existing leaf, including a symlink, dangling or not. `O_EXCL` never follows a final link. |
-| `DeferredDirectoryModes::create(root, ConfinedRel, header_mode)`, then `apply(root)` once every member is written | A directory member's mode set on creation: since directory members carry their recorded modes, a `0555` `/usr/lib` or a `0500` directory could not receive the members below it, so `tar`'s `unpack_in` and `Archive::unpack` fail on a real scan as non-root. `create` makes the directory with `create_confined_dir` and records the mode; `apply` sets the modes deepest first, re-checking every component is a real directory, so no mode lands through a link. Every reader that writes an inspectah tarball's directories uses it: `TarballExtractor` and `archive::extract`. |
+| `DeferredDirectoryModes::create(root, ConfinedRel, header_mode)`, then `apply(root)` once every member is written | A directory member's mode set on creation: since directory members carry their recorded modes, a `0555` `/usr/lib` or a `0500` directory could not receive the members below it, so `tar`'s `unpack_in` and `Archive::unpack` fail on a real scan as non-root. `create` makes the directory with `create_confined_dir` and records the mode; `apply` sets the modes deepest first, re-checking every component is a real directory, so no mode lands through a link. Every reader that writes an inspectah tarball's directories uses it, through `archive::extract`: `inspectah build` and refine's export. |
 
 `ConfinedRel` is a newtype so `create_confined_dir` and `SeenPaths` cannot be
 handed an unchecked path. `ConfinedRel::parent()` of a one-component path is
@@ -53,8 +53,7 @@ file's, goes through `validate_path` or `confined_rel` instead.
   symlinked directory.
 - **`create_new` alone** refuses an existing leaf, not a symlinked ancestor.
 - **Canonicalize after the write is not containment.** It finds the escape after
-  the victim was truncated and overwritten. `TarballExtractor` still has one, as
-  defense in depth; do not copy it as the check.
+  the victim was truncated and overwritten. Do not add one as the check.
 
 On a case-insensitive filesystem (default macOS), `opt/x` and `opt/X` are one
 file but two seen-set keys. The on-disk checks (`create_confined_dir` and
@@ -228,16 +227,34 @@ refuses `GNUSparse` as a special file rather than budgeting its logical
 bytes. `read_archive` refuses one for every reader on it, as a `GNUSparse`
 header or as `GNU.sparse.*` PAX records on a regular header (the PAX sparse
 formats, which `tar` reads as a regular member holding the sparse map).
-`TarballExtractor` still accepts sparse entries with its own match, and has
-no stream budget at all, until `inspectah build` moves onto `read_archive`.
-`fleet_payload_read_refuses_sparse_entries` is the regression: its entry's
-logical bytes hash to the row's key, so a read that followed them holds a
-16 MiB store file under a 64 KiB budget.
+`fleet_payload_read_refuses_sparse_entries` and `build_refuses_sparse` are
+the regressions. In the first, the entry's logical bytes hash to the row's
+key, so a read that followed them holds a 16 MiB store file under a 64 KiB
+budget.
 
-Every `read_archive` reader, refine's load and export and both of
-`aggregate`'s reads, holds an extension record to the member size before
-reading it, and the whole stream to the budget. `inspectah build`'s
-`TarballExtractor` does neither yet.
+Every `read_archive` reader, refine's load and export, both of
+`aggregate`'s reads and `inspectah build`'s extraction, holds an extension
+record to the member size before reading it, and the whole stream to the
+budget.
+
+## Build extracts through the reader
+
+`inspectah build` extracts with `build::extract_context`, which is
+`archive::extract` under `ArchiveLimits::SCAN` and takes every member. A
+refusal is a preflight failure naming the file, the member and the rule,
+before any podman command is built, so a link at `subscription/entitlement`
+never reaches a `-v` mount. The extracted tree is the build context as it
+stands: the Containerfile, `unmanaged-links.tar` and `unmanaged-links.txt`
+side by side. Build parses no snapshot and prints nothing about links.
+
+With `--keep-context` the staging directory is made with
+`StagingDir::new_in(<cache>/inspectah/builds)` and renamed to
+`build-<pid>` once filled, then given up with `StagingDir::keep`. Nothing
+is written into a directory the run did not make: a rename onto an empty
+`build-<pid>` replaces it, and onto a non-empty one fails, which is the
+"already exists and is non-empty" preflight message, and the staging
+directory is removed. `every_reader_refuses_alike` holds build's column
+beside refine's and the aggregate command's.
 
 ## Trust assumption
 

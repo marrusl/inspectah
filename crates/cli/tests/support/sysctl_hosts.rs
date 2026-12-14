@@ -34,7 +34,6 @@ use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::completeness::{InspectorId, SourceSystemKind};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
-use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::collect::collect;
 use inspectah_pipeline::redaction::{RedactOptions, redact};
 use inspectah_pipeline::render;
@@ -626,9 +625,20 @@ pub fn export_session(session: &RefineSession) -> tempfile::TempDir {
         .expect("the generation matches")
         .render(&tarball)
         .expect("the export writes");
+    // Extracted as `inspectah build` extracts it, into staging beside the
+    // returned directory, then renamed over it (a rename replaces an
+    // empty directory).
     let tree = tempfile::tempdir().expect("tempdir");
-    TarballExtractor::new(tree.path().to_path_buf())
-        .extract(&tarball)
-        .expect("the export unpacks");
+    let staging =
+        inspectah_pipeline::staging::StagingDir::new_in(tree.path().parent().expect("a parent"))
+            .expect("staging");
+    inspectah_pipeline::build::extract_context(
+        &tarball,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        &staging,
+    )
+    .expect("the export unpacks");
+    std::fs::rename(staging.path(), tree.path()).expect("the tree moves into place");
+    staging.keep();
     tree
 }

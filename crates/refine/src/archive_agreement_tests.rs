@@ -9,8 +9,10 @@
 //! ([`extract_payload_dirs_with_limits`], with the archive's snapshot and
 //! no uploads), aggregate's snapshot read ([`fleet_input::load_snapshot`])
 //! and aggregate's payload read ([`PayloadStore::read_input_with_limits`],
-//! whose refusal is an `InputRefused` warning, or `Err` for a limit). The
-//! reference refusal is what [`read_archive`] itself returns.
+//! whose refusal is an `InputRefused` warning, or `Err` for a limit) and
+//! build's extraction ([`inspectah_pipeline::build::extract_context`],
+//! into a staging directory). The reference refusal is what
+//! [`read_archive`] itself returns.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -856,12 +858,16 @@ fn every_reader(
         Err(other) => Err(format!("an error that is not a limit: {other}")),
     };
 
+    let staging = inspectah_pipeline::staging::StagingDir::new().unwrap();
+    let build = inspectah_pipeline::build::extract_context(path, limits, &staging);
+
     Readings {
         outcomes: vec![
             ("refine load", refine_load),
             ("refine export", refine_export),
             ("aggregate snapshot", aggregate_load),
             ("aggregate payloads", aggregate_payloads),
+            ("build", build),
         ],
         export,
         store,
