@@ -18,6 +18,7 @@ import {
   within,
 } from "@testing-library/react";
 import App from "../App";
+import { OP_FAILURE_TITLE, ORIGIN_REFUSED_TEXT } from "../components/OpFailureAlert";
 
 const FIXTURES = import.meta.glob<{ default: unknown }>(
   "./fixtures/system-tuning/glob-only.*.json",
@@ -35,6 +36,8 @@ const BATCH_URL = "/api/batch-toggle/packages-group";
 
 let batchRequests = 0;
 let settleBatch: () => void = () => {};
+/** The batch request's answer once settled: the view, or a refusal. */
+let batchRefusal: { status: number; body: { error: string } } | null = null;
 const originalMatchMedia = window.matchMedia;
 
 function serve() {
@@ -54,6 +57,10 @@ function serve() {
         await new Promise<void>((resolve) => {
           settleBatch = resolve;
         });
+        if (batchRefusal) {
+          const { status, body } = batchRefusal;
+          return { ok: false, status, json: async () => body };
+        }
         return { ok: true, status: 200, json: async () => routes["/api/view"] };
       }
       if (!(url in routes)) {
@@ -105,6 +112,7 @@ const kebab = () => within(overlay()).getByTestId("kebab-packages-group");
 beforeEach(() => {
   batchRequests = 0;
   settleBatch = () => {};
+  batchRefusal = null;
   serve();
   useNarrowViewport();
 });
@@ -140,5 +148,63 @@ describe("batch toggle guard across the sidebar overlay", () => {
 
     await excludeAllPackages();
     expect(batchRequests).toBe(2);
+  });
+});
+
+/**
+ * A refused Exclude all is the page's to show: the sidebar's announcer is
+ * screen-reader only, and gone with the overlay. The page alert says it,
+ * and the sidebar says nothing more of it.
+ */
+describe("a refused Exclude all", () => {
+  it("is shown on the page, not announced again by the sidebar", async () => {
+    batchRefusal = { status: 500, body: { error: "internal error" } };
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open navigation" }),
+    );
+    await excludeAllPackages();
+    await act(async () => settleBatch());
+
+    const alert = await screen.findByTestId("op-failure");
+    expect(alert).toHaveTextContent(OP_FAILURE_TITLE);
+    expect(alert).toHaveTextContent("internal error");
+    await waitFor(() => expect(kebab()).toBeEnabled());
+    expect(screen.getByTestId("batch-toggle-announce")).toHaveTextContent(/^$/);
+  });
+
+  it("is shown when it settles after the overlay closed", async () => {
+    batchRefusal = { status: 403, body: { error: "origin not allowed" } };
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open navigation" }),
+    );
+    await excludeAllPackages();
+    fireEvent.click(screen.getByRole("button", { name: "Close navigation" }));
+    expect(document.getElementById("inspectah-sidebar-overlay")).toBeNull();
+
+    await act(async () => settleBatch());
+    expect(await screen.findByTestId("op-failure")).toHaveTextContent(
+      ORIGIN_REFUSED_TEXT,
+    );
+  });
+
+  it("says nothing on the page when there was nothing to change", async () => {
+    batchRefusal = {
+      status: 422,
+      body: { error: "nothing to change: all 3 rows in the batch are already excluded" },
+    };
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open navigation" }),
+    );
+    await excludeAllPackages();
+    await act(async () => settleBatch());
+    await waitFor(() =>
+      expect(screen.getByTestId("batch-toggle-announce")).toHaveTextContent(
+        "Nothing to change in Packages",
+      ),
+    );
+    expect(screen.queryByTestId("op-failure")).toBeNull();
   });
 });

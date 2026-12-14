@@ -337,13 +337,26 @@ function SingleHostApp({
   // sidebar unmounts when the viewport narrows.
   const batchGuard = usePendingGuard();
 
-  /** Batch-toggle all actionable items in a section group. */
+  /**
+   * Batch-toggle all actionable items in a section group. A refusal is
+   * shown on the page here, not by the sidebar: its announcer is for
+   * screen readers only, and the overlay that holds it may be closed by
+   * the time the request settles. The rejection still reaches the
+   * sidebar, which announces a `nothing to change:` no-op and nothing
+   * else.
+   */
   const handleBatchToggle = useCallback(
     async (groupSlug: string, include: boolean) => {
-      await batchToggleGroup(groupSlug, include);
+      try {
+        await batchToggleGroup(groupSlug, include);
+      } catch (err) {
+        console.error("Batch toggle failed:", err);
+        reportOpFailure(err);
+        throw err;
+      }
       view.invalidate();
     },
-    [view.invalidate],
+    [view.invalidate, reportOpFailure],
   );
 
   // --- RPM upload ---

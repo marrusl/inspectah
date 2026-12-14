@@ -53,7 +53,12 @@ export interface SidebarProps {
   onClose?: () => void;
   /** Optional search component rendered at the top of the sidebar. */
   searchSlot?: ReactNode;
-  /** Callback for batch-toggling all actionable items in a group. */
+  /**
+   * Callback for batch-toggling all actionable items in a group. The
+   * owner shows a refusal on the page, since this sidebar may unmount
+   * before the request settles; the sidebar announces only success and a
+   * `nothing to change:` no-op.
+   */
   onBatchToggle?: (groupSlug: string, include: boolean) => Promise<void>;
   /**
    * Batch toggles in flight, by the group or section slug the request
@@ -368,17 +373,20 @@ export function Sidebar({
       runBatch(groupSlug, () =>
         onBatchToggle(groupSlug, false)
           .then(() => announceBatch(`All items${except} excluded from ${groupLabel}`))
-          .catch((err: unknown) =>
-            announceBatch(
-              // A 422 `nothing to change:` is the server refusing a batch
-              // whose rows are all already excluded: nothing failed.
+          .catch((err: unknown) => {
+            // A 422 `nothing to change:` is the server refusing a batch
+            // whose rows are all already excluded: nothing failed. Any
+            // other refusal is the owner's to show, on the page.
+            if (
               err instanceof ApiError &&
-                err.status === 422 &&
-                err.message.startsWith(NOTHING_TO_CHANGE_PREFIX)
-                ? `Nothing to change in ${groupLabel}: all items${except} are already excluded`
-                : `Failed to update ${groupLabel}`,
-            ),
-          ),
+              err.status === 422 &&
+              err.message.startsWith(NOTHING_TO_CHANGE_PREFIX)
+            ) {
+              announceBatch(
+                `Nothing to change in ${groupLabel}: all items${except} are already excluded`,
+              );
+            }
+          }),
       );
     },
     [announceBatch, onBatchToggle, runBatch, viewData],
@@ -807,8 +815,9 @@ export function Sidebar({
       <Nav aria-label="Sections" onToggle={handleNavToggle}>
         {renderNavContent()}
       </Nav>
-      {/* Polite for every result, a failure included: each answers the
-          key the user just pressed rather than interrupting unprompted. */}
+      {/* Polite: each result answers the key the user just pressed
+          rather than interrupting unprompted. A refusal is not said here;
+          the owner shows it on the page. */}
       <div
         role="status"
         aria-live="polite"

@@ -1523,16 +1523,17 @@ describe("Sidebar", () => {
       expect(announceEl).toHaveTextContent(
         "All items excluded from Configuration Files",
       );
-      // Every Exclude all result, a failure included, answers the key the
-      // user just pressed, so none of them interrupts.
+      // Every Exclude all result it announces answers the key the user
+      // just pressed, so none of them interrupts.
       expect(announceEl).toHaveAttribute("role", "status");
       expect(announceEl).toHaveAttribute("aria-live", "polite");
       expect(announceEl).toHaveAttribute("aria-atomic", "true");
     });
 
     // The server refuses an Exclude all that changes nothing with a 422
-    // `nothing to change:`; nothing failed, so it is not announced as a
-    // failure. Any other error still is.
+    // `nothing to change:`; nothing failed, so the sidebar says so. Any
+    // other refusal is the owner's to show on the page (App's alert), so
+    // the sidebar says nothing of it and it is not heard twice.
     it.each([
       {
         name: "a 422 nothing to change announces that every item is already excluded",
@@ -1542,14 +1543,14 @@ describe("Sidebar", () => {
         text: "Nothing to change in Configuration Files: all items are already excluded",
       },
       {
-        name: "a 500 announces the failure",
+        name: "a 500 is left to the owner",
         error: new ApiError(500, { error: "internal error" }),
-        text: "Failed to update Configuration Files",
+        text: "",
       },
       {
-        name: "another 422 announces the failure",
+        name: "another 422 is left to the owner",
         error: new ApiError(422, { error: "unknown target: config" }),
-        text: "Failed to update Configuration Files",
+        text: "",
       },
     ])("$name", async ({ error, text }) => {
       const refused = vi.fn(() => Promise.reject(error));
@@ -1570,8 +1571,11 @@ describe("Sidebar", () => {
       await userEvent.click(screen.getByRole("menuitem", { name: "Exclude all" }));
 
       const announceEl = await screen.findByTestId("batch-toggle-announce");
-      await vi.waitFor(() => expect(announceEl).toHaveTextContent(text));
-      expect(announceEl.textContent).toBe(text);
+      // Let the rejection settle, so an empty region is the outcome and
+      // not the moment before it.
+      await vi.waitFor(() => expect(refused).toHaveBeenCalledTimes(1));
+      await act(async () => {});
+      await vi.waitFor(() => expect(announceEl.textContent).toBe(text));
       expect(announceEl).toHaveAttribute("aria-live", "polite");
     });
 
@@ -1593,11 +1597,6 @@ describe("Sidebar", () => {
         name: "a repeated success",
         outcome: () => Promise.resolve(),
         text: "All items excluded from Configuration Files",
-      },
-      {
-        name: "a repeated failure",
-        outcome: () => Promise.reject(new ApiError(500, { error: "internal error" })),
-        text: "Failed to update Configuration Files",
       },
     ])("announces $name each time", async ({ outcome, text }) => {
       render(
