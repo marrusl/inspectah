@@ -22,6 +22,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderError;
 use inspectah_core::types::config::AUTHSELECT_CONF_PATH;
 use inspectah_core::types::containers::QuadletUnit;
+use inspectah_core::types::kernelboot::{ArgumentTally, KernelBootSection};
 use inspectah_core::types::machine_state::MachineStateMember;
 use inspectah_core::types::nonrpm::{FileType, PayloadRedaction, UncheckedPayload, UnmanagedFile};
 use inspectah_core::types::units::{UNIT_TYPE_SUFFIXES, UnitName};
@@ -32,9 +33,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::ownership::{OwnershipPlan, withheld_file_mode};
-use super::safety::{
-    BareWord, KernelArg, has_line_break_or_control, operator_kargs, standalone_spelling,
-};
+use super::safety::{BareWord, canonical_spelling, has_line_break_or_control};
 use super::selinux::SELINUX_CONFIG;
 use super::users::toml_string;
 use crate::archive::is_single_normal_component;
@@ -1503,79 +1502,126 @@ fn flatpak_provision_service(apps: &[&inspectah_core::types::containers::Flatpak
     svc
 }
 
-/// The operator kernel arguments on a redacted `cmdline`, split by
-/// whether redaction replaced part of the argument: `(carried, redacted)`,
-/// each in cmdline order. The kargs.d file holds the carried ones. An
-/// argument no spelling can write beside another ([`standalone_spelling`])
-/// is in neither: [`unwritable_kernel_arguments`] counts it.
-pub(crate) fn split_operator_kargs(cmdline: &str) -> (Vec<KernelArg<'_>>, Vec<KernelArg<'_>>) {
-    operator_kargs(cmdline)
-        .into_iter()
-        .filter(|karg| {
-            holds_redaction_token(karg.raw().bytes()) || standalone_spelling(karg).is_some()
-        })
-        .partition(|karg| !holds_redaction_token(karg.raw().bytes()))
+/// What the export does with each kernel argument row (kernel argument
+/// rows spec § 5.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KargsPlan {
+    /// The kargs.d entries, in `argument_order`: each occurrence of an
+    /// included row's selection, canonically spelled. Never holds a
+    /// redaction placeholder.
+    pub written: Vec<String>,
+    /// The owed notice's entries, one per included row whose selection
+    /// holds a placeholder: `name=<value>`, or `<value>` when the name
+    /// holds one or the value is a bare flag.
+    pub owed: Vec<String>,
+    /// How many rows have a selection no spelling can write. Each is
+    /// excluded, so none is in `written` or `owed`.
+    pub unwritable: usize,
 }
 
-/// How many of `snap`'s operator kernel arguments the kargs.d file leaves
-/// out because a value holds an unclosed double quote: bootc puts other
-/// arguments after each entry, and that quote would take them into its
-/// value (`unwritable_kernel_argument`, as the fleet's line withholds
-/// one). A redacted argument is owed instead ([`owed_kernel_arguments`]).
+/// The kargs.d entries, the owed arguments and the unwritable count for
+/// `kernel`'s argument rows. Nothing here parses `cmdline`.
+pub fn kargs_plan(kernel: &KernelBootSection) -> KargsPlan {
+    plan_kargs(&kernel.argument_tallies, &kernel.argument_order)
+}
+
+/// [`kargs_plan`] over a row list and an order, which the
+/// `/etc/default/grub` comparison also calls on rows it builds itself.
+///
+/// A row whose selection holds a placeholder in its name or any
+/// occurrence is owed whole: its value is one ordered list, and writing
+/// part of a repeated argument would ship a list no host had. `written`
+/// walks `order`: at each entry, when that name's row is included, not
+/// owed and writable, it writes the next occurrence of the selection not
+/// yet written, and at the name's last entry every occurrence still left.
+pub(crate) fn plan_kargs(rows: &[ArgumentTally], order: &[String]) -> KargsPlan {
+    let owes = |row: &ArgumentTally| {
+        holds_redaction_token(row.name.bytes())
+            || row
+                .selected
+                .value()
+                .iter()
+                .flatten()
+                .any(|occurrence| holds_redaction_token(occurrence.bytes()))
+    };
+    let mut plan = KargsPlan::default();
+    for row in rows {
+        if !row.selection_writable() {
+            plan.unwritable += 1;
+        } else if row.disposition.is_included() && owes(row) {
+            let bare = row.selected.value().iter().all(Option::is_none);
+            plan.owed
+                .push(if holds_redaction_token(row.name.bytes()) || bare {
+                    KARGS_VALUE_HOLE.to_string()
+                } else {
+                    format!("{}={KARGS_VALUE_HOLE}", row.name)
+                });
+        }
+    }
+    let written_rows: Vec<&ArgumentTally> = rows
+        .iter()
+        .filter(|row| row.disposition.is_included() && row.selection_writable() && !owes(row))
+        .collect();
+    let mut next = vec![0usize; written_rows.len()];
+    for (i, entry) in order.iter().enumerate() {
+        let Some(index) = written_rows.iter().position(|row| &row.name == entry) else {
+            continue;
+        };
+        let row = written_rows[index];
+        let occurrences = row.selected.value();
+        let last_entry = !order[i + 1..].contains(entry);
+        let end = if last_entry {
+            occurrences.len()
+        } else {
+            (next[index] + 1).min(occurrences.len())
+        };
+        for occurrence in &occurrences[next[index]..end] {
+            plan.written.push(
+                canonical_spelling(&row.name, occurrence.as_deref())
+                    .expect("a written row's selection is writable"),
+            );
+        }
+        next[index] = end;
+    }
+    plan
+}
+
+/// How many of `snap`'s kernel argument rows have a selection no spelling
+/// can write ([`KargsPlan::unwritable`]): bootc puts other arguments after
+/// each entry, and an unclosed quote would take them into its value
+/// (`unwritable_kernel_argument`). Each such row is excluded.
 pub fn unwritable_kernel_arguments(snap: &InspectionSnapshot) -> usize {
-    snap.kernel_boot.as_ref().map_or(0, |kb| {
-        operator_kargs(&kb.cmdline)
-            .iter()
-            .filter(|karg| {
-                !holds_redaction_token(karg.raw().bytes()) && standalone_spelling(karg).is_none()
-            })
-            .count()
-    })
+    snap.kernel_boot
+        .as_ref()
+        .map_or(0, |kb| kargs_plan(kb).unwritable)
 }
 
 /// The kernel arguments a deployed machine owes at install time: each
-/// operator argument whose value redaction replaced, which the kargs file
-/// therefore leaves out. Each is named by its parsed parameter name with
-/// the whole value shown as `<value>` (`rd.iscsi.password=<value>`), so
-/// no part of the argument's text beyond its name is repeated; one whose
-/// name redaction touched, or that has no value, is `<value>` alone.
-/// Empty when there are none.
+/// included row whose selection redaction replaced part of, which the
+/// kargs file therefore leaves out whole ([`KargsPlan::owed`]). Each is
+/// named by its parameter name with the whole value shown as `<value>`
+/// (`rd.iscsi.password=<value>`), so no part of the argument's text
+/// beyond its name is repeated; one whose name redaction touched, or that
+/// has no value, is `<value>` alone. Empty when there are none.
 pub fn owed_kernel_arguments(snap: &InspectionSnapshot) -> Vec<String> {
-    let Some(kb) = &snap.kernel_boot else {
-        return Vec::new();
-    };
-    split_operator_kargs(&kb.cmdline)
-        .1
-        .iter()
-        .map(|karg| match karg.value() {
-            Some(_) if !holds_redaction_token(karg.name().bytes()) => {
-                format!("{}={KARGS_VALUE_HOLE}", karg.name())
-            }
-            _ => KARGS_VALUE_HOLE.to_string(),
-        })
-        .collect()
+    snap.kernel_boot
+        .as_ref()
+        .map_or_else(Vec::new, |kb| kargs_plan(kb).owed)
 }
 
-/// The kargs.d file for the operator's kernel arguments on `kb`'s cmdline,
-/// or `None` when there are none to carry.
+/// The kargs.d file for `kb`'s kernel argument rows ([`KargsPlan::written`]),
+/// or `None` when there is nothing to write.
 ///
-/// bootc reads a top-level `kargs` string array. An argument redaction
+/// bootc reads a top-level `kargs` string array. A row redaction
 /// replaced part of is left out: its placeholder is not a usable value,
 /// and on a kernel argument such as `rd.iscsi.password=` it can stop the
 /// machine booting. [`owed_kernel_arguments`] names it instead.
-fn kargs_toml(kb: &inspectah_core::types::kernelboot::KernelBootSection) -> Option<String> {
-    let (carried, _) = split_operator_kargs(&kb.cmdline);
-    if carried.is_empty() {
+fn kargs_toml(kb: &KernelBootSection) -> Option<String> {
+    let written = kargs_plan(kb).written;
+    if written.is_empty() {
         return None;
     }
-    // Each entry is spelled to stand beside the arguments bootc puts
-    // after it; an argument the host wrote last with an unclosed quote
-    // (`audit="1`) is written in a canonical spelling of its value.
-    let items: Vec<String> = carried
-        .iter()
-        .filter_map(standalone_spelling)
-        .map(|text| toml_string(&text))
-        .collect();
+    let items: Vec<String> = written.iter().map(|text| toml_string(text)).collect();
     Some(format!("{KARGS_HEADER}kargs = [{}]\n", items.join(", ")))
 }
 
@@ -2130,10 +2176,7 @@ mod tests {
     #[test]
     fn test_config_tree_kernel_boot_writes_only_kargs() {
         let mut snap = InspectionSnapshot::new();
-        snap.kernel_boot = Some(KernelBootSection {
-            cmdline: "quiet crashkernel=auto nosmt=force".to_string(),
-            ..Default::default()
-        });
+        snap.kernel_boot = Some(kernel_with_rows("quiet crashkernel=auto nosmt=force"));
         let dir = TempDir::new().unwrap();
         write_config_tree(&snap, dir.path(), &VerifiedUploads::new()).unwrap();
 
@@ -2151,6 +2194,19 @@ mod tests {
         assert_eq!(parse_kargs(&kargs), vec!["nosmt=force"]);
         assert!(!kargs.contains("quiet"));
         assert!(!kargs.contains("crashkernel"));
+    }
+
+    /// A kernel section holding `cmdline` and the argument rows the scan
+    /// writes for it, which the kargs.d file is built from.
+    fn kernel_with_rows(cmdline: &str) -> KernelBootSection {
+        let (argument_tallies, argument_order) =
+            crate::defaults::host_argument_rows(cmdline, "web01");
+        KernelBootSection {
+            cmdline: cmdline.to_string(),
+            argument_tallies,
+            argument_order,
+            ..Default::default()
+        }
     }
 
     /// bootc's kargs.d file as its parser reads it: a top-level `kargs`
@@ -2209,10 +2265,7 @@ mod tests {
         ];
         for (cmdline, want, left_out) in cases {
             let mut snap = InspectionSnapshot::new();
-            snap.kernel_boot = Some(KernelBootSection {
-                cmdline: (*cmdline).to_string(),
-                ..Default::default()
-            });
+            snap.kernel_boot = Some(kernel_with_rows(cmdline));
             let file = kargs_toml(snap.kernel_boot.as_ref().unwrap()).expect("a kargs file");
             let kargs = parse_kargs(&file);
             assert_eq!(kargs, *want, "{cmdline}");
@@ -2281,8 +2334,8 @@ mod tests {
             (
                 "\"rd.iscsi.password=REDACTED_PASSWORD_1\" \
                  rd.iscsi.password=\"REDACTED_PASSWORD_2\" \"a=b\"",
-                Some(&["\"a=b\""]),
-                &["rd.iscsi.password=<value>", "rd.iscsi.password=<value>"],
+                Some(&["a=b"]),
+                &["rd.iscsi.password=<value>"],
             ),
             (
                 "\"rd.iscsi.password=REDACTED_PASSWORD_1 bravo\"",
@@ -2293,10 +2346,7 @@ mod tests {
         ];
         for (cmdline, carried, owed) in cases {
             let mut snap = InspectionSnapshot::new();
-            snap.kernel_boot = Some(KernelBootSection {
-                cmdline: (*cmdline).to_string(),
-                ..Default::default()
-            });
+            snap.kernel_boot = Some(kernel_with_rows(cmdline));
             let file = kargs_toml(snap.kernel_boot.as_ref().unwrap());
             match carried {
                 None => assert_eq!(file, None, "{cmdline}"),

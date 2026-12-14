@@ -24,5 +24,6 @@ mod reconcile;
 
 pub use fleet::{decide_fleet, merge_fleet};
 pub use host::decide_host;
+pub(crate) use host::host_argument_rows;
 pub use locks::{LockViolation, LockedRow, check_locks};
 pub use reconcile::exclude_timers_of_excluded_cron_jobs;

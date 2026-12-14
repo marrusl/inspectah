@@ -6270,6 +6270,8 @@ baseurl = https://cdn.redhat.com
             shipped.contains("inst.stage2=https://mirror.example/os/"),
             "{shipped}"
         );
+        // The scan's defaults write the rows from the redacted line.
+        crate::defaults::decide_host(&mut snap);
         assert_eq!(
             crate::render::configtree::owed_kernel_arguments(&snap),
             ["inst.repo=<value>", "ignition.config.url=<value>"]

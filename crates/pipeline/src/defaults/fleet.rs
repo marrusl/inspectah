@@ -31,15 +31,16 @@ use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::ValueEntry;
-use inspectah_core::types::kernelboot::merge_argument_orders;
+use inspectah_core::types::kernelboot::{merge_argument_orders, value_writable};
 use inspectah_core::types::selinux::FcontextRule;
 use inspectah_core::types::units::{CarriedUnit, UnitFragment};
 
 use super::host::{host_argument_rows, package_facts};
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
+use crate::render::configtree::kargs_plan;
 use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
-use crate::render::safety::{KernelArg, kernel_name_eq, operator_kargs, standalone_spelling};
+use crate::render::safety::{KernelArg, kernel_name_eq, operator_kargs};
 use crate::render::unit_plan::{etc_unit_path, export_installs, pulled_in_by_carried_owners};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -578,32 +579,20 @@ fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
 }
 
 /// The fleet's kernel arguments, merged one by one (spec § 6.6), from
-/// each host's command line in the merge's host order. Read only in these
-/// landings (decision 45): the arguments are not rows with a disposition.
+/// each host's command line in the merge's host order.
 ///
 /// Each host's operator arguments ([`operator_kargs`], after the
 /// bootloader filter) group by name as the kernel compares names
 /// ([`kernel_name_eq`]), in order of first appearance; a host's value for
 /// a name is every occurrence of it, in order. Core's rule tallies and
-/// decides each argument ([`fleet_kernel_argument`]). The fleet's
-/// `cmdline` holds the carried ones, each occurrence of the winning value
-/// spelled as the first host in host order that holds it wrote it
-/// ([`KernelArg::raw`]), so a bare flag stays bare, an empty assignment
-/// keeps its `=` and quoting is kept. A redacted argument is tallied and
-/// carried like any other; the kargs file leaves it out and the owed
-/// notice names it, as on a single host.
-///
-/// A host's line puts each argument where the host had it, but the fleet's
-/// line puts it beside arguments from other hosts, so a spelling is kept
-/// only where the kernel reads it back as the same name and value with
-/// another argument after it ([`standalone_spelling`]). An unclosed quote
-/// (`audit="1` at the end of a host's line) would read to the end of the
-/// fleet's line and swallow what follows, so that occurrence is written in
-/// a canonical spelling of its parsed value, which is what § 6.6 compares.
-/// Every occurrence is tallied as the host's line holds it. A value no
-/// spelling can close (one holding an odd number of `"`) can only stand
-/// last on a line, so when the winning value holds one, the argument is
-/// not carried, with `unwritable_kernel_argument`.
+/// decides each argument ([`fleet_kernel_argument`]). Every occurrence is
+/// tallied as the host's line holds it. A value no spelling can close
+/// (one holding an odd number of `"`) can only stand last on a line, so
+/// when the winning value holds one, the argument is not carried, with
+/// `unwritable_kernel_argument`. The fleet's order merges the hosts'
+/// ([`merge_argument_orders`]), and its `cmdline` is the kargs.d entries
+/// ([`kargs_plan`]) joined by spaces, so the audit report shows what the
+/// image carries.
 fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String, String)]) {
     let Some(kernel) = snapshot.kernel_boot.as_mut() else {
         return;
@@ -612,77 +601,42 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
         .aggregate_meta
         .as_ref()
         .map_or(0, |m| u32::try_from(m.host_count).unwrap_or(u32::MAX));
-    let hosts: Vec<(&str, Vec<Spelled<'_>>)> = host_cmdlines
+    let hosts: Vec<(&str, Vec<KernelArg<'_>>)> = host_cmdlines
         .iter()
-        .map(|(host, cmdline)| {
-            let args = operator_kargs(cmdline)
-                .into_iter()
-                .map(|arg| Spelled {
-                    text: standalone_spelling(&arg),
-                    arg,
-                })
-                .collect();
-            (host.as_str(), args)
-        })
+        .map(|(host, cmdline)| (host.as_str(), operator_kargs(cmdline)))
         .collect();
     let mut names: Vec<&str> = Vec::new();
-    for Spelled { arg, .. } in hosts.iter().flat_map(|(_, args)| args) {
+    for arg in hosts.iter().flat_map(|(_, args)| args) {
         if !names.iter().any(|n| kernel_name_eq(n, arg.name())) {
             names.push(arg.name());
         }
     }
-    let mut carried: Vec<&str> = Vec::new();
-    let mut tallies = Vec::with_capacity(names.len());
-    for name in names {
-        let observed: Vec<(String, ArgumentValue)> = hosts
-            .iter()
-            .filter_map(|(host, args)| {
-                let value: ArgumentValue = occurrences(args, name)
-                    .map(|a| a.arg.value().map(str::to_string))
-                    .collect();
-                (!value.is_empty()).then(|| (host.to_string(), value))
+    let tallies = names
+        .into_iter()
+        .map(|name| {
+            let observed: Vec<(String, ArgumentValue)> = hosts
+                .iter()
+                .filter_map(|(host, args)| {
+                    let value: ArgumentValue = args
+                        .iter()
+                        .filter(|a| kernel_name_eq(a.name(), name))
+                        .map(|a| a.value().map(str::to_string))
+                        .collect();
+                    (!value.is_empty()).then(|| (host.to_string(), value))
+                })
+                .collect();
+            fleet_kernel_argument(name.to_string(), observed, total, |winner| {
+                value_writable(name, &winner.value)
             })
-            .collect();
-        // The occurrences of the first host, in host order, that holds a
-        // value: the ones the fleet's line writes when that value wins.
-        let first_holder = |winner: &ValueEntry<ArgumentValue>| {
-            let first = winner.hosts.first()?;
-            let (_, args) = hosts.iter().find(|(host, _)| host == first)?;
-            Some(occurrences(args, name))
-        };
-        let tally = fleet_kernel_argument(name.to_string(), observed, total, |winner| {
-            first_holder(winner).is_some_and(|mut occ| occ.all(|a| a.text.is_some()))
-        });
-        if tally.disposition.is_included()
-            && let Some(occ) = tally.values.first().and_then(first_holder)
-        {
-            carried.extend(occ.filter_map(|a| a.text.as_deref()));
-        }
-        tallies.push(tally);
-    }
-    kernel.cmdline = carried.join(" ");
+        })
+        .collect();
     kernel.argument_tallies = tallies;
     let host_orders: Vec<Vec<String>> = host_cmdlines
         .iter()
         .map(|(host, cmdline)| host_argument_rows(cmdline, host).1)
         .collect();
     kernel.argument_order = merge_argument_orders(&host_orders);
-}
-
-/// One host's argument and how the fleet's line writes it: `None` when
-/// no spelling stands beside another argument ([`standalone_spelling`]).
-struct Spelled<'a> {
-    arg: KernelArg<'a>,
-    text: Option<String>,
-}
-
-/// The occurrences of `name` among one host's arguments, in order.
-fn occurrences<'a, 'b>(
-    args: &'b [Spelled<'a>],
-    name: &'b str,
-) -> impl Iterator<Item = &'b Spelled<'a>> {
-    args.iter()
-        .filter(move |a| kernel_name_eq(a.arg.name(), name))
+    kernel.cmdline = kargs_plan(kernel).written.join(" ");
 }
 
 /// Step 7: the context rules and the fleet-only default on the merged

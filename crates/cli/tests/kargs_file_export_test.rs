@@ -538,7 +538,8 @@ const CROSS_ARGUMENT_HOSTS: &[CrossArgumentHost] = &[
         label: "both arguments quoted",
         cmdline: "ro \"rd.iscsi.password=\" \"systemd.setenv=DB_PASSWORD=bravo7k\"\n",
         secret: "bravo7k",
-        kargs: &["\"rd.iscsi.password=\""],
+        // Each entry is written in its canonical spelling.
+        kargs: &["rd.iscsi.password="],
         owed: "systemd.setenv=<value>",
         audit_shows: "\"systemd.setenv=REDACTED_PASSWORD_1\"",
     },

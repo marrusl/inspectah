@@ -517,8 +517,13 @@ mod tests {
     fn a_redacted_kernel_argument_is_an_owed_step_everywhere() {
         use inspectah_core::types::kernelboot::KernelBootSection;
         let with_cmdline = |mut snap: InspectionSnapshot| {
+            let cmdline = "ro nosmt=force rd.iscsi.password=REDACTED_PASSWORD_1";
+            let (argument_tallies, argument_order) =
+                crate::defaults::host_argument_rows(cmdline, "web01");
             snap.kernel_boot = Some(KernelBootSection {
-                cmdline: "ro nosmt=force rd.iscsi.password=REDACTED_PASSWORD_1".into(),
+                cmdline: cmdline.into(),
+                argument_tallies,
+                argument_order,
                 ..Default::default()
             });
             snap

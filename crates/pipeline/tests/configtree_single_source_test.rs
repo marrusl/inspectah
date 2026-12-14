@@ -1242,10 +1242,9 @@ const KARGS_COPY: &str =
 /// `snap` with an operator kernel argument on the cmdline, so the export
 /// generates the kargs file.
 fn with_kargs(mut snap: InspectionSnapshot) -> InspectionSnapshot {
-    snap.kernel_boot = Some(KernelBootSection {
-        cmdline: "ro quiet hugepages=16".to_string(),
-        ..Default::default()
-    });
+    snap.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(
+        "ro quiet hugepages=16",
+    ));
     snap
 }
 

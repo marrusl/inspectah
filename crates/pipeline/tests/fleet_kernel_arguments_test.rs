@@ -409,8 +409,9 @@ fn repeated_argument_is_one_value() {
 
 /// Carried arguments are written in the order of their first appearance,
 /// reading each host's line in hostname order; names that differ only in
-/// `-` and `_` are one argument; and each carried occurrence is spelled as
-/// the first host in hostname order that holds the winning value wrote it.
+/// `-` and `_` are one argument; and each carried occurrence is spelled
+/// canonically under the row's name, which the first host in hostname
+/// order spells.
 #[test]
 fn carried_order_and_spelling() {
     let fleet = fleet(&[
@@ -428,9 +429,8 @@ fn carried_order_and_spelling() {
             entry(&[Some("0")], &["host-a"]),
         ]
     );
-    // `opt-x`'s winning value is first held by host-b, which spells it
-    // `opt_x=1`; host-a's `opt-x=0` lost.
-    assert_eq!(kernel(&fleet).cmdline, "b-opt=1 nosmt opt_x=1 x=1");
+    // host-a spells the name `opt-x`; its `opt-x=0` lost to `1`.
+    assert_eq!(kernel(&fleet).cmdline, "b-opt=1 nosmt opt-x=1 x=1");
 }
 
 /// A bare flag and an empty assignment are two values, as they are to the
@@ -467,9 +467,9 @@ fn bare_flag_and_empty_assignment_stay_apart() {
 
 /// Review focus 4: an argument quoted as a whole or in its value, and one
 /// whose value holds a second `=`, keep their parsed name, compare by
-/// value, and are written with the first winning host's raw spelling.
+/// value, and are written in a canonical spelling of that value.
 #[test]
-fn quoted_and_nested_equals_kargs_carry_their_raw_spelling() {
+fn quoted_and_nested_equals_kargs_carry_their_canonical_spelling() {
     let fleet = fleet(&[
         ("host-a", r#""foo=a b" opt=x=y"#),
         ("host-b", r#"foo="a b" opt=x=y"#),
@@ -487,7 +487,7 @@ fn quoted_and_nested_equals_kargs_carry_their_raw_spelling() {
         vec![entry(&[Some("x=y")], &["host-a", "host-b", "host-c"])]
     );
     assert!(carried(foo) && carried(opt));
-    assert_eq!(kernel(&fleet).cmdline, r#""foo=a b" opt=x=y"#);
+    assert_eq!(kernel(&fleet).cmdline, r#"foo="a b" opt=x=y"#);
 }
 
 /// A redacted argument is tallied like any other; carried, the kargs file

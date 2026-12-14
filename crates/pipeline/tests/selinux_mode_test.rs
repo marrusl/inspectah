@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 use inspectah_core::baseline::{BaseSelinux, BaselineData};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
-use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::selinux::{
     HostSelinuxMode, SelinuxBoolean, SelinuxMode, SelinuxModes, SelinuxSection,
@@ -141,10 +140,7 @@ fn snapshot(modes: SelinuxModes, cmdline: &str, base: Option<BaseSelinux>) -> In
         mode: modes,
         ..Default::default()
     });
-    snap.kernel_boot = Some(KernelBootSection {
-        cmdline: cmdline.into(),
-        ..Default::default()
-    });
+    snap.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(cmdline));
     snap.baseline = base.map(baseline);
     snap
 }

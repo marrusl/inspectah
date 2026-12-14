@@ -14,8 +14,9 @@
 //! `finalize_cross_inspector`, where both sections are present and nothing
 //! is redacted yet, and decides the row from the collected data.
 
+use crate::defaults::host_argument_rows;
 use crate::redaction::engine::redacted_kernel_cmdline;
-use crate::render::configtree::split_operator_kargs;
+use crate::render::configtree::plan_kargs;
 use crate::render::safety::{
     KernelArg, is_bootloader_karg, is_selinux_karg, kernel_args, kernel_name_eq,
 };
@@ -124,11 +125,14 @@ fn keeps_its_disposition(entry: &ConfigFileEntry) -> bool {
 /// Whether the kargs.d writer carries every argument `grub` configures,
 /// for a host booted with `running`.
 ///
-/// The carried arguments are the writer's own: `running` as redaction
-/// leaves it ([`redacted_kernel_cmdline`]), through the writer's split
-/// ([`split_operator_kargs`]), so an argument the writer drops (a control
-/// character, a redacted credential, a boot loader name) is never one the
-/// file can match. Arguments are compared by parsed name, `-` equal to
+/// The carried arguments are the writer's own: this runs before
+/// redaction and `decide_host`, so it builds the host's rows itself, from
+/// `running` as redaction leaves it ([`redacted_kernel_cmdline`]) through
+/// [`host_argument_rows`], and reads the entries the writer's planner
+/// ([`plan_kargs`]) writes. An argument the writer drops (a control
+/// character, a boot loader name) and a row it leaves out whole (one
+/// owed for a redacted occurrence, one excluded as unwritable) is never
+/// one the file can match. Arguments are compared by parsed name, `-` equal to
 /// `_` as the kernel compares them, and value. A name the boot loader or
 /// installer owns ([`is_bootloader_karg`]), or one that sets the SELinux
 /// mode ([`is_selinux_karg`]), is skipped on the file's side: the writer
@@ -139,7 +143,9 @@ fn compare(grub: &str, running: &str) -> Comparison {
     };
     let configured = values.join(" ");
     let redacted = redacted_kernel_cmdline(running);
-    let (carried, _) = split_operator_kargs(&redacted);
+    let (rows, order) = host_argument_rows(&redacted, "");
+    let written = plan_kargs(&rows, &order).written.join(" ");
+    let carried = kernel_args(&written);
     let all_carried = kernel_args(&configured).iter().all(|arg| {
         arg.name().is_empty()
             || is_bootloader_karg(arg)
@@ -787,6 +793,37 @@ mod tests {
                 "GRUB_CMDLINE_LINUX=\"audit=1",
                 "audit=1",
                 Unknown,
+            ),
+        ];
+        for (label, grub, running, want) in cases {
+            assert_eq!(compare(grub, running), *want, "{label}");
+        }
+    }
+
+    /// The file is compared with what the writer now carries: a row owed
+    /// whole or excluded as unwritable carries none of its occurrences, so
+    /// the file's argument is not carried; an observed `audit="1` is
+    /// written `audit=1`, so a file setting that is.
+    #[test]
+    fn grub_comparison_follows_kargs_plan() {
+        let cases: &[(&str, &str, &str, Comparison)] = &[
+            (
+                "a repeated argument with a redacted occurrence is owed whole",
+                "GRUB_CMDLINE_LINUX=\"rd.iscsi.password=\"",
+                "rd.iscsi.password= rd.iscsi.password=Sup3rS3cret",
+                NotCarried,
+            ),
+            (
+                "a repeated argument with an unwritable occurrence is excluded",
+                "GRUB_CMDLINE_LINUX=\"opt=good\"",
+                "opt=good opt=a\"b",
+                NotCarried,
+            ),
+            (
+                "an unclosed quote the parser closes is written canonically",
+                "GRUB_CMDLINE_LINUX=\"hugepagesz=1G hugepages=4 audit=1\"",
+                "hugepagesz=1G hugepages=4 audit=\"1",
+                Carried,
             ),
         ];
         for (label, grub, running, want) in cases {

@@ -107,10 +107,9 @@ fn snapshot_with_storage() -> InspectionSnapshot {
 
 fn snapshot_with_kernelboot() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.kernel_boot = Some(KernelBootSection {
-        cmdline: "quiet crashkernel=auto nosmt=force".into(),
-        ..Default::default()
-    });
+    snap.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(
+        "quiet crashkernel=auto nosmt=force",
+    ));
     snap
 }
 

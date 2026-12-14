@@ -29,6 +29,8 @@ mod gate_b_golden_test;
 mod hidden_characters_test;
 mod host_kernel_arguments_test;
 mod instruction_injection_test;
+mod kargs_plan_test;
+mod kernel_rows_support;
 mod links_tar_test;
 mod no_guard_invariant_test;
 mod not_carried_aggregate_test;
