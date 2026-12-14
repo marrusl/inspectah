@@ -36,12 +36,27 @@ let refusal: { status: number; body: { error: string } };
  */
 let beforePostAnswer: (url: string) => Promise<void> = async () => {};
 
-/** Serve a recorded layout, with the view of `view` when it is another. */
-function serve(layout = "repos", view = layout) {
+/** A recorded view, for a test to change before it is served. */
+type RecordedView = {
+  stats: { ops_applied: number };
+  language_packages: { method: string }[];
+};
+
+/**
+ * Serve a recorded layout, with the view of `view` when it is another,
+ * changed by `edit` when given.
+ */
+function serve(
+  layout = "repos",
+  view = layout,
+  edit: (view: RecordedView) => void = () => {},
+) {
+  const served = fixture(`${view}.view`) as RecordedView;
+  edit(served);
   const routes: Record<string, unknown> = {
     "/api/health": fixture(`${layout}.health`),
     "/api/groups": fixture(`${layout}.groups`),
-    "/api/view": fixture(`${view}.view`),
+    "/api/view": served,
     "/api/snapshot/sections": [],
     "/api/viewed": { ids: [] },
     "/api/ops": [],
@@ -232,5 +247,66 @@ describe("a refused change on a single host", () => {
     const alert = await screen.findByTestId("op-failure");
     expect(alert).toHaveTextContent(ORIGIN_REFUSED_TEXT);
     expect(alert).not.toHaveTextContent("origin not allowed");
+  });
+
+  it("shows a refused reset", async () => {
+    // Reset is offered once the session holds a change.
+    serve("repos", "repos", (view) => {
+      view.stats.ops_applied = 1;
+    });
+    refusal = { status: 500, body: { error: "internal error" } };
+    render(<App />);
+    await screen.findByRole("heading", { level: 2, name: "Packages" });
+    await userEvent.click(await screen.findByTestId("reset-defaults-btn"));
+    await userEvent.click(await screen.findByTestId("reset-confirm-yes"));
+    expect(await screen.findByTestId("op-failure")).toHaveTextContent(
+      "internal error",
+    );
+  });
+});
+
+/**
+ * A pin is a direct request with no row message of its own, so a refusal
+ * is shown on the page. The recorded npm environment is a lockfile one;
+ * served as `npm global`, its packages get their pin controls.
+ */
+describe("a refused pin", () => {
+  async function openNpmGlobals() {
+    serve("row-families", "row-families", (view) => {
+      view.language_packages[0].method = "npm global";
+    });
+    render(<App />);
+    await openSection("Language Packages");
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Expand package list for /opt/node-app",
+      }),
+    );
+  }
+
+  it("is shown on the page for one package", async () => {
+    refusal = { status: 500, body: { error: "internal error" } };
+    await openNpmGlobals();
+    await userEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Pin express to version 4.18.2",
+      }),
+    );
+    expect(await screen.findByTestId("op-failure")).toHaveTextContent(
+      "internal error",
+    );
+  });
+
+  it("is shown on the page for all packages", async () => {
+    refusal = { status: 403, body: { error: "origin not allowed" } };
+    await openNpmGlobals();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Pin all packages in npm globals /opt/node-app",
+      }),
+    );
+    expect(await screen.findByTestId("op-failure")).toHaveTextContent(
+      ORIGIN_REFUSED_TEXT,
+    );
   });
 });

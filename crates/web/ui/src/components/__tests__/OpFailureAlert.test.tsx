@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError } from "../../api/types";
@@ -7,6 +7,7 @@ import {
   ORIGIN_REFUSED_TEXT,
   OpFailureAlert,
   opFailureText,
+  useOpFailure,
 } from "../OpFailureAlert";
 
 describe("opFailureText", () => {
@@ -73,5 +74,52 @@ describe("OpFailureAlert", () => {
       screen.getByRole("button", { name: "Dismiss the failure" }),
     );
     expect(dismissed).toBe(true);
+  });
+});
+
+/**
+ * A live region speaks when its content changes. The same failure twice
+ * gives the same text, so `useOpFailure` numbers each report and the alert
+ * is keyed by it: the second one puts fresh content in the region and is
+ * announced again.
+ */
+describe("a repeated identical failure", () => {
+  function Page({ err }: { err: unknown }) {
+    const { failure, report, dismiss } = useOpFailure();
+    return (
+      <>
+        <button type="button" onClick={() => report(err)}>
+          Fail
+        </button>
+        <OpFailureAlert failure={failure} onDismiss={dismiss} />
+      </>
+    );
+  }
+
+  it("is announced each time", async () => {
+    render(<Page err={new ApiError(500, { error: "internal error" })} />);
+    const region = screen.getByTestId("op-failure-region");
+    let announced = 0;
+    const observer = new MutationObserver((records) => {
+      for (const r of records) {
+        if (
+          Array.from(r.addedNodes).some((n) =>
+            (n.textContent ?? "").includes("internal error"),
+          )
+        ) {
+          announced += 1;
+        }
+      }
+    });
+    observer.observe(region, { childList: true, subtree: true });
+    try {
+      for (const expected of [1, 2]) {
+        await userEvent.click(screen.getByRole("button", { name: "Fail" }));
+        await vi.waitFor(() => expect(announced).toBe(expected));
+        expect(region).toHaveTextContent("internal error");
+      }
+    } finally {
+      observer.disconnect();
+    }
   });
 });
