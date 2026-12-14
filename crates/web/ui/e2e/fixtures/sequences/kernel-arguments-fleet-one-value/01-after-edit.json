@@ -1,0 +1,257 @@
+{
+  "can_redo": false,
+  "can_undo": true,
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Not checked against a base image: the scan could not read one.\n\n# === Configuration Files ===\nCOPY config/usr/ /usr/\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 1,
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "repo_conflict_count": 0,
+  "repo_files": [],
+  "repo_groups": [],
+  "sections": [
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "zones": {
+        "consensus": {
+          "count": 2,
+          "items": [
+            {
+              "advisories": [
+                {
+                  "key": "minority_winner",
+                  "total": 41,
+                  "winner_hosts": 0
+                },
+                {
+                  "key": "payload_differs",
+                  "total": 41,
+                  "winner_hosts": 0
+                }
+              ],
+              "disposition": {
+                "edited": true,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "name": "nosmt"
+                },
+                "kind": "KernelArgument"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 41,
+                "edited_on": 0,
+                "included_on": 41,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 41
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item"
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "1d8fc6ceb1f94c6326d6d5483d258fcb2e179e9869325b245d105c2219bf69fd",
+                    "host_count": 41,
+                    "hosts": [
+                      "kf-01.example.com",
+                      "kf-02.example.com",
+                      "kf-03.example.com",
+                      "kf-04.example.com",
+                      "kf-05.example.com",
+                      "kf-06.example.com",
+                      "kf-07.example.com",
+                      "kf-08.example.com",
+                      "kf-09.example.com",
+                      "kf-10.example.com",
+                      "kf-11.example.com",
+                      "kf-12.example.com",
+                      "kf-13.example.com",
+                      "kf-14.example.com",
+                      "kf-15.example.com",
+                      "kf-16.example.com",
+                      "kf-17.example.com",
+                      "kf-18.example.com",
+                      "kf-19.example.com",
+                      "kf-20.example.com",
+                      "kf-21.example.com",
+                      "kf-22.example.com",
+                      "kf-23.example.com",
+                      "kf-24.example.com",
+                      "kf-25.example.com",
+                      "kf-26.example.com",
+                      "kf-27.example.com",
+                      "kf-28.example.com",
+                      "kf-29.example.com",
+                      "kf-30.example.com",
+                      "kf-31.example.com",
+                      "kf-32.example.com",
+                      "kf-33.example.com",
+                      "kf-34.example.com",
+                      "kf-35.example.com",
+                      "kf-36.example.com",
+                      "kf-37.example.com",
+                      "kf-38.example.com",
+                      "kf-39.example.com",
+                      "kf-40.example.com",
+                      "kf-41.example.com"
+                    ],
+                    "selected": false,
+                    "value": "nosmt"
+                  },
+                  {
+                    "hash": "ee4b5318129b67a13eebcf9b3a29d1314446f257e3b76281458b1e8f02a38775",
+                    "host_count": 0,
+                    "hosts": [],
+                    "selected": true,
+                    "typed": {
+                      "kind": "typed_value"
+                    },
+                    "value": "nosmt=force"
+                  }
+                ],
+                "selected": "ee4b5318129b67a13eebcf9b3a29d1314446f257e3b76281458b1e8f02a38775"
+              }
+            },
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 41,
+                  "winner_hosts": 40
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "name": "memmap"
+                },
+                "kind": "KernelArgument"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 41,
+                "edited_on": 0,
+                "included_on": 41,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 41
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item"
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "1e0aab3e518133988c8a88cdc4f1b18a4897c5fddc4fcdb78be2039fdc5bfc8d",
+                    "host_count": 40,
+                    "hosts": [
+                      "kf-01.example.com",
+                      "kf-02.example.com",
+                      "kf-03.example.com",
+                      "kf-04.example.com",
+                      "kf-05.example.com",
+                      "kf-06.example.com",
+                      "kf-07.example.com",
+                      "kf-08.example.com",
+                      "kf-09.example.com",
+                      "kf-10.example.com",
+                      "kf-11.example.com",
+                      "kf-12.example.com",
+                      "kf-13.example.com",
+                      "kf-14.example.com",
+                      "kf-15.example.com",
+                      "kf-16.example.com",
+                      "kf-17.example.com",
+                      "kf-18.example.com",
+                      "kf-19.example.com",
+                      "kf-20.example.com",
+                      "kf-21.example.com",
+                      "kf-22.example.com",
+                      "kf-23.example.com",
+                      "kf-24.example.com",
+                      "kf-25.example.com",
+                      "kf-26.example.com",
+                      "kf-27.example.com",
+                      "kf-28.example.com",
+                      "kf-29.example.com",
+                      "kf-30.example.com",
+                      "kf-31.example.com",
+                      "kf-32.example.com",
+                      "kf-33.example.com",
+                      "kf-34.example.com",
+                      "kf-35.example.com",
+                      "kf-36.example.com",
+                      "kf-37.example.com",
+                      "kf-38.example.com",
+                      "kf-39.example.com",
+                      "kf-40.example.com"
+                    ],
+                    "selected": true,
+                    "value": "memmap=64M!0x100000000 memmap=128M!0x200000000 memmap=256M!0x300000000 memmap=512M!0x400000000 memmap=1G!0x500000000 memmap=2G!0x600000000"
+                  },
+                  {
+                    "hash": "606e20df577b586ca8af998bc5a33f66d9d12d55475bde619f969dba98ac69a3",
+                    "host_count": 1,
+                    "hosts": [
+                      "kf-41.example.com"
+                    ],
+                    "selected": false,
+                    "value": "memmap=64M!0x100000000"
+                  }
+                ],
+                "selected": "1e0aab3e518133988c8a88cdc4f1b18a4897c5fddc4fcdb78be2039fdc5bfc8d"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "system_tuning": {
+      "excluded": 0,
+      "included": 2,
+      "informational": 0,
+      "total": 2
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [],
+    "host_count": 41,
+    "leaf_authority_hosts": null,
+    "leaf_total_hosts": null,
+    "variants_without_picker": {}
+  },
+  "sysctl": {
+    "state": "aggregate"
+  },
+  "users_groups": []
+}

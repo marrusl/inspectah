@@ -86,6 +86,7 @@
     "sequences/kernel-arguments-fleet/02-after-select.json": { "category": "body", "schema": "AggregateViewResponse" },
     "sequences/kernel-arguments-fleet/03-after-edit.json": { "category": "body", "schema": "AggregateViewResponse" },
     "sequences/kernel-arguments-fleet/04-after-discard.json": { "category": "body", "schema": "AggregateViewResponse" },
-    "sequences/kernel-arguments-fleet/05-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" }
+    "sequences/kernel-arguments-fleet/05-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/kernel-arguments-fleet-one-value/01-after-edit.json": { "category": "body", "schema": "AggregateViewResponse" }
   }
 }

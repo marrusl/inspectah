@@ -534,6 +534,33 @@ describe("a fleet kernel argument row (kernel argument rows spec § 7, Fleet)", 
     expect(within(row).queryByText("Typed in refine")).toBeNull();
   });
 
+  it("discloses a one-value row's chooser from a named button, with no variant count", async () => {
+    const { onExpandVariant } = renderRow(kernelRow("nosmt"));
+    const row = screen.getByTestId("aggregate-item-row");
+    const disclosure = within(row).getByRole("button", { name: "nosmt value" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(disclosure).toHaveTextContent("Value");
+    expect(within(row).queryByText(/variants/)).toBeNull();
+    await userEvent.click(disclosure);
+    expect(onExpandVariant).toHaveBeenCalledTimes(1);
+    expect(onExpandVariant).toHaveBeenCalledWith(kernelRow("nosmt").item_id);
+  });
+
+  it("marks a one-value row's disclosure expanded while its chooser is open", () => {
+    renderRow(kernelRow("nosmt"), { isExpanded: true });
+    expect(screen.getByRole("button", { name: "nosmt value" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("keeps the variant count on a row whose hosts hold more than one value", () => {
+    renderRow(kernelRow("hugepages"));
+    const row = screen.getByTestId("aggregate-item-row");
+    expect(within(row).getByRole("button", { name: /3 variants/ })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "hugepages value" })).toBeNull();
+  });
+
   it("shows the reason in place of the switch while its selected value cannot be written", () => {
     renderRow(kernelRow("opt"));
     const row = screen.getByTestId("aggregate-item-row");

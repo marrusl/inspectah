@@ -446,6 +446,19 @@ async fn kernel_arguments_fleet_and_its_ops() {
     );
 }
 
+/// The kernel arguments fleet after the edit `e2e/kernel-arguments.spec.ts`
+/// makes from the disclosure of `nosmt`, the value every host holds.
+#[tokio::test]
+async fn kernel_arguments_fleet_one_value_edit() {
+    let app = app(fleet(e2e_presets::kernel_arguments_fleet_hosts()));
+    op(&app, kernel_argument_edit("nosmt", "nosmt=force")).await;
+    record(
+        "sequences/kernel-arguments-fleet-one-value/01-after-edit.json",
+        aggregate_view(&app).await,
+        None,
+    );
+}
+
 /// The groups preset, the group excluded and then its optional member,
 /// and the group ungrouped.
 #[tokio::test]

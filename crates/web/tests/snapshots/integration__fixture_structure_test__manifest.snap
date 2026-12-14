@@ -152,6 +152,10 @@ expression: value
       "category": "body",
       "schema": "ViewResponse"
     },
+    "sequences/kernel-arguments-fleet-one-value/01-after-edit.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "sequences/kernel-arguments-fleet/01-after-exclude.json": {
       "category": "body",
       "schema": "AggregateViewResponse"

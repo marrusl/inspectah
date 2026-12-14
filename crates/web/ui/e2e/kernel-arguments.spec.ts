@@ -22,6 +22,9 @@ const PRESET_VIEW = path.join(FIXTURES, "single-host", "view-kernel-arguments.js
 // characters on forty hosts and written once on the forty-first.
 const FLEET_VIEW = path.join(FIXTURES, "aggregate", "kernel-arguments-aggregate-view.json");
 const FLEET_SEQUENCE = "sequences/kernel-arguments-fleet";
+// The same fleet after `nosmt`, which every host holds, is edited from its
+// disclosure (`e2e_fixtures_test::kernel_arguments_fleet_one_value_edit`).
+const FLEET_ONE_VALUE_SEQUENCE = "sequences/kernel-arguments-fleet-one-value";
 /** The value forty hosts of the fleet hold. */
 const FLEET_MEMMAP =
   "memmap=64M!0x100000000 memmap=128M!0x200000000 memmap=256M!0x300000000 " +
@@ -435,6 +438,63 @@ test.describe("Fleet kernel argument rows", () => {
     await tabTo(page, page.getByRole("button", { name: "Undo" }), true);
     await page.keyboard.press("Enter");
     await expect(typed).toBeChecked();
+  });
+
+  test("a one-value row opens from its named disclosure and edits, from the keyboard alone", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.goto("/");
+    await openFleetSystemTuning(page);
+    await mockSequence(
+      page,
+      "/api/aggregate/view",
+      [FLEET_VIEW, `${FLEET_ONE_VALUE_SEQUENCE}/01-after-edit.json`],
+      { triggerOn: ["/api/op"] },
+    );
+    const posts: unknown[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().endsWith("/api/op")) posts.push(r.postDataJSON());
+    });
+
+    // Every host holds nosmt: no variant count, a disclosure named by the
+    // argument that says whether the chooser is open.
+    const nosmt = fleetRow(page, "nosmt");
+    await expect(nosmt.getByText(/variants/)).toHaveCount(0);
+    const disclosure = nosmt.getByRole("button", { name: "nosmt value", exact: true });
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await tabTo(page, disclosure);
+    await page.keyboard.press("Enter");
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    const values = page.getByRole("radiogroup", { name: "nosmt value" });
+    await expect(values.getByRole("radio", { name: /^nosmt 41 hosts/ })).toBeChecked();
+    const chooser = '[data-testid="variant-view"]';
+    await expectClean(page, chooser);
+
+    const view = page.getByTestId("variant-view");
+    const edit = view.getByRole("button", { name: "Edit nosmt value" });
+    await tabTo(page, edit);
+    await page.keyboard.press("Enter");
+    const field = view.getByRole("textbox", { name: "New nosmt value" });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("nosmt");
+    await expectClean(page, chooser);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("nosmt=force");
+    await page.keyboard.press("Enter");
+    await expect(values.getByRole("radio", { name: /^nosmt=force Typed in refine/ })).toBeChecked();
+    await expect(edit).toBeFocused();
+    expect(posts).toEqual([
+      {
+        kind: "Op",
+        op: "EditVariant",
+        target: {
+          item_id: { kind: "KernelArgument", key: { name: "nosmt" } },
+          content: "nosmt=force",
+          based_on: null,
+        },
+      },
+    ]);
   });
 
   test("the chooser, its disclosure, an open editor and a refusal have no axe violation", async ({

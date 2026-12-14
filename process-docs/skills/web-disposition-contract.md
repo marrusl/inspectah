@@ -582,9 +582,12 @@ an operator sees them.
   hosts) on a value typed in refine, listed last, and `unavailable`
   (`{"kind": "unwritable_kernel_argument"}`) on a value `value_writable`
   refuses. `VariantView` opens for every kernel argument row, one value
-  or more, and holds `KernelArgumentEditor` below the options;
-  `AggregateApp` sends its edit and discard under the row's guard key,
-  and `onError(err, op)` routes their refusal to that row's editor. A
+  or more, and holds `KernelArgumentEditor` below the options; a
+  one-value row has no variant count but a disclosure button named
+  `<name> value` with `aria-expanded`. `AggregateApp` sends its edit and
+  discard under the row's guard key, `onError(err, op)` routes their
+  refusal to that row's editor, and a refused or dropped draft is kept
+  by argument name until the row's selected hash changes. A
   rule's id is `ItemId::FcontextRule {
   key }`, with `key` an `FcontextRuleKey` (`path` for a label or unlabel
   rule's spec and file type, `equivalence` for its subject): an unparsed

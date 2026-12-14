@@ -200,6 +200,13 @@ export function AggregateItemRow({
   const unwritable =
     item.item_id.kind === "KernelArgument" && selectedOption?.unavailable !== undefined;
   const hasVariants = item.variants != null && item.variants.count > 1;
+  // A kernel argument every host holds the same way still opens its
+  // chooser and editor (spec § 7, Fleet): its disclosure is named by the
+  // argument and states whether the chooser is open, with no count.
+  const oneValueKernelArgument =
+    item.item_id.kind === "KernelArgument" && !hasVariants && opensVariantView(item)
+      ? item.item_id.key.name
+      : null;
   const locked = isLocked(item.disposition);
   const opens = opensDetail(item);
   const shadow = item.shadowed_by;
@@ -378,6 +385,23 @@ export function AggregateItemRow({
           aria-expanded={isExpanded}
         >
           {item.variants!.count} variants{" "}
+          <span
+            className={`aggregate-item-row__variants-chevron${isExpanded ? " aggregate-item-row__variants-chevron--expanded" : ""}`}
+            aria-hidden="true"
+          >
+            &#9656;
+          </span>
+        </button>
+      )}
+      {oneValueKernelArgument !== null && opens && (
+        <button
+          className="aggregate-item-row__variants"
+          onClick={handleVariantClick}
+          type="button"
+          aria-label={`${oneValueKernelArgument} value`}
+          aria-expanded={isExpanded}
+        >
+          Value{" "}
           <span
             className={`aggregate-item-row__variants-chevron${isExpanded ? " aggregate-item-row__variants-chevron--expanded" : ""}`}
             aria-hidden="true"
