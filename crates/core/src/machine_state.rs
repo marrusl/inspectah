@@ -555,10 +555,11 @@ const KEYSTORE_PREFIXES: [&[u8]; 6] = [
 /// - a PuTTY private key (`.ppk`): its first line opens
 ///   `PuTTY-User-Key-File-`, a version and a colon;
 ///
-/// each a [`MachineStateMember::PrivateKeyFile`]. A Java keystore is
-/// withheld whatever it holds, a truststore of certificates only
-/// included: telling the two apart means walking every entry, which can
-/// run past the prefix. An NSS key database is not decided here, from
+/// the first a [`MachineStateMember::JavaKeystore`], the second a
+/// [`MachineStateMember::PrivateKeyFile`]. A Java keystore is withheld
+/// whatever it holds, a truststore of certificates only included: telling
+/// the two apart means walking every entry, which can run past the
+/// prefix. An NSS key database is not decided here, from
 /// the first bytes: its records can sit anywhere ([`is_nss_key_database`]).
 fn keystore_credential(head: &[u8]) -> Option<MachineStateMember> {
     let java = [JKS_MAGIC, JCEKS_MAGIC].iter().any(|magic| {
@@ -569,7 +570,11 @@ fn keystore_credential(head: &[u8]) -> Option<MachineStateMember> {
         let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
         digits > 0 && rest.get(digits) == Some(&b':')
     });
-    (java || ppk).then_some(MachineStateMember::PrivateKeyFile)
+    if java {
+        Some(MachineStateMember::JavaKeystore)
+    } else {
+        ppk.then_some(MachineStateMember::PrivateKeyFile)
+    }
 }
 
 /// The records that make the NSS database `head` opens a key database:
@@ -3361,15 +3366,17 @@ mod tests {
     /// The fixtures under `testdata/keystores` are described in its
     /// README.
     ///
-    /// Java JKS and JCEKS keystores, a JKS truststore included, and PuTTY
-    /// key files, made by keytool and puttygen, are private keys by their
-    /// first bytes; near-miss magics and text that mentions PuTTY are not.
+    /// Java JKS and JCEKS keystores, a JKS truststore included, are Java
+    /// keystores and PuTTY key files are private keys, by their first
+    /// bytes (made by keytool and puttygen); near-miss magics and text
+    /// that mentions PuTTY are not.
     /// Each case is read whole, a few bytes at a time, with trailing
     /// bytes, and through the whole-content check; every positive passes
     /// the gate's two-byte sniff.
     #[test]
     fn keystores_are_found_by_their_first_bytes() {
         let key = Some(M::PrivateKeyFile);
+        let java = Some(M::JavaKeystore);
         let ppk_v2 = include_str!("../testdata/keystores/id_rsa_v2.ppk");
         let mut jks_v1 = include_bytes!("../testdata/keystores/truststore.jks").to_vec();
         jks_v1[7] = 1;
@@ -3381,23 +3388,23 @@ mod tests {
             (
                 "JKS keystore",
                 include_bytes!("../testdata/keystores/keystore.jks").to_vec(),
-                key,
+                java,
             ),
             (
                 "JKS truststore",
                 include_bytes!("../testdata/keystores/truststore.jks").to_vec(),
-                key,
+                java,
             ),
-            ("JKS truststore, version 1", jks_v1, key),
+            ("JKS truststore, version 1", jks_v1, java),
             (
                 "JCEKS keystore",
                 include_bytes!("../testdata/keystores/keystore.jceks").to_vec(),
-                key,
+                java,
             ),
             (
                 "JCEKS secret key",
                 include_bytes!("../testdata/keystores/secret.jceks").to_vec(),
-                key,
+                java,
             ),
             (
                 "PuTTY key, version 3",

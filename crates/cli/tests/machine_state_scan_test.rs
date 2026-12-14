@@ -380,9 +380,15 @@ fn keystores_anywhere_are_refused_by_their_first_bytes() {
     let snap = scan_exec(&exec, std_inspectors());
 
     for (path, _) in &positives {
+        let java = [".jks", ".jceks"].iter().any(|ext| path.ends_with(ext));
+        let member = if java {
+            MachineStateMember::JavaKeystore
+        } else {
+            MachineStateMember::PrivateKeyFile
+        };
         assert_eq!(
             withheld(&snap, path).map(|w| w.member),
-            Some(MachineStateMember::PrivateKeyFile),
+            Some(member),
             "{path}"
         );
     }

@@ -327,10 +327,14 @@ Java and PuTTY keystores are read from the same prefix by
 from the whole file, all by content and never by file name:
 
 - Java JKS (`FE ED FE ED`) or JCEKS (`CE CE CE CE`), then a big-endian
-  version 1 or 2. Withheld whatever it holds, a truststore of
-  certificates only included: telling a truststore from a keystore means
-  walking every entry (the first entry's tag does not decide it, and the
-  entries can run past 16 KiB). A Mach-O magic (`FE ED FA CF`) and a
+  version 1 or 2. Member `JavaKeystore`, withheld whatever it holds, a
+  truststore of certificates only included: telling a truststore from a
+  keystore means walking every entry (the first entry's tag does not
+  decide it, and the entries can run past 16 KiB). Its step
+  `SupplyJavaKeystore` says so, as `SupplyPkcs12Archive` does, instead of
+  the private key's "re-issue the key", which is wrong for a truststore.
+  PuTTY keys and NSS key databases hold private keys and stay
+  `PrivateKeyFile`. A Mach-O magic (`FE ED FA CF`) and a
   JKS magic with another version are not keystores. BKS, UBER and other
   provider formats are not recognized; PKCS#12, the JDK's default since
   9, is `der_credential`'s.

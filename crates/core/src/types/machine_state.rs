@@ -129,6 +129,11 @@ pub enum MachineStateMember {
     /// an encrypted archive hides its entries, so a truststore is
     /// withheld too (Mark Russell, 2026-11-25).
     Pkcs12Archive,
+    /// A Java JKS or JCEKS keystore found by its magic in an unmanaged
+    /// payload. Withheld whether or not it holds a private key: telling a
+    /// truststore apart means walking every entry, so a truststore of
+    /// certificates only is withheld too, and is rebuilt at deploy time.
+    JavaKeystore,
     /// Carriable members, withheld only when their read failed and on a
     /// fleet aggregate.
     Carriable(CarriableMember),
@@ -150,11 +155,13 @@ impl MachineStateMember {
         Self::ConfigAgentKey,
         Self::ServiceKey,
         Self::Pkcs12Archive,
+        Self::JavaKeystore,
     ];
 
     /// Withheld members no path rule names: the payload check finds them
     /// by their bytes alone.
-    pub const BY_CONTENT_ONLY: &'static [MachineStateMember] = &[Self::Pkcs12Archive];
+    pub const BY_CONTENT_ONLY: &'static [MachineStateMember] =
+        &[Self::Pkcs12Archive, Self::JavaKeystore];
 
     /// The member's JSON name.
     pub const fn as_str(self) -> &'static str {
@@ -171,6 +178,7 @@ impl MachineStateMember {
             Self::ConfigAgentKey => "config_agent_key",
             Self::ServiceKey => "service_key",
             Self::Pkcs12Archive => "pkcs12_archive",
+            Self::JavaKeystore => "java_keystore",
             Self::Carriable(m) => m.as_str(),
         }
     }
@@ -197,7 +205,8 @@ impl MachineStateMember {
             | Self::PrivateKeyFile
             | Self::ConfigAgentKey
             | Self::ServiceKey
-            | Self::Pkcs12Archive => HostCredential,
+            | Self::Pkcs12Archive
+            | Self::JavaKeystore => HostCredential,
             Self::Carriable(m) => match m {
                 CarriableMember::AuthselectSwitchable | CarriableMember::GrubTuned => Generated,
                 CarriableMember::Hostname
@@ -239,6 +248,9 @@ impl MachineStateMember {
             },
             Self::Pkcs12Archive => Owed {
                 step: Step::SupplyPkcs12Archive,
+            },
+            Self::JavaKeystore => Owed {
+                step: Step::SupplyJavaKeystore,
             },
             Self::ConfigAgentKey => Owed {
                 step: Step::RebootstrapConfigAgent,
@@ -390,6 +402,7 @@ pub enum ProvisioningStep {
     ResignSshHostCerts,
     DeliverPrivateKey,
     SupplyPkcs12Archive,
+    SupplyJavaKeystore,
     RebootstrapConfigAgent,
     RegenerateNvmeHostId,
 }
@@ -403,6 +416,7 @@ impl ProvisioningStep {
         Self::ResignSshHostCerts,
         Self::DeliverPrivateKey,
         Self::SupplyPkcs12Archive,
+        Self::SupplyJavaKeystore,
         Self::RebootstrapConfigAgent,
         Self::RegenerateNvmeHostId,
     ];
@@ -416,6 +430,7 @@ impl ProvisioningStep {
             Self::ResignSshHostCerts => "re-sign the SSH host certificates",
             Self::DeliverPrivateKey => "re-issue the key, or deliver it at deploy time",
             Self::SupplyPkcs12Archive => PKCS12_STEP,
+            Self::SupplyJavaKeystore => JAVA_KEYSTORE_STEP,
             Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
             Self::RegenerateNvmeHostId => NVME_HOST_ID_STEP,
         }
@@ -434,6 +449,10 @@ impl ProvisioningStep {
                 "supply the PKCS#12 archives at deploy time (withheld whether or not they \
                  hold a private key, truststores too)"
             }
+            Self::SupplyJavaKeystore => {
+                "supply the Java keystores at deploy time (withheld whether or not they \
+                 hold a private key, truststores too)"
+            }
             Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
             Self::RegenerateNvmeHostId => NVME_HOST_ID_STEP,
         }
@@ -450,6 +469,7 @@ impl ProvisioningStep {
             Self::ResignSshHostCerts => "re-sign the SSH host certificates",
             Self::DeliverPrivateKey => "deliver the private keys at deploy time",
             Self::SupplyPkcs12Archive => "supply the PKCS#12 archives at deploy time",
+            Self::SupplyJavaKeystore => "supply the Java keystores at deploy time",
             Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
             Self::RegenerateNvmeHostId => NVME_HOST_ID_WRITES,
         }
@@ -462,6 +482,14 @@ impl ProvisioningStep {
 /// machine needs.
 const PKCS12_STEP: &str = "supply each PKCS#12 archive at deploy time: it is withheld whether \
      or not it holds a private key, so a truststore holding only certificates is left out too";
+
+/// The Java keystore step in full. Every JKS and JCEKS keystore is
+/// withheld, a truststore holding only certificates included, because
+/// telling the two apart means walking every entry; the operator builds
+/// or supplies each one the deployed machine needs.
+const JAVA_KEYSTORE_STEP: &str = "supply each Java keystore at deploy time, from a secret or a \
+     build step: it is withheld whether or not it holds a private key, so a truststore holding \
+     only certificates is left out too";
 
 /// How a machine gets its own NVMe host id: what `nvme-cli`'s install
 /// scriptlet runs, on the deployed machine instead of at compose time.

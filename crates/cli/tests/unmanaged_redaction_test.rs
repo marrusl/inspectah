@@ -1853,22 +1853,22 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
         (
             "/opt/certs/server.jks",
             include_bytes!("../../core/testdata/keystores/keystore.jks").to_vec(),
-            M::PrivateKeyFile,
+            M::JavaKeystore,
         ),
         (
             "/opt/certs/trust.jks",
             include_bytes!("../../core/testdata/keystores/truststore.jks").to_vec(),
-            M::PrivateKeyFile,
+            M::JavaKeystore,
         ),
         (
             "/opt/certs/secrets.jceks",
             include_bytes!("../../core/testdata/keystores/keystore.jceks").to_vec(),
-            M::PrivateKeyFile,
+            M::JavaKeystore,
         ),
         (
             "/opt/certs/secret.jceks",
             include_bytes!("../../core/testdata/keystores/secret.jceks").to_vec(),
-            M::PrivateKeyFile,
+            M::JavaKeystore,
         ),
         (
             "/opt/certs/id_ed25519.ppk",

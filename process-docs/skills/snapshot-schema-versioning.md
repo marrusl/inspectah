@@ -282,6 +282,10 @@ Fourteen bumps, two different arguments, all landing on "reject":
   `testdata/fixtures/snapshot/schema-38-kernel-arguments-without-decisions.json`;
   the core test also loads it at the current version, where it is a
   field error, and with the rows written in, where it loads.
+  The machine-state member `java_keystore` and the step
+  `supply_java_keystore` ride the same unreleased bump: a schema-39
+  snapshot from before them withheld a Java keystore as
+  `private_key_file`.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale
