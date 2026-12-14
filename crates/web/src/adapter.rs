@@ -1384,6 +1384,28 @@ fn timezone_item(id: &str, zone: &str) -> ContextItem {
     }
 }
 
+/// Characters of kernel cmdline a row subtitle shows before it is cut.
+const CMDLINE_SUBTITLE_MAX_CHARS: usize = 80;
+/// Characters kept when a cmdline subtitle is cut, leaving room for "...".
+const CMDLINE_SUBTITLE_KEPT_CHARS: usize = 77;
+
+/// The kernel cmdline as a row subtitle: whole when it fits, otherwise
+/// its first characters and an ellipsis. Counts and cuts by `char`, not
+/// byte: the cmdline is host text, and a byte cut inside a multibyte
+/// character panics while the session lock is held, poisoning it.
+fn cmdline_subtitle(cmdline: &str) -> String {
+    match cmdline.char_indices().nth(CMDLINE_SUBTITLE_MAX_CHARS) {
+        Some(_) => {
+            let cut = cmdline
+                .char_indices()
+                .nth(CMDLINE_SUBTITLE_KEPT_CHARS)
+                .map_or(cmdline.len(), |(at, _)| at);
+            format!("{}...", &cmdline[..cut])
+        }
+        None => cmdline.to_string(),
+    }
+}
+
 pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
     let mut subsections = Vec::new();
 
@@ -1458,11 +1480,7 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
 
     // cmdline → defaults_context
     if let Some(cmdline) = &data.cmdline {
-        let subtitle = if cmdline.len() > 80 {
-            Some(format!("{}...", &cmdline[..77]))
-        } else {
-            Some(cmdline.clone())
-        };
+        let subtitle = Some(cmdline_subtitle(cmdline));
         default_items.push(ContextItem {
             id: "cmdline".to_string(),
             title: "Kernel cmdline".to_string(),
@@ -3313,6 +3331,37 @@ mod tests {
                 .iter()
                 .any(|i| i.title == "Locale")
         );
+    }
+
+    /// A long cmdline is cut on a character boundary. Byte 77 here falls
+    /// inside a two-byte character, which a byte slice would panic on.
+    #[test]
+    fn cmdline_subtitle_cuts_on_a_char_boundary() {
+        let short = "BOOT_IMAGE=/vmlinuz root=/dev/sda1";
+        let fits = "x".repeat(CMDLINE_SUBTITLE_MAX_CHARS);
+        // 76 ASCII bytes, then 'é' spans bytes 76 and 77.
+        let straddles = format!("{}é{}", "a".repeat(76), "b".repeat(20));
+        let multibyte_fits = "é".repeat(CMDLINE_SUBTITLE_MAX_CHARS);
+        let cases: [(&str, String); 4] = [
+            (short, short.to_string()),
+            (&fits, fits.clone()),
+            (&straddles, format!("{}é...", "a".repeat(76))),
+            (&multibyte_fits, multibyte_fits.clone()),
+        ];
+        for (cmdline, want) in cases {
+            assert_eq!(cmdline_subtitle(cmdline), want, "cmdline {cmdline:?}");
+        }
+
+        let section = web_kernel_boot_section(&RefKernelBoot {
+            cmdline: Some(straddles.clone()),
+            ..Default::default()
+        });
+        let row = &section.subsections[0].items[0];
+        assert_eq!(
+            row.subtitle.as_deref(),
+            Some(format!("{}é...", "a".repeat(76)).as_str())
+        );
+        assert_eq!(row.detail.as_deref(), Some(straddles.as_str()));
     }
 
     #[test]
