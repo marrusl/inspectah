@@ -397,6 +397,58 @@ fn keystores_anywhere_are_refused_by_their_first_bytes() {
     }
 }
 
+/// A JKS truststore holding only certificates owes the Java keystore
+/// step, `supply_java_keystore`, and no surface of either export path
+/// tells the operator to re-issue or deliver a private key: there is
+/// none. The host holds the truststore alone, so no other row can supply
+/// either text.
+#[test]
+fn a_java_truststore_alone_gets_supply_advice_not_key_advice() {
+    const TRUSTSTORE: &str = "/etc/myapp/trust.jks";
+    const SUPPLY: &str = "supply the Java keystores at deploy time";
+    let snap = scan_with(
+        SysctlHost::new().file_bytes(
+            TRUSTSTORE,
+            include_bytes!("../../core/testdata/keystores/truststore.jks"),
+        ),
+        std_inspectors(),
+    );
+    assert_eq!(
+        withheld(&snap, TRUSTSTORE).map(|w| w.member),
+        Some(MachineStateMember::JavaKeystore)
+    );
+    let steps: Vec<_> = inspectah_pipeline::render::machine_state::provisioning_steps(&snap)
+        .into_iter()
+        .map(|(step, _)| step)
+        .collect();
+    assert_eq!(
+        steps,
+        [inspectah_core::types::machine_state::ProvisioningStep::SupplyJavaKeystore]
+    );
+    assert_eq!(
+        serde_json::to_value(steps[0]).unwrap(),
+        serde_json::json!("supply_java_keystore")
+    );
+
+    let session = session(&snap);
+    let surfaces = provisioning_surfaces(&snap, &session);
+    for (surface, text) in &surfaces {
+        for key_advice in ["re-issue the key", "deliver the private keys"] {
+            assert!(
+                !text.contains(key_advice),
+                "{surface} has {key_advice:?}:\n{text}"
+            );
+        }
+    }
+    for wanted in ["scan notices", "refine warnings"] {
+        let (_, text) = surfaces
+            .iter()
+            .find(|(surface, _)| *surface == wanted)
+            .expect("a listed surface");
+        assert!(text.contains(SUPPLY), "{wanted}:\n{text}");
+    }
+}
+
 /// Collect case 3: text keytabs, the drift tool's fixture form, are
 /// withheld by path and never opened.
 #[test]
