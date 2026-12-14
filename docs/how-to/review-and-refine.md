@@ -47,7 +47,7 @@ expandable, and its sections are listed beneath it.
 | Group | Sections | What it contains |
 |-------|----------|------------------|
 | Packages | Packages | RPM packages, the Repositories bar, package groups, and a Version Changes panel |
-| System Configuration | Configuration Files, Kernel & Boot, System Tuning, Security & Access Control | Modified files under `/etc` (sysctl files among them), kernel and boot settings, the tuned profile and a read-only sysctl explanation, and SELinux |
+| System Configuration | Configuration Files, Kernel & Boot, System Tuning, Security & Access Control | Modified files under `/etc` (sysctl files among them), kernel and boot settings, the tuned profile, the kernel arguments and a read-only sysctl explanation, and SELinux |
 | Services & Scheduling | Systemd units, Scheduled Tasks, Containers | systemd units and drop-ins, cron, at, and timer jobs, Quadlet units, and Flatpaks |
 | Users & Identity | Users & Groups | Local non-system user accounts |
 | Network | Network | Reference only |
@@ -486,9 +486,11 @@ alone decides whether the file goes into the image. A file that goes in is
 copied as the host had it, under its own name, so the image applies the
 same settings in the same order.
 
-The System Tuning section holds the tuned profile row, which you decide,
-and a read-only sysctl panel, which explains what the host's sysctl files
-do. It has no checkboxes. The panel shows:
+The System Tuning section holds the tuned profile row and, on a single
+host, the kernel argument rows (see [Review kernel
+arguments](#review-kernel-arguments)), which you decide, and a read-only
+sysctl panel, which explains what the host's sysctl files do. The panel
+has no checkboxes. It shows:
 
 - The effective value of each key the files set, the running value beside
   it ("same" when they match, "not exposed" when the kernel does not list
@@ -516,6 +518,45 @@ drift for the host and names the reason instead: a file it could not read,
 a link to a file outside `/etc/` and the sysctl directories, or a file or
 running value that redaction changed. The same explanation is in the audit
 report and the HTML report.
+
+## Review kernel arguments
+
+On a single host, System Tuning lists the host's kernel arguments under
+Kernel Arguments, below the tuned profile, one row for each argument
+name. The arguments the bootloader sets, such as `BOOT_IMAGE`, `root` and
+`ro`, have no row. An included row is written to
+`config/usr/lib/bootc/kargs.d/inspectah-migrated.toml`. Each row shows:
+
+- The switch, such as Include hugepages, which decides whether the
+  argument is written.
+- The argument as the host has it, whole. A repeated argument is one row
+  holding every occurrence in order, such as `hugepages=4 hugepages=1500`.
+- A value you typed, beside the host's and labeled "Typed in refine".
+- Edit, which opens the editor.
+
+To give an argument a new value, select Edit, type the argument as a
+kernel command line writes it, once or more, and select Apply or press
+Enter. For example, type `hugepages=8 hugepages=1500` to change the first
+huge-page count and keep the second. Cancel or Escape closes the editor
+and changes nothing. Discard typed value returns the row to the host's
+value.
+
+Refine refuses a value that names another argument, holds a control
+character such as a tab or line break, or an unclosed double quote, holds a redaction placeholder, or cannot
+be written so that the kernel reads it back as typed. The reason shows
+below the field, and your text stays there to correct.
+
+A row whose value cannot be written, such as `opt=a"b`, is excluded and
+shows the reason in place of the switch. Type a value that can be written
+to include it. Discarding a typed value is refused while the argument is
+included if the host's value cannot be written: exclude it first.
+
+Exclude all covers the argument rows. It leaves typed values in place,
+and one undo reverses it. Undo, Redo and Reset to defaults cover these
+rows as they cover the others.
+
+In fleet refine, the kernel arguments are read-only for now; see
+[Aggregation](aggregation.md).
 
 ## Handle version changes
 

@@ -636,6 +636,23 @@ Each `/etc` sysctl file is decided by its Configuration Files row, which
 the panel names by path. `tuned` stays on `ViewResponse` as decision
 rows.
 
+**Kernel arguments.** `ViewResponse.kernel_arguments` is a
+`KernelArgumentDto` per argument tally (`adapter::kernel_argument_dtos`):
+`name`, `disposition`, `level`, and `observed` and `selected`, each an
+`ArgumentValueDto` with the value's `hash` (`value_option_hash`), its
+`text` (`argument_text`), `typed` (`{"kind": "typed_value"}`) on a value
+typed in refine, and `unavailable` (`{"kind":
+"unwritable_kernel_argument"}`) when `value_writable` says it cannot be
+written. An aggregate session sends `[]`; a fleet's arguments come from
+the aggregate view. The ops are `SetInclude`, `EditVariant` and
+`DiscardVariant` on `ItemId::KernelArgument { name }`. A refusal is a 422
+`{"error": <catalog key>, "item_id": ..., <typed fields>}`, such as
+`kernel_argument_names_differ` with `name`, or
+`kernel_argument_discard_unwritable` with `name` and `value`; the UI's
+`errorText` fills the sentence from those fields. Exclude all on
+`system_tuning` also excludes each decided argument row and leaves its
+selection.
+
 ## 3. Every operator write goes through `with_edit`
 
 `RefinedView.config_files` is `classify_configs(&projected)`, where

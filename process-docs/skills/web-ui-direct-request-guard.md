@@ -171,6 +171,7 @@ runGuarded(key, () =>
 | Quadlet row | `ContainerSection` | `MainContent` | `["quadlet", path]` |
 | Flatpak row | `ContainerSection` | `MainContent` | `["flatpak", app_id, remote, branch]` |
 | Tuned row | `TunedSection` | `MainContent` | `tuned:<profile>` |
+| Kernel argument switch, edit, discard | `KernelArgumentSection` | `MainContent` (`useKernelArgumentControls`) | `["kernel-argument", name]` |
 | Service row | `ServiceSection` | `MainContent` | `["service", unit]` |
 | Service drop-in row | `ServiceSection` | `MainContent` | `["dropin", path]` |
 | Generated timer row | `ContextItem` (Scheduled Tasks) | `MainContent` | `["generated-timer", name]` |

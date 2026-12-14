@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Refine edits a single host's kernel arguments**: System Tuning lists each kernel argument the host's command line sets, below the tuned profile, with a switch to exclude it from the kargs.d file and an editor to give it a new value, such as `hugepages=8 hugepages=1500`. A typed value shows beside the host's, labeled "Typed in refine", and can be discarded. A value refine cannot write is refused with the reason below the field. Exclude all covers the argument rows. A fleet's arguments are still read-only.
+
 ### Changed
 - **Breaking: snapshot schema 39**: every snapshot now records its kernel arguments as rows, each with a decision and the value it ships, and the order they appear in. A schema 38 snapshot, and a refine session or aggregate made from one, no longer loads. Re-scan the hosts and aggregate again.
 - **Kernel arguments are written in a canonical spelling**: each kargs.d entry is spelled so the kernel reads it back as the host had it, so `audit="1` is written `audit=1`. A repeated argument is left out whole when one of its occurrences is redacted (the argument is owed) or cannot be written (the export notices count it). The `/etc/default/grub` advisory compares the file with these entries.
