@@ -44,9 +44,9 @@ const RENDER_FIXTURE: &str =
 /// name: `unresolved_redaction_hint` is
 /// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`;
 /// `row_locked`, `locks_contradicted`, `warn_unacknowledged`,
-/// `warn_rows_left_unchanged`, `batch_not_accepted` and
-/// `bulk_include_not_accepted` are the refusal keys of
-/// `crates/web/src/error.rs` (`REFUSAL_KEYS`).
+/// `warn_rows_left_unchanged`, `batch_not_accepted`,
+/// `bulk_include_not_accepted` and `kernel_argument_value_unwritable` are
+/// the refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`).
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "unresolved_redaction_hint",
     "row_locked",
@@ -55,6 +55,7 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "warn_rows_left_unchanged",
     "batch_not_accepted",
     "bulk_include_not_accepted",
+    "kernel_argument_value_unwritable",
 ];
 
 /// The message for each key outside core, as the catalog reads it: a

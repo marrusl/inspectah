@@ -34,9 +34,9 @@ use crate::group_state::{self, GroupEvalContext, derive_group_state};
 use crate::repo_index::RepoIndex;
 use crate::types::{
     AggregateContext, AnnotatedOp, AnnotatedTimelineEntry, ChangesSummary, ContentHash, ItemId,
-    RefineError, RefineMode, RefineStats, RefinedView, RefinementOp, RepoControl, RepoEffective,
-    RepoState, SectionChangeSummary, SectionKind, SectionStats, TimelineEntry, UserPasswordOp,
-    ViewDirective,
+    KernelArgumentRefusal, RefineError, RefineMode, RefineStats, RefinedView, RefinementOp,
+    RepoControl, RepoEffective, RepoState, SectionChangeSummary, SectionKind, SectionStats,
+    TimelineEntry, UserPasswordOp, ViewDirective,
 };
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::machine_state::OverrideLevel;
@@ -2777,6 +2777,27 @@ impl RefineSession {
                             ));
                         }
                     }
+                    // An operator argument row (kernel argument rows spec
+                    // § 6.1): an include is refused when the value the row
+                    // would ship has no canonical spelling.
+                    ItemId::KernelArgument { name } => {
+                        if variant_ops::kernel_argument(&self.original, name).is_none() {
+                            return Err(RefineError::UnknownTarget(format!(
+                                "kernel argument {name}"
+                            )));
+                        }
+                        if *include {
+                            let projected = self.project_snapshot();
+                            if variant_ops::kernel_argument(&projected, name)
+                                .is_some_and(|row| !row.selection_writable())
+                            {
+                                return Err(RefineError::KernelArgumentRefused {
+                                    item_id: item_id.clone(),
+                                    refusal: KernelArgumentRefusal::ValueUnwritable,
+                                });
+                            }
+                        }
+                    }
                     // A keyed rule's override (spec § 6.8); an unparsed
                     // line has no key, so no op reaches here naming one.
                     ItemId::FcontextRule { key } => {
@@ -3238,6 +3259,7 @@ impl RefineSession {
                 | ItemId::Quadlet { .. }
                 | ItemId::Flatpak { .. }
                 | ItemId::TunedSelection
+                | ItemId::KernelArgument { .. }
                 | ItemId::FcontextRule { .. }
                 | ItemId::CronJob { .. }
                 | ItemId::GeneratedTimer { .. }
@@ -3719,6 +3741,12 @@ impl RefineSession {
                             ItemId::TunedSelection => {
                                 if let Some(ref mut kb) = snap.kernel_boot {
                                     edit_include(&mut kb.tuned_disposition, *include);
+                                }
+                            }
+                            ItemId::KernelArgument { name } => {
+                                if let Some(row) = variant_ops::kernel_argument_mut(&mut snap, name)
+                                {
+                                    edit_include(&mut row.disposition, *include);
                                 }
                             }
                             // The merged rule is the most prevalent value's

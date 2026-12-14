@@ -741,6 +741,12 @@
     },
     {
       "message": {
+        "kind": "kernel_argument_value_unwritable"
+      },
+      "sentence": "This value holds a double quote that is never closed, so it cannot be written. Select or type another value first."
+    },
+    {
+      "message": {
         "kind": "redaction_state_differs",
         "raw_hosts": [
           "db-1",

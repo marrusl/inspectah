@@ -99,6 +99,13 @@ pub enum ItemId {
     /// names no target: the snapshot holds at most one, and the row keeps
     /// its id when a fleet selects another value (spec § 9.2, decision 53).
     TunedSelection,
+    /// One operator kernel argument row, by the tally's name (kernel
+    /// argument rows spec § 4.1). An op matches it with `kernel_name_eq`,
+    /// so `-` and `_` name one row; the same id names the row on a single
+    /// host and in a fleet.
+    KernelArgument {
+        name: String,
+    },
 
     // Scheduled section
     CronJob {
@@ -785,8 +792,36 @@ pub enum RefineError {
         entry: usize,
         cause: Box<RefineError>,
     },
+    /// An op on a kernel argument row that the row cannot take (kernel
+    /// argument rows spec § 6.4). Nothing is recorded.
+    #[error("kernel argument {item_id:?} refused: {}", .refusal.key())]
+    KernelArgumentRefused {
+        item_id: ItemId,
+        refusal: KernelArgumentRefusal,
+    },
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// Why an op on a kernel argument row was refused (kernel argument rows
+/// spec § 6.4). Serialized as the refusal body's `error` key and its typed
+/// fields; each key is a catalog entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "error")]
+pub enum KernelArgumentRefusal {
+    /// An include or a selection that would ship a value with no
+    /// canonical spelling (§ 5.2).
+    #[serde(rename = "kernel_argument_value_unwritable")]
+    ValueUnwritable,
+}
+
+impl KernelArgumentRefusal {
+    /// The refusal's catalog key, the body's `error`.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::ValueUnwritable => "kernel_argument_value_unwritable",
+        }
+    }
 }
 
 /// Which confinement check refused a staged-file removal.

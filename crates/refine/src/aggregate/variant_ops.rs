@@ -6,7 +6,8 @@
 //! Compose items. Compose items only support SelectVariant (no Edit/Discard
 //! because they are structured carriers without raw content), and so do
 //! the two value rows, the default target and the tuned profile, which
-//! have no content at all.
+//! have no content at all. A kernel argument row takes `SelectVariant` on
+//! a fleet, its values the hosts' (kernel argument rows spec § 6.1).
 //!
 //! The `user_variants` map tracks user-created content (from EditVariant)
 //! so that DiscardVariant can distinguish user-created from host-sourced
@@ -16,17 +17,19 @@ use inspectah_core::types::Disposition;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use inspectah_core::cmdline::kernel_name_eq;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::QuadletUnit;
 use inspectah_core::types::destination::Destination;
+use inspectah_core::types::kernelboot::{ArgumentSelection, ArgumentTally};
 use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
 use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::units::SystemdDropIn;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
 
-use crate::types::{ContentHash, ItemId, RefineError};
+use crate::types::{ContentHash, ItemId, KernelArgumentRefusal, RefineError};
 
 /// Tracks user-created variants and discarded variant hashes during projection.
 ///
@@ -103,6 +106,46 @@ pub struct VariantProjectionState {
     pub default_target_reselected: bool,
     /// [`Self::default_target_reselected`] for the tuned profile row.
     pub tuned_reselected: bool,
+    /// Each kernel argument row an op reached, by its name with every `-`
+    /// read as `_` (kernel argument rows spec § 4.1, § 6.1).
+    pub kernel_arguments: BTreeMap<String, KernelArgumentState>,
+}
+
+/// One kernel argument row's projection state.
+#[derive(Debug, Default, Clone)]
+pub struct KernelArgumentState {
+    /// The selected value's [`value_option_hash`], when an op selected one.
+    pub selected: Option<ContentHash>,
+    /// Whether an op replaced an earlier op's different selection
+    /// ([`VariantProjectionState::tuned_reselected`] for an argument row).
+    pub reselected: bool,
+}
+
+/// A kernel argument row's state key: its name with every `-` read as
+/// `_`, so names `kernel_name_eq` treats as one share one state.
+fn kernel_argument_key(name: &str) -> String {
+    name.replace('-', "_")
+}
+
+/// The kernel argument row `name` names, matched with `kernel_name_eq`.
+pub fn kernel_argument<'a>(snap: &'a InspectionSnapshot, name: &str) -> Option<&'a ArgumentTally> {
+    snap.kernel_boot
+        .as_ref()?
+        .argument_tallies
+        .iter()
+        .find(|t| kernel_name_eq(&t.name, name))
+}
+
+/// [`kernel_argument`], for writing.
+pub fn kernel_argument_mut<'a>(
+    snap: &'a mut InspectionSnapshot,
+    name: &str,
+) -> Option<&'a mut ArgumentTally> {
+    snap.kernel_boot
+        .as_mut()?
+        .argument_tallies
+        .iter_mut()
+        .find(|t| kernel_name_eq(&t.name, name))
 }
 
 /// A value option's hash: the SHA-256 of the JSON serialization of the
@@ -161,6 +204,84 @@ fn validate_value_select(
         )));
     }
     Ok(())
+}
+
+/// Validate a `SelectVariant` on a kernel argument row (kernel argument
+/// rows spec § 6.1): on a single host it is refused as on the other value
+/// rows with no value list (400); in a fleet an unknown name or hash is
+/// an unknown target (422), and a value with no canonical spelling is
+/// `kernel_argument_value_unwritable`.
+fn validate_kernel_argument_select(
+    snap: &InspectionSnapshot,
+    item_id: &ItemId,
+    name: &str,
+    target: &ContentHash,
+) -> Result<(), RefineError> {
+    let Some(row) = kernel_argument(snap, name) else {
+        return Err(RefineError::UnknownTarget(format!(
+            "kernel argument {name}"
+        )));
+    };
+    if snap.aggregate_meta.is_none() {
+        return Err(RefineError::BadRequest(format!(
+            "SelectVariant on {item_id:?} needs a fleet that lists its values"
+        )));
+    }
+    let Some(entry) = row
+        .values
+        .iter()
+        .find(|v| value_option_hash(&v.value) == *target)
+    else {
+        return Err(RefineError::UnknownTarget(format!(
+            "value hash {} is not a value the hosts hold for {item_id:?}",
+            target.as_str()
+        )));
+    };
+    if !inspectah_core::types::kernelboot::value_writable(&row.name, &entry.value) {
+        return Err(RefineError::KernelArgumentRefused {
+            item_id: item_id.clone(),
+            refusal: KernelArgumentRefusal::ValueUnwritable,
+        });
+    }
+    Ok(())
+}
+
+/// Write each kernel argument row's selection (kernel argument rows spec
+/// § 6.1): a selection keeps the row's include and reason, and sets
+/// `edited` when it changes the value the row opened with, or an earlier
+/// selection did. On a fleet, `cmdline` is then the kargs.d entries
+/// joined by spaces, as the fleet pass writes it; a single host keeps its
+/// line.
+fn materialize_kernel_arguments(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
+    let fleet = snap.aggregate_meta.is_some();
+    let Some(kernel) = snap.kernel_boot.as_mut() else {
+        return;
+    };
+    for row in &mut kernel.argument_tallies {
+        let Some(row_state) = state.kernel_arguments.get(&kernel_argument_key(&row.name)) else {
+            continue;
+        };
+        let Some(hash) = &row_state.selected else {
+            continue;
+        };
+        let Some(value) = row
+            .values
+            .iter()
+            .find(|v| value_option_hash(&v.value) == *hash)
+            .map(|v| v.value.clone())
+        else {
+            continue;
+        };
+        if value_option_hash(row.selected.value()) != *hash || row_state.reselected {
+            row.disposition = row.disposition.with_edit(row.disposition.is_included());
+        }
+        row.selected = ArgumentSelection::Observed(value);
+    }
+    if fleet {
+        kernel.cmdline = inspectah_pipeline::render::configtree::kargs_plan(kernel)
+            .written
+            .join(" ");
+    }
 }
 
 /// Write each selected value into the field the render reads (spec
@@ -271,6 +392,13 @@ pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target
     } else if let ItemId::TunedSelection = item_id {
         let previous = state.selected_tuned.replace(target.clone());
         state.tuned_reselected |= previous.is_some_and(|p| p != *target);
+    } else if let ItemId::KernelArgument { name } = item_id {
+        let row = state
+            .kernel_arguments
+            .entry(kernel_argument_key(name))
+            .or_default();
+        let previous = row.selected.replace(target.clone());
+        row.reselected |= previous.is_some_and(|p| p != *target);
     } else if let ItemId::LanguageEnv { ecosystem, path } = item_id {
         let identity = language_env_identity(ecosystem, path);
         let key = (ecosystem.clone(), path.clone());
@@ -498,6 +626,9 @@ pub fn validate_select(
 ) -> Result<(), RefineError> {
     if matches!(item_id, ItemId::DefaultTarget | ItemId::TunedSelection) {
         return validate_value_select(snap, item_id, target);
+    }
+    if let ItemId::KernelArgument { name } = item_id {
+        return validate_kernel_argument_select(snap, item_id, name, target);
     }
     let Some(path) = item_path(item_id) else {
         return Err(RefineError::BadRequest(
@@ -767,6 +898,7 @@ pub fn validate_discard(
 pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
     // --- The two value rows (no path, select-only) ---
     materialize_value_selections(snap, state);
+    materialize_kernel_arguments(snap, state);
 
     // Collect all paths that have any variant state
     let mut affected_paths: HashSet<String> = HashSet::new();

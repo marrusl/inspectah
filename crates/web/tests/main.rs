@@ -28,6 +28,7 @@ mod e2e_fixtures_test;
 mod e2e_presets;
 mod fixture_round_trip_test;
 mod fixture_structure_test;
+mod kernel_argument_api_test;
 mod machine_state_api_test;
 mod row_families;
 mod system_tuning_fixtures_test;

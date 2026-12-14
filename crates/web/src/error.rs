@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json};
-use inspectah_refine::types::RefineError;
+use inspectah_refine::types::{KernelArgumentRefusal, RefineError};
 use serde_json::json;
 
 pub struct AppError(pub RefineError);
@@ -18,6 +18,9 @@ pub const WARN_ROWS_LEFT_UNCHANGED: &str = "warn_rows_left_unchanged";
 pub const BATCH_NOT_ACCEPTED: &str = "batch_not_accepted";
 /// The refusal key of a batch toggle asking to include.
 pub const BULK_INCLUDE_NOT_ACCEPTED: &str = "bulk_include_not_accepted";
+/// The refusal key of an include or a selection whose kernel argument
+/// value cannot be written ([`KernelArgumentRefusal::ValueUnwritable`]).
+pub const KERNEL_ARGUMENT_VALUE_UNWRITABLE: &str = "kernel_argument_value_unwritable";
 /// Every refusal whose body is a key and typed fields. Each key has a
 /// catalog entry, which the UI renders as the refusal's text.
 pub const REFUSAL_KEYS: &[&str] = &[
@@ -27,6 +30,7 @@ pub const REFUSAL_KEYS: &[&str] = &[
     WARN_ROWS_LEFT_UNCHANGED,
     BATCH_NOT_ACCEPTED,
     BULK_INCLUDE_NOT_ACCEPTED,
+    KERNEL_ARGUMENT_VALUE_UNWRITABLE,
 ];
 
 /// The server-log line for an error. Its text can carry snapshot paths
@@ -67,6 +71,15 @@ impl IntoResponse for AppError {
                     Json(json!({ "error": WARN_ROWS_LEFT_UNCHANGED, "item_ids": item_ids })),
                 )
                     .into_response();
+            }
+            // An op a kernel argument row cannot take: the refusal's key
+            // and typed fields, with the row it named (kernel argument rows
+            // spec § 6.4).
+            RefineError::KernelArgumentRefused { item_id, refusal } => {
+                let mut body = serde_json::to_value(refusal)
+                    .expect("a refusal is a tag and string fields, which always serialize");
+                body["item_id"] = json!(item_id);
+                return (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response();
             }
             // Requests the endpoint does not support (spec § 9.1, decision
             // 46): a batch only the server builds, and a bulk include.
@@ -261,6 +274,27 @@ mod tests {
         for (err, want_status, want_body) in cases {
             let (status, body) = respond(err).await;
             assert_eq!(status, want_status, "{want_body}");
+            assert_eq!(body, want_body);
+        }
+    }
+
+    /// A kernel argument refusal is a key, the row's `item_id` and the
+    /// case's typed fields, all 422 (kernel argument rows spec § 6.4).
+    #[tokio::test]
+    async fn kernel_argument_refusals_are_keys_and_typed_fields() {
+        use inspectah_refine::types::{ItemId, KernelArgumentRefusal};
+        let cases = [(
+            KernelArgumentRefusal::ValueUnwritable,
+            r#"{"error":"kernel_argument_value_unwritable","item_id":{"key":{"name":"opt"},"kind":"KernelArgument"}}"#,
+        )];
+        for (refusal, want_body) in cases {
+            assert!(REFUSAL_KEYS.contains(&refusal.key()), "{want_body}");
+            let (status, body) = respond(RefineError::KernelArgumentRefused {
+                item_id: ItemId::KernelArgument { name: "opt".into() },
+                refusal,
+            })
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{want_body}");
             assert_eq!(body, want_body);
         }
     }
