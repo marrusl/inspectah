@@ -469,6 +469,140 @@ fn limits_table() {
     );
 }
 
+/// Counts the bytes the current thread holds while a measurement runs,
+/// for [`deep_name_storage_is_proportional`]. It is this binary's global
+/// allocator, so every test runs on it; outside a measurement it only
+/// forwards to the system allocator.
+mod peak_alloc {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    pub struct PeakAlloc;
+
+    thread_local! {
+        static MEASURING: Cell<bool> = const { Cell::new(false) };
+        static LIVE: Cell<i64> = const { Cell::new(0) };
+        static PEAK: Cell<i64> = const { Cell::new(0) };
+    }
+
+    /// Record `delta` bytes on this thread, if it is measuring. `try_with`,
+    /// because the allocator also runs while thread locals are torn down.
+    fn note(delta: i64) {
+        let _ = MEASURING.try_with(|measuring| {
+            if measuring.get() {
+                let live = LIVE.with(|l| {
+                    l.set(l.get() + delta);
+                    l.get()
+                });
+                PEAK.with(|p| p.set(p.get().max(live)));
+            }
+        });
+    }
+
+    // SAFETY: each method forwards to `System` with the caller's own
+    // arguments, so `System` upholds the `GlobalAlloc` contract; `note`
+    // only touches `const`-initialised thread locals, which never allocate.
+    unsafe impl GlobalAlloc for PeakAlloc {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller's layout, forwarded unchanged.
+            let p = unsafe { System.alloc(layout) };
+            if !p.is_null() {
+                note(layout.size() as i64);
+            }
+            p
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller's layout, forwarded unchanged.
+            let p = unsafe { System.alloc_zeroed(layout) };
+            if !p.is_null() {
+                note(layout.size() as i64);
+            }
+            p
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: `ptr` came from this allocator, which is `System`.
+            unsafe { System.dealloc(ptr, layout) };
+            note(-(layout.size() as i64));
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            // SAFETY: `ptr` came from this allocator, which is `System`.
+            let p = unsafe { System.realloc(ptr, layout, new_size) };
+            if !p.is_null() {
+                note(new_size as i64 - layout.size() as i64);
+            }
+            p
+        }
+    }
+
+    /// The most bytes this thread held at once while `f` ran, beyond what
+    /// it held when `f` started.
+    pub fn peak_during<T>(f: impl FnOnce() -> T) -> (T, u64) {
+        LIVE.with(|l| l.set(0));
+        PEAK.with(|p| p.set(0));
+        MEASURING.with(|m| m.set(true));
+        let out = f();
+        MEASURING.with(|m| m.set(false));
+        (out, PEAK.with(|p| p.get()).max(0) as u64)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: peak_alloc::PeakAlloc = peak_alloc::PeakAlloc;
+
+/// A GNU long-name record holding `name`, then the regular member it
+/// names, with an empty body.
+fn long_named_file(name: &[u8]) -> Vec<Row> {
+    let mut body = name.to_vec();
+    body.push(0);
+    let mut ln = tar::Header::new_gnu();
+    ln.set_entry_type(tar::EntryType::GNULongName);
+    ln.set_path("././@LongLink").unwrap();
+    ln.set_size(body.len() as u64);
+    ln.set_cksum();
+    let (target, data) = raw_header("T/long", &K::File(Vec::new()));
+    vec![(ln, body), (target, data)]
+}
+
+/// A member named by a GNU long-name record thousands of directories
+/// deep: what the reader keeps to check the ancestor rule grows with the
+/// name's length, not with its length times its depth. Review finding:
+/// a 14.5 KiB name took about 66 MiB.
+#[test]
+fn deep_name_storage_is_proportional() {
+    /// Directories in the name: about 16 KiB of `d/`.
+    const DEPTH: usize = 8192;
+    /// The bound the read is held to, measured at about 0.2 MiB with this
+    /// name; the quadratic record took about 200 MiB.
+    const PEAK_BOUND: u64 = 2 * 1024 * 1024;
+    let name = format!("T/{}f", "d/".repeat(DEPTH));
+    let mut all = rows(&[
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+    ]);
+    all.extend(long_named_file(name.as_bytes()));
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = write(dir.path(), "deep.tar.gz", &gzip(&tar_bytes(all)));
+    let (read, peak) = peak_alloc::peak_during(|| visited(&tarball, &BIG));
+    let seen = read.expect("a deep name reads");
+    assert!(
+        seen.iter().any(|(p, _)| p.ends_with("/f")),
+        "{}",
+        seen.len()
+    );
+    eprintln!(
+        "deep_name_storage_is_proportional: a {} byte name peaked at {peak} bytes",
+        name.len()
+    );
+    assert!(
+        peak < PEAK_BOUND,
+        "a {} byte name held {peak} bytes at once",
+        name.len()
+    );
+}
+
 #[test]
 fn malformed_archives() {
     let dir = tempfile::tempdir().unwrap();

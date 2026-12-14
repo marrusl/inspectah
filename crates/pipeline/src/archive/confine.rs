@@ -15,8 +15,9 @@
 //! fresh tempdir). A caller-supplied root would need `openat`-style
 //! resolution instead.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
+use std::ops::Bound;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -255,26 +256,22 @@ pub fn create_confined_dir(root: &Path, rel: ConfinedRel<'_>) -> std::io::Result
 /// already seen fails instead of replacing or writing through it.
 ///
 /// Paths are compared by component, so `a//b` and `a/b` are one path.
-/// Every repeat is refused, a repeated directory member included. Each
-/// member's ancestors are recorded as implied directories, so a member
-/// below a path seen as a link or a regular file is refused, and so is a
-/// link or regular member at a path an earlier member implied as a
-/// directory, in either member order. An implied directory that later
-/// arrives as a directory member is not a repeat. Name variants that only
-/// the filesystem equates (case on a case-insensitive volume) are not
-/// caught here, which is one reason the on-disk checks exist as well.
+/// Every repeat is refused, a repeated directory member included. A
+/// member's ancestors are implied directories, so a member below a path
+/// seen as a link or a regular file is refused, and so is a link or
+/// regular member at a path an earlier member implied as a directory, in
+/// either member order. An implied directory that later arrives as a
+/// directory member is not a repeat. Name variants that only the
+/// filesystem equates (case on a case-insensitive volume) are not caught
+/// here, which is one reason the on-disk checks exist as well.
+///
+/// Only the members themselves are stored, each path once, so the record
+/// grows with the bytes of the member names and never with a name's depth.
+/// The ancestor checks are ordered-map lookups instead: `Path` orders by
+/// component, so the paths below a path sort directly after it, before
+/// any path that is not below it.
 #[derive(Debug, Default)]
-pub struct SeenPaths(HashMap<PathBuf, Seen>);
-
-/// What [`SeenPaths`] knows of one path.
-#[derive(Debug)]
-enum Seen {
-    /// A member of this kind.
-    Member(EntryKind),
-    /// A directory no member has named yet, implied by the member at the
-    /// path held, the first below it.
-    Implied(PathBuf),
-}
+pub struct SeenPaths(BTreeMap<PathBuf, EntryKind>);
 
 impl SeenPaths {
     /// An empty record.
@@ -291,45 +288,46 @@ impl SeenPaths {
     ) -> Result<(), ArchiveViolation> {
         let key: PathBuf = rel.as_path().components().collect();
         let name = || member_name(&key);
-        let mut ancestor = PathBuf::new();
-        let mut components = key.components().peekable();
-        while let Some(component) = components.next() {
-            if components.peek().is_none() {
-                break;
-            }
-            ancestor.push(component);
-            match self.0.get(&ancestor) {
-                Some(Seen::Member(EntryKind::Directory)) | Some(Seen::Implied(_)) => {}
-                Some(Seen::Member(_)) => {
-                    return Err(ArchiveViolation::AncestorNotDirectory {
-                        path: name(),
-                        ancestor: member_name(&ancestor),
-                    });
-                }
-                None => {
-                    self.0.insert(ancestor.clone(), Seen::Implied(key.clone()));
-                }
-            }
-        }
-        match self.0.get(&key) {
-            None => {}
-            Some(Seen::Implied(_)) if kind == EntryKind::Directory => {}
-            Some(Seen::Implied(below)) => {
-                return Err(ArchiveViolation::AncestorNotDirectory {
-                    path: member_name(below),
-                    ancestor: name(),
-                });
-            }
-            Some(Seen::Member(was)) if *was != kind => {
-                return Err(ArchiveViolation::TypeReplacement {
+        if let Some(was) = self.0.get(&key) {
+            return Err(if *was != kind {
+                ArchiveViolation::TypeReplacement {
                     path: name(),
                     was: was.label(),
                     now: kind.label(),
-                });
-            }
-            Some(Seen::Member(_)) => return Err(ArchiveViolation::DuplicatePath(name())),
+                }
+            } else {
+                ArchiveViolation::DuplicatePath(name())
+            });
         }
-        self.0.insert(key, Seen::Member(kind));
+        // A link or regular member never has a member recorded below it
+        // (this refuses one), so when one is an ancestor of `key` nothing
+        // sorts between them: it is the path just before `key`.
+        if let Some((before, was)) = self
+            .0
+            .range::<Path, _>((Bound::Unbounded, Bound::Excluded(key.as_path())))
+            .next_back()
+            && *was != EntryKind::Directory
+            && key.starts_with(before)
+        {
+            return Err(ArchiveViolation::AncestorNotDirectory {
+                path: name(),
+                ancestor: member_name(before),
+            });
+        }
+        // A member below `key` sorts directly after it.
+        if kind != EntryKind::Directory
+            && let Some((after, _)) = self
+                .0
+                .range::<Path, _>((Bound::Excluded(key.as_path()), Bound::Unbounded))
+                .next()
+            && after.starts_with(&key)
+        {
+            return Err(ArchiveViolation::AncestorNotDirectory {
+                path: member_name(after),
+                ancestor: name(),
+            });
+        }
+        self.0.insert(key, kind);
         Ok(())
     }
 }
@@ -674,6 +672,43 @@ mod tests {
             seen.record(confined_rel("a").unwrap(), EntryKind::Directory),
             Err(ArchiveViolation::DuplicatePath(_))
         ));
+    }
+
+    /// Siblings whose names sort between a path and the paths below it
+    /// as bytes (`-` and `.` sort before `/`) do not hide an ancestor.
+    #[test]
+    fn seen_paths_finds_ancestors_past_sibling_names() {
+        let mut seen = SeenPaths::new();
+        for rel in ["a/b-x/y", "a/b.c", "a/b0"] {
+            seen.record(confined_rel(rel).unwrap(), EntryKind::Regular)
+                .unwrap();
+        }
+        seen.record(confined_rel("a/b").unwrap(), EntryKind::Symlink)
+            .unwrap();
+        let err = seen
+            .record(confined_rel("a/b/c").unwrap(), EntryKind::Regular)
+            .unwrap_err();
+        assert!(
+            matches!(&err, ArchiveViolation::AncestorNotDirectory { path, ancestor }
+                if path == "a/b/c" && ancestor == "a/b"),
+            "{err}"
+        );
+
+        let mut seen = SeenPaths::new();
+        for rel in ["a/b-x", "a/b/c/d", "a/b.c"] {
+            seen.record(confined_rel(rel).unwrap(), EntryKind::Regular)
+                .unwrap();
+        }
+        let err = seen
+            .record(confined_rel("a/b").unwrap(), EntryKind::Regular)
+            .unwrap_err();
+        assert!(
+            matches!(&err, ArchiveViolation::AncestorNotDirectory { path, ancestor }
+                if path == "a/b/c/d" && ancestor == "a/b"),
+            "{err}"
+        );
+        seen.record(confined_rel("a/b").unwrap(), EntryKind::Directory)
+            .unwrap();
     }
 
     #[test]
