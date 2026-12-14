@@ -859,7 +859,8 @@ fn every_reader(
     };
 
     let staging = inspectah_pipeline::staging::StagingDir::new().unwrap();
-    let build = inspectah_pipeline::build::extract_context(path, limits, &staging);
+    let build = inspectah_pipeline::build::extract_context(path, limits, &staging)
+        .map_err(|e| inspectah_pipeline::archive::error_text(&e));
 
     Readings {
         outcomes: vec![

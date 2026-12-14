@@ -248,10 +248,11 @@ fn incomplete_subscription_bundle_is_preflight_error() {
 // ===========================================================================
 
 /// `tarball` extracted as `inspectah build` extracts it into a staging
-/// directory dropped at once, or the preflight reason it is refused with.
+/// directory dropped at once, or the refusal printed with its causes.
 fn build_extract(tarball: &Path) -> Result<(), String> {
     let staging = StagingDir::new().expect("staging");
     extract_context(tarball, &ArchiveLimits::SCAN, &staging)
+        .map_err(|e| inspectah_pipeline::archive::error_text(&e))
 }
 
 /// Build a .tar.gz with the given entry specifications.

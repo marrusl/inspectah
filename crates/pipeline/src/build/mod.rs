@@ -94,15 +94,15 @@ pub struct BuildReport {
 /// `unmanaged-links.txt` beside it, and links only under `base-links/`,
 /// which no `COPY` reads.
 ///
-/// `Err` is the preflight reason: a refusal names the file, the member
-/// and the rule, and a filesystem failure what could not be written.
+/// A refusal names the file, the member and the rule, and a filesystem
+/// failure what could not be written; [`plan_and_execute`] prints either,
+/// with its causes, as the preflight reason.
 pub fn extract_context(
     tarball: &Path,
     limits: &ArchiveLimits,
     staging: &StagingDir,
-) -> Result<(), String> {
+) -> Result<(), archive::ArchiveError> {
     archive::extract(tarball, limits, staging, |_| true)
-        .map_err(|e| format!("tarball extraction failed: {}", archive::error_text(&e)))
 }
 
 /// Plan and optionally execute a build.
@@ -161,8 +161,10 @@ fn plan_and_execute_into(
     }
     .context("failed to create temporary extraction directory")?;
 
-    if let Err(reason) = extract_context(&config.tarball, &ArchiveLimits::SCAN, &staging) {
-        return Ok(BuildOutcome::PreflightFailed { reason });
+    if let Err(e) = extract_context(&config.tarball, &ArchiveLimits::SCAN, &staging) {
+        return Ok(BuildOutcome::PreflightFailed {
+            reason: format!("tarball extraction failed: {}", archive::error_text(&e)),
+        });
     }
 
     let extract_dir = if config.keep_context {

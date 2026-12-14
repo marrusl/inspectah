@@ -22,7 +22,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
-use inspectah_pipeline::archive::ArchiveLimits;
+use inspectah_pipeline::archive::{ArchiveError, ArchiveLimits, error_text};
 use inspectah_pipeline::build::extract_context;
 use inspectah_pipeline::render::links_tar::{UNMANAGED_LINKS_LIST, UNMANAGED_LINKS_TAR};
 use inspectah_pipeline::staging::StagingDir;
@@ -96,6 +96,9 @@ const DRY_RUN_PREFIX: &str = "Dry run, would execute:\n";
 
 /// The stderr prefix of a preflight failure.
 const PREFLIGHT_PREFIX: &str = "error: preflight check failed: ";
+
+/// What a preflight reason for a refused tarball starts with.
+const EXTRACTION_FAILED: &str = "tarball extraction failed: ";
 
 /// The stderr line that names a kept build context.
 const KEPT_PREFIX: &str = "Build context kept at ";
@@ -188,9 +191,27 @@ fn dry_run_refusal(tarball: &Path) -> String {
 }
 
 /// `tarball` extracted as a build extracts it.
-fn extracted(tarball: &Path) -> Result<StagingDir, String> {
+fn extracted(tarball: &Path) -> Result<StagingDir, ArchiveError> {
     let staging = StagingDir::new().unwrap();
     extract_context(tarball, &ArchiveLimits::SCAN, &staging).map(|()| staging)
+}
+
+/// The reason `tarball` is refused with: by [`extract_context`], a typed
+/// refusal printed with its causes, and by a dry run, the same text after
+/// the preflight's prefix. Review finding: `extract_context` returned a
+/// `String`, so a library caller could not tell a refusal from a
+/// filesystem failure.
+fn refusals(tarball: &Path) -> [String; 2] {
+    let refusal = extracted(tarball).err().expect("refused");
+    assert!(refusal.is_refusal(), "{refusal:?}");
+    let text = error_text(&refusal);
+    let dry_run = dry_run_refusal(tarball);
+    assert_eq!(
+        dry_run,
+        format!("{EXTRACTION_FAILED}{text}"),
+        "the dry run names the refusal"
+    );
+    [text, dry_run]
 }
 
 /// Each regular member of `tarball`, by its path under the top directory.
@@ -337,8 +358,7 @@ fn build_refuses_an_unmanaged_link() {
         "unmanaged-link",
         &[("T/unmanaged/opt/myapp/lib", K::Link("/usr/lib64/myapp"))],
     );
-    let refusal = extracted(&tarball).err().expect("refused");
-    let reasons = [refusal, dry_run_refusal(&tarball)];
+    let reasons = refusals(&tarball);
     for reason in reasons {
         assert!(reason.contains(member), "{reason}");
         assert!(reason.contains(LINK_RULE), "{reason}");
@@ -366,8 +386,7 @@ fn build_accepts_dotdot_in_a_name() {
 fn build_refuses_sparse() {
     let dir = test_root();
     let tarball = crafted(dir.path(), "sparse", &[("T/config/etc/sparse", K::Sparse)]);
-    let refusal = extracted(&tarball).err().expect("refused");
-    let reasons = [refusal, dry_run_refusal(&tarball)];
+    let reasons = refusals(&tarball);
     for reason in reasons {
         assert!(reason.contains("config/etc/sparse"), "{reason}");
         assert!(reason.contains("sparse file"), "{reason}");
@@ -387,8 +406,7 @@ fn subscription_link_is_refused_before_podman() {
             ("T/subscription/entitlement", K::Link("/home")),
         ],
     );
-    let refusal = extracted(&tarball).err().expect("refused");
-    let reasons = [refusal, dry_run_refusal(&tarball)];
+    let reasons = refusals(&tarball);
     for reason in reasons {
         assert!(reason.contains("subscription/entitlement"), "{reason}");
         assert!(reason.contains(LINK_RULE), "{reason}");

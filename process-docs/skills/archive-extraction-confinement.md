@@ -262,9 +262,12 @@ budget.
 ## Build extracts through the reader
 
 `inspectah build` extracts with `build::extract_context`, which is
-`archive::extract` under `ArchiveLimits::SCAN` and takes every member. A
-refusal is a preflight failure naming the file, the member and the rule,
-before any podman command is built, so a link at `subscription/entitlement`
+`archive::extract` under `ArchiveLimits::SCAN` and takes every member, and
+returns its `ArchiveError` as-is so a library caller can tell a refusal
+(`is_refusal`) from a filesystem failure. `plan_and_execute` turns it into
+the preflight failure, "tarball extraction failed: " and `error_text`.
+A refusal names the file, the member and the rule, before any podman
+command is built, so a link at `subscription/entitlement`
 never reaches a `-v` mount. The extracted tree is the build context as it
 stands: the Containerfile, `unmanaged-links.tar` and `unmanaged-links.txt`
 side by side. Build parses no snapshot and prints nothing about links.
@@ -275,8 +278,14 @@ With `--keep-context` the staging directory is made with
 is written into a directory the run did not make: a rename onto an empty
 `build-<pid>` replaces it, and onto a non-empty one fails, which is the
 "already exists and is non-empty" preflight message, and the staging
-directory is removed. `every_reader_refuses_alike` holds build's column
-beside refine's and the aggregate command's.
+directory is removed, as it is when a member is refused after others were
+written. `every_reader_refuses_alike` holds build's column beside
+refine's and the aggregate command's. The dry-run and `--keep-context`
+checks (`crates/cli/tests/build_extract_test.rs`) run the binary with the
+podman stand-in first on `PATH` and `HOME` in the test's own
+`StagingDir`, so they run without podman and never write to the user's
+cache; a test that needs a non-empty `build-<pid>` makes it from a shell
+that then `exec`s the binary, which keeps the shell's pid.
 
 ## Trust assumption
 
