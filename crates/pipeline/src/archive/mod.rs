@@ -1,14 +1,19 @@
 //! The one reader of inspectah tarballs.
 //!
-//! Every production read of an inspectah tarball (build's extraction,
-//! refine's load and export, the aggregate command's snapshot and payload
-//! reads) goes through [`read_archive`], which streams each member once and
-//! checks every reader rule on it, whatever the caller then selects:
+//! Refine's load and export and the aggregate command's snapshot and
+//! payload reads go through [`read_archive`], which streams each member
+//! once and checks every reader rule on it, whatever the caller then
+//! selects. `inspectah build` still extracts with its own
+//! `TarballExtractor` until it moves onto this reader. The rules:
 //!
 //! - exactly one top-level directory, every member below it; top-level
 //!   `._*` and `.DS_Store` members (a macOS repack) are skipped;
 //! - every path ordinary components only ([`confined_path`]);
-//! - regular, directory and symlink members only ([`EntryKind::classify`]);
+//! - regular, directory and symlink members only ([`EntryKind::classify`]),
+//!   a PAX sparse file refused as a GNU sparse one is;
+//! - extension records (GNU long names and link names, PAX headers)
+//!   applied by the reader itself, each counted and size-checked as a
+//!   member and every PAX record parsed (`archive/extension.rs`);
 //! - a link only below a link zone ([`LINK_ZONES`]), its target kept as-is,
 //!   and present: not empty and holding no NUL;
 //! - no path twice, no member below a link or a regular file
@@ -381,7 +386,7 @@ pub fn read_archive<E: From<ArchiveError>>(
     let mut pending = Pending::default();
 
     // Raw entries: every record as the tar holds it, extension records
-    // included, which this loop applies itself ([`extension`] says why).
+    // included, which this loop applies itself (`extension.rs` says why).
     let mut entries = archive
         .entries()
         .map_err(|e| classify(e, LimitAt::HeaderAfter(None)))?

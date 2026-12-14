@@ -23,9 +23,9 @@ member (one top directory, the link zones, the snapshot rule, the
 | Primitive | Closes |
 |---|---|
 | `confined_rel(&str) -> Result<ConfinedRel, ArchiveViolation>` (`confined_path(&Path)` for a tar member's own, possibly non-UTF-8, path) | `..`, root, prefix and leading `.` components. A component test, not a substring test: `foo..bar` is a legal name. |
-| `SeenPaths::record(ConfinedRel, EntryKind)` | Defence in depth, not the load-bearing check: it refuses a second entry at a path already written (symlink then file, file then symlink) with a clearer error, but the on-disk checks below close every such route on their own (shown by mutation). Every repeat is refused, a repeated directory included. Each member's ancestors are recorded as implied directories, so a member below a link or a regular file, and a link or regular member at a path an earlier member implied as a directory, are refused in either order (`AncestorNotDirectory`). Keys compare by component, so `a//b` equals `a/b`. |
+| `SeenPaths::record(ConfinedRel, EntryKind)` | Defence in depth, not the load-bearing check: it refuses a second entry at a path already written (symlink then file, file then symlink) with a clearer error, but the on-disk checks below close every such route on their own (shown by mutation). Every repeat is refused, a repeated directory included. A member below a link or a regular file, and a link or regular member at a path an earlier member implied as a directory, are refused in either order (`AncestorNotDirectory`). Keys compare by component, so `a//b` equals `a/b`. It stores each member's path once in an ordered map and finds ancestors by the neighbouring keys, never by storing every ancestor prefix: that copy was quadratic in a name's length, so one deep GNU long name could take gigabytes under every limit (`deep_name_storage_is_proportional`). |
 | `create_confined_dir(root, ConfinedRel) -> io::Result<PathBuf>` | A symlink or non-directory at any ancestor, checked on disk with `symlink_metadata`, creating missing components one at a time with `create_dir`. Also catches a link an earlier export step left under the root, which no in-memory record would see. |
-| `EntryKind::classify(tar::EntryType, &str)` | Hardlinks, special files (char, block, FIFO, unknown) and GNU sparse files (below). |
+| `EntryKind::classify(tar::EntryType, &str)` | Hardlinks, special files (char, block, FIFO, unknown, a PAX global header) and GNU sparse files (below). `read_archive` refuses a PAX sparse file, a regular header carrying `GNU.sparse.*` records, as the same sparse file. |
 | `OpenOptions::new().write(true).create_new(true)` on the leaf, inline at the call site | Any existing leaf, including a symlink, dangling or not. `O_EXCL` never follows a final link. |
 | `DeferredDirectoryModes::create(root, ConfinedRel, header_mode)`, then `apply(root)` once every member is written | A directory member's mode set on creation: since directory members carry their recorded modes, a `0555` `/usr/lib` or a `0500` directory could not receive the members below it, so `tar`'s `unpack_in` and `Archive::unpack` fail on a real scan as non-root. `create` makes the directory with `create_confined_dir` and records the mode; `apply` sets the modes deepest first, re-checking every component is a real directory, so no mode lands through a link. Every reader that writes an inspectah tarball's directories uses it: `TarballExtractor` and `archive::extract`. |
 
@@ -110,27 +110,67 @@ snapshot.
 
 `archive::ArchiveLimits::SCAN` holds every read and write of an inspectah
 tarball to 618,790,912 decompressed bytes, 10,000 members and 256 MiB per
-member. `read_archive` checks `entry.size()`, never `entry.header().size()`:
-the `tar` crate extracts the PAX `size` when one is present, so the ustar
-header can say 0 for an entry that unpacks to gigabytes. Refine's load reads
-the snapshot from the stream with `archive::read_snapshot`, so nothing is
-extracted and a link at the snapshot's name is refused as a link outside the
-zones before anything opens it. `create_tarball` takes the same limits, so no
-writer produces a tarball a reader refuses.
+member. Refine's load reads the snapshot from the stream with
+`archive::read_snapshot`, so nothing is extracted and a link at the
+snapshot's name is refused as a link outside the zones before anything opens
+it. `create_tarball` takes the same limits, so no writer produces a tarball a
+reader refuses.
+
+A member, for the count, is every tar record: a skipped macOS member, and
+each GNU long-name, long-link and PAX record, as well as each member they
+describe. The writer counts the records `tar::Builder` adds with the
+builder's own test (`Header::set_path` or `set_link_name` failing on a
+fresh GNU header), so the two count alike and name the same place: a
+member's header when it is the one too many, `HeaderAfter` the member
+before it when its extension record is.
+
+### Apply the extension records in the reader
+
+The `tar` crate's processed iterator (0.4.45, `EntriesFields::next_entry`)
+reads GNU long-name, long-link and PAX records whole into memory with an
+unbounded `read_to_end` before it returns the member they describe, and
+skips any PAX record it cannot parse. No check on the member can bound or
+see them. So `read_archive` walks `entries().raw(true)` and applies the
+records itself (`crates/pipeline/src/archive/extension.rs`):
+
+- each record counts as a member and is held to the member size before
+  its body is read;
+- its own header name may not be absolute or hold `..`; `.` passes, since
+  GNU tar names its records `././@LongLink`;
+- every PAX record must parse (`<length> <key>=<value>\n`, the length
+  counting the whole record); `GNU.sparse.*` refuses the member as sparse;
+- two records of a kind for one member, a GNU record and a PAX record
+  giving the same name or target, a NUL in a name, and records with no
+  member after them are malformed;
+- raw entries are read at the header's size, so a PAX `size` must agree
+  with the header: an inspectah member always fits the header's own size
+  field, so a PAX `size` is only redundant or crafted. One over the member
+  limit is still a `Member` limit at that member.
+
+A link's target is given to `symlink` as-is, so the reader refuses a link
+with no target, an empty one or one holding a NUL as malformed; otherwise
+an export failed later, as a 500.
 
 ### Bound the decompressed stream, not only the entries
 
-The `tar` crate (0.4.45) reads GNU long-name, GNU long-link and PAX records
-whole into memory with an unbounded `read_to_end` before it returns the entry
-they belong to. No check on an entry can bound them: the allocation is done by
-the time there is an entry. So `read_archive` wraps the gzip decoder in
-`BudgetReader` (`crates/pipeline/src/archive/confine.rs`) before handing it to
+`read_archive` wraps the gzip decoder in `BudgetReader`
+(`crates/pipeline/src/archive/confine.rs`) before handing it to
 `tar::Archive`, and keeps the `BudgetProbe`. A new reader of an inspectah
 tarball is a `read_archive` visitor, not its own loop:
 
-- **Every consumed byte counts**: headers, padding, extension records and
-  skipped entry data. The budget is `ArchiveLimits::stream_bytes`, 512 MiB
-  plus 8 KiB of headers per allowed member.
+- **Every consumed byte counts**: headers, padding, extension records,
+  skipped entry data and what follows the end marker. The budget is
+  `ArchiveLimits::stream_bytes`, 512 MiB plus 8 KiB of headers per allowed
+  member.
+- **Decode every gzip member.** `flate2::read::GzDecoder` stops after the
+  first member, so a second one, however large or corrupt, was never read.
+  `MultiGzDecoder` reads them all, as `tar xzf` does, so the CRC of each is
+  checked and its bytes count; data after a member that is not one is
+  malformed.
+- **Require the end marker.** `tar`'s iterator ends cleanly at EOF on a
+  block boundary as well as at the first zero block, so a cut archive reads
+  as complete. `read_archive` reads the second zero block itself and refuses
+  anything short of it.
 - **Exhaustion is an error, never an end of stream**, so a cut-off archive is
   not mistaken for a complete one.
 - **Classify errors with the probe.** `tar` wraps the reader's error in its
@@ -141,10 +181,9 @@ tarball is a `read_archive` visitor, not its own loop:
 - **Keep the per-entry checks.** The stream bound is a backstop on memory;
   the entry-size and count limits still give the precise refusal.
 - **Test with small injected limits** (`from_tarball_with_limits`,
-  `extract_payload_dirs_with_limits`), a record twice the budget, one case
-  each for PAX, long name and long link. Before the bound, the long-name and
-  long-link cases fail with an ordinary unpack error, not acceptance, so
-  assert the `ArchiveSafety` variant, not just an error.
+  `extract_payload_dirs_with_limits`): each limit exactly at its value and
+  one over, one case each for PAX, long name and long link, and assert the
+  variant, not just an error.
 
 ### A stream budget does not bound a sparse entry
 
@@ -157,17 +196,19 @@ that copies or hashes entry bytes under a stream budget alone is therefore
 unbounded for sparse entries. No inspectah packer writes one (they all use
 `append_data` with an explicit `Regular` type), so `EntryKind::classify`
 refuses `GNUSparse` as a special file rather than budgeting its logical
-bytes. The aggregate payload read reports it as not regular; refine's export
-fails on one; `read_archive` refuses one for every reader on it. `TarballExtractor` still accepts sparse
-entries with its own match, and has no stream budget at all.
+bytes. `read_archive` refuses one for every reader on it, as a `GNUSparse`
+header or as `GNU.sparse.*` PAX records on a regular header (the PAX sparse
+formats, which `tar` reads as a regular member holding the sparse map).
+`TarballExtractor` still accepts sparse entries with its own match, and has
+no stream budget at all, until `inspectah build` moves onto `read_archive`.
 `fleet_payload_read_refuses_sparse_entries` is the regression: its entry's
 logical bytes hash to the row's key, so a read that followed them holds a
 16 MiB store file under a 64 KiB budget.
 
-The bound caps memory at about the budget, not far below it: one record can
-still be most of 590 MiB. `aggregate`'s payload read uses it;
-`inspectah build`'s `TarballExtractor` and `aggregate`'s snapshot reader
-do not yet.
+Every `read_archive` reader, refine's load and export and both of
+`aggregate`'s reads, holds an extension record to the member size before
+reading it, and the whole stream to the budget. `inspectah build`'s
+`TarballExtractor` does neither yet.
 
 ## Trust assumption
 
