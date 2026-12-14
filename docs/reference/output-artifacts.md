@@ -33,6 +33,33 @@ before 0.9.0-beta.8 used the scanning host's local time and no `Z`.
 The tarball wraps a single prefix directory with the same name as the stamp.
 Naming is produced by `get_output_stamp()` in `render/tarball.rs`.
 
+### Tarball rules and limits
+
+`inspectah build`, `inspectah refine` and `inspectah aggregate` read a
+tarball by the same rules, and a scan, an aggregate and a refine export
+are checked against them as they are written:
+
+- One top directory holds every member, and `inspection-snapshot.json`
+  sits directly in it, once.
+- No path appears twice.
+- A symbolic link is accepted only under `base-links/`, with the target
+  the host gave it. A tarball holding a link anywhere else, `unmanaged/`
+  included, is refused.
+- Hard links, devices, FIFOs and sparse members are refused.
+- At most 590.1 MiB (618,790,912 bytes) uncompressed, 10,000 members and
+  256 MiB for any one member. A tar long-name or long-link record counts
+  as a member.
+- macOS metadata is skipped, not refused. Top-level `._*` and `.DS_Store`
+  members are skipped by name. Below the top directory a regular `._*`
+  member is skipped when its content starts with the AppleDouble marker,
+  and a regular `.DS_Store` when it starts with the Finder marker, so a
+  tarball repacked with macOS `tar` loads and builds. A host file with
+  one of those names and other content is kept.
+
+A tarball that breaks a rule fails with the file name, the member and the
+rule or limit. To carry a file over 256 MiB, re-scan with
+`--exclude-path` for it.
+
 ### Always-written artifacts
 
 These files are written by `render_all()` on every scan, regardless of
@@ -70,6 +97,7 @@ system did not have the relevant configuration.
 | `inspectah-users.toml` | `users_groups` has included users or custom groups | Blueprint TOML fragment for bootc-image-builder user/group provisioning. |
 | `language-packages/` | `non_rpm_software.language_packages` has included entries | Manifest files for pip/npm/gem language package environments. |
 | `unmanaged/` | `--include-unmanaged` was used and `unmanaged_files` has included entries | Files from `/opt`, `/srv`, `/usr/local` not owned by RPM or language packages. Symlinks preserved as tar symlink entries. Findings under `/srv` are bundled here too, but the Containerfile emits no `COPY` for them: it carries a comment block, and `audit-report.md` a note, saying to carry them with your `/var` strategy (restore them into `/var/srv` after deployment, or give them their own mount). |
+| `unmanaged-links.tar`, `unmanaged-links.txt` | `--include-unmanaged` was used and a symlink sits below a directory the Containerfile copies whole | The links such a `COPY` would carry, as an uncompressed archive of symlink entries, and a listing of them, one `/<path> -> <target>` per line. The Containerfile unpacks the archive with `ADD unmanaged-links.tar /`. See [Symlinks under copied directories](../how-to/build-bootc-image.md#symlinks-under-copied-directories). |
 | `repoless-packages/` | Repo-less RPMs detected with cached or uploaded `.rpm` files | RPM files for packages with no repository source. Used by `dnf localinstall` in the Containerfile. |
 | `compose/` | `containers.compose_files` has included entries with captured content | Each compose file at its host path, for the Containerfile's compose note. A fleet writes the selected version of each path and keeps the others under `aggregate/variants/`. |
 | `selinux/modules/` | `selinux.custom_modules` has a module the Containerfile loads | One `<name>.cil` file for each hand-built policy module carried into the image, the module's text as the host's policy store held it. The Containerfile copies the directory to `/tmp/selinux-modules/`, installs the files with one `semodule -i` line and deletes the copies. A module the base already holds, one redacted and one that differs across a fleet's hosts are not staged. Two names that differ only in case stop the export with an error naming both. |
@@ -369,6 +397,7 @@ Same conditions as scan:
 | `language-packages/` | Included language package manifests exist. |
 | `unmanaged/` | Unmanaged files with `include: true` exist. Carried over from the scan tarball, so it is present only if the scan used `--include-unmanaged`. `/srv` findings are bundled but get no `COPY`, as in scan. For a fleet, staged from the aggregate's payload store instead: the selected version of each included path. |
 | `aggregate/unmanaged/` | A fleet export only: the aggregate tarball's payload store, carried unchanged, so a re-opened export can select another version. |
+| `unmanaged-links.tar`, `unmanaged-links.txt` | The Containerfile has an `ADD unmanaged-links.tar /` line, written from the export's own decisions. |
 | `repoless-packages/` | Repo-less RPMs detected (cached or uploaded). |
 | `compose/` | Included compose files exist. |
 | `selinux/modules/` | The Containerfile loads a hand-built policy module, as in scan. |

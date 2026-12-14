@@ -242,7 +242,7 @@ measured with the refine API:
 {"host_version":null,"match_kind":null,"matched":null,"parsed":{"arch":"x86_64","name":"units","version_release":"2.21-4.el9"},"staged_as":"units-2.21-4.el9.x86_64.rpm","status":"unmatched","uploaded":1,"uploaded_version":null}
 ```
 
-- **A body over 500 MiB: refused with HTTP 413.**
+- **An RPM over 256 MiB: refused with HTTP 413.**
 
 ```json
 {"error":"Request payload is too large"}

@@ -193,6 +193,25 @@ The extracted directory contains:
 | `audit-report.md` | Storage, drift, and configuration audit |
 | `README.md` | Build/deploy commands and FIXME checklist (scan tarball only) |
 
+### Symlinks under copied directories
+
+If the export holds a symlink below a directory the Containerfile copies
+whole with `COPY unmanaged/...`, the link is not in that directory of the
+export. It is in `unmanaged-links.tar`, beside the Containerfile, which an
+`ADD unmanaged-links.tar /` line unpacks after the `COPY` lines.
+`unmanaged-links.txt` lists the same links, one `/<path> -> <target>` per
+line, so you can read them without unpacking the archive.
+
+The archive is there because podman on a Mac reads the build context over
+a file share that loses a link whose target does not exist on the Mac,
+and gives no error. `ADD` unpacks the archive inside the build, so
+`inspectah build` and a manual `podman build` get the same links. Any
+other symlink is made by a `ln -sfn` line in the Containerfile.
+
+A tarball you repacked with macOS `tar` builds: `._*` and `.DS_Store`
+metadata members are skipped. See
+[Tarball rules and limits](../reference/output-artifacts.md#tarball-rules-and-limits).
+
 ### Review the Containerfile
 
 Before building, review the generated Containerfile for accuracy:

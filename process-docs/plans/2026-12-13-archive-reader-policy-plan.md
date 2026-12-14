@@ -1,5 +1,17 @@
 # Archive Reader Policy Implementation Plan
 
+> ## Executed (2026-12-14)
+>
+> **Checkbox state below is not evidence.** Classified from the tree:
+> - Landing A, one reader: `crates/pipeline/src/archive/` (`b95cd466d`,
+>   `8ee06047b`), with its tests in `crates/pipeline/tests/archive_reader_test.rs`.
+> - Landing B, links tar and build: `unmanaged-links.tar` written by
+>   `render/links_tar.rs` (`9846abd5d`), `inspectah build` extracting
+>   through the shared reader (`3f1071ec7`).
+> - Fixes found after: symlink targets kept byte for byte (`34d9f9ca7`),
+>   macOS metadata skipped by signature (`d5a5dd123`).
+> - Docs, CHANGELOG and skills: the commit that carries this marker.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every code task is test-first: write the failing test the task names, run it and see it fail for the stated reason, then implement.
 
 **Goal:** inspectah reads its own tarballs through one streaming reader with one set of limits, one top-directory rule and one link rule, so build, refine and aggregate accept and refuse the same archives, and inspectah never writes an archive it will refuse to read.

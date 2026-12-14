@@ -37,6 +37,7 @@ Implementers ran the work and never came back to tick them.
 | [2026-11-16-systemd-units-refine-section-plan.md](2026-11-16-systemd-units-refine-section-plan.md) | Executed | 2026-11-17 |
 | [2026-12-05-containerfile-simplification-plan.md](2026-12-05-containerfile-simplification-plan.md) | Executed | 2026-12-06 |
 | [2026-12-05-selinux-mode-and-policy-plan.md](2026-12-05-selinux-mode-and-policy-plan.md) | Executed | 2026-12-06 |
+| [2026-12-13-archive-reader-policy-plan.md](2026-12-13-archive-reader-policy-plan.md) | Executed | 2026-12-14 |
 | [crates-reorganization.md](crates-reorganization.md) | Executed | 2026-11-04 |
 
 ## Reading the classifications
