@@ -973,8 +973,15 @@ pub async fn batch_toggle_group(
             }
         }
         SectionGroup::Services => {
-            // Service state changes
-            if let Some(ref svc) = snap.units {
+            // Per-section filtering, as for System Configuration: the
+            // sidebar sends a section id, and only that section's rows move.
+            let include_units = section_only.is_none() || section_only == Some("units");
+            let include_containers = section_only.is_none() || section_only == Some("containers");
+            let include_scheduled =
+                section_only.is_none() || section_only == Some("scheduled_tasks");
+
+            // Service state changes and drop-ins, both rows of Systemd units
+            if include_units && let Some(ref svc) = snap.units {
                 for sc in &svc.state_changes {
                     if !sc.disposition.is_decided() {
                         continue;
@@ -1002,7 +1009,7 @@ pub async fn batch_toggle_group(
                 }
             }
             // Containers (quadlets, flatpaks)
-            if let Some(ref containers) = snap.containers {
+            if include_containers && let Some(ref containers) = snap.containers {
                 for quadlet in &containers.quadlet_units {
                     if !quadlet.disposition.is_decided() {
                         continue;
@@ -1031,7 +1038,7 @@ pub async fn batch_toggle_group(
                 }
             }
             // Scheduled tasks
-            if let Some(ref sched) = snap.scheduled_tasks {
+            if include_scheduled && let Some(ref sched) = snap.scheduled_tasks {
                 // A cron job that generates no unit, and an at job, carry
                 // nothing into the image, so their operations are refused
                 // (§ 8) and the toggle leaves them out.
@@ -1071,6 +1078,15 @@ pub async fn batch_toggle_group(
         // a package group, so a user group's name must not become one.
         SectionGroup::Identity => {}
         SectionGroup::Software => {
+            // Per-section filtering: a language environment is a row of
+            // Language Packages, every other non-RPM item one of Non-RPM
+            // Software.
+            let include_nonrpm = section_only.is_none() || section_only == Some("non_rpm_software");
+            let include_language =
+                section_only.is_none() || section_only == Some("language_packages");
+            let include_unmanaged =
+                section_only.is_none() || section_only == Some("unmanaged_files");
+
             // Non-RPM software (includes language packages)
             if let Some(ref nonrpm) = snap.non_rpm_software {
                 for item in &nonrpm.items {
@@ -1081,6 +1097,9 @@ pub async fn batch_toggle_group(
                     if let Some(ecosystem) =
                         inspectah_pipeline::render::language_packages::language_ecosystem(item)
                     {
+                        if !include_language {
+                            continue;
+                        }
                         ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                             item_id: inspectah_refine::types::ItemId::LanguageEnv {
                                 ecosystem: ecosystem.to_string(),
@@ -1089,7 +1108,7 @@ pub async fn batch_toggle_group(
                             include: false,
                             acknowledged: false,
                         });
-                    } else {
+                    } else if include_nonrpm {
                         ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                             item_id: inspectah_refine::types::ItemId::NonRpm(item.identity()),
                             include: false,
@@ -1099,7 +1118,7 @@ pub async fn batch_toggle_group(
                 }
             }
             // Unmanaged files
-            if let Some(ref unmanaged) = snap.unmanaged_files {
+            if include_unmanaged && let Some(ref unmanaged) = snap.unmanaged_files {
                 for file in &unmanaged.items {
                     if !file.disposition.is_decided() {
                         continue;

@@ -7082,6 +7082,90 @@ async fn software_batch_toggle_excludes_language_environments_from_the_export() 
     }
 }
 
+/// The kind of each item a batch toggle recorded, in order, deduplicated.
+fn timeline_kinds(state: &AppState) -> Vec<String> {
+    let mut kinds: Vec<String> = Vec::new();
+    for item in timeline_items(state) {
+        let kind = serde_json::to_value(&item).expect("an item id serializes")["kind"]
+            .as_str()
+            .expect("kind")
+            .to_owned();
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+/// Exclude all on one section of a multi-section group reaches that
+/// section's rows only: the sidebar sends the section id, and a sibling
+/// section's rows stay as they were. Each section has a decided row of its
+/// own here, so a toggle that ignored the section would show up as a
+/// sibling's kind in the timeline.
+#[tokio::test]
+async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
+    use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+
+    // The fixture's snapshot with `extend` applied, in a fresh session.
+    let with = |base: Arc<AppState>, extend: &dyn Fn(&mut InspectionSnapshot)| {
+        let mut snap = base.session.lock().unwrap().snapshot().clone();
+        extend(&mut snap);
+        Arc::new(AppState {
+            session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        })
+    };
+    let services = || {
+        with(scheduled_timer_state(), &|snap| {
+            snap.containers = Some(ContainerSection {
+                quadlet_units: vec![QuadletUnit {
+                    name: "myapp.container".into(),
+                    path: "/etc/containers/systemd/myapp.container".into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        })
+    };
+    let software = || {
+        with(language_view_state(), &|snap| {
+            snap.unmanaged_files = Some(UnmanagedFileSection {
+                items: vec![UnmanagedFile {
+                    path: "/opt/app/bin/run".into(),
+                    size: 10,
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                total_size: 10,
+                total_count: 1,
+                ..Default::default()
+            });
+        })
+    };
+
+    for (section, state, expected) in [
+        ("units", services(), &["Unit"][..]),
+        (
+            "scheduled_tasks",
+            services(),
+            &["CronJob", "GeneratedTimer"][..],
+        ),
+        ("containers", services(), &["Quadlet"][..]),
+        ("non_rpm_software", software(), &["NonRpm"][..]),
+        ("language_packages", software(), &["LanguageEnv"][..]),
+        ("unmanaged_files", software(), &["UnmanagedFile"][..]),
+    ] {
+        let (status, body) = post_json(
+            &app(state.clone()),
+            &format!("/api/batch-toggle/{section}"),
+            serde_json::json!({"include": false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{section}: {body}");
+        assert_eq!(timeline_kinds(&state), expected, "{section}");
+    }
+}
+
 // ── Language environment variants on a fleet aggregate ─────────────
 
 const WEBAPP_INSTALL: &str = "RUN cd /opt/webapp && npm ci --production";
