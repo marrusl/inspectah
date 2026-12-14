@@ -1454,11 +1454,18 @@ fn flatpak_provision_service(apps: &[&inspectah_core::types::containers::Flatpak
     // Every value on an `Exec*=` line is a proved `BareWord`: the
     // unit runs as root at boot, and a line break in a value would
     // add a directive. A refused remote or app gets a FIXME, which
-    // this string-built file escapes at the site.
+    // this string-built file escapes at the site. A URL holding a
+    // redaction placeholder is refused too: it is a bare word, but
+    // `remote-add` would register the placeholder as the credential.
     let mut fixmes = Vec::new();
     let mut pre = Vec::new();
     for (name, url) in &remotes {
-        match (BareWord::parse_name(name), BareWord::parse_url(url)) {
+        let url_word = if holds_redaction_token(url.bytes()) {
+            Err("it holds a redacted credential".to_string())
+        } else {
+            BareWord::parse_url(url).map_err(|e| e.to_string())
+        };
+        match (BareWord::parse_name(name), url_word) {
             (Ok(name), Ok(url)) => pre.push(format!(
                 "ExecStartPre=/usr/bin/flatpak remote-add --if-not-exists {name} {url}\n"
             )),

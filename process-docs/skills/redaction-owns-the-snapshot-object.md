@@ -71,16 +71,18 @@ URL pass (`redact_urls_and_tokens`): the URL maskers plus the bearer
 token patterns (`Reach::AnyHostText`), which replace a token's own bytes
 and so keep any syntax. That covers mount sources and options, proxy
 lines, manifests after their key scrubbers, dependency versions,
-firewall rich and direct rules, `/etc/hosts` lines and SELinux file
-context operands (an unplaced `file_contexts.local` line takes the
-content pass). With the maskers alone, a `"github_pat": "ghp_..."` in a
-`package.json` and a token in an `/etc/hosts` comment shipped, the
-second printed into the Containerfile. Two fields take the maskers
-alone (`redact_url_credentials`): a sudoers rule, after the whole
-pattern pass, and a Flatpak remote URL, whose provisioning service
-turns a masked URL into a FIXME but would run a URL holding a pattern
-token, so a GitHub token there still ships until that service refuses
-one. The kernel command line finds URL credentials per
+firewall rich and direct rules, `/etc/hosts` lines, Flatpak remote URLs
+and SELinux file context operands (an unplaced `file_contexts.local`
+line takes the content pass). With the maskers alone, a
+`"github_pat": "ghp_..."` in a `package.json` and a token in an
+`/etc/hosts` comment shipped, the second printed into the Containerfile.
+A field that is run, not just copied, must refuse a placeholder as well
+as a masked value: the Flatpak provisioning service passes a remote URL
+to `flatpak remote-add`, and a URL holding `REDACTED_*_<N>` is still a
+bare word it would run, registering the placeholder as the credential.
+So it writes a FIXME for a URL that `holds_redaction_token`, as it does
+for one `BareWord::parse_url` refuses. A sudoers rule takes the maskers
+alone (`redact_url_credentials`), after the whole pattern pass. The kernel command line finds URL credentials per
 argument (`url_credentials_in_line` in `kernel_cmdline_matches`), so the
 argument's whole value is replaced and the kargs writer leaves it out,
 and a sysctl runtime value holding one is removed. Each of these once

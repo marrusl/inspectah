@@ -680,7 +680,8 @@ mod tests {
 
         // `containers.flatpak_apps[]`.
         let FlatpakApp {
-            remote_url: _, // scrubbed: the URL maskers alone; reaches the provisioning service
+            // scrubbed: the URL pass; provisioning refuses a masked or placeholder URL
+            remote_url: _,
             app_id: _,
             origin: _,
             branch: _,

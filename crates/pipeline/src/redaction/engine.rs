@@ -2448,10 +2448,8 @@ fn url_credentials_in_line(line: &str, path: &str, content_start: bool) -> Vec<C
 
 /// Mask the URL credentials in one field of host text in place
 /// ([`url_credential_edits`]), and return their findings: the URL
-/// maskers alone, with no pattern. A sudoers rule takes it after the
-/// whole pattern pass, and a Flatpak remote URL alone: the provisioning
-/// service turns a masked URL into a FIXME, and would not refuse a
-/// pattern token in it.
+/// maskers alone, with no pattern, for a sudoers rule, which takes it
+/// after the whole pattern pass.
 fn redact_url_credentials(content: &mut String, source_path: &str) -> Vec<RedactionFinding> {
     let (edits, mut findings) = url_credential_edits(content, source_path, &[]);
     if !edits.is_empty() {
@@ -3085,11 +3083,16 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         }
 
         // A Flatpak remote's URL, which the generated provisioning
-        // service passes to `flatpak remote-add`. A masked URL is no
-        // bare word that service accepts, so it becomes a FIXME there.
+        // service passes to `flatpak remote-add`. That service refuses a
+        // URL that is masked or holds a placeholder, so a remote whose
+        // URL held a credential becomes a FIXME there.
         for app in &mut containers.flatpak_apps {
             let source_path = format!("flatpak-remote:{}", app.remote);
-            all_findings.extend(redact_url_credentials(&mut app.remote_url, &source_path));
+            all_findings.extend(redact_urls_and_tokens(
+                &mut app.remote_url,
+                &source_path,
+                &mut registry,
+            ));
         }
     }
 

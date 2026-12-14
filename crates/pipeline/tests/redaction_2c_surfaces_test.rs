@@ -1037,3 +1037,94 @@ fn test_github_tokens_in_url_pass_fields_are_redacted_everywhere() {
     let holding = rendered_files_holding(&snapshot, &tokens);
     assert!(holding.is_empty(), "{holding:#?}");
 }
+
+/// A GitHub token in a Flatpak remote URL, in its user information or in
+/// its query, is redacted with a finding at the remote, and the generated
+/// provisioning service refuses the redacted URL: no `remote-add` for that
+/// remote, a FIXME in its place, and no rendered file carries the token.
+/// A credential-free remote beside them keeps its `remote-add` unchanged.
+#[test]
+fn test_github_tokens_in_flatpak_remote_urls_are_refused_by_the_service() {
+    use inspectah_core::traits::renderer::RenderContext;
+    use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
+    use inspectah_pipeline::render::render_all;
+
+    let userinfo = github_fake("FLATPAKUSERINFO");
+    let query = github_fake("FLATPAKQUERY");
+    let app = |app_id: &str, remote: &str, remote_url: String| FlatpakApp {
+        app_id: app_id.into(),
+        origin: remote.into(),
+        branch: "stable".into(),
+        disposition: Disposition::included(),
+        aggregate: None,
+        remote: remote.into(),
+        remote_url,
+    };
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.containers = Some(ContainerSection {
+        flatpak_apps: vec![
+            app(
+                "org.example.Userinfo",
+                "corpuser",
+                format!("https://{userinfo}@flatpak.example/repo/"),
+            ),
+            app(
+                "org.example.Query",
+                "corpquery",
+                format!("https://flatpak.example/repo/?token={query}"),
+            ),
+            app(
+                "org.example.Plain",
+                "flathub",
+                "https://dl.flathub.org/repo/".into(),
+            ),
+        ],
+        ..Default::default()
+    });
+    let tokens = [userinfo, query];
+
+    redact(&mut snapshot, &RedactOptions::default());
+
+    for remote in ["corpuser", "corpquery"] {
+        let path = format!("flatpak-remote:{remote}");
+        assert!(
+            snapshot.redactions.iter().any(|f| f.path == path),
+            "no finding at {path}: {:#?}",
+            snapshot.redactions
+        );
+    }
+    let json = serde_json::to_string(&snapshot).unwrap();
+    for token in &tokens {
+        assert!(!json.contains(token.as_str()), "{token} in the snapshot");
+    }
+    let holding = rendered_files_holding(&snapshot, &tokens);
+    assert!(holding.is_empty(), "{holding:#?}");
+
+    let dir = tempfile::TempDir::new().unwrap();
+    render_all(&snapshot, &RenderContext { target: None }, dir.path()).unwrap();
+    let services: Vec<String> = walkdir::WalkDir::new(dir.path())
+        .into_iter()
+        .map(Result::unwrap)
+        .filter(|e| e.file_name() == "flatpak-provision.service")
+        .map(|e| std::fs::read_to_string(e.path()).unwrap())
+        .collect();
+    assert_eq!(services.len(), 1, "one provisioning service");
+    let svc = &services[0];
+    let containerfile = std::fs::read_to_string(dir.path().join("Containerfile")).unwrap();
+    for remote in ["corpuser", "corpquery"] {
+        let add = format!("remote-add --if-not-exists {remote} ");
+        assert!(!svc.contains(&add), "{svc}");
+        assert!(!containerfile.contains(&add), "{containerfile}");
+        assert!(
+            svc.contains(&format!("# FIXME: flatpak remote {remote} not added")),
+            "{svc}"
+        );
+    }
+    assert!(
+        svc.contains(
+            "ExecStartPre=/usr/bin/flatpak remote-add --if-not-exists flathub \
+             https://dl.flathub.org/repo/\n"
+        ),
+        "{svc}"
+    );
+}
