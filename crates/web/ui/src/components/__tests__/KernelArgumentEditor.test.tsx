@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { useState } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { KernelArgumentEditor } from "../KernelArgumentEditor";
 import type { ArgumentValueDto, KernelArgumentDto } from "../../api/types";
@@ -121,6 +121,53 @@ describe("KernelArgumentEditor", () => {
       screen.getByRole("button", { name: "Edit hugepages value" }),
     );
     expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it("cancels on Escape from each of its buttons, reached by Tab", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+    render(<Harness selection={typed()} onApply={onApply} />);
+    const edit = () => screen.getByRole("button", { name: "Edit hugepages value" });
+    for (const [tabs, name] of [
+      [1, "Apply hugepages value"],
+      [2, "Cancel"],
+      [3, "Discard typed hugepages value"],
+    ] as const) {
+      await user.click(edit());
+      await user.tab();
+      for (let i = 1; i < tabs; i += 1) await user.tab();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name }));
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull();
+      expect(document.activeElement).toBe(edit());
+    }
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it("ignores Escape while a request for the row is in flight", async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    function Pending({ pending }: { pending: boolean }) {
+      return (
+        <KernelArgumentEditor
+          name="hugepages"
+          selection={typed()}
+          pending={pending}
+          onApply={async () => true}
+          onDiscard={async () => true}
+          onDismiss={onDismiss}
+        />
+      );
+    }
+    const { rerender, container } = render(<Pending pending={false} />);
+    await user.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    rerender(<Pending pending />);
+    // A browser drops focus from a disabled control, so the key lands on
+    // whatever holds it; send it to the editor itself.
+    const editor = container.querySelector(".inspectah-kernel-argument-editor")!;
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(screen.getByRole("textbox", { name: "New hugepages value" })).toBeInTheDocument();
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it("is disabled while a request for the row is in flight", async () => {

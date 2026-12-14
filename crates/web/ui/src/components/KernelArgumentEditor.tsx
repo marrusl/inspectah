@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   Button,
   HelperText,
@@ -138,8 +138,18 @@ export function KernelArgumentEditor({
     );
   }
 
+  // Escape cancels from any control in the editor, not only the field.
+  // While the row's request is in flight nothing closes: the request
+  // cannot be called back, and its answer belongs in this editor.
+  const onEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || pending) return;
+    event.preventDefault();
+    close();
+  };
+
   return (
-    <div className="inspectah-kernel-argument-editor">
+    // Keys reach this element from its own controls; it takes no focus.
+    <div className="inspectah-kernel-argument-editor" onKeyDown={onEditorKeyDown}>
       <TextInput
         ref={field}
         aria-label={`New ${name} value`}
@@ -153,9 +163,6 @@ export function KernelArgumentEditor({
           if (event.key === "Enter") {
             event.preventDefault();
             apply();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            close();
           }
         }}
       />

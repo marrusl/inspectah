@@ -22,6 +22,24 @@ const PRESET_VIEW = path.join(FIXTURES, "single-host", "view-kernel-arguments.js
 const WIDTHS = [1280, 1440];
 const HEIGHT = 900;
 
+/** The most Tab presses one move through the page may take. */
+const MAX_TABS = 120;
+
+type Target = ReturnType<Page["getByRole"]>;
+
+/**
+ * Press Tab, or Shift+Tab when `backward`, until `target` has the focus,
+ * as a keyboard user moves through the page.
+ */
+async function tabTo(page: Page, target: Target, backward = false) {
+  await expect(target).toBeVisible();
+  for (let presses = 0; presses < MAX_TABS; presses += 1) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press(backward ? "Shift+Tab" : "Tab");
+  }
+  await expect(target).toBeFocused();
+}
+
 /** Open System Tuning from the sidebar, as a keyboard user would. */
 async function openSystemTuning(page: Page) {
   const entry = page
@@ -29,7 +47,7 @@ async function openSystemTuning(page: Page) {
     .getByRole("link", { name: /^System Tuning / });
   // No tuned row; the five argument rows.
   await expect(entry.locator(".pf-v6-c-badge")).toHaveText("5");
-  await entry.focus();
+  await tabTo(page, entry);
   await page.keyboard.press("Enter");
   await expect(entry).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { level: 3, name: "Kernel Arguments" })).toBeVisible();
@@ -37,13 +55,6 @@ async function openSystemTuning(page: Page) {
 
 function row(page: Page, name: string) {
   return page.getByTestId(`kernel-argument-${name}`);
-}
-
-/** Focus `target` and press `key`. */
-async function press(page: Page, target: ReturnType<Page["getByRole"]>, key: string) {
-  await target.focus();
-  await expect(target).toBeFocused();
-  await page.keyboard.press(key);
 }
 
 /** Neither the page nor the main pane scrolls sideways. */
@@ -128,7 +139,8 @@ test.describe("Kernel argument rows", () => {
       // The editor with a refusal shown stays inside its row.
       await mockPostResponse(page, "/api/op", "post-responses/op/kernel-argument-refused.json");
       const hugepages = row(page, "hugepages");
-      await press(page, hugepages.getByRole("button", { name: "Edit hugepages value" }), "Enter");
+      await tabTo(page, hugepages.getByRole("button", { name: "Edit hugepages value" }));
+      await page.keyboard.press("Enter");
       const field = hugepages.getByRole("textbox", { name: "New hugepages value" });
       await expect(field).toBeFocused();
       await page.keyboard.press("ControlOrMeta+a");
@@ -166,13 +178,15 @@ test.describe("Kernel argument rows", () => {
     // Toggle: exclude nosmt.
     const nosmt = row(page, "nosmt").getByRole("checkbox", { name: "Include nosmt" });
     await expect(nosmt).toBeChecked();
-    await press(page, nosmt, "Space");
+    await tabTo(page, nosmt);
+    await page.keyboard.press("Space");
     await expect(nosmt).not.toBeChecked();
 
     // Edit and apply: hugepages gains a typed value.
     const hugepages = row(page, "hugepages");
     const edit = hugepages.getByRole("button", { name: "Edit hugepages value" });
-    await press(page, edit, "Enter");
+    await tabTo(page, edit, true);
+    await page.keyboard.press("Enter");
     const field = hugepages.getByRole("textbox", { name: "New hugepages value" });
     await expect(field).toBeFocused();
     await expect(field).toHaveValue("hugepages=4 hugepages=1500");
@@ -183,7 +197,8 @@ test.describe("Kernel argument rows", () => {
     await expect(hugepages.getByText("Typed in refine")).toBeVisible();
     await expect(edit).toBeFocused();
 
-    // Cancel: Escape closes the editor and sends nothing.
+    // Cancel: Escape closes the editor and sends nothing, from the field
+    // and from a button reached by Tab.
     let posted = 0;
     page.on("request", (r) => {
       if (r.method() === "POST" && r.url().endsWith("/api/op")) posted += 1;
@@ -194,22 +209,29 @@ test.describe("Kernel argument rows", () => {
     await page.keyboard.press("Escape");
     await expect(field).toHaveCount(0);
     await expect(edit).toBeFocused();
+    for (const button of ["Apply hugepages value", "Cancel", "Discard typed hugepages value"]) {
+      await page.keyboard.press("Enter");
+      await expect(field).toBeFocused();
+      await tabTo(page, hugepages.getByRole("button", { name: button }));
+      await page.keyboard.press("Escape");
+      await expect(field).toHaveCount(0);
+      await expect(edit).toBeFocused();
+    }
     expect(posted).toBe(0);
 
     // Discard isolcpus's typed value: the host's value is selected again.
     const isolcpus = row(page, "isolcpus");
-    await press(page, isolcpus.getByRole("button", { name: "Edit isolcpus value" }), "Enter");
-    await press(
-      page,
-      isolcpus.getByRole("button", { name: "Discard typed isolcpus value" }),
-      "Enter",
-    );
+    await tabTo(page, isolcpus.getByRole("button", { name: "Edit isolcpus value" }));
+    await page.keyboard.press("Enter");
+    await tabTo(page, isolcpus.getByRole("button", { name: "Discard typed isolcpus value" }));
+    await page.keyboard.press("Enter");
     await expect(isolcpus.getByText("Typed in refine")).toHaveCount(0);
     await expect(isolcpus.locator(".inspectah-kernel-argument__value")).toHaveCount(1);
     expect(posted).toBe(1);
 
     // Undo from the page control brings the typed value back.
-    await press(page, page.getByRole("button", { name: "Undo" }), "Enter");
+    await tabTo(page, page.getByRole("button", { name: "Undo" }), true);
+    await page.keyboard.press("Enter");
     await expect(isolcpus.getByText("Typed in refine")).toBeVisible();
     await expect(isolcpus.locator(".inspectah-kernel-argument__value")).toHaveCount(2);
   });
@@ -223,7 +245,8 @@ test.describe("Kernel argument rows", () => {
 
     await mockPostResponse(page, "/api/op", "post-responses/op/kernel-argument-refused.json");
     const hugepages = row(page, "hugepages");
-    await press(page, hugepages.getByRole("button", { name: "Edit hugepages value" }), "Enter");
+    await tabTo(page, hugepages.getByRole("button", { name: "Edit hugepages value" }));
+    await page.keyboard.press("Enter");
     await expectClean(page, section);
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type("nosmt");
