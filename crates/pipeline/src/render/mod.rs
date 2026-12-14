@@ -680,7 +680,7 @@ mod tests {
 
         // `containers.flatpak_apps[]`.
         let FlatpakApp {
-            remote_url: _, // scrubbed: the URL pass; reaches the provisioning service
+            remote_url: _, // scrubbed: the URL maskers alone; reaches the provisioning service
             app_id: _,
             origin: _,
             branch: _,

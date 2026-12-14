@@ -1901,10 +1901,37 @@ fn pattern_edits(
     registry: &mut CounterRegistry,
     user_names: &[Range<usize>],
 ) -> Vec<PayloadEdit> {
+    pattern_edits_of(content, source_path, registry, user_names, |_| true)
+}
+
+/// [`pattern_edits`] for the bearer token patterns alone, those that
+/// read any host text ([`Reach::AnyHostText`]): what a field that takes
+/// the URL pass instead of the pattern pass is also searched for
+/// ([`redact_urls_and_tokens`]).
+fn bearer_token_edits(
+    content: &str,
+    source_path: &str,
+    registry: &mut CounterRegistry,
+    user_names: &[Range<usize>],
+) -> Vec<PayloadEdit> {
+    pattern_edits_of(content, source_path, registry, user_names, |pat| {
+        pat.reach == Reach::AnyHostText
+    })
+}
+
+/// [`pattern_edits`] over the patterns `select` keeps, each keeping its
+/// index in `PATTERNS` so overlaps resolve as they do over all of them.
+fn pattern_edits_of(
+    content: &str,
+    source_path: &str,
+    registry: &mut CounterRegistry,
+    user_names: &[Range<usize>],
+    select: fn(&SecretPattern) -> bool,
+) -> Vec<PayloadEdit> {
     // Each call is one stored text, numbered afresh.
     let registry = registry.begin_text();
     let mut all_matches: Vec<(usize, EligibleMatch)> = Vec::new();
-    for (idx, pat) in PATTERNS.iter().enumerate() {
+    for (idx, pat) in PATTERNS.iter().enumerate().filter(|(_, pat)| select(pat)) {
         for em in collect_eligible_matches(pat, content, Some(source_path)) {
             all_matches.push((idx, em));
         }
@@ -2420,24 +2447,57 @@ fn url_credentials_in_line(line: &str, path: &str, content_start: bool) -> Vec<C
 }
 
 /// Mask the URL credentials in one field of host text in place
-/// ([`url_credential_edits`]), and return their findings: the URL pass
-/// alone, for a field whose format the pattern pass would misread (a
-/// manifest, a mount option list, a proxy line), or which a dedicated
-/// pass has already scrubbed for patterns.
+/// ([`url_credential_edits`]), and return their findings: the URL
+/// maskers alone, with no pattern. A sudoers rule takes it after the
+/// whole pattern pass, and a Flatpak remote URL alone: the provisioning
+/// service turns a masked URL into a FIXME, and would not refuse a
+/// pattern token in it.
 fn redact_url_credentials(content: &mut String, source_path: &str) -> Vec<RedactionFinding> {
-    redact_scrubbed_url_credentials(content, source_path, &[])
+    let (edits, mut findings) = url_credential_edits(content, source_path, &[]);
+    if !edits.is_empty() {
+        let (text, kept) = apply_payload_edits(content, edits);
+        *content = text;
+        findings.extend(kept);
+    }
+    findings
 }
 
-/// [`redact_url_credentials`] over a field a dedicated scrubber has
-/// already rewritten earlier in the same pass, writing its user
-/// information placeholder at each of `written`, which this pass skips
-/// ([`url_credential_edits`]).
-fn redact_scrubbed_url_credentials(
+/// The URL pass over one field of host text, in place: mask its URL
+/// credentials ([`url_credential_edits`]) and replace its bearer tokens
+/// ([`bearer_token_edits`]), and return their findings. For a field
+/// whose format the keyed patterns would misread (a manifest, a mount
+/// option list, a proxy line, an `/etc/hosts` line), or which a
+/// dedicated pass has already scrubbed for them. A bearer token is a
+/// whole credential wherever it sits, and its pattern replaces the
+/// token's own bytes only, so the field keeps its syntax. Both kinds of
+/// edit are read off the original text and merged as
+/// [`scan_and_redact_field`] merges them.
+fn redact_urls_and_tokens(
     content: &mut String,
     source_path: &str,
+    registry: &mut CounterRegistry,
+) -> Vec<RedactionFinding> {
+    redact_scrubbed_urls_and_tokens(content, source_path, registry, &[])
+}
+
+/// [`redact_urls_and_tokens`] over a field a dedicated scrubber has
+/// already rewritten earlier in the same pass, writing its user
+/// information placeholder at each of `written`, which the URL maskers
+/// skip ([`url_credential_edits`]).
+fn redact_scrubbed_urls_and_tokens(
+    content: &mut String,
+    source_path: &str,
+    registry: &mut CounterRegistry,
     written: &[Range<usize>],
 ) -> Vec<RedactionFinding> {
-    let (edits, mut findings) = url_credential_edits(content, source_path, written);
+    let (url_edits, mut findings) = url_credential_edits(content, source_path, written);
+    let mut edits = bearer_token_edits(
+        content,
+        source_path,
+        registry,
+        &user_name_ranges(&url_edits),
+    );
+    edits.extend(url_edits);
     if !edits.is_empty() {
         let (text, kept) = apply_payload_edits(content, edits);
         *content = text;
@@ -2862,8 +2922,16 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             // A mount source can be a URL (`https://u:pw@host/share` for
             // davfs, `curlftpfs#ftp://u:pw@host/`), and an option can
             // hold one; the option rule above reads `password=` only.
-            all_findings.extend(redact_url_credentials(&mut entry.device, FSTAB_PATH));
-            all_findings.extend(redact_url_credentials(&mut entry.options, FSTAB_PATH));
+            all_findings.extend(redact_urls_and_tokens(
+                &mut entry.device,
+                FSTAB_PATH,
+                &mut registry,
+            ));
+            all_findings.extend(redact_urls_and_tokens(
+                &mut entry.options,
+                FSTAB_PATH,
+                &mut registry,
+            ));
         }
         // The runtime mount table repeats each source and its options.
         // The `password=` rule runs on its options too: what the table
@@ -2876,8 +2944,16 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 &mount.target,
                 &mut registry,
             ));
-            all_findings.extend(redact_url_credentials(&mut mount.source, MOUNT_TABLE_PATH));
-            all_findings.extend(redact_url_credentials(&mut mount.options, MOUNT_TABLE_PATH));
+            all_findings.extend(redact_urls_and_tokens(
+                &mut mount.source,
+                MOUNT_TABLE_PATH,
+                &mut registry,
+            ));
+            all_findings.extend(redact_urls_and_tokens(
+                &mut mount.options,
+                MOUNT_TABLE_PATH,
+                &mut registry,
+            ));
         }
         for cred in &storage.credential_refs {
             all_findings.push(RedactionFinding {
@@ -2925,7 +3001,11 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // and the line keeps its form.
     if let Some(ref mut network) = snapshot.network {
         for entry in &mut network.proxy {
-            all_findings.extend(redact_url_credentials(&mut entry.line, &entry.source));
+            all_findings.extend(redact_urls_and_tokens(
+                &mut entry.line,
+                &entry.source,
+                &mut registry,
+            ));
         }
 
         // A zone file's whole XML, a second copy of what the config pass
@@ -2938,16 +3018,20 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 &mut registry,
             ));
             for rule in &mut zone.rich_rules {
-                all_findings.extend(redact_url_credentials(rule, &zone.path));
+                all_findings.extend(redact_urls_and_tokens(rule, &zone.path, &mut registry));
             }
         }
         // A direct rule's arguments can carry a `--comment`.
         for rule in &mut network.firewall_direct_rules {
-            all_findings.extend(redact_url_credentials(&mut rule.args, FIREWALL_DIRECT_PATH));
+            all_findings.extend(redact_urls_and_tokens(
+                &mut rule.args,
+                FIREWALL_DIRECT_PATH,
+                &mut registry,
+            ));
         }
         // An `/etc/hosts` line can end in a comment.
         for line in &mut network.hosts_additions {
-            all_findings.extend(redact_url_credentials(line, HOSTS_PATH));
+            all_findings.extend(redact_urls_and_tokens(line, HOSTS_PATH, &mut registry));
         }
     }
 
@@ -3187,10 +3271,13 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // read their keys only, and a direct dependency
                 // (`widget @ https://u:pw@host/w.whl`,
                 // `"git+https://u:pw@host/w.git"`) is under none of them.
-                // What they wrote is theirs, already reported.
-                all_findings.extend(redact_scrubbed_url_credentials(
+                // What they wrote is theirs, already reported. A bearer
+                // token under any key (`"github_pat": "ghp_..."`, an npm
+                // script's flag) is replaced in place too.
+                all_findings.extend(redact_scrubbed_urls_and_tokens(
                     content,
                     &manifest_path,
+                    &mut registry,
                     &outcome.written,
                 ));
             }
@@ -3198,7 +3285,11 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             // A dependency's version is the spec as written, which can be
             // a URL (`"widget": "git+https://u:pw@host/w.git"`).
             for package in &mut item.packages {
-                all_findings.extend(redact_url_credentials(&mut package.version, &item.path));
+                all_findings.extend(redact_urls_and_tokens(
+                    &mut package.version,
+                    &item.path,
+                    &mut registry,
+                ));
             }
 
             // No collector writes this today; if one does, it is file
@@ -3278,8 +3369,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // Local file context rules. A line the parser could not place keeps
     // its raw text, which the Containerfile's FIXME prints, so it takes
     // the content pass. A rule's operands are path expressions and type
-    // names; the URL pass alone covers one that holds a URL, and leaves
-    // a regular expression otherwise untouched.
+    // names; the URL pass covers one that holds a URL or a bearer token,
+    // and leaves a regular expression otherwise untouched.
     if let Some(ref mut selinux) = snapshot.selinux {
         for rule in &mut selinux.fcontext_rules {
             match rule {
@@ -3291,16 +3382,27 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                     ));
                 }
                 FcontextRule::Label { spec, .. } | FcontextRule::Unlabel { spec, .. } => {
-                    all_findings.extend(redact_url_credentials(spec, SELINUX_FCONTEXT_PATH));
+                    all_findings.extend(redact_urls_and_tokens(
+                        spec,
+                        SELINUX_FCONTEXT_PATH,
+                        &mut registry,
+                    ));
                 }
                 FcontextRule::Equivalence {
                     subject,
                     labeled_like,
                     ..
                 } => {
-                    all_findings.extend(redact_url_credentials(subject, SELINUX_FCONTEXT_PATH));
-                    all_findings
-                        .extend(redact_url_credentials(labeled_like, SELINUX_FCONTEXT_PATH));
+                    all_findings.extend(redact_urls_and_tokens(
+                        subject,
+                        SELINUX_FCONTEXT_PATH,
+                        &mut registry,
+                    ));
+                    all_findings.extend(redact_urls_and_tokens(
+                        labeled_like,
+                        SELINUX_FCONTEXT_PATH,
+                        &mut registry,
+                    ));
                 }
             }
         }

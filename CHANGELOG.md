@@ -67,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Generated text drops the em dash**: Containerfile comments, the audit report, the kickstart suggestion, CLI messages and warnings, package labels and refine's screen text now use a colon, comma, parentheses or a new sentence instead. For example, `inspectah build --dry-run` now prints `Dry run, would execute:`.
 
 ### Security
-- **GitHub tokens are redacted under any key**: a GitHub token under a key inspectah did not know, such as `github_pat = ghp_...`, reached the snapshot and the exported config file, and so the image, while `secrets-review.md` listed the file as handled. A token starting `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` or `github_pat_` is now redacted and listed in the review wherever it appears, including comments. Revoke any token an earlier scan exported.
+- **GitHub tokens are redacted under any key**: a GitHub token under a key inspectah did not know, such as `github_pat = ghp_...`, reached the snapshot and the exported config file, and so the image, while `secrets-review.md` listed the file as handled. A token starting `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` or `github_pat_` is now redacted and listed in the review, including in comments, package manifests and `/etc/hosts` lines. Revoke any token an earlier scan exported.
 
 ## [0.9.1-beta.1] - 2026-12-07
 

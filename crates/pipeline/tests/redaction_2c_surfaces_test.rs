@@ -848,3 +848,192 @@ fn test_commented_github_tokens_are_redacted_and_reviewed() {
     let holding = rendered_files_holding(&snapshot, &tokens);
     assert!(holding.is_empty(), "{holding:#?}");
 }
+
+/// GitHub tokens in the fields that take the URL pass instead of the
+/// pattern pass, each a format redaction would misread or has already
+/// scrubbed for keyed patterns: a package manifest under a key no
+/// scrubber reads and in an npm script, an `/etc/hosts` comment, a proxy
+/// line, firewall rules, mount sources and options, a dependency version
+/// and SELinux file context operands. Each token is replaced in place
+/// with a finding at its field's path, and no rendered file carries it.
+#[test]
+fn test_github_tokens_in_url_pass_fields_are_redacted_everywhere() {
+    use inspectah_core::types::network::{
+        FirewallDirectRule, FirewallZone, NetworkSection, ProxyEntry,
+    };
+    use inspectah_core::types::nonrpm::LanguagePackage;
+    use inspectah_core::types::redaction::FindingKind;
+    use inspectah_core::types::selinux::{
+        FcontextFileType, FcontextRule, SelinuxContext, SelinuxSection,
+    };
+    use inspectah_core::types::storage::{FstabEntry, MountPoint, StorageSection};
+
+    let manifest_key = github_fake("MANIFESTKEY");
+    let manifest_script = github_fake("MANIFESTSCRIPT");
+    let hosts = github_fake("HOSTS");
+    let proxy = github_fake("PROXY");
+    let rich_rule = github_fake("RICHRULE");
+    let direct_rule = github_fake("DIRECTRULE");
+    let fstab_device = github_fake("FSTABDEVICE");
+    let fstab_options = github_fake("FSTABOPTIONS");
+    let mount_source = github_fake("MOUNTSOURCE");
+    let mount_options = github_fake("MOUNTOPTIONS");
+    let version = github_fake("PKGVERSION");
+    let fc_spec = github_fake("FCSPEC");
+    let fc_subject = github_fake("FCSUBJECT");
+    let fc_labeled_like = github_fake("FCLABELEDLIKE");
+
+    let mut snapshot = InspectionSnapshot::new();
+    let package_json = format!(
+        "{{\n  \"name\": \"webapp\",\n  \"config\": {{\n    \"github_pat\": \"{manifest_key}\"\n  }},\n  \
+         \"scripts\": {{\n    \"fetch\": \"gh-fetch --auth {manifest_script} --all\"\n  }}\n}}\n"
+    );
+    snapshot.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![NonRpmItem {
+            path: "opt/webapp".into(),
+            name: "webapp".into(),
+            method: inspectah_core::util::METHOD_NPM_LOCKFILE.into(),
+            packages: vec![LanguagePackage {
+                name: "widget".into(),
+                version: format!("github:corp/widget#{version}"),
+                pinned: false,
+            }],
+            manifest_files: [("package.json".to_string(), package_json)].into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snapshot.network = Some(NetworkSection {
+        hosts_additions: vec![format!("10.0.0.5 db.internal # deploy {hosts}")],
+        proxy: vec![ProxyEntry {
+            source: "etc/environment".into(),
+            line: format!("https_proxy=https://proxy.example:3128/?auth={proxy}"),
+        }],
+        firewall_zones: vec![FirewallZone {
+            path: "/etc/firewalld/zones/corp.xml".into(),
+            name: "corp".into(),
+            content: "<zone>\n</zone>\n".into(),
+            rich_rules: vec![format!(
+                "rule family=\"ipv4\" log prefix=\"{rich_rule}\" accept"
+            )],
+            ..Default::default()
+        }],
+        firewall_direct_rules: vec![FirewallDirectRule {
+            ipv: "ipv4".into(),
+            table: "filter".into(),
+            chain: "INPUT".into(),
+            priority: "0".into(),
+            args: format!("-p tcp -m comment --comment {direct_rule} -j ACCEPT"),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snapshot.storage = Some(StorageSection {
+        fstab_entries: vec![FstabEntry {
+            device: format!("https://files.example/share?auth={fstab_device}"),
+            mount_point: "/srv/webdav".into(),
+            fstype: "davfs".into(),
+            options: format!("_netdev,token_file={fstab_options}"),
+            ..Default::default()
+        }],
+        mount_points: vec![MountPoint {
+            target: "/srv/webdav".into(),
+            source: format!("https://files.example/share?auth={mount_source}"),
+            fstype: "fuse".into(),
+            options: format!("rw,token_file={mount_options}"),
+        }],
+        ..Default::default()
+    });
+    let context = SelinuxContext {
+        user: "system_u".into(),
+        role: "object_r".into(),
+        type_: "httpd_sys_content_t".into(),
+        level: Some("s0".into()),
+    };
+    snapshot.selinux = Some(SelinuxSection {
+        fcontext_rules: vec![
+            FcontextRule::Label {
+                spec: format!("/srv/{fc_spec}(/.*)?"),
+                file_type: FcontextFileType::All,
+                context,
+                disposition: Disposition::included(),
+                aggregate: None,
+                values: None,
+            },
+            FcontextRule::Equivalence {
+                subject: format!("/srv/{fc_subject}"),
+                labeled_like: format!("/var/{fc_labeled_like}"),
+                disposition: Disposition::included(),
+                aggregate: None,
+                values: None,
+            },
+        ],
+        ..Default::default()
+    });
+
+    let tokens = [
+        manifest_key,
+        manifest_script,
+        hosts,
+        proxy,
+        rich_rule,
+        direct_rule,
+        fstab_device,
+        fstab_options,
+        mount_source,
+        mount_options,
+        version,
+        fc_spec,
+        fc_subject,
+        fc_labeled_like,
+    ];
+    let before = serde_json::to_string(&snapshot).unwrap();
+    for token in &tokens {
+        assert!(before.contains(token.as_str()), "never planted {token}");
+    }
+
+    redact(&mut snapshot, &RedactOptions::default());
+
+    // (finding path, GitHub token findings there)
+    let expected: &[(&str, usize)] = &[
+        ("opt/webapp/package.json", 2),
+        ("/etc/hosts", 1),
+        ("etc/environment", 1),
+        ("/etc/firewalld/zones/corp.xml", 1),
+        ("/etc/firewalld/direct.xml", 1),
+        ("/etc/fstab", 2),
+        ("/proc/self/mountinfo", 2),
+        ("opt/webapp", 1),
+        ("selinux:local file contexts", 3),
+    ];
+    for (path, count) in expected {
+        let found = snapshot
+            .redactions
+            .iter()
+            .filter(|f| {
+                f.path == *path
+                    && f.source == "pattern"
+                    && f.finding_kind == Some(FindingKind::GenericCredential)
+            })
+            .count();
+        assert_eq!(found, *count, "{path}: {:#?}", snapshot.redactions);
+    }
+    let hosts_line = &snapshot.network.as_ref().unwrap().hosts_additions[0];
+    assert_eq!(
+        hosts_line,
+        "10.0.0.5 db.internal # deploy REDACTED_GENERICCREDENTIAL_1"
+    );
+    let manifest =
+        &snapshot.non_rpm_software.as_ref().unwrap().items[0].manifest_files["package.json"];
+    assert!(
+        serde_json::from_str::<serde_json::Value>(manifest).is_ok(),
+        "the manifest is still JSON: {manifest}"
+    );
+
+    let json = serde_json::to_string(&snapshot).unwrap();
+    for token in &tokens {
+        assert!(!json.contains(token.as_str()), "{token} in the snapshot");
+    }
+    let holding = rendered_files_holding(&snapshot, &tokens);
+    assert!(holding.is_empty(), "{holding:#?}");
+}

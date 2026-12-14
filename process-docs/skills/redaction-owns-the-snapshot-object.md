@@ -67,11 +67,20 @@ credential edits (`url_credential_edits`), both read off the original
 text and merged by `apply_payload_edits`, as `redact_snapshot_text` does
 for `.env` and compose files. A field the pattern pass would misread,
 or that a dedicated pass has already scrubbed for patterns, takes the
-URL pass alone (`redact_url_credentials`): mount sources and options,
-Flatpak remote URLs, proxy lines, manifests after their key scrubbers,
-dependency versions, firewall rich and direct rules, `/etc/hosts` lines,
-sudoers rules and SELinux file context operands (an unplaced
-`file_contexts.local` line takes the content pass). The kernel command line finds URL credentials per
+URL pass (`redact_urls_and_tokens`): the URL maskers plus the bearer
+token patterns (`Reach::AnyHostText`), which replace a token's own bytes
+and so keep any syntax. That covers mount sources and options, proxy
+lines, manifests after their key scrubbers, dependency versions,
+firewall rich and direct rules, `/etc/hosts` lines and SELinux file
+context operands (an unplaced `file_contexts.local` line takes the
+content pass). With the maskers alone, a `"github_pat": "ghp_..."` in a
+`package.json` and a token in an `/etc/hosts` comment shipped, the
+second printed into the Containerfile. Two fields take the maskers
+alone (`redact_url_credentials`): a sudoers rule, after the whole
+pattern pass, and a Flatpak remote URL, whose provisioning service
+turns a masked URL into a FIXME but would run a URL holding a pattern
+token, so a GitHub token there still ships until that service refuses
+one. The kernel command line finds URL credentials per
 argument (`url_credentials_in_line` in `kernel_cmdline_matches`), so the
 argument's whole value is replaced and the kargs writer leaves it out,
 and a sysctl runtime value holding one is removed. Each of these once
