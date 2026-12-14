@@ -277,9 +277,12 @@ along with anything else under it by path component. The "not copied"
 FIXMEs read the same decision (`unmanaged::is_copied`), so a FIXME is
 emitted only for a path no successful `COPY` carries, nested files,
 directories and symlinks under a carried ancestor included. The `ln`
-lines read it too: a symlink a `COPY` carries gets no `ln` line, since
-the `COPY` already recreates it with its recorded target, and every `ln`
-the renderer emits is `ln -sfn`. The recorded target is the walk's
+lines read it too: a symlink a directory `COPY` carries gets no `ln`
+line, since no tree stages it for the `COPY`: it is a member of
+`unmanaged-links.tar`, which the section's `ADD unmanaged-links.tar /`
+unpacks after its `COPY` and `ln` lines, with its recorded target byte
+for byte (skill `archive-extraction-confinement`). Every `ln` the
+renderer emits is `ln -sfn`. The recorded target is the walk's
 `readlink`, or, when that came back empty, the bundler's own `read_link`
 of the link, which the bundler writes back to `link_target` after
 `screen_link_target` and before `render_all`. The scan export renders

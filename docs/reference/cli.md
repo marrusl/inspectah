@@ -319,9 +319,11 @@ Usage: inspectah build [OPTIONS] --tag <TAG> <TARBALL> [-- <PODMAN_ARGS>...]
    cache directory when `--keep-context` is set). Each directory gets the mode
    its tarball entry records, applied after every entry is extracted, so a
    restrictive directory still receives its files.
-2. **Validate**: confirms the tarball contains a `Containerfile` and checks
-   archive safety (rejects path traversal, symlink escapes, hardlinks, and
-   device nodes).
+2. **Validate**: checks every entry by the same rules `inspectah refine`
+   and `inspectah aggregate` use, before any podman command is built:
+   refuses path traversal, symbolic links outside `base-links/`, hard
+   links, device nodes, sparse files and a tarball over the read limits.
+   Then confirms the tarball contains a `Containerfile`.
 3. **Detect RHEL pass-through**: if building on a subscribed RHEL host,
    uses the host's ambient subscription. If not (macOS, Fedora, CI), falls
    back to subscription material from the tarball's `subscription/` directory.

@@ -546,10 +546,13 @@ picks it up through the same module.
   snapshot that carries include edits refine would reverse is not an
   untouched-export parity case (backlog item
   `inspectah-scan-tarball-and-refine-export-disagree-on-defaults`).
-- `inspectah build`'s extractor refuses an unmanaged link whose target is
-  absolute or holds `..` (backlog item
-  `inspectah-build-rejects-tarballs-with-unmanaged-symlinks`); extract an
-  export without links.
+- `inspectah build` extracts through the shared reader
+  (`build::extract_context`), so an export holding links extracts like
+  any other: a link a directory `COPY` carries travels in
+  `unmanaged-links.tar` beside the Containerfile, any other unmanaged
+  link is its `ln -sfn` line, and only `base-links/` holds link members,
+  whose targets, absolute or climbing with `..`, are not refused (skill
+  `archive-extraction-confinement`).
 - An aggregate's paths carry the merged ownership (below), so the
   `aggregate` snapshot reaches a recorded path's cause, as T37's
   excluded local user does.
