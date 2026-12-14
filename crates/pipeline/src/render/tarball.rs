@@ -159,8 +159,8 @@ struct Planned {
     rel: String,
     arcname: String,
     meta: std::fs::Metadata,
-    /// The body size of each GNU long-name and long-link record
-    /// `tar::Builder` writes before it, in the order written.
+    /// The body size of each GNU long-link and long-name record written
+    /// before it, in the order written.
     extensions: Vec<u64>,
 }
 
@@ -171,9 +171,9 @@ impl Planned {
     }
 }
 
-/// The NUL `tar::Builder` writes after the name or target in a GNU
-/// long-name or long-link body, and counts in its size (`prepare_header`'s
-/// `size + 1`).
+/// The NUL written after the name or target in a GNU long-name or
+/// long-link body and counted in its size, as GNU tar writes it
+/// (`tar::Builder`'s `prepare_header` `size + 1`, and [`append_symlink`]).
 const TERMINATING_NUL: u64 = 1;
 
 /// A directory member's name: `arcname` with one trailing `/`.
@@ -185,25 +185,86 @@ fn directory_member_name(arcname: &str) -> String {
     }
 }
 
-/// The GNU extension records `tar::Builder` writes before one member
-/// named `arcname` (a directory's with its trailing `/`), and for a link,
-/// `target`, by body size: a long-name record when the name does not fit
-/// the header, then a long-link record when the target does not, each
-/// holding the name or target and a [`TERMINATING_NUL`]. Each test is the
-/// one the builder makes (`prepare_header_path`, `prepare_header_link`):
-/// the header's own setter failing.
+/// The GNU extension records written before one member named `arcname`
+/// (a directory's with its trailing `/`), and for a link, `target`, by
+/// body size: a long-link record when the target's bytes do not fit the
+/// header ([`append_symlink`]), then a long-name record when the name
+/// does not (`tar::Builder`'s `prepare_header_path`: the header's own
+/// setter failing), each holding the target or name and a
+/// [`TERMINATING_NUL`].
 fn extension_bodies(arcname: &str, target: Option<&Path>) -> Vec<u64> {
     let body = |bytes: &[u8]| bytes.len() as u64 + TERMINATING_NUL;
     let mut bodies = Vec::new();
-    if Header::new_gnu().set_path(arcname).is_err() {
-        bodies.push(body(arcname.as_bytes()));
-    }
     if let Some(t) = target
-        && Header::new_gnu().set_link_name(t).is_err()
+        && needs_long_link(t.as_os_str().as_bytes())
     {
         bodies.push(body(t.as_os_str().as_bytes()));
     }
+    if Header::new_gnu().set_path(arcname).is_err() {
+        bodies.push(body(arcname.as_bytes()));
+    }
     bodies
+}
+
+/// The bytes a tar header's link-name field holds.
+const LINK_NAME_FIELD: usize = 100;
+
+/// The name GNU tar gives its long-name and long-link records.
+const GNU_LONG_LINK_NAME: &[u8] = b"././@LongLink";
+
+/// The mode GNU tar and `tar::Builder` give a long-link record's own
+/// header; its owner and mtime are 0.
+const GNU_LONG_LINK_MODE: u32 = 0o644;
+
+/// Whether a link target's bytes need a GNU long-link record: they do not
+/// fit the header's link-name field.
+fn needs_long_link(target: &[u8]) -> bool {
+    target.len() > LINK_NAME_FIELD
+}
+
+/// Append a symlink member named `name` whose target is `target`'s bytes
+/// exactly as given, with `header`'s other fields as the caller set them.
+/// A target longer than the header's link-name field goes in a GNU
+/// long-link record written first, as GNU tar orders it, and a long name
+/// in a long-name record after it.
+///
+/// Works around `tar::Builder::append_link` and `Header::set_link_name`,
+/// which rebuild a short target from its path components: `file/.`
+/// becomes `file`, which can turn a dangling link into a working one, and
+/// `//` collapses, so the archive would disagree with the snapshot. See
+/// <https://github.com/composefs/tar-rs/issues/263>.
+pub(crate) fn append_symlink<W: std::io::Write>(
+    tar: &mut tar::Builder<W>,
+    header: &mut Header,
+    name: &str,
+    target: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Read as _;
+    if target.contains(&0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a link target cannot hold a NUL byte",
+        ));
+    }
+    header.set_entry_type(tar::EntryType::Symlink);
+    header.set_size(0);
+    if needs_long_link(target) {
+        let mut record = Header::new_gnu();
+        record.as_old_mut().name[..GNU_LONG_LINK_NAME.len()].copy_from_slice(GNU_LONG_LINK_NAME);
+        record.set_mode(GNU_LONG_LINK_MODE);
+        record.set_uid(0);
+        record.set_gid(0);
+        record.set_mtime(0);
+        record.set_size(target.len() as u64 + TERMINATING_NUL);
+        record.set_entry_type(tar::EntryType::GNULongLink);
+        record.set_cksum();
+        tar.append(&record, target.chain(&[0][..]))?;
+        // The header keeps the target's first bytes, as GNU tar writes it.
+        header.set_link_name_literal(&target[..LINK_NAME_FIELD])?;
+    } else {
+        header.set_link_name_literal(target)?;
+    }
+    tar.append_data(header, name, std::io::empty())
 }
 
 /// Create a gzipped tarball from source_dir with entries under prefix/.
@@ -424,10 +485,7 @@ fn append_member<W: std::io::Write>(
         tar.append_data(&mut header, &dir_name, &[][..])?;
     } else if meta.file_type().is_symlink() {
         let target = std::fs::read_link(path)?;
-        header.set_entry_type(tar::EntryType::Symlink);
-        header.set_size(0);
-        header.set_cksum();
-        tar.append_link(&mut header, arcname, &target)?;
+        append_symlink(tar, &mut header, arcname, target.as_os_str().as_bytes())?;
     } else {
         header.set_entry_type(tar::EntryType::Regular);
         let data = read_member(path, meta)?;
@@ -1296,6 +1354,67 @@ mod tests {
                 "{what}: the writer"
             );
         }
+    }
+
+    /// A staged base link's target reaches the tarball, and the reader,
+    /// byte for byte, and the writer counts the long-link record its
+    /// literal bytes need as the reader counts it. Review finding:
+    /// `append_link` normalized targets (`file/.` became `file`, `//`
+    /// collapsed), and the writer sized the record from the normalized
+    /// form.
+    #[test]
+    fn base_link_targets_keep_their_bytes() {
+        let long = "t".repeat(120);
+        let targets = [
+            "file/.".to_string(),
+            "/etc//passwd".to_string(),
+            "dir/".to_string(),
+            format!("/usr/lib64/{long}/."),
+            format!("/usr//lib64/{long}"),
+            format!("/usr/lib64/{long}/"),
+            format!("x{}", "/".repeat(120)),
+        ];
+        let dir = TempDir::new().unwrap();
+        let source = limit_tree(dir.path(), &[]);
+        let links = source.join("base-links");
+        std::fs::create_dir(&links).unwrap();
+        for (i, target) in targets.iter().enumerate() {
+            std::os::unix::fs::symlink(target, links.join(format!("l{i}"))).unwrap();
+        }
+        let tarball = dir.path().join("out.tar.gz");
+        create_tarball(&source, &tarball, "host", &ArchiveLimits::SCAN).unwrap();
+        let mut held = Vec::new();
+        read_archive(&tarball, &ArchiveLimits::SCAN, |m| {
+            if let crate::archive::Member::Symlink { target, .. } = m {
+                let bytes = target.as_os_str().as_bytes().to_vec();
+                held.push(String::from_utf8(bytes).expect("a UTF-8 target"));
+            }
+            Ok::<(), ArchiveError>(())
+        })
+        .expect("the tarball passes the reader");
+        assert_eq!(held, targets, "each target as the staged link holds it");
+        std::fs::remove_file(&tarball).unwrap();
+
+        // Records: `host/`, `base-links/`, each link with a long-link
+        // record for the four whose literal target exceeds the header
+        // field, and the snapshot. At that count both sides accept; one
+        // less, the writer refuses as the reader would.
+        let records = 2 + targets.len() as u32 + 4 + 1;
+        let at = |members| ArchiveLimits {
+            members,
+            ..ArchiveLimits::SCAN
+        };
+        create_tarball(&source, &tarball, "host", &at(records)).expect("exactly the member count");
+        read_archive(&tarball, &at(records), |_| Ok::<(), ArchiveError>(()))
+            .expect("the reader accepts it");
+        let elsewhere = dir.path().join("refused.tar.gz");
+        assert!(
+            matches!(
+                create_tarball(&source, &elsewhere, "host", &at(records - 1)),
+                Err(PackError::Limit { .. })
+            ),
+            "one record short, the writer refuses"
+        );
     }
 
     #[test]

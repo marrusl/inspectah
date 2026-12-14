@@ -119,9 +119,10 @@ no link crosses the share as a link; a probe that `ADD`ed a tar of dangling
 links kept every one. Do not go back to staging links for a `COPY`.
 
 **The archive must be deterministic and agree with the reader.** Every
-header field comes from the snapshot: GNU headers through `append_link`
-(long names and long targets get long-name and long-link records, which
-count as members toward the limits like any record), uid and gid 0 with
+header field comes from the snapshot: GNU headers through
+`tarball::append_symlink` (long names and long targets get long-name and
+long-link records, which count as members toward the limits like any
+record), uid and gid 0 with
 empty user and group names (`ADD` keeps the header owner and ignores
 `--chown` for an extracted archive, buildah `add.go` and `copier`, so the
 header owner must be the owner `COPY` gives), mode `0o777`, mtime the
@@ -133,6 +134,26 @@ gives it, absolute or relative, climbing with `..`; refusing those would
 fail every export from a host with a link below a base link. Nothing in the
 extraction writes through a link, and the packer (`render/tarball.rs`)
 stores a link with `read_link` rather than following it.
+
+**Write link targets with `append_symlink`, never `append_link`.** The
+`tar` crate's `Builder::append_link` and `Header::set_link_name` (0.4.45)
+rebuild a target that fits the header from its path components: `file/.`
+becomes `file`, which can turn a dangling link into a working link to a
+regular file, `a/./b` becomes `a/b` and `//` collapses. A target too long
+for the header goes into a long-link record as-is, so the same flaw hid in
+short targets only, and the decision whether a record is needed was made on
+the normalized length. `render::tarball::append_symlink` writes the bytes
+as given: `set_link_name_literal` when they fit the 100-byte field, else a
+GNU long-link record (`././@LongLink`, mode 0644, uid, gid and mtime 0,
+size the target plus its NUL) written before the member and its long-name
+record, as GNU tar orders them, with the header keeping the first 100
+bytes. `extension_bodies` counts the record on the literal length, so the
+writer's member count and size checks still agree with the reader.
+Both the links archive and the packer's `base-links/` members go through
+it. `links_tar_keeps_targets_byte_for_byte` and
+`base_link_targets_keep_their_bytes` hold short and long targets with `/.`,
+`//` and a trailing `/`, and one whose literal bytes need the record though
+its normalized form would fit.
 
 ## The shared limits
 
@@ -146,9 +167,10 @@ reader refuses.
 
 A member, for the count, is every tar record: a skipped macOS member, and
 each GNU long-name, long-link and PAX record, as well as each member they
-describe. The writer counts the records `tar::Builder` adds with the
-builder's own test (`Header::set_path` or `set_link_name` failing on a
-fresh GNU header), so the two count alike and name the same place: a
+describe. The writer counts a long-name record with `tar::Builder`'s own
+test (`Header::set_path` failing on a fresh GNU header) and a long-link
+record with `append_symlink`'s (the literal target over 100 bytes), so the
+two count alike and name the same place: a
 member's header when it is the one too many, `HeaderAfter` the member
 before it when its extension record is.
 

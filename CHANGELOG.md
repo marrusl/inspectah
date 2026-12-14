@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Refine accepts RPM uploads of up to 256 MiB**: down from 500 MiB, so a refined export that carries the RPM always loads back.
 
 ### Fixed
+- **A symlink's target is exported exactly as the host holds it**: a scan, aggregate or refine export shortened some symlink targets, so `file/.` became `file` and `//` became `/`, which could turn a broken link into a working one in the image. Every target is now kept byte for byte.
 - **`inspectah build` builds a scan that holds symlinks**: build refused a scan tarball holding a symlink with an absolute or `..` target as a `symlink escape`, and a file name containing `..` as path traversal. It now extracts every tarball refine and aggregate accept, within the same read limits.
 - **A tarball repacked with macOS `tar` loads in refine**: the `._` and `.DS_Store` members macOS adds beside the top directory are skipped.
 - **Refine reports a corrupt or truncated tarball as refused**: a tarball with corrupt gzip data, a cut-off member or a bad header now answers 400 naming the problem, instead of a server error. This holds when the tarball is loaded and when an export reads its payloads from it.

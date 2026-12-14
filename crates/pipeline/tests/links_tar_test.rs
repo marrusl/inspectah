@@ -285,3 +285,68 @@ fn no_carried_links_no_files() {
         assert!(!dir.path().join(UNMANAGED_LINKS_LIST).exists());
     }
 }
+
+/// Host targets the tar crate's path setters would rewrite: a `.`
+/// component, a doubled separator and a trailing `/`, short enough for
+/// the header and long enough for a GNU long-link record, and one whose
+/// literal bytes need the record though its normalized form would fit.
+fn unnormalized_targets() -> Vec<String> {
+    let long = "t".repeat(120);
+    vec![
+        "file/.".into(),
+        "/etc//passwd".into(),
+        "dir/".into(),
+        "a/./b".into(),
+        format!("/usr/lib64/{long}/."),
+        format!("/usr//lib64/{long}"),
+        format!("/usr/lib64/{long}/"),
+        format!("x{}", "/".repeat(120)),
+    ]
+}
+
+/// Every carried link's target reaches the archive, and so the
+/// extracted link, byte for byte as the snapshot holds it, and the
+/// listing names that same target. Review finding: `append_link`
+/// normalized targets, so `file/.` (a dangling link when `file` is a
+/// regular file) became a working link to `file`, and `//` collapsed.
+#[test]
+fn links_tar_keeps_targets_byte_for_byte() {
+    let mut items = vec![file("/opt/myapp/a.conf"), file("/opt/myapp/b.conf")];
+    let targets = unnormalized_targets();
+    for (i, target) in targets.iter().enumerate() {
+        items.push(link(&format!("/opt/myapp/l{i}"), target, 1_700_000_200));
+    }
+    let snap = snapshot(items, &[]);
+    let (dir, count) = write(&snap);
+    assert_eq!(count, targets.len());
+
+    let mut archive =
+        tar::Archive::new(std::fs::File::open(tar_path(dir.path())).expect("the archive opens"));
+    let mut held = Vec::new();
+    for entry in archive.entries().expect("entries") {
+        let entry = entry.expect("an entry");
+        let bytes = entry.link_name_bytes().expect("a target").into_owned();
+        held.push(String::from_utf8(bytes).expect("a UTF-8 target"));
+    }
+    assert_eq!(held, targets, "the archive holds each target as-is");
+
+    let root = tempfile::tempdir().unwrap();
+    tar::Archive::new(std::fs::File::open(tar_path(dir.path())).unwrap())
+        .unpack(root.path())
+        .expect("the archive unpacks");
+    let list = std::fs::read_to_string(dir.path().join(UNMANAGED_LINKS_LIST)).unwrap();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines.len(), targets.len(), "{list}");
+    for (i, target) in targets.iter().enumerate() {
+        let extracted = std::fs::read_link(root.path().join(format!("opt/myapp/l{i}"))).unwrap();
+        assert_eq!(
+            std::os::unix::ffi::OsStrExt::as_bytes(extracted.as_os_str()),
+            target.as_bytes(),
+            "the extracted l{i}"
+        );
+        assert_eq!(
+            lines[i],
+            format!("/opt/myapp/l{i} -> {}", target.escape_debug())
+        );
+    }
+}

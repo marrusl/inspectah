@@ -13,6 +13,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderError;
 use inspectah_core::types::nonrpm::UnmanagedFile;
 
+use super::tarball::append_symlink;
 use super::unmanaged::carried_unmanaged_links;
 
 /// The archive's name beside the Containerfile.
@@ -39,10 +40,12 @@ const LINK_MODE: u32 = 0o777;
 /// unpacking it changes no directory a `COPY` or the base image made.
 /// Each entry is the image path without its leading `/`, sorted by path
 /// bytes, with GNU headers (long names and long targets get GNU
-/// long-name and long-link records), uid and gid 0 with no user or group
-/// name (the owner `COPY` gives every unmanaged path; `ADD` keeps the
-/// header owner and the ownership section's `chown -h` runs after it),
-/// mode 0777, and the link's own mtime as the walk recorded it. Every
+/// long-name and long-link records), each target exactly as the snapshot
+/// holds it, never normalized (`file/.` stays `file/.`), uid and gid 0
+/// with no user or group name (the owner `COPY` gives every unmanaged
+/// path; `ADD` keeps the header owner and the ownership section's
+/// `chown -h` runs after it), mode 0777, and the link's own mtime as the
+/// walk recorded it. Every
 /// field comes from the snapshot, so one snapshot gives the same bytes
 /// on any machine at any time.
 ///
@@ -61,20 +64,18 @@ pub fn write_unmanaged_links(snap: &InspectionSnapshot, out: &Path) -> Result<us
     for link in &links {
         let rel = image_rel(link);
         let mut header = tar::Header::new_gnu();
-        header.set_entry_type(tar::EntryType::Symlink);
         header.set_uid(0);
         header.set_gid(0);
         header.set_mode(LINK_MODE);
         header.set_mtime(link.provenance.last_modified);
-        header.set_size(0);
-        builder
-            .append_link(&mut header, rel, &link.link_target)
-            .map_err(|e| {
+        append_symlink(&mut builder, &mut header, rel, link.link_target.as_bytes()).map_err(
+            |e| {
                 RenderError::Failed(format!(
                     "cannot add the unmanaged link {} to {UNMANAGED_LINKS_TAR}: {e}",
                     escaped(&link.path)
                 ))
-            })?;
+            },
+        )?;
         list.push_str(&format!(
             "/{} -> {}\n",
             escaped(rel),
