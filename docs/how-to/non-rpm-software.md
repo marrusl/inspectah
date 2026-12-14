@@ -122,10 +122,13 @@ out:
 *Sample output from a RHEL 9.8 test host. Command: `sudo inspectah scan
 --scan-path /apps/reporting`. Lines 105 to 108 of the Containerfile.*
 
-Check the package list before you uncomment it. In this sample the list
-includes the virtual environment's own tooling (`pip` and `setuptools`)
-pinned at the versions that environment carries, which you may not want
-in the image.
+This sample was captured before inspectah left the environment's own
+`pip` off the line, so it still shows `pip==21.3.1`. A scan today omits
+it, since every new virtual environment brings its own pip. `setuptools`
+and `wheel` stay on the line, pinned like any other package: a virtual
+environment on Python 3.12 or later, as on RHEL 10, does not install
+them, and the application may need them. Check the package list before
+you uncomment it.
 
 npm and gem environments follow the same pattern with their respective
 install commands (`npm ci`, `bundle install`). For npm global packages,

@@ -433,8 +433,8 @@ element, `element_end` walks to its end-of-contents octets inside the
 prefix with a depth counter: no stack, no recursion, at least two bytes
 forward a step. It reads only headers and the small INTEGER and OID
 values and never allocates from a declared length; a cut-off key whose
-identifying headers were read is still a key. `Pkcs12Archive` is the only member in
-`MachineStateMember::BY_CONTENT_ONLY`: no path rule names it, and
+identifying headers were read is still a key. `Pkcs12Archive` and `JavaKeystore` are the members in
+`MachineStateMember::BY_CONTENT_ONLY`: no path rule names either, and
 `every_member_is_the_target_of_a_rule` exempts exactly that list. The
 fixtures are in `crates/core/testdata/der-credentials/`, generated with
 OpenSSL as its README records; tests reference them by literal
