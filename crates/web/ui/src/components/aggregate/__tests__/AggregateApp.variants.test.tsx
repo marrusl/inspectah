@@ -376,6 +376,55 @@ describe("the fleet kernel argument editor (kernel argument rows spec § 7, Flee
     expect(screen.getByTestId("aggregate-sidebar")).toBeInTheDocument();
   });
 
+  it("ends a refused edit and its draft once another value is chosen, mounted and after reopening", async () => {
+    const hugepages = recordedRow(kernelArgumentsView, "system_tuning", "hugepages");
+    const other = hugepages.variants!.options.find((o) => o.value === "hugepages=4 hugepages=1500")!;
+    // The view after choosing `hugepages=4 hugepages=1500`.
+    const chosen = structuredClone(kernelArgumentsView);
+    const chosenRow = rowsOf(chosen.sections.find((s) => s.id === "system_tuning")!).find(
+      (r) => r.item_id.kind === "KernelArgument" && r.item_id.key.name === "hugepages",
+    )!;
+    chosenRow.variants!.selected = other.hash;
+    for (const o of chosenRow.variants!.options) o.selected = o.hash === other.hash;
+
+    vi.mocked(applyOp).mockRejectedValueOnce(recordedRefusal(namesDifferJson));
+    await openSystemTuning(kernelArgumentsView);
+    await expandRow("hugepages");
+    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    const field = screen.getByRole("textbox", { name: "New hugepages value" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "nosmt{Enter}");
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+
+    mockFetchAggregateView.mockResolvedValue(structuredClone(chosen));
+    const values = screen.getByRole("radiogroup", { name: "hugepages value" });
+    await userEvent.click(within(values).getByRole("radio", { name: /^hugepages=4 hugepages=1500/ }));
+    expect(applyOp).toHaveBeenLastCalledWith({
+      op: "SelectVariant",
+      target: { item_id: hugepages.item_id, target: other.hash, acknowledged: false },
+    });
+    await waitFor(() =>
+      expect(within(values).getByRole("radio", { name: /^hugepages=4 hugepages=1500/ })).toBeChecked(),
+    );
+    // The open editor follows the new selection, with no refusal.
+    await waitFor(() => expect(field).toHaveValue("hugepages=4 hugepages=1500"));
+    expect(field).not.toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.queryByText("Type only hugepages, once or more, as a kernel command line writes it."),
+    ).toBeNull();
+
+    // Collapsed and reopened, the row's editor does not bring the refused
+    // draft back.
+    await expandRow("hugepages");
+    expect(screen.queryByTestId("variant-view")).toBeNull();
+    await expandRow("hugepages");
+    expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    const reopened = screen.getByRole("textbox", { name: "New hugepages value" });
+    expect(reopened).toHaveValue("hugepages=4 hugepages=1500");
+    expect(reopened).not.toHaveAttribute("aria-invalid", "true");
+  });
+
   it("shows a refused discard in the row's editor, the typed value still selected and in the field", async () => {
     vi.mocked(applyOp).mockRejectedValueOnce(recordedRefusal(discardRefusedJson));
     await openSystemTuning(optTypedView);

@@ -359,6 +359,7 @@ export function AggregateApp({
     clear: clearKernelEditFailure,
     clearAll: clearKernelEditFailures,
     retain: retainKernelEditFailures,
+    end: endKernelEditFailures,
   } = kernelEditFailures;
   const [kernelSentDrafts, setKernelSentDrafts] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
@@ -385,16 +386,29 @@ export function AggregateApp({
     clearKernelEditFailures();
     redoOp();
   }, [redoOp, clearKernelEditFailures]);
-  // A kernel argument's failure ends when its row leaves the view.
+  // A kernel argument's failure ends when its row leaves the view, and
+  // when a view confirms another selection for it: the refused draft and
+  // its refusal described the value that was selected before (spec § 7,
+  // the draft is reset whenever the selection's hash changes).
+  const kernelSelections = useRef(new Map<string, string>());
   useEffect(() => {
     const tuning = view?.sections.find((s) => s.id === "system_tuning");
-    const present = new Set(
+    const selections = new Map(
       (tuning ? sectionRows(tuning) : []).flatMap((row) =>
-        row.item_id.kind === "KernelArgument" ? [row.item_id.key.name] : [],
+        row.item_id.kind === "KernelArgument"
+          ? [[row.item_id.key.name, row.variants?.selected ?? ""] as const]
+          : [],
       ),
     );
-    retainKernelEditFailures(present);
-  }, [view, retainKernelEditFailures]);
+    const previous = kernelSelections.current;
+    kernelSelections.current = selections;
+    retainKernelEditFailures(new Set(selections.keys()));
+    endKernelEditFailures(
+      [...selections].flatMap(([name, hash]) =>
+        previous.has(name) && previous.get(name) !== hash ? [name] : [],
+      ),
+    );
+  }, [view, retainKernelEditFailures, endKernelEditFailures]);
 
   // --- Divergent review tracking (session-layer state) ---
   const [confirmedDivergentIds, setConfirmedDivergentIds] = useState<
