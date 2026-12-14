@@ -287,7 +287,7 @@ describe("useAggregateMutation", () => {
     expect(fetchSpy).toHaveBeenCalledWith("/api/redo", expect.any(Object));
   });
 
-  it("resolves an op to whether the server applied it, and hands a refused op to onError", async () => {
+  it("resolves an op to whether the server applied or refused it, and hands a refused op to onError", async () => {
     // The fleet's refusal of an edit naming another argument, recorded
     // through the router (`kernel_arguments_aggregate_ops`).
     const { _status: status, ...refusal } = namesDifferJson;
@@ -320,11 +320,11 @@ describe("useAggregateMutation", () => {
       },
     };
 
-    let applied: boolean | undefined;
+    let outcome: string | undefined;
     await act(async () => {
-      applied = await result.current.mutate(edit);
+      outcome = await result.current.mutate(edit);
     });
-    expect(applied).toBe(false);
+    expect(outcome).toBe("refused");
     expect(onError).toHaveBeenCalledTimes(1);
     const [err, op] = onError.mock.calls[0];
     expect(op).toBe(edit);
@@ -334,9 +334,67 @@ describe("useAggregateMutation", () => {
 
     refuse = false;
     await act(async () => {
-      applied = await result.current.mutate(edit);
+      outcome = await result.current.mutate(edit);
     });
-    expect(applied).toBe(true);
+    expect(outcome).toBe("applied");
     expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolves an op an earlier failure dropped from the queue as dropped, never sent", async () => {
+    // The first op is held until the second is queued behind it, then
+    // fails: the second never reaches the server.
+    let failFirst: () => void = () => {};
+    const opBodies: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (!url.includes("/api/op")) {
+        return Promise.reject(new Error(`unexpected request to ${url}`));
+      }
+      opBodies.push(JSON.parse(String(init?.body)));
+      return new Promise<Response>((resolve) => {
+        failFirst = () =>
+          resolve({
+            ok: false,
+            status: 500,
+            json: () => Promise.resolve({ error: "server error" }),
+          } as unknown as Response);
+      });
+    });
+    const onError = vi.fn();
+    const { result } = renderHook(() => useAggregateMutation(vi.fn(), onError));
+    const toggle: RefinementOp = {
+      op: "SetInclude",
+      target: {
+        item_id: { kind: "KernelArgument", key: { name: "nosmt" } },
+        include: false,
+      },
+    };
+    const edit: RefinementOp = {
+      op: "EditVariant",
+      target: {
+        item_id: { kind: "KernelArgument", key: { name: "hugepages" } },
+        content: "hugepages=32 hugepages=1500",
+        based_on: null,
+      },
+    };
+
+    let first: Promise<string> | undefined;
+    let second: Promise<string> | undefined;
+    act(() => {
+      first = result.current.mutate(toggle);
+      second = result.current.mutate(edit);
+    });
+    await waitFor(() => expect(opBodies).toHaveLength(1));
+    await act(async () => {
+      failFirst();
+      await first;
+    });
+
+    await expect(first!).resolves.toBe("refused");
+    await expect(second!).resolves.toBe("dropped");
+    expect(opBodies).toEqual([{ kind: "Op", ...toggle }]);
+    // Only the op the server answered is handed to onError.
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][1]).toBe(toggle);
   });
 });

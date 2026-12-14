@@ -291,6 +291,14 @@ describe("the fleet kernel argument editor (kernel argument rows spec § 7, Flee
     await userEvent.click(row);
   }
 
+  /** The fleet row of the kernel argument `name`. */
+  function rowFor(name: string): HTMLElement {
+    return screen.getAllByTestId("aggregate-item-row").find((r) => {
+      const id = JSON.parse(r.dataset.itemId ?? "{}");
+      return id.kind === "KernelArgument" && id.key.name === name;
+    })!;
+  }
+
   /** The editor below the options of the open variant view. */
   function expectEditorBelowOptions(name: string) {
     const view = screen.getByTestId("variant-view");
@@ -392,6 +400,41 @@ describe("the fleet kernel argument editor (kernel argument rows spec § 7, Flee
     expect(within(screen.getByRole("radiogroup", { name: "opt value" })).getByRole("radio", {
       name: /opt=fine/,
     })).toBeChecked();
+  });
+
+  it("keeps the draft of an edit an earlier failure dropped from the queue, for the editor that mounts again", async () => {
+    // nosmt's toggle is held in flight, then fails: the hugepages edit
+    // queued behind it is never sent.
+    let failToggle: (err: Error) => void = () => {};
+    vi.mocked(applyOp).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failToggle = reject;
+        }),
+    );
+    await openSystemTuning(kernelArgumentsView);
+    const sidebar = screen.getByTestId("aggregate-sidebar");
+    await userEvent.click(within(rowFor("nosmt")).getByRole("checkbox"));
+    expect(applyOp).toHaveBeenCalledTimes(1);
+    await expandRow("hugepages");
+    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    const field = screen.getByRole("textbox", { name: "New hugepages value" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "hugepages=32 hugepages=1500{Enter}");
+    expect(applyOp).toHaveBeenCalledTimes(1);
+
+    // The editor unmounts with the section, then the toggle fails.
+    await userEvent.click(within(sidebar).getByText("Configuration Files", { exact: false }));
+    expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull();
+    await act(async () => failToggle(new Error("server error")));
+
+    await userEvent.click(within(sidebar).getByText("System Tuning", { exact: false }));
+    await expandRow("hugepages");
+    const kept = await screen.findByRole("textbox", { name: "New hugepages value" });
+    expect(kept).toHaveValue("hugepages=32 hugepages=1500");
+    // Nothing refused this draft, so the field shows no refusal.
+    expect(kept).not.toHaveAttribute("aria-invalid", "true");
+    expect(applyOp).toHaveBeenCalledTimes(1);
   });
 
   it("keeps any other refusal of a kernel argument row out of its editor", async () => {

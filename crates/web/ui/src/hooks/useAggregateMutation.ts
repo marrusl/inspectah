@@ -3,15 +3,22 @@ import type { RefinementOp, AggregateViewResponse, ItemId } from "../api/types";
 import { applyOp, undo as apiUndo, redo as apiRedo } from "../api/client";
 import { fetchAggregateView } from "../api/aggregate-client";
 
+/**
+ * What became of a queued op: the server applied it, the server refused
+ * it (and `onError` was called with it), or an earlier op's failure
+ * dropped it from the queue before it was sent.
+ */
+export type MutationOutcome = "applied" | "refused" | "dropped";
+
 export interface UseAggregateMutationResult {
   /**
    * Queues `op`. The promise settles once the op and the view refresh
    * after it are done, or the op was dropped by an earlier failure: never
    * rejects, so a caller can hold the op's row as pending until then. It
-   * resolves true when the server applied the op, false when it refused
-   * it or the op was dropped, so an editor knows whether to close.
+   * resolves to the op's outcome, so an editor knows whether to close and
+   * an owner whether a draft it sent was refused or never sent.
    */
-  mutate: (op: RefinementOp) => Promise<boolean>;
+  mutate: (op: RefinementOp) => Promise<MutationOutcome>;
   undo: () => void;
   redo: () => void;
   isPending: boolean;
@@ -24,8 +31,8 @@ type QueueWork =
   { kind: "op"; op: RefinementOp } | { kind: "undo" } | { kind: "redo" };
 
 type QueueEntry = QueueWork & {
-  /** Called once the entry is done or dropped, with whether it was applied. */
-  settle: (applied: boolean) => void;
+  /** Called once the entry is done or dropped, with its outcome. */
+  settle: (outcome: MutationOutcome) => void;
 };
 
 export function useAggregateMutation(
@@ -45,11 +52,11 @@ export function useAggregateMutation(
   const queueRef = useRef<QueueEntry[]>([]);
   const processingRef = useRef(false);
 
-  /** Empties the queue, settling every entry in it. */
+  /** Empties the queue, settling every entry in it as dropped. */
   const dropQueue = useCallback(() => {
     const dropped = queueRef.current;
     queueRef.current = [];
-    for (const entry of dropped) entry.settle(false);
+    for (const entry of dropped) entry.settle("dropped");
   }, []);
 
   const processQueue = useCallback(async () => {
@@ -80,23 +87,25 @@ export function useAggregateMutation(
           const aggregateView = await fetchAggregateView();
           lastConfirmedView.current = aggregateView;
           onViewUpdate(aggregateView);
-          entry.settle(true);
+          entry.settle("applied");
         } catch (refetchErr: unknown) {
           setRefetchError(
             refetchErr instanceof Error
               ? refetchErr.message
               : "View update failed",
           );
-          entry.settle(true);
+          entry.settle("applied");
           dropQueue();
           break;
         }
       } catch (err: unknown) {
+        queueRef.current.shift();
         dropQueue();
         onError(
           err instanceof Error ? err : new Error(String(err)),
           entry.kind === "op" ? entry.op : undefined,
         );
+        entry.settle("refused");
         break;
       }
     }
@@ -106,8 +115,8 @@ export function useAggregateMutation(
   }, [onViewUpdate, onError, onLeftUnchanged, dropQueue]);
 
   const enqueue = useCallback(
-    (work: QueueWork): Promise<boolean> =>
-      new Promise<boolean>((settle) => {
+    (work: QueueWork): Promise<MutationOutcome> =>
+      new Promise<MutationOutcome>((settle) => {
         queueRef.current.push({ ...work, settle });
         processQueue();
       }),

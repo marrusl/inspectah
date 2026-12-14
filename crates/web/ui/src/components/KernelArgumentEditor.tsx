@@ -24,19 +24,20 @@ export interface KernelArgumentEditorProps {
   /** The catalog sentence of the row's last refused edit or discard. */
   failure?: string;
   /**
-   * The draft of the row's edit or discard that is in flight or was
-   * refused, kept by the owner. An editor that mounts while it is set,
+   * The draft of the row's edit or discard that is in flight, was
+   * refused, or was never sent, kept by the owner. An editor that mounts while it is set,
    * after a section switch, opens on it.
    */
   keptDraft?: string;
   /**
    * Send the typed `content` as an edit. Resolves true when the server
-   * applied it, false when it refused it.
+   * applied it, false when it refused it or it was never sent.
    */
   onApply: (content: string) => Promise<boolean>;
   /**
    * Discard the typed value named by `hash`, with `draft` in the field.
-   * Resolves true when the server applied it, false when it refused it.
+   * Resolves true when the server applied it, false when it refused it
+   * or it was never sent.
    */
   onDiscard: (hash: string, draft: string) => Promise<boolean>;
   /** The operator closed the editor: a shown refusal is acknowledged. */

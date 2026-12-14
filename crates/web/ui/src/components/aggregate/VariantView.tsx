@@ -60,7 +60,10 @@ const VALUE_KINDS: ReadonlySet<ItemId["kind"]> = new Set([
 export interface KernelArgumentEdits {
   /** The catalog sentence of the row's last refused edit or discard. */
   failure: (name: string) => string | undefined;
-  /** The draft of the row's edit or discard in flight or refused. */
+  /**
+   * The draft of the row's edit or discard in flight, refused, or dropped
+   * from the queue unsent by an earlier failure.
+   */
   keptDraft: (name: string) => string | undefined;
   /** Type `content` as the row's value; resolves true when applied. */
   apply: (itemId: ItemId, content: string) => Promise<boolean>;

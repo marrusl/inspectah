@@ -350,8 +350,10 @@ export function AggregateApp({
   );
   // A kernel argument row's refused edit or discard, kept here so it
   // survives the row's editor unmounting, and the draft of each one in
-  // flight, by argument name.
-  const kernelEditFailures = useItemFailures<{ message: string; draft: string }>();
+  // flight, by argument name. An edit or discard an earlier failure
+  // dropped from the queue keeps its draft with no message: nothing
+  // refused it, but the operator's text is not lost.
+  const kernelEditFailures = useItemFailures<{ message?: string; draft: string }>();
   const {
     begin: beginKernelEdit,
     clear: clearKernelEditFailure,
@@ -535,7 +537,7 @@ export function AggregateApp({
 
   // A kernel argument's edit or discard is held under the row's key, as
   // its toggle and selection are, and answers whether the server applied
-  // it, so the editor closes or keeps the refused draft.
+  // it, so the editor closes or keeps the draft it refused or never sent.
   const sendKernelValueOp = useCallback(
     (itemId: ItemId, op: RefinementOp, draft: string): Promise<boolean> => {
       if (itemId.kind !== "KernelArgument") return Promise.resolve(false);
@@ -549,7 +551,10 @@ export function AggregateApp({
           setKernelSentDraft(name, draft);
           confirmDivergent(itemId);
           return mutate(op)
-            .then(resolve)
+            .then((outcome) => {
+              if (outcome === "dropped") record({ draft });
+              resolve(outcome === "applied");
+            })
             .finally(() => {
               kernelEditRecorders.current.delete(op);
               setKernelSentDraft(name, undefined);
