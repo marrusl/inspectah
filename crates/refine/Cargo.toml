@@ -17,8 +17,6 @@ tempfile = "3"
 tar = "0.4"
 flate2 = "1"
 walkdir = "2"
-# The kernel argument tests read the kargs.d file back as bootc does.
-toml = "0.8"
 # geteuid() for the upload directory's ownership check, without an unsafe
 # libc call. Already in the tree: tempfile depends on it.
 rustix = { version = "1", features = ["process"] }
@@ -31,6 +29,8 @@ tempfile = "3"
 tar = "0.4"
 flate2 = "1"
 walkdir = "2"
+# The kernel argument tests read the kargs.d file back as bootc does.
+toml = "0.8"
 
 [[test]]
 name = "integration"
