@@ -79,6 +79,10 @@ runGuarded(key, () =>
   shows: App and AggregateApp hold the last one in `useOpFailure` and
   show it above the section (`OpFailureAlert`, a polite live region that
   stays in the page), with a specific message for the origin guard's 403.
+  A component that unmounts on a section switch sends its failures there
+  rather than holding a toast of its own: `DecisionList` (Configuration
+  Files) does, so a refusal that lands after the operator left is still
+  shown, and said once.
   A failure a row keeps does not also go to `onMutationError`, or it is
   announced twice; neither does a `nothing to change:` 422 or a
   `warn_rows_left_unchanged` refusal, which `opFailureText` drops. A

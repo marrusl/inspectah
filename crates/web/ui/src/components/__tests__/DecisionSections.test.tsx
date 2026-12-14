@@ -890,9 +890,11 @@ describe("DecisionList", () => {
 // ---- Error handling tests ----
 
 describe("Error handling", () => {
-  it("shows toast on mutation error and auto-dismisses", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  // The list unmounts on a section switch, so a failure it held would be
+  // lost if it landed after the operator left: it goes to the page's
+  // owner (App's alert), and the list shows no message of its own.
+  it("reports a mutation error to the page and shows no toast of its own", async () => {
+    const user = userEvent.setup();
 
     // Make applyOp fail with a non-409 error
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
@@ -931,13 +933,14 @@ describe("Error handling", () => {
     ];
 
     const onViewUpdate = vi.fn();
+    const onMutationError = vi.fn();
 
     render(
       <DecisionList
         items={items}
         sectionLabel="Packages"
         onViewUpdate={onViewUpdate}
-        onMutationError={vi.fn()}
+        onMutationError={onMutationError}
       />,
     );
 
@@ -950,21 +953,16 @@ describe("Error handling", () => {
     const toggle = screen.getByRole("checkbox", { name: /toggle/i });
     await user.click(toggle);
 
-    // Wait for error toast and optimistic revert re-fetch to complete
+    // The failure reaches the page once, and the view is fetched again.
     await waitFor(() => {
-      expect(screen.getByText(/Error: invalid operation/)).toBeInTheDocument();
       expect(onViewUpdate).toHaveBeenCalledWith(MOCK_VIEW);
     });
-
-    // Auto-dismiss after 3 seconds
-    vi.advanceTimersByTime(3100);
-    await waitFor(() => {
-      expect(
-        screen.queryByText(/Error: invalid operation/),
-      ).not.toBeInTheDocument();
-    });
-
-    vi.useRealTimers();
+    expect(onMutationError).toHaveBeenCalledTimes(1);
+    expect(onMutationError.mock.calls[0][0]).toHaveProperty(
+      "message",
+      "invalid operation",
+    );
+    expect(screen.queryByText(/invalid operation/)).toBeNull();
   });
 
   it("auto re-fetches on 409 stale generation without showing toast", async () => {

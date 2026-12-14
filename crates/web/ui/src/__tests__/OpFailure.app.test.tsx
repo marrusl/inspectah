@@ -7,13 +7,13 @@
  * replaced.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 import { OP_FAILURE_TITLE, ORIGIN_REFUSED_TEXT } from "../components/OpFailureAlert";
 
 const FIXTURES = import.meta.glob<{ default: unknown }>(
-  "./fixtures/system-tuning/repos*.json",
+  "./fixtures/system-tuning/*.json",
   { eager: true },
 );
 
@@ -26,11 +26,18 @@ function fixture(name: string): unknown {
 /** What the server answers each POST with: a status and a JSON body. */
 let refusal: { status: number; body: { error: string } };
 
-function serve() {
+/**
+ * Called with the URL before each POST is answered; the answer waits for
+ * it. A test holds a request open by returning a promise it settles
+ * later.
+ */
+let beforePostAnswer: (url: string) => Promise<void> = async () => {};
+
+function serve(layout = "repos") {
   const routes: Record<string, unknown> = {
-    "/api/health": fixture("repos.health"),
-    "/api/groups": fixture("repos.groups"),
-    "/api/view": fixture("repos.view"),
+    "/api/health": fixture(`${layout}.health`),
+    "/api/groups": fixture(`${layout}.groups`),
+    "/api/view": fixture(`${layout}.view`),
     "/api/snapshot/sections": [],
     "/api/viewed": { ids: [] },
     "/api/ops": [],
@@ -39,6 +46,7 @@ function serve() {
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
+        await beforePostAnswer(url);
         return {
           ok: false,
           status: refusal.status,
@@ -56,12 +64,21 @@ function serve() {
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   vi.spyOn(console, "error").mockImplementation(() => {});
+  beforePostAnswer = async () => {};
   serve();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+/** Open a section from its sidebar link. */
+async function openSection(label: string) {
+  const nav = await screen.findByRole("navigation", { name: "Sections" });
+  await userEvent.click(
+    await within(nav).findByRole("link", { name: new RegExp(`^${label} `) }),
+  );
+}
 
 async function toggleToolA() {
   await screen.findByRole("heading", { level: 2, name: "Packages" });
@@ -129,5 +146,47 @@ describe("a refused change on a single host", () => {
     expect(await screen.findByTestId("op-failure")).toHaveTextContent(
       ORIGIN_REFUSED_TEXT,
     );
+  });
+
+  it("shows a configuration refusal that lands after the operator left the section", async () => {
+    serve("files-no-tuned");
+    refusal = { status: 500, body: { error: "internal error" } };
+    let answer: () => void = () => {};
+    beforePostAnswer = async (url) => {
+      if (url !== "/api/op") return;
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+    };
+    render(<App />);
+    await openSection("Configuration Files");
+    await userEvent.click(
+      await screen.findByLabelText("Toggle /etc/sysctl.d/90-tuning.conf"),
+    );
+    await openSection("Packages");
+    await screen.findByRole("heading", { level: 2, name: "Packages" });
+
+    await act(async () => answer());
+    const alert = await screen.findByTestId("op-failure");
+    expect(alert).toHaveTextContent("internal error");
+
+    await openSection("Configuration Files");
+    await screen.findByLabelText("Toggle /etc/sysctl.d/90-tuning.conf");
+    expect(screen.getByTestId("op-failure")).toHaveTextContent("internal error");
+    // The page alert is the one place that says it.
+    expect(screen.getAllByText(/internal error/)).toHaveLength(1);
+  });
+
+  it("shows a configuration refusal once, in the page alert", async () => {
+    serve("files-no-tuned");
+    refusal = { status: 403, body: { error: "origin not allowed" } };
+    render(<App />);
+    await openSection("Configuration Files");
+    await userEvent.click(
+      await screen.findByLabelText("Toggle /etc/sysctl.d/90-tuning.conf"),
+    );
+    const alert = await screen.findByTestId("op-failure");
+    expect(alert).toHaveTextContent(ORIGIN_REFUSED_TEXT);
+    expect(screen.queryByText(/origin not allowed/)).toBeNull();
   });
 });

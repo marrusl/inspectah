@@ -363,28 +363,17 @@ export function DecisionList({
           });
         return;
       }
-      const isNetwork =
-        err.message.includes("fetch") ||
-        err.message.includes("network") ||
-        err.message.includes("Failed to fetch");
-      const variant = isNetwork ? AlertVariant.danger : AlertVariant.warning;
-      const message = isNetwork
-        ? `Network error: ${err.message}`
-        : `Error: ${err.message}`;
-      setToasts((prev) => [...prev, { id, message, variant }]);
-
-      // Auto-dismiss non-network errors after 3 seconds
-      if (!isNetwork) {
-        setTimeout(() => {
-          setToasts((prev) => prev.filter((t) => t.id !== id));
-        }, 3000);
-      }
+      // Any other failure goes to the page: this list unmounts on a
+      // section switch, and a refusal that lands after that would be lost
+      // with a message held here. The page alert is the only place it is
+      // said.
+      onMutationError(err);
 
       // Optimistic revert: re-fetch server state to restore UI
       fetchView()
         .then((view) => onViewUpdate(view))
         .catch(() => {
-          // If re-fetch also fails, the error toast is already visible
+          // The page alert already shows the failure.
         });
     },
     [onMutationError, onViewUpdate],
@@ -600,22 +589,21 @@ export function DecisionList({
       aria-label={`${sectionLabel} decisions`}
       data-testid={`decision-list-${sectionLabel.toLowerCase().replace(/\s+/g, "-")}`}
     >
-      {toasts.length > 0 && (
-        <AlertGroup isToast isLiveRegion>
-          {toasts.map((toast) => (
-            <Alert
-              key={toast.id}
-              variant={toast.variant}
-              title={toast.message}
-              actionClose={
-                <AlertActionCloseButton
-                  onClose={() => dismissToast(toast.id)}
-                />
-              }
-            />
-          ))}
-        </AlertGroup>
-      )}
+      {/* In the page before its first message, so that one is announced. */}
+      <AlertGroup isToast isLiveRegion>
+        {toasts.map((toast) => (
+          <Alert
+            key={toast.id}
+            variant={toast.variant}
+            title={toast.message}
+            actionClose={
+              <AlertActionCloseButton
+                onClose={() => dismissToast(toast.id)}
+              />
+            }
+          />
+        ))}
+      </AlertGroup>
 
       {/* Repo-first grouping when repoGroups are provided (packages section) */}
       {repoGroups.length > 0 &&
