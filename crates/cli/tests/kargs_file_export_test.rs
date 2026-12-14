@@ -885,6 +885,18 @@ const GRUB_CREDENTIAL_HOSTS: &[GrubCredentialHost] = &[
         grub_starts: "GRUB_CMDLINE_LINUX='root=REDACTED_PASSWORD_",
         grub_ends: " nosmt=force'\n",
     },
+    GrubCredentialHost {
+        label: "double quotes, an apostrophe in two netroot passwords",
+        cmdline: "BOOT_IMAGE=/vmlinuz root=/dev/mapper/rhel-root ro \
+                  netroot=iscsi:u:Canary'7k@192.0.2.10::::iqn.example:a \
+                  netroot=iscsi:u:Canary'7k@192.0.2.11::::iqn.example:b nosmt=force\n",
+        grub: "GRUB_CMDLINE_LINUX=\"netroot=iscsi:u:Canary'7k@192.0.2.10::::iqn.example:a \
+               netroot=iscsi:u:Canary'7k@192.0.2.11::::iqn.example:b nosmt=force\"\n",
+        secrets: &["Canary"],
+        owed: &["netroot=<value>"],
+        grub_starts: "GRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_",
+        grub_ends: " nosmt=force\"\n",
+    },
 ];
 
 /// When `/etc/default/grub` configures the same credential-bearing dracut
