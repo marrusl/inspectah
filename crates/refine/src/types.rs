@@ -1140,3 +1140,16 @@ mod section_stats_tests {
         }
     }
 }
+
+/// An archive refusal (`Malformed`, `Violation`, `Limit`) is
+/// [`RefineError::ArchiveSafety`], which the server answers with 400; a
+/// failure of the filesystem itself is [`RefineError::TarballError`].
+impl From<inspectah_pipeline::archive::ArchiveError> for RefineError {
+    fn from(e: inspectah_pipeline::archive::ArchiveError) -> Self {
+        if e.is_refusal() {
+            RefineError::ArchiveSafety(e.to_string())
+        } else {
+            RefineError::TarballError(e.to_string())
+        }
+    }
+}

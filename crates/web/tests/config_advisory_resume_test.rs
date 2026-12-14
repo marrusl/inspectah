@@ -52,7 +52,7 @@ fn write_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
     let mut tar = tar::Builder::new(gz);
     let bytes = json.as_bytes();
     let mut header = tar::Header::new_gnu();
-    header.set_path("inspection-snapshot.json").unwrap();
+    header.set_path("host/inspection-snapshot.json").unwrap();
     header.set_size(bytes.len() as u64);
     header.set_mode(0o644);
     header.set_cksum();

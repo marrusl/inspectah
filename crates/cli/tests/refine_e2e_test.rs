@@ -68,7 +68,7 @@ fn create_test_tarball(dir: &std::path::Path) -> std::path::PathBuf {
     let f = std::fs::File::create(&tarball_path).unwrap();
     let gz = flate2::write::GzEncoder::new(f, flate2::Compression::default());
     let mut tar = tar::Builder::new(gz);
-    tar.append_path_with_name(&snap_path, "inspection-snapshot.json")
+    tar.append_path_with_name(&snap_path, "test-scan/inspection-snapshot.json")
         .unwrap();
     tar.finish().unwrap();
     drop(tar);

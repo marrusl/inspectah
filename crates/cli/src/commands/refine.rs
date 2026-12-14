@@ -440,7 +440,7 @@ mod tests {
         header.set_size(data.len() as u64);
         header.set_mode(0o644);
         header.set_cksum();
-        tar.append_data(&mut header, "inspection-snapshot.json", data)
+        tar.append_data(&mut header, "host/inspection-snapshot.json", data)
             .unwrap();
         tar.finish().unwrap();
     }

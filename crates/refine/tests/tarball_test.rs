@@ -9,20 +9,6 @@ fn make_test_snapshot(redaction: Option<RedactionState>) -> String {
     serde_json::to_string_pretty(&snap).unwrap()
 }
 
-fn write_flat_tarball(dir: &std::path::Path, snap_json: &str) -> std::path::PathBuf {
-    let snap_path = dir.join("inspection-snapshot.json");
-    std::fs::write(&snap_path, snap_json).unwrap();
-
-    let tarball_path = dir.join("test.tar.gz");
-    let f = std::fs::File::create(&tarball_path).unwrap();
-    let gz = flate2::write::GzEncoder::new(f, flate2::Compression::default());
-    let mut tar = tar::Builder::new(gz);
-    tar.append_path_with_name(&snap_path, "inspection-snapshot.json")
-        .unwrap();
-    tar.finish().unwrap();
-    tarball_path
-}
-
 fn write_prefixed_tarball(dir: &std::path::Path, snap_json: &str) -> std::path::PathBuf {
     let snap_path = dir.join("inspection-snapshot.json");
     std::fs::write(&snap_path, snap_json).unwrap();
@@ -40,17 +26,29 @@ fn write_prefixed_tarball(dir: &std::path::Path, snap_json: &str) -> std::path::
     tarball_path
 }
 
+/// A snapshot at the archive's root, with no top directory, is refused.
 #[test]
-fn load_flat_tarball() {
+fn root_level_snapshot_is_refused() {
     let dir = tempdir().unwrap();
     let snap_json = make_test_snapshot(Some(RedactionState::FullyRedacted {
         redacted_by: "inspectah 0.8.0".into(),
         config_hash: "abc123".into(),
     }));
-    let tarball = write_flat_tarball(dir.path(), &snap_json);
-
-    let session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
-    assert_eq!(session.view().generation, 0);
+    let tarball = write_raw_tarball(
+        dir.path(),
+        &[(
+            "inspection-snapshot.json",
+            tar::EntryType::Regular,
+            snap_json.as_bytes(),
+            "",
+        )],
+    );
+    let result = inspectah_refine::tarball::from_tarball(&tarball);
+    assert!(
+        matches!(result, Err(RefineError::ArchiveSafety(_))),
+        "{:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -70,7 +68,7 @@ fn load_prefixed_tarball() {
 fn accept_raw_redaction_state() {
     let dir = tempdir().unwrap();
     let snap_json = make_test_snapshot(Some(RedactionState::Raw));
-    let tarball = write_flat_tarball(dir.path(), &snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), &snap_json);
 
     let session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
     assert_eq!(session.view().generation, 0);
@@ -85,7 +83,7 @@ fn accept_partially_redacted() {
         unresolved_count: 2,
         unresolved_hints: Vec::new(),
     }));
-    let tarball = write_flat_tarball(dir.path(), &snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), &snap_json);
 
     let session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
     assert_eq!(session.view().generation, 0);
@@ -95,7 +93,7 @@ fn accept_partially_redacted() {
 fn accept_unknown_redaction_state_with_warning() {
     let dir = tempdir().unwrap();
     let snap_json = make_test_snapshot(Some(RedactionState::Unknown));
-    let tarball = write_flat_tarball(dir.path(), &snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), &snap_json);
 
     // Now accepts with warning instead of rejecting
     let session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
@@ -106,7 +104,7 @@ fn accept_unknown_redaction_state_with_warning() {
 fn accept_absent_redaction_state_with_warning() {
     let dir = tempdir().unwrap();
     let snap_json = make_test_snapshot(None);
-    let tarball = write_flat_tarball(dir.path(), &snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), &snap_json);
 
     // Now accepts with warning instead of rejecting
     let session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
@@ -192,7 +190,7 @@ fn reject_old_schema_version() {
     // fields default. The schema floor is now SCHEMA_VERSION (current-only),
     // so anything below it must be rejected at the tarball import boundary.
     let snap_json = r#"{"schema_version": 12}"#.to_string();
-    let tarball = write_flat_tarball(dir.path(), &snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), &snap_json);
 
     let result = inspectah_refine::tarball::from_tarball(&tarball);
     match result {
@@ -219,7 +217,7 @@ fn reject_schema_25_with_its_empty_failed_capture() {
         "config": {"files": [{"path": "/etc/httpd/conf.d/ssl.conf",
             "kind": "rpm_owned_modified", "category": "other", "content": "",
             "disposition": {"kind": "decided", "include": true, "edited": false}}]}}"#;
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -239,7 +237,7 @@ fn schema_26_snapshot_is_refused() {
     let dir = tempdir().unwrap();
     let snap_json =
         include_str!("../../../testdata/fixtures/snapshot/schema-26-sysctl-overrides.json");
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -259,7 +257,7 @@ fn schema_29_snapshot_is_refused() {
     let dir = tempdir().unwrap();
     let snap_json =
         include_str!("../../../testdata/fixtures/snapshot/schema-29-selinux-runtime-booleans.json");
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -278,7 +276,7 @@ fn schema_30_snapshot_is_refused() {
     let dir = tempdir().unwrap();
     let snap_json =
         include_str!("../../../testdata/fixtures/snapshot/schema-30-keytab-carried.json");
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -297,7 +295,7 @@ fn schema_31_refused() {
     let dir = tempdir().unwrap();
     let snap_json =
         include_str!("../../../testdata/fixtures/snapshot/schema-31-user-strategy.json");
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -316,7 +314,7 @@ fn schema_31_refused() {
 fn schema_32_refused() {
     let dir = tempdir().unwrap();
     let snap_json = include_str!("../../../testdata/fixtures/snapshot/schema-32-no-ownership.json");
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -336,7 +334,7 @@ fn schema_33_refused() {
     let dir = tempdir().unwrap();
     let snap_json =
         include_str!("../../../testdata/fixtures/snapshot/schema-33-host-file-digest.json");
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -356,7 +354,7 @@ fn schema_34_refused() {
     let snap_json = include_str!(
         "../../../testdata/fixtures/snapshot/schema-34-finding-kind-dispositions.json"
     );
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -376,7 +374,7 @@ fn schema_35_refused() {
     let snap_json = include_str!(
         "../../../testdata/fixtures/snapshot/schema-35-aggregate-without-tallies.json"
     );
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -396,7 +394,7 @@ fn schema_36_refused() {
     let dir = tempdir().unwrap();
     let snap_json =
         include_str!("../../../testdata/fixtures/snapshot/schema-36-baseline-packages-only.json");
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -416,7 +414,7 @@ fn schema_37_refused() {
     let dir = tempdir().unwrap();
     let snap_json =
         include_str!("../../../testdata/fixtures/snapshot/schema-37-locale-lang-only.json");
-    let tarball = write_flat_tarball(dir.path(), snap_json);
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
@@ -469,7 +467,7 @@ fn schema_27_snapshot_is_refused() {
     );
     crate::current_dispositions::current_dispositions(&mut current);
     let dir = tempdir().unwrap();
-    let tarball = write_flat_tarball(dir.path(), &current.to_string());
+    let tarball = write_prefixed_tarball(dir.path(), &current.to_string());
     let session = inspectah_refine::tarball::from_tarball(&tarball)
         .expect("the same section under `units` opens at the current version");
     let units = session
@@ -483,7 +481,7 @@ fn schema_27_snapshot_is_refused() {
     );
 
     let dir = tempdir().unwrap();
-    let tarball = write_flat_tarball(dir.path(), schema_27);
+    let tarball = write_prefixed_tarball(dir.path(), schema_27);
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
             msg.contains("unsupported schema version: 27"),
@@ -512,7 +510,7 @@ fn schema_28_snapshot_is_refused() {
     current["schema_version"] = inspectah_core::snapshot::SCHEMA_VERSION.into();
     crate::current_dispositions::current_dispositions(&mut current);
     let dir = tempdir().unwrap();
-    let tarball = write_flat_tarball(dir.path(), &current.to_string());
+    let tarball = write_prefixed_tarball(dir.path(), &current.to_string());
     let session = inspectah_refine::tarball::from_tarball(&tarball)
         .expect("the same payload with the closures opens at the current version");
     assert!(
@@ -526,7 +524,7 @@ fn schema_28_snapshot_is_refused() {
     );
 
     let dir = tempdir().unwrap();
-    let tarball = write_flat_tarball(dir.path(), schema_28);
+    let tarball = write_prefixed_tarball(dir.path(), schema_28);
     match inspectah_refine::tarball::from_tarball(&tarball) {
         Err(RefineError::SnapshotLoad(msg)) => assert!(
             msg.contains("unsupported schema version: 28"),
@@ -548,7 +546,7 @@ fn reject_missing_snapshot_json() {
     // Add a dummy file that isn't inspection-snapshot.json
     let content = b"not a snapshot";
     let mut header = tar::Header::new_ustar();
-    header.set_path("readme.txt").unwrap();
+    header.set_path("host/readme.txt").unwrap();
     header.set_size(content.len() as u64);
     header.set_mode(0o644);
     header.set_entry_type(tar::EntryType::Regular);
@@ -559,7 +557,7 @@ fn reject_missing_snapshot_json() {
     gz.finish().unwrap();
 
     let result = inspectah_refine::tarball::from_tarball(&tarball_path);
-    assert!(matches!(result, Err(RefineError::SnapshotLoad(_))));
+    assert!(matches!(result, Err(RefineError::ArchiveSafety(_))));
 }
 
 /// Write `entries` into a gzip tarball, one header per row, appending
@@ -639,15 +637,13 @@ fn a_symlinked_snapshot_is_refused_without_reading_it() {
     .unwrap();
     // `/dev/zero` never ends: reading it would allocate without bound.
     for target in [outside.to_str().unwrap(), "/dev/zero"] {
-        for name in [
-            "inspection-snapshot.json",
-            "host-20260515-1430/inspection-snapshot.json",
-        ] {
+        {
+            let name = "host-20260515-1430/inspection-snapshot.json";
             let tarball =
                 write_raw_tarball(dir.path(), &[(name, tar::EntryType::Symlink, b"", target)]);
             match inspectah_refine::tarball::from_tarball(&tarball) {
                 Err(RefineError::ArchiveSafety(msg)) => {
-                    assert!(msg.contains("regular file"), "{name} -> {target}: {msg}");
+                    assert!(msg.contains("symbolic link"), "{name} -> {target}: {msg}");
                 }
                 Err(other) => panic!("{name} -> {target}: expected ArchiveSafety, got: {other:?}"),
                 Ok(_) => panic!("{name} -> {target}: a symlinked snapshot was loaded"),
@@ -667,13 +663,13 @@ fn an_unmanaged_symlink_elsewhere_in_the_archive_still_loads() {
         dir.path(),
         &[
             (
-                "inspection-snapshot.json",
+                "host/inspection-snapshot.json",
                 tar::EntryType::Regular,
                 snap.as_bytes(),
                 "",
             ),
             (
-                "unmanaged/etc/alt",
+                "host/unmanaged/etc/alt",
                 tar::EntryType::Symlink,
                 b"",
                 "/etc/alternatives/x",
@@ -681,4 +677,292 @@ fn an_unmanaged_symlink_elsewhere_in_the_archive_still_loads() {
         ],
     );
     inspectah_refine::tarball::from_tarball(&tarball).expect("load");
+}
+
+fn fully_redacted() -> String {
+    make_test_snapshot(Some(RedactionState::FullyRedacted {
+        redacted_by: "inspectah 0.8.0".into(),
+        config_hash: "abc123".into(),
+    }))
+}
+
+/// A scan tarball repacked with macOS `tar`: top-level `._<top>` and
+/// `.DS_Store` members beside the top directory.
+#[test]
+fn macos_repack_loads() {
+    let dir = tempdir().unwrap();
+    let snap = fully_redacted();
+    let tarball = write_raw_tarball(
+        dir.path(),
+        &[
+            ("._host", tar::EntryType::Regular, b"apple double", ""),
+            ("host/", tar::EntryType::Directory, b"", ""),
+            (
+                "host/inspection-snapshot.json",
+                tar::EntryType::Regular,
+                snap.as_bytes(),
+                "",
+            ),
+            (".DS_Store", tar::EntryType::Regular, b"finder", ""),
+        ],
+    );
+    inspectah_refine::tarball::from_tarball(&tarball).expect("a macOS repack loads");
+}
+
+/// Two snapshot members are refused; the last one used to win.
+#[test]
+fn duplicate_snapshot_is_refused() {
+    let dir = tempdir().unwrap();
+    let snap = fully_redacted();
+    let tarball = write_raw_tarball(
+        dir.path(),
+        &[
+            (
+                "host/inspection-snapshot.json",
+                tar::EntryType::Regular,
+                snap.as_bytes(),
+                "",
+            ),
+            (
+                "host/inspection-snapshot.json",
+                tar::EntryType::Regular,
+                snap.as_bytes(),
+                "",
+            ),
+        ],
+    );
+    let result = inspectah_refine::tarball::from_tarball(&tarball);
+    assert!(
+        matches!(result, Err(RefineError::ArchiveSafety(_))),
+        "{:?}",
+        result.err()
+    );
+}
+
+#[test]
+fn link_outside_zones_refused_at_load() {
+    let dir = tempdir().unwrap();
+    let snap = fully_redacted();
+    let tarball = write_raw_tarball(
+        dir.path(),
+        &[
+            (
+                "host/inspection-snapshot.json",
+                tar::EntryType::Regular,
+                snap.as_bytes(),
+                "",
+            ),
+            (
+                "host/config/etc/x",
+                tar::EntryType::Symlink,
+                b"",
+                "/etc/shadow",
+            ),
+        ],
+    );
+    match inspectah_refine::tarball::from_tarball(&tarball) {
+        Err(RefineError::ArchiveSafety(msg)) => {
+            assert!(msg.contains("config/etc/x"), "{msg}");
+        }
+        other => panic!("expected ArchiveSafety, got {:?}", other.err()),
+    }
+}
+
+/// Corrupt gzip, a truncated tar and a bad header checksum are refusals
+/// of the archive (400), not server faults; a directory given as the
+/// tarball is a filesystem failure.
+#[test]
+fn malformed_archive_is_archive_safety() {
+    use std::io::Write;
+    let dir = tempdir().unwrap();
+    let snap = fully_redacted();
+    let content: Vec<u8> = (0..20_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let good = write_raw_tarball(
+        dir.path(),
+        &[
+            (
+                "host/inspection-snapshot.json",
+                tar::EntryType::Regular,
+                snap.as_bytes(),
+                "",
+            ),
+            ("host/data", tar::EntryType::Regular, &content, ""),
+        ],
+    );
+    let gz = std::fs::read(&good).unwrap();
+    let mut tar_bytes = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&gz[..]), &mut tar_bytes).unwrap();
+    let gzip = |bytes: &[u8]| {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(bytes).unwrap();
+        e.finish().unwrap()
+    };
+    let mut corrupt = gz.clone();
+    let middle = corrupt.len() / 2;
+    corrupt[middle] ^= 0xff;
+    let snap_blocks = snap.len().div_ceil(512) * 512;
+    let truncated = gzip(&tar_bytes[..512 + snap_blocks + 512 + 4000]);
+    let mut bad_sum = tar_bytes.clone();
+    bad_sum[512 + snap_blocks + 10] ^= 0x01;
+    let bad_sum = gzip(&bad_sum);
+    for (what, bytes) in [
+        ("corrupt gzip", corrupt),
+        ("truncated tar", truncated),
+        ("bad header checksum", bad_sum),
+    ] {
+        let path = dir.path().join("bad.tar.gz");
+        std::fs::write(&path, bytes).unwrap();
+        let result = inspectah_refine::tarball::from_tarball(&path);
+        assert!(
+            matches!(result, Err(RefineError::ArchiveSafety(_))),
+            "{what}: {:?}",
+            result.err()
+        );
+    }
+    let a_directory = dir.path().join("scan.tar.gz");
+    std::fs::create_dir(&a_directory).unwrap();
+    let result = inspectah_refine::tarball::from_tarball(&a_directory);
+    assert!(
+        matches!(result, Err(RefineError::TarballError(_))),
+        "{:?}",
+        result.err()
+    );
+}
+
+/// The environment variable that hands the child test its tarball.
+const CHILD_TARBALL_ENV: &str = "INSPECTAH_TEST_LOAD_TARBALL";
+
+/// Loading a tarball streams it: no staging directory is made, so a load
+/// works with `TMPDIR` pointing nowhere. The test runs its own binary as
+/// a child with that `TMPDIR`, filtered to the ignored child test below.
+/// The child stops at the loaded snapshot: building the session renders
+/// a Containerfile preview, which has its own temporary directory.
+#[test]
+fn load_creates_no_staging_directory() {
+    let dir = tempdir().unwrap();
+    let snap = fully_redacted();
+    let tarball = write_raw_tarball(
+        dir.path(),
+        &[(
+            "host/inspection-snapshot.json",
+            tar::EntryType::Regular,
+            snap.as_bytes(),
+            "",
+        )],
+    );
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tarball_test::load_creates_no_staging_directory_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("TMPDIR", dir.path().join("does-not-exist"))
+        .env(CHILD_TARBALL_ENV, &tarball)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "the load failed without a temp directory:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The child of [`load_creates_no_staging_directory`].
+#[test]
+#[ignore = "run by load_creates_no_staging_directory with TMPDIR pointing nowhere"]
+fn load_creates_no_staging_directory_child() {
+    let tarball = std::env::var_os(CHILD_TARBALL_ENV).expect("run by the parent test");
+    inspectah_refine::tarball::snapshot_from_tarball_with_limits(
+        std::path::Path::new(&tarball),
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("loads without a temp directory");
+}
+
+/// The `tar` crate buffers each of these records whole before it
+/// returns the entry they belong to. Past the stream limit, each is
+/// refused while it is being read, not after.
+#[test]
+fn extension_records_past_the_stream_budget_are_refused() {
+    use inspectah_pipeline::archive::ArchiveLimits;
+    const BUDGET: u64 = 64 * 1024;
+    const OVER: usize = 2 * BUDGET as usize;
+    let limits = ArchiveLimits {
+        stream_bytes: BUDGET,
+        ..ArchiveLimits::SCAN
+    };
+    let header = |entry_type: tar::EntryType, name: &str| {
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(entry_type);
+        h.set_mode(0o644);
+        h.set_path(name).unwrap();
+        h
+    };
+    let mut long_name = vec![b'a'; OVER];
+    long_name.push(0);
+    let mut long_link = vec![b'b'; OVER];
+    long_link.push(0);
+    let pax = pax_record("comment", &"c".repeat(OVER));
+    // Each case's name and its members, a header and its data.
+    type Case = (&'static str, Vec<(tar::Header, Vec<u8>)>);
+    let cases: [Case; 3] = [
+        (
+            "PAX",
+            vec![
+                (header(tar::EntryType::XHeader, "host/PaxHeaders/x"), pax),
+                (header(tar::EntryType::Regular, "host/x"), Vec::new()),
+            ],
+        ),
+        (
+            "GNU long name",
+            vec![
+                (
+                    header(tar::EntryType::GNULongName, "././@LongLink"),
+                    long_name,
+                ),
+                (header(tar::EntryType::Regular, "host/x"), Vec::new()),
+            ],
+        ),
+        (
+            "GNU long link",
+            vec![
+                (
+                    header(tar::EntryType::GNULongLink, "././@LongLink"),
+                    long_link,
+                ),
+                (
+                    header(tar::EntryType::Symlink, "host/base-links/y"),
+                    Vec::new(),
+                ),
+            ],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (what, rows) in cases {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("in.tar.gz");
+        let gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&path).unwrap(),
+            flate2::Compression::default(),
+        );
+        let mut builder = tar::Builder::new(gz);
+        for (mut h, data) in rows {
+            h.set_size(data.len() as u64);
+            h.set_cksum();
+            builder.append(&h, &data[..]).unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+        match inspectah_refine::tarball::from_tarball_with_limits(&path, &limits) {
+            Err(RefineError::ArchiveSafety(msg)) if msg.contains("decompressed stream limit") => {}
+            other => {
+                // The long-name case's error quotes the whole name.
+                let mut seen = format!("{:?}", other.err());
+                seen.truncate(120);
+                failures.push(format!("{what}: {seen}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "not refused: {failures:#?}");
 }

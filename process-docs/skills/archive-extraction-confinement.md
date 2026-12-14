@@ -27,7 +27,7 @@ member (one top directory, the link zones, the snapshot rule, the
 | `create_confined_dir(root, ConfinedRel) -> io::Result<PathBuf>` | A symlink or non-directory at any ancestor, checked on disk with `symlink_metadata`, creating missing components one at a time with `create_dir`. Also catches a link an earlier export step left under the root, which no in-memory record would see. |
 | `EntryKind::classify(tar::EntryType, &str)` | Hardlinks, special files (char, block, FIFO, unknown) and GNU sparse files (below). |
 | `OpenOptions::new().write(true).create_new(true)` on the leaf, inline at the call site | Any existing leaf, including a symlink, dangling or not. `O_EXCL` never follows a final link. |
-| `DeferredDirectoryModes::create(root, ConfinedRel, header_mode)`, then `apply(root)` once every member is written | A directory member's mode set on creation: since directory members carry their recorded modes, a `0555` `/usr/lib` or a `0500` directory could not receive the members below it, so `tar`'s `unpack_in` and `Archive::unpack` fail on a real scan as non-root. `create` makes the directory with `create_confined_dir` and records the mode; `apply` sets the modes deepest first, re-checking every component is a real directory, so no mode lands through a link. Every reader that writes an inspectah tarball's directories uses it: `TarballExtractor` and refine's `extract_safe`, which still `unpack_in`s its other members. |
+| `DeferredDirectoryModes::create(root, ConfinedRel, header_mode)`, then `apply(root)` once every member is written | A directory member's mode set on creation: since directory members carry their recorded modes, a `0555` `/usr/lib` or a `0500` directory could not receive the members below it, so `tar`'s `unpack_in` and `Archive::unpack` fail on a real scan as non-root. `create` makes the directory with `create_confined_dir` and records the mode; `apply` sets the modes deepest first, re-checking every component is a real directory, so no mode lands through a link. Every reader that writes an inspectah tarball's directories uses it: `TarballExtractor` and `archive::extract`. |
 
 `ConfinedRel` is a newtype so `create_confined_dir` and `SeenPaths` cannot be
 handed an unchecked path. `ConfinedRel::parent()` of a one-component path is
@@ -106,15 +106,17 @@ packer (`render/tarball.rs`) stores a link with `read_link` rather than followin
 it. Unmanaged symlinks are kept, not skipped: the export tree must agree with its
 snapshot.
 
-## The session loader's limits
+## The shared limits
 
-`crates/refine/src/tarball.rs` `extract_safe` unpacks a supplied tarball with
-`unpack_in` under entry-count and size limits. Count `entry.size()`, never
-`entry.header().size()`: the `tar` crate extracts the PAX `size` when one is
-present, so the ustar header can say 0 for an entry that unpacks to gigabytes.
-The loader then reads `inspection-snapshot.json`, which extraction may have
-left as a symlink to anything (`/dev/zero`, a FIFO): check it with
-`symlink_metadata` before opening, and bound the read.
+`archive::ArchiveLimits::SCAN` holds every read and write of an inspectah
+tarball to 618,790,912 decompressed bytes, 10,000 members and 256 MiB per
+member. `read_archive` checks `entry.size()`, never `entry.header().size()`:
+the `tar` crate extracts the PAX `size` when one is present, so the ustar
+header can say 0 for an entry that unpacks to gigabytes. Refine's load reads
+the snapshot from the stream with `archive::read_snapshot`, so nothing is
+extracted and a link at the snapshot's name is refused as a link outside the
+zones before anything opens it. `create_tarball` takes the same limits, so no
+writer produces a tarball a reader refuses.
 
 ### Bound the decompressed stream, not only the entries
 
@@ -126,8 +128,8 @@ decoder in `BudgetReader` (`crates/pipeline/src/archive/confine.rs`) before
 handing it to `tar::Archive`, and keeps the `BudgetProbe`:
 
 - **Every consumed byte counts**: headers, padding, extension records and
-  skipped entry data. The refine budget is `MAX_STREAM_SIZE`, the unpacked
-  limit plus `STREAM_OVERHEAD_PER_ENTRY` (8 KiB) per allowed entry.
+  skipped entry data. The budget is `ArchiveLimits::stream_bytes`, 512 MiB
+  plus 8 KiB of headers per allowed member.
 - **Exhaustion is an error, never an end of stream**, so a cut-off archive is
   not mistaken for a complete one.
 - **Classify errors with the probe.** `tar` wraps the reader's error in its
@@ -136,7 +138,7 @@ handing it to `tar::Archive`, and keeps the `BudgetProbe`:
   which are otherwise reported as write errors.
 - **Keep the per-entry checks.** The stream bound is a backstop on memory;
   the entry-size and count limits still give the precise refusal.
-- **Test with a small injected budget** (`extract_safe_with_budget`,
+- **Test with small injected limits** (`from_tarball_with_limits`,
   `extract_payload_dirs_with_budget`), a record twice the budget, one case
   each for PAX, long name and long link. Before the bound, the long-name and
   long-link cases fail with an ordinary unpack error, not acceptance, so
@@ -154,8 +156,7 @@ unbounded for sparse entries. No inspectah packer writes one (they all use
 `append_data` with an explicit `Regular` type), so `EntryKind::classify`
 refuses `GNUSparse` as a special file rather than budgeting its logical
 bytes. The aggregate payload read reports it as not regular; refine's export
-fails on one; refine's loader (`extract_safe`) already admits only regular,
-directory and symlink entries. `TarballExtractor` still accepts sparse
+fails on one; `read_archive` refuses one for every reader on it. `TarballExtractor` still accepts sparse
 entries with its own match, and has no stream budget at all.
 `fleet_payload_read_refuses_sparse_entries` is the regression: its entry's
 logical bytes hash to the row's key, so a read that followed them holds a

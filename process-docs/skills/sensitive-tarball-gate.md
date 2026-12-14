@@ -9,11 +9,12 @@ hook in a throwaway repository.
 ## Where the markers really are
 
 - **The snapshot member is `inspection-snapshot.json`, not `snapshot.json`.**
-  The scan tarball puts it under a top-level directory (the `prefix` in
-  `crates/pipeline/src/render/tarball.rs`); the checked-in fixtures have it
-  at the root. Match the basename at any depth, as
-  `crates/cli/src/commands/aggregate.rs` does, and never a `._` AppleDouble
-  copy, which macOS `tar` adds to tarballs built from a Mac filesystem.
+  Every inspectah tarball, the checked-in fixtures included, puts it
+  directly under one top-level directory (the `prefix` in
+  `crates/pipeline/src/render/tarball.rs`), which the reader requires. The
+  gate still matches the basename at any depth, so a tarball the reader
+  would refuse is checked too, and never a `._` AppleDouble copy, which
+  macOS `tar` adds to tarballs built from a Mac filesystem.
 - **`redaction_state.state == "sensitive_retained"` is not enough on its
   own.** The aggregate merge sets `redaction_state` to `None`
   (`crates/core/src/aggregate/mod.rs`), so a merged fleet snapshot built

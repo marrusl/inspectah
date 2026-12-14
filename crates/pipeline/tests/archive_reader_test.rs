@@ -683,7 +683,6 @@ fn committed_fixtures() -> Vec<PathBuf> {
 }
 
 #[test]
-#[ignore = "the committed fixtures have no top directory until refine load's change repacks them"]
 fn committed_fixtures_pass_the_reader() {
     for fixture in committed_fixtures() {
         visited(&fixture, &BIG).unwrap_or_else(|e| panic!("{}: {e}", fixture.display()));
