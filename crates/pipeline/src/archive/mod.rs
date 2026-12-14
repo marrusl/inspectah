@@ -24,6 +24,7 @@
 //! [`read_snapshot`] keeps the snapshot's text.
 
 mod confine;
+mod extension;
 
 pub use confine::ArchiveViolation;
 #[cfg(test)]
@@ -34,12 +35,15 @@ pub use confine::{
     is_single_normal_component, member_name,
 };
 
+use std::ffi::OsString;
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 use crate::render::unmanaged::PAYLOAD_MODE_BITS;
 use crate::staging::StagingDir;
+use extension::{ExtensionKind, Pending, check_record_name};
 
 /// The snapshot's name, directly below the top directory.
 pub const SNAPSHOT_NAME: &str = "inspection-snapshot.json";
@@ -73,9 +77,11 @@ pub struct ArchiveLimits {
     /// Decompressed bytes in the whole stream, headers, padding, extension
     /// records and trailing bytes included.
     pub stream_bytes: u64,
-    /// Members, skipped macOS members included.
+    /// Tar records: members, skipped macOS members and the extension
+    /// records (GNU long names and link names, PAX headers) included.
     pub members: u32,
-    /// Bytes in any one member, as its header (or a PAX `size`) states.
+    /// Bytes in any one member or extension record, as its header (or a
+    /// PAX `size`) states.
     pub member_bytes: u64,
 }
 
@@ -357,50 +363,99 @@ pub fn read_archive<E: From<ArchiveError>>(
         violation,
     };
 
+    let malformed = |message: String| ArchiveError::Malformed {
+        file: file.clone(),
+        source: io::Error::new(io::ErrorKind::InvalidData, message),
+    };
+    let members_limit = u64::from(limits.members);
+    let over = |kind: LimitKind, at: LimitAt| ArchiveError::Limit {
+        file: file.clone(),
+        kind,
+        limit: match kind {
+            LimitKind::Stream => limits.stream_bytes,
+            LimitKind::Members => members_limit,
+            LimitKind::Member => limits.member_bytes,
+        },
+        at,
+    };
+
     let mut top: Option<PathBuf> = None;
     let mut top_seen = false;
     let mut seen = SeenPaths::new();
     let mut count: u64 = 0;
     let mut snapshot = false;
     let mut last: Option<String> = None;
+    let mut pending = Pending::default();
 
+    // Raw entries: every record as the tar holds it, extension records
+    // included, which this loop applies itself ([`extension`] says why).
     let mut entries = archive
         .entries()
-        .map_err(|e| classify(e, LimitAt::HeaderAfter(None)))?;
+        .map_err(|e| classify(e, LimitAt::HeaderAfter(None)))?
+        .raw(true);
     loop {
         let mut entry = match entries.next() {
             None => break,
             Some(Ok(entry)) => entry,
             Some(Err(e)) => return Err(classify(e, LimitAt::HeaderAfter(last.clone())).into()),
         };
-        let raw: PathBuf = entry
-            .path()
-            .map_err(|e| classify(e, LimitAt::HeaderAfter(last.clone())))?
-            .into_owned();
+        // Every record is a member: extension records count, as the
+        // writer counts the ones it writes.
+        count += 1;
+
+        if let Some(record) = ExtensionKind::of(entry.header().entry_type()) {
+            if count > members_limit {
+                return Err(over(LimitKind::Members, LimitAt::HeaderAfter(last.clone())).into());
+            }
+            check_record_name(&entry.header().path_bytes()).map_err(violation)?;
+            // Checked before the body is read into memory.
+            let size = entry.size();
+            if size > limits.member_bytes {
+                return Err(over(LimitKind::Member, LimitAt::HeaderAfter(last.clone())).into());
+            }
+            let mut body = Vec::new();
+            entry
+                .read_to_end(&mut body)
+                .map_err(|e| classify(e, LimitAt::HeaderAfter(last.clone())))?;
+            if (body.len() as u64) < size {
+                return Err(malformed("an extension record is cut short".into()).into());
+            }
+            pending.add(record, body).map_err(malformed)?;
+            continue;
+        }
+
+        let described = std::mem::take(&mut pending).finish().map_err(malformed)?;
+        let raw_name = match described.name {
+            Some(name) => name,
+            None => entry.header().path_bytes().into_owned(),
+        };
+        if raw_name.contains(&0) {
+            return Err(malformed("a member name holds a NUL byte".into()).into());
+        }
+        let raw = PathBuf::from(OsString::from_vec(raw_name));
         let name = limit_name(&raw);
         last = Some(name.clone());
 
-        count += 1;
-        if count > u64::from(limits.members) {
-            return Err(ArchiveError::Limit {
-                file: file.clone(),
-                kind: LimitKind::Members,
-                limit: u64::from(limits.members),
-                at: LimitAt::Member(name),
-            }
-            .into());
+        if count > members_limit {
+            return Err(over(LimitKind::Members, LimitAt::Member(name)).into());
         }
-        // `entry.size()` is the size the reader yields, which a PAX
-        // `size` record overrides over the ustar field.
+        // Raw entries are read at the header's size, so a PAX `size` must
+        // agree with it: an inspectah member always fits the header's own
+        // size field, so a PAX `size` is only ever redundant or crafted.
         let size = entry.size();
-        if size > limits.member_bytes {
-            return Err(ArchiveError::Limit {
-                file: file.clone(),
-                kind: LimitKind::Member,
-                limit: limits.member_bytes,
-                at: LimitAt::Member(name),
+        if let Some(pax_size) = described.size {
+            if pax_size > limits.member_bytes {
+                return Err(over(LimitKind::Member, LimitAt::Member(name)).into());
             }
-            .into());
+            if pax_size != size {
+                return Err(malformed(format!(
+                    "{name} has a PAX size record that disagrees with its header"
+                ))
+                .into());
+            }
+        }
+        if size > limits.member_bytes {
+            return Err(over(LimitKind::Member, LimitAt::Member(name)).into());
         }
 
         let whole = confined_path(&raw).map_err(violation)?;
@@ -424,6 +479,15 @@ pub fn read_archive<E: From<ArchiveError>>(
             }
         }
         let kind = EntryKind::classify(entry_type, &member_name(&raw)).map_err(violation)?;
+        // A PAX sparse file is a regular header with `GNU.sparse.*`
+        // records, refused as a `GNUSparse` member is.
+        if described.sparse {
+            return Err(violation(ArchiveViolation::SpecialFileType {
+                path: member_name(&raw),
+                kind: "sparse file",
+            })
+            .into());
+        }
         if rel_path.as_os_str().is_empty() {
             // The top directory's own member.
             if kind != EntryKind::Directory {
@@ -463,11 +527,15 @@ pub fn read_archive<E: From<ArchiveError>>(
                 visit(Member::Directory { rel, mode })?;
             }
             EntryKind::Symlink => {
-                let target: PathBuf = entry
-                    .link_name()
-                    .map_err(|e| classify(e, LimitAt::Member(name.clone())))?
-                    .map(|t| t.into_owned())
-                    .unwrap_or_default();
+                let target_bytes = match described.link {
+                    Some(link) => link,
+                    None => entry
+                        .header()
+                        .link_name_bytes()
+                        .map(|t| t.into_owned())
+                        .unwrap_or_default(),
+                };
+                let target = PathBuf::from(OsString::from_vec(target_bytes));
                 visit(Member::Symlink {
                     rel,
                     target: &target,
@@ -512,6 +580,9 @@ pub fn read_archive<E: From<ArchiveError>>(
     // at the first zero block, and also at EOF on a block boundary, which
     // a cut archive reaches as well; so the second zero block is read
     // here, and anything short of it is a cut archive, not a complete one.
+    if !pending.is_empty() {
+        return Err(malformed("extension records with no member after them".into()).into());
+    }
     let mut rest = archive.into_inner();
     let mut second = [0u8; TAR_BLOCK];
     let mut got = 0;

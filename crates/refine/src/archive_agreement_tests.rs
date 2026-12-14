@@ -382,12 +382,24 @@ fn refusal_rows() -> Vec<(Case, Expect)> {
             member_limit,
         ),
         (
+            // A member limit above the record, so the stream limit decides.
             placed(
                 "GNU long-name records past the stream",
                 || long_name(2 * SMALL.stream_bytes as usize),
-                SMALL,
+                ArchiveLimits {
+                    member_bytes: 4 * SMALL.stream_bytes,
+                    ..SMALL
+                },
             ),
             stream_limit,
+        ),
+        (
+            placed(
+                "a GNU long-name record over the member size",
+                || long_name(SMALL.member_bytes as usize),
+                SMALL,
+            ),
+            member_limit,
         ),
     ];
     for (cases, expect) in placed_rows {
@@ -435,6 +447,58 @@ fn refusal_rows() -> Vec<(Case, Expect)> {
                 limits: SMALL,
             },
             malformed,
+        ));
+    }
+
+    // Extension records: a PAX header is a member of the count, PAX sparse
+    // records are a sparse member, a PAX body must parse, and a record's
+    // own name passes the component checks.
+    let pax = |own: &str, body: Vec<u8>| {
+        let mut h = tar::Header::new_ustar();
+        h.set_entry_type(tar::EntryType::XHeader);
+        h.as_old_mut().name[..own.len()].copy_from_slice(own.as_bytes());
+        h.set_size(body.len() as u64);
+        h.set_cksum();
+        (h, body)
+    };
+    let described = || file("T/misc/p");
+    let over_count = (0..SMALL.members - 3)
+        .map(|i| file(&format!("T/misc/f{i}")))
+        .chain([pax("T/PaxHeaders/p", pax_record("mtime", "1")), described()])
+        .collect::<Vec<_>>();
+    let sparse = [
+        pax_record("GNU.sparse.major", "1"),
+        pax_record("GNU.sparse.realsize", "1000000000000"),
+    ]
+    .concat();
+    for (name, extra, expect) in [
+        (
+            "a PAX header one member over the count",
+            over_count,
+            count_limit,
+        ),
+        (
+            "a PAX sparse member",
+            vec![pax("T/PaxHeaders/p", sparse), described()],
+            special,
+        ),
+        (
+            "a malformed PAX header",
+            vec![pax("T/PaxHeaders/p", b"garbage\n".to_vec()), described()],
+            malformed,
+        ),
+        (
+            "an absolute PAX header name",
+            vec![
+                pax("/T/PaxHeaders/p", pax_record("mtime", "1")),
+                described(),
+            ],
+            traversal,
+        ),
+    ] {
+        rows.push((
+            fixed(name, [vec![top(), snapshot_member()], extra].concat()),
+            expect,
         ));
     }
 

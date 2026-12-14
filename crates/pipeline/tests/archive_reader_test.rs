@@ -675,6 +675,411 @@ fn end_marker_is_required() {
     }
 }
 
+/// An extension record (a GNU long name or long link name, or a PAX
+/// header) whose own header name is `own`, holding `body`. The name is
+/// written as raw bytes, so an absolute one can be crafted.
+fn ext(kind: tar::EntryType, own: &str, body: Vec<u8>) -> Row {
+    let mut h = if kind == tar::EntryType::XHeader {
+        tar::Header::new_ustar()
+    } else {
+        tar::Header::new_gnu()
+    };
+    h.set_entry_type(kind);
+    h.as_old_mut().name[..own.len()].copy_from_slice(own.as_bytes());
+    h.set_size(body.len() as u64);
+    h.set_cksum();
+    (h, body)
+}
+
+/// A GNU long-name record naming `name`, NUL-terminated as GNU tar
+/// writes it.
+fn long_name_record(name: &str) -> Row {
+    let body = [name.as_bytes(), b"\0"].concat();
+    ext(tar::EntryType::GNULongName, "././@LongLink", body)
+}
+
+/// A GNU long-link record holding `target`, NUL-terminated.
+fn long_link_record(target: &str) -> Row {
+    let body = [target.as_bytes(), b"\0"].concat();
+    ext(tar::EntryType::GNULongLink, "././@LongLink", body)
+}
+
+/// A PAX header holding `records`.
+fn pax_header(records: &[(&str, &str)]) -> Row {
+    let body = records.iter().flat_map(|(k, v)| pax_record(k, v)).collect();
+    ext(tar::EntryType::XHeader, "T/PaxHeaders/x", body)
+}
+
+/// A PAX `comment` record exactly `len` bytes long.
+fn pax_record_of_len(len: usize) -> Vec<u8> {
+    let mut value = len.saturating_sub(16);
+    loop {
+        let record = pax_record("comment", &"c".repeat(value));
+        match record.len().cmp(&len) {
+            std::cmp::Ordering::Equal => return record,
+            std::cmp::Ordering::Less => value += 1,
+            std::cmp::Ordering::Greater => value -= 1,
+        }
+    }
+}
+
+/// `T/`, the snapshot, then `rows`, as a tarball named `name`.
+fn scan_rows(dir: &Path, name: &str, extra: Vec<Row>) -> PathBuf {
+    let mut all = rows(&[
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+    ]);
+    all.extend(extra);
+    write(dir, name, &gzip(&tar_bytes(all)))
+}
+
+/// The snapshot's name as a limit after it names it.
+fn after_snapshot() -> LimitAt {
+    LimitAt::HeaderAfter(Some("inspection-snapshot.json".into()))
+}
+
+/// Extension records are members of the tar: each counts against the
+/// member limit, and each is held to the member size limit before it is
+/// read into memory. Review finding: the processed iterator consumed them
+/// before any check, so 10,002 records passed as 5,002 members, and a
+/// record could exceed the member limit.
+#[test]
+fn extension_records_are_counted_and_sized() {
+    let dir = tempfile::tempdir().unwrap();
+    let long = format!("T/{}", "n".repeat(150));
+    let long_shown = long.strip_prefix("T/").unwrap().to_string();
+    let link_target = format!("/{}", "t".repeat(150));
+    // Each: the extension record, then the member it describes, and that
+    // member's name as a limit names it.
+    let cases: Vec<(&str, Vec<Row>, String)> = vec![
+        (
+            "a PAX header",
+            vec![
+                pax_header(&[("mtime", "1")]),
+                raw_header("T/p", &K::File(Vec::new())),
+            ],
+            "p".into(),
+        ),
+        (
+            "a long name",
+            vec![
+                long_name_record(&long),
+                raw_header("T/short", &K::File(Vec::new())),
+            ],
+            long_shown.clone(),
+        ),
+        (
+            "a long link name",
+            vec![
+                long_link_record(&link_target),
+                raw_header("T/base-links/l", &K::Link("short")),
+            ],
+            "base-links/l".into(),
+        ),
+    ];
+    for (what, extra, shown) in cases {
+        let tarball = scan_rows(dir.path(), "ext.tar.gz", extra);
+        // The top directory, the snapshot, the record and its member.
+        let at = |members| ArchiveLimits { members, ..BIG };
+        visited(&tarball, &at(4)).unwrap_or_else(|e| panic!("{what}: four members: {e}"));
+        assert_eq!(
+            limit(&tarball, &at(3)),
+            (LimitKind::Members, 3, LimitAt::Member(shown)),
+            "{what}"
+        );
+        assert_eq!(
+            limit(&tarball, &at(2)),
+            (LimitKind::Members, 2, after_snapshot()),
+            "{what}: the record itself is one too many"
+        );
+    }
+
+    // Each record kind at exactly the member size, then one byte over.
+    const MEMBER_BYTES: u64 = 1024;
+    let sized = ArchiveLimits {
+        member_bytes: MEMBER_BYTES,
+        ..BIG
+    };
+    let name_of_len = |len: usize| format!("T/{}", "a".repeat(len - 3));
+    let target_of_len = |len: usize| format!("/{}", "b".repeat(len - 2));
+    type Sized = fn(usize, &dyn Fn(usize) -> String, &dyn Fn(usize) -> String) -> Vec<Row>;
+    let kinds: [(&str, Sized); 3] = [
+        ("a PAX header", |len, _, _| {
+            vec![
+                ext(
+                    tar::EntryType::XHeader,
+                    "T/PaxHeaders/x",
+                    pax_record_of_len(len),
+                ),
+                raw_header("T/p", &K::File(Vec::new())),
+            ]
+        }),
+        ("a long name", |len, name, _| {
+            vec![
+                long_name_record(&name(len)),
+                raw_header("T/short", &K::File(Vec::new())),
+            ]
+        }),
+        ("a long link name", |len, _, target| {
+            vec![
+                long_link_record(&target(len)),
+                raw_header("T/base-links/l", &K::Link("short")),
+            ]
+        }),
+    ];
+    for (what, make) in kinds {
+        let exact = MEMBER_BYTES as usize;
+        let fits = scan_rows(
+            dir.path(),
+            "fits.tar.gz",
+            make(exact, &name_of_len, &target_of_len),
+        );
+        visited(&fits, &sized).unwrap_or_else(|e| panic!("{what}: exactly the member size: {e}"));
+        let over = scan_rows(
+            dir.path(),
+            "over.tar.gz",
+            make(exact + 1, &name_of_len, &target_of_len),
+        );
+        assert_eq!(
+            limit(&over, &sized),
+            (LimitKind::Member, MEMBER_BYTES, after_snapshot()),
+            "{what}: one byte over"
+        );
+    }
+}
+
+/// An extension record's own header name, and a name it holds, pass the
+/// component checks. `././@LongLink`, the name GNU tar gives its records,
+/// passes. Review finding: an absolute extension header name passed.
+#[test]
+fn extension_record_names_are_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let member = || raw_header("T/p", &K::File(Vec::new()));
+    let pax_body = || pax_record("mtime", "1");
+    let name_body = || b"T/q\0".to_vec();
+    let cases: Vec<(&str, Vec<Row>, bool)> = vec![
+        (
+            "an absolute PAX header name",
+            vec![
+                ext(tar::EntryType::XHeader, "/T/PaxHeaders/p", pax_body()),
+                member(),
+            ],
+            true,
+        ),
+        (
+            "a PAX header name with ..",
+            vec![
+                ext(tar::EntryType::XHeader, "T/../PaxHeaders/p", pax_body()),
+                member(),
+            ],
+            false,
+        ),
+        (
+            "an absolute long-name record name",
+            vec![
+                ext(tar::EntryType::GNULongName, "/@LongLink", name_body()),
+                member(),
+            ],
+            true,
+        ),
+        (
+            "an absolute long-link record name",
+            vec![
+                ext(tar::EntryType::GNULongLink, "/@LongLink", b"x\0".to_vec()),
+                raw_header("T/base-links/l", &K::Link("short")),
+            ],
+            true,
+        ),
+        (
+            "an absolute name in a long-name record",
+            vec![long_name_record("/etc/x"), member()],
+            true,
+        ),
+        (
+            "an absolute name in a PAX path",
+            vec![pax_header(&[("path", "/etc/x")]), member()],
+            true,
+        ),
+        (
+            "a name with .. in a PAX path",
+            vec![pax_header(&[("path", "T/../x")]), member()],
+            false,
+        ),
+    ];
+    for (what, extra, absolute) in cases {
+        let tarball = scan_rows(dir.path(), "names.tar.gz", extra);
+        let v = violation(&tarball);
+        let right = if absolute {
+            matches!(v, ArchiveViolation::AbsolutePath(_))
+        } else {
+            matches!(v, ArchiveViolation::PathTraversal(_))
+        };
+        assert!(right, "{what}: {v}");
+    }
+}
+
+/// What a PAX header and a long-link record say is what the visitor sees.
+#[test]
+fn extension_records_name_their_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let long_target = format!("../{}", "t".repeat(150));
+    let tarball = scan_rows(
+        dir.path(),
+        "named.tar.gz",
+        vec![
+            pax_header(&[("path", "T/from-pax"), ("mtime", "1.5")]),
+            raw_header("T/ignored", &K::File(Vec::new())),
+            pax_header(&[("linkpath", "/usr/lib64/pax")]),
+            raw_header("T/base-links/a", &K::Link("ignored")),
+            long_link_record(&long_target),
+            raw_header("T/base-links/b", &K::Link("ignored")),
+            pax_header(&[("size", "3")]),
+            raw_header("T/sized", &K::File(b"abc".to_vec())),
+        ],
+    );
+    let seen = visited(&tarball, &BIG).expect("the extension records apply");
+    let want: [(&str, Option<&str>); 4] = [
+        ("from-pax", None),
+        ("base-links/a", Some("/usr/lib64/pax")),
+        ("base-links/b", Some(long_target.as_str())),
+        ("sized", None),
+    ];
+    for (path, target) in want {
+        assert!(
+            seen.iter()
+                .any(|(p, t)| p == path && t.as_deref() == target.map(Path::new)),
+            "{path}: {seen:?}"
+        );
+    }
+}
+
+/// Every PAX record is validated, and the PAX forms of a sparse member
+/// are refused before the member is visited, as a `GNUSparse` member is.
+/// Review finding: a regular header with `GNU.sparse.*` records passed,
+/// and so did a PAX body of `garbage\n`.
+#[test]
+fn pax_records_are_validated() {
+    let dir = tempfile::tempdir().unwrap();
+    let member = || raw_header("T/p", &K::File(b"x".to_vec()));
+    let raw_pax = |body: &[u8]| ext(tar::EntryType::XHeader, "T/PaxHeaders/p", body.to_vec());
+
+    let sparse: [&[(&str, &str)]; 3] = [
+        &[
+            ("GNU.sparse.major", "1"),
+            ("GNU.sparse.minor", "0"),
+            ("GNU.sparse.name", "T/p"),
+            ("GNU.sparse.realsize", "1000000000000"),
+        ],
+        &[
+            ("GNU.sparse.size", "1000000000000"),
+            ("GNU.sparse.numblocks", "1"),
+        ],
+        &[("GNU.sparse.map", "0,1")],
+    ];
+    for records in sparse {
+        let tarball = scan_rows(
+            dir.path(),
+            "sparse.tar.gz",
+            vec![pax_header(records), member()],
+        );
+        let v = violation(&tarball);
+        assert!(
+            matches!(&v, ArchiveViolation::SpecialFileType { path, kind }
+                if path == "T/p" && *kind == "sparse file"),
+            "{records:?}: {v}"
+        );
+    }
+
+    let malformed: [(&str, &[u8]); 9] = [
+        ("garbage", b"garbage\n"),
+        ("a length past the body", b"99 path=T/x\n"),
+        ("a length short of the record", b"5 path=T/x\n"),
+        ("no =", b"8 pathx\n"),
+        ("no newline", b"12 path=T/x "),
+        ("an empty key", b"7 =T/x\n"),
+        ("a length that is not a number", b"1x path=T/x\n"),
+        ("a size that is not a number", b"12 size=1x\n\n"),
+        ("a repeated key", b"12 path=T/a\n12 path=T/b\n"),
+    ];
+    for (what, body) in malformed {
+        let tarball = scan_rows(dir.path(), "pax.tar.gz", vec![raw_pax(body), member()]);
+        let err = refusal(&tarball, &BIG);
+        assert!(
+            matches!(err, ArchiveError::Malformed { .. }),
+            "{what}: {err}"
+        );
+    }
+
+    // A PAX `size` under the member limit that disagrees with the header:
+    // the header's size places the next header, so the two must agree.
+    let tarball = scan_rows(
+        dir.path(),
+        "size.tar.gz",
+        vec![pax_header(&[("size", "2")]), member()],
+    );
+    let err = refusal(&tarball, &BIG);
+    assert!(matches!(err, ArchiveError::Malformed { .. }), "{err}");
+}
+
+/// Extension records describe the one member after them: two of a kind,
+/// a long name and a PAX path for one member, or records with no member
+/// after them are malformed.
+#[test]
+fn extension_records_describe_one_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let member = || raw_header("T/p", &K::File(Vec::new()));
+    let cases: Vec<(&str, Vec<Row>)> = vec![
+        (
+            "two long-name records",
+            vec![long_name_record("T/a"), long_name_record("T/b"), member()],
+        ),
+        (
+            "two long-link records",
+            vec![
+                long_link_record("x"),
+                long_link_record("y"),
+                raw_header("T/base-links/l", &K::Link("short")),
+            ],
+        ),
+        (
+            "two PAX headers",
+            vec![
+                pax_header(&[("mtime", "1")]),
+                pax_header(&[("mtime", "2")]),
+                member(),
+            ],
+        ),
+        (
+            "a long name and a PAX path",
+            vec![
+                long_name_record("T/a"),
+                pax_header(&[("path", "T/b")]),
+                member(),
+            ],
+        ),
+        (
+            "a long link name and a PAX link path",
+            vec![
+                long_link_record("x"),
+                pax_header(&[("linkpath", "y")]),
+                raw_header("T/base-links/l", &K::Link("short")),
+            ],
+        ),
+        (
+            "a record with no member after it",
+            vec![long_name_record("T/a")],
+        ),
+    ];
+    for (what, extra) in cases {
+        let tarball = scan_rows(dir.path(), "one.tar.gz", extra);
+        let err = refusal(&tarball, &BIG);
+        assert!(
+            matches!(err, ArchiveError::Malformed { .. }),
+            "{what}: {err}"
+        );
+    }
+}
+
 #[test]
 fn malformed_archives() {
     let dir = tempfile::tempdir().unwrap();

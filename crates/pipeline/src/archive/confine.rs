@@ -335,16 +335,9 @@ impl SeenPaths {
 /// A reader that yields at most a fixed number of bytes, for the
 /// decompressed stream between a gzip decoder and `tar::Archive`.
 ///
-/// Works around upstream behaviour in the `tar` crate (0.4.45): it reads
-/// GNU long-name, GNU long-link and PAX extension records into memory
-/// itself, with an unbounded `read_to_end` (`Archive::next_entry_raw`
-/// calling `EntryFields::read_all`), before the caller sees the entry
-/// they belong to. No check on an entry can bound them, because the
-/// allocation has happened by the time there is an entry to check.
-/// Bounding the stream does: every byte the parser consumes counts,
-/// headers, padding and buffered records included. No upstream issue
-/// for this was found in <https://github.com/composefs/tar-rs/issues>
-/// as of 2026-11-09.
+/// Bounding the stream bounds every byte the tar parser consumes:
+/// headers, padding, extension records, member data, and what follows the
+/// end-of-archive marker.
 ///
 /// Running out fails the read instead of ending the stream, so a
 /// truncated archive is never taken for a complete one. That error

@@ -158,6 +158,30 @@ struct Planned {
     rel: String,
     arcname: String,
     meta: std::fs::Metadata,
+    /// The tar records it takes: its own header, plus the GNU long-name
+    /// and long-link records `tar::Builder` writes before it.
+    records: u64,
+}
+
+/// A directory member's name: `arcname` with one trailing `/`.
+fn directory_member_name(arcname: &str) -> String {
+    if arcname.ends_with('/') {
+        arcname.to_string()
+    } else {
+        format!("{arcname}/")
+    }
+}
+
+/// The tar records `tar::Builder` writes for one member named `arcname`
+/// (a directory's with its trailing `/`), and for a link, `target`: its
+/// header, plus a GNU long-name record when the name does not fit the
+/// header and a long-link record when the target does not. Each test is
+/// the one the builder makes (`prepare_header_path`, `prepare_header_link`):
+/// the header's own setter failing.
+fn records_for(arcname: &str, target: Option<&Path>) -> u64 {
+    let long_name = Header::new_gnu().set_path(arcname).is_err();
+    let long_link = target.is_some_and(|t| Header::new_gnu().set_link_name(t).is_err());
+    1 + u64::from(long_name) + u64::from(long_link)
 }
 
 /// Create a gzipped tarball from source_dir with entries under prefix/.
@@ -195,12 +219,21 @@ pub fn create_tarball(
             member_name(Path::new(&p.rel))
         }
     };
-    if let Some(over) = planned.get(limits.members as usize) {
-        return Err(limit(
-            LimitKind::Members,
-            u64::from(limits.members),
-            LimitAt::Member(shown(over)),
-        ));
+    // Every record counts, extension records included, as the reader
+    // counts them. A member's extension records come before its header,
+    // so one that crosses the limit is named after the member before it.
+    let mut records: u64 = 0;
+    for (i, p) in planned.iter().enumerate() {
+        let members = u64::from(limits.members);
+        let at = if records + p.records - 1 > members {
+            LimitAt::HeaderAfter(i.checked_sub(1).map(|before| shown(&planned[before])))
+        } else if records + p.records > members {
+            LimitAt::Member(shown(p))
+        } else {
+            records += p.records;
+            continue;
+        };
+        return Err(limit(LimitKind::Members, members, at));
     }
     if let Some(big) = planned
         .iter()
@@ -262,11 +295,20 @@ fn plan_members(source_dir: &Path, prefix: &str) -> Result<Vec<Planned>, PackErr
         if validate_tarball_entry(&arcname).is_err() {
             continue;
         }
+        let records = if meta.is_dir() {
+            records_for(&directory_member_name(&arcname), None)
+        } else if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&path).map_err(|_| unreadable(&path))?;
+            records_for(&arcname, Some(&target))
+        } else {
+            records_for(&arcname, None)
+        };
         planned.push(Planned {
             path,
             rel,
             arcname,
             meta,
+            records,
         });
     }
     Ok(planned)
@@ -317,6 +359,7 @@ fn append_member<W: std::io::Write>(
         rel,
         arcname,
         meta,
+        ..
     } = member;
     // A staged file or directory keeps the mode its writer gave it:
     // the ownership plan's staged mode, which the config tree, the
@@ -350,11 +393,7 @@ fn append_member<W: std::io::Write>(
     );
 
     if meta.is_dir() {
-        let dir_name = if arcname.ends_with('/') {
-            arcname.clone()
-        } else {
-            format!("{arcname}/")
-        };
+        let dir_name = directory_member_name(arcname);
         header.set_entry_type(tar::EntryType::Directory);
         header.set_size(0);
         header.set_cksum();
@@ -1053,6 +1092,53 @@ mod tests {
                 LimitAt::Member("inspection-snapshot.json".into())
             )
         );
+
+        // Member count with the extension records the writer adds: a
+        // long-link record before `base-links/l` and a long-name record
+        // before the long file name, each counted as the reader counts it.
+        // In order: `host/`, `base-links/`, the long-link record,
+        // `base-links/l`, the long-name record, the long file, the snapshot.
+        let dir = TempDir::new().unwrap();
+        let tarball = dir.path().join("out.tar.gz");
+        let source = limit_tree(dir.path(), &[]);
+        std::fs::create_dir(source.join("base-links")).unwrap();
+        std::os::unix::fs::symlink(format!("/{}", "t".repeat(150)), source.join("base-links/l"))
+            .unwrap();
+        let long_file = "f".repeat(150);
+        std::fs::write(source.join(&long_file), "f").unwrap();
+        let at = limits(ROOMY, 7, ROOMY);
+        create_tarball(&source, &tarball, "host", &at).expect("exactly the member count");
+        reads(&tarball, &at).expect("the reader accepts it");
+        std::fs::remove_file(&tarball).unwrap();
+        // The limit's value plus one is the record refused.
+        let expected = [
+            (6, LimitAt::Member("inspection-snapshot.json".into())),
+            (5, LimitAt::Member(long_file.clone())),
+            (4, LimitAt::HeaderAfter(Some("base-links/l".into()))),
+            (3, LimitAt::Member("base-links/l".into())),
+            (2, LimitAt::HeaderAfter(Some("base-links".into()))),
+        ];
+        // The packed tarball, kept to show the reader names the same place.
+        create_tarball(&source, &tarball, "host", &ArchiveLimits::SCAN).unwrap();
+        for (members, at_member) in expected {
+            let at = limits(ROOMY, members, ROOMY);
+            match reads(&tarball, &at) {
+                Err(ArchiveError::Limit {
+                    kind, limit, at, ..
+                }) => assert_eq!(
+                    (kind, limit, at),
+                    (LimitKind::Members, u64::from(members), at_member.clone()),
+                    "the reader at {members} members"
+                ),
+                other => panic!("the reader at {members} members: {other:?}"),
+            }
+            let elsewhere = dir.path().join("refused.tar.gz");
+            assert_eq!(
+                refused(create_tarball(&source, &elsewhere, "host", &at), &elsewhere),
+                (LimitKind::Members, u64::from(members), at_member),
+                "the writer at {members} members"
+            );
+        }
 
         // Stream: the packed length, then one less.
         let dir = TempDir::new().unwrap();
