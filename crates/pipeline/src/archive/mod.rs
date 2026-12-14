@@ -9,7 +9,8 @@
 //!   `._*` and `.DS_Store` members (a macOS repack) are skipped;
 //! - every path ordinary components only ([`confined_path`]);
 //! - regular, directory and symlink members only ([`EntryKind::classify`]);
-//! - a link only below a link zone ([`LINK_ZONES`]), its target kept as-is;
+//! - a link only below a link zone ([`LINK_ZONES`]), its target kept as-is,
+//!   and present: not empty and holding no NUL;
 //! - no path twice, no member below a link or a regular file
 //!   ([`SeenPaths`]);
 //! - exactly one `inspection-snapshot.json`, a regular member directly
@@ -535,6 +536,17 @@ pub fn read_archive<E: From<ArchiveError>>(
                         .map(|t| t.into_owned())
                         .unwrap_or_default(),
                 };
+                // `symlink` is given this target as-is: one it cannot take
+                // refuses the archive here, not a caller's write later.
+                if target_bytes.is_empty() {
+                    return Err(malformed(format!("{name} is a link with no target")).into());
+                }
+                if target_bytes.contains(&0) {
+                    return Err(malformed(format!(
+                        "{name} is a link whose target holds a NUL byte"
+                    ))
+                    .into());
+                }
                 let target = PathBuf::from(OsString::from_vec(target_bytes));
                 visit(Member::Symlink {
                     rel,

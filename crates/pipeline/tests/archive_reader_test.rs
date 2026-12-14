@@ -1080,6 +1080,47 @@ fn extension_records_describe_one_member() {
     }
 }
 
+/// A link's target is what `symlink` is given, so a link member with no
+/// target, an empty one, or one holding a NUL is malformed, in the shared
+/// reader, before any caller writes it. Review finding: each passed the
+/// reader and failed later, in refine's export as a 500.
+#[test]
+fn link_targets_are_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = || raw_header("T/base-links/l", &K::Link(""));
+    let cases: Vec<(&str, Vec<Row>)> = vec![
+        ("no target", vec![link()]),
+        (
+            "an empty PAX link path",
+            vec![pax_header(&[("linkpath", "")]), link()],
+        ),
+        (
+            "a NUL in a long-link record",
+            vec![
+                ext(
+                    tar::EntryType::GNULongLink,
+                    "././@LongLink",
+                    b"/usr/lib\0/x\0".to_vec(),
+                ),
+                link(),
+            ],
+        ),
+        (
+            "a NUL in a PAX link path",
+            vec![pax_header(&[("linkpath", "/usr/lib\0/x")]), link()],
+        ),
+    ];
+    for (what, extra) in cases {
+        let tarball = scan_rows(dir.path(), "target.tar.gz", extra);
+        let err = refusal(&tarball, &BIG);
+        assert!(
+            matches!(err, ArchiveError::Malformed { .. }),
+            "{what}: {err}"
+        );
+        assert!(err.to_string().contains("base-links/l"), "{what}: {err}");
+    }
+}
+
 #[test]
 fn malformed_archives() {
     let dir = tempfile::tempdir().unwrap();

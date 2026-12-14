@@ -278,6 +278,17 @@ fn refusal_rows() -> Vec<(Case, Expect)> {
         ),
         (
             fixed(
+                "a link with no target",
+                vec![
+                    top(),
+                    snapshot_member(),
+                    member("T/base-links/l", K::Link("")),
+                ],
+            ),
+            malformed,
+        ),
+        (
+            fixed(
                 "a link at T/config/etc/x",
                 vec![
                     top(),
