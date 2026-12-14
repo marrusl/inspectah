@@ -17,6 +17,7 @@ import {
 } from "@patternfly/react-core";
 import type {
   ViewResponse,
+  KernelArgumentDto,
   RefinedConfig,
   RefinementOp,
   ReferenceSection,
@@ -34,6 +35,7 @@ import { isIncluded, isLocked, isToggleable } from "../api/disposition";
 import { applyOp, fetchView, ungroupGroup } from "../api/client";
 import { usePendingGuard } from "../hooks/usePendingGuard";
 import { useItemFailures } from "../hooks/useItemFailures";
+import { useKernelArgumentControls } from "../hooks/useKernelArgumentControls";
 import { DecisionList } from "./DecisionList";
 import type { DecisionItemKind } from "./DecisionItem";
 import { ContextList } from "./ContextList";
@@ -163,6 +165,9 @@ export interface MainContentProps {
   /** Called once the machine-state block has handled a reveal. */
   onMachineStateRevealed?: () => void;
 }
+
+/** The rows of a view not loaded yet: one array, so its identity is stable. */
+const NO_KERNEL_ARGUMENTS: KernelArgumentDto[] = [];
 
 /** The prefix of a 422 the session sends for a file it will not carry. */
 const NOT_CARRIED_PREFIX = "not carried:";
@@ -560,6 +565,18 @@ export function MainContent({
       new Set(viewData.generated_timers.map((g) => g.name)),
     );
   }, [viewData, retainGeneratedFailures]);
+  // The single host's kernel argument rows: their guard, keyed
+  // `["kernel-argument", name]` for include, edit and discard, and their
+  // failures, kept here for the same reason as the users'. A reset or any
+  // Undo or Redo ends every failure; a row that leaves the view ends its
+  // own.
+  const kernelArgumentControls = useKernelArgumentControls({
+    rows: viewData?.kernel_arguments ?? NO_KERNEL_ARGUMENTS,
+    onViewUpdate,
+    onMutationError,
+    resetCounter,
+    historyChange,
+  });
   // Machine-state include and exclude, keyed `machine-state:<path>` for
   // both, with their failures kept here for the same reason as the users'
   // (process-docs/skills/web-ui-direct-request-guard.md). A reset or any
@@ -1272,6 +1289,8 @@ export function MainContent({
           onMutationError={onMutationError}
           onNavigateToConfig={navigateToConfig}
           tunedGuard={tunedGuard}
+          kernelArguments={viewData.kernel_arguments}
+          kernelArgumentControls={kernelArgumentControls}
         />
       </>
     );

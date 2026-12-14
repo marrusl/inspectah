@@ -130,10 +130,10 @@ function decisionCount(
       }).length,
     );
   }
-  // Tuned rows only: the sysctl panel holds no decisions.
+  // Tuned and kernel argument rows: the sysctl panel holds no decisions.
   if (id === "system_tuning") {
     if (!viewData) return "...";
-    return String(viewData.tuned.length);
+    return String(viewData.tuned.length + viewData.kernel_arguments.length);
   }
   if (id === "containers") {
     if (!viewData) return "...";

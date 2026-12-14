@@ -757,6 +757,46 @@ body,
    are unchanged. The name cell keeps the line beside the toggle (the
    checkbox's 20px minimum, as ServiceSection sets it), so a long name
    wraps beside its checkbox rather than under it. */
+/* A kernel argument row (kernel argument rows spec § 7): the argument's
+   text is never cut, so a long or repeated argument wraps inside the row,
+   and the open editor takes a line of its own below the values. */
+.inspectah-kernel-argument__values {
+  flex: 1 1 16rem;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-t--global--spacer--sm);
+}
+
+.inspectah-kernel-argument__typed {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-t--global--spacer--xs);
+  min-width: 0;
+}
+
+.inspectah-kernel-argument__value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.inspectah-kernel-argument-editor {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pf-t--global--spacer--xs);
+}
+
+.inspectah-kernel-argument-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pf-t--global--spacer--sm);
+}
+
 .inspectah-units-section .inspectah-decision-row__main {
   flex-wrap: wrap;
 }

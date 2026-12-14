@@ -1,9 +1,12 @@
 import { decidedRow, recordedTuned } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 // Rendered with a real pending guard, as its owner supplies one in the app.
 import { SystemTuningSectionWithGuard as SystemTuningSection } from "../../test-utils/withPendingGuard";
+import { recordedView } from "../../__tests__/fixtures/recorded";
+import { catalogLabel, catalogSentence } from "../../catalog/catalog";
 import type {
+  KernelArgumentDto,
   SysctlFileDto,
   SysctlViewDto,
   TunedDecisionDto,
@@ -113,5 +116,52 @@ describe("SystemTuningSection", () => {
     render(<SystemTuningSection {...defaultProps} sysctl={sysctl} />);
     expect(screen.queryByText(EMPTY)).toBeNull();
     expect(screen.getByRole("region", { name: "Sysctl" })).toBeInTheDocument();
+  });
+
+  describe("kernel argument rows", () => {
+    /** The recorded argument-rows host: `hugepages` typed, `opt` unwritable. */
+    const rows = (): KernelArgumentDto[] => recordedView("kernel-arguments").kernel_arguments;
+
+    it("lists one row per argument under its own heading, with no empty state", () => {
+      render(<SystemTuningSection {...defaultProps} kernelArguments={rows()} />);
+      expect(screen.queryByText(EMPTY)).toBeNull();
+      expect(screen.getByText("Kernel Arguments")).toBeInTheDocument();
+      for (const name of ["hugepagesz", "hugepages", "nosmt", "opt"]) {
+        expect(screen.getByTestId(`kernel-argument-${name}`)).toBeInTheDocument();
+      }
+    });
+
+    it("names each switch by its argument", () => {
+      render(<SystemTuningSection {...defaultProps} kernelArguments={rows()} />);
+      expect(screen.getByRole("checkbox", { name: "Include hugepages" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeChecked();
+    });
+
+    it("shows the host's text whole, and a typed value with its label beside it", () => {
+      render(<SystemTuningSection {...defaultProps} kernelArguments={rows()} />);
+      const row = screen.getByTestId("kernel-argument-hugepages");
+      const host = within(row).getByText("hugepages=4 hugepages=1500");
+      const typed = within(row).getByText("hugepages=8 hugepages=1500");
+      expect(within(row).getByText(catalogLabel("typed_value", "reason"))).toBeInTheDocument();
+      for (const text of [host, typed]) {
+        expect(text.className).toContain("inspectah-kernel-argument__value");
+      }
+      const plain = screen.getByTestId("kernel-argument-hugepagesz");
+      expect(within(plain).getByText("hugepagesz=1G hugepagesz=2M")).toBeInTheDocument();
+      expect(within(plain).queryByText(catalogLabel("typed_value", "reason"))).toBeNull();
+    });
+
+    it("shows an unavailable row's label and sentence in place of its switch", () => {
+      render(<SystemTuningSection {...defaultProps} kernelArguments={rows()} />);
+      const row = screen.getByTestId("kernel-argument-opt");
+      expect(within(row).queryByRole("checkbox")).toBeNull();
+      expect(
+        within(row).getByText(catalogLabel("unwritable_kernel_argument", "reason")),
+      ).toBeInTheDocument();
+      expect(
+        within(row).getByText(catalogSentence({ kind: "unwritable_kernel_argument" })),
+      ).toBeInTheDocument();
+      expect(within(row).getByRole("button", { name: "Edit opt value" })).toBeInTheDocument();
+    });
   });
 });

@@ -1,0 +1,227 @@
+/**
+ * A single host's kernel argument rows in System Tuning (kernel argument
+ * rows spec § 7, Single host), rendered through `MainContent`, their
+ * guard's and failures' owner, on the recorded argument-rows host.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MainContent } from "../MainContent";
+import type { MainContentProps } from "../MainContent";
+import type { KernelArgumentDto, ViewResponse } from "../../api/types";
+import { ApiError } from "../../api/types";
+import * as client from "../../api/client";
+import { recordedView } from "../../__tests__/fixtures/recorded";
+import { decidedRow } from "../../test-utils/recordedRows";
+import { catalogSentence } from "../../catalog/catalog";
+
+vi.mock("../../api/client", () => ({
+  applyOp: vi.fn(),
+  ungroupGroup: vi.fn(),
+  setLocalUserDelivery: vi.fn(),
+  setUserPassword: vi.fn(),
+}));
+
+/** The recorded host: `hugepages` typed as `hugepages=8 hugepages=1500`. */
+const recorded = () => recordedView("kernel-arguments");
+
+/** `view` with the row `name` changed by `change`, as the server's next view. */
+function withRow(
+  view: ViewResponse,
+  name: string,
+  change: (row: KernelArgumentDto) => KernelArgumentDto,
+): ViewResponse {
+  return {
+    ...view,
+    generation: view.generation + 1,
+    kernel_arguments: view.kernel_arguments.map((r) => (r.name === name ? change(r) : r)),
+  };
+}
+
+function baseProps(viewData: ViewResponse = recorded()): MainContentProps {
+  return {
+    activeSection: "system_tuning",
+    loading: false,
+    viewData,
+    sections: null,
+    onViewUpdate: vi.fn(),
+    onMutationError: vi.fn(),
+    sectionSearchOpen: false,
+    onSectionSearchClose: vi.fn(),
+  };
+}
+
+/** Holds each call to `applyOp` open; settles the latest one on demand. */
+function hold() {
+  let reject: (err: Error) => void = () => {};
+  let resolve: (view: ViewResponse) => void = () => {};
+  vi.mocked(client.applyOp).mockImplementation(
+    () =>
+      new Promise<ViewResponse>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      }),
+  );
+  return { fail: (err: Error) => reject(err), succeed: (view: ViewResponse) => resolve(view) };
+}
+
+const refused = (key: string, name: string, fields: Record<string, string> = {}) =>
+  new ApiError(422, {
+    error: key,
+    item_id: { kind: "KernelArgument", key: { name } },
+    ...fields,
+  } as { error: string });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("single-host kernel argument rows", () => {
+  it("sends SetInclude from the row's switch and shows the next view's state", async () => {
+    const after = withRow(recorded(), "nosmt", (r) => ({ ...r, ...decidedRow(false) }));
+    vi.mocked(client.applyOp).mockResolvedValue(after);
+    const props = baseProps();
+    const { rerender } = render(<MainContent {...props} />);
+    const toggle = screen.getByRole("checkbox", { name: "Include nosmt" });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    expect(client.applyOp).toHaveBeenCalledWith({
+      op: "SetInclude",
+      target: { item_id: { kind: "KernelArgument", key: { name: "nosmt" } }, include: false },
+    });
+    await waitFor(() => expect(props.onViewUpdate).toHaveBeenCalledWith(after));
+    rerender(<MainContent {...props} viewData={after} />);
+    expect(screen.getByRole("checkbox", { name: "Include nosmt" })).not.toBeChecked();
+  });
+
+  it("shows each state the view sends after an op, an undo, a redo and a reset", () => {
+    const edited = recorded();
+    const untouched = withRow(edited, "hugepages", (r) => ({
+      ...r,
+      ...decidedRow(true),
+      selected: r.observed,
+    }));
+    const props = baseProps(edited);
+    const { rerender } = render(<MainContent {...props} />);
+    const row = () => screen.getByTestId("kernel-argument-hugepages");
+    expect(within(row()).getByText("hugepages=8 hugepages=1500")).toBeInTheDocument();
+    for (const [view, typed] of [
+      [untouched, false],
+      [edited, true],
+      [untouched, false],
+    ] as const) {
+      rerender(<MainContent {...props} viewData={view} />);
+      expect(within(row()).queryByText("hugepages=8 hugepages=1500") !== null).toBe(typed);
+      expect(within(row()).getByText("hugepages=4 hugepages=1500")).toBeInTheDocument();
+    }
+  });
+
+  it("sends an edit and a discard through the editor", async () => {
+    vi.mocked(client.applyOp).mockResolvedValue(recorded());
+    render(<MainContent {...baseProps()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit nosmt value" }));
+    const field = screen.getByRole("textbox", { name: "New nosmt value" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "nosmt={Enter}");
+    expect(client.applyOp).toHaveBeenLastCalledWith({
+      op: "EditVariant",
+      target: {
+        item_id: { kind: "KernelArgument", key: { name: "nosmt" } },
+        content: "nosmt=",
+        based_on: null,
+      },
+    });
+
+    const hugepages = recorded().kernel_arguments.find((r) => r.name === "hugepages")!;
+    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    await userEvent.click(screen.getByRole("button", { name: "Discard typed hugepages value" }));
+    expect(client.applyOp).toHaveBeenLastCalledWith({
+      op: "DiscardVariant",
+      target: {
+        item_id: { kind: "KernelArgument", key: { name: "hugepages" } },
+        variant: hugepages.selected.hash,
+      },
+    });
+  });
+
+  it("shows a refused SetInclude on the row's failure line", async () => {
+    const held = hold();
+    render(<MainContent {...baseProps()} />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Include nosmt" }));
+    await act(async () => held.fail(refused("kernel_argument_value_unwritable", "nosmt")));
+    const line = screen.getByTestId("kernel-argument-failure-nosmt");
+    expect(
+      within(line).getByText(
+        `Could not exclude nosmt: ${catalogSentence({ kind: "kernel_argument_value_unwritable" })}`,
+      ),
+    ).toBeInTheDocument();
+    expect(line.getAttribute("aria-live")).toBe("polite");
+    // The switch is enabled again for a retry.
+    expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeEnabled();
+  });
+
+  it("shows a refused edit in the editor, with the name filled in", async () => {
+    const held = hold();
+    render(<MainContent {...baseProps()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    const field = screen.getByRole("textbox", { name: "New hugepages value" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "nosmt{Enter}");
+    await act(async () =>
+      held.fail(refused("kernel_argument_names_differ", "hugepages", { name: "hugepages" })),
+    );
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    const described = document.getElementById(field.getAttribute("aria-describedby") ?? "");
+    expect(
+      within(described!).getByText(
+        "Type only hugepages, once or more, as a kernel command line writes it.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("kernel-argument-failure-hugepages")?.textContent).toBe("");
+  });
+
+  it("drops kept failures after an undo, a redo or a reset", async () => {
+    for (const step of ["history", "reset"] as const) {
+      const held = hold();
+      const props = baseProps();
+      const { rerender, unmount } = render(<MainContent {...props} />);
+      await userEvent.click(screen.getByRole("checkbox", { name: "Include nosmt" }));
+      await act(async () => held.fail(new Error("connection reset")));
+      expect(screen.getByTestId("kernel-argument-failure-nosmt").textContent).not.toBe("");
+      rerender(
+        <MainContent
+          {...props}
+          {...(step === "history" ? { historyChange: { users: [] } } : { resetCounter: 1 })}
+        />,
+      );
+      expect(screen.getByTestId("kernel-argument-failure-nosmt").textContent).toBe("");
+      unmount();
+    }
+  });
+
+  it("sends one request for two quick toggles, and re-enables after a failure", async () => {
+    const held = hold();
+    render(<MainContent {...baseProps()} />);
+    const toggle = screen.getByRole("checkbox", { name: "Include nosmt" });
+    await act(async () => {
+      toggle.click();
+      toggle.click();
+    });
+    expect(client.applyOp).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeDisabled();
+    await act(async () => held.fail(new Error("connection reset")));
+    expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeEnabled();
+  });
+
+  it("keeps the guard across a section switch while a request is in flight", async () => {
+    const held = hold();
+    const props = baseProps();
+    const { rerender } = render(<MainContent {...props} />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Include nosmt" }));
+    rerender(<MainContent {...props} activeSection="containers" />);
+    rerender(<MainContent {...props} />);
+    expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeDisabled();
+    await act(async () => held.succeed(recorded()));
+    expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeEnabled();
+  });
+});

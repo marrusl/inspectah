@@ -19,6 +19,7 @@ import type {
 } from "../../api/types";
 import { ApiError } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
+import { recordedView } from "../../__tests__/fixtures/recorded";
 
 const MOCK_STATS = mockStats({
   sections: [
@@ -267,7 +268,7 @@ describe("Sidebar", () => {
     expect(window.location.hash).toBe("");
   });
 
-  it("lists System Tuning with a badge counting tuned rows only", () => {
+  it("lists System Tuning with a badge counting its tuned and kernel argument rows", () => {
     const groups = MOCK_GROUPS.map((g) =>
       g.slug === "system-config"
         ? {
@@ -304,6 +305,24 @@ describe("Sidebar", () => {
 
     const entry = screen.getByRole("link", { name: /^System Tuning / });
     expect(within(entry).getByLabelText("1 decisions")).toBeInTheDocument();
+
+    // Each kernel argument row is a decision of the section too.
+    rerender(
+      <Sidebar
+        activeSection="packages"
+        onSelect={vi.fn()}
+        stats={MOCK_STATS}
+        sections={MOCK_SECTIONS}
+        health={MOCK_HEALTH}
+        viewData={{
+          ...MOCK_VIEW_DATA,
+          tuned: [tuned],
+          kernel_arguments: recordedView("kernel-arguments").kernel_arguments,
+        }}
+        groups={groups}
+      />,
+    );
+    expect(within(entry).getByLabelText("5 decisions")).toBeInTheDocument();
 
     // A host with sysctl files and no tuned selection is cleared at 0.
     rerender(

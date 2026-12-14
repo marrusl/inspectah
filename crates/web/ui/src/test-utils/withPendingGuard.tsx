@@ -1,10 +1,12 @@
 /**
  * These components take their pending guard from an owner that outlives
  * them (App or MainContent), so the guard survives the component
- * unmounting. Each wrapper here stands in for that owner, so a test can
+ * unmounting. The kernel argument controls are built here by the same
+ * hook `MainContent` calls. Each wrapper here stands in for that owner, so a test can
  * render the component on its own with a real guard.
  */
 import { usePendingGuard } from "../hooks/usePendingGuard";
+import { useKernelArgumentControls } from "../hooks/useKernelArgumentControls";
 import { Sidebar, type SidebarProps } from "../components/Sidebar";
 import {
   LanguagePackageList,
@@ -53,11 +55,26 @@ export function TunedSectionWithGuard(
   return <TunedSection {...props} pendingGuard={guard} />;
 }
 
-export function SystemTuningSectionWithGuard(
-  props: Omit<SystemTuningSectionProps, "tunedGuard">,
-) {
+export function SystemTuningSectionWithGuard({
+  kernelArguments = [],
+  ...props
+}: Omit<SystemTuningSectionProps, "tunedGuard" | "kernelArgumentControls" | "kernelArguments"> & {
+  kernelArguments?: SystemTuningSectionProps["kernelArguments"];
+}) {
   const guard = usePendingGuard();
-  return <SystemTuningSection {...props} tunedGuard={guard} />;
+  const kernelArgumentControls = useKernelArgumentControls({
+    rows: kernelArguments,
+    onViewUpdate: props.onViewUpdate,
+    onMutationError: props.onMutationError,
+  });
+  return (
+    <SystemTuningSection
+      {...props}
+      tunedGuard={guard}
+      kernelArguments={kernelArguments}
+      kernelArgumentControls={kernelArgumentControls}
+    />
+  );
 }
 
 export function ServiceSectionWithGuard(
