@@ -52,10 +52,27 @@ not end the argument. Every consumer reads arguments through it, never
 by splitting on whitespace or matching raw text:
 
 - **The boot loader filter** (`is_bootloader_karg`) compares the parsed
-  name against `KARGS_BOOTLOADER_NAMES`, with `-` equal to `_` as the
-  kernel's `parameq` has it, so `"root=UUID=x"` and `root="UUID=x"` are
-  dropped like `root=UUID=x`. A raw prefix check let a quoted `root=`
+  name against two lists in `render/safety.rs`, with `-` equal to `_` as
+  the kernel's `parameq` has it, so `"root=UUID=x"` and `root="UUID=x"`
+  are dropped like `root=UUID=x`. A raw prefix check let a quoted `root=`
   into kargs.d, where it can redirect root selection.
+  `KARGS_BOOTLOADER_NAMES` holds what the boot loader, installer or base
+  image owns (`root`, `ro`, `console`, `crashkernel`, `rd.lvm.lv`,
+  `rd.luks.uuid`, `resume`). `KARGS_HOST_DEVICE_NAMES` holds the names
+  whose value identifies the source host's disks, devices or NIC, from
+  `dracut.cmdline(7)` and `systemd-cryptsetup-generator(8)`: LVM, LUKS,
+  MD and DM sets (`rd.lvm.vg`, `rd.luks.name`, `rd.md.uuid`, the `luks.*`
+  forms), the root filesystem and `/boot` device (`rootflags`, `boot`),
+  storage-network identity (`rd.iscsi.initiator`, `rd.nvmf.hostnqn`),
+  `BOOTIF`, and the s390 device names (`rd.zfcp`, `rd.dasd`, `rd.znet`).
+  Seven names whose value may or may not name the host are carried on
+  purpose (`ip`, `bootdev`, `netroot`, `fcoe`, `rd.nvmf.discover`,
+  `rd.luks.options`, `rd.luks.allow-discards`), and so is `ifname`,
+  because a carried `ip=bootnet:dhcp` or `bootdev=bootnet` names the
+  interface it defines; the comment above the list gives the reasons.
+  Add a name only when every value of it names hardware. A single host's
+  audit report still shows a dropped argument in its command line; a
+  fleet's command line is rebuilt from the carried entries and does not.
 - **`operator_kargs`** also drops an argument holding a control
   character, or the byte `0xA0`, which the kernel's `isspace` counts as
   whitespace inside a UTF-8 character where `kernel_args` cannot split.
@@ -122,7 +139,7 @@ from the redacted `cmdline`:
   `KernelArg::value`: `None` for a bare flag, the text after the `=`
   otherwise. So `printk.time` and `printk.time=` are two values, the
   quotes of `foo="a b"` are spelling and not value, `opt=x=y` has the
-  value `x=y`, and `rd.md.uuid=A rd.md.uuid=B` is one value of two parts.
+  value `x=y`, and `rd.driver.pre=A rd.driver.pre=B` is one value of two parts.
 - `argument_order` has one entry per occurrence, naming its row, so an
   interleaved line (`hugepagesz=1G hugepages=4 hugepagesz=2M
   hugepages=1500`) keeps its pairing.

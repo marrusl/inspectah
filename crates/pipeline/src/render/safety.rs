@@ -520,12 +520,22 @@ const KARGS_BOOTLOADER_NAMES: &[&str] = &[
 /// `systemd-cryptsetup-generator(8)` as RHEL 9.8 and 10.2 ship them. An
 /// image carrying one would point every host's initramfs at this host's
 /// hardware, so it is never carried; the value belongs to install time
-/// (`bootc install to-disk --karg`). The audit report's command line still shows
-/// it. An argument that is an operator's behavior choice (`rd.break`,
-/// `rd.driver.blacklist`, `rd.md=0`, `rd.luks.options`) is carried, and
-/// so are the ones whose value may or may not name this host (`ip`,
-/// `bootdev`, `netroot`, `fcoe`, `rd.nvmf.discover`,
-/// `rd.luks.allow-discards`).
+/// (`bootc install to-disk --karg`). A single host's audit report still
+/// shows it in the command line; a fleet's does not, since a fleet's
+/// command line is rebuilt from the carried entries.
+///
+/// An argument that is an operator's behavior choice (`rd.break`,
+/// `rd.driver.blacklist`, `rd.md=0`) is carried. So, deliberately, are
+/// the seven whose value may or may not name this host: `ip`, `bootdev`,
+/// `netroot`, `fcoe`, `rd.nvmf.discover`, `rd.luks.options` and
+/// `rd.luks.allow-discards`. Each also takes values that are an
+/// operator's choice (`ip=dhcp`, a shared iSCSI target), a migration
+/// usually lands on the same hardware, and dropping them would break
+/// network boot on every host that needs them. `ifname` is carried for
+/// the same reason: it names the interface the carried `ip=` and
+/// `bootdev=` refer to, so dropping it alone would leave them naming an
+/// interface that never appears. `BOOTIF` is not: PXE firmware sets it
+/// for each boot.
 const KARGS_HOST_DEVICE_NAMES: &[&str] = &[
     // LVM volume group, LUKS, MD and DM RAID sets by name or UUID.
     "rd.lvm.vg",
@@ -539,7 +549,9 @@ const KARGS_HOST_DEVICE_NAMES: &[&str] = &[
     "luks.key",
     "rd.md.uuid",
     "rd.dm.uuid",
-    // The host's root filesystem and its other block devices.
+    // The host's root filesystem and its other block devices, the
+    // device holding `/boot` (`boot=`, which FIPS mode mounts) included.
+    "boot",
     "rootflags",
     "rootfstype",
     "rootfallback",
@@ -549,8 +561,7 @@ const KARGS_HOST_DEVICE_NAMES: &[&str] = &[
     "rd.nvmf.hostnqn",
     "rd.nvmf.hostid",
     "rd.iscsi.initiator",
-    // NIC MAC addresses.
-    "ifname",
+    // The NIC PXE booted from, which the firmware sets.
     "BOOTIF",
     // s390 channel devices, FCP adapters, WWPNs and LUNs.
     "rd.zfcp",
@@ -970,7 +981,6 @@ mod tests {
             "rd.nvmf.hostnqn=nqn.2014-08.org.nvmexpress:uuid:0a1b",
             "rd.nvmf.hostid=0a1b2c3d",
             "rd.iscsi.initiator=iqn.2026-12.com.example:web01",
-            "ifname=bootnet:52:54:00:12:34:56",
             "BOOTIF=01-52-54-00-12-34-56",
             "rd.zfcp=0.0.4000,0x5005076300C213e9,0x5022000000000000",
             "rd.dasd=0.0.0200",
@@ -1002,6 +1012,8 @@ mod tests {
             "rd.neednet=1",
             "ip=dhcp",
             "bootdev=bootnet",
+            "ifname=bootnet:52:54:00:12:34:56",
+            "ip=bootnet:dhcp",
             "nameserver=192.0.2.53",
             "netroot=iscsi:192.0.2.10::::iqn.2026-12.com.example:target",
             "fcoe=edd:nodcb",
@@ -1010,6 +1022,20 @@ mod tests {
         ];
         for arg in carried {
             assert_eq!(operator_raws(arg), vec![arg], "{arg:?}");
+        }
+    }
+
+    /// `boot=` names the source host's `/boot` device, which FIPS mode
+    /// mounts to check the kernel, so it is dropped however it is quoted,
+    /// and the `fips=1` beside it is carried.
+    #[test]
+    fn boot_device_drops_and_fips_carries() {
+        for cmdline in [
+            "fips=1 boot=UUID=0fb28157-99e3-4395-adef-da3f7d44835a",
+            "fips=1 \"boot=UUID=0fb28157-99e3-4395-adef-da3f7d44835a\"",
+            "fips=1 boot=\"UUID=0fb28157-99e3-4395-adef-da3f7d44835a\"",
+        ] {
+            assert_eq!(operator_raws(cmdline), vec!["fips=1"], "{cmdline:?}");
         }
     }
 }

@@ -108,6 +108,37 @@ system did not have the relevant configuration.
 | `verify-base.sh` | The snapshot has a `baseline`, that is, the scan read the base image | Script that checks, once, that the base image in `FROM` still has what the Containerfile relies on: the directories it writes into are not links, and each account an id depends on has that id. A different release prints a note and the build goes on. The Containerfile copies it to `/tmp` and runs it at the end of the package install `RUN`. See [Check the base image](../how-to/build-bootc-image.md#check-the-base-image). |
 | `sysusers/` | The export declares a system account that nothing in the image creates | One `00-<name>.conf` file per account name, holding its `g` and `u` lines at the source host's ids. The Containerfile copies the directory to `/usr/lib/sysusers.d/` and runs `systemd-sysusers` on the files. An aggregate can add `01-<name>.conf` for a user that shares a group's name. A declared account gets the `systemd-sysusers` default shell, not the source host's. See [Stating an account's id](../how-to/build-bootc-image.md#stating-an-accounts-id). |
 
+### Kernel arguments left out
+
+The kargs.d file never carries an argument the boot loader, installer or
+base image sets (`root`, `ro`, `console`, `crashkernel`, `rd.lvm.lv`,
+`rd.luks.uuid`, `resume` and the like), nor one whose value names the
+source host's hardware, since every host built from the image would
+point its initramfs at those devices:
+
+- LVM, LUKS and RAID sets: `rd.lvm.vg`, `rd.luks.name`, `rd.luks.data`,
+  `rd.luks.key`, `rd.md.uuid`, `rd.dm.uuid`, `luks.uuid`, `luks.name`,
+  `luks.data`, `luks.key`
+- the root filesystem and other block devices: `boot`, `rootflags`,
+  `rootfstype`, `rootfallback`, `resume_offset`, `rd.zipl`
+- storage-network identity: `rd.iscsi.initiator`, `rd.nvmf.hostnqn`,
+  `rd.nvmf.hostid`
+- the PXE boot interface: `BOOTIF`
+- s390 devices: `rd.zfcp`, `rd.dasd`, `rd.znet`, `rd.znet_ifname`,
+  `rd.cio_accept`
+
+Pass any of these the target needs at install time with
+`bootc install to-disk --karg`. A single host's audit report shows them
+in its kernel command line; a fleet's audit report does not, since a
+fleet's command line is built from the arguments it carries.
+
+`ip`, `bootdev`, `ifname`, `netroot`, `fcoe`, `rd.nvmf.discover`,
+`rd.luks.options` and `rd.luks.allow-discards` are carried: their value
+can be an operator's choice (`ip=dhcp`), and on the same hardware a
+network boot needs them together. Review them when the image targets
+other hardware. Operator choices such as `rd.break` and
+`rd.driver.blacklist` are carried too.
+
 ### `/var` provisioning
 
 The storage inspector discovers directories under `/var/lib`, `/var/log`,
