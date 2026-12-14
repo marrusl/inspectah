@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import {
@@ -33,6 +34,34 @@ const FLEET_MEMMAP =
 const FLEET_MEMMAP_ODD = "memmap=64M!0x100000000";
 /** The value the keyboard flow types. */
 const FLEET_MEMMAP_TYPED = "memmap=64M!0x100000000 memmap=32M!0x700000000";
+
+/** The fleet kernel argument row `name`'s item id, as the UI sends it. */
+function kernelArgumentId(name: string) {
+  return { kind: "KernelArgument", key: { name } };
+}
+
+/**
+ * The hash of the option whose value is `value` on the kernel argument
+ * row `name` of the recorded fleet view `file`.
+ */
+function fleetOptionHash(file: string, name: string, value: string): string {
+  type Row = {
+    item_id: { kind: string; key: { name?: string } };
+    variants: { options: { hash: string; value: string }[] };
+  };
+  const view = JSON.parse(fs.readFileSync(file, "utf8")) as {
+    sections: { id: string; items?: Row[]; zones?: Record<string, { items: Row[] }> }[];
+  };
+  const tuning = view.sections.find((s) => s.id === "system_tuning")!;
+  const rows = [
+    ...(tuning.items ?? []),
+    ...Object.values(tuning.zones ?? {}).flatMap((zone) => zone.items),
+  ];
+  const row = rows.find((r) => r.item_id.kind === "KernelArgument" && r.item_id.key.name === name);
+  const option = row?.variants.options.find((o) => o.value === value);
+  if (!option) throw new Error(`no ${name} option ${value} in ${file}`);
+  return option.hash;
+}
 
 /** The desktop widths the rows must fit without cutting a value. */
 const WIDTHS = [1280, 1440];
@@ -381,6 +410,12 @@ test.describe("Fleet kernel argument rows", () => {
       ],
       { triggerOn: ["/api/op", "/api/undo"] },
     );
+    // Every op the flow sends, as the server receives it.
+    const posts: unknown[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().endsWith("/api/op")) posts.push(r.postDataJSON());
+    });
+    const memmap = kernelArgumentId("memmap");
 
     // Toggle: exclude nosmt.
     const nosmt = fleetRow(page, "nosmt").getByRole("checkbox");
@@ -388,6 +423,13 @@ test.describe("Fleet kernel argument rows", () => {
     await tabTo(page, nosmt);
     await page.keyboard.press("Space");
     await expect(nosmt).not.toBeChecked();
+    expect(posts).toEqual([
+      {
+        kind: "Op",
+        op: "SetInclude",
+        target: { item_id: kernelArgumentId("nosmt"), include: false, acknowledged: false },
+      },
+    ]);
 
     // Choose the forty-first host's value with the arrow keys.
     await openChooser(page, "memmap");
@@ -397,6 +439,15 @@ test.describe("Fleet kernel argument rows", () => {
     await tabTo(page, held);
     await page.keyboard.press("ArrowDown");
     await expect(odd).toBeChecked();
+    expect(posts[1]).toEqual({
+      kind: "Op",
+      op: "SelectVariant",
+      target: {
+        item_id: memmap,
+        target: fleetOptionHash(FLEET_VIEW, "memmap", FLEET_MEMMAP_ODD),
+        acknowledged: false,
+      },
+    });
 
     // Edit and apply: a typed value is selected.
     const view = page.getByTestId("variant-view");
@@ -412,19 +463,20 @@ test.describe("Fleet kernel argument rows", () => {
     const typed = values.getByRole("radio", { name: new RegExp(`^${FLEET_MEMMAP_TYPED} Typed in refine`) });
     await expect(typed).toBeChecked();
     await expect(edit).toBeFocused();
+    expect(posts[2]).toEqual({
+      kind: "Op",
+      op: "EditVariant",
+      target: { item_id: memmap, content: FLEET_MEMMAP_TYPED, based_on: null },
+    });
 
     // Cancel: Escape closes the editor and sends nothing.
-    let posted = 0;
-    page.on("request", (r) => {
-      if (r.method() === "POST" && r.url().endsWith("/api/op")) posted += 1;
-    });
     await page.keyboard.press("Enter");
     await expect(field).toBeFocused();
     await page.keyboard.type(" nosmt");
     await page.keyboard.press("Escape");
     await expect(field).toHaveCount(0);
     await expect(edit).toBeFocused();
-    expect(posted).toBe(0);
+    expect(posts).toHaveLength(3);
 
     // Discard the typed value: the forty hosts' value is selected again.
     await page.keyboard.press("Enter");
@@ -432,7 +484,20 @@ test.describe("Fleet kernel argument rows", () => {
     await page.keyboard.press("Enter");
     await expect(typed).toHaveCount(0);
     await expect(held).toBeChecked();
-    expect(posted).toBe(1);
+    expect(posts.slice(3)).toEqual([
+      {
+        kind: "Op",
+        op: "DiscardVariant",
+        target: {
+          item_id: memmap,
+          variant: fleetOptionHash(
+            path.join(FIXTURES, FLEET_SEQUENCE, "03-after-edit.json"),
+            "memmap",
+            FLEET_MEMMAP_TYPED,
+          ),
+        },
+      },
+    ]);
 
     // Undo from the page control brings the typed value back.
     await tabTo(page, page.getByRole("button", { name: "Undo" }), true);
