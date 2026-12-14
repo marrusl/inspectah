@@ -1,11 +1,13 @@
 //! Every reader of an inspectah tarball agrees: each crafted archive the
 //! shared reader refuses is refused by every reader, naming the same
-//! member and rule, and each archive it accepts loads in every reader.
+//! member and rule, and each archive it accepts loads in every reader,
+//! with the links and payloads its snapshot includes carried out of it
+//! unchanged by the export and the payload read.
 //!
 //! The readers, each given the same limits: refine's load
 //! ([`from_tarball_with_limits`]), refine's export source read
-//! ([`extract_payload_dirs_with_limits`], with the archive's own snapshot
-//! and no uploads), aggregate's snapshot read ([`fleet_input::load_snapshot`])
+//! ([`extract_payload_dirs_with_limits`], with the archive's snapshot and
+//! no uploads), aggregate's snapshot read ([`fleet_input::load_snapshot`])
 //! and aggregate's payload read ([`PayloadStore::read_input_with_limits`],
 //! whose refusal is an `InputRefused` warning, or `Err` for a limit). The
 //! reference refusal is what [`read_archive`] itself returns.
@@ -558,62 +560,213 @@ fn refusal_rows() -> Vec<(Case, Expect)> {
     rows
 }
 
-/// Each accepted archive, with its limits.
-fn accepted_rows() -> Vec<Case> {
+/// What an accepted archive's export and payload read must carry out of
+/// it, given the snapshot whose included rows select those members.
+#[derive(Default)]
+struct Carried {
+    /// The snapshot the export and the payload read are given; the empty
+    /// one ([`snapshot`]) when `None`.
+    snap: Option<InspectionSnapshot>,
+    /// Each path the export writes, below its directory, and what it is.
+    exported: Vec<(&'static str, Exported)>,
+    /// Each payload key the payload read holds.
+    held: Vec<String>,
+}
+
+/// One member the export writes.
+enum Exported {
+    Link(&'static str),
+    File(&'static [u8]),
+}
+
+/// The SHA-256 of `bytes` in lowercase hex: a payload's key.
+fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A snapshot every reader loads, with `items` as its unmanaged rows and
+/// each of `base_links` a directory the base holds as a link, so a row
+/// below one is staged under `base-links/`.
+fn snapshot_with(
+    items: Vec<inspectah_core::types::nonrpm::UnmanagedFile>,
+    base_links: &[&str],
+) -> InspectionSnapshot {
+    use inspectah_core::baseline::{BasePath, BaselineData};
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::nonrpm::UnmanagedFileSection;
+    let mut snap = snapshot();
+    snap.unmanaged_files = Some(UnmanagedFileSection {
+        items,
+        ..Default::default()
+    });
+    snap.baseline = Some(BaselineData {
+        image_digest: "sha256:test".into(),
+        packages: Default::default(),
+        extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: base_links
+            .iter()
+            .map(|dir| {
+                (
+                    Destination::new(dir).unwrap(),
+                    BasePath::DirectoryLink {
+                        target: format!("/usr/share{dir}"),
+                    },
+                )
+            })
+            .collect(),
+        installs_weak_deps: true,
+        locale: Default::default(),
+        selinux: Default::default(),
+    });
+    snap
+}
+
+/// An included unmanaged row: a link to `link`, or a file whose bytes are
+/// `data`.
+fn row(
+    path: &str,
+    link: Option<&str>,
+    data: &[u8],
+) -> inspectah_core::types::nonrpm::UnmanagedFile {
+    use inspectah_core::types::finding::Disposition;
+    use inspectah_core::types::nonrpm::{FileType, UnmanagedFile};
+    match link {
+        Some(target) => UnmanagedFile {
+            path: path.into(),
+            file_type: FileType::Symlink,
+            link_target: target.into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        },
+        None => UnmanagedFile {
+            path: path.into(),
+            size: data.len() as u64,
+            file_type: FileType::DataFile,
+            content_hash: digest(data),
+            disposition: Disposition::included(),
+            ..Default::default()
+        },
+    }
+}
+
+/// Each accepted archive, with its limits, and what its export and
+/// payload read must carry out of it.
+fn accepted_rows() -> Vec<(Case, Carried)> {
+    const PAYLOAD: &[u8] = b"payload bytes\n";
+    const LINKED: &[u8] = b"under a base link\n";
     let base = || vec![top(), snapshot_member()];
+    let carried_snap = snapshot_with(
+        vec![
+            row(
+                "/usr/local/bin/pm2",
+                Some("../lib/node_modules/pm2/bin/pm2"),
+                b"",
+            ),
+            row("/opt/myapp/lib", Some("/usr/lib64/myapp"), b""),
+            row("/opt/myapp/conf.bin", None, LINKED),
+            row("/opt/app/current", Some("/opt/app/v2"), b""),
+            row("/opt/app/data.bin", None, PAYLOAD),
+        ],
+        &["/usr/local/bin", "/opt/myapp"],
+    );
+    let carried_member = member(
+        "T/inspection-snapshot.json",
+        K::File(serde_json::to_vec(&carried_snap).unwrap()),
+    );
+    let mut carried = fixed(
+        "links and payloads under the link zones",
+        vec![
+            top(),
+            carried_member,
+            member(
+                "T/base-links/usr/local/bin/pm2",
+                K::Link("../lib/node_modules/pm2/bin/pm2"),
+            ),
+            member("T/base-links/opt/myapp/lib", K::Link("/usr/lib64/myapp")),
+            member("T/base-links/opt/myapp/conf.bin", K::File(LINKED.to_vec())),
+            member("T/base-links/b", K::Link("../../../x")),
+            member("T/base-links/x", K::Link("/etc/y")),
+            member("T/unmanaged/opt/app/current", K::Link("/opt/app/v2")),
+            member("T/unmanaged/opt/app/data.bin", K::File(PAYLOAD.to_vec())),
+        ],
+    );
+    // The top directory, the snapshot and seven members.
+    carried.limits.members = 16;
     let mut rows = vec![
-        fixed(
-            "links under base-links/",
-            [
-                base(),
-                vec![
-                    member(
-                        "T/base-links/usr/local/bin/pm2",
-                        K::Link("../lib/node_modules/pm2/bin/pm2"),
+        (
+            carried,
+            Carried {
+                snap: Some(carried_snap),
+                exported: vec![
+                    (
+                        "base-links/usr/local/bin/pm2",
+                        Exported::Link("../lib/node_modules/pm2/bin/pm2"),
                     ),
-                    member("T/base-links/opt/myapp/lib", K::Link("/usr/lib64/myapp")),
-                    member("T/base-links/b", K::Link("../../../x")),
-                    member("T/base-links/x", K::Link("/etc/y")),
+                    (
+                        "base-links/opt/myapp/lib",
+                        Exported::Link("/usr/lib64/myapp"),
+                    ),
+                    ("base-links/opt/myapp/conf.bin", Exported::File(LINKED)),
+                    ("unmanaged/opt/app/current", Exported::Link("/opt/app/v2")),
+                    ("unmanaged/opt/app/data.bin", Exported::File(PAYLOAD)),
                 ],
-            ]
-            .concat(),
+                held: vec![digest(LINKED), digest(PAYLOAD)],
+            },
         ),
-        fixed(
-            "T/a/foo..bar",
-            [base(), vec![member("T/a/foo..bar", K::File(b"x".to_vec()))]].concat(),
+        (
+            fixed(
+                "T/a/foo..bar",
+                [base(), vec![member("T/a/foo..bar", K::File(b"x".to_vec()))]].concat(),
+            ),
+            Carried::default(),
         ),
-        fixed(
-            "a macOS repack",
-            [
-                vec![
-                    member("._T", K::File(b"a".to_vec())),
-                    member(".DS_Store", K::File(b"d".to_vec())),
-                ],
-                base(),
-                vec![member("T/._data", K::File(b"x".to_vec()))],
-            ]
-            .concat(),
+        (
+            fixed(
+                "a macOS repack",
+                [
+                    vec![
+                        member("._T", K::File(b"a".to_vec())),
+                        member(".DS_Store", K::File(b"d".to_vec())),
+                    ],
+                    base(),
+                    vec![member("T/._data", K::File(b"x".to_vec()))],
+                ]
+                .concat(),
+            ),
+            Carried::default(),
         ),
-        fixed(
-            "exactly the member size",
-            [
-                base(),
-                vec![member(
-                    "T/misc/big",
-                    K::File(vec![7; SMALL.member_bytes as usize]),
-                )],
-            ]
-            .concat(),
+        (
+            fixed(
+                "exactly the member size",
+                [
+                    base(),
+                    vec![member(
+                        "T/misc/big",
+                        K::File(vec![7; SMALL.member_bytes as usize]),
+                    )],
+                ]
+                .concat(),
+            ),
+            Carried::default(),
         ),
-        fixed(
-            "exactly the member count",
-            [
-                base(),
-                (0..SMALL.members - 2)
-                    .map(|i| member(&format!("T/misc/f{i}"), K::File(Vec::new())))
-                    .collect(),
-            ]
-            .concat(),
+        (
+            fixed(
+                "exactly the member count",
+                [
+                    base(),
+                    (0..SMALL.members - 2)
+                        .map(|i| member(&format!("T/misc/f{i}"), K::File(Vec::new())))
+                        .collect(),
+                ]
+                .concat(),
+            ),
+            Carried::default(),
         ),
     ];
     let mut exact_stream = fixed(
@@ -621,7 +774,7 @@ fn accepted_rows() -> Vec<Case> {
         [base(), vec![member("T/misc/data", K::File(vec![1; 3000]))]].concat(),
     );
     exact_stream.limits.stream_bytes = tar_len(&exact_stream.gz);
-    rows.push(exact_stream);
+    rows.push((exact_stream, Carried::default()));
     rows
 }
 
@@ -634,34 +787,54 @@ const INPUT_REFUSED: &str = "input refused: ";
 /// How it starts when it is an error, which only a limit may be.
 const LIMIT_ERROR: &str = "limit error: ";
 
-/// Each reader's outcome on `path`, by name.
-fn every_reader(path: &Path, limits: &ArchiveLimits) -> Vec<(&'static str, Outcome)> {
+/// Every reader's outcome on one archive, and what the export and the
+/// payload read left behind.
+struct Readings {
+    /// Each reader's outcome, by name.
+    outcomes: Vec<(&'static str, Outcome)>,
+    /// The export's directory.
+    export: tempfile::TempDir,
+    /// The payload read's store, and its directory.
+    store: PayloadStore,
+    _store_dir: tempfile::TempDir,
+}
+
+/// Each reader on `path`, the export and the payload read given `snap`.
+/// A refine reader that fails with anything but `ArchiveSafety` fails the
+/// test here: an archive refusal is a 400, so a refusal with the right
+/// text in another variant is still the wrong answer.
+fn every_reader(
+    case: &str,
+    path: &Path,
+    limits: &ArchiveLimits,
+    snap: &InspectionSnapshot,
+) -> Readings {
     let refine_load = match from_tarball_with_limits(path, limits) {
         Ok(_) => Ok(()),
         Err(RefineError::ArchiveSafety(m)) => Err(m),
-        Err(other) => Err(format!("not ArchiveSafety: {other:?}")),
+        Err(other) => panic!("{case}: refine load failed with {other:?}, not ArchiveSafety"),
     };
 
-    let out = tempfile::tempdir().unwrap();
+    let export = tempfile::tempdir().unwrap();
     let refine_export = match extract_payload_dirs_with_limits(
         path,
-        &snapshot(),
+        snap,
         &VerifiedUploads::new(),
-        out.path(),
+        export.path(),
         limits,
     ) {
         Ok(()) => Ok(()),
         Err(RefineError::ArchiveSafety(m)) => Err(m),
-        Err(other) => Err(format!("not ArchiveSafety: {other:?}")),
+        Err(other) => panic!("{case}: refine export failed with {other:?}, not ArchiveSafety"),
     };
 
     let aggregate_load = fleet_input::load_snapshot(path, limits)
         .map(|_| ())
-        .map_err(|e| e.to_string());
+        .map_err(|e| inspectah_pipeline::archive::error_text(&e));
 
     let store_dir = tempfile::tempdir().unwrap();
     let mut store = PayloadStore::new(store_dir.path().to_path_buf());
-    let aggregate_payloads = match store.read_input_with_limits(path, &snapshot(), "host", limits) {
+    let aggregate_payloads = match store.read_input_with_limits(path, snap, "host", limits) {
         Ok(warnings) => match warnings.as_slice() {
             [] => Ok(()),
             [PayloadWarning::InputRefused { reason, .. }] => {
@@ -673,12 +846,17 @@ fn every_reader(path: &Path, limits: &ArchiveLimits) -> Vec<(&'static str, Outco
         Err(other) => Err(format!("an error that is not a limit: {other}")),
     };
 
-    vec![
-        ("refine load", refine_load),
-        ("refine export", refine_export),
-        ("aggregate snapshot", aggregate_load),
-        ("aggregate payloads", aggregate_payloads),
-    ]
+    Readings {
+        outcomes: vec![
+            ("refine load", refine_load),
+            ("refine export", refine_export),
+            ("aggregate snapshot", aggregate_load),
+            ("aggregate payloads", aggregate_payloads),
+        ],
+        export,
+        store,
+        _store_dir: store_dir,
+    }
 }
 
 /// The shared reader's own outcome on `path`.
@@ -703,7 +881,8 @@ fn every_reader_refuses_alike() {
         );
         let want = refusal.to_string();
         let is_limit = matches!(refusal, ArchiveError::Limit { .. });
-        for (reader, outcome) in every_reader(&path, &case.limits) {
+        let readings = every_reader(&case.name, &path, &case.limits, &snapshot());
+        for (reader, outcome) in readings.outcomes {
             let text = match outcome {
                 Ok(()) => panic!("{}: {reader} accepted it", case.name),
                 Err(text) => text,
@@ -724,14 +903,46 @@ fn every_reader_refuses_alike() {
         }
     }
 
-    for case in accepted_rows() {
+    for (case, carried) in accepted_rows() {
         std::fs::write(&path, &case.gz).unwrap();
         reference(&path, &case.limits)
             .unwrap_or_else(|e| panic!("{}: the reader refused it: {e}", case.name));
-        for (reader, outcome) in every_reader(&path, &case.limits) {
+        let snap = carried.snap.unwrap_or_else(snapshot);
+        let readings = every_reader(&case.name, &path, &case.limits, &snap);
+        for (reader, outcome) in &readings.outcomes {
             if let Err(text) = outcome {
                 panic!("{}: {reader} refused it: {text}", case.name);
             }
+        }
+        for (rel, want) in &carried.exported {
+            let on_disk = readings.export.path().join(rel);
+            match want {
+                Exported::Link(target) => assert_eq!(
+                    std::fs::read_link(&on_disk)
+                        .unwrap_or_else(|e| panic!("{}: {rel} is not a link: {e}", case.name)),
+                    Path::new(target),
+                    "{}: {rel}",
+                    case.name
+                ),
+                Exported::File(bytes) => {
+                    let meta = std::fs::symlink_metadata(&on_disk)
+                        .unwrap_or_else(|e| panic!("{}: {rel} is missing: {e}", case.name));
+                    assert!(meta.is_file(), "{}: {rel} is a regular file", case.name);
+                    assert_eq!(
+                        std::fs::read(&on_disk).unwrap(),
+                        *bytes,
+                        "{}: {rel}",
+                        case.name
+                    );
+                }
+            }
+        }
+        for key in &carried.held {
+            assert!(
+                readings.store.holds(key),
+                "{}: the payload read holds {key}",
+                case.name
+            );
         }
     }
 }
