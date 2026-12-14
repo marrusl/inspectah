@@ -1023,6 +1023,59 @@ mod manifest_parity {
         );
     }
 
+    /// Fleet parity with no ops, for hosts whose kernel command lines hold
+    /// the interleaved huge-page arguments and a redacted argument
+    /// (kernel argument rows spec § 10): the aggregate tarball and an
+    /// untouched refine export write the same kargs.d file, in the hosts'
+    /// order, and owe the same argument.
+    #[test]
+    fn untouched_fleet_parity_with_kernel_arguments() {
+        const CMDLINE: &str = "BOOT_IMAGE=/vmlinuz root=/dev/vda1 hugepagesz=1G hugepages=4 \
+             hugepagesz=2M hugepages=1500 rd.iscsi.password=hunter2 nosmt";
+        const KARGS: &str = "usr/lib/bootc/kargs.d/inspectah-migrated.toml";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let with_cmdline = |s: &mut InspectionSnapshot| {
+            s.kernel_boot.get_or_insert_with(Default::default).cmdline = CMDLINE.into();
+        };
+        let hosts = vec![
+            fleet_input_edited("web01", dir.path(), &[], |h| h, with_cmdline),
+            fleet_input_edited("web02", dir.path(), &[], |h| h, with_cmdline),
+        ];
+        let aggregate = aggregate_tarball(hosts, dir.path());
+        let export = export_untouched(&open(&aggregate), dir.path());
+        let aggregate_members = members(&aggregate);
+        let kargs = aggregate_members
+            .iter()
+            .find(|(path, _)| path.ends_with(KARGS))
+            .map(|(_, member)| member);
+        let Some(Member::File { bytes, .. }) = kargs else {
+            panic!("the aggregate tarball writes the kargs.d file");
+        };
+        #[derive(serde::Deserialize)]
+        struct KargsFile {
+            kargs: Vec<String>,
+        }
+        let file: KargsFile =
+            toml::from_str(std::str::from_utf8(bytes).expect("UTF-8")).expect("bootc's TOML");
+        assert_eq!(
+            file.kargs,
+            [
+                "hugepagesz=1G",
+                "hugepages=4",
+                "hugepagesz=2M",
+                "hugepages=1500",
+                "nosmt"
+            ],
+            "the interleaved line, with the redacted argument owed"
+        );
+        let differences = manifest_differences(&aggregate_members, &members(&export));
+        assert!(
+            differences.is_empty(),
+            "the aggregate tarball and its untouched export differ:\n{}",
+            differences.join("\n")
+        );
+    }
+
     /// A compose file as the containers collector records it: its path
     /// relative to the host root, its images and its captured content.
     fn compose_file(content: &str, image: &str) -> ComposeFile {

@@ -30,6 +30,7 @@ mod disabled_repo_gate_test;
 mod export_contract_test;
 mod export_parity_test;
 mod gpgkey_reference_test;
+mod kernel_argument_fleet_counts_test;
 mod kernel_argument_ops_test;
 mod lock_check_test;
 mod normalize_test;
