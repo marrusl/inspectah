@@ -40,6 +40,11 @@ export function recordedUnmanagedFile(): Row {
   return view().unmanaged_files[0].items[0];
 }
 
+/** The recorded language environment row (npm, `/opt/node-app`). */
+export function recordedLanguageEnv(): Row {
+  return view().language_packages[0];
+}
+
 /** The recorded included package row (`httpd`). */
 export function recordedPackage(): Row {
   return view().packages.find((p: Row) => p.entry.name === "httpd");

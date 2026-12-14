@@ -50,6 +50,7 @@ import { RepoBar } from "./RepoBar";
 import { PackageList, PACKAGE_ROW_SELECTOR } from "./PackageList";
 import { singleHostPackages } from "./singleHostPackages";
 import { LanguagePackageList } from "./LanguagePackageList";
+import type { PinOutcome } from "./LanguagePackageList";
 import { UnmanagedFileList } from "./UnmanagedFileList";
 import { SystemTuningSection } from "./SystemTuningSection";
 import { NotCarriedGroup, notCarriedRowKey } from "./NotCarriedGroup";
@@ -158,9 +159,9 @@ export interface MainContentProps {
     pkg: string,
     version: string,
     pinned: boolean,
-  ) => Promise<unknown> | void;
+  ) => Promise<PinOutcome>;
   /** Callback to bulk pin/unpin all packages in a language environment. */
-  onSetBulkPackagePin?: (ecosystem: string, envPath: string, pinned: boolean) => Promise<unknown> | void;
+  onSetBulkPackagePin?: (ecosystem: string, envPath: string, pinned: boolean) => Promise<PinOutcome>;
   /** Expand and scroll to the Not carried group (the Export dialog's link). */
   revealNotCarried?: boolean;
   /** Called once the Not carried group has handled a reveal. */

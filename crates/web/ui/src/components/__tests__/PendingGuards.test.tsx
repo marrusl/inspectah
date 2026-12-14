@@ -24,6 +24,7 @@ import {
 } from "@testing-library/react";
 import { MainContent } from "../MainContent";
 import type { MainContentProps } from "../MainContent";
+import type { PinOutcome } from "../LanguagePackageList";
 import type {
   DropInDecisionDto,
   FlatpakDecisionDto,
@@ -512,8 +513,8 @@ function heldPin(): HeldRequest {
   let settle: () => void = () => {};
   const sent = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
-        settle = resolve;
+      new Promise<PinOutcome>((resolve) => {
+        settle = () => resolve("applied");
       }),
   );
   return { sent, settle: () => settle(), props: { onSetPackagePin: sent } };

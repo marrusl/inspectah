@@ -36,6 +36,9 @@ let refusal: { status: number; body: { error: string } };
  */
 let beforePostAnswer: (url: string) => Promise<void> = async () => {};
 
+/** POST URLs the server applies, answering with the served view. */
+let applied: ReadonlySet<string> = new Set();
+
 /** A recorded view, for a test to change before it is served. */
 type RecordedView = {
   stats: { ops_applied: number };
@@ -77,6 +80,9 @@ function serve(
       }
       if (init?.method === "POST" || init?.method === "DELETE") {
         await beforePostAnswer(url);
+        if (applied.has(url)) {
+          return { ok: true, status: 200, json: async () => served };
+        }
         return {
           ok: false,
           status: refusal.status,
@@ -95,6 +101,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   vi.spyOn(console, "error").mockImplementation(() => {});
   beforePostAnswer = async () => {};
+  applied = new Set();
   serve();
 });
 afterEach(() => {
@@ -267,10 +274,14 @@ describe("a refused change on a single host", () => {
 
 /**
  * A pin is a direct request with no row message of its own, so a refusal
- * is shown on the page. The recorded npm environment is a lockfile one;
+ * is shown on the page, and the pin list announces success only for a pin
+ * the server applied. The recorded npm environment is a lockfile one;
  * served as `npm global`, its packages get their pin controls.
  */
-describe("a refused pin", () => {
+describe("a pin", () => {
+  const PIN_ONE = "Pin express to version 4.18.2";
+  const PIN_ALL = "Pin all packages in npm globals /opt/node-app";
+
   async function openNpmGlobals() {
     serve("row-families", "row-families", (view) => {
       view.language_packages[0].method = "npm global";
@@ -284,29 +295,74 @@ describe("a refused pin", () => {
     );
   }
 
-  it("is shown on the page for one package", async () => {
-    refusal = { status: 500, body: { error: "internal error" } };
-    await openNpmGlobals();
-    await userEvent.click(
-      await screen.findByRole("checkbox", {
-        name: "Pin express to version 4.18.2",
-      }),
-    );
-    expect(await screen.findByTestId("op-failure")).toHaveTextContent(
-      "internal error",
-    );
-  });
+  /** Hold every POST until the returned function is called. */
+  function holdPosts(): () => void {
+    let answer: () => void = () => {};
+    beforePostAnswer = async () => {
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+    };
+    return () => answer();
+  }
 
-  it("is shown on the page for all packages", async () => {
-    refusal = { status: 403, body: { error: "origin not allowed" } };
-    await openNpmGlobals();
-    await userEvent.click(
-      await screen.findByRole("button", {
-        name: "Pin all packages in npm globals /opt/node-app",
-      }),
-    );
-    expect(await screen.findByTestId("op-failure")).toHaveTextContent(
+  const announcer = () => screen.getByTestId("lang-pkg-announcement");
+
+  /** The control the operator uses for one package, or for all of them. */
+  async function pinControl(name: string) {
+    return name === PIN_ONE
+      ? screen.findByRole("checkbox", { name })
+      : screen.findByRole("button", { name });
+  }
+
+  it.each([
+    ["one package", PIN_ONE, "/api/set-package-pin", "Pinned express 4.18.2"],
+    [
+      "all packages",
+      PIN_ALL,
+      "/api/set-bulk-package-pin",
+      "Pinned 1 packages in npm globals",
+    ],
+  ])(
+    "is announced for %s once the server applies it",
+    async (_, name, url, announced) => {
+      applied = new Set([url]);
+      await openNpmGlobals();
+      const answer = holdPosts();
+      await userEvent.click(await pinControl(name));
+      await waitFor(() =>
+        expect(
+          vi.mocked(fetch).mock.calls.some(([u]) => u === url),
+        ).toBe(true),
+      );
+      expect(announcer()).toBeEmptyDOMElement();
+
+      await act(async () => answer());
+      await waitFor(() => expect(announcer()).toHaveTextContent(announced));
+      expect(screen.queryByTestId("op-failure")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["one package", PIN_ONE, { status: 500, body: { error: "internal error" } }, "internal error"],
+    [
+      "all packages",
+      PIN_ALL,
+      { status: 403, body: { error: "origin not allowed" } },
       ORIGIN_REFUSED_TEXT,
-    );
-  });
+    ],
+  ])(
+    "is shown on the page for %s when refused, and not announced",
+    async (_, name, answeredWith, shown) => {
+      refusal = answeredWith;
+      await openNpmGlobals();
+      const answer = holdPosts();
+      await userEvent.click(await pinControl(name));
+      expect(announcer()).toBeEmptyDOMElement();
+
+      await act(async () => answer());
+      expect(await screen.findByTestId("op-failure")).toHaveTextContent(shown);
+      expect(announcer()).toBeEmptyDOMElement();
+    },
+  );
 });

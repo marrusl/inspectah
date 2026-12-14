@@ -85,7 +85,12 @@ runGuarded(key, () =>
   shown, and said once. Exclude all is the same: App's `onBatchToggle`
   reports a refusal before it rejects, and the sidebar, whose announcer
   is screen-reader only and goes with the overlay, announces only
-  success and a `nothing to change:` no-op.
+  success and a `nothing to change:` no-op. A pin and a bulk pin are the
+  same: App's pin handlers report a refusal and resolve, not reject, with
+  a `PinOutcome` of `refused`, and `LanguagePackageList` announces a pin
+  only when the outcome is `applied`. Resolving alone is not enough to
+  tell the two apart, so an announcement after the `await` still needs
+  the outcome.
   A failure a row keeps does not also go to `onMutationError`, or it is
   announced twice; neither does a `nothing to change:` 422 or a
   `warn_rows_left_unchanged` refusal, which `opFailureText` drops. A

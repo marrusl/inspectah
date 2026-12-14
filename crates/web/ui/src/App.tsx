@@ -27,6 +27,7 @@ import { Sidebar } from "./components/Sidebar";
 import { MainContent } from "./components/MainContent";
 import { changedUsers } from "./components/userHistory";
 import type { HistoryChange } from "./components/userHistory";
+import type { PinOutcome } from "./components/LanguagePackageList";
 import { AppShell } from "./components/AppShell";
 import { AggregateApp } from "./components/AggregateApp";
 import { RpmUploadModal } from "./components/RpmUploadModal";
@@ -482,7 +483,8 @@ function SingleHostApp({
 
   // --- Language package pin callbacks ---
   // Each returns its request, so the pin control can hold its pending guard
-  // until the request settles.
+  // until the request settles. A refusal is reported here, on the page, and
+  // resolves as `refused`, so the pin list announces only an applied pin.
   const handleSetPackagePin = useCallback(
     (
       ecosystem: string,
@@ -490,24 +492,34 @@ function SingleHostApp({
       pkg: string,
       version: string,
       pinned: boolean,
-    ) =>
-      setPackagePin(ecosystem, envPath, pkg, version, pinned)
-        .then(() => view.invalidate())
-        .catch((err: unknown) => {
+    ): Promise<PinOutcome> =>
+      setPackagePin(ecosystem, envPath, pkg, version, pinned).then(
+        () => {
+          view.invalidate();
+          return "applied";
+        },
+        (err: unknown) => {
           console.error("Failed to set package pin:", err);
           reportOpFailure(err);
-        }),
+          return "refused";
+        },
+      ),
     [view.invalidate, reportOpFailure],
   );
 
   const handleSetBulkPackagePin = useCallback(
-    (ecosystem: string, envPath: string, pinned: boolean) =>
-      setBulkPackagePin(ecosystem, envPath, pinned)
-        .then(() => view.invalidate())
-        .catch((err: unknown) => {
+    (ecosystem: string, envPath: string, pinned: boolean): Promise<PinOutcome> =>
+      setBulkPackagePin(ecosystem, envPath, pinned).then(
+        () => {
+          view.invalidate();
+          return "applied";
+        },
+        (err: unknown) => {
           console.error("Failed to set bulk package pin:", err);
           reportOpFailure(err);
-        }),
+          return "refused";
+        },
+      ),
     [view.invalidate, reportOpFailure],
   );
 

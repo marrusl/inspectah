@@ -44,6 +44,13 @@ function bulkPinGuardKey(ecosystem: string, envPath: string): string {
   return JSON.stringify(["bulk-pin", ecosystem, envPath]);
 }
 
+/**
+ * What became of a pin request, as its owner reports it. The owner shows a
+ * refusal on the page and resolves rather than rejects, so the list
+ * announces success only for `applied`.
+ */
+export type PinOutcome = "applied" | "refused";
+
 /** Method value that triggers expandable package sublists. */
 const EXPANDABLE_METHOD = "npm global";
 
@@ -56,7 +63,8 @@ export interface LanguagePackageListProps {
   revealItemId?: string;
   /**
    * Callback to pin/unpin a single package, named by name and version. The
-   * pin stays disabled until a returned promise settles.
+   * pin stays disabled until the returned promise settles, and its change
+   * is announced only when the outcome is `applied`.
    */
   onSetPackagePin?: (
     ecosystem: string,
@@ -64,16 +72,17 @@ export interface LanguagePackageListProps {
     pkg: string,
     version: string,
     pinned: boolean,
-  ) => Promise<unknown> | void;
+  ) => Promise<PinOutcome>;
   /**
    * Callback to bulk pin/unpin all packages in an environment. The button
-   * stays disabled until a returned promise settles.
+   * stays disabled until the returned promise settles, and the change is
+   * announced only when the outcome is `applied`.
    */
   onSetBulkPackagePin?: (
     ecosystem: string,
     envPath: string,
     pinned: boolean,
-  ) => Promise<unknown> | void;
+  ) => Promise<PinOutcome>;
   /** When non-empty, auto-expands environments with matching packages and highlights matches. */
   searchQuery?: string;
   /**
@@ -183,7 +192,7 @@ export function LanguagePackageList({
     [toggleExpand],
   );
 
-  /** Pin/unpin one package and announce the result. */
+  /** Pin/unpin one package and announce it once the server applies it. */
   const handlePackagePin = useCallback(
     (
       ecosystem: string,
@@ -194,14 +203,23 @@ export function LanguagePackageList({
     ) => {
       if (isPending || !onSetPackagePin) return;
       runGuarded(pinGuardKey(ecosystem, envPath, pkg, version), async () => {
-        await onSetPackagePin(ecosystem, envPath, pkg, version, pinned);
+        const outcome = await onSetPackagePin(
+          ecosystem,
+          envPath,
+          pkg,
+          version,
+          pinned,
+        );
+        if (outcome !== "applied") return;
+        setAnnouncement(
+          `${pinned ? "Pinned" : "Unpinned"} ${pkg} ${version}`.trim(),
+        );
       });
-      setAnnouncement(`${pinned ? "Pinned" : "Unpinned"} ${pkg} ${version}`.trim());
     },
     [onSetPackagePin, isPending, runGuarded],
   );
 
-  /** Wrap bulk pin to fire aria-live announcement. */
+  /** Bulk pin, announced once the server applies it. */
   const handleBulkPin = useCallback(
     (
       ecosystem: string,
@@ -211,12 +229,13 @@ export function LanguagePackageList({
     ) => {
       if (!onSetBulkPackagePin) return;
       runGuarded(bulkPinGuardKey(ecosystem, envPath), async () => {
-        await onSetBulkPackagePin(ecosystem, envPath, pinned);
+        const outcome = await onSetBulkPackagePin(ecosystem, envPath, pinned);
+        if (outcome !== "applied") return;
+        const action = pinned ? "Pinned" : "Unpinned";
+        setAnnouncement(
+          `${action} ${pkgCount} packages in ${ecosystem} globals`,
+        );
       });
-      const action = pinned ? "Pinned" : "Unpinned";
-      setAnnouncement(
-        `${action} ${pkgCount} packages in ${ecosystem} globals`,
-      );
     },
     [onSetBulkPackagePin, runGuarded],
   );
@@ -232,228 +251,231 @@ export function LanguagePackageList({
   const queryLower = searchQuery?.toLowerCase() ?? "";
 
   return (
-    <div
-      className="inspectah-lang-pkg-list"
-      role="list"
-      aria-label="Language package environments"
-      data-testid="language-package-list"
-    >
-      {environments.map((env) => {
-        const itemKey = `${env.ecosystem}:${env.path}`;
-        const isExpandable = env.method === EXPANDABLE_METHOD;
-        const isExpanded = expanded.has(itemKey);
+    <>
+      <div
+        className="inspectah-lang-pkg-list"
+        role="list"
+        aria-label="Language package environments"
+        data-testid="language-package-list"
+      >
+        {environments.map((env) => {
+          const itemKey = `${env.ecosystem}:${env.path}`;
+          const isExpandable = env.method === EXPANDABLE_METHOD;
+          const isExpanded = expanded.has(itemKey);
 
-        return (
-          <div
-            key={itemKey}
-            role="listitem"
-            tabIndex={isExpandable ? 0 : -1}
-            aria-expanded={isExpandable ? isExpanded : undefined}
-            ref={(el) => {
-              if (el) envRowRefs.current.set(itemKey, el);
-            }}
-            data-testid={`lang-env-row-${itemKey}`}
-            className="inspectah-lang-pkg-row"
-            data-revealed={revealItemId === itemKey ? "true" : undefined}
-            onKeyDown={
-              isExpandable
-                ? (e: React.KeyboardEvent) => {
-                    if (
-                      e.key === "Enter" &&
-                      e.target === e.currentTarget
-                    ) {
-                      e.preventDefault();
-                      toggleExpand(itemKey);
+          return (
+            <div
+              key={itemKey}
+              role="listitem"
+              tabIndex={isExpandable ? 0 : -1}
+              aria-expanded={isExpandable ? isExpanded : undefined}
+              ref={(el) => {
+                if (el) envRowRefs.current.set(itemKey, el);
+              }}
+              data-testid={`lang-env-row-${itemKey}`}
+              className="inspectah-lang-pkg-row"
+              data-revealed={revealItemId === itemKey ? "true" : undefined}
+              onKeyDown={
+                isExpandable
+                  ? (e: React.KeyboardEvent) => {
+                      if (
+                        e.key === "Enter" &&
+                        e.target === e.currentTarget
+                      ) {
+                        e.preventDefault();
+                        toggleExpand(itemKey);
+                      }
                     }
-                  }
-                : undefined
-            }
-          >
-            <div className="inspectah-lang-pkg-row__main">
-              <div className="inspectah-lang-pkg-row__toggle">
-                <input
-                  type="checkbox"
-                  role="checkbox"
-                  checked={isIncluded(env.disposition)}
-                  disabled={isPending}
-                  aria-label={`Toggle ${env.ecosystem} environment at ${env.path}`}
-                  onChange={() => handleToggle(env.ecosystem, env.path)}
-                />
-              </div>
-              <div className="inspectah-lang-pkg-row__info">
-                <div className="inspectah-lang-pkg-row__header">
-                  <Label
-                    className="inspectah-lang-pkg-row__ecosystem"
-                    isCompact
-                  >
-                    {env.ecosystem}
-                  </Label>
-                  <span className="inspectah-lang-pkg-row__path">
-                    {env.path}
-                  </span>
-                  {isExpandable && (
-                    <button
-                      type="button"
-                      ref={(el) => {
-                        if (el) expandBtnRefs.current.set(itemKey, el);
-                      }}
-                      className="inspectah-lang-pkg-row__expand-btn"
-                      aria-label={`${isExpanded ? "Collapse" : "Expand"} package list for ${env.path}`}
-                      onClick={() => toggleExpand(itemKey)}
-                      data-testid={`lang-env-expand-${itemKey}`}
+                  : undefined
+              }
+            >
+              <div className="inspectah-lang-pkg-row__main">
+                <div className="inspectah-lang-pkg-row__toggle">
+                  <input
+                    type="checkbox"
+                    role="checkbox"
+                    checked={isIncluded(env.disposition)}
+                    disabled={isPending}
+                    aria-label={`Toggle ${env.ecosystem} environment at ${env.path}`}
+                    onChange={() => handleToggle(env.ecosystem, env.path)}
+                  />
+                </div>
+                <div className="inspectah-lang-pkg-row__info">
+                  <div className="inspectah-lang-pkg-row__header">
+                    <Label
+                      className="inspectah-lang-pkg-row__ecosystem"
+                      isCompact
                     >
-                      <span
-                        className="inspectah-lang-pkg-row__chevron"
-                        data-expanded={isExpanded ? "true" : undefined}
+                      {env.ecosystem}
+                    </Label>
+                    <span className="inspectah-lang-pkg-row__path">
+                      {env.path}
+                    </span>
+                    {isExpandable && (
+                      <button
+                        type="button"
+                        ref={(el) => {
+                          if (el) expandBtnRefs.current.set(itemKey, el);
+                        }}
+                        className="inspectah-lang-pkg-row__expand-btn"
+                        aria-label={`${isExpanded ? "Collapse" : "Expand"} package list for ${env.path}`}
+                        onClick={() => toggleExpand(itemKey)}
+                        data-testid={`lang-env-expand-${itemKey}`}
                       >
-                        &#9654;
+                        <span
+                          className="inspectah-lang-pkg-row__chevron"
+                          data-expanded={isExpanded ? "true" : undefined}
+                        >
+                          &#9654;
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="inspectah-lang-pkg-row__meta">
+                    <Badge isRead>
+                      {env.packages.length} package
+                      {env.packages.length !== 1 ? "s" : ""}
+                    </Badge>
+                    <Label
+                      color={CONFIDENCE_COLOR[env.confidence] ?? "grey"}
+                      isCompact
+                    >
+                      {env.confidence}
+                    </Label>
+                    <span className="inspectah-lang-pkg-row__basis">
+                      {MANIFEST_LABELS[env.manifest_basis] ?? env.manifest_basis}
+                    </span>
+                    {env.has_c_extensions && (
+                      <span role="status" aria-label="This environment contains C extensions">
+                        <Label color="orange" isCompact>C extensions</Label>
                       </span>
-                    </button>
-                  )}
-                </div>
-                <div className="inspectah-lang-pkg-row__meta">
-                  <Badge isRead>
-                    {env.packages.length} package
-                    {env.packages.length !== 1 ? "s" : ""}
-                  </Badge>
-                  <Label
-                    color={CONFIDENCE_COLOR[env.confidence] ?? "grey"}
-                    isCompact
-                  >
-                    {env.confidence}
-                  </Label>
-                  <span className="inspectah-lang-pkg-row__basis">
-                    {MANIFEST_LABELS[env.manifest_basis] ?? env.manifest_basis}
-                  </span>
-                  {env.has_c_extensions && (
-                    <span role="status" aria-label="This environment contains C extensions">
-                      <Label color="orange" isCompact>C extensions</Label>
-                    </span>
-                  )}
-                  {env.system_site_packages && (
-                    <span role="status" aria-label="This environment uses system site-packages">
-                      <Label color="blue" isCompact>system site-packages</Label>
-                    </span>
-                  )}
+                    )}
+                    {env.system_site_packages && (
+                      <span role="status" aria-label="This environment uses system site-packages">
+                        <Label color="blue" isCompact>system site-packages</Label>
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-            {isExpandable && isExpanded && (
-              <div
-                className="inspectah-lang-pkg-sublist"
-                role="list"
-                aria-label={`Packages in ${env.path}`}
-                data-testid={`lang-env-sublist-${itemKey}`}
-                onKeyDown={(e) => handleSublistKeyDown(e, itemKey)}
-              >
-                {onSetBulkPackagePin && env.packages.length >= 1 && (
-                  <div className="inspectah-lang-pkg-sublist__bulk">
-                    <button
-                      type="button"
-                      className="inspectah-lang-pkg-sublist__bulk-btn"
-                      disabled={
-                        isPending ||
-                        pinPending.has(bulkPinGuardKey(env.ecosystem, env.path))
-                      }
-                      aria-label={`${env.packages.every((p) => p.pinned) ? "Unpin" : "Pin"} all packages in ${env.ecosystem} globals ${env.path}`}
-                      onClick={() => {
-                        const allPinned = env.packages.every(
-                          (p) => p.pinned,
-                        );
-                        handleBulkPin(
-                          env.ecosystem,
-                          env.path,
-                          !allPinned,
-                          env.packages.length,
-                        );
-                      }}
-                      data-testid={`lang-env-bulk-pin-${itemKey}`}
-                    >
-                      {env.packages.every((p) => p.pinned)
-                        ? "Unpin all"
-                        : "Pin all"}
-                    </button>
-                  </div>
-                )}
-                {env.packages.map((pkg) => {
-                  const isSearchMatch =
-                    queryLower !== "" &&
-                    pkg.name.toLowerCase().includes(queryLower);
-                  return (
-                    <div
-                      key={packageRowKey(pkg.name, pkg.detected_version)}
-                      role="listitem"
-                      tabIndex={0}
-                      className={`inspectah-lang-pkg-sublist__item${isSearchMatch ? " inspectah-lang-pkg-sublist__item--search-match" : ""}`}
-                      data-testid={`lang-pkg-${pkg.name}`}
-                      data-search-match={
-                        isSearchMatch ? "true" : undefined
-                      }
-                      aria-keyshortcuts={
-                        onSetPackagePin ? "Enter Space" : undefined
-                      }
-                      onKeyDown={
-                        onSetPackagePin
-                          ? (e: React.KeyboardEvent) => {
-                              // The pin checkbox handles Space itself; only
-                              // act when the row is the focused element, or
-                              // one keystroke fires two ops.
-                              if (e.target !== e.currentTarget) return;
-                              if (e.key !== "Enter" && e.key !== " ") return;
-                              e.preventDefault();
+              {isExpandable && isExpanded && (
+                <div
+                  className="inspectah-lang-pkg-sublist"
+                  role="list"
+                  aria-label={`Packages in ${env.path}`}
+                  data-testid={`lang-env-sublist-${itemKey}`}
+                  onKeyDown={(e) => handleSublistKeyDown(e, itemKey)}
+                >
+                  {onSetBulkPackagePin && env.packages.length >= 1 && (
+                    <div className="inspectah-lang-pkg-sublist__bulk">
+                      <button
+                        type="button"
+                        className="inspectah-lang-pkg-sublist__bulk-btn"
+                        disabled={
+                          isPending ||
+                          pinPending.has(bulkPinGuardKey(env.ecosystem, env.path))
+                        }
+                        aria-label={`${env.packages.every((p) => p.pinned) ? "Unpin" : "Pin"} all packages in ${env.ecosystem} globals ${env.path}`}
+                        onClick={() => {
+                          const allPinned = env.packages.every(
+                            (p) => p.pinned,
+                          );
+                          handleBulkPin(
+                            env.ecosystem,
+                            env.path,
+                            !allPinned,
+                            env.packages.length,
+                          );
+                        }}
+                        data-testid={`lang-env-bulk-pin-${itemKey}`}
+                      >
+                        {env.packages.every((p) => p.pinned)
+                          ? "Unpin all"
+                          : "Pin all"}
+                      </button>
+                    </div>
+                  )}
+                  {env.packages.map((pkg) => {
+                    const isSearchMatch =
+                      queryLower !== "" &&
+                      pkg.name.toLowerCase().includes(queryLower);
+                    return (
+                      <div
+                        key={packageRowKey(pkg.name, pkg.detected_version)}
+                        role="listitem"
+                        tabIndex={0}
+                        className={`inspectah-lang-pkg-sublist__item${isSearchMatch ? " inspectah-lang-pkg-sublist__item--search-match" : ""}`}
+                        data-testid={`lang-pkg-${pkg.name}`}
+                        data-search-match={
+                          isSearchMatch ? "true" : undefined
+                        }
+                        aria-keyshortcuts={
+                          onSetPackagePin ? "Enter Space" : undefined
+                        }
+                        onKeyDown={
+                          onSetPackagePin
+                            ? (e: React.KeyboardEvent) => {
+                                // The pin checkbox handles Space itself; only
+                                // act when the row is the focused element, or
+                                // one keystroke fires two ops.
+                                if (e.target !== e.currentTarget) return;
+                                if (e.key !== "Enter" && e.key !== " ") return;
+                                e.preventDefault();
+                                handlePackagePin(
+                                  env.ecosystem,
+                                  env.path,
+                                  pkg.name,
+                                  pkg.detected_version,
+                                  !pkg.pinned,
+                                );
+                              }
+                            : undefined
+                        }
+                      >
+                        <span className="inspectah-lang-pkg-sublist__name">
+                          {pkg.name}
+                        </span>
+                        <span className="inspectah-lang-pkg-sublist__version">
+                          {pkg.detected_version}
+                        </span>
+                        {onSetPackagePin && (
+                          <input
+                            type="checkbox"
+                            checked={pkg.pinned}
+                            disabled={
+                              isPending ||
+                              pinPending.has(
+                                pinGuardKey(
+                                  env.ecosystem,
+                                  env.path,
+                                  pkg.name,
+                                  pkg.detected_version,
+                                ),
+                              )
+                            }
+                            aria-label={`Pin ${pkg.name} to version ${pkg.detected_version}`}
+                            onChange={() =>
                               handlePackagePin(
                                 env.ecosystem,
                                 env.path,
                                 pkg.name,
                                 pkg.detected_version,
                                 !pkg.pinned,
-                              );
+                              )
                             }
-                          : undefined
-                      }
-                    >
-                      <span className="inspectah-lang-pkg-sublist__name">
-                        {pkg.name}
-                      </span>
-                      <span className="inspectah-lang-pkg-sublist__version">
-                        {pkg.detected_version}
-                      </span>
-                      {onSetPackagePin && (
-                        <input
-                          type="checkbox"
-                          checked={pkg.pinned}
-                          disabled={
-                            isPending ||
-                            pinPending.has(
-                              pinGuardKey(
-                                env.ecosystem,
-                                env.path,
-                                pkg.name,
-                                pkg.detected_version,
-                              ),
-                            )
-                          }
-                          aria-label={`Pin ${pkg.name} to version ${pkg.detected_version}`}
-                          onChange={() =>
-                            handlePackagePin(
-                              env.ecosystem,
-                              env.path,
-                              pkg.name,
-                              pkg.detected_version,
-                              !pkg.pinned,
-                            )
-                          }
-                          data-testid={`lang-pkg-pin-${pkg.name}`}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })}
+                            data-testid={`lang-pkg-pin-${pkg.name}`}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {/* Outside the list: a list holds only its items. */}
       <div
         aria-live="polite"
         aria-atomic="true"
@@ -472,6 +494,6 @@ export function LanguagePackageList({
       >
         {announcement}
       </div>
-    </div>
+    </>
   );
 }

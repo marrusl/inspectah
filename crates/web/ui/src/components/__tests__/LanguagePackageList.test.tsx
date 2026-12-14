@@ -1,5 +1,6 @@
 import { decidedRow, recordedLanguageEnv, recordedUnmanagedFile } from "../../test-utils/recordedRows";
 import { describe, it, expect, afterEach } from "vitest";
+import type { PinOutcome } from "../LanguagePackageList";
 import type {
   LanguagePackageEnv,
   LanguagePackageDto,
@@ -763,7 +764,7 @@ describe("LanguagePackageList aria-live announcements", () => {
         environments={[npmGlobalEnv]}
         onToggle={vi.fn()}
         isPending={false}
-        onSetBulkPackagePin={vi.fn()}
+        onSetBulkPackagePin={vi.fn().mockResolvedValue("applied")}
       />,
     );
 
@@ -774,7 +775,7 @@ describe("LanguagePackageList aria-live announcements", () => {
       screen.getByTestId("lang-env-bulk-pin-npm:/usr/lib/node_modules"),
     );
 
-    expect(screen.getByTestId("lang-pkg-announcement")).toHaveTextContent(
+    expect(await screen.findByTestId("lang-pkg-announcement")).toHaveTextContent(
       "Pinned 2 packages in npm globals",
     );
   });
@@ -795,7 +796,7 @@ describe("LanguagePackageList aria-live announcements", () => {
         environments={[allPinnedEnv]}
         onToggle={vi.fn()}
         isPending={false}
-        onSetBulkPackagePin={vi.fn()}
+        onSetBulkPackagePin={vi.fn().mockResolvedValue("applied")}
       />,
     );
 
@@ -806,7 +807,7 @@ describe("LanguagePackageList aria-live announcements", () => {
       screen.getByTestId("lang-env-bulk-pin-npm:/usr/lib/node_modules"),
     );
 
-    expect(screen.getByTestId("lang-pkg-announcement")).toHaveTextContent(
+    expect(await screen.findByTestId("lang-pkg-announcement")).toHaveTextContent(
       "Unpinned 2 packages in npm globals",
     );
   });
@@ -887,12 +888,14 @@ describe("LanguagePackageList package pin keyboard toggle", () => {
   });
 
   it("announces the pin change for screen readers", async () => {
-    await expandSublist();
+    await expandSublist(vi.fn().mockResolvedValue("applied"));
     const row = screen.getByTestId("lang-pkg-typescript");
     row.focus();
     fireEvent.keyDown(row, { key: "Enter" });
-    expect(screen.getByTestId("lang-pkg-announcement")).toHaveTextContent(
-      "Pinned typescript",
+    await waitFor(() =>
+      expect(screen.getByTestId("lang-pkg-announcement")).toHaveTextContent(
+        "Pinned typescript",
+      ),
     );
   });
 
@@ -934,16 +937,22 @@ describe("LanguagePackageList package pin keyboard toggle", () => {
   });
 });
 
-/** A callback whose promise the test settles by hand. */
+/**
+ * A pin callback whose promise the test settles by hand, with the outcome
+ * App reports: the server applied the pin, or refused it.
+ */
 function heldCallback() {
-  let settle: () => void = () => {};
+  let settle: (outcome: PinOutcome) => void = () => {};
   const callback = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
+      new Promise<PinOutcome>((resolve) => {
         settle = resolve;
       }),
   );
-  return { callback, settle: () => settle() };
+  return {
+    callback,
+    settle: (outcome: PinOutcome = "applied") => settle(outcome),
+  };
 }
 
 /**
@@ -963,8 +972,8 @@ describe("LanguagePackageList pin pending guard", () => {
   );
 
   function renderPins(props: {
-    onSetPackagePin?: () => Promise<void>;
-    onSetBulkPackagePin?: () => Promise<void>;
+    onSetPackagePin?: () => Promise<PinOutcome>;
+    onSetBulkPackagePin?: () => Promise<PinOutcome>;
   }) {
     render(
       <LanguagePackageList
@@ -1043,6 +1052,60 @@ describe("LanguagePackageList pin pending guard", () => {
     act(() => bulk.click());
     expect(callback).toHaveBeenCalledTimes(2);
   });
+
+  // App reports a refusal on the page and resolves the pin's promise, so
+  // the list announces success only for an outcome App says was applied.
+  const announcer = () => screen.getByTestId("lang-pkg-announcement");
+
+  it("announces a package pin only once the server applies it", async () => {
+    const { callback, settle } = heldCallback();
+    renderPins({ onSetPackagePin: callback });
+
+    act(() => pressEnter("lang-pkg-typescript"));
+    expect(announcer()).toBeEmptyDOMElement();
+
+    await act(async () => settle("applied"));
+    expect(announcer()).toHaveTextContent("Pinned typescript 5.4.0");
+  });
+
+  it("announces nothing for a refused package pin", async () => {
+    const { callback, settle } = heldCallback();
+    renderPins({ onSetPackagePin: callback });
+    const pin = screen.getByTestId("lang-pkg-pin-typescript");
+
+    act(() => pressEnter("lang-pkg-typescript"));
+    await act(async () => settle("refused"));
+
+    await waitFor(() => expect(pin).toBeEnabled());
+    expect(announcer()).toBeEmptyDOMElement();
+  });
+
+  it("announces a bulk pin only once the server applies it", async () => {
+    const { callback, settle } = heldCallback();
+    renderPins({ onSetBulkPackagePin: callback });
+
+    act(() =>
+      screen.getByTestId("lang-env-bulk-pin-npm:/usr/lib/node_modules").click(),
+    );
+    expect(announcer()).toBeEmptyDOMElement();
+
+    await act(async () => settle("applied"));
+    expect(announcer()).toHaveTextContent("Pinned 2 packages in npm globals");
+  });
+
+  it("announces nothing for a refused bulk pin", async () => {
+    const { callback, settle } = heldCallback();
+    renderPins({ onSetBulkPackagePin: callback });
+    const bulk = screen.getByTestId(
+      "lang-env-bulk-pin-npm:/usr/lib/node_modules",
+    );
+
+    act(() => bulk.click());
+    await act(async () => settle("refused"));
+
+    await waitFor(() => expect(bulk).toBeEnabled());
+    expect(announcer()).toBeEmptyDOMElement();
+  });
 });
 
 // RubyGems installs versions side by side, so one environment can list the
@@ -1096,7 +1159,7 @@ describe("LanguagePackageList two versions of one package", () => {
   });
 
   it("pins the version whose row was used, and holds only that one", async () => {
-    const { callback } = heldCallback();
+    const { callback, settle } = heldCallback();
     await expand(callback);
     const older = screen.getByRole("checkbox", {
       name: "Pin rake to version 12.3.3",
@@ -1116,8 +1179,12 @@ describe("LanguagePackageList two versions of one package", () => {
     );
     expect(older).toBeDisabled();
     expect(newer).toBeEnabled();
-    expect(screen.getByTestId("lang-pkg-announcement")).toHaveTextContent(
-      "Pinned rake 12.3.3",
+
+    settle();
+    await waitFor(() =>
+      expect(screen.getByTestId("lang-pkg-announcement")).toHaveTextContent(
+        "Pinned rake 12.3.3",
+      ),
     );
   });
 });

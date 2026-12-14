@@ -1,6 +1,17 @@
 import { test, expect, type Page } from "@playwright/test";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
 import { expectNoAxeViolations, sidebarLink } from "./helpers/assertions";
+import { recordedLanguageEnv } from "./helpers/recorded-rows";
+import * as fs from "fs";
+import * as path from "path";
+import { fileURLToPath } from "url";
+
+const SINGLE_HOST_VIEW = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "fixtures",
+  "single-host",
+  "view.json",
+);
 
 // A change the server refuses is shown on the page. The refusal here is
 // the one an operator meets through an SSH forward to another local port:
@@ -102,6 +113,57 @@ test.describe("refused change", () => {
     await expect(page.getByRole("heading", { level: 2, name: "Packages" })).toBeVisible();
 
     answer();
+    await expectOriginRefusal(page);
+  });
+
+  test("single host: a refused pin is shown and not announced as pinned", async ({
+    page,
+  }) => {
+    await applyMockApi(page, "single-host");
+    // Served as `npm global`, the recorded environment's packages get pins.
+    const view = JSON.parse(fs.readFileSync(SINGLE_HOST_VIEW, "utf-8"));
+    view.language_packages = [{ ...recordedLanguageEnv(), method: "npm global" }];
+    await page.route("**/api/view", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(view),
+      }),
+    );
+    // Hold the pin until the test has checked nothing was announced.
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let sent = false;
+    await page.route("**/api/set-package-pin", async (route) => {
+      sent = true;
+      await answered;
+      await route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "origin not allowed" }),
+      });
+    });
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+    await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Language Packages").click();
+    const expand = page.getByTestId("lang-env-expand-npm:/opt/node-app");
+    await expand.click();
+    await page
+      .getByRole("checkbox", { name: "Pin express to version 4.18.2" })
+      .click();
+
+    await expect.poll(() => sent).toBe(true);
+    const announcer = page.getByTestId("lang-pkg-announcement");
+    await expect(announcer).toHaveText("");
+
+    answer();
+    await expect(page.getByTestId("op-failure")).toBeVisible();
+    await expect(announcer).toHaveText("");
+    // The open package list holds its Pin all button directly in a
+    // `role="list"`, which axe rejects; close it before the page-wide check.
+    await expand.click();
     await expectOriginRefusal(page);
   });
 
