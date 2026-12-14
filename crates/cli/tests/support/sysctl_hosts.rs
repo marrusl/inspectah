@@ -605,7 +605,13 @@ pub fn session(snap: &InspectionSnapshot) -> RefineSession {
     let tree = render_export(snap);
     let packed = tempfile::tempdir().expect("tempdir");
     let tarball = packed.path().join("scan.tar.gz");
-    create_tarball(tree.path(), &tarball, TARBALL_PREFIX).expect("the scan tarball packs");
+    create_tarball(
+        tree.path(),
+        &tarball,
+        TARBALL_PREFIX,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the scan tarball packs");
     inspectah_refine::tarball::from_tarball(&tarball).expect("refine opens the scan")
 }
 

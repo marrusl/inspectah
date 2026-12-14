@@ -57,7 +57,13 @@ fn cli_tarball(built: &Built, dir: &Path) -> PathBuf {
         .expect("the fleet stages");
     }
     let tarball = dir.join("scan.tar.gz");
-    create_tarball(&out, &tarball, "host").expect("pack");
+    create_tarball(
+        &out,
+        &tarball,
+        "host",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("pack");
     tarball
 }
 

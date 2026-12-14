@@ -15,11 +15,20 @@ use handlers::AppState;
 use std::sync::Arc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-/// Largest `/api/upload-rpm` request body accepted, 500 MiB. Multipart
-/// framing counts against it, so the limit is on the request, not on the
-/// RPM; an overrun arrives at the handler as a `MultipartError` whose
-/// `status()` is 413.
-pub const UPLOAD_LIMIT_BYTES: usize = 524_288_000;
+/// Largest RPM `/api/upload-rpm` accepts, 256 MiB: the archive member
+/// limit, so an RPM refine stages always fits a member of its export and
+/// the export loads back. `upload::stage` counts it on the RPM field
+/// itself and answers 413 at the first byte past it.
+pub const UPLOAD_RPM_LIMIT_BYTES: u64 =
+    inspectah_pipeline::archive::ArchiveLimits::SCAN.member_bytes;
+/// Room for the multipart framing around the one field the route takes:
+/// its boundary lines and part headers.
+pub const UPLOAD_FRAMING_ALLOWANCE_BYTES: usize = 64 * 1024;
+/// Largest `/api/upload-rpm` request body accepted: the RPM limit plus
+/// [`UPLOAD_FRAMING_ALLOWANCE_BYTES`]. An overrun arrives at the handler
+/// as a `MultipartError` whose `status()` is 413.
+pub const UPLOAD_REQUEST_LIMIT_BYTES: usize =
+    UPLOAD_RPM_LIMIT_BYTES as usize + UPLOAD_FRAMING_ALLOWANCE_BYTES;
 /// Largest body accepted on every other route.
 const DEFAULT_LIMIT_BYTES: usize = 1024 * 1024;
 
@@ -195,8 +204,9 @@ pub fn router(state: Arc<AppState>, served_origin: &str) -> Router {
         )
         .route(
             "/api/upload-rpm",
-            post(upload::upload_rpm)
-                .layer(axum::extract::DefaultBodyLimit::max(UPLOAD_LIMIT_BYTES)),
+            post(upload::upload_rpm).layer(axum::extract::DefaultBodyLimit::max(
+                UPLOAD_REQUEST_LIMIT_BYTES,
+            )),
         )
         .route(
             "/api/upload-rpm/{name_arch}",

@@ -139,7 +139,13 @@ fn scan_tarball(snap: &InspectionSnapshot, dir: &Path) -> std::path::PathBuf {
         .expect("bundle");
     render::render_all(&snap, &RenderContext { target: None }, &tree).expect("render");
     let tarball = dir.join("scan.tar.gz");
-    create_tarball(&tree, &tarball, SCAN_PREFIX).expect("the scan tarball packs");
+    create_tarball(
+        &tree,
+        &tarball,
+        SCAN_PREFIX,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the scan tarball packs");
     tarball
 }
 

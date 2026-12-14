@@ -280,7 +280,13 @@ mod manifest_parity {
         let refused = render::repoless::write_cached_rpms(snap, &tree).expect("the RPMs stage");
         assert!(refused.is_empty(), "{refused:?}");
         let tarball = dir.join("host-inspectah.tar.gz");
-        render::tarball::create_tarball(&tree, &tarball, "host-inspectah").expect("pack");
+        render::tarball::create_tarball(
+            &tree,
+            &tarball,
+            "host-inspectah",
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        )
+        .expect("pack");
         tarball
     }
 
@@ -1623,7 +1629,13 @@ mod manifest_parity {
     /// both writers pack.
     fn pack(tree: &Path, dir: &Path, name: &str) -> PathBuf {
         let tarball = dir.join(format!("{name}.tar.gz"));
-        render::tarball::create_tarball(tree, &tarball, name).expect("pack");
+        render::tarball::create_tarball(
+            tree,
+            &tarball,
+            name,
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        )
+        .expect("pack");
         tarball
     }
 
@@ -2822,7 +2834,13 @@ mod ownership {
         let staged = dir.join("scan");
         render::render_all(snap, &RenderContext { target: None }, &staged).expect("render");
         let tarball = dir.join("scan.tar.gz");
-        render::tarball::create_tarball(&staged, &tarball, "host").expect("pack");
+        render::tarball::create_tarball(
+            &staged,
+            &tarball,
+            "host",
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        )
+        .expect("pack");
         tarball
     }
 

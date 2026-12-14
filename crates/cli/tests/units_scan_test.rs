@@ -6001,8 +6001,13 @@ fn t38_session(snap: &InspectionSnapshot) -> (RefineSession, tempfile::TempDir) 
     std::os::unix::fs::symlink("/etc/systemd/system/x.service", &link).expect("the link");
     let packed = tempfile::tempdir().expect("tempdir");
     let tarball = packed.path().join("scan.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(tree.path(), &tarball, "t38-host")
-        .expect("the tarball packs");
+    inspectah_pipeline::render::tarball::create_tarball(
+        tree.path(),
+        &tarball,
+        "t38-host",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the tarball packs");
     let mut session =
         inspectah_refine::tarball::from_tarball(&tarball).expect("refine opens the tarball");
     session.set_tarball_path(tarball);
@@ -7606,8 +7611,13 @@ fn a_generated_name_is_shown_locked_when_any_of_its_records_is() {
         let tree = render_export(&snap);
         let packed = tempfile::tempdir().expect("tempdir");
         let tarball = packed.path().join("scan.tar.gz");
-        render::tarball::create_tarball(tree.path(), &tarball, unit_hosts::TARBALL_PREFIX)
-            .expect("the scan tarball packs");
+        render::tarball::create_tarball(
+            tree.path(),
+            &tarball,
+            unit_hosts::TARBALL_PREFIX,
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        )
+        .expect("the scan tarball packs");
         assert!(
             matches!(
                 inspectah_refine::tarball::from_tarball(&tarball),

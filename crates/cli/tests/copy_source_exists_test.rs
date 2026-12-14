@@ -808,7 +808,13 @@ fn the_cli_scan_export_satisfies_every_copy_it_emits() {
     // into the build context.
     let packed = tempfile::tempdir().expect("tempdir");
     let tarball = packed.path().join("scan.tar.gz");
-    render::tarball::create_tarball(dir.path(), &tarball, "host").expect("the tarball packs");
+    render::tarball::create_tarball(
+        dir.path(),
+        &tarball,
+        "host",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the tarball packs");
     let context = packed.path().join("context");
     inspectah_pipeline::build::extract::TarballExtractor::new(context.clone())
         .extract(&tarball)
@@ -950,7 +956,13 @@ fn refused_paths_keep_their_exact_mode_on_both_export_paths() {
     scan_export(&snapshot, &staged);
     assert_refused_configs_keep_their_mode("CLI scan export", &staged);
     let tarball = dir.path().join("scan.tar.gz");
-    render::tarball::create_tarball(&staged, &tarball, "host").expect("the tarball packs");
+    render::tarball::create_tarball(
+        &staged,
+        &tarball,
+        "host",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the tarball packs");
     let context = dir.path().join("context");
     inspectah_pipeline::build::extract::TarballExtractor::new(context.clone())
         .extract(&tarball)

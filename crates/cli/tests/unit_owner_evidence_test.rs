@@ -1997,7 +1997,13 @@ fn fleet_with(hosts: Vec<(&str, UnitHost)>, edit: impl FnOnce(&mut RefineSession
         });
         scan_export(snapshot, &out);
         let tarball = dir.path().join(format!("{hostname}.tar.gz"));
-        create_tarball(&out, &tarball, hostname).expect("the scan tarball packs");
+        create_tarball(
+            &out,
+            &tarball,
+            hostname,
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        )
+        .expect("the scan tarball packs");
         tarballs.push(tarball);
     }
 

@@ -103,6 +103,10 @@ impl UploadOutcome {
 /// is opened `O_EXCL` with mode 0600 and a name no staged RPM can wear
 /// (the allowlist bans a leading dot), and `sync_all` runs here rather
 /// than inside the caller's lock hold.
+///
+/// The RPM is held to [`crate::UPLOAD_RPM_LIMIT_BYTES`], counted on the
+/// field's own bytes: the first byte past it answers 413, and the part
+/// file is removed when it drops.
 pub async fn stage(upload_dir: &Path, field: &mut Field<'_>) -> Result<StagedPart, UploadError> {
     let mut part = tempfile::Builder::new()
         .prefix(UPLOAD_PART_PREFIX)
@@ -111,7 +115,18 @@ pub async fn stage(upload_dir: &Path, field: &mut Field<'_>) -> Result<StagedPar
         .tempfile_in(upload_dir)
         .map_err(|e| RefineError::TarballError(format!("create upload part file: {e}")))?;
 
+    let mut received: u64 = 0;
     while let Some(chunk) = field.chunk().await? {
+        received += chunk.len() as u64;
+        if received > crate::UPLOAD_RPM_LIMIT_BYTES {
+            return Err(UploadError::Client(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "the RPM is larger than the {} MiB upload limit",
+                    crate::UPLOAD_RPM_LIMIT_BYTES / (1024 * 1024)
+                ),
+            ));
+        }
         part.write_all(&chunk)
             .map_err(|e| RefineError::TarballError(format!("write upload part file: {e}")))?;
     }

@@ -20,7 +20,13 @@ fn scan_tarball(hostname: &str, dir: &Path) -> PathBuf {
     let tree = dir.join(hostname);
     render::render_all(&snap, &RenderContext { target: None }, &tree).expect("the host renders");
     let tarball = dir.join(format!("{hostname}.tar.gz"));
-    create_tarball(&tree, &tarball, hostname).expect("the scan tarball packs");
+    create_tarball(
+        &tree,
+        &tarball,
+        hostname,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the scan tarball packs");
     tarball
 }
 

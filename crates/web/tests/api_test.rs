@@ -5007,6 +5007,8 @@ struct ChunkStream {
     chunk: axum::body::Bytes,
     full: usize,
     rest: usize,
+    /// Sent after the tail: the closing boundary of a complete body.
+    epilogue: Option<axum::body::Bytes>,
     stall: bool,
 }
 
@@ -5030,6 +5032,9 @@ impl futures_core::Stream for ChunkStream {
             self.rest = 0;
             return Poll::Ready(Some(Ok(self.chunk.slice(..rest))));
         }
+        if let Some(epilogue) = self.epilogue.take() {
+            return Poll::Ready(Some(Ok(epilogue)));
+        }
         if self.stall {
             return Poll::Pending;
         }
@@ -5049,8 +5054,8 @@ async fn upload_over_the_route_limit_is_413_and_leaves_no_part_file() {
     let app = app(state);
 
     // A 2 MiB body goes through, which the router's 1 MiB default limit
-    // would refuse: the route's own UPLOAD_LIMIT_BYTES is the one in
-    // force.
+    // would refuse: the route's own UPLOAD_REQUEST_LIMIT_BYTES is the
+    // one in force.
     let (status, body) = post_upload(
         &app,
         &[file_part(
@@ -5062,10 +5067,18 @@ async fn upload_over_the_route_limit_is_413_and_leaves_no_part_file() {
     assert_eq!(status, StatusCode::OK, "{body}");
     std::fs::remove_file(dir.join("epel-release-9-12.el9.noarch.rpm")).unwrap();
 
-    // One byte over the limit, counting the multipart framing.
-    let header = format!(
-        "--{UPLOAD_BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
-         filename=\"epel-release-9-12.el9.noarch.rpm\"\r\n\r\n"
+    // One byte over the limit, counting the multipart framing. A preamble
+    // longer than the framing allowance comes before the first boundary,
+    // which the parser skips, so the RPM itself stays under the RPM limit
+    // and the route's request limit is the one that refuses.
+    let preamble = vec![b'p'; inspectah_web::UPLOAD_FRAMING_ALLOWANCE_BYTES + 1024];
+    let mut header = preamble;
+    header.extend_from_slice(
+        format!(
+            "\r\n--{UPLOAD_BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
+             filename=\"epel-release-9-12.el9.noarch.rpm\"\r\n\r\n"
+        )
+        .as_bytes(),
     );
     let truncated_body = |total: usize| {
         let filler = total - header.len();
@@ -5074,6 +5087,7 @@ async fn upload_over_the_route_limit_is_413_and_leaves_no_part_file() {
             chunk: axum::body::Bytes::from(vec![b'x'; TEST_CHUNK_BYTES]),
             full: filler / TEST_CHUNK_BYTES,
             rest: filler % TEST_CHUNK_BYTES,
+            epilogue: None,
             stall: false,
         })
     };
@@ -5081,13 +5095,19 @@ async fn upload_over_the_route_limit_is_413_and_leaves_no_part_file() {
     // Exactly at the limit the body is not refused for its size: it runs
     // out of multipart framing instead, which is the 400 below. Without
     // this case the 413 above could be any failure on a large body.
-    let (status, body) =
-        post_upload_body(&app, truncated_body(inspectah_web::UPLOAD_LIMIT_BYTES)).await;
+    let (status, body) = post_upload_body(
+        &app,
+        truncated_body(inspectah_web::UPLOAD_REQUEST_LIMIT_BYTES),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(dir_entries(&dir), Vec::<String>::new());
 
-    let (status, body) =
-        post_upload_body(&app, truncated_body(inspectah_web::UPLOAD_LIMIT_BYTES + 1)).await;
+    let (status, body) = post_upload_body(
+        &app,
+        truncated_body(inspectah_web::UPLOAD_REQUEST_LIMIT_BYTES + 1),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
     assert_eq!(
@@ -5095,6 +5115,55 @@ async fn upload_over_the_route_limit_is_413_and_leaves_no_part_file() {
         Vec::<String>::new(),
         "the part file of a body that overran the limit does not survive"
     );
+}
+
+/// A complete one-file multipart body whose RPM is `size` bytes, streamed
+/// a chunk at a time.
+fn complete_upload_body(filename: &str, size: usize) -> Body {
+    let header = format!(
+        "--{UPLOAD_BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
+         filename=\"{filename}\"\r\n\r\n"
+    );
+    Body::from_stream(ChunkStream {
+        prologue: Some(axum::body::Bytes::from(header)),
+        chunk: axum::body::Bytes::from(vec![b'x'; TEST_CHUNK_BYTES]),
+        full: size / TEST_CHUNK_BYTES,
+        rest: size % TEST_CHUNK_BYTES,
+        epilogue: Some(axum::body::Bytes::from(format!(
+            "\r\n--{UPLOAD_BOUNDARY}--\r\n"
+        ))),
+        stall: false,
+    })
+}
+
+/// The RPM upload cap is the archive member limit, 256 MiB, counted on
+/// the RPM itself, so an RPM refine accepts always loads back from its
+/// export.
+#[tokio::test]
+async fn upload_rpm_limit_is_the_member_limit() {
+    const RPM: &str = "epel-release-9-12.el9.noarch.rpm";
+    const MEMBER_LIMIT: usize = 268_435_456;
+    assert_eq!(inspectah_web::UPLOAD_RPM_LIMIT_BYTES, MEMBER_LIMIT as u64);
+    let (state, tmp) = upload_state();
+    let dir = tmp.path().join(UPLOAD_SUBDIR);
+    let app = app(state);
+
+    let (status, body) = post_upload_body(&app, complete_upload_body(RPM, MEMBER_LIMIT)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        std::fs::metadata(dir.join(RPM)).unwrap().len(),
+        MEMBER_LIMIT as u64,
+        "staged at its full size"
+    );
+    std::fs::remove_file(dir.join(RPM)).unwrap();
+
+    let (status, body) = post_upload_body(&app, complete_upload_body(RPM, MEMBER_LIMIT + 1)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+    assert!(
+        body.to_string().contains("256 MiB"),
+        "names the RPM limit: {body}"
+    );
+    assert_eq!(dir_entries(&dir), Vec::<String>::new());
 }
 
 /// How long a test waits for a concurrent upload to make progress
@@ -5117,6 +5186,7 @@ fn stalled_upload_body(filename: &str) -> Body {
         chunk: axum::body::Bytes::new(),
         full: 0,
         rest: 0,
+        epilogue: None,
         stall: true,
     })
 }

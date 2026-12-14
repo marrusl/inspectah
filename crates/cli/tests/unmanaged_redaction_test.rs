@@ -167,8 +167,13 @@ pub(crate) fn export_snapshot(
     let scan_tree = bundled_export(&mut snap, exec, root);
     let packed = tempfile::tempdir().unwrap();
     let tarball = packed.path().join("scan.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(scan_tree.path(), &tarball, "host")
-        .expect("the scan tarball packs");
+    inspectah_pipeline::render::tarball::create_tarball(
+        scan_tree.path(),
+        &tarball,
+        "host",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the scan tarball packs");
     let mut session = inspectah_refine::tarball::from_tarball(&tarball).expect("refine opens it");
     session.set_tarball_path(tarball);
     Exported {
@@ -1692,8 +1697,13 @@ fn refine_narrows_a_payload_the_scan_tarball_carries_wider() {
     }
     let work = tempfile::tempdir().unwrap();
     let scan_tarball = work.path().join("scan.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(scan_tree.path(), &scan_tarball, "host")
-        .expect("the scan tarball packs");
+    inspectah_pipeline::render::tarball::create_tarball(
+        scan_tree.path(),
+        &scan_tarball,
+        "host",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the scan tarball packs");
     let scan_members = unmanaged_member_modes(&scan_tarball);
     assert_eq!(scan_members.get(ORPHAN_GROUP_PATH), Some(&0o660));
 

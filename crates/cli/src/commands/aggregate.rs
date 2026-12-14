@@ -275,8 +275,13 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         std::fs::create_dir_all(parent).context("failed to create output directory")?;
     }
 
-    create_tarball(render_dir.path(), &tarball_path, &stamp)
-        .with_context(|| format!("failed to create tarball at {}", tarball_path.display()))?;
+    create_tarball(
+        render_dir.path(),
+        &tarball_path,
+        &stamp,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .with_context(|| format!("failed to create tarball at {}", tarball_path.display()))?;
 
     // --- Step 8: Output summary ---
     let aggregate_meta = merged.aggregate_meta.as_ref();

@@ -150,8 +150,13 @@ fn run_full_pipeline_from_mock(
 
     // Create tarball
     let tarball_path = output_dir.path().join("test-output.tar.gz");
-    create_tarball(&render_dir, &tarball_path, "inspectah-test")
-        .expect("tarball should be created");
+    create_tarball(
+        &render_dir,
+        &tarball_path,
+        "inspectah-test",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("tarball should be created");
 
     (snapshot, tarball_path, output_dir)
 }

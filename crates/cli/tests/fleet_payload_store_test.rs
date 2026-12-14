@@ -63,8 +63,13 @@ fn scan_tarball(host: &Exported) -> PathBuf {
 /// `tree` packed as a scan tarball at `dir/<name>.tar.gz`.
 fn pack(tree: &Path, dir: &Path, name: &str) -> PathBuf {
     let tarball = dir.join(format!("{name}.tar.gz"));
-    inspectah_pipeline::render::tarball::create_tarball(tree, &tarball, name)
-        .expect("the tarball packs");
+    inspectah_pipeline::render::tarball::create_tarball(
+        tree,
+        &tarball,
+        name,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the tarball packs");
     tarball
 }
 

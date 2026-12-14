@@ -111,7 +111,13 @@ fn scan_tarball(snap: &InspectionSnapshot, dir: &Path) -> PathBuf {
     let tree = dir.join(&label);
     render::render_all(snap, &RenderContext { target: None }, &tree).expect("the host renders");
     let tarball = dir.join(format!("{label}.tar.gz"));
-    create_tarball(&tree, &tarball, &label).expect("the scan tarball packs");
+    create_tarball(
+        &tree,
+        &tarball,
+        &label,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the scan tarball packs");
     tarball
 }
 

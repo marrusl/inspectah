@@ -100,7 +100,13 @@ fn export(built: &Built) -> Export {
     }
     render_all(&snap, &RenderContext { target: None }, &out).expect("render");
     let tarball = dir.path().join("export.tar.gz");
-    create_tarball(&out, &tarball, TARBALL_PREFIX).expect("tarball");
+    create_tarball(
+        &out,
+        &tarball,
+        TARBALL_PREFIX,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("tarball");
     let read = |name: &str| fs::read_to_string(out.join(name)).unwrap_or_default();
     let plan = OwnershipPlan::from_snapshot(&snap, &Default::default());
     Export {

@@ -1367,8 +1367,13 @@ fn export_allowlist_includes_unmanaged_root() {
     std::fs::write(unmanaged_dir.join("server"), b"binary content").unwrap();
 
     let source_tarball_path = source_tempdir.path().join("source.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(source_dir, &source_tarball_path, "source")
-        .unwrap();
+    inspectah_pipeline::render::tarball::create_tarball(
+        source_dir,
+        &source_tarball_path,
+        "source",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .unwrap();
 
     // Run render_refine_export with source tarball
     let out_tempdir = tempfile::tempdir().unwrap();
@@ -1431,8 +1436,13 @@ fn export_prunes_excluded_unmanaged_files() {
     std::fs::write(unmanaged_dir.join("excluded"), b"excluded content").unwrap();
 
     let source_tarball_path = source_tempdir.path().join("source.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(source_dir, &source_tarball_path, "source")
-        .unwrap();
+    inspectah_pipeline::render::tarball::create_tarball(
+        source_dir,
+        &source_tarball_path,
+        "source",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .unwrap();
 
     // Run export
     let out_tempdir = tempfile::tempdir().unwrap();
@@ -1490,8 +1500,13 @@ fn export_allowlist_includes_repoless_packages_root() {
     .unwrap();
 
     let source_tarball_path = source_tempdir.path().join("source.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(source_dir, &source_tarball_path, "source")
-        .unwrap();
+    inspectah_pipeline::render::tarball::create_tarball(
+        source_dir,
+        &source_tarball_path,
+        "source",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .unwrap();
 
     // Run export
     let out_tempdir = tempfile::tempdir().unwrap();
@@ -1631,8 +1646,13 @@ fn export_merges_cached_and_uploaded_rpms() {
     .unwrap();
 
     let source_tarball_path = source_tempdir.path().join("source.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(source_dir, &source_tarball_path, "source")
-        .unwrap();
+    inspectah_pipeline::render::tarball::create_tarball(
+        source_dir,
+        &source_tarball_path,
+        "source",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .unwrap();
 
     // Upload dir has uploaded-tool.rpm
     let upload_dir = upload_dir.as_path();

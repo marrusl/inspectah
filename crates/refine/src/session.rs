@@ -6008,8 +6008,13 @@ pub fn render_refine_export(
         .strip_suffix(".tar.gz")
         .or_else(|| stem.strip_suffix(".tgz"))
         .unwrap_or(&stem);
-    inspectah_pipeline::render::tarball::create_tarball(out, tarball_path, prefix)
-        .map_err(|e| RefineError::TarballError(e.to_string()))?;
+    inspectah_pipeline::render::tarball::create_tarball(
+        out,
+        tarball_path,
+        prefix,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .map_err(|e| RefineError::TarballError(e.to_string()))?;
 
     Ok(warnings)
 }

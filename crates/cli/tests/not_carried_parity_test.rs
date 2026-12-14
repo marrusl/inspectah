@@ -1466,7 +1466,13 @@ fn a_fleet_of_identical_hosts_carries_its_unit_owners() {
         });
         scan_export(snapshot, &out);
         let tarball = dir.path().join(format!("{hostname}.tar.gz"));
-        create_tarball(&out, &tarball, hostname).expect("the scan tarball packs");
+        create_tarball(
+            &out,
+            &tarball,
+            hostname,
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        )
+        .expect("the scan tarball packs");
         tarballs.push(tarball);
     }
 
@@ -1631,7 +1637,13 @@ fn fleet_not_carried_notice_parity() {
             .any(|p| p.name == PARTIAL_OWNER);
         assert_eq!(has_owner, hostname == "host-a", "{hostname}");
         let tarball = dir.path().join(format!("{hostname}.tar.gz"));
-        create_tarball(&out, &tarball, hostname).expect("the scan tarball packs");
+        create_tarball(
+            &out,
+            &tarball,
+            hostname,
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        )
+        .expect("the scan tarball packs");
         tarballs.push(tarball);
     }
 
@@ -1954,7 +1966,13 @@ fn fleet_run(hosts: &[(&str, FleetCopy)]) -> FleetRun {
         let out = dir.path().join(hostname);
         scan_export(collected(&fleet_host_mock(hostname, *copy)), &out);
         let tarball = dir.path().join(format!("{hostname}.tar.gz"));
-        create_tarball(&out, &tarball, hostname).expect("the scan tarball packs");
+        create_tarball(
+            &out,
+            &tarball,
+            hostname,
+            &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+        )
+        .expect("the scan tarball packs");
         tarballs.push(tarball);
     }
     aggregate_and_refine(dir, &tarballs)
@@ -2216,7 +2234,13 @@ fn locked_config_scan(dir: &Path, hostname: &str, captured: bool) -> PathBuf {
         &out,
     );
     let tarball = dir.join(format!("{hostname}.tar.gz"));
-    create_tarball(&out, &tarball, hostname).expect("the scan tarball packs");
+    create_tarball(
+        &out,
+        &tarball,
+        hostname,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the scan tarball packs");
     tarball
 }
 

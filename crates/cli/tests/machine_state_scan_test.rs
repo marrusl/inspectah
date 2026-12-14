@@ -1852,7 +1852,13 @@ fn a_credential_edit_is_refused_and_an_edited_session_file_does_not_resume() {
     let tree = render_export(&merged);
     let packed = tempfile::tempdir().unwrap();
     let tarball = packed.path().join("fleet.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(tree.path(), &tarball, "fleet").unwrap();
+    inspectah_pipeline::render::tarball::create_tarball(
+        tree.path(),
+        &tarball,
+        "fleet",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .unwrap();
     let mut session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
     session.set_tarball_path(tarball.clone());
     match session.apply(edit.clone()) {
@@ -2287,8 +2293,13 @@ fn unmanaged_credentials_are_withheld_on_both_export_paths() {
     // Refine, opened on the packed scan tarball, exports from it.
     let packed = tempfile::tempdir().unwrap();
     let tarball = packed.path().join("scan.tar.gz");
-    inspectah_pipeline::render::tarball::create_tarball(scan_tree.path(), &tarball, "host")
-        .expect("the scan tarball packs");
+    inspectah_pipeline::render::tarball::create_tarball(
+        scan_tree.path(),
+        &tarball,
+        "host",
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("the scan tarball packs");
     let mut session = inspectah_refine::tarball::from_tarball(&tarball).expect("refine opens it");
     session.set_tarball_path(tarball.clone());
     let refine_tree = export_session(&session);

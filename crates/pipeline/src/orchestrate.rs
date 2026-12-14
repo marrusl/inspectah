@@ -28,6 +28,8 @@ pub enum PipelineError {
     Render(#[from] inspectah_core::traits::renderer::RenderError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Pack(#[from] crate::render::tarball::PackError),
 }
 
 /// The scan's last snapshot changes, run after redaction (or after
@@ -111,7 +113,12 @@ pub fn run_pipeline(
         .unwrap_or(output_dir)
         .join(format!("{stamp}.tar.gz"));
 
-    create_tarball(output_dir, &tarball_path, &stamp)?;
+    create_tarball(
+        output_dir,
+        &tarball_path,
+        &stamp,
+        &crate::archive::ArchiveLimits::SCAN,
+    )?;
 
     Ok((snapshot, tarball_path))
 }

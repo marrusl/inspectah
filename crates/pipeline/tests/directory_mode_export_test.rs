@@ -28,6 +28,7 @@ use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, OwnershipSec
 use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
 use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::render::render_all;
+use inspectah_pipeline::render::tarball::PackError;
 use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
 use inspectah_pipeline::staging::StagingDir;
@@ -149,7 +150,7 @@ fn scan_export(
     snap: &InspectionSnapshot,
 ) -> (
     std::path::PathBuf,
-    Result<std::path::PathBuf, RenderError>,
+    Result<std::path::PathBuf, PackError>,
     StagingDir,
 ) {
     let dir = StagingDir::new().expect("a staging directory");
@@ -167,7 +168,13 @@ fn scan_export(
         .expect("bundle");
     render_all(&snap, &RenderContext { target: None }, &out).expect("render");
     let tarball = dir.path().join("export.tar.gz");
-    let packed = create_tarball(&out, &tarball, PREFIX).map(|()| tarball);
+    let packed = create_tarball(
+        &out,
+        &tarball,
+        PREFIX,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .map(|()| tarball);
     (out, packed, dir)
 }
 
@@ -266,7 +273,7 @@ fn unsearchable_directory_stops_export() {
     let sealed = out.join("config/etc/dm-sealed");
     let err = packed.expect_err("an unsearchable staged directory stops the export");
     match &err {
-        RenderError::Unreadable { path } => assert_eq!(path, &sealed, "{err}"),
+        PackError::Render(RenderError::Unreadable { path }) => assert_eq!(path, &sealed, "{err}"),
         other => panic!("expected Unreadable, got {other:?}"),
     }
     assert!(

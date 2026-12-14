@@ -45,13 +45,14 @@ use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_pipeline::archive::{ArchiveLimits, LimitAt, LimitKind};
 use inspectah_pipeline::collect::{collect_shared, finish_ownership};
 use inspectah_pipeline::orchestrate::finish_scan;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact, redact_unmanaged_link_targets};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::baseline_fmt;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
-use inspectah_pipeline::render::tarball::{create_tarball, get_output_stamp};
+use inspectah_pipeline::render::tarball::{PackError, create_tarball, get_output_stamp};
 use inspectah_pipeline::validate::validate;
 
 use super::pull_progress;
@@ -921,7 +922,12 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
         std::fs::create_dir_all(parent).context("failed to create output directory")?;
     }
 
-    match create_tarball(render_dir.path(), &tarball_path, &stamp) {
+    match create_tarball(
+        render_dir.path(),
+        &tarball_path,
+        &stamp,
+        &ArchiveLimits::SCAN,
+    ) {
         Ok(()) => {
             let sensitivity = build_sensitivity_notice(&snapshot);
             let end_state = ScanEndState::Completed {
@@ -948,8 +954,26 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
                 },
                 version_changes,
             });
-            anyhow::bail!("failed to write report: {e}");
+            match pack_hint(&e) {
+                Some(hint) => anyhow::bail!("failed to write report: {e}; {hint}"),
+                None => anyhow::bail!("failed to write report: {e}"),
+            }
         }
+    }
+}
+
+/// The way out of a refused tarball the operator has: a single unmanaged
+/// file over the member size limit can be left out with `--exclude-path`.
+fn pack_hint(e: &PackError) -> Option<String> {
+    match e {
+        PackError::Limit {
+            kind: LimitKind::Member,
+            at: LimitAt::Member(member),
+            ..
+        } => member
+            .strip_prefix("unmanaged/")
+            .map(|path| format!("leave the file out with --exclude-path /{path}")),
+        _ => None,
     }
 }
 
@@ -1308,6 +1332,29 @@ fn describe_scan_roots(items: &[inspectah_core::types::nonrpm::UnmanagedFile]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file too large for the tarball under `unmanaged/` names the flag
+    /// that leaves it out; any other refusal gives no hint.
+    #[test]
+    fn member_limit_on_unmanaged_suggests_exclude_path() {
+        use inspectah_pipeline::archive::{LimitAt, LimitKind};
+        use inspectah_pipeline::render::tarball::PackError;
+        let refusal = |kind, at: &str| PackError::Limit {
+            file: "scan.tar.gz".into(),
+            kind,
+            limit: 1,
+            at: LimitAt::Member(at.into()),
+        };
+        assert_eq!(
+            pack_hint(&refusal(LimitKind::Member, "unmanaged/opt/big.bin")).as_deref(),
+            Some("leave the file out with --exclude-path /opt/big.bin")
+        );
+        assert_eq!(pack_hint(&refusal(LimitKind::Member, "config/etc/x")), None);
+        assert_eq!(
+            pack_hint(&refusal(LimitKind::Members, "unmanaged/opt/x")),
+            None
+        );
+    }
 
     #[test]
     fn test_parse_os_release() {

@@ -68,7 +68,13 @@ fn scan_tarball(hostname: &str, rpm_bytes: &[u8], drop_rpm: bool, dir: &Path) ->
         std::fs::remove_dir_all(tree.join("repoless-packages")).expect("the RPM is dropped");
     }
     let tarball = dir.join(format!("{hostname}.tar.gz"));
-    render::tarball::create_tarball(&tree, &tarball, hostname).expect("pack");
+    render::tarball::create_tarball(
+        &tree,
+        &tarball,
+        hostname,
+        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
+    )
+    .expect("pack");
     tarball
 }
 

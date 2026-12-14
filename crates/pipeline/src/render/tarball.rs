@@ -16,6 +16,7 @@ use super::configtree::{
     validate_tarball_entry,
 };
 use super::unmanaged::{PAYLOAD_MODE_BITS, is_unmanaged_payload};
+use crate::archive::{ArchiveLimits, LimitAt, LimitKind, member_name};
 
 /// Regex for unsafe filename characters — replaced during hostname sanitization.
 static UNSAFE_FILENAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w.-]").unwrap());
@@ -100,23 +101,140 @@ fn read_member(path: &Path, meta: &std::fs::Metadata) -> std::io::Result<Vec<u8>
     }
 }
 
+/// Why [`create_tarball`] wrote no tarball.
+#[derive(Debug, thiserror::Error)]
+pub enum PackError {
+    /// The staged tree could not be read or the tarball written.
+    #[error(transparent)]
+    Render(#[from] RenderError),
+    /// The tarball would cross one of the [`ArchiveLimits`] the reader
+    /// holds every tarball to, so the reader would refuse it.
+    #[error("{file} would exceed the {} {at}", kind.describe(*limit))]
+    Limit {
+        file: String,
+        kind: LimitKind,
+        limit: u64,
+        at: LimitAt,
+    },
+}
+
+impl From<std::io::Error> for PackError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Render(e.into())
+    }
+}
+
+/// The writer under `tar::Builder`, counting every decompressed byte it
+/// is given, end-of-archive blocks included, as the reader counts them,
+/// and refusing the write that would cross the stream limit.
+struct CountingWriter<W> {
+    inner: W,
+    written: u64,
+    limit: u64,
+    exceeded: bool,
+}
+
+impl<W: std::io::Write> std::io::Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.written + buf.len() as u64 > self.limit {
+            self.exceeded = true;
+            return Err(std::io::Error::other(
+                "the tarball exceeds its decompressed stream limit",
+            ));
+        }
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// One path the walk will write, with its member name.
+struct Planned {
+    path: std::path::PathBuf,
+    rel: String,
+    arcname: String,
+    meta: std::fs::Metadata,
+}
+
 /// Create a gzipped tarball from source_dir with entries under prefix/.
 ///
 /// Entries are sorted for deterministic output. Path safety is enforced:
 /// entries with traversal components, absolute paths, or NUL bytes are
-/// rejected.
+/// rejected. The tarball is held to `limits`, the limits the reader
+/// holds it to: a tree with too many members or too large a file is
+/// refused before anything is written, and a stream that grows past the
+/// stream limit is refused while it is written. A refused or failed
+/// write leaves no tarball behind.
 pub fn create_tarball(
     source_dir: &Path,
     tarball_path: &Path,
     prefix: &str,
-) -> Result<(), RenderError> {
-    let f = std::fs::File::create(tarball_path)?;
-    let gz = GzEncoder::new(f, Compression::default());
-    let mut tar = tar::Builder::new(gz);
+    limits: &ArchiveLimits,
+) -> Result<(), PackError> {
+    let file = tarball_path
+        .file_name()
+        .map(|n| member_name(Path::new(n)))
+        .unwrap_or_else(|| member_name(tarball_path));
+    let limit = |kind, value, at| PackError::Limit {
+        file: file.clone(),
+        kind,
+        limit: value,
+        at,
+    };
 
-    // Collect and sort paths for deterministic output. A path the walk
-    // cannot read stops the export, so nothing below it is left out
-    // silently (spec § 7.4).
+    let planned = plan_members(source_dir, prefix)?;
+    // The member a limit names, below the top directory.
+    let shown = |p: &Planned| {
+        if p.rel.is_empty() {
+            member_name(Path::new(prefix))
+        } else {
+            member_name(Path::new(&p.rel))
+        }
+    };
+    if let Some(over) = planned.get(limits.members as usize) {
+        return Err(limit(
+            LimitKind::Members,
+            u64::from(limits.members),
+            LimitAt::Member(shown(over)),
+        ));
+    }
+    if let Some(big) = planned
+        .iter()
+        .find(|p| p.meta.is_file() && p.meta.len() > limits.member_bytes)
+    {
+        return Err(limit(
+            LimitKind::Member,
+            limits.member_bytes,
+            LimitAt::Member(shown(big)),
+        ));
+    }
+
+    let written = write_members(tarball_path, &planned, limits.stream_bytes);
+    match written {
+        Ok(()) => Ok(()),
+        Err((e, exceeded, at)) => {
+            let _ = std::fs::remove_file(tarball_path);
+            if exceeded {
+                let at = match at {
+                    Some(i) => LimitAt::Member(shown(&planned[i])),
+                    None => LimitAt::HeaderAfter(planned.last().map(shown)),
+                };
+                Err(limit(LimitKind::Stream, limits.stream_bytes, at))
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Every path below `source_dir` the tarball will hold, sorted, with its
+/// member name under `prefix`. A path the walk cannot read stops the
+/// export, so nothing below it is left out silently (spec § 7.4).
+fn plan_members(source_dir: &Path, prefix: &str) -> Result<Vec<Planned>, PackError> {
     let unreadable = |path: &Path| RenderError::Unreadable {
         path: path.to_path_buf(),
     };
@@ -127,91 +245,140 @@ pub fn create_tarball(
     }
     paths.sort();
 
-    for path in &paths {
+    let mut planned = Vec::new();
+    for path in paths {
         // Use symlink_metadata to detect symlinks without following them.
-        let meta = std::fs::symlink_metadata(path).map_err(|_| unreadable(path))?;
-
+        let meta = std::fs::symlink_metadata(&path).map_err(|_| unreadable(&path))?;
         let rel = match path.strip_prefix(source_dir) {
             Ok(r) => r.to_string_lossy().to_string(),
             Err(_) => continue,
         };
-
         let arcname = if rel == "." || rel.is_empty() {
             prefix.to_string()
         } else {
             format!("{prefix}/{rel}")
         };
-
         // Validate the archive entry path
         if validate_tarball_entry(&arcname).is_err() {
             continue;
         }
+        planned.push(Planned {
+            path,
+            rel,
+            arcname,
+            meta,
+        });
+    }
+    Ok(planned)
+}
 
-        // A staged file or directory keeps the mode its writer gave it:
-        // the ownership plan's staged mode, which the config tree, the
-        // bundler and refine's re-extraction all set, a directory's
-        // setgid and sticky bits included. Everything else the render
-        // wrote ships 0644, or 0755 for a directory, so a restrictive
-        // umask never reaches the image.
-        let staged = is_staged_member(Path::new(&rel));
-        let mode = if meta.is_dir() && staged {
-            meta.permissions().mode() & DIRECTORY_MODE_BITS
-        } else if meta.is_dir() {
-            UNRECORDED_DIRECTORY_MODE
-        } else if meta.is_file() && staged {
-            meta.permissions().mode() & PAYLOAD_MODE_BITS
-        } else {
-            0o644
-        };
-        let mut header = Header::new_gnu();
-        header.set_mode(mode);
-        // Every member is owned by uid 0, never a host id: a root operator
-        // running plain `tar x` would chown files to ids that mean other
-        // accounts on the workstation.
-        header.set_uid(0);
-        header.set_gid(0);
-        header.set_mtime(
-            meta.modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0),
-        );
-
-        if meta.is_dir() {
-            let dir_name = if arcname.ends_with('/') {
-                arcname.clone()
-            } else {
-                format!("{arcname}/")
-            };
-            header.set_entry_type(tar::EntryType::Directory);
-            header.set_size(0);
-            header.set_cksum();
-            tar.append_data(&mut header, &dir_name, &[][..])?;
-        } else if meta.file_type().is_symlink() {
-            let target = std::fs::read_link(path)?;
-            header.set_entry_type(tar::EntryType::Symlink);
-            header.set_size(0);
-            header.set_cksum();
-            tar.append_link(&mut header, &arcname, &target)?;
-        } else {
-            header.set_entry_type(tar::EntryType::Regular);
-            let data = read_member(path, &meta)?;
-            header.set_size(data.len() as u64);
-            header.set_cksum();
-            tar.append_data(&mut header, &arcname, &data[..])?;
+/// Write `planned` to `tarball_path`, the decompressed stream held to
+/// `stream_bytes`. A failure returns the error, whether the stream limit
+/// was crossed, and the index of the member being written (`None` once
+/// every member is written).
+fn write_members(
+    tarball_path: &Path,
+    planned: &[Planned],
+    stream_bytes: u64,
+) -> Result<(), (PackError, bool, Option<usize>)> {
+    let f = std::fs::File::create(tarball_path).map_err(|e| (e.into(), false, None))?;
+    let counting = CountingWriter {
+        inner: GzEncoder::new(f, Compression::default()),
+        written: 0,
+        limit: stream_bytes,
+        exceeded: false,
+    };
+    let mut tar = tar::Builder::new(counting);
+    for (i, member) in planned.iter().enumerate() {
+        if let Err(e) = append_member(&mut tar, member) {
+            let exceeded = tar.get_ref().exceeded;
+            return Err((e, exceeded, Some(i)));
         }
     }
+    if let Err(e) = tar.finish() {
+        let exceeded = tar.get_ref().exceeded;
+        return Err((e.into(), exceeded, None));
+    }
+    let counting = tar.into_inner().map_err(|e| (e.into(), false, None))?;
+    counting
+        .inner
+        .finish()
+        .map_err(|e| (e.into(), false, None))?;
+    Ok(())
+}
 
-    let gz = tar.into_inner()?;
-    gz.finish()?;
+/// Append one planned member to `tar`.
+fn append_member<W: std::io::Write>(
+    tar: &mut tar::Builder<W>,
+    member: &Planned,
+) -> Result<(), PackError> {
+    let Planned {
+        path,
+        rel,
+        arcname,
+        meta,
+    } = member;
+    // A staged file or directory keeps the mode its writer gave it:
+    // the ownership plan's staged mode, which the config tree, the
+    // bundler and refine's re-extraction all set, a directory's
+    // setgid and sticky bits included. Everything else the render
+    // wrote ships 0644, or 0755 for a directory, so a restrictive
+    // umask never reaches the image.
+    let staged = is_staged_member(Path::new(rel));
+    let mode = if meta.is_dir() && staged {
+        meta.permissions().mode() & DIRECTORY_MODE_BITS
+    } else if meta.is_dir() {
+        UNRECORDED_DIRECTORY_MODE
+    } else if meta.is_file() && staged {
+        meta.permissions().mode() & PAYLOAD_MODE_BITS
+    } else {
+        0o644
+    };
+    let mut header = Header::new_gnu();
+    header.set_mode(mode);
+    // Every member is owned by uid 0, never a host id: a root operator
+    // running plain `tar x` would chown files to ids that mean other
+    // accounts on the workstation.
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_mtime(
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    );
+
+    if meta.is_dir() {
+        let dir_name = if arcname.ends_with('/') {
+            arcname.clone()
+        } else {
+            format!("{arcname}/")
+        };
+        header.set_entry_type(tar::EntryType::Directory);
+        header.set_size(0);
+        header.set_cksum();
+        tar.append_data(&mut header, &dir_name, &[][..])?;
+    } else if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(path)?;
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_cksum();
+        tar.append_link(&mut header, arcname, &target)?;
+    } else {
+        header.set_entry_type(tar::EntryType::Regular);
+        let data = read_member(path, meta)?;
+        header.set_size(data.len() as u64);
+        header.set_cksum();
+        tar.append_data(&mut header, arcname, &data[..])?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::archive::{ArchiveError, ArchiveLimits, read_archive};
+    use crate::archive::{ArchiveError, read_archive};
     use tempfile::TempDir;
 
     /// Each member's path below the top directory, through the reader.
@@ -244,7 +411,13 @@ mod tests {
         std::fs::write(source.join("inspection-snapshot.json"), "{}").unwrap();
 
         let tarball_path = dir.path().join("test.tar.gz");
-        create_tarball(&source, &tarball_path, "prefix").unwrap();
+        create_tarball(
+            &source,
+            &tarball_path,
+            "prefix",
+            &crate::archive::ArchiveLimits::SCAN,
+        )
+        .unwrap();
 
         assert!(tarball_path.exists());
         let entries = list_tarball_entries(&tarball_path);
@@ -266,7 +439,13 @@ mod tests {
         std::fs::write(source.join("inspection-snapshot.json"), "{}").unwrap();
 
         let tarball_path = dir.path().join("sorted.tar.gz");
-        create_tarball(&source, &tarball_path, "test").unwrap();
+        create_tarball(
+            &source,
+            &tarball_path,
+            "test",
+            &crate::archive::ArchiveLimits::SCAN,
+        )
+        .unwrap();
 
         let entries = list_tarball_entries(&tarball_path);
         // Filter to just files (not directories)
@@ -299,7 +478,13 @@ mod tests {
         std::fs::write(source.join("schema/snapshot.schema.json"), "{}").unwrap();
 
         let tarball_path = dir.path().join("output.tar.gz");
-        create_tarball(&source, &tarball_path, "inspectah-testhost-20260510-120000").unwrap();
+        create_tarball(
+            &source,
+            &tarball_path,
+            "inspectah-testhost-20260510-120000",
+            &crate::archive::ArchiveLimits::SCAN,
+        )
+        .unwrap();
 
         let expected = [
             "inspection-snapshot.json",
@@ -354,7 +539,13 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(*mode)).unwrap();
         }
         let tarball_path = dir.path().join("output.tar.gz");
-        create_tarball(&source, &tarball_path, "host").unwrap();
+        create_tarball(
+            &source,
+            &tarball_path,
+            "host",
+            &crate::archive::ArchiveLimits::SCAN,
+        )
+        .unwrap();
 
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
             std::fs::File::open(&tarball_path).unwrap(),
@@ -603,7 +794,7 @@ mod tests {
                 std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(*bits)).unwrap();
             }
             let tarball = dir.path().join("export.tar.gz");
-            create_tarball(&out, &tarball, "host").unwrap();
+            create_tarball(&out, &tarball, "host", &crate::archive::ArchiveLimits::SCAN).unwrap();
             let context = dir.path().join("context");
             TarballExtractor::new(context.clone())
                 .extract(&tarball)
@@ -777,7 +968,7 @@ mod tests {
             )
             .unwrap();
             let tarball = dir.path().join("export.tar.gz");
-            create_tarball(&out, &tarball, "host").unwrap();
+            create_tarball(&out, &tarball, "host", &crate::archive::ArchiveLimits::SCAN).unwrap();
             let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
                 std::fs::File::open(&tarball).unwrap(),
             ));
@@ -792,6 +983,109 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A staged tree for the writer limit tests: the snapshot, plus each
+    /// of `files` with its size in bytes.
+    fn limit_tree(dir: &Path, files: &[(&str, usize)]) -> std::path::PathBuf {
+        let source = dir.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("inspection-snapshot.json"), "{}").unwrap();
+        for (name, size) in files {
+            std::fs::write(source.join(name), vec![b'x'; *size]).unwrap();
+        }
+        source
+    }
+
+    /// The writer refuses, at each limit's value plus one, exactly what
+    /// the reader refuses, and accepts what it accepts at the value. A
+    /// refusal leaves no tarball behind.
+    #[test]
+    fn writer_refuses_what_the_reader_refuses() {
+        use crate::archive::{LimitAt, LimitKind};
+        const ROOMY: u64 = 1 << 20;
+        let limits = |stream_bytes, members, member_bytes| ArchiveLimits {
+            stream_bytes,
+            members,
+            member_bytes,
+        };
+        let reads = |tarball: &Path, limits: &ArchiveLimits| {
+            read_archive(tarball, limits, |_| Ok::<(), ArchiveError>(()))
+        };
+        let refused = |result: Result<(), PackError>, tarball: &Path| match result {
+            Err(PackError::Limit {
+                kind, limit, at, ..
+            }) => {
+                assert!(!tarball.exists(), "a refusal leaves no tarball");
+                (kind, limit, at)
+            }
+            other => panic!("not a limit refusal: {other:?}"),
+        };
+
+        // Member size.
+        let dir = TempDir::new().unwrap();
+        let tarball = dir.path().join("out.tar.gz");
+        let at = limits(ROOMY, 100, 64);
+        let source = limit_tree(dir.path(), &[("big", 64)]);
+        create_tarball(&source, &tarball, "host", &at).expect("exactly the member size");
+        reads(&tarball, &at).expect("the reader accepts it");
+        std::fs::remove_file(&tarball).unwrap();
+        std::fs::write(source.join("big"), vec![b'x'; 65]).unwrap();
+        assert_eq!(
+            refused(create_tarball(&source, &tarball, "host", &at), &tarball),
+            (LimitKind::Member, 64, LimitAt::Member("big".into()))
+        );
+
+        // Member count: the top directory, the snapshot, `a` and `b`.
+        let dir = TempDir::new().unwrap();
+        let tarball = dir.path().join("out.tar.gz");
+        let at = limits(ROOMY, 4, ROOMY);
+        let source = limit_tree(dir.path(), &[("a", 1), ("b", 1)]);
+        create_tarball(&source, &tarball, "host", &at).expect("exactly the member count");
+        reads(&tarball, &at).expect("the reader accepts it");
+        std::fs::remove_file(&tarball).unwrap();
+        std::fs::write(source.join("c"), "c").unwrap();
+        assert_eq!(
+            refused(create_tarball(&source, &tarball, "host", &at), &tarball),
+            (
+                LimitKind::Members,
+                4,
+                LimitAt::Member("inspection-snapshot.json".into())
+            )
+        );
+
+        // Stream: the packed length, then one less.
+        let dir = TempDir::new().unwrap();
+        let tarball = dir.path().join("out.tar.gz");
+        let source = limit_tree(dir.path(), &[("a", 3000), ("b", 10)]);
+        create_tarball(&source, &tarball, "host", &ArchiveLimits::SCAN).unwrap();
+        let mut decompressed = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::GzDecoder::new(std::fs::File::open(&tarball).unwrap()),
+            &mut decompressed,
+        )
+        .unwrap();
+        let len = decompressed.len() as u64;
+        std::fs::remove_file(&tarball).unwrap();
+        let at = limits(len, 100, ROOMY);
+        create_tarball(&source, &tarball, "host", &at).expect("exactly the stream length");
+        reads(&tarball, &at).expect("the reader accepts it");
+        std::fs::remove_file(&tarball).unwrap();
+        let (kind, limit, at) = refused(
+            create_tarball(&source, &tarball, "host", &limits(len - 1, 100, ROOMY)),
+            &tarball,
+        );
+        assert_eq!((kind, limit), (LimitKind::Stream, len - 1));
+        assert!(
+            matches!(&at, LimitAt::HeaderAfter(Some(m)) if m == "inspection-snapshot.json"),
+            "the end-of-archive blocks cross it, after the last member: {at:?}"
+        );
+        // Well short of the end, the member being written is named.
+        let (_, _, at) = refused(
+            create_tarball(&source, &tarball, "host", &limits(2048, 100, ROOMY)),
+            &tarball,
+        );
+        assert_eq!(at, LimitAt::Member("a".into()));
     }
 
     #[test]
