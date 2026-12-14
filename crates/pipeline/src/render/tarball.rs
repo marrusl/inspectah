@@ -6,6 +6,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use inspectah_core::traits::renderer::RenderError;
 use regex::Regex;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path};
 use std::sync::LazyLock;
@@ -158,10 +159,22 @@ struct Planned {
     rel: String,
     arcname: String,
     meta: std::fs::Metadata,
-    /// The tar records it takes: its own header, plus the GNU long-name
-    /// and long-link records `tar::Builder` writes before it.
-    records: u64,
+    /// The body size of each GNU long-name and long-link record
+    /// `tar::Builder` writes before it, in the order written.
+    extensions: Vec<u64>,
 }
+
+impl Planned {
+    /// The tar records it takes: its own header and its extension records.
+    fn records(&self) -> u64 {
+        1 + self.extensions.len() as u64
+    }
+}
+
+/// The NUL `tar::Builder` writes after the name or target in a GNU
+/// long-name or long-link body, and counts in its size (`prepare_header`'s
+/// `size + 1`).
+const TERMINATING_NUL: u64 = 1;
 
 /// A directory member's name: `arcname` with one trailing `/`.
 fn directory_member_name(arcname: &str) -> String {
@@ -172,16 +185,25 @@ fn directory_member_name(arcname: &str) -> String {
     }
 }
 
-/// The tar records `tar::Builder` writes for one member named `arcname`
-/// (a directory's with its trailing `/`), and for a link, `target`: its
-/// header, plus a GNU long-name record when the name does not fit the
-/// header and a long-link record when the target does not. Each test is
-/// the one the builder makes (`prepare_header_path`, `prepare_header_link`):
+/// The GNU extension records `tar::Builder` writes before one member
+/// named `arcname` (a directory's with its trailing `/`), and for a link,
+/// `target`, by body size: a long-name record when the name does not fit
+/// the header, then a long-link record when the target does not, each
+/// holding the name or target and a [`TERMINATING_NUL`]. Each test is the
+/// one the builder makes (`prepare_header_path`, `prepare_header_link`):
 /// the header's own setter failing.
-fn records_for(arcname: &str, target: Option<&Path>) -> u64 {
-    let long_name = Header::new_gnu().set_path(arcname).is_err();
-    let long_link = target.is_some_and(|t| Header::new_gnu().set_link_name(t).is_err());
-    1 + u64::from(long_name) + u64::from(long_link)
+fn extension_bodies(arcname: &str, target: Option<&Path>) -> Vec<u64> {
+    let body = |bytes: &[u8]| bytes.len() as u64 + TERMINATING_NUL;
+    let mut bodies = Vec::new();
+    if Header::new_gnu().set_path(arcname).is_err() {
+        bodies.push(body(arcname.as_bytes()));
+    }
+    if let Some(t) = target
+        && Header::new_gnu().set_link_name(t).is_err()
+    {
+        bodies.push(body(t.as_os_str().as_bytes()));
+    }
+    bodies
 }
 
 /// Create a gzipped tarball from source_dir with entries under prefix/.
@@ -225,25 +247,27 @@ pub fn create_tarball(
     let mut records: u64 = 0;
     for (i, p) in planned.iter().enumerate() {
         let members = u64::from(limits.members);
-        let at = if records + p.records - 1 > members {
+        let at = if records + p.records() - 1 > members {
             LimitAt::HeaderAfter(i.checked_sub(1).map(|before| shown(&planned[before])))
-        } else if records + p.records > members {
+        } else if records + p.records() > members {
             LimitAt::Member(shown(p))
         } else {
-            records += p.records;
+            records += p.records();
             continue;
         };
         return Err(limit(LimitKind::Members, members, at));
     }
-    if let Some(big) = planned
-        .iter()
-        .find(|p| p.meta.is_file() && p.meta.len() > limits.member_bytes)
-    {
-        return Err(limit(
-            LimitKind::Member,
-            limits.member_bytes,
-            LimitAt::Member(shown(big)),
-        ));
+    // Every record's body is held to the member size, extension records'
+    // included, as the reader holds them, and named the same way.
+    for (i, p) in planned.iter().enumerate() {
+        let at = if p.extensions.iter().any(|&b| b > limits.member_bytes) {
+            LimitAt::HeaderAfter(i.checked_sub(1).map(|before| shown(&planned[before])))
+        } else if p.meta.is_file() && p.meta.len() > limits.member_bytes {
+            LimitAt::Member(shown(p))
+        } else {
+            continue;
+        };
+        return Err(limit(LimitKind::Member, limits.member_bytes, at));
     }
 
     let written = write_members(tarball_path, &planned, limits.stream_bytes);
@@ -295,20 +319,20 @@ fn plan_members(source_dir: &Path, prefix: &str) -> Result<Vec<Planned>, PackErr
         if validate_tarball_entry(&arcname).is_err() {
             continue;
         }
-        let records = if meta.is_dir() {
-            records_for(&directory_member_name(&arcname), None)
+        let extensions = if meta.is_dir() {
+            extension_bodies(&directory_member_name(&arcname), None)
         } else if meta.file_type().is_symlink() {
             let target = std::fs::read_link(&path).map_err(|_| unreadable(&path))?;
-            records_for(&arcname, Some(&target))
+            extension_bodies(&arcname, Some(&target))
         } else {
-            records_for(&arcname, None)
+            extension_bodies(&arcname, None)
         };
         planned.push(Planned {
             path,
             rel,
             arcname,
             meta,
-            records,
+            extensions,
         });
     }
     Ok(planned)
@@ -1172,6 +1196,100 @@ mod tests {
             &tarball,
         );
         assert_eq!(at, LimitAt::Member("a".into()));
+    }
+
+    /// The GNU long-name and long-link records the writer adds are held
+    /// to the member size as the reader holds them: each body is the name
+    /// or target and its terminating NUL. At the body's size the tarball
+    /// packs and reads back; one byte over, the writer refuses where the
+    /// reader would, after the member before it. Review finding: the
+    /// writer checked only regular files against the member size.
+    #[test]
+    fn writer_sizes_extension_records_as_the_reader_does() {
+        use crate::archive::{LimitAt, LimitKind};
+        const ROOMY: u64 = 1 << 20;
+        let limits = |member_bytes| ArchiveLimits {
+            stream_bytes: ROOMY,
+            members: 100,
+            member_bytes,
+        };
+        let reader_at =
+            |tarball: &Path, limits: &ArchiveLimits| match read_archive(tarball, limits, |_| {
+                Ok::<(), ArchiveError>(())
+            }) {
+                Err(ArchiveError::Limit {
+                    kind, limit, at, ..
+                }) => (kind, limit, at),
+                other => panic!("the reader did not refuse at a limit: {other:?}"),
+            };
+        let writer_at = |source: &Path, tarball: &Path, limits: &ArchiveLimits| match create_tarball(
+            source, tarball, "host", limits,
+        ) {
+            Err(PackError::Limit {
+                kind, limit, at, ..
+            }) => {
+                assert!(!tarball.exists(), "a refusal leaves no tarball");
+                (kind, limit, at)
+            }
+            other => panic!("the writer did not refuse at a limit: {other:?}"),
+        };
+
+        // A long name, sorted after the snapshot: `host/`, the name, NUL.
+        for (what, link) in [("a long name", false), ("a long link target", true)] {
+            let dir = TempDir::new().unwrap();
+            let source = limit_tree(dir.path(), &[]);
+            let place = |len: usize| {
+                if link {
+                    let links = source.join("base-links");
+                    let _ = std::fs::remove_dir_all(&links);
+                    std::fs::create_dir(&links).unwrap();
+                    let target = format!("/{}", "t".repeat(len - 1));
+                    std::os::unix::fs::symlink(&target, links.join("l")).unwrap();
+                    (target.len() + 1) as u64
+                } else {
+                    for e in std::fs::read_dir(&source).unwrap().map(|e| e.unwrap()) {
+                        if e.file_name().to_string_lossy().starts_with('z') {
+                            std::fs::remove_file(e.path()).unwrap();
+                        }
+                    }
+                    let name = "z".repeat(len);
+                    std::fs::write(source.join(&name), "z").unwrap();
+                    ("host/".len() + name.len() + 1) as u64
+                }
+            };
+            let before = if link {
+                "base-links"
+            } else {
+                "inspection-snapshot.json"
+            };
+            let body = place(150);
+            let tarball = dir.path().join("out.tar.gz");
+            create_tarball(&source, &tarball, "host", &limits(body))
+                .unwrap_or_else(|e| panic!("{what}: exactly the member size: {e}"));
+            read_archive(&tarball, &limits(body), |_| Ok::<(), ArchiveError>(()))
+                .unwrap_or_else(|e| panic!("{what}: the reader accepts it: {e}"));
+            std::fs::remove_file(&tarball).unwrap();
+
+            let over = place(151);
+            assert_eq!(over, body + 1, "{what}");
+            let want = (
+                LimitKind::Member,
+                body,
+                LimitAt::HeaderAfter(Some(before.into())),
+            );
+            create_tarball(&source, &tarball, "host", &ArchiveLimits::SCAN).unwrap();
+            assert_eq!(
+                reader_at(&tarball, &limits(body)),
+                want,
+                "{what}: the reader"
+            );
+            let refused = dir.path().join("refused.tar.gz");
+            assert_eq!(
+                writer_at(&source, &refused, &limits(body)),
+                want,
+                "{what}: the writer"
+            );
+        }
     }
 
     #[test]
