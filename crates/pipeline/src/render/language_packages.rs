@@ -12,7 +12,7 @@ use inspectah_core::redaction::{
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderError;
-use inspectah_core::types::nonrpm::NonRpmItem;
+use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::util::{
     METHOD_GEM_LOCKFILE, METHOD_GEM_SYSTEM, METHOD_NPM_GLOBAL, METHOD_NPM_LOCKFILE,
@@ -31,6 +31,11 @@ const MEDIUM_CONFIDENCE: &str = "medium";
 /// `gem install name:1.0`.
 const PIP_VERSION_SEPARATOR: &str = "==";
 const GEM_VERSION_SEPARATOR: &str = ":";
+/// A venv's own tooling, not the application's dependencies: `python3 -m
+/// venv` seeds pip (and setuptools before Python 3.12), and `wheel` comes
+/// the same way from older virtualenv. The venv the image creates seeds
+/// its own, so pinning the host's would install old versions into it.
+const VENV_SEED_PACKAGES: [&str; 3] = ["pip", "setuptools", "wheel"];
 
 /// Runtime RPM package names checked for each ecosystem.
 const RUNTIME_PYTHON: &str = "python3";
@@ -168,10 +173,12 @@ fn missing_runtime_warning(runtime: &str) -> String {
 /// package name would otherwise close the comment and turn the rest of
 /// the name into an active instruction. pip names come from `.dist-info`
 /// directory names, which an app-owned venv's service account can write.
-fn pinned_package_list(item: &NonRpmItem, separator: &str) -> String {
-    let joined = item
-        .packages
-        .iter()
+fn pinned_package_list<'a>(
+    packages: impl IntoIterator<Item = &'a LanguagePackage>,
+    separator: &str,
+) -> String {
+    let joined = packages
+        .into_iter()
         .map(|p| {
             if p.version.is_empty() {
                 p.name.clone()
@@ -329,7 +336,15 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         lines.push(format!("    && rm {requirements}"));
     } else if is_venv {
         // Medium confidence venv (no requirements.txt): commented out.
-        let pkgs = pinned_package_list(item, PIP_VERSION_SEPARATOR);
+        // The venv's own tooling is left out: the new venv seeds its own.
+        let pkgs = pinned_package_list(
+            item.packages.iter().filter(|p| {
+                !VENV_SEED_PACKAGES
+                    .iter()
+                    .any(|seed| p.name.eq_ignore_ascii_case(seed))
+            }),
+            PIP_VERSION_SEPARATOR,
+        );
         lines.push(format!(
             "# pip packages: {abs_path} (detected via dist-info, \
              transitive deps may differ)"
@@ -349,7 +364,7 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         }
     } else {
         // System-level pip (always medium confidence): commented out.
-        let pkgs = pinned_package_list(item, PIP_VERSION_SEPARATOR);
+        let pkgs = pinned_package_list(&item.packages, PIP_VERSION_SEPARATOR);
         let fidelity = if item.rpm_filtered {
             "detected via pip list, RPM-filtered"
         } else {
@@ -1523,6 +1538,43 @@ mod tests {
             output.contains("flask==2.3.3"),
             "must include pinned packages: {output}"
         );
+    }
+
+    /// The medium-confidence venv line leaves out the venv's own pip,
+    /// setuptools and wheel, in any case, as measured on RHEL 9.8: the
+    /// line pinned `pip==21.3.1 setuptools==53.0.0`. A venv holding only
+    /// its tooling gets the placeholder.
+    #[test]
+    fn pip_venv_line_leaves_out_the_venvs_own_tooling() {
+        let cases = [
+            (
+                vec![
+                    ("humanize", "4.13.0"),
+                    ("pip", "21.3.1"),
+                    ("setuptools", "53.0.0"),
+                    ("tabulate", "0.9.0"),
+                    ("Wheel", "0.37.1"),
+                ],
+                "#     && /opt/myapp/venv/bin/pip install humanize==4.13.0 tabulate==0.9.0",
+            ),
+            (
+                vec![("pip", "21.3.1"), ("setuptools", "53.0.0")],
+                "#     && /opt/myapp/venv/bin/pip install <packages>",
+            ),
+        ];
+        for (packages, want) in cases {
+            let snap = test_snap(
+                vec![pip_venv_item(
+                    "/opt/myapp/venv",
+                    MEDIUM_CONFIDENCE,
+                    false,
+                    packages,
+                )],
+                &["python3"],
+            );
+            let lines = language_package_lines(&snap);
+            assert!(lines.iter().any(|l| l == want), "{want}\n{lines:#?}");
+        }
     }
 
     #[test]
