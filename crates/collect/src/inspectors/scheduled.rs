@@ -1143,30 +1143,45 @@ fn is_preamble_line(line: &str) -> bool {
 /// generated delimiter such as `marcinDELIMITER34e87a3c`.
 const AT_HEREDOC_OPENER: &str = "${SHELL:-/bin/sh} << ";
 
-/// The job's own command lines: the body of `at`'s here-document wrapper
-/// when the lines open with one, up to its delimiter, else the lines as
-/// they are (older `at` writes the commands bare). The wrapper and its
-/// delimiter are `at` scaffolding, not something to port to a timer.
-fn unwrap_at_heredoc(lines: &[String]) -> &[String] {
-    let Some((first, body)) = lines.split_first() else {
-        return lines;
+/// The job's own command lines, trimmed and without blank lines.
+///
+/// `raw` is the spool file's lines after the preamble, untrimmed. `at`
+/// 3.1.14 and later wrap the job in a here-document: the first of those
+/// lines is exactly `${SHELL:-/bin/sh} << '<delimiter>'`, and the shell
+/// ends the body at the first later line that is exactly the delimiter,
+/// so an indented copy of it is body text. Only that verified pair is
+/// dropped: it is `at` scaffolding, not something to port to a timer.
+/// Lines after the closing delimiter are run by the spool script's own
+/// shell, so they stay. A job that does not open with the wrapper (older
+/// `at` writes the commands bare), or whose wrapper never closes, is kept
+/// whole.
+fn at_job_commands(raw: &[&str]) -> Vec<String> {
+    let lines: Vec<&str> = match unwrap_at_heredoc(raw) {
+        Some((body, after)) => body.iter().chain(after).copied().collect(),
+        None => raw.to_vec(),
     };
-    let Some(rest) = first.strip_prefix(AT_HEREDOC_OPENER) else {
-        return lines;
-    };
-    let rest = rest.trim();
-    let delimiter = rest
-        .strip_prefix('\'')
-        .and_then(|r| r.strip_suffix('\''))
-        .unwrap_or(rest);
-    if delimiter.is_empty() {
-        return lines;
+    lines
+        .into_iter()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The here-document body and the lines after its closing delimiter,
+/// when `raw` opens with `at`'s exact wrapper and the delimiter closes
+/// it. None for anything else.
+fn unwrap_at_heredoc<'l, 'a>(raw: &'l [&'a str]) -> Option<(&'l [&'a str], &'l [&'a str])> {
+    let (opener, rest) = raw.split_first()?;
+    let delimiter = opener
+        .strip_prefix(AT_HEREDOC_OPENER)?
+        .strip_prefix('\'')?
+        .strip_suffix('\'')?;
+    if delimiter.is_empty() || delimiter.contains('\'') {
+        return None;
     }
-    let end = body
-        .iter()
-        .position(|line| line == delimiter)
-        .unwrap_or(body.len());
-    &body[..end]
+    let end = rest.iter().position(|line| *line == delimiter)?;
+    Some((&rest[..end], &rest[end + 1..]))
 }
 
 fn parse_at_job(content: &str, rel_path: &str) -> AtJob {
@@ -1180,10 +1195,12 @@ fn parse_at_job(content: &str, rel_path: &str) -> AtJob {
 
     let mut user = String::new();
     let mut working_dir = String::new();
-    let mut cmd_lines: Vec<String> = Vec::new();
+    let mut cmd_lines: Vec<&str> = Vec::new();
     let mut in_preamble = true;
 
-    for line in content.lines() {
+    // Split on the newline alone: `lines` would also drop a trailing
+    // `\r`, and a shell does not end a here-document on `<delimiter>\r`.
+    for line in content.split('\n') {
         let stripped = line.trim();
 
         // Extract uid from "# atrun uid=NNNN"
@@ -1221,12 +1238,10 @@ fn parse_at_job(content: &str, rel_path: &str) -> AtJob {
             continue;
         }
         in_preamble = false;
-        if !stripped.is_empty() {
-            cmd_lines.push(stripped.to_string());
-        }
+        cmd_lines.push(line);
     }
 
-    let command = unwrap_at_heredoc(&cmd_lines).join("; ");
+    let command = at_job_commands(&cmd_lines).join("; ");
     AtJob {
         file: rel_path.into(),
         command,
@@ -2303,7 +2318,10 @@ mod tests {
     /// at 3.1.14 and later wrap the job in a here-document to the shell;
     /// the command recorded is the body alone. The spool file is the
     /// layout measured on RHEL 9.8. A bare job, as older `at` writes it,
-    /// and an opener with no closing delimiter are kept whole.
+    /// and an opener with no closing delimiter are kept whole. The cases
+    /// after the first three are what a shell makes of a crafted spool
+    /// file: the body ends only at a line that is exactly the delimiter,
+    /// and lines after it still run, so neither may be hidden.
     #[test]
     fn at_job_command_is_the_heredoc_body() {
         let wrapped = "#!/bin/sh\n\
@@ -2324,10 +2342,51 @@ mod tests {
         let unclosed = "#!/bin/sh\n# mail root 0\n\
             ${SHELL:-/bin/sh} << 'marcinDELIMITER0'\n\
             /opt/run.sh\n";
+        let padded_delimiter = "#!/bin/sh\n# mail root 0\n\
+            ${SHELL:-/bin/sh} << 'marcinDELIMITER12345678'\n\
+            cat <<INNER\n \
+            marcinDELIMITER12345678\n\
+            INNER\n\
+            printf after\n\
+            marcinDELIMITER12345678\n";
+        let early_delimiter = "#!/bin/sh\n# mail root 0\n\
+            ${SHELL:-/bin/sh} << 'marcinDELIMITER2'\n\
+            echo one\n\
+            marcinDELIMITER2\n\
+            echo two\n\
+            marcinDELIMITER2\n";
+        let bare_heredoc = "#!/bin/sh\n# mail root 0\n\
+            cat <<'EOF' > /tmp/motd\n\
+            hello\n\
+            EOF\n\
+            ${SHELL:-/bin/sh} << 'marcinDELIMITER3'\n\
+            /opt/run.sh\n\
+            marcinDELIMITER3\n";
+        let padded_opener = "#!/bin/sh\n# mail root 0\n\
+            ${SHELL:-/bin/sh} << 'marcinDELIMITER4' \n\
+            /opt/run.sh\n\
+            marcinDELIMITER4\n";
         let cases = [
             (wrapped, "touch /tmp/driftify-at-probe; echo done"),
             (bare, "/opt/run.sh --once"),
-            (unclosed, "/opt/run.sh"),
+            (
+                unclosed,
+                "${SHELL:-/bin/sh} << 'marcinDELIMITER0'; /opt/run.sh",
+            ),
+            (
+                padded_delimiter,
+                "cat <<INNER; marcinDELIMITER12345678; INNER; printf after",
+            ),
+            (early_delimiter, "echo one; echo two; marcinDELIMITER2"),
+            (
+                bare_heredoc,
+                "cat <<'EOF' > /tmp/motd; hello; EOF; \
+                 ${SHELL:-/bin/sh} << 'marcinDELIMITER3'; /opt/run.sh; marcinDELIMITER3",
+            ),
+            (
+                padded_opener,
+                "${SHELL:-/bin/sh} << 'marcinDELIMITER4'; /opt/run.sh; marcinDELIMITER4",
+            ),
         ];
         for (content, want) in cases {
             let job = parse_at_job(content, "var/spool/at/a00001");
