@@ -89,8 +89,10 @@ and a sysctl runtime value holding one is removed. Each of these once
 ran the patterns alone or nothing, and `https://u:secret@host` shipped
 from it into the snapshot, the exports and the image: inventory every
 `String` of a new snapshot type the day it lands. A new content field
-calls `scan_and_redact_field` or `redact_url_credentials`, never an
-inlined loop; `every_field_of_a_content_bearing_type_is_classified`
+calls `scan_and_redact_field` or `redact_urls_and_tokens`, never an
+inlined loop. `redact_url_credentials` is the maskers alone, without
+the bearer token patterns, so it is only for a field that already took
+the whole pattern pass, as a sudoers rule does; `every_field_of_a_content_bearing_type_is_classified`
 fails to compile until a new field of a covered type is classified, and
 `exactly_the_exempt_fields_survive_the_export` plants a keyword-free URL
 password (`SENTINEL-URL-*`) in each covered field and checks the
