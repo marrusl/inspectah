@@ -794,11 +794,14 @@ fn every_first_host_rule_uses_the_merge_host_order() {
             );
             // One argument, one value, spelled three ways, with the rows
             // the scan writes for it.
-            let mut kernel = crate::kernel_rows_support::kernel_with_rows(match *name {
-                "Web2" => "karg-x=1",
-                "web1" => "karg_x=1",
-                _ => "\"karg_x=1\"",
-            });
+            let mut kernel = crate::kernel_rows_support::kernel_with_rows(
+                name,
+                match *name {
+                    "Web2" => "karg-x=1",
+                    "web1" => "karg_x=1",
+                    _ => "\"karg_x=1\"",
+                },
+            );
             kernel.locale = Some(inspectah_core::locale::LocaleSettings::parse(&format!(
                 "LANG=locale-of-{name}\n"
             )));

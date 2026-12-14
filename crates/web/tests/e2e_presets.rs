@@ -1056,7 +1056,7 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                 }
                 .into(),
                 tuned_disposition: Disposition::included(),
-                ..crate::kernel_rows_support::kernel_with_rows(&cmdline)
+                ..crate::kernel_rows_support::kernel_with_rows(name, &cmdline)
             });
             snap.selinux = Some(SelinuxSection {
                 fcontext_rules: vec![FcontextRule::Label {

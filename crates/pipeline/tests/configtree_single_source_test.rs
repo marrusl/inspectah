@@ -1243,6 +1243,7 @@ const KARGS_COPY: &str =
 /// generates the kargs file.
 fn with_kargs(mut snap: InspectionSnapshot) -> InspectionSnapshot {
     snap.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(
+        "web01",
         "ro quiet hugepages=16",
     ));
     snap

@@ -140,7 +140,9 @@ fn snapshot(modes: SelinuxModes, cmdline: &str, base: Option<BaseSelinux>) -> In
         mode: modes,
         ..Default::default()
     });
-    snap.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(cmdline));
+    snap.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(
+        "web01", cmdline,
+    ));
     snap.baseline = base.map(baseline);
     snap
 }

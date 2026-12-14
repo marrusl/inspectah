@@ -330,7 +330,7 @@ fn value_host(
     h.kernel_boot = Some(KernelBootSection {
         tuned_active: tuned.into(),
         tuned_disposition: Disposition::from_bool(!tuned.is_empty()),
-        ..crate::kernel_rows_support::kernel_with_rows(cmdline)
+        ..crate::kernel_rows_support::kernel_with_rows(name, cmdline)
     });
     h.selinux = Some(SelinuxSection {
         fcontext_rules: vec![label(context)],
@@ -1043,7 +1043,7 @@ async fn port_and_compose_switches_change_the_export() {
 fn hugepages_fleet() -> InspectionSnapshot {
     let host_with = |name: &str, cmdline: &str| {
         let mut h = host(name);
-        h.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(cmdline));
+        h.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(name, cmdline));
         h
     };
     fleet(vec![
