@@ -918,18 +918,30 @@ pub async fn batch_toggle_group(
                 }
             }
             // System Tuning: the tuned row, which exists only when a profile
-            // is active. Kernel & Boot holds no decision row (loaded modules
-            // are inventory and carry no op).
-            if include_tuning
-                && let Some(ref kernel) = snap.kernel_boot
-                && !kernel.tuned_active.is_empty()
-                && kernel.tuned_disposition.is_decided()
-            {
-                ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                    item_id: inspectah_refine::types::ItemId::TunedSelection,
-                    include: false,
-                    acknowledged: false,
-                });
+            // is active, and every decided kernel argument row, on a single
+            // host and a fleet, whose selections the exclusion leaves
+            // (kernel argument rows spec § 6.6). Kernel & Boot holds no
+            // decision row (loaded modules are inventory and carry no op).
+            if include_tuning && let Some(ref kernel) = snap.kernel_boot {
+                if !kernel.tuned_active.is_empty() && kernel.tuned_disposition.is_decided() {
+                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
+                        item_id: inspectah_refine::types::ItemId::TunedSelection,
+                        include: false,
+                        acknowledged: false,
+                    });
+                }
+                for tally in &kernel.argument_tallies {
+                    if !tally.disposition.is_decided() {
+                        continue;
+                    }
+                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
+                        item_id: inspectah_refine::types::ItemId::KernelArgument {
+                            name: tally.name.clone(),
+                        },
+                        include: false,
+                        acknowledged: false,
+                    });
+                }
             }
             // SELinux ports
             if include_selinux && let Some(ref selinux) = snap.selinux {

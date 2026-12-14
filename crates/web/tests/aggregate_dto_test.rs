@@ -881,6 +881,101 @@ async fn exclude_all_on_selinux_excludes_the_file_context_rules() {
     assert_eq!(included(&view), true, "one undo step restores it");
 }
 
+/// "Exclude all" on System Tuning in a fleet turns every decided kernel
+/// argument row off in the same batch as the tuned row, leaves each
+/// selection (a typed value stays selected) and is undone in one step;
+/// the read-only list shows the result (kernel argument rows spec § 6.6).
+#[tokio::test]
+async fn exclude_all_tuning_covers_kernel_arguments_in_a_fleet() {
+    let app = served(fleet(vec![
+        value_host(
+            "host-a",
+            "graphical.target",
+            "web-tuned",
+            "var_t",
+            "hugepages=1024 nosmt",
+        ),
+        value_host(
+            "host-b",
+            "graphical.target",
+            "web-tuned",
+            "var_t",
+            "hugepages=1024 nosmt",
+        ),
+        value_host(
+            "host-c",
+            "graphical.target",
+            "web-tuned",
+            "var_t",
+            "hugepages=2048 nosmt",
+        ),
+    ]));
+    let (status, body) = op(
+        &app,
+        "EditVariant",
+        json!({"item_id": {"kind": "KernelArgument", "key": {"name": "hugepages"}},
+               "content": "hugepages=4096", "based_on": null}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Each argument's carried flag and the value its marker names.
+    let list = |view: &Value| -> Vec<(String, bool, Value)> {
+        view["kernel_arguments"]
+            .as_array()
+            .expect("the read-only list")
+            .iter()
+            .map(|arg| {
+                let winner = arg["values"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["winner"] == true)
+                    .map(|v| v["value"].clone())
+                    .unwrap_or(Value::Null);
+                (
+                    arg["name"].as_str().unwrap().to_owned(),
+                    arg["carried"].as_bool().unwrap(),
+                    winner,
+                )
+            })
+            .collect()
+    };
+    let tuned_included = |view: &Value| {
+        row(view, "system_tuning", "TunedSelection", Value::Null)["disposition"]["include"].clone()
+    };
+    let before = vec![
+        ("hugepages".to_owned(), true, json!(["4096"])),
+        ("nosmt".to_owned(), true, json!([null])),
+    ];
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(list(&view), before);
+    assert_eq!(tuned_included(&view), true);
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/batch-toggle/system_tuning",
+        json!({"include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(
+        list(&view),
+        vec![
+            ("hugepages".to_owned(), false, json!(["4096"])),
+            ("nosmt".to_owned(), false, json!([null])),
+        ]
+    );
+    assert_eq!(tuned_included(&view), false);
+
+    let (status, body) = send(&app, "POST", "/api/undo", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(list(&view), before, "one undo step restores every row");
+    assert_eq!(tuned_included(&view), true);
+}
+
 /// A host with one SELinux port label and one compose file, both carried.
 fn port_and_compose_host(name: &str) -> InspectionSnapshot {
     use inspectah_core::types::containers::{ComposeFile, ComposeService, ContainerSection};

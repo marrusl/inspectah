@@ -5404,6 +5404,87 @@ async fn batch_toggle_system_config_group_still_reaches_the_tuned_row() {
     );
 }
 
+/// "Exclude all" on System Tuning turns every decided kernel argument row
+/// off in the same batch as the tuned row, leaves each selection (a typed
+/// value stays selected) and is undone in one step (kernel argument rows
+/// spec § 6.6).
+#[tokio::test]
+async fn exclude_all_tuning_covers_kernel_arguments_on_a_single_host() {
+    use inspectah_refine::types::{ItemId, RefinementOp};
+    let state = tuned_state();
+    {
+        let mut session = state.session.lock().unwrap();
+        let mut snap = session.snapshot().clone();
+        snap.kernel_boot = Some(KernelBootSection {
+            tuned_active: TUNED_PROFILE.into(),
+            tuned_disposition: Disposition::included(),
+            ..crate::kernel_rows_support::kernel_with_rows("web01", "hugepages=4 nosmt opt=a\"b")
+        });
+        *session = RefineSession::new(snap);
+        session
+            .apply(RefinementOp::EditVariant {
+                item_id: ItemId::KernelArgument {
+                    name: "hugepages".into(),
+                },
+                content: "hugepages=8".into(),
+                based_on: None,
+                acknowledged: false,
+            })
+            .expect("a writable value is typed");
+    }
+    let app = app(state.clone());
+    let rows = |view: &serde_json::Value| -> Vec<(String, bool, String)> {
+        view["kernel_arguments"]
+            .as_array()
+            .expect("kernel_arguments")
+            .iter()
+            .map(|row| {
+                (
+                    row["name"].as_str().unwrap().to_owned(),
+                    row["disposition"]["include"].as_bool().unwrap(),
+                    row["selected"]["text"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let row = |name: &str, include: bool, text: &str| (name.to_owned(), include, text.to_owned());
+    let before = vec![
+        row("hugepages", true, "hugepages=8"),
+        row("nosmt", true, "nosmt"),
+        row("opt", false, "opt=a\"b"),
+    ];
+    let (_, view) = get_json(&app, "/api/view").await;
+    assert_eq!(rows(&view), before);
+
+    let (status, body) = post_json(
+        &app,
+        "/api/batch-toggle/system_tuning",
+        serde_json::json!({"include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = get_json(&app, "/api/view").await;
+    assert_eq!(
+        rows(&view),
+        vec![
+            row("hugepages", false, "hugepages=8"),
+            row("nosmt", false, "nosmt"),
+            row("opt", false, "opt=a\"b"),
+        ]
+    );
+    assert_eq!(
+        view["tuned"][0]["disposition"]["include"], false,
+        "{}",
+        view["tuned"]
+    );
+
+    let (status, body) = post_json(&app, "/api/undo", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = get_json(&app, "/api/view").await;
+    assert_eq!(rows(&view), before, "one undo step restores every row");
+    assert_eq!(view["tuned"][0]["disposition"]["include"], true);
+}
+
 /// A carried unit from the vendor directory, owned as given.
 fn test_carried_unit(
     name: inspectah_core::types::units::UnitName,
