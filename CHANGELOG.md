@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Refine no longer lists Secrets and Subscription**: both sidebar sections opened to "Not yet implemented." They are hidden until they show their data, so the sidebar has 7 groups and the number keys jump to 1 through 7.
 - **Generated text drops the em dash**: Containerfile comments, the audit report, the kickstart suggestion, CLI messages and warnings, package labels and refine's screen text now use a colon, comma, parentheses or a new sentence instead. For example, `inspectah build --dry-run` now prints `Dry run, would execute:`.
 
+### Security
+- **GitHub tokens are redacted under any key**: a GitHub token under a key inspectah did not know, such as `github_pat = ghp_...`, reached the snapshot and the exported config file, and so the image, while `secrets-review.md` listed the file as handled. A token starting `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` or `github_pat_` is now redacted and listed in the review wherever it appears. Revoke any token an earlier scan exported.
+
 ## [0.9.1-beta.1] - 2026-12-07
 
 ### Added

@@ -666,6 +666,21 @@ dense inputs. Line facts come from a forward `LineCursor` for the same
 reason: counting newlines from the start of the content for every match
 was quadratic too.
 
+**A vendor token is found by its prefix, with a length floor and no
+ceiling.** A key-gated pattern misses a token under a key it does not
+know (`github_pat = ghp_...`), in a flag argument or in a URL query, so
+a vendor format whose prefix is distinctive gets its own key-free
+pattern, as AWS `AKIA` and GitHub's `gh?_` and `github_pat_` do. Write
+the length as a floor: GitHub's installation tokens went from 40
+characters to about 520 (`ghs_APPID_JWT`, two dots, no checksum) in
+2026, and GitHub tells consumers not to assume a length. Do not gate a
+match on a vendor checksum: a token-like fake costs a placeholder, a
+real token missed ships. Under a known key the generic pattern's wider
+claim wins the overlap, so `token=ghp_...` reads `REDACTED_PASSWORD_1`;
+`test_github_tokens_are_redacted_by_prefix` pins both. A new vendor
+pattern reuses an existing `FindingKind` unless the schema bump a new
+variant needs is worth it on its own.
+
 `SecretPattern::accept` exists for a condition the regex cannot state
 because the `regex` crate has no lookahead: the AWS pattern's check that
 no key byte follows the key. Use it only for a fact about bytes that

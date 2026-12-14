@@ -2465,7 +2465,7 @@
     "path": "/etc/myapp/app.conf",
     "kind": "unowned",
     "category": "other",
-    "content": "[app]\nname = driftify-demo\nenvironment = production\nlog_level = info\n\n# BEGIN DRIFTIFY fake-secrets-app\naws_access_key_id = REDACTED_AWSKEY_1\naws_secret_access_key = REDACTED_PASSWORD_1\n# END DRIFTIFY fake-secrets-app\n\n# BEGIN DRIFTIFY fake-secrets-standard\ngithub_pat = ghp_xxxxxxxxxxDRIFTIFYFAKExxxxxxxxxx\n# END DRIFTIFY fake-secrets-standard\n",
+    "content": "[app]\nname = driftify-demo\nenvironment = production\nlog_level = info\n\n# BEGIN DRIFTIFY fake-secrets-app\naws_access_key_id = REDACTED_AWSKEY_1\naws_secret_access_key = REDACTED_PASSWORD_1\n# END DRIFTIFY fake-secrets-app\n\n# BEGIN DRIFTIFY fake-secrets-standard\ngithub_pat = REDACTED_GENERICCREDENTIAL_1\n# END DRIFTIFY fake-secrets-standard\n",
     "rpm_va_flags": null,
     "package": null,
     "diff_against_rpm": null,

@@ -5993,6 +5993,96 @@ baseurl = https://cdn.redhat.com
         assert_eq!(lines, vec![Some(1), Some(2)]);
     }
 
+    /// A GitHub token is found by its prefix under any key or none, each
+    /// token on a line its own finding, and a token-shaped run that is
+    /// part of a longer name, or too short, is left alone. Fakes only:
+    /// each body is built from repeated characters.
+    #[test]
+    fn test_github_tokens_are_redacted_by_prefix() {
+        const TOKEN: &str = "REDACTED_GENERICCREDENTIAL";
+        let classic = |prefix: &str, fill: &str| format!("{prefix}{}", fill.repeat(36));
+        let ghp = classic("ghp_", "A");
+        let gho = classic("gho_", "b");
+        let ghu = classic("ghu_", "3");
+        let ghr = classic("ghr_", "D");
+        let ghs = classic("ghs_", "e");
+        let fine = format!("github_pat_{}_{}", "F".repeat(22), "g".repeat(59));
+        // The stateless installation token: an app id, then a JWT.
+        let stateless = format!(
+            "ghs_12345_eyJ{}.eyJ{}.{}",
+            "h".repeat(40),
+            "i".repeat(300),
+            "j-_".repeat(60)
+        );
+        let short = format!("ghp_{}", "K".repeat(35));
+        let cases: Vec<(String, String)> = vec![
+            // Under a key the generic pattern does not know.
+            (
+                format!("github_pat = {ghp}"),
+                format!("github_pat = {TOKEN}_1"),
+            ),
+            (format!("GH_AUTH={fine}"), format!("GH_AUTH={TOKEN}_1")),
+            // A flag argument on a unit's command line. With `=` the
+            // generic pattern reads `token=` as a key, and its token wins.
+            (
+                format!("ExecStart=/usr/bin/agent --token {gho} --verbose"),
+                format!("ExecStart=/usr/bin/agent --token {TOKEN}_1 --verbose"),
+            ),
+            (
+                format!("ExecStart=/usr/bin/agent --github-auth {ghu}"),
+                format!("ExecStart=/usr/bin/agent --github-auth {TOKEN}_1"),
+            ),
+            (
+                format!("ExecStart=/usr/bin/agent --token={ghu}"),
+                "ExecStart=/usr/bin/agent --token=REDACTED_PASSWORD_1".to_string(),
+            ),
+            // In a URL: a query value under an unknown key, and userinfo.
+            (
+                format!("url=https://api.example.invalid/x?auth={ghr}&page=2"),
+                format!("url=https://api.example.invalid/x?auth={TOKEN}_1&page=2"),
+            ),
+            (
+                format!("https://{ghs}@github.com/o/r.git"),
+                format!("https://{TOKEN}_1@github.com/o/r.git"),
+            ),
+            // Two tokens on one line, and one repeated.
+            (
+                format!("tokens: {ghp} {gho}"),
+                format!("tokens: {TOKEN}_2 {TOKEN}_1"),
+            ),
+            (format!("{ghp},{ghp}"), format!("{TOKEN}_1,{TOKEN}_1")),
+            // The stateless installation token is taken whole.
+            (format!("APP={stateless} x"), format!("APP={TOKEN}_1 x")),
+            // Under a known key the generic pattern's token wins.
+            (
+                format!("token={ghp}"),
+                "token=REDACTED_PASSWORD_1".to_string(),
+            ),
+            // Part of a longer name on either side: not a token.
+            (format!("x{ghp}"), format!("x{ghp}")),
+            (format!("my_{ghp}"), format!("my_{ghp}")),
+            (format!("{ghp}_suffix"), format!("{ghp}_suffix")),
+            (format!("my{fine}"), format!("my{fine}")),
+            // Shorter than any GitHub token, and a bare prefix.
+            (
+                format!("github_pat = {short}"),
+                format!("github_pat = {short}"),
+            ),
+            (
+                "name = github_pat_expiry".to_string(),
+                "name = github_pat_expiry".to_string(),
+            ),
+        ];
+        for (input, want) in &cases {
+            assert_eq!(redact_string(input), want.as_str(), "{input:?}");
+            assert_eq!(
+                scan_content(input, "/etc/myapp/app.conf").len(),
+                want.matches("REDACTED_").count(),
+                "{input:?}"
+            );
+        }
+    }
+
     /// Every credential on a line is masked, each with its own finding,
     /// not only the first match of each masker.
     #[test]
@@ -8744,6 +8834,18 @@ baseurl = https://cdn.redhat.com
                 "url=redis://:p@rdtail9@db/0",
                 "url=redis://:REDACTED_REDISPASSWORD_1@db/0",
                 &["rdtail9"],
+            ),
+            // A GitHub token under a key no credential pattern knows, and
+            // two as flag arguments on one line.
+            (
+                "github_pat = ghp_FAKEaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "github_pat = REDACTED_GENERICCREDENTIAL_1",
+                &["FAKEaaaa"],
+            ),
+            (
+                "ExecStart=/usr/bin/agent --token ghp_FAKEaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --mirror-token gho_FAKEbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "ExecStart=/usr/bin/agent --token REDACTED_GENERICCREDENTIAL_2 --mirror-token REDACTED_GENERICCREDENTIAL_1",
+                &["FAKEaaaa", "FAKEbbbb"],
             ),
         ];
         for (input, want, secrets) in cases {

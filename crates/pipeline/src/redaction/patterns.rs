@@ -406,8 +406,54 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
                 "Use environment variables or a secrets manager instead of inline passwords",
             paths: Some(value_runs_to_line_end),
         },
+        // A GitHub token by its prefix, under any key or none: a flag
+        // argument, a URL, a key the generic pattern does not know
+        // (`github_pat = ghp_...`). Prefixes from GitHub's token formats
+        // table (docs.github.com, "About authentication to GitHub"):
+        // `ghp_`, `gho_`, `ghu_`, `ghr_` and `ghs_`, then `github_pat_`.
+        // GitHub says not to assume a token length, so each takes the
+        // whole run with a floor and no ceiling. The floor is 36, the
+        // random-plus-checksum length of the original `gh?_` format.
+        // `ghs_` takes GitHub's own pattern, `[A-Za-z0-9._-]{36,}`, which
+        // covers the stateless `ghs_APPID_JWT` form (about 520 characters,
+        // two dots) as well as the 40-character one. The others are
+        // alphanumeric after the prefix; a fine-grained token's body holds
+        // an `_` as well. The checksum in the last six characters is not
+        // checked: a token-like fake costs a placeholder, a real token
+        // missed ships, and the stateless form has no such checksum.
+        // The boundary before the prefix is matched, as the AWS one is;
+        // the one after is checked by `accept`, so two tokens one byte
+        // apart are each found. Appended, so it changes no other pattern's
+        // index or its tie order.
+        SecretPattern {
+            regex: Regex::new(
+                r"(?:^|[^A-Za-z0-9_])(?P<secret>gh[pour]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9._\-]{36,}|github_pat_[A-Za-z0-9_]{36,})",
+            )
+            .unwrap(),
+            accept: Some(|content, caps| {
+                caps.name(SECRET_GROUP).is_some_and(|token| {
+                    !content
+                        .as_bytes()
+                        .get(token.end())
+                        .is_some_and(|&b| is_token_word_byte(b))
+                })
+            }),
+            paths: None,
+            finding_kind: FindingKind::GenericCredential,
+            filter_nss_pam_tokens: false,
+            spares_repo_id_headers: false,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Confidence::High,
+            remediation: "Revoke the GitHub token and supply a new one on the deployed host from a secrets manager",
+        },
     ]
 });
+
+/// Returns true if `b` can continue a GitHub token's identifier, so a
+/// token-shaped run followed by it is part of a longer name, not a token.
+fn is_token_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
 
 /// File name endings of INI-style formats, whose readers take a value to
 /// the end of its line: INI and its dialects (`.cnf`, `.cfg`, `.conf`,

@@ -647,6 +647,7 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 | Credential assignment | `password`, `secret`, `token`, `api_key` and similar keys followed by `=` or `:` and a value, or as a JSON key followed by a string | `db_password=...`, `"token": "..."` |
 | Connection string | PostgreSQL, MongoDB and Redis URIs and JDBC URLs with a password | `mongodb://user:pass@host/db` |
 | Cloud and network keys | AWS access key IDs, WireGuard keys, Wi-Fi PSKs | `AKIA...` |
+| GitHub token | A token by its prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), under any key or none: a flag argument, a URL, an unknown key | `--token ghp_...` |
 
 ### Behaviors
 

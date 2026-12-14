@@ -650,3 +650,96 @@ fn test_planted_secret_absent_from_report_html() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// GitHub token under a key no credential pattern knows
+// ---------------------------------------------------------------------------
+
+/// A fake classic GitHub token, format-valid in prefix, length and
+/// alphabet, laid out as driftify plants it.
+const GITHUB_FAKE: &str = "ghp_xxxxxxxxxxxxDRIFTIFYFAKExxxxxxxxxxxx";
+
+/// An app config holding a GitHub token under `github_pat`, which is no
+/// credential key name: redaction finds it by its prefix, the secrets
+/// review lists the file and line with the placeholder form, and no file
+/// of the export carries the token. A credential-free file beside it comes
+/// through byte-identical.
+#[test]
+fn test_github_token_under_an_unknown_key_is_redacted_and_reviewed() {
+    use inspectah_core::traits::renderer::RenderContext;
+    use inspectah_pipeline::render::render_all;
+    use inspectah_pipeline::render::secrets::render_secrets_review;
+
+    assert_eq!(GITHUB_FAKE.len(), 40, "ghp_ plus 36 characters");
+    let clean = "[app]\nname = demo\nrepo = https://github.com/corp/app.git\nlog_level = info\n";
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![
+            ConfigFileEntry {
+                path: "/etc/myapp/app.conf".into(),
+                content: format!("[app]\nname = demo\n\ngithub_pat = {GITHUB_FAKE}\n"),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+            ConfigFileEntry {
+                path: "/etc/myapp/clean.conf".into(),
+                content: clean.into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+        ],
+    });
+
+    redact(&mut snapshot, &RedactOptions::default());
+
+    let config = snapshot.config.as_ref().unwrap();
+    assert_eq!(
+        config.files[0].content,
+        "[app]\nname = demo\n\ngithub_pat = REDACTED_GENERICCREDENTIAL_1\n"
+    );
+    assert_eq!(
+        config.files[1].content, clean,
+        "a credential-free file is unchanged"
+    );
+    let finding = snapshot
+        .redactions
+        .iter()
+        .find(|f| f.path == "/etc/myapp/app.conf")
+        .expect("a finding for app.conf");
+    assert_eq!(finding.line, Some(4));
+    assert!(
+        !snapshot
+            .redactions
+            .iter()
+            .any(|f| f.path == "/etc/myapp/clean.conf"),
+        "no finding for the credential-free file"
+    );
+
+    let review = render_secrets_review(&snapshot);
+    assert!(review.contains("## `/etc/myapp/app.conf`"), "{review}");
+    assert!(
+        review.contains("| 4 |") && review.contains("REDACTED_GENERICCREDENTIAL_<N>"),
+        "{review}"
+    );
+    assert!(!review.contains("DRIFTIFYFAKE"), "{review}");
+
+    let dir = tempfile::TempDir::new().unwrap();
+    render_all(&snapshot, &RenderContext { target: None }, dir.path()).unwrap();
+    let mut files = 0;
+    for entry in walkdir::WalkDir::new(dir.path()) {
+        let entry = entry.unwrap();
+        if entry.file_type().is_file() {
+            files += 1;
+            let bytes = std::fs::read(entry.path()).unwrap();
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains("DRIFTIFYFAKE"),
+                "{:?} carries the token",
+                entry.path()
+            );
+        }
+    }
+    assert!(files > 0, "the export wrote files");
+    let shipped = dir.path().join("config/etc/myapp/clean.conf");
+    assert_eq!(std::fs::read_to_string(shipped).unwrap(), clean);
+}
