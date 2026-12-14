@@ -8,6 +8,16 @@ offer of the stager's decision (`StagedFileKind::KargsFile`), so both
 export paths write it through `staged_writes` and the Containerfile's
 kernel section copies it only when it is staged.
 
+The file is built from the snapshot's argument rows
+(`kernel_boot.argument_tallies`, each with a disposition and a
+`selected` value) and `kernel_boot.argument_order`, never from `cmdline`.
+`kargs_plan` (`configtree.rs`) is the one builder: its `written` is the
+file's entries, `owed` the redacted arguments, `unwritable` the count of
+rows whose selection cannot be written. `kargs_toml`,
+`owed_kernel_arguments`, `unwritable_kernel_arguments`, the fleet's
+`cmdline` and the `/etc/default/grub` comparison all read it. Do not add a
+second reading of the rows.
+
 ## bootc's format
 
 bootc reads each `kargs.d/*.toml` as a table with a top-level `kargs`
@@ -50,8 +60,8 @@ by splitting on whitespace or matching raw text:
   character, or the byte `0xA0`, which the kernel's `isspace` counts as
   whitespace inside a UTF-8 character where `kernel_args` cannot split.
   It does not apply the shell filter: the file is TOML, and a retained
-  argument is written through the escaper in the spelling
-  `standalone_spelling` gives it (below).
+  argument is written through the escaper in its canonical spelling
+  (below).
 - **The `/etc/default/grub` comparison** (`settle_default_grub` in
   `crates/pipeline/src/default_grub.rs`) reads `GRUB_CMDLINE_LINUX` and
   `GRUB_CMDLINE_LINUX_DEFAULT` with an allow-list reader: blank and
@@ -59,11 +69,13 @@ by splitting on whitespace or matching raw text:
   argument. Any other line, an unquoted operator, a backtick, `$'...'` or
   `$"..."`, and a command substitution that is not one plain command make
   the file unreadable, which keeps the generic advisory. It then compares
-  the file's `kernel_args` with what the kargs.d writer carries: the
-  running cmdline through `redacted_kernel_cmdline` and the writer's own
-  `split_operator_kargs`, so an argument the writer drops (a control
-  character, a redacted credential) never counts as carried. Do not
-  reimplement those rules there. The advisory is fixed text: nothing
+  the file's `kernel_args` with what the kargs.d writer carries. It runs
+  before redaction and before `decide_host`, so the snapshot has no rows
+  yet: it builds them from the running cmdline through
+  `redacted_kernel_cmdline` and `host_argument_rows`, and reads the
+  planner's `written`, so an argument the writer drops (a control
+  character, a redacted credential, an unwritable value) never counts as
+  carried. Do not reimplement those rules there. The advisory is fixed text: nothing
   parsed from the file reaches it, since a misread name can hold a value.
   Rows are matched by normalized `Destination`, so a `//` spelling of
   `/etc/default/grub` is caught too. It runs in `finalize_cross_inspector`,
@@ -96,57 +108,59 @@ by splitting on whitespace or matching raw text:
   word (`"rd.iscsi.password=files bravo7k"`) meant no finding, so no
   argument was redacted at all.
 
-## A fleet merges arguments one by one
+## Rows, on a single host and in a fleet
 
-An aggregate has no command line of its own. The merge records each
-host's `kernel_boot.cmdline` (`MergedFacts::host_cmdlines`, in the
-merge's host order) and leaves the merged `cmdline` empty; `decide_fleet`
-(`kernel_arguments` in `crates/pipeline/src/defaults/fleet.rs`) builds it,
-because the parser and the boot loader filter live in pipeline:
+Every snapshot carries the rows (schema 39). `decide_host` writes a
+single host's with `host_argument_rows` (`crates/pipeline/src/defaults/host.rs`)
+from the redacted `cmdline`:
 
-- Each host's line goes through `operator_kargs`, so a boot loader
-  argument never reaches a tally. Arguments group by name with
-  `kernel_name_eq` (`-` equals `_`), in order of first appearance,
-  reading the hosts in host order. The tally's `name` is the first
-  spelling seen.
-- A host's value for a name is every occurrence of it, in order, each
+- The line goes through `operator_kargs`, so a boot loader argument never
+  reaches a row. Arguments group by name with `kernel_name_eq` (`-`
+  equals `_`), in order of first appearance; the row's `name` is the
+  first spelling.
+- A row's value is every occurrence of the name, in order, each
   `KernelArg::value`: `None` for a bare flag, the text after the `=`
   otherwise. So `printk.time` and `printk.time=` are two values, the
   quotes of `foo="a b"` are spelling and not value, `opt=x=y` has the
   value `x=y`, and `rd.md.uuid=A rd.md.uuid=B` is one value of two parts.
-  Each host votes once per name.
-- Core's `fleet_kernel_argument` (`crates/core/src/defaults/rules.rs`)
-  ranks the values (most hosts, then the lower `value_hash`) and decides
-  with `content_and_presence`: `not_on_every_host`, or `per_host_content`
-  on three or more hosts when the winner is held by one (a per-host
-  `ip=`). Keep the rule in core and the parsing in pipeline.
-- A carried argument is written with the raw text (`KernelArg::raw`) of
-  the first host in host order that holds the winning value, all its
-  occurrences in order. The rest of this file then applies to the fleet's
-  line unchanged: `kargs_toml` writes it and a redacted argument is owed.
-- **A raw spelling must survive a neighbour.** On its host an argument
-  with an unclosed quote (`audit="1`) may sit last, where it reads to the
-  end of the line harmlessly; on the fleet's line, and in kargs.d,
-  whose every entry bootc puts before other arguments, it would swallow
-  every argument after it. `standalone_spelling` (`render/safety.rs`,
-  shared by the fleet's line and `kargs_toml`) keeps the raw text only
-  when `kernel_args`
-  reads it back, followed by another word, as the same name and value;
-  otherwise it writes `name=value` or `name="value"`. A value holding an
-  odd number of `"` has no such spelling. Never drop such an occurrence
-  before the tally: it is an observed fact, and dropping it changes the
-  host's value (`opt=x opt=a"b` would vote as `opt=x`). The tally keeps
-  it; only when the winning value holds one is the argument not carried,
-  with `unwritable_kernel_argument`. On a single host the kargs file
-  leaves such an argument out and the export notices count it with the
-  same catalog sentence (`unwritable_kernel_arguments_notice`). Test a
-  carried line by reparsing it, never by comparing text alone.
+- `argument_order` has one entry per occurrence, naming its row, so an
+  interleaved line (`hugepagesz=1G hugepages=4 hugepagesz=2M
+  hugepages=1500`) keeps its pairing.
 
-`kernel_boot.argument_tallies` stores each argument's facts only (`name`,
-`carried`, `reason`, `values` with their hosts, winner first). Its
-`tied_winner`, `minority_winner` and `payload_differs` are computed by
-`ArgumentTally::advisories(total)`, never stored. A fleet's arguments are
-read-only in this release: they are not rows and have no disposition.
+A fleet merges the hosts' rows, never their command lines
+(`merge_kernel_arguments` in `crates/core/src/aggregate/merge.rs`). A
+host's value for a name is its row's selection, typed or observed: what
+its own export would ship. Values rank as a payload's do (most hosts,
+then the lower `value_hash`), and the fleet's order is the hosts' orders
+merged by `merge_argument_orders`. Each host's decision is recorded under
+`RowKind::KernelArgument` (key: the name with `-` read as `_`) and
+counted in the row's `aggregate`, except that an untouched row excluded
+with `unwritable_kernel_argument` makes no decision: the fleet judges
+writability on its own selection. `decide_fleet` (`kernel_arguments` in
+`crates/pipeline/src/defaults/fleet.rs`) decides each row with the
+per-host rule first and final, then host agreement, excludes a winner
+that cannot be written, and writes the fleet's `cmdline` as the plan's
+`written` joined by spaces. Refine rewrites it the same way after every
+op.
+
+**Canonical spelling.** Every entry is written by
+`inspectah_core::cmdline::canonical_spelling`: `name` for a bare flag,
+else `name=value` when that reads back as itself beside another
+argument, else `name="value"`. Each kargs.d entry sits before the
+arguments bootc adds, so a spelling that only worked last on the host's
+line (`audit="1`) would swallow them; it is written `audit=1`. A value
+holding an odd number of `"` has no spelling. Never drop such an
+occurrence before the row: it is an observed fact, and dropping it
+changes the host's value (`opt=x opt=a"b` would read as `opt=x`). The row
+keeps it and is excluded with `unwritable_kernel_argument`; the file
+leaves the whole argument out and the export notices count it
+(`unwritable_kernel_arguments_notice`). Load refuses an included row whose
+selection cannot be written. Test a written line by reparsing it, never
+by comparing text alone.
+
+The advisories (`tied_winner`, `minority_winner`, `payload_differs`)
+are computed at the selection by `ArgumentTally::advisories(total)`,
+never stored; a typed selection counts as a value no host holds.
 
 ## A redacted argument is owed, never written
 
@@ -154,17 +168,19 @@ Redaction rewrites `/proc/cmdline` in the snapshot, so an argument such
 as `rd.iscsi.password=secret` arrives as
 `rd.iscsi.password=REDACTED_PASSWORD_1`. A placeholder is not a usable
 value, and on an iSCSI root it can stop the machine booting. So
-`split_operator_kargs` sets aside every argument whose raw text holds a
-placeholder token (`REDACTED_<KIND>_<N>`, as `token_for` writes it), found
-by core's `holds_redaction_token`, the one recognizer of the format:
-the file never holds one, and when all operator arguments are redacted
-no file is written at all.
+`kargs_plan` owes every included row whose name or any occurrence holds
+a placeholder token (`REDACTED_<KIND>_<N>`, as `token_for` writes it),
+found by core's `holds_redaction_token`, the one recognizer of the
+format. A row is owed whole: `opt=1 opt=REDACTED_PASSWORD_1` writes no
+`opt` at all. The file never holds a placeholder, and when every
+operator argument is owed no file is written. Refine refuses an edit
+that types one (`kernel_argument_redaction_placeholder`).
 
-`owed_kernel_arguments` names each set-aside argument from its parsed
-name with the whole value shown as `<value>`
-(`rd.iscsi.password=<value>`), never from the raw text, so nothing of
-the value is repeated whatever redaction left; an argument whose name
-holds a placeholder, or that has no value, is `<value>` alone. The
+`owed_kernel_arguments` names each owed row once from its name with the
+whole value shown as `<value>` (`rd.iscsi.password=<value>`), never from
+the value, so nothing of it is repeated whatever redaction left; a row
+whose name holds a placeholder, or whose occurrences are all bare, is
+`<value>` alone. The
 provisioning surfaces in `render/machine_state.rs` carry it beside the
 machine-state steps: the Containerfile's Provisioning section
 (`# bootc install to-disk --karg rd.iscsi.password=<value>`), the

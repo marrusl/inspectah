@@ -130,6 +130,25 @@ entry holding the carried value standing as the winner, so
 presence and the include and edit counts stay the hosts' merged facts. A single host lists no values, and a selection
 there is refused with 400. Test: `value_choice_test`.
 
+A kernel argument row (`ItemId::KernelArgument { name }`) is a value row
+too, one per argument name, its values in the tally's `values`. Its
+state is per row, in `VariantProjectionState::kernel_arguments`, keyed
+by the name with `-` read as `_`: the selected value's hash, the row's
+one typed value, and a reselected flag. `materialize_kernel_arguments`
+writes `selected` (`Observed` for a host's value, `Typed` for the typed
+one), keeps the include and reason, and marks `edited` by the same rule;
+on a fleet it then rewrites `cmdline` from `kargs_plan`. Unlike the
+other value rows it takes `EditVariant` and `DiscardVariant` on either
+kind of snapshot: an edit that types a host's value selects it and drops
+the typed value, and a discard returns the row to its first listed
+value. A typed value in an opened snapshot is seeded into the state
+(`seeded_state`) before any op replays, so undo and redo after a reopen
+see it. An include or a selection whose value cannot be written, and a
+discard that would leave an included row unwritable, are refused with a
+`KernelArgumentRefused` key. A single host lists one value, and
+`SelectVariant` there is refused with 400. Tests:
+`kernel_argument_ops_test`, `kernel_argument_fleet_counts_test`.
+
 Replay must be **deterministic**: every map and set in
 `VariantProjectionState` is a `BTreeMap` or `BTreeSet`, never a hash
 container. Materialization appends edited variants in the order it walks

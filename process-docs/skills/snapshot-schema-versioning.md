@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 38;
+pub const SCHEMA_VERSION: u32 = 39;
 
 // ...
 
-const MIN_SCHEMA: u32 = 38;
+const MIN_SCHEMA: u32 = 39;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 38). Only `schema_version == 38` loads; any other value is
+(both 39). Only `schema_version == 39` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -266,6 +266,22 @@ Fourteen bumps, two different arguments, all landing on "reject":
   `gshadow_members`) ride the unreleased 38,
   required with no `serde(default)`: an absent list would read as a host
   with no system account edits, so nothing would be carried or reported.
+- 38 -> 39 put `kernel_boot.argument_tallies` and
+  `kernel_boot.argument_order` on every snapshot, both required with no
+  `serde(default)`. Each operator kernel argument is a row with a
+  `disposition` (replacing `carried` and `reason`), a `selected` value,
+  observed or typed in refine, and, on a fleet, an `aggregate`; the order
+  has one entry per occurrence. The kargs.d file is built from the rows,
+  and load refuses rows the render cannot honor (`check_arguments`,
+  `SnapshotError::KernelArgument`). **Unreadable and semantically
+  stale.** A schema-38 snapshot records no decision per argument, its
+  fleet tallies carry no host decision counts, and a fleet's order of
+  interleaved arguments such as `hugepagesz` and `hugepages` cannot be
+  recovered from it. The refusal tests (`schema_38_is_refused` in all
+  three loaders) read
+  `testdata/fixtures/snapshot/schema-38-kernel-arguments-without-decisions.json`;
+  the core test also loads it at the current version, where it is a
+  field error, and with the rows written in, where it loads.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale
