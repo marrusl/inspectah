@@ -22,7 +22,7 @@ import {
   act,
   within,
 } from "@testing-library/react";
-import { AggregateApp } from "../../AggregateApp";
+import { AggregateApp, REFRESH_FAILED_TEXT } from "../../AggregateApp";
 import type { AggregateAppProps } from "../../AggregateApp";
 import type {
   AggregateViewResponse,
@@ -293,6 +293,12 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the members", 
     renderAggregateApp();
     await waitForContent();
 
+    // The announcer is in the page before the failure, so the failure
+    // that lands in it is announced.
+    const region = screen.getByTestId("refetch-error-region");
+    expect(region).toHaveAttribute("aria-live", "polite");
+    expect(region).toBeEmptyDOMElement();
+
     mockApplyOp.mockRejectedValueOnce(
       new ApiError(422, {
         error:
@@ -304,15 +310,28 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the members", 
 
     const notice = await screen.findByTestId("repo-failure-vendor");
     expect(notice.className).toMatch(/info/);
-    const refetchError = await screen.findByTestId("refetch-error");
+    const refetchError = await within(region).findByTestId("refetch-error");
+    expect(refetchError).toHaveTextContent(REFRESH_FAILED_TEXT);
     expect(refetchError).toHaveTextContent("Failed to fetch");
     expect(screen.queryByTestId("op-failure")).toBeNull();
     expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
 
-    const fetchesBefore = mockFetchAggregateView.mock.calls.length;
+    // A Retry that fails again puts a new failure in the same announcer,
+    // so it is announced again.
+    mockFetchAggregateView.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     fireEvent.click(within(refetchError).getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(within(region).getByTestId("refetch-error")).not.toBe(refetchError),
+    );
+    const again = within(region).getByTestId("refetch-error");
+    expect(again).toHaveTextContent(REFRESH_FAILED_TEXT);
+    expect(screen.getByTestId("refetch-error-region")).toBe(region);
+
+    const fetchesBefore = mockFetchAggregateView.mock.calls.length;
+    fireEvent.click(within(again).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByTestId("refetch-error")).toBeNull());
     expect(mockFetchAggregateView.mock.calls.length).toBe(fetchesBefore + 1);
+    expect(screen.getByTestId("refetch-error-region")).toBe(region);
   });
 
   // A refused repo op's recovery fetch runs outside the mutation queue, so

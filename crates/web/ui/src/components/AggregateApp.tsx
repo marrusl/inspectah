@@ -88,6 +88,10 @@ const STATS_KIND_OF_SECTION: Record<string, string> = {
 /** The confirming button of a version chosen on an included `warn` row. */
 const SELECT_VERSION_LABEL = "Use this version in image";
 
+/** What the page says, before the reason, when the view could not be fetched again. */
+export const REFRESH_FAILED_TEXT =
+  "The fleet view could not be refreshed and may be out of date.";
+
 export interface AggregateAppProps {
   aggregate: AggregateHealthInfo;
   health: HealthResponse;
@@ -989,14 +993,20 @@ export function AggregateApp({
                     failure={opFailure.failure}
                     onDismiss={opFailure.dismiss}
                   />
-                  {refetchError && (
-                    <div className="refetch-error" data-testid="refetch-error">
-                      {refetchError}
-                      <Button variant="link" onClick={retry}>
-                        Retry
-                      </Button>
-                    </div>
-                  )}
+                  {/* A polite live region kept in the page, so a failed
+                      refresh that lands later is announced. Retry clears
+                      the failure first, so one that fails again mounts
+                      afresh and is announced again. */}
+                  <div aria-live="polite" data-testid="refetch-error-region">
+                    {refetchError && (
+                      <div className="refetch-error" data-testid="refetch-error">
+                        {REFRESH_FAILED_TEXT} {refetchError}
+                        <Button variant="link" onClick={retry}>
+                          Retry
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                   {opNotice && (
                     <Alert
                       variant="info"
