@@ -83,6 +83,7 @@ also holds Undo, Redo, Reset to defaults, and Export.
 | `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
 | `Ctrl+E` | Show or hide the Containerfile preview |
 | `Ctrl+Shift+E` | Open the Export dialog |
+| `Ctrl+Shift+X` | With focus on a section's sidebar link that has an Actions menu, run its Exclude all item. See [Change a whole section at once](#change-a-whole-section-at-once). |
 | `?` | List the keyboard shortcuts |
 
 `Cmd` works in place of `Ctrl`. The single-key shortcuts (`1` to `7`, `/`,
@@ -469,8 +470,11 @@ nothing else would change, the switch is refused with
 Sections where you decide have an Actions menu, a kebab button (⋮) on the
 section's link in the sidebar, labeled "Actions for" and the section name. Its
 Exclude all item acts on every unlocked item with a checkbox in that section,
-and one undo reverses the whole change. With focus on a sidebar group heading
-or a single-section group, `Ctrl+Shift+X` (`Cmd+Shift+X` on macOS) does the same. There is no
+and one undo reverses the whole change. When the section has a default-target
+row, that checkbox is left as it is, and the item reads "Exclude all except
+the default target". With focus on a section's sidebar link that has an
+Actions menu, `Ctrl+Shift+X` (`Cmd+Shift+X` on macOS) runs the same action.
+It does nothing from a group heading. There is no
 "Include all": it would include rows that need confirmation with no prompt.
 Include rows one at a time, or by repository or directory. Excluding every package
 asks you to confirm first. There is no menu on Users & Identity, and none on
