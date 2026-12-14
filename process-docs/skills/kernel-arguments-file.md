@@ -110,8 +110,12 @@ by splitting on whitespace or matching raw text:
   `DB_PASSWORD` secret inside it. An argument whose parsed name is a
   credential name (`patterns::is_credential_name`, the generic pattern's
   own key list, with `-` read as `_` as the kernel does) is found by name
-  instead of by the generic pattern: its whole non-empty value is the
-  secret, whatever it holds, since the generic pattern needs a non-space
+  instead of by the generic pattern, and so are dracut's own credential
+  forms, which hold no credential key and no `://` URL: `cifspass=`, and
+  a `netroot=iscsi:` or `root=iscsi:` value holding an `@`, which only
+  CHAP credentials put there (`iscsi:<user>:<password>[:<reverse
+  user>:<reverse password>]@<server>:...`). Its whole non-empty value is
+  the secret, whatever it holds, since the generic pattern needs a non-space
   character after the `=` (`"rd.iscsi.password=<U+2003>bravo7k"` matched
   nothing) and takes the quotes of `password=""` for a value. An empty
   value or a name with no `=` is no finding. Redaction then replaces the

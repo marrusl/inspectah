@@ -670,3 +670,172 @@ fn selinux_kernel_arguments_are_never_carried() {
         }
     }
 }
+
+/// One host whose kernel command line holds a credential in one of
+/// dracut's own forms, which holds no credential key and no `://` URL.
+struct DracutCredentialHost {
+    label: &'static str,
+    cmdline: &'static str,
+    /// The passwords that must reach no file.
+    secrets: &'static [&'static str],
+    /// The kargs file's arguments, in order.
+    kargs: &'static [&'static str],
+    /// How every surface names the owed argument; `None` for one the
+    /// boot loader filter drops before anything is owed.
+    owed: Option<&'static str>,
+    /// How the audit report's command line shows the argument.
+    audit_shows: &'static str,
+}
+
+/// The iSCSI target every iSCSI host boots from.
+const ISCSI_TARGET: &str = "iqn.2026-12.com.example:disk";
+
+const DRACUT_CREDENTIAL_HOSTS: &[DracutCredentialHost] = &[
+    DracutCredentialHost {
+        label: "netroot, initiator credentials",
+        cmdline: "ro netroot=iscsi:alice:Canary7k@192.0.2.10::::iqn.2026-12.com.example:disk \
+                  nosmt=force\n",
+        secrets: &["Canary7k"],
+        kargs: &["nosmt=force"],
+        owed: Some("netroot=<value>"),
+        audit_shows: "netroot=REDACTED_PASSWORD_1 ",
+    },
+    DracutCredentialHost {
+        label: "netroot, initiator and reverse credentials",
+        cmdline: "ro netroot=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::3260::\
+                  iqn.2026-12.com.example:disk nosmt=force\n",
+        secrets: &["Canary7k", "Canary8k"],
+        kargs: &["nosmt=force"],
+        owed: Some("netroot=<value>"),
+        audit_shows: "netroot=REDACTED_PASSWORD_1 ",
+    },
+    DracutCredentialHost {
+        label: "netroot, whole-argument quotes",
+        cmdline: "ro \"netroot=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::\
+                  iqn.2026-12.com.example:disk\" nosmt=force\n",
+        secrets: &["Canary7k", "Canary8k"],
+        kargs: &["nosmt=force"],
+        owed: Some("netroot=<value>"),
+        audit_shows: "\"netroot=REDACTED_PASSWORD_1\"",
+    },
+    DracutCredentialHost {
+        label: "root, reverse credentials",
+        cmdline: "ro root=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::\
+                  iqn.2026-12.com.example:disk nosmt=force\n",
+        secrets: &["Canary7k", "Canary8k"],
+        kargs: &["nosmt=force"],
+        owed: None,
+        audit_shows: "root=REDACTED_PASSWORD_1 ",
+    },
+    DracutCredentialHost {
+        label: "cifspass",
+        cmdline: "ro cifsuser=alice cifspass=Canary7k nosmt=force\n",
+        secrets: &["Canary7k"],
+        kargs: &["cifsuser=alice", "nosmt=force"],
+        owed: Some("cifspass=<value>"),
+        audit_shows: "cifspass=REDACTED_PASSWORD_1 ",
+    },
+    DracutCredentialHost {
+        label: "netroot, CIFS URL",
+        cmdline: "ro netroot=cifs://alice:Canary7k@192.0.2.10/root nosmt=force\n",
+        secrets: &["Canary7k"],
+        kargs: &["nosmt=force"],
+        owed: Some("netroot=<value>"),
+        audit_shows: "netroot=REDACTED_PASSWORD_1 ",
+    },
+    DracutCredentialHost {
+        label: "netroot, no credentials",
+        cmdline: "ro netroot=iscsi:192.0.2.10::::iqn.2026-12.com.example:disk nosmt=force\n",
+        secrets: &[],
+        kargs: &[
+            "netroot=iscsi:192.0.2.10::::iqn.2026-12.com.example:disk",
+            "nosmt=force",
+        ],
+        owed: None,
+        audit_shows: "netroot=iscsi:192.0.2.10::::iqn.2026-12.com.example:disk ",
+    },
+];
+
+/// One dracut credential host's export tree.
+fn assert_dracut_credential_export(host: &DracutCredentialHost, label: &str, tree: &StagingDir) {
+    let kargs = read(tree, KARGS_FILE);
+    assert_eq!(parse_kargs(&kargs), host.kargs, "{label}:\n{kargs}");
+    assert!(!kargs.contains("REDACTED"), "{label}: {kargs}");
+    let containerfile = read(tree, "Containerfile");
+    match host.owed {
+        Some(owed) => assert!(
+            containerfile.contains(&format!("#   bootc install to-disk --karg {owed}\n")),
+            "{label}:\n{containerfile}"
+        ),
+        None => assert!(
+            !containerfile.contains("bootc install to-disk --karg"),
+            "{label}:\n{containerfile}"
+        ),
+    }
+    let audit = read(tree, "audit-report.md");
+    assert!(
+        audit.contains(host.audit_shows),
+        "{label}: the audit's command line:\n{audit}"
+    );
+    for entry in walk(tree.path()) {
+        let Ok(text) = std::fs::read_to_string(&entry) else {
+            continue;
+        };
+        for secret in host.secrets {
+            assert!(
+                !text.contains(secret),
+                "{label}: {} holds {secret:?}",
+                entry.display()
+            );
+        }
+    }
+}
+
+/// Default redaction reads dracut's own credential forms: an iSCSI root's
+/// CHAP credentials in either direction (`netroot=iscsi:` or
+/// `root=iscsi:`, `<user>:<password>[:<reverse user>:<reverse
+/// password>]@`) and `cifspass=`. Each value is redacted whole, so no
+/// password reaches the snapshot, the notices, the audit report's command
+/// line or any file of either export, and the argument is left out of the
+/// kernel arguments file and owed. An iSCSI root with no credentials is
+/// carried as written.
+#[test]
+fn dracut_credential_forms_are_redacted_and_owed() {
+    for host in DRACUT_CREDENTIAL_HOSTS {
+        let label = host.label;
+        let snap = reload(&scan(SysctlHost::new().file("/proc/cmdline", host.cmdline)));
+        let json = serde_json::to_string(&snap).expect("the snapshot serializes");
+        let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
+            .iter()
+            .map(|n| n.text().to_owned())
+            .collect();
+        for secret in host.secrets {
+            assert!(
+                !json.contains(secret),
+                "{label}: the snapshot holds {secret:?}"
+            );
+            assert!(
+                notices.iter().all(|n| !n.contains(secret)),
+                "{label}: {notices:?}"
+            );
+        }
+        if host.secrets.is_empty() {
+            assert!(
+                json.contains(ISCSI_TARGET),
+                "{label}: the snapshot keeps it"
+            );
+        }
+        let owed_notice = "1 kernel argument left out: the value was redacted. At install \
+                           time: bootc install to-disk --karg.";
+        assert_eq!(
+            notices.iter().any(|n| n == owed_notice),
+            host.owed.is_some(),
+            "{label}: {notices:?}"
+        );
+
+        let from_scan = render_export(&snap);
+        assert_dracut_credential_export(host, &format!("{label}, scan export"), &from_scan);
+        let from_refine = export_session(&session(&snap));
+        assert_dracut_credential_export(host, &format!("{label}, refine export"), &from_refine);
+    }
+}

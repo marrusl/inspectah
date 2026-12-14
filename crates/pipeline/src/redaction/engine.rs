@@ -21,7 +21,7 @@ use crate::redaction::patterns::{
     scan_shadow, value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
-use crate::render::safety::{KernelArg, kernel_args};
+use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::repo::{SectionId, is_repo_id, parse_repo_sections};
 
@@ -1182,12 +1182,49 @@ pub(crate) fn redacted_kernel_cmdline(cmdline: &str) -> Cow<'_, str> {
     ))
 }
 
+/// Dracut parameters whose whole value is a password, from
+/// `dracut.cmdline(7)`: `cifspass=` is the CIFS root's password.
+const DRACUT_PASSWORD_NAMES: &[&str] = &["cifspass"];
+
+/// The parameters dracut reads an iSCSI root from (`netroot=iscsi:...`,
+/// `root=iscsi:...`).
+const ISCSI_ROOT_NAMES: &[&str] = &["netroot", "root"];
+
+/// The scheme that opens an iSCSI root's value.
+const ISCSI_SCHEME: &str = "iscsi:";
+
+/// Returns true if `arg` is an iSCSI root that names CHAP credentials.
+/// `dracut.cmdline(7)` spells it
+/// `iscsi:[<user>:<password>[:<reverse user>:<reverse password>]@]<server>:...`,
+/// so a password, in either direction, sits before an `@`; an iSCSI name,
+/// address or port never holds one. Any `@` makes the whole value secret,
+/// so a password that itself holds `:` or `@` is never cut in two.
+fn is_iscsi_root_with_credentials(arg: &KernelArg<'_>) -> bool {
+    ISCSI_ROOT_NAMES
+        .iter()
+        .any(|name| kernel_name_eq(arg.name(), name))
+        && arg.value().is_some_and(|value| {
+            value
+                .get(..ISCSI_SCHEME.len())
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case(ISCSI_SCHEME))
+                && value.contains('@')
+        })
+}
+
 /// Returns true if the kernel reads `arg` as a credential: its name is one
-/// the generic credential pattern treats as a credential key. The kernel
-/// compares parameter names with `-` and `_` as one character (`parameq`),
-/// so `api-key` is `api_key`.
+/// the generic credential pattern treats as a credential key, a dracut
+/// password parameter ([`DRACUT_PASSWORD_NAMES`]), or it is an iSCSI root
+/// that names credentials ([`is_iscsi_root_with_credentials`]). None of
+/// the dracut forms holds a credential key or a `://` URL, so neither the
+/// generic pattern nor the URL maskers find them. The kernel compares
+/// parameter names with `-` and `_` as one character (`parameq`), so
+/// `api-key` is `api_key`.
 fn is_credential_kernel_arg(arg: &KernelArg<'_>) -> bool {
     is_credential_name(&arg.name().replace('-', "_"))
+        || DRACUT_PASSWORD_NAMES
+            .iter()
+            .any(|name| kernel_name_eq(arg.name(), name))
+        || is_iscsi_root_with_credentials(arg)
 }
 
 /// The secrets on a kernel command line, for detection and replacement
@@ -1200,8 +1237,9 @@ fn is_credential_kernel_arg(arg: &KernelArg<'_>) -> bool {
 /// systemd.setenv=DB_PASSWORD=bravo7k` the generic pattern read past the
 /// space and took the next argument as the empty password's value.
 ///
-/// An argument with a credential name ([`is_credential_kernel_arg`]) is
-/// found by its name instead of by the generic pattern, and its whole
+/// A credential argument ([`is_credential_kernel_arg`]: a credential
+/// name, or one of dracut's credential forms) is found by its name
+/// instead of by the generic pattern, and its whole
 /// non-empty value is the secret, whatever the value holds. The generic
 /// pattern needs `\S` right after the `=`, so a value starting with a
 /// Unicode space (`"password=\u{2003}x"`) was found by no pattern and kept
