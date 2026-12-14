@@ -121,6 +121,17 @@ fn select(name: &str, parts: &[&str]) -> Value {
            "target": {"item_id": item_id(name), "target": value_option_hash(&value)}})
 }
 
+fn edit(name: &str, content: &str) -> Value {
+    json!({"kind": "Op", "op": "EditVariant",
+           "target": {"item_id": item_id(name), "content": content, "based_on": null}})
+}
+
+fn discard(name: &str, parts: &[&str]) -> Value {
+    let value: Vec<Option<String>> = parts.iter().map(|p| Some(p.to_string())).collect();
+    json!({"kind": "Op", "op": "DiscardVariant",
+           "target": {"item_id": item_id(name), "variant": value_option_hash(&value)}})
+}
+
 /// What a case expects: a refusal body, or an error message that starts
 /// with a prefix.
 enum Want {
@@ -128,63 +139,160 @@ enum Want {
     Prefix(&'static str),
 }
 
-/// Each op answers with its status and body.
+/// A refusal body: `key`, the row `name`, and `fields`.
+fn refusal(key: &str, name: &str, fields: Value) -> Want {
+    let mut body = json!({"error": key, "item_id": item_id(name)});
+    for (field, value) in fields.as_object().expect("an object") {
+        body[field] = value.clone();
+    }
+    Want::Body(body)
+}
+
+/// Each op, after its setup ops, answers with its status and body.
 #[tokio::test]
 async fn kernel_argument_op_responses() {
-    let unwritable =
-        |name: &str| json!({"error": "kernel_argument_value_unwritable", "item_id": item_id(name)});
-    let cases = [
+    use Kind::{Fleet, Single, UnwritableFleet};
+    let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
+    let none = || json!({});
+    let mut cases: Vec<(Kind, Vec<Value>, Value, StatusCode, Want)> = vec![
         (
-            Kind::Single,
+            Single,
+            vec![],
             set_include("opt", true),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Want::Body(unwritable("opt")),
+            unprocessable,
+            refusal("kernel_argument_value_unwritable", "opt", none()),
         ),
         (
-            Kind::UnwritableFleet,
+            UnwritableFleet,
+            vec![],
             set_include("opt", true),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Want::Body(unwritable("opt")),
+            unprocessable,
+            refusal("kernel_argument_value_unwritable", "opt", none()),
         ),
         (
-            Kind::Fleet,
+            Fleet,
+            vec![],
             select("opt", &["a\"b"]),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Want::Body(unwritable("opt")),
+            unprocessable,
+            refusal("kernel_argument_value_unwritable", "opt", none()),
         ),
         (
-            Kind::Single,
+            Single,
+            vec![],
             set_include("nope", false),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            unprocessable,
             Want::Prefix("unknown target:"),
         ),
         (
-            Kind::Fleet,
+            Fleet,
+            vec![],
             set_include("nope", false),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            unprocessable,
             Want::Prefix("unknown target:"),
         ),
         (
-            Kind::Fleet,
+            Fleet,
+            vec![],
             select("hugepages", &["4096"]),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            unprocessable,
             Want::Prefix("unknown target:"),
         ),
         (
-            Kind::Single,
+            Single,
+            vec![],
             select("hugepages", &["1024"]),
             StatusCode::BAD_REQUEST,
             Want::Prefix(""),
         ),
         (
-            Kind::Fleet,
+            Fleet,
+            vec![],
             select("hugepages", &["2048"]),
             StatusCode::OK,
             Want::Prefix(""),
         ),
     ];
-    for (kind, op, want_status, want) in cases {
-        let (status, body) = post_op(&app(kind), op.clone()).await;
+    for kind in [Single, Fleet] {
+        let edits: [(&str, Want); 5] = [
+            (
+                "hugepages=1\thugepages=2",
+                refusal("kernel_argument_control_character", "hugepages", none()),
+            ),
+            (
+                "hugepages=\"4096",
+                refusal("kernel_argument_unclosed_quote", "hugepages", none()),
+            ),
+            (
+                "nosmt",
+                refusal(
+                    "kernel_argument_names_differ",
+                    "hugepages",
+                    json!({"name": "hugepages"}),
+                ),
+            ),
+            (
+                "hugepages=REDACTED_PASSWORD_1",
+                refusal("kernel_argument_redaction_placeholder", "hugepages", none()),
+            ),
+            (
+                "hugepages=\"\"a",
+                refusal("kernel_argument_not_written_as_typed", "hugepages", none()),
+            ),
+        ];
+        for (content, want) in edits {
+            cases.push((
+                kind,
+                vec![],
+                edit("hugepages", content),
+                unprocessable,
+                want,
+            ));
+        }
+        cases.push((
+            kind,
+            vec![],
+            edit(
+                "hugepages",
+                "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n",
+            ),
+            unprocessable,
+            Want::Prefix("not carried:"),
+        ));
+        cases.push((
+            kind,
+            vec![],
+            discard("hugepages", &["1024"]),
+            StatusCode::BAD_REQUEST,
+            Want::Prefix(""),
+        ));
+        cases.push((
+            kind,
+            vec![],
+            discard("hugepages", &["9"]),
+            unprocessable,
+            Want::Prefix("unknown target:"),
+        ));
+    }
+    for kind in [Single, UnwritableFleet] {
+        cases.push((
+            kind,
+            vec![edit("opt", "opt=good"), set_include("opt", true)],
+            discard("opt", &["good"]),
+            unprocessable,
+            refusal(
+                "kernel_argument_discard_unwritable",
+                "opt",
+                json!({"name": "opt", "value": "opt=a\"b"}),
+            ),
+        ));
+    }
+    for (kind, setup, op, want_status, want) in cases {
+        let app = app(kind);
+        for step in setup {
+            let (status, body) = post_op(&app, step.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{kind:?} setup {step}: {body}");
+        }
+        let (status, body) = post_op(&app, op.clone()).await;
         assert_eq!(status, want_status, "{kind:?} {op}: {body}");
         match want {
             Want::Body(want) => assert_eq!(body, want, "{kind:?} {op}"),

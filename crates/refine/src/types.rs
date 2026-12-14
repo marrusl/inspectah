@@ -793,11 +793,12 @@ pub enum RefineError {
         cause: Box<RefineError>,
     },
     /// An op on a kernel argument row that the row cannot take (kernel
-    /// argument rows spec § 6.4). Nothing is recorded.
+    /// argument rows spec § 6.4). Nothing is recorded. The refusal is
+    /// boxed to keep `RefineError` small.
     #[error("kernel argument {item_id:?} refused: {}", .refusal.key())]
     KernelArgumentRefused {
         item_id: ItemId,
-        refusal: KernelArgumentRefusal,
+        refusal: Box<KernelArgumentRefusal>,
     },
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
@@ -809,17 +810,46 @@ pub enum RefineError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "error")]
 pub enum KernelArgumentRefusal {
+    /// An edit holding a control character or a Latin-1 no-break space
+    /// (§ 4.6 check 2).
+    #[serde(rename = "kernel_argument_control_character")]
+    ControlCharacter,
+    /// An edit with an odd number of `"` (check 3).
+    #[serde(rename = "kernel_argument_unclosed_quote")]
+    UnclosedQuote,
+    /// An edit naming no argument, or another argument than the row's
+    /// `name` (check 4).
+    #[serde(rename = "kernel_argument_names_differ")]
+    NamesDiffer { name: String },
+    /// An edit holding a redaction placeholder (check 5).
+    #[serde(rename = "kernel_argument_redaction_placeholder")]
+    RedactionPlaceholder,
+    /// An edit no spelling writes so that the kernel reads it back as
+    /// typed (check 6).
+    #[serde(rename = "kernel_argument_not_written_as_typed")]
+    NotWrittenAsTyped,
     /// An include or a selection that would ship a value with no
     /// canonical spelling (§ 5.2).
     #[serde(rename = "kernel_argument_value_unwritable")]
     ValueUnwritable,
+    /// A discard that would return an included row named `name` to its
+    /// default `value`, the argument as written, which has no canonical
+    /// spelling.
+    #[serde(rename = "kernel_argument_discard_unwritable")]
+    DiscardUnwritable { name: String, value: String },
 }
 
 impl KernelArgumentRefusal {
     /// The refusal's catalog key, the body's `error`.
     pub fn key(&self) -> &'static str {
         match self {
+            Self::ControlCharacter => "kernel_argument_control_character",
+            Self::UnclosedQuote => "kernel_argument_unclosed_quote",
+            Self::NamesDiffer { .. } => "kernel_argument_names_differ",
+            Self::RedactionPlaceholder => "kernel_argument_redaction_placeholder",
+            Self::NotWrittenAsTyped => "kernel_argument_not_written_as_typed",
             Self::ValueUnwritable => "kernel_argument_value_unwritable",
+            Self::DiscardUnwritable { .. } => "kernel_argument_discard_unwritable",
         }
     }
 }

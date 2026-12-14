@@ -2793,7 +2793,7 @@ impl RefineSession {
                             {
                                 return Err(RefineError::KernelArgumentRefused {
                                     item_id: item_id.clone(),
-                                    refusal: KernelArgumentRefusal::ValueUnwritable,
+                                    refusal: Box::new(KernelArgumentRefusal::ValueUnwritable),
                                 });
                             }
                         }
@@ -2979,6 +2979,15 @@ impl RefineSession {
                                 .into(),
                         ));
                     }
+                    // § 4.6's checks; `based_on` is not read.
+                    ItemId::KernelArgument { name } => {
+                        return variant_ops::validate_kernel_argument_edit(
+                            &self.original,
+                            item_id,
+                            name,
+                            content,
+                        );
+                    }
                     _ => {
                         return Err(RefineError::BadRequest(format!(
                             "EditVariant not supported for {:?}",
@@ -3007,6 +3016,16 @@ impl RefineSession {
             } => {
                 self.refuse_repositories_shadow(item_id)?;
                 let state = self.build_variant_state();
+                if let ItemId::KernelArgument { name } = item_id {
+                    return variant_ops::validate_kernel_argument_discard(
+                        &self.original,
+                        &self.project_snapshot(),
+                        &state,
+                        item_id,
+                        name,
+                        variant,
+                    );
+                }
                 variant_ops::validate_discard(&self.original, &state, item_id, variant)?;
             }
             RefinementOp::SetPackagePin { item_id, pinned: _ } => {
@@ -3161,7 +3180,7 @@ impl RefineSession {
     /// Build the variant projection state by replaying ops up to the current cursor.
     /// Used by validate_target to check variant state at the point of validation.
     fn build_variant_state(&self) -> VariantProjectionState {
-        let mut state = VariantProjectionState::default();
+        let mut state = variant_ops::seeded_state(&self.original);
         for entry in &self.timeline[..self.cursor] {
             let ops: &[RefinementOp] = match entry {
                 TimelineEntry::Op(op) => std::slice::from_ref(op),
@@ -3192,7 +3211,7 @@ impl RefineSession {
                     RefinementOp::DiscardVariant {
                         item_id, variant, ..
                     } => {
-                        variant_ops::apply_discard(&mut state, item_id, variant);
+                        variant_ops::apply_discard(&mut state, item_id, variant, &self.original);
                     }
                     _ => {}
                 }
@@ -3587,7 +3606,7 @@ impl RefineSession {
         // What each repo's exclude remembered, until its next include
         // (decision 56).
         let mut repo_memory = RepoMemory::new();
-        let mut variant_state = VariantProjectionState::default();
+        let mut variant_state = variant_ops::seeded_state(&self.original);
         // The repos excluded so far in the replay, by
         // `RepoIndex::repo_identity`: a repo op reads keepers against the
         // decisions made before it, as every cascade rule reads the
@@ -4017,7 +4036,12 @@ impl RefineSession {
                     RefinementOp::DiscardVariant {
                         item_id, variant, ..
                     } => {
-                        variant_ops::apply_discard(&mut variant_state, item_id, variant);
+                        variant_ops::apply_discard(
+                            &mut variant_state,
+                            item_id,
+                            variant,
+                            &self.original,
+                        );
                     }
                     RefinementOp::SetPackagePin { item_id, pinned } => {
                         if let ItemId::LanguagePackage {

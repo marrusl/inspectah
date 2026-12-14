@@ -207,6 +207,22 @@ pub fn value_writable(name: &str, value: &ArgumentValue) -> bool {
         .all(|occurrence| canonical_spelling(name, occurrence.as_deref()).is_some())
 }
 
+/// The argument `name` with `value` as written (kernel argument rows spec
+/// § 4.3): each occurrence's canonical spelling, or, for one that has
+/// none, `name` or `name=value` as it reads, joined by spaces.
+pub fn argument_text(name: &str, value: &ArgumentValue) -> String {
+    value
+        .iter()
+        .map(|occurrence| {
+            canonical_spelling(name, occurrence.as_deref()).unwrap_or_else(|| match occurrence {
+                Some(v) => format!("{name}={v}"),
+                None => name.to_string(),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A fleet's argument order (kernel argument rows spec § 5.1), from each
 /// host's `argument_order` in hostname order: the first host's, followed,
 /// for each later host, by its entries for names no earlier host holds, in

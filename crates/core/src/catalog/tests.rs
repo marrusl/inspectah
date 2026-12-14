@@ -45,8 +45,8 @@ const RENDER_FIXTURE: &str =
 /// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`;
 /// `row_locked`, `locks_contradicted`, `warn_unacknowledged`,
 /// `warn_rows_left_unchanged`, `batch_not_accepted`,
-/// `bulk_include_not_accepted` and `kernel_argument_value_unwritable` are
-/// the refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`).
+/// `bulk_include_not_accepted` and the `kernel_argument_*` keys are the
+/// refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`).
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "unresolved_redaction_hint",
     "row_locked",
@@ -55,17 +55,45 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "warn_rows_left_unchanged",
     "batch_not_accepted",
     "bulk_include_not_accepted",
+    "kernel_argument_control_character",
+    "kernel_argument_unclosed_quote",
+    "kernel_argument_names_differ",
+    "kernel_argument_redaction_placeholder",
+    "kernel_argument_not_written_as_typed",
     "kernel_argument_value_unwritable",
+    "kernel_argument_discard_unwritable",
+];
+
+/// The typed fields of a key outside core that has any, with an example
+/// value each: the kernel argument refusals' (kernel argument rows spec
+/// § 6.4, `KernelArgumentRefusal` in `crates/refine/src/types.rs`).
+const OUTSIDE_CORE_FIELDS: &[(&str, &[(&str, &str)])] = &[
+    ("kernel_argument_names_differ", &[("name", "hugepages")]),
+    (
+        "kernel_argument_discard_unwritable",
+        &[("name", "opt"), ("value", "opt=a\"b")],
+    ),
 ];
 
 /// The message for each key outside core, as the catalog reads it: a
-/// reason tagged `kind` with no fields. The placeholder test holds each
-/// sentence to that empty field set, and the render fixture must have a
-/// case for each.
+/// reason tagged `kind` with its example fields from
+/// [`OUTSIDE_CORE_FIELDS`], or none. The placeholder test holds each
+/// sentence to that field set, and the render fixture must have a case
+/// for each.
 fn outside_core_messages() -> Vec<Value> {
     KEYS_OUTSIDE_CORE
         .iter()
-        .map(|key| serde_json::json!({ "kind": key }))
+        .map(|key| {
+            let mut message = serde_json::json!({ "kind": key });
+            let fields = OUTSIDE_CORE_FIELDS
+                .iter()
+                .find(|(k, _)| k == key)
+                .map_or(&[][..], |(_, fields)| *fields);
+            for (field, value) in fields {
+                message[*field] = serde_json::json!(value);
+            }
+            message
+        })
         .collect()
 }
 
@@ -1186,7 +1214,7 @@ fn catalog_render_fixture() {
 fn catalog_render_examples_match_fixture_messages() {
     // The fixture's messages are wire values the types accept, so it cannot
     // drift from the types it claims to cover. A key outside core is
-    // accepted only as its field-free message; its own crate ties that to
+    // accepted only as its example message; its own crate ties that to
     // the enum.
     let fixture: Value = serde_json::from_str(RENDER_FIXTURE).expect("the fixture parses");
     for case in fixture["sentences"].as_array().expect("a sentences list") {

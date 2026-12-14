@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json};
-use inspectah_refine::types::{KernelArgumentRefusal, RefineError};
+use inspectah_refine::types::RefineError;
 use serde_json::json;
 
 pub struct AppError(pub RefineError);
@@ -18,9 +18,15 @@ pub const WARN_ROWS_LEFT_UNCHANGED: &str = "warn_rows_left_unchanged";
 pub const BATCH_NOT_ACCEPTED: &str = "batch_not_accepted";
 /// The refusal key of a batch toggle asking to include.
 pub const BULK_INCLUDE_NOT_ACCEPTED: &str = "bulk_include_not_accepted";
-/// The refusal key of an include or a selection whose kernel argument
-/// value cannot be written ([`KernelArgumentRefusal::ValueUnwritable`]).
+/// The refusal keys of an op a kernel argument row cannot take, one per
+/// `inspectah_refine::types::KernelArgumentRefusal` case.
+pub const KERNEL_ARGUMENT_CONTROL_CHARACTER: &str = "kernel_argument_control_character";
+pub const KERNEL_ARGUMENT_UNCLOSED_QUOTE: &str = "kernel_argument_unclosed_quote";
+pub const KERNEL_ARGUMENT_NAMES_DIFFER: &str = "kernel_argument_names_differ";
+pub const KERNEL_ARGUMENT_REDACTION_PLACEHOLDER: &str = "kernel_argument_redaction_placeholder";
+pub const KERNEL_ARGUMENT_NOT_WRITTEN_AS_TYPED: &str = "kernel_argument_not_written_as_typed";
 pub const KERNEL_ARGUMENT_VALUE_UNWRITABLE: &str = "kernel_argument_value_unwritable";
+pub const KERNEL_ARGUMENT_DISCARD_UNWRITABLE: &str = "kernel_argument_discard_unwritable";
 /// Every refusal whose body is a key and typed fields. Each key has a
 /// catalog entry, which the UI renders as the refusal's text.
 pub const REFUSAL_KEYS: &[&str] = &[
@@ -30,7 +36,13 @@ pub const REFUSAL_KEYS: &[&str] = &[
     WARN_ROWS_LEFT_UNCHANGED,
     BATCH_NOT_ACCEPTED,
     BULK_INCLUDE_NOT_ACCEPTED,
+    KERNEL_ARGUMENT_CONTROL_CHARACTER,
+    KERNEL_ARGUMENT_UNCLOSED_QUOTE,
+    KERNEL_ARGUMENT_NAMES_DIFFER,
+    KERNEL_ARGUMENT_REDACTION_PLACEHOLDER,
+    KERNEL_ARGUMENT_NOT_WRITTEN_AS_TYPED,
     KERNEL_ARGUMENT_VALUE_UNWRITABLE,
+    KERNEL_ARGUMENT_DISCARD_UNWRITABLE,
 ];
 
 /// The server-log line for an error. Its text can carry snapshot paths
@@ -283,15 +295,47 @@ mod tests {
     #[tokio::test]
     async fn kernel_argument_refusals_are_keys_and_typed_fields() {
         use inspectah_refine::types::{ItemId, KernelArgumentRefusal};
-        let cases = [(
-            KernelArgumentRefusal::ValueUnwritable,
-            r#"{"error":"kernel_argument_value_unwritable","item_id":{"key":{"name":"opt"},"kind":"KernelArgument"}}"#,
-        )];
+        let id = r#""item_id":{"key":{"name":"opt"},"kind":"KernelArgument"}"#;
+        let cases = [
+            (
+                KernelArgumentRefusal::ControlCharacter,
+                format!(r#"{{"error":"kernel_argument_control_character",{id}}}"#),
+            ),
+            (
+                KernelArgumentRefusal::UnclosedQuote,
+                format!(r#"{{"error":"kernel_argument_unclosed_quote",{id}}}"#),
+            ),
+            (
+                KernelArgumentRefusal::NamesDiffer { name: "opt".into() },
+                format!(r#"{{"error":"kernel_argument_names_differ",{id},"name":"opt"}}"#),
+            ),
+            (
+                KernelArgumentRefusal::RedactionPlaceholder,
+                format!(r#"{{"error":"kernel_argument_redaction_placeholder",{id}}}"#),
+            ),
+            (
+                KernelArgumentRefusal::NotWrittenAsTyped,
+                format!(r#"{{"error":"kernel_argument_not_written_as_typed",{id}}}"#),
+            ),
+            (
+                KernelArgumentRefusal::ValueUnwritable,
+                format!(r#"{{"error":"kernel_argument_value_unwritable",{id}}}"#),
+            ),
+            (
+                KernelArgumentRefusal::DiscardUnwritable {
+                    name: "opt".into(),
+                    value: r#"opt=a"b"#.into(),
+                },
+                format!(
+                    r#"{{"error":"kernel_argument_discard_unwritable",{id},"name":"opt","value":"opt=a\"b"}}"#
+                ),
+            ),
+        ];
         for (refusal, want_body) in cases {
             assert!(REFUSAL_KEYS.contains(&refusal.key()), "{want_body}");
             let (status, body) = respond(RefineError::KernelArgumentRefused {
                 item_id: ItemId::KernelArgument { name: "opt".into() },
-                refusal,
+                refusal: Box::new(refusal),
             })
             .await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{want_body}");

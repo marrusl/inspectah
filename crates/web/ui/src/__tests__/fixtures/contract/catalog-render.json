@@ -741,9 +741,48 @@
     },
     {
       "message": {
+        "kind": "kernel_argument_control_character"
+      },
+      "sentence": "Separate occurrences with plain spaces. Tabs, line breaks and other control characters cannot be written."
+    },
+    {
+      "message": {
+        "kind": "kernel_argument_unclosed_quote"
+      },
+      "sentence": "A double quote is not closed. Close it or remove it."
+    },
+    {
+      "message": {
+        "kind": "kernel_argument_names_differ",
+        "name": "hugepages"
+      },
+      "sentence": "Type only hugepages, once or more, as a kernel command line writes it."
+    },
+    {
+      "message": {
+        "kind": "kernel_argument_redaction_placeholder"
+      },
+      "sentence": "This holds a redaction placeholder, which the image would not get. Type the real value."
+    },
+    {
+      "message": {
+        "kind": "kernel_argument_not_written_as_typed"
+      },
+      "sentence": "This value cannot be written so that the kernel reads it back as typed."
+    },
+    {
+      "message": {
         "kind": "kernel_argument_value_unwritable"
       },
       "sentence": "This value holds a double quote that is never closed, so it cannot be written. Select or type another value first."
+    },
+    {
+      "message": {
+        "kind": "kernel_argument_discard_unwritable",
+        "name": "opt",
+        "value": "opt=a\"b"
+      },
+      "sentence": "Discarding would return opt to opt=a\"b, which cannot be written while the argument is included. Exclude it first, then discard."
     },
     {
       "message": {

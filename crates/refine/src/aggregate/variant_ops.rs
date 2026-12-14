@@ -7,7 +7,9 @@
 //! because they are structured carriers without raw content), and so do
 //! the two value rows, the default target and the tuned profile, which
 //! have no content at all. A kernel argument row takes `SelectVariant` on
-//! a fleet, its values the hosts' (kernel argument rows spec § 6.1).
+//! a fleet, its values the hosts', and `EditVariant` and `DiscardVariant`
+//! on either kind, its one typed value seeded from the opened snapshot
+//! (kernel argument rows spec § 4.6, § 6.1).
 //!
 //! The `user_variants` map tracks user-created content (from EditVariant)
 //! so that DiscardVariant can distinguish user-created from host-sourced
@@ -17,13 +19,19 @@ use inspectah_core::types::Disposition;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use inspectah_core::cmdline::kernel_name_eq;
+use inspectah_core::cmdline::{
+    KERNEL_LATIN1_SPACE, canonical_spelling, kernel_args, kernel_name_eq,
+};
+use inspectah_core::redaction::holds_redaction_token;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::QuadletUnit;
 use inspectah_core::types::destination::Destination;
-use inspectah_core::types::kernelboot::{ArgumentSelection, ArgumentTally};
+use inspectah_core::types::destination::has_line_break_or_control;
+use inspectah_core::types::kernelboot::{
+    ArgumentSelection, ArgumentTally, ArgumentValue, argument_text, value_writable,
+};
 use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem};
 use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::units::SystemdDropIn;
@@ -114,11 +122,168 @@ pub struct VariantProjectionState {
 /// One kernel argument row's projection state.
 #[derive(Debug, Default, Clone)]
 pub struct KernelArgumentState {
-    /// The selected value's [`value_option_hash`], when an op selected one.
+    /// The selected value's [`value_option_hash`], when an op selected one
+    /// or the opened snapshot selects a typed value.
     pub selected: Option<ContentHash>,
+    /// The row's typed value, which no host holds. A row holds at most
+    /// one, and only as its selection (§ 4.6).
+    pub typed: Option<ArgumentValue>,
     /// Whether an op replaced an earlier op's different selection
     /// ([`VariantProjectionState::tuned_reselected`] for an argument row).
     pub reselected: bool,
+}
+
+impl KernelArgumentState {
+    /// Make `hash` the row's selection, noting a replaced different one.
+    fn select(&mut self, hash: ContentHash) {
+        let previous = self.selected.replace(hash.clone());
+        self.reselected |= previous.is_some_and(|p| p != hash);
+    }
+}
+
+/// The projection state an opened snapshot starts from (§ 4.6): each
+/// kernel argument row whose selection is typed holds that value as its
+/// typed value, selected. Every replay starts here, so a typed value in a
+/// reopened export is validated, replaced, discarded, undone and redone
+/// as one typed in the session.
+pub fn seeded_state(snap: &InspectionSnapshot) -> VariantProjectionState {
+    let mut state = VariantProjectionState::default();
+    for row in snap.kernel_boot.iter().flat_map(|k| &k.argument_tallies) {
+        if let ArgumentSelection::Typed(value) = &row.selected {
+            state.kernel_arguments.insert(
+                kernel_argument_key(&row.name),
+                KernelArgumentState {
+                    selected: Some(value_option_hash(value)),
+                    typed: Some(value.clone()),
+                    reselected: false,
+                },
+            );
+        }
+    }
+    state
+}
+
+/// The value an edit's `content` types: each argument's value in order,
+/// `None` for a bare flag.
+fn typed_value(content: &str) -> ArgumentValue {
+    kernel_args(content)
+        .iter()
+        .map(|arg| arg.value().map(str::to_string))
+        .collect()
+}
+
+/// The checks of § 4.6 after the credential refusal, in order, on an
+/// `EditVariant` of the kernel argument row `name`. The first that fails
+/// refuses the edit with its key.
+pub fn validate_kernel_argument_edit(
+    snap: &InspectionSnapshot,
+    item_id: &ItemId,
+    name: &str,
+    content: &str,
+) -> Result<(), RefineError> {
+    let Some(row) = kernel_argument(snap, name) else {
+        return Err(RefineError::UnknownTarget(format!(
+            "kernel argument {name}"
+        )));
+    };
+    let refuse = |refusal| {
+        Err(RefineError::KernelArgumentRefused {
+            item_id: item_id.clone(),
+            refusal: Box::new(refusal),
+        })
+    };
+    // Checked on the input: parsing reads a tab or a line break as a
+    // separator, and closes a quote the line leaves open.
+    if has_line_break_or_control(content) || content.bytes().any(|b| b == KERNEL_LATIN1_SPACE) {
+        return refuse(KernelArgumentRefusal::ControlCharacter);
+    }
+    if content.bytes().filter(|&b| b == b'"').count() % 2 == 1 {
+        return refuse(KernelArgumentRefusal::UnclosedQuote);
+    }
+    let args = kernel_args(content);
+    if args.is_empty() || args.iter().any(|a| !kernel_name_eq(a.name(), &row.name)) {
+        return refuse(KernelArgumentRefusal::NamesDiffer {
+            name: row.name.clone(),
+        });
+    }
+    if args
+        .iter()
+        .any(|a| a.value().is_some_and(|v| holds_redaction_token(v.bytes())))
+    {
+        return refuse(KernelArgumentRefusal::RedactionPlaceholder);
+    }
+    let value = typed_value(content);
+    let Some(spellings) = value
+        .iter()
+        .map(|occurrence| canonical_spelling(&row.name, occurrence.as_deref()))
+        .collect::<Option<Vec<String>>>()
+    else {
+        return refuse(KernelArgumentRefusal::NotWrittenAsTyped);
+    };
+    let line = spellings.join(" ");
+    let back = kernel_args(&line);
+    let reads_back = back.len() == value.len()
+        && back
+            .iter()
+            .zip(&value)
+            .all(|(arg, v)| kernel_name_eq(arg.name(), &row.name) && arg.value() == v.as_deref());
+    if !reads_back {
+        return refuse(KernelArgumentRefusal::NotWrittenAsTyped);
+    }
+    Ok(())
+}
+
+/// Validate a `DiscardVariant` on the kernel argument row `name` (§ 4.6):
+/// it names the row's typed value, or it is refused, with 400 for a
+/// host's value and 422 for any other hash. On a row `projected` leaves
+/// included, a discard to a default with no canonical spelling is
+/// `kernel_argument_discard_unwritable`.
+pub fn validate_kernel_argument_discard(
+    snap: &InspectionSnapshot,
+    projected: &InspectionSnapshot,
+    state: &VariantProjectionState,
+    item_id: &ItemId,
+    name: &str,
+    variant: &ContentHash,
+) -> Result<(), RefineError> {
+    let Some(row) = kernel_argument(snap, name) else {
+        return Err(RefineError::UnknownTarget(format!(
+            "kernel argument {name}"
+        )));
+    };
+    let typed = state
+        .kernel_arguments
+        .get(&kernel_argument_key(&row.name))
+        .and_then(|s| s.typed.as_ref());
+    if typed.is_some_and(|t| value_option_hash(t) == *variant) {
+        let default = &row.values[0].value;
+        let included =
+            kernel_argument(projected, name).is_some_and(|r| r.disposition.is_included());
+        if included && !value_writable(&row.name, default) {
+            return Err(RefineError::KernelArgumentRefused {
+                item_id: item_id.clone(),
+                refusal: Box::new(KernelArgumentRefusal::DiscardUnwritable {
+                    name: row.name.clone(),
+                    value: argument_text(&row.name, default),
+                }),
+            });
+        }
+        return Ok(());
+    }
+    if row
+        .values
+        .iter()
+        .any(|v| value_option_hash(&v.value) == *variant)
+    {
+        return Err(RefineError::BadRequest(format!(
+            "cannot discard a host's value of kernel argument {}",
+            row.name
+        )));
+    }
+    Err(RefineError::UnknownTarget(format!(
+        "value hash {} is not the typed value of {item_id:?}",
+        variant.as_str()
+    )))
 }
 
 /// A kernel argument row's state key: its name with every `-` read as
@@ -208,11 +373,13 @@ fn validate_value_select(
 
 /// Validate a `SelectVariant` on a kernel argument row (kernel argument
 /// rows spec § 6.1): on a single host it is refused as on the other value
-/// rows with no value list (400); in a fleet an unknown name or hash is
-/// an unknown target (422), and a value with no canonical spelling is
+/// rows with no value list (400); in a fleet the target is a host's value
+/// or the row's typed value, an unknown name or hash is an unknown target
+/// (422), and a value with no canonical spelling is
 /// `kernel_argument_value_unwritable`.
 fn validate_kernel_argument_select(
     snap: &InspectionSnapshot,
+    state: &VariantProjectionState,
     item_id: &ItemId,
     name: &str,
     target: &ContentHash,
@@ -227,27 +394,34 @@ fn validate_kernel_argument_select(
             "SelectVariant on {item_id:?} needs a fleet that lists its values"
         )));
     }
-    let Some(entry) = row
-        .values
-        .iter()
-        .find(|v| value_option_hash(&v.value) == *target)
-    else {
+    let typed = state
+        .kernel_arguments
+        .get(&kernel_argument_key(&row.name))
+        .and_then(|s| s.typed.as_ref())
+        .filter(|t| value_option_hash(*t) == *target);
+    let Some(value) = typed.or_else(|| {
+        row.values
+            .iter()
+            .map(|v| &v.value)
+            .find(|v| value_option_hash(*v) == *target)
+    }) else {
         return Err(RefineError::UnknownTarget(format!(
             "value hash {} is not a value the hosts hold for {item_id:?}",
             target.as_str()
         )));
     };
-    if !inspectah_core::types::kernelboot::value_writable(&row.name, &entry.value) {
+    if !value_writable(&row.name, value) {
         return Err(RefineError::KernelArgumentRefused {
             item_id: item_id.clone(),
-            refusal: KernelArgumentRefusal::ValueUnwritable,
+            refusal: Box::new(KernelArgumentRefusal::ValueUnwritable),
         });
     }
     Ok(())
 }
 
 /// Write each kernel argument row's selection (kernel argument rows spec
-/// § 6.1): a selection keeps the row's include and reason, and sets
+/// § 6.1), `Typed` for its typed value and `Observed` for a host's: a
+/// selection keeps the row's include and reason, and sets
 /// `edited` when it changes the value the row opened with, or an earlier
 /// selection did. On a fleet, `cmdline` is then the kargs.d entries
 /// joined by spaces, as the fleet pass writes it; a single host keeps its
@@ -264,18 +438,23 @@ fn materialize_kernel_arguments(snap: &mut InspectionSnapshot, state: &VariantPr
         let Some(hash) = &row_state.selected else {
             continue;
         };
-        let Some(value) = row
-            .values
-            .iter()
-            .find(|v| value_option_hash(&v.value) == *hash)
-            .map(|v| v.value.clone())
-        else {
-            continue;
+        let selected = match &row_state.typed {
+            Some(typed) if value_option_hash(typed) == *hash => {
+                ArgumentSelection::Typed(typed.clone())
+            }
+            _ => match row
+                .values
+                .iter()
+                .find(|v| value_option_hash(&v.value) == *hash)
+            {
+                Some(entry) => ArgumentSelection::Observed(entry.value.clone()),
+                None => continue,
+            },
         };
         if value_option_hash(row.selected.value()) != *hash || row_state.reselected {
             row.disposition = row.disposition.with_edit(row.disposition.is_included());
         }
-        row.selected = ArgumentSelection::Observed(value);
+        row.selected = selected;
     }
     if fleet {
         kernel.cmdline = inspectah_pipeline::render::configtree::kargs_plan(kernel)
@@ -393,12 +572,20 @@ pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target
         let previous = state.selected_tuned.replace(target.clone());
         state.tuned_reselected |= previous.is_some_and(|p| p != *target);
     } else if let ItemId::KernelArgument { name } = item_id {
+        // Selecting a host's value drops the typed value; undo replays
+        // the ops without this one, which brings it back.
         let row = state
             .kernel_arguments
             .entry(kernel_argument_key(name))
             .or_default();
-        let previous = row.selected.replace(target.clone());
-        row.reselected |= previous.is_some_and(|p| p != *target);
+        if row
+            .typed
+            .as_ref()
+            .is_some_and(|t| value_option_hash(t) != *target)
+        {
+            row.typed = None;
+        }
+        row.select(target.clone());
     } else if let ItemId::LanguageEnv { ecosystem, path } = item_id {
         let identity = language_env_identity(ecosystem, path);
         let key = (ecosystem.clone(), path.clone());
@@ -455,6 +642,10 @@ pub fn apply_edit(
     based_on: Option<&ContentHash>,
     snap: &InspectionSnapshot,
 ) {
+    if let ItemId::KernelArgument { name } = item_id {
+        apply_kernel_argument_edit(state, snap, name, content);
+        return;
+    }
     let Some(path) = item_path(item_id) else {
         return;
     };
@@ -530,6 +721,29 @@ pub fn apply_edit(
     }
 }
 
+/// An `EditVariant` on the kernel argument row `name` (§ 4.6): a value a
+/// host holds is selected and the row's typed value dropped, as an edit
+/// converges on a host's config content; any other value becomes the
+/// row's typed value, selected. `based_on` is not read: a discard always
+/// returns the row to its default value.
+fn apply_kernel_argument_edit(
+    state: &mut VariantProjectionState,
+    snap: &InspectionSnapshot,
+    name: &str,
+    content: &str,
+) {
+    let value = typed_value(content);
+    let held =
+        kernel_argument(snap, name).is_some_and(|row| row.values.iter().any(|v| v.value == value));
+    let row = state
+        .kernel_arguments
+        .entry(kernel_argument_key(name))
+        .or_default();
+    let hash = value_option_hash(&value);
+    row.typed = (!held).then_some(value);
+    row.select(hash);
+}
+
 /// The content hash of the host variant the snapshot selects at `path`
 /// for an editable kind: its `Selected` or `Only` row.
 fn selected_host_variant(
@@ -588,7 +802,31 @@ pub fn ship_variant_ownership(snap: &mut InspectionSnapshot, state: &VariantProj
 ///
 /// Only user-created variants can be discarded. Host-sourced variants
 /// cannot be discarded (the caller should validate this before calling).
-pub fn apply_discard(state: &mut VariantProjectionState, item_id: &ItemId, variant: &ContentHash) {
+/// `snap` is the opened snapshot, which names a kernel argument row's
+/// default value.
+pub fn apply_discard(
+    state: &mut VariantProjectionState,
+    item_id: &ItemId,
+    variant: &ContentHash,
+    snap: &InspectionSnapshot,
+) {
+    // A kernel argument row's typed value goes, and the row selects its
+    // default: the host's own value on a single host, the merge's winner
+    // in a fleet, each the first value listed.
+    if let ItemId::KernelArgument { name } = item_id {
+        let default = kernel_argument(snap, name)
+            .and_then(|row| row.values.first())
+            .map(|v| value_option_hash(&v.value));
+        let row = state
+            .kernel_arguments
+            .entry(kernel_argument_key(name))
+            .or_default();
+        row.typed = None;
+        if let Some(default) = default {
+            row.select(default);
+        }
+        return;
+    }
     let Some(path) = item_path(item_id) else {
         return;
     };
@@ -628,7 +866,7 @@ pub fn validate_select(
         return validate_value_select(snap, item_id, target);
     }
     if let ItemId::KernelArgument { name } = item_id {
-        return validate_kernel_argument_select(snap, item_id, name, target);
+        return validate_kernel_argument_select(snap, state, item_id, name, target);
     }
     let Some(path) = item_path(item_id) else {
         return Err(RefineError::BadRequest(
