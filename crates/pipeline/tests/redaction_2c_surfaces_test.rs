@@ -743,3 +743,108 @@ fn test_github_token_under_an_unknown_key_is_redacted_and_reviewed() {
     let shipped = dir.path().join("config/etc/myapp/clean.conf");
     assert_eq!(std::fs::read_to_string(shipped).unwrap(), clean);
 }
+
+/// A fake GitHub token, format-valid in prefix, length and alphabet, that
+/// names where it was planted: `ghp_` then `tag` padded with `x` to 36.
+fn github_fake(tag: &str) -> String {
+    assert!(tag.len() <= 36, "{tag} is longer than a token body");
+    format!("ghp_{tag:x<36}")
+}
+
+/// Every file `redact`'s output renders to, as `inspectah scan` writes
+/// the export, that holds one of `tokens`: each as `token in path`.
+fn rendered_files_holding(snapshot: &InspectionSnapshot, tokens: &[String]) -> Vec<String> {
+    use inspectah_core::traits::renderer::RenderContext;
+    use inspectah_pipeline::render::render_all;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    render_all(snapshot, &RenderContext { target: None }, dir.path()).unwrap();
+    let mut files = 0;
+    let mut holding = Vec::new();
+    for entry in walkdir::WalkDir::new(dir.path()) {
+        let entry = entry.unwrap();
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        files += 1;
+        let text = String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).into_owned();
+        for token in tokens {
+            if text.contains(token.as_str()) {
+                holding.push(format!("{token} in {:?}", entry.path()));
+            }
+        }
+    }
+    assert!(files > 0, "the export wrote files");
+    holding
+}
+
+/// GitHub tokens commented out in each comment syntax a config file's
+/// parser has (`#`, `;` in an INI file, `//` in `named.conf`): each is
+/// redacted, reported at its line, listed in the secrets review, and no
+/// rendered file carries it. Commenting a token out does not revoke it.
+#[test]
+fn test_commented_github_tokens_are_redacted_and_reviewed() {
+    use inspectah_pipeline::render::secrets::render_secrets_review;
+
+    let hash = github_fake("COMMENTHASH");
+    let semicolon = github_fake("COMMENTSEMICOLON");
+    let slashes = github_fake("COMMENTSLASHES");
+    // (path, content, the token's line)
+    let files = [
+        (
+            "/etc/myapp/app.conf",
+            format!("[app]\nname = demo\n# github_pat = {hash}\n"),
+            3,
+        ),
+        (
+            "/etc/php.ini",
+            format!("[gh]\n; github_pat = {semicolon}\n"),
+            2,
+        ),
+        (
+            "/etc/named.conf",
+            format!("options {{\n  directory \"/var/named\";\n  // pat {slashes}\n}};\n"),
+            3,
+        ),
+    ];
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: files
+            .iter()
+            .map(|(path, content, _)| ConfigFileEntry {
+                path: (*path).into(),
+                content: content.clone(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            })
+            .collect(),
+    });
+
+    redact(&mut snapshot, &RedactOptions::default());
+
+    let review = render_secrets_review(&snapshot);
+    for (path, _, line) in &files {
+        let lines: Vec<Option<i32>> = snapshot
+            .redactions
+            .iter()
+            .filter(|f| f.path == *path)
+            .map(|f| f.line)
+            .collect();
+        assert_eq!(lines, vec![Some(*line)], "{path}");
+        assert!(review.contains(&format!("## `{path}`")), "{review}");
+    }
+    let config = snapshot.config.as_ref().unwrap();
+    assert_eq!(
+        config.files[0].content,
+        "[app]\nname = demo\n# github_pat = REDACTED_GENERICCREDENTIAL_1\n"
+    );
+    let tokens = [hash, semicolon, slashes];
+    let json = serde_json::to_string(&snapshot).unwrap();
+    for token in &tokens {
+        assert!(!json.contains(token.as_str()), "{token} in the snapshot");
+        assert!(!review.contains(token.as_str()), "{token} in the review");
+    }
+    let holding = rendered_files_holding(&snapshot, &tokens);
+    assert!(holding.is_empty(), "{holding:#?}");
+}

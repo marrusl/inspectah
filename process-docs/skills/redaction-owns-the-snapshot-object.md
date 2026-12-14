@@ -356,8 +356,8 @@ Two constraints on that report:
 
 ## Comment exemptions follow the file's parser
 
-Redaction skips a line that starts with a comment marker, so each marker
-is a promise about the parser that reads the file. `#` holds everywhere
+A keyed pattern skips a line that starts with a comment marker, so each
+marker is a promise about the parser that reads the file. `#` holds everywhere
 but the kernel command line, which has no comments: a `#` opening
 `/proc/cmdline` is an argument, and exempting it left every password on
 the line in the snapshot and the kargs.d file.
@@ -373,6 +373,21 @@ suffix, a `*.d/*.conf` drop-in, or a `.conf` directly in the `systemd`
 directory. Getting it wrong in the narrow direction costs false findings;
 in the wide direction it leaks, so widen only with a table row in
 `test_non_hash_markers_exempt_only_where_they_are_comment_syntax`.
+
+**A vendor token's pattern reads comment lines.** The exemption exists
+because a keyed match on a comment line is usually an example or a
+disabled default. A bearer token found by its vendor prefix is a whole
+credential, and commenting it out does not revoke it: `# github_pat =
+ghp_...` stays in the file, so it reached the snapshot, the config tree
+and, through `COPY`, the image, and `secrets-review.md` had no row for
+it. Each pattern says which lines it reads in its `reach` field:
+`Reach::DataLines` skips comment lines, `Reach::AnyHostText` reads every
+line. Mark the pattern; never test its index or name in the filter. The
+AWS key id pattern keeps the exemption: an `AKIA` id is no credential
+without its secret key, which a keyed pattern reads.
+`test_github_tokens_on_comment_lines_are_redacted` and
+`test_commented_github_tokens_are_redacted_and_reviewed` pin `#`, `;`
+and `//` comments.
 
 A match is on a comment line when the **secret's** line starts with a
 marker before the match does (`is_comment_line`). Never read the line

@@ -32,6 +32,27 @@ pub(crate) struct SecretPattern {
     /// describes only some: a match elsewhere, or in content with no
     /// path, is not a finding. `None` applies the pattern everywhere.
     pub paths: Option<fn(&str) -> bool>,
+    /// Which lines of a field the pattern searches ([`Reach`]).
+    pub reach: Reach,
+}
+
+/// Which lines of a field a pattern searches.
+///
+/// A pattern that knows a credential by its key (`password=`, a URI's
+/// user information) skips a comment line, where such a match is usually
+/// an example or a disabled default. A bearer token known by its vendor
+/// prefix is a whole credential that works wherever it was written, and
+/// commenting it out does not revoke it: the file still carries it into
+/// the snapshot, the config tree and the image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Every line but a comment line, as the file's parser defines one
+    /// (`comment_markers` in the engine).
+    DataLines,
+    /// Every line, comment lines included: a bearer token found by its
+    /// own prefix, with nothing around it to tell an example from a live
+    /// value.
+    AnyHostText,
 }
 
 /// Name of the capture group holding the secret itself.
@@ -108,6 +129,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::PrivateKey,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -123,6 +145,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::Certificate,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -141,6 +164,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::PasswordHash,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -168,6 +192,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::Password,
             filter_nss_pam_tokens: true,
             spares_repo_id_headers: true,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -191,6 +216,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::AwsKey,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
                         remediation: "Rotate the AWS access key and use IAM roles",
@@ -211,6 +237,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::JdbcPassword,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -237,6 +264,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::PostgresPassword,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -250,6 +278,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::MongodbPassword,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -263,6 +292,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::RedisPassword,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -275,6 +305,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::WireguardKey,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -293,6 +324,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::WifiPsk,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -320,6 +352,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::Password,
             filter_nss_pam_tokens: true,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -350,6 +383,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::Password,
             filter_nss_pam_tokens: true,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -373,6 +407,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::Password,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -399,6 +434,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::Password,
             filter_nss_pam_tokens: true,
             spares_repo_id_headers: false,
+            reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             accept: None,
@@ -423,8 +459,10 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // missed ships, and the stateless form has no such checksum.
         // The boundary before the prefix is matched, as the AWS one is;
         // the one after is checked by `accept`, so two tokens one byte
-        // apart are each found. Appended, so it changes no other pattern's
-        // index or its tie order.
+        // apart are each found. It searches comment lines too
+        // (`Reach::AnyHostText`): `# github_pat = ghp_...` is a live token.
+        // Appended, so it changes no other pattern's index or its tie
+        // order.
         SecretPattern {
             regex: Regex::new(
                 r"(?:^|[^A-Za-z0-9_])(?P<secret>gh[pour]_[A-Za-z0-9]{36,}|ghs_[A-Za-z0-9._\-]{36,}|github_pat_[A-Za-z0-9_]{36,})",
@@ -442,6 +480,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             finding_kind: FindingKind::GenericCredential,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
+            reach: Reach::AnyHostText,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
             remediation: "Revoke the GitHub token and supply a new one on the deployed host from a secrets manager",

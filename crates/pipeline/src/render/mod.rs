@@ -1258,8 +1258,8 @@ mod tests {
                     .into(),
                 // A `.timer` has no ExecStart= or Environment=, so a
                 // secret in one realistically rides on Description=.
-                // Not a comment line: comment lines are exempt from
-                // scanning on every field, by design.
+                // Not a comment line: the keyed patterns skip comment
+                // lines on every field, by design.
                 timer_content:
                     "[Timer]\nOnCalendar=daily\nDescription=sync api_key=SENTINEL-GENTIMER-TIMER \
                      from https://u:SENTINEL-URL-GENTIMER-TIMER@m.example\n"

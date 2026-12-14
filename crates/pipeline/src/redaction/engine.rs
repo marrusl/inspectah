@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use crate::redaction::patterns::{
-    GENERIC_CREDENTIAL_PATTERN, PATTERNS, SECRET_GROUP, SecretPattern, is_credential_name,
+    GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SECRET_GROUP, SecretPattern, is_credential_name,
     scan_shadow, value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
@@ -920,9 +920,11 @@ fn eligible_match(
         return None;
     }
 
-    // Filter 1: skip matches on comment lines
+    // Filter 1: skip matches on comment lines, for a pattern that reads
+    // data lines only (`Reach::DataLines`). A vendor token is live on a
+    // comment line too, so its pattern reads them (`Reach::AnyHostText`).
     lines.advance(secret.start());
-    if lines.is_comment(whole.start(), markers) {
+    if pat.reach == Reach::DataLines && lines.is_comment(whole.start(), markers) {
         return None;
     }
 
@@ -6080,6 +6082,80 @@ baseurl = https://cdn.redhat.com
                 want.matches("REDACTED_").count(),
                 "{input:?}"
             );
+        }
+    }
+
+    /// A GitHub token on a comment line is redacted and reported at its
+    /// line, in each comment syntax the file's parser has: commenting a
+    /// token out does not revoke it. A keyed credential on a comment line
+    /// beside it stays exempt.
+    #[test]
+    fn test_github_tokens_on_comment_lines_are_redacted() {
+        const TOKEN: &str = "REDACTED_GENERICCREDENTIAL";
+        let ghp = format!("ghp_{}", "A".repeat(36));
+        let gho = format!("gho_{}", "b".repeat(36));
+        // (path, content, redacted content, finding lines)
+        let cases: Vec<(&str, String, String, Vec<i32>)> = vec![
+            (
+                "/etc/myapp/app.conf",
+                format!("[app]\n# github_pat = {ghp}\n"),
+                format!("[app]\n# github_pat = {TOKEN}_1\n"),
+                vec![2],
+            ),
+            // The marker is the pattern's boundary byte.
+            (
+                "/etc/myapp/app.conf",
+                format!("#{ghp}\n"),
+                format!("#{TOKEN}_1\n"),
+                vec![1],
+            ),
+            (
+                "/etc/php.ini",
+                format!("[gh]\nx = 1\n; github_pat = {ghp}\n"),
+                format!("[gh]\nx = 1\n; github_pat = {TOKEN}_1\n"),
+                vec![3],
+            ),
+            (
+                "/etc/systemd/system/agent.service",
+                format!("[Service]\n; Environment=GH_AUTH={gho}\n#Environment=GH_AUTH={ghp}\n"),
+                format!(
+                    "[Service]\n; Environment=GH_AUTH={TOKEN}_2\n#Environment=GH_AUTH={TOKEN}_1\n"
+                ),
+                vec![2, 3],
+            ),
+            (
+                "/etc/named.conf",
+                format!("options {{\n  // github {gho}\n}};\n"),
+                format!("options {{\n  // github {TOKEN}_1\n}};\n"),
+                vec![2],
+            ),
+            // The keyed pattern still skips the comment line; the token
+            // on it does not.
+            (
+                "/etc/myapp/app.conf",
+                format!("# password=example\n# auth: {ghp}\n"),
+                format!("# password=example\n# auth: {TOKEN}_1\n"),
+                vec![2],
+            ),
+        ];
+        for (path, input, want, lines) in &cases {
+            let (out, findings) = redact_payload(input, path).expect("a token is redacted");
+            assert_eq!(&out, want, "{path}: {input:?}");
+            let mut got: Vec<i32> = findings.iter().filter_map(|f| f.line).collect();
+            got.sort_unstable();
+            assert_eq!(&got, lines, "{path}: {input:?}");
+            assert!(
+                findings
+                    .iter()
+                    .all(|f| f.finding_kind == Some(FindingKind::GenericCredential)),
+                "{findings:?}"
+            );
+            let mut scanned: Vec<i32> = scan_content(input, path)
+                .iter()
+                .filter_map(|f| f.line)
+                .collect();
+            scanned.sort_unstable();
+            assert_eq!(&scanned, lines, "scan_content {path}: {input:?}");
         }
     }
 
