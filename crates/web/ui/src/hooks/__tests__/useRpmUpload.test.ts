@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useRpmUpload } from "../useRpmUpload";
+import { ApiError } from "../../api/types";
 
 // Mock fetch for POST /api/upload-rpm
 const mockFetch = vi.fn();
@@ -458,6 +459,28 @@ describe("useRpmUpload", () => {
       "Remove upload failed (409): only uploads can be removed; " +
         "nginx.x86_64 is cached from the host's dnf cache",
     );
+  });
+
+  // The page classifies a refusal by its status and body (the origin
+  // guard's 403 gets its own guidance), so the error keeps both as well as
+  // the message the upload dialogs show.
+  it("removeUpload keeps the refusal's status and body", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      statusText: "Forbidden",
+      json: async () => ({ error: "origin not allowed" }),
+    });
+    const { result } = renderHook(() => useRpmUpload());
+    const err = await result.current
+      .removeUpload("nginx.x86_64")
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({
+      status: 403,
+      body: { error: "origin not allowed" },
+      message: "Remove upload failed (403): origin not allowed",
+    });
   });
 
   it("falls back to the status line when the body is not JSON", async () => {

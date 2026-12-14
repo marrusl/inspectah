@@ -23,7 +23,10 @@ function fixture(name: string): unknown {
   return structuredClone(entry.default);
 }
 
-/** What the server answers each POST with: a status and a JSON body. */
+/**
+ * What the server answers each change with, a POST or a DELETE: a status
+ * and a JSON body. An RPM upload is the one change it accepts.
+ */
 let refusal: { status: number; body: { error: string } };
 
 /**
@@ -33,11 +36,12 @@ let refusal: { status: number; body: { error: string } };
  */
 let beforePostAnswer: (url: string) => Promise<void> = async () => {};
 
-function serve(layout = "repos") {
+/** Serve a recorded layout, with the view of `view` when it is another. */
+function serve(layout = "repos", view = layout) {
   const routes: Record<string, unknown> = {
     "/api/health": fixture(`${layout}.health`),
     "/api/groups": fixture(`${layout}.groups`),
-    "/api/view": fixture(`${layout}.view`),
+    "/api/view": fixture(`${view}.view`),
     "/api/snapshot/sections": [],
     "/api/viewed": { ids: [] },
     "/api/ops": [],
@@ -45,7 +49,18 @@ function serve(layout = "repos") {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "POST") {
+      if (url === "/api/upload-rpm" && init?.method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            uploaded: 1,
+            matched: "site-tool.x86_64",
+            status: "matched",
+          }),
+        };
+      }
+      if (init?.method === "POST" || init?.method === "DELETE") {
         await beforePostAnswer(url);
         return {
           ok: false,
@@ -188,5 +203,34 @@ describe("a refused change on a single host", () => {
     const alert = await screen.findByTestId("op-failure");
     expect(alert).toHaveTextContent(ORIGIN_REFUSED_TEXT);
     expect(screen.queryByText(/origin not allowed/)).toBeNull();
+  });
+
+  it("names the cause when the server refuses an uploaded RPM's removal for the page's origin", async () => {
+    serve("repos", "repos-excluded");
+    refusal = { status: 403, body: { error: "origin not allowed" } };
+    render(<App />);
+    await screen.findByRole("heading", { level: 2, name: "Packages" });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Upload RPM for site-tool.x86_64" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(dialog.querySelector('input[type="file"]')!, {
+      target: {
+        files: [
+          new File(["rpm"], "site-tool-1.0-1.el9.x86_64.rpm", {
+            type: "application/x-rpm",
+          }),
+        ],
+      },
+    });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Confirm upload" }));
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Done" }));
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Remove uploaded RPM for site-tool/ }),
+    );
+    const alert = await screen.findByTestId("op-failure");
+    expect(alert).toHaveTextContent(ORIGIN_REFUSED_TEXT);
+    expect(alert).not.toHaveTextContent("origin not allowed");
   });
 });

@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from "react";
 import type { RpmUploadRowState } from "../api/types";
+import { ApiError } from "../api/types";
 
 interface RepolessEntry {
   name: string;
@@ -95,9 +96,11 @@ function extractPackageName(filename: string): string | null {
  * own dnf cache. The status rides along in the message because one of
  * the reasons is the generic "internal error" and another is axum's
  * "failed to read stream" for a body over the route limit, neither of
- * which says anything on its own.
+ * which says anything on its own. The error is an `ApiError` that keeps
+ * the status and the body too, so the page can tell the origin guard's
+ * 403 from any other refusal and say what to do about it.
  */
-async function refusal(response: Response, what: string): Promise<Error> {
+async function refusal(response: Response, what: string): Promise<ApiError> {
   let reason = "";
   try {
     const body: unknown = await response.json();
@@ -114,9 +117,9 @@ async function refusal(response: Response, what: string): Promise<Error> {
     // The status line below is all there is, and losing the failure
     // entirely would be worse.
   }
-  return new Error(
-    `${what} (${response.status}): ${reason || response.statusText}`,
-  );
+  const err = new ApiError(response.status, { error: reason });
+  err.message = `${what} (${response.status}): ${reason || response.statusText}`;
+  return err;
 }
 
 export function useRpmUpload(): UseRpmUploadResult {
