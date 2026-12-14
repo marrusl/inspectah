@@ -31,11 +31,12 @@ const MEDIUM_CONFIDENCE: &str = "medium";
 /// `gem install name:1.0`.
 const PIP_VERSION_SEPARATOR: &str = "==";
 const GEM_VERSION_SEPARATOR: &str = ":";
-/// A venv's own tooling, not the application's dependencies: `python3 -m
-/// venv` seeds pip (and setuptools before Python 3.12), and `wheel` comes
-/// the same way from older virtualenv. The venv the image creates seeds
-/// its own, so pinning the host's would install old versions into it.
-const VENV_SEED_PACKAGES: [&str; 3] = ["pip", "setuptools", "wheel"];
+/// The venv tooling every new venv brings with it: `python3 -m venv` seeds
+/// pip on every Python, so pinning the host's would downgrade it. Only pip
+/// qualifies. setuptools is seeded only before Python 3.12 and wheel never
+/// by `venv`, so an app on RHEL 10 that uses either would lose it; they stay
+/// pinned like any other package.
+const VENV_SEED_PACKAGES: [&str; 1] = ["pip"];
 
 /// Runtime RPM package names checked for each ecosystem.
 const RUNTIME_PYTHON: &str = "python3";
@@ -336,7 +337,7 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         lines.push(format!("    && rm {requirements}"));
     } else if is_venv {
         // Medium confidence venv (no requirements.txt): commented out.
-        // The venv's own tooling is left out: the new venv seeds its own.
+        // The venv's pip is left out: the new venv seeds its own.
         let pkgs = pinned_package_list(
             item.packages.iter().filter(|p| {
                 !VENV_SEED_PACKAGES
@@ -1540,25 +1541,31 @@ mod tests {
         );
     }
 
-    /// The medium-confidence venv line leaves out the venv's own pip,
-    /// setuptools and wheel, in any case, as measured on RHEL 9.8: the
-    /// line pinned `pip==21.3.1 setuptools==53.0.0`. A venv holding only
-    /// its tooling gets the placeholder.
+    /// A venv with every package a venv tool may seed: pip, setuptools
+    /// and wheel, mixed with the app's own, as measured on RHEL 9.8 where
+    /// the line pinned `pip==21.3.1 setuptools==53.0.0`.
+    const SEEDED_VENV_PACKAGES: [(&str, &str); 5] = [
+        ("humanize", "4.13.0"),
+        ("PIP", "21.3.1"),
+        ("setuptools", "53.0.0"),
+        ("tabulate", "0.9.0"),
+        ("wheel", "0.37.1"),
+    ];
+
+    /// The medium-confidence venv line leaves out the venv's own pip, in
+    /// any case: every new venv seeds pip. setuptools and wheel stay
+    /// pinned, since a Python 3.12+ venv (RHEL 10) seeds pip alone. A venv
+    /// holding only pip gets the placeholder.
     #[test]
-    fn pip_venv_line_leaves_out_the_venvs_own_tooling() {
+    fn pip_venv_line_leaves_out_only_the_venvs_own_pip() {
         let cases = [
             (
-                vec![
-                    ("humanize", "4.13.0"),
-                    ("pip", "21.3.1"),
-                    ("setuptools", "53.0.0"),
-                    ("tabulate", "0.9.0"),
-                    ("Wheel", "0.37.1"),
-                ],
-                "#     && /opt/myapp/venv/bin/pip install humanize==4.13.0 tabulate==0.9.0",
+                SEEDED_VENV_PACKAGES.to_vec(),
+                "#     && /opt/myapp/venv/bin/pip install humanize==4.13.0 \
+                 setuptools==53.0.0 tabulate==0.9.0 wheel==0.37.1",
             ),
             (
-                vec![("pip", "21.3.1"), ("setuptools", "53.0.0")],
+                vec![("pip", "21.3.1")],
                 "#     && /opt/myapp/venv/bin/pip install <packages>",
             ),
         ];
