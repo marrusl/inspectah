@@ -1935,6 +1935,23 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
             key3_late,
             M::PrivateKeyFile,
         ),
+        // A WAL-mode key database: the log holds the key row the
+        // database does not, and goes with the database.
+        (
+            "/opt/certs/nssdb-wal/key4.db",
+            include_bytes!("../../core/testdata/keystores/wal/key4.db").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/nssdb-wal/key4.db-wal",
+            include_bytes!("../../core/testdata/keystores/wal/key4.db-wal").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/nssdb-wal/key4.db-shm",
+            include_bytes!("../../core/testdata/keystores/wal/key4.db-shm").to_vec(),
+            M::PrivateKeyFile,
+        ),
     ];
     let mut elf = b"\x7fELF\x02\x01\x01\x00".to_vec();
     elf.extend_from_slice(include_bytes!(
@@ -1976,6 +1993,22 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
         (
             "/opt/certs/app.db",
             include_bytes!("../../core/testdata/keystores/plain.db").to_vec(),
+        ),
+        (
+            "/opt/certs/nssdb-wal/cert9.db",
+            include_bytes!("../../core/testdata/keystores/wal/cert9.db").to_vec(),
+        ),
+        (
+            "/opt/certs/nssdb-wal/cert9.db-wal",
+            include_bytes!("../../core/testdata/keystores/wal/cert9.db-wal").to_vec(),
+        ),
+        (
+            "/opt/app/state/app.db",
+            include_bytes!("../../core/testdata/keystores/wal/app.db").to_vec(),
+        ),
+        (
+            "/opt/app/state/app.db-wal",
+            include_bytes!("../../core/testdata/keystores/wal/app.db-wal").to_vec(),
         ),
         (
             "/opt/certs/README.txt",

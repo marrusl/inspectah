@@ -168,6 +168,20 @@ fn is_line_terminator(c: char) -> bool {
     matches!(c, '\u{2028}' | '\u{2029}' | '\u{85}')
 }
 
+/// The suffixes SQLite gives the files beside a database in WAL mode: the
+/// write-ahead log and its shared-memory index.
+const SQLITE_COMPANION_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
+
+/// The database `path` is a companion file of by its name
+/// ([`SQLITE_COMPANION_SUFFIXES`]), or `None` when the name has no such
+/// suffix or nothing before it.
+fn sqlite_companion_main(path: &str) -> Option<&str> {
+    SQLITE_COMPANION_SUFFIXES
+        .iter()
+        .find_map(|suffix| path.strip_suffix(suffix))
+        .filter(|database| !database.is_empty() && !database.ends_with('/'))
+}
+
 /// Matches a path against a glob pattern.
 ///
 /// Patterns ending in `*` after a fixed stem match any path starting with
@@ -2482,10 +2496,15 @@ impl<'a> ScreenedExecutor<'a> {
     /// a copy under the payload's path would carry the member's content;
     /// then, for a regular file, the credential detectors over all of its
     /// bytes ([`payload_credential`], one streaming read to the end, in bounded
-    /// memory). The unmanaged walk asks it before recording an item, and
+    /// memory). An SQLite companion file ([`sqlite_companion_main`]) is
+    /// withheld as its database is: a write-ahead log holds rows written
+    /// since the last checkpoint, private keys in an NSS `key4.db`
+    /// included, but has its own header, so no detector reads it as the
+    /// database. The unmanaged walk asks it before recording an item, and
     /// the bundler asks it again before copying. An error is a file the
     /// check could not read to its end; it is not a classification, and
-    /// the caller decides what an unchecked file means.
+    /// the caller decides what an unchecked file means. A companion whose
+    /// database is missing is judged by its own bytes alone.
     pub fn screen_payload(&self, path: &str) -> io::Result<Screened> {
         let screened = match self.screen(path) {
             Screened::CarriableAlias(member) => {
@@ -2495,6 +2514,14 @@ impl<'a> ScreenedExecutor<'a> {
         };
         if matches!(screened, Screened::Withheld(_)) {
             return Ok(screened);
+        }
+        if let Some(database) = sqlite_companion_main(path) {
+            match self.screen_payload(database) {
+                Ok(Screened::Withheld(member)) => return Ok(Screened::Withheld(member)),
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
         }
         let file = Path::new(path);
         if !self.inner.file_metadata(file)?.is_regular() {

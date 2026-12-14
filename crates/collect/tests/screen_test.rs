@@ -685,6 +685,59 @@ fn an_sqlite_file_over_the_read_cap_is_not_streamed() {
     assert_eq!(streamed, 0, "the credential check read the file");
 }
 
+/// An SQLite write-ahead log or shared-memory file is withheld as its
+/// database is. The fixtures are real (`testdata/keystores/README`): the
+/// `key4.db-wal` holds the one private-key row its `key4.db` does not,
+/// and by its own bytes it is no credential, so only its database names
+/// it. A certificate database's and an ordinary database's companions
+/// ship, a companion beside no database is judged by its own bytes, and
+/// a database that cannot be checked leaves its companion unchecked.
+#[test]
+fn an_sqlite_companion_file_is_withheld_as_its_database() {
+    const KEY4: &[u8] = include_bytes!("../../core/testdata/keystores/wal/key4.db");
+    const KEY4_WAL: &[u8] = include_bytes!("../../core/testdata/keystores/wal/key4.db-wal");
+    const KEY4_SHM: &[u8] = include_bytes!("../../core/testdata/keystores/wal/key4.db-shm");
+    const CERT9: &[u8] = include_bytes!("../../core/testdata/keystores/wal/cert9.db");
+    const CERT9_WAL: &[u8] = include_bytes!("../../core/testdata/keystores/wal/cert9.db-wal");
+    const APP: &[u8] = include_bytes!("../../core/testdata/keystores/wal/app.db");
+    const APP_WAL: &[u8] = include_bytes!("../../core/testdata/keystores/wal/app.db-wal");
+    assert_eq!(
+        inspectah_core::machine_state::payload_credential(&mut &KEY4_WAL[..]).unwrap(),
+        None,
+        "the log alone is not recognized"
+    );
+    let exec = MockExecutor::new()
+        .with_file_bytes("/opt/nssdb/key4.db", KEY4)
+        .with_file_bytes("/opt/nssdb/key4.db-wal", KEY4_WAL)
+        .with_file_bytes("/opt/nssdb/key4.db-shm", KEY4_SHM)
+        .with_file_bytes("/opt/nssdb/cert9.db", CERT9)
+        .with_file_bytes("/opt/nssdb/cert9.db-wal", CERT9_WAL)
+        .with_file_bytes("/opt/app/app.db", APP)
+        .with_file_bytes("/opt/app/app.db-wal", APP_WAL)
+        .with_file_bytes("/opt/orphan/key4.db-wal", KEY4_WAL)
+        .with_file_bytes("/opt/locked/key4.db-wal", KEY4_WAL)
+        .with_file_error("/opt/locked/key4.db", std::io::ErrorKind::PermissionDenied);
+    let gate = ScreenedExecutor::new(&exec);
+    let key = Screened::Withheld(MachineStateMember::PrivateKeyFile);
+    let cases: &[(&str, Screened)] = &[
+        ("/opt/nssdb/key4.db", key),
+        ("/opt/nssdb/key4.db-wal", key),
+        ("/opt/nssdb/key4.db-shm", key),
+        ("/opt/nssdb/cert9.db", Screened::Ordinary),
+        ("/opt/nssdb/cert9.db-wal", Screened::Ordinary),
+        ("/opt/app/app.db", Screened::Ordinary),
+        ("/opt/app/app.db-wal", Screened::Ordinary),
+        ("/opt/orphan/key4.db-wal", Screened::Ordinary),
+    ];
+    for (path, want) in cases {
+        assert_eq!(gate.screen_payload(path).unwrap(), *want, "{path}");
+    }
+    let err = gate
+        .screen_payload("/opt/locked/key4.db-wal")
+        .expect_err("its database cannot be checked");
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+}
+
 /// Collect case 31, the collect half: a hard link in `/opt` to a private
 /// key is a withheld unmanaged row, in no `items` entry; its neighbour is
 /// an item.

@@ -68,5 +68,23 @@ Hand-built with Python's sqlite3:
 
 plain.db  an ordinary table whose one row holds the text nssPrivate
 
-Positives: every keystore, PuTTY key and key*.db file. Negatives:
-cert9.db, cert8.db, secmod.db, plain.db.
+Made by certutil, nss-tools 3.124.0-5.el10_0, on a scratch RHEL 10.2
+aarch64 guest on 2026-12-14, in WAL mode (wal/):
+
+wal/key4.db, wal/cert9.db  certutil -N --empty-password, then each set
+                           to PRAGMA journal_mode=WAL with Python's
+                           sqlite3 (SQLite 3.46.1), which then held a
+                           connection open with wal_autocheckpoint=0
+wal/key4.db-wal            written by certutil -S (one self-signed RSA
+                           2048 key and certificate) while that
+                           connection was open, and copied before any
+                           checkpoint: it holds the one nssPrivate row,
+                           and key4.db alone holds none
+wal/key4.db-shm            the shared-memory index beside it
+wal/cert9.db-wal           the certificate rows the same run wrote
+wal/app.db, wal/app.db-wal an ordinary WAL-mode database made with
+                           Python's sqlite3, one uncheckpointed row
+
+Positives: every keystore, PuTTY key and key*.db file, and
+wal/key4.db-wal and wal/key4.db-shm beside wal/key4.db. Negatives:
+cert9.db, cert8.db, secmod.db, plain.db, and the other wal/ files.
