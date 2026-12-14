@@ -138,6 +138,44 @@ pub fn kernel_args(cmdline: &str) -> Vec<KernelArg<'_>> {
     }
 }
 
+/// The byte the kernel's `isspace` also counts as whitespace (Latin-1
+/// no-break space). In UTF-8 it is a continuation byte (`à` is `C3 A0`),
+/// so the kernel splits an argument holding one inside a character, where
+/// [`kernel_args`] cannot.
+pub const KERNEL_LATIN1_SPACE: u8 = 0xa0;
+
+/// An argument that ends a line for [`reads_back_as`]: any plain word.
+const NEXT_ARG_PROBE: &str = "next";
+
+/// How a line that puts other arguments after it writes the argument
+/// `name` with `value` (`None` for a bare flag): `name` for a bare flag,
+/// else `name=value` when that reads back as itself beside another
+/// argument, else `name="value"`. `None` when neither does: a value with
+/// an odd number of `"` keeps the quote open to the end of any line, so
+/// it would take every argument after it into its value
+/// (`unwritable_kernel_argument`).
+pub fn canonical_spelling(name: &str, value: Option<&str>) -> Option<String> {
+    let candidates = match value {
+        None => vec![name.to_string()],
+        Some(value) => vec![format!("{name}={value}"), format!("{name}=\"{value}\"")],
+    };
+    candidates
+        .into_iter()
+        .find(|text| reads_back_as(text, name, value))
+}
+
+/// Whether the kernel reads `text`, followed by another argument, as one
+/// argument named `name` with `value`, and then that other argument.
+pub fn reads_back_as(text: &str, name: &str, value: Option<&str>) -> bool {
+    let line = format!("{text} {NEXT_ARG_PROBE}");
+    matches!(
+        kernel_args(&line).as_slice(),
+        [only, next] if only.name() == name
+            && only.value() == value
+            && next.raw() == NEXT_ARG_PROBE
+    )
+}
+
 /// The switch the last `name=` on `cmdline` sets, read as the kernel's
 /// `__setup` handler for `selinux=` reads it: the value is an unsigned
 /// number (`kstrtoul` with base 0, so `0x` hexadecimal and leading-zero
@@ -467,6 +505,37 @@ mod tests {
         ];
         for (cmdline, want) in cases {
             assert_eq!(boot_enforcing(cmdline), *want, "{cmdline:?}");
+        }
+    }
+
+    /// Each canonical spelling, followed by another word, reads back as
+    /// the same name and value; a value with an odd number of `"` has no
+    /// spelling.
+    #[test]
+    fn canonical_spelling_table() {
+        let cases: &[(&str, Option<&str>, Option<&str>)] = &[
+            ("nosmt", None, Some("nosmt")),
+            ("nosmt", Some(""), Some("nosmt=")),
+            ("hugepages", Some("1024"), Some("hugepages=1024")),
+            (
+                "dyndbg",
+                Some("file x.c +p"),
+                Some("dyndbg=\"file x.c +p\""),
+            ),
+            ("audit", Some("1"), Some("audit=1")),
+            ("opt", Some("a\"b"), None),
+        ];
+        for (name, value, want) in cases {
+            let got = canonical_spelling(name, *value);
+            assert_eq!(got.as_deref(), *want, "{name} {value:?}");
+            if let Some(text) = got {
+                let line = format!("{text} next");
+                let args = kernel_args(&line);
+                assert_eq!(args.len(), 2, "{line:?}");
+                assert_eq!(args[0].name(), *name, "{line:?}");
+                assert_eq!(args[0].value(), *value, "{line:?}");
+                assert_eq!(args[1].raw(), "next", "{line:?}");
+            }
         }
     }
 }

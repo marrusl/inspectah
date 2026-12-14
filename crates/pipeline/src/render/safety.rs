@@ -5,7 +5,9 @@ use std::sync::LazyLock;
 
 use super::comment::LINE_TERMINATORS;
 
-pub use inspectah_core::cmdline::{KernelArg, kernel_args, kernel_name_eq};
+pub use inspectah_core::cmdline::{
+    KERNEL_LATIN1_SPACE, KernelArg, canonical_spelling, kernel_args, kernel_name_eq, reads_back_as,
+};
 
 /// Regex matching characters that would change shell semantics if injected
 /// into a RUN command. The data comes from RPM databases / systemd on an
@@ -522,12 +524,9 @@ const KARGS_BOOTLOADER_NAMES: &[&str] = &[
 /// carried, owed or counted as unwritable.
 const KARGS_SELINUX_NAMES: &[&str] = &["selinux", "enforcing", "autorelabel"];
 
-/// An argument that ends a line for [`reads_back_as`]: any plain word.
-const NEXT_ARG_PROBE: &str = "next";
-
 /// How a line that puts other arguments after `arg` writes it: its own
 /// spelling when that reads back as itself beside another argument, else
-/// `name=value`, else `name="value"`. `None` when none does: a value with
+/// its [`canonical_spelling`]. `None` when none does: a value with
 /// an odd number of `"` keeps the quote open to the end of any line, so
 /// it would take every argument after it into its value
 /// (`unwritable_kernel_argument`). An unclosed quote at the end of a
@@ -536,28 +535,10 @@ const NEXT_ARG_PROBE: &str = "next";
 /// The fleet's merged line and the kargs.d file both use it: bootc
 /// appends each kargs.d entry to a line other arguments follow.
 pub fn standalone_spelling(arg: &KernelArg<'_>) -> Option<String> {
-    let canonical = match arg.value() {
-        None => vec![arg.name().to_string()],
-        Some(value) => vec![
-            format!("{}={value}", arg.name()),
-            format!("{}=\"{value}\"", arg.name()),
-        ],
-    };
-    std::iter::once(arg.raw().to_string())
-        .chain(canonical)
-        .find(|text| reads_back_as(text, arg))
-}
-
-/// Whether the kernel reads `text`, followed by another argument, as one
-/// argument with `arg`'s name and value, and then that other argument.
-fn reads_back_as(text: &str, arg: &KernelArg<'_>) -> bool {
-    let line = format!("{text} {NEXT_ARG_PROBE}");
-    matches!(
-        kernel_args(&line).as_slice(),
-        [only, next] if only.name() == arg.name()
-            && only.value() == arg.value()
-            && next.raw() == NEXT_ARG_PROBE
-    )
+    if reads_back_as(arg.raw(), arg.name(), arg.value()) {
+        return Some(arg.raw().to_string());
+    }
+    canonical_spelling(arg.name(), arg.value())
 }
 
 /// Returns true if `arg` names a parameter the boot loader, installer or
@@ -576,12 +557,6 @@ pub fn is_selinux_karg(arg: &KernelArg<'_>) -> bool {
         .iter()
         .any(|name| kernel_name_eq(arg.name(), name))
 }
-
-/// The byte the kernel's `isspace` also counts as whitespace (Latin-1
-/// no-break space). In UTF-8 it is a continuation byte (`à` is `C3 A0`),
-/// so the kernel splits an argument holding one inside a character, where
-/// [`kernel_args`] cannot.
-const KERNEL_LATIN1_SPACE: u8 = 0xa0;
 
 /// Extracts operator-defined kargs from a cmdline string, filtering out
 /// bootloader-managed ones, the SELinux ones ([`is_selinux_karg`]), any
