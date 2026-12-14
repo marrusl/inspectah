@@ -1312,12 +1312,13 @@ fn lone_unmanaged_symlink_gets_its_directory_and_own_target() {
                 containerfile.lines().any(|l| l == expected),
                 "{via}: no `{expected}` in:\n{containerfile}"
             );
+            // Its directory is staged; the `ln -sfn` line makes the link,
+            // and no link is staged under `unmanaged/`.
             let shipped = tree.join("unmanaged").join(&link[1..]);
-            assert_eq!(
-                std::fs::read_link(&shipped)
-                    .unwrap_or_else(|e| panic!("{via}: {link} ships as a link: {e}")),
-                std::path::Path::new(target),
-                "{via}"
+            assert!(shipped.parent().unwrap().is_dir(), "{via}: {link}");
+            assert!(
+                std::fs::symlink_metadata(&shipped).is_err(),
+                "{via}: {link} is staged as a link"
             );
         }
     }
@@ -1451,15 +1452,12 @@ fn credentialed_unmanaged_link_does_not_ship() {
 
     let scan_tarball = _packed.path().join("scan.tar.gz");
     for archive in [scan_tarball.as_path(), refine_tarball.as_path()] {
+        // No link is archived under `unmanaged/`, the credentialed one
+        // included; the control is carried by its `ln -sfn` line, above.
         let links = tarball_links(archive);
         assert!(
-            links.iter().any(|(_, t)| t == LONE_LINK_TARGET),
-            "{}: the control link is archived: {links:?}",
-            archive.display()
-        );
-        assert!(
-            !links.iter().any(|(_, t)| t.contains(CRED_LINK_SECRET)),
-            "{}: {links:?}",
+            links.is_empty(),
+            "{}: a link is archived: {links:?}",
             archive.display()
         );
     }

@@ -56,7 +56,7 @@ fn scanned(hostname: &str, files: &[(&str, Vec<u8>)]) -> Exported {
 }
 
 /// The scan tarball [`export`] packed for `host`.
-fn scan_tarball(host: &Exported) -> PathBuf {
+pub(crate) fn scan_tarball(host: &Exported) -> PathBuf {
     host._packed.path().join("scan.tar.gz")
 }
 
@@ -90,7 +90,7 @@ fn refined_excluding(mut host: Exported, path: &str, dir: &Path, name: &str) -> 
 
 /// `inspectah aggregate` over `tarballs`: its stderr and the unpacked
 /// aggregate tarball's root.
-fn aggregate(dir: &Path, tarballs: &[PathBuf]) -> (String, PathBuf) {
+pub(crate) fn aggregate(dir: &Path, tarballs: &[PathBuf]) -> (String, PathBuf) {
     let out = dir.join("aggregate.tar.gz");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_inspectah"))
         .arg("aggregate")
@@ -477,8 +477,28 @@ fn link_host(hostname: &str) -> Exported {
     export(&exec, root.path(), false)
 }
 
-/// An included link that wins its path is recreated in the aggregate
-/// tarball as the bundler recreates one: a link with its recorded target.
+/// How a fleet output tree carries [`LINK`], alone in its directory: its
+/// directory staged, no link staged under `unmanaged/`, no links archive,
+/// and an `ln -sfn` line with its recorded target.
+fn assert_lone_link_carried_by_ln(via: &str, root: &Path) {
+    let staged = shipped(root, LINK);
+    assert!(
+        staged.parent().unwrap().is_dir(),
+        "{via}: the link's directory is staged"
+    );
+    assert!(
+        std::fs::symlink_metadata(&staged).is_err(),
+        "{via}: no link is staged under unmanaged/"
+    );
+    assert!(!root.join("unmanaged-links.tar").exists(), "{via}");
+    let containerfile = std::fs::read_to_string(root.join("Containerfile")).unwrap();
+    let ln = format!("ln -sfn -- '{LINK_TARGET}' '{LINK}'");
+    assert!(containerfile.contains(&ln), "{via}:\n{containerfile}");
+}
+
+/// An included link that wins its path is carried in the aggregate
+/// tarball as the bundler carries one alone in its directory: an
+/// `ln -sfn` line with its recorded target.
 #[test]
 fn included_link_recreated_in_aggregate_tarball() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -492,10 +512,91 @@ fn included_link_recreated_in_aggregate_tarball() {
     assert_eq!(rows.len(), 1, "{rows:#?}");
     assert_eq!(rows[0].file_type, FileType::Symlink);
     assert!(rows[0].disposition.is_included(), "{rows:#?}\n{stderr}");
+    assert_lone_link_carried_by_ln("aggregate", &root);
+}
+
+/// A host named `hostname` with [`TOOL`] and [`COPY_OF_TOOL`], so the
+/// directory `COPY` of `/opt/app/bin/` carries the link at [`LINK`].
+pub(crate) fn carrying_host(hostname: &str) -> Exported {
+    let files = [(TOOL, binary(b'T')), (COPY_OF_TOOL, binary(b'C'))];
+    let mut host = SysctlHost::new()
+        .file("/etc/hostname", &format!("{hostname}\n"))
+        .link(LINK, LINK_TARGET)
+        .command(&format!("test -L {LINK}"), 0, "", "");
+    for (path, bytes) in &files {
+        host = host.command(
+            &format!("sha256sum {path}"),
+            0,
+            &format!("{}  {path}\n", sha256_hex(bytes)),
+            "",
+        );
+    }
+    let (exec, root) = host_with(host, &files);
+    let exported = export(&exec, root.path(), false);
+    drop(root);
+    exported
+}
+
+/// The aggregate tarball writes the links archive and its listing from
+/// the merged snapshot, and holds no link under `unmanaged/`.
+#[test]
+fn aggregate_tarball_carries_links() {
+    use inspectah_pipeline::render::links_tar::{UNMANAGED_LINKS_LIST, UNMANAGED_LINKS_TAR};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hosts = [carrying_host("host-a"), carrying_host("host-b")];
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+
+    let (stderr, root) = aggregate(dir.path(), &tarballs);
+
+    let snap = snapshot_of(&root);
+    let carried: Vec<(String, String)> =
+        inspectah_pipeline::render::unmanaged::carried_unmanaged_links(&snap)
+            .iter()
+            .map(|f| {
+                (
+                    f.path.trim_start_matches('/').to_owned(),
+                    f.link_target.clone(),
+                )
+            })
+            .collect();
     assert_eq!(
-        std::fs::read_link(shipped(&root, LINK)).expect("the link ships as a link"),
-        Path::new(LINK_TARGET)
+        carried,
+        vec![(LINK[1..].to_owned(), LINK_TARGET.to_owned())],
+        "{stderr}"
     );
+    let archive = std::fs::read(root.join(UNMANAGED_LINKS_TAR)).expect("the links archive");
+    let archived: Vec<(String, String)> = tar::Archive::new(&archive[..])
+        .entries()
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            assert_eq!(e.header().entry_type(), tar::EntryType::Symlink);
+            (
+                e.path().unwrap().display().to_string(),
+                e.link_name().unwrap().unwrap().display().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(archived, carried);
+    assert_eq!(
+        std::fs::read_to_string(root.join(UNMANAGED_LINKS_LIST)).expect("the listing"),
+        format!("{LINK} -> {LINK_TARGET}\n")
+    );
+    let mut aggregate = tar::Archive::new(flate2::read::GzDecoder::new(
+        std::fs::File::open(dir.path().join("aggregate.tar.gz")).unwrap(),
+    ));
+    let unmanaged_links: Vec<String> = aggregate
+        .entries()
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.header().entry_type() == tar::EntryType::Symlink)
+        .map(|e| e.path().unwrap().display().to_string())
+        .filter(|p| {
+            p.split_once('/')
+                .is_some_and(|(_, rest)| rest.starts_with("unmanaged/"))
+        })
+        .collect();
+    assert!(unmanaged_links.is_empty(), "{unmanaged_links:?}");
 }
 
 // ── Reading an input's payloads (Review focus 1) ─────────────────────
@@ -503,6 +604,7 @@ fn included_link_recreated_in_aggregate_tarball() {
 /// What one crafted tarball entry is.
 enum Kind<'a> {
     File(&'a [u8]),
+    Dir,
     Link(&'a str),
     HardLink(&'a str),
     Char,
@@ -529,6 +631,10 @@ fn crafted_tarball(path: &Path, entries: &[(&str, Kind<'_>)]) {
             Kind::File(bytes) => {
                 header.set_entry_type(tar::EntryType::Regular);
                 bytes
+            }
+            Kind::Dir => {
+                header.set_entry_type(tar::EntryType::Directory);
+                &[]
             }
             Kind::Link(target) => {
                 header.set_entry_type(tar::EntryType::Symlink);
@@ -642,8 +748,17 @@ fn fleet_payload_read_refuses_non_regular_and_escaping_entries() {
             none,
         ),
         (
+            // A link under `unmanaged/` is outside the link zones: the
+            // reader refuses the whole input.
             "symlink at the path",
             vec![(tool, Kind::Link("/etc/shadow")), (dotted, Kind::File(&y))],
+            false,
+            false,
+            refused,
+        ),
+        (
+            "directory at the path",
+            vec![(tool, Kind::Dir), (dotted, Kind::File(&y))],
             false,
             true,
             not_regular,
@@ -1140,8 +1255,8 @@ fn export_refuses_missing_or_mismatched_store_entry() {
     }
 }
 
-/// An included link that wins its path is recreated in refine's export of
-/// the fleet as the aggregate tarball recreates it.
+/// An included link that wins its path is carried in refine's export of
+/// the fleet as the aggregate tarball carries it.
 #[test]
 fn included_link_recreated_in_export() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1150,10 +1265,7 @@ fn included_link_recreated_in_export() {
     aggregate(dir.path(), &tarballs);
     let session = open_aggregate(dir.path());
     let export = export_of(&session, dir.path(), "refined-fleet");
-    assert_eq!(
-        std::fs::read_link(shipped(&export, LINK)).expect("the link ships as a link"),
-        Path::new(LINK_TARGET)
-    );
+    assert_lone_link_carried_by_ln("refine", &export);
 }
 
 /// Spec § 6.2: an included regular-file fleet entry with no key is an

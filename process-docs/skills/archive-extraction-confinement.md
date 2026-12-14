@@ -86,7 +86,8 @@ must not depend on how an entry was spelled:
 The writer on the other side, `stage_fleet_unmanaged`, does write
 snapshot paths, and uses the primitives in full: `confined_rel` on
 `unmanaged/<path>`, `create_confined_dir` for the parent, `create_new`
-on the leaf (or `symlink`, which never follows a final link), and the
+on the leaf (or, below a base link only, `symlink` under `base-links/`,
+which never follows a final link), and the
 store file checked with `symlink_metadata` and re-hashed before its bytes
 are copied. Its root is the aggregate's fresh render directory, or
 refine's export directory when refine exports a fleet.
@@ -95,16 +96,44 @@ refine's export directory when refine exports a fleet.
 (`crates/cli/tests/fleet_payload_store_test.rs`) are its cases, with a
 victim outside the store and a walk of the sandbox.
 
-## Symlink targets stay unrestricted for unmanaged files
+## Links: only `base-links/` holds link members
 
-The collector records an unmanaged symlink's target as `readlink` gives it, so a
-real target may be absolute or relative and may climb with `..`. Refusing absolute or `..` targets, as
-`TarballExtractor` does for `inspectah build`, would fail every export from a
-host with an unmanaged symlink. Do not apply that rule here. Targets are safe to
-leave alone because nothing in the extraction writes through a link, and the
-packer (`render/tarball.rs`) stores a link with `read_link` rather than following
-it. Unmanaged symlinks are kept, not skipped: the export tree must agree with its
-snapshot.
+No inspectah tarball holds a link under `unmanaged/`. The links a directory
+`COPY unmanaged/<dir>/` carries travel in `unmanaged-links.tar`, a regular
+member beside the Containerfile that `ADD unmanaged-links.tar /` unpacks
+inside the build (`render/links_tar.rs`, `carried_unmanaged_links`). A link
+no `COPY` carries is its `ln -sfn` line. The bundler and
+`stage_fleet_unmanaged` stage only a link's parent directory, so every
+directory a `COPY` makes keeps its planned mode, and refine's single-host
+export makes those parent directories itself, since no member names them.
+`LINK_ZONES` is `["base-links"]`, so every reader refuses a link under
+`unmanaged/` as `LinkOutsideZones`; a tarball written before the change is
+refused and must be re-scanned.
+
+**Why: podman on a Mac drops dangling links in the build context.**
+podman-remote reads the context over the machine's virtio-fs share, which
+leaves out a link whose target does not exist on the Mac, without an error.
+A directory `COPY` then builds an image missing the link. An unmanaged link
+usually points at a host path (`/usr/lib64/myapp`), so on a Mac most were
+dangling. The engine extracts an `ADD`ed tar itself, inside the machine, so
+no link crosses the share as a link; a probe that `ADD`ed a tar of dangling
+links kept every one. Do not go back to staging links for a `COPY`.
+
+**The archive must be deterministic and agree with the reader.** Every
+header field comes from the snapshot: GNU headers through `append_link`
+(long names and long targets get long-name and long-link records, which
+count as members toward the limits like any record), uid and gid 0 with
+empty user and group names (`ADD` keeps the header owner and ignores
+`--chown` for an extracted archive, buildah `add.go` and `copier`, so the
+header owner must be the owner `COPY` gives), mode `0o777`, mtime the
+link's own `provenance.last_modified`, entries sorted by path bytes.
+`links_tar_is_byte_identical` holds this.
+
+**Targets stay unrestricted.** A link's target is recorded as `readlink`
+gives it, absolute or relative, climbing with `..`; refusing those would
+fail every export from a host with a link below a base link. Nothing in the
+extraction writes through a link, and the packer (`render/tarball.rs`)
+stores a link with `read_link` rather than following it.
 
 ## The shared limits
 
@@ -233,7 +262,8 @@ walk of the sandbox outside the root is unchanged (catches files and directories
 created outside). Check containment before the error, so a failure reports the
 damage. Build traversal headers by writing the name field directly, since
 `Header::set_path` refuses `..`. Include positive cases (an absolute-target
-symlink survives intact, a `foo..bar` name extracts) to catch over-refusal. The
+symlink under `base-links/` survives intact, a `foo..bar` name extracts) to
+catch over-refusal. The
 cases live in `session.rs` under `export_write_confinement`, the fleet store's
 among them (`a_fleet_store_entry_the_aggregate_did_not_write_is_refused`).
 

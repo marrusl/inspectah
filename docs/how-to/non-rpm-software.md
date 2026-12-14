@@ -237,7 +237,12 @@ Regular files under `/opt` and `/usr/local` render as `COPY`
 directives. When a directory holds more than one regular file, the
 renderer emits one `COPY` for the whole directory; when it holds exactly
 one, the `COPY` names that file. A symlink under a directory that a
-`COPY` carries arrives with that `COPY`. Any other symlink renders as a
+`COPY` carries travels in `unmanaged-links.tar`, beside the
+Containerfile, which an `ADD` line unpacks after the `COPY` lines;
+`unmanaged-links.txt` lists those links, one `/<path> -> <target>` per
+line. The archive exists because a `COPY` drops a link whose target does
+not exist where the build reads its context, as with podman on a Mac.
+Any other symlink renders as a
 `RUN` line: it creates the link's directory with `mkdir -p`, then
 recreates the link with `ln -sfn`, which replaces a link already at that
 path rather than following it into the directory it points at. Either
@@ -252,12 +257,18 @@ host:
 COPY unmanaged/opt/legacy-app/requirements.txt /opt/legacy-app/requirements.txt
 COPY unmanaged/opt/myapp/ /opt/myapp/
 COPY unmanaged/usr/local/bin/ /usr/local/bin/
+# Symlinks below the directories copied above, kept with their
+# original targets. ADD unpacks the archive inside the build; a COPY
+# loses links whose targets do not exist on the build machine.
+# Listed in unmanaged-links.txt.
+ADD unmanaged-links.tar /
 ```
 
-*Sample output from a RHEL 9.8 test host. Command: `sudo inspectah scan
---include-unmanaged`. The host's symlinks, such as `/opt/myapp/lib` and
-the `pm2` and `tsc` links in `/usr/local/bin`, sit in those two copied
-directories, so their `COPY` lines carry them.* A link in a directory
+*Sample output from a RHEL 9.8 test host, with the links section the
+renderer now adds. Command: `sudo inspectah scan --include-unmanaged`.
+The host's symlinks, such as `/opt/myapp/lib` and the `pm2` and `tsc`
+links in `/usr/local/bin`, sit in those two copied directories, so the
+archive carries them.* A link in a directory
 no `COPY` carries renders as, for example:
 
 ```dockerfile

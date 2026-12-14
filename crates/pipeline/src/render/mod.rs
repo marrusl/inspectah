@@ -21,6 +21,7 @@ pub mod configtree;
 pub mod containerfile;
 pub mod fleet_notices;
 pub mod kickstart;
+pub mod links_tar;
 pub mod machine_state;
 pub mod md_literal;
 pub mod ownership;
@@ -186,6 +187,10 @@ pub fn render_all(
     let containerfile =
         containerfile::render_containerfile(snap, Some(&materialized_roots), Some(&group_ctx));
     std::fs::write(output_dir.join("Containerfile"), containerfile)?;
+
+    // 1b. unmanaged-links.tar and its listing, which the Containerfile's
+    //     unmanaged section ADDs, from the same snapshot.
+    links_tar::write_unmanaged_links(snap, output_dir)?;
 
     // 2. audit-report.html
     let html = report::render_report(snap, context);

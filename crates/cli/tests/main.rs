@@ -6,6 +6,8 @@
 //! builds or runs. `test_files_declared` fails when one is neither.
 //! `units_scan_test.rs` is the one file built as its own binary.
 
+#[path = "support/fake_podman.rs"]
+mod fake_podman;
 #[path = "support/sysctl_hosts.rs"]
 mod sysctl_hosts;
 #[path = "support/unit_hosts.rs"]
@@ -45,6 +47,7 @@ mod staging_cleanup_test;
 mod sysctl_scan_test;
 mod tmpfiles_owner_notice_test;
 mod unit_owner_evidence_test;
+mod unmanaged_links_test;
 mod unmanaged_redaction_test;
 mod users_password_export_test;
 mod warning_markdown_test;

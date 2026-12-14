@@ -46,10 +46,12 @@ mod manifest_parity {
     /// Required in both, compared byte for byte.
     const REQUIRED_FILES: [&str; 3] = ["Containerfile", "audit-report.md", "secrets-review.md"];
     /// Compared byte for byte when either side writes them.
-    const OPTIONAL_FILES: [&str; 3] = [
+    const OPTIONAL_FILES: [&str; 5] = [
         "inspectah-users.ks",
         "inspectah-users.toml",
         render::verify_base::VERIFY_BASE,
+        render::links_tar::UNMANAGED_LINKS_TAR,
+        render::links_tar::UNMANAGED_LINKS_LIST,
     ];
     /// Every member under each is compared byte for byte.
     const COMPARED_DIRS: [&str; 15] = [

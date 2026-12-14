@@ -3,6 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+#[cfg(unix)]
+use crate::fake_podman::fake_podman;
+
 /// The stderr line that names a kept build context.
 const KEPT_PREFIX: &str = "Build context kept at ";
 
@@ -27,20 +30,6 @@ fn build_tarball(dir: &Path) -> PathBuf {
     let tarball = dir.join("export.tar.gz");
     std::fs::write(&tarball, gz.finish().expect("gzip finishes")).expect("write the tarball");
     tarball
-}
-
-/// A `bin` directory under `dir` holding an executable `podman` script
-/// with the given body.
-#[cfg(unix)]
-fn fake_podman(dir: &Path, script: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).expect("create the bin directory");
-    let podman = bin.join("podman");
-    std::fs::write(&podman, script).expect("write the fake podman");
-    std::fs::set_permissions(&podman, std::fs::Permissions::from_mode(0o755))
-        .expect("make the fake podman executable");
-    bin
 }
 
 /// Runs `inspectah build` with `bin` first on PATH and HOME under `dir`,

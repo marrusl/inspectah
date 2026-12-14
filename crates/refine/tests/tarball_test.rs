@@ -653,7 +653,7 @@ fn a_symlinked_snapshot_is_refused_without_reading_it() {
 }
 
 #[test]
-fn an_unmanaged_symlink_elsewhere_in_the_archive_still_loads() {
+fn a_base_links_symlink_elsewhere_in_the_archive_still_loads() {
     let dir = tempdir().unwrap();
     let snap = make_test_snapshot(Some(RedactionState::FullyRedacted {
         redacted_by: "inspectah 0.8.0".into(),
@@ -669,7 +669,7 @@ fn an_unmanaged_symlink_elsewhere_in_the_archive_still_loads() {
                 "",
             ),
             (
-                "host/unmanaged/etc/alt",
+                "host/base-links/etc/alt",
                 tar::EntryType::Symlink,
                 b"",
                 "/etc/alternatives/x",

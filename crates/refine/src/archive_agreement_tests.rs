@@ -300,6 +300,17 @@ fn refusal_rows() -> Vec<(Case, Expect)> {
             ),
             outside_zones,
         ),
+        (
+            fixed(
+                "a link at T/unmanaged/opt/myapp/lib",
+                vec![
+                    top(),
+                    snapshot_member(),
+                    member("T/unmanaged/opt/myapp/lib", K::Link("/usr/lib64/myapp")),
+                ],
+            ),
+            outside_zones,
+        ),
     ];
     let base_link = || member("T/base-links/d", K::Link("/tmp/x"));
     let below_link = || file("T/base-links/d/f");
@@ -693,11 +704,10 @@ fn accepted_rows() -> Vec<(Case, Carried)> {
             member("T/base-links/opt/myapp/conf.bin", K::File(LINKED.to_vec())),
             member("T/base-links/b", K::Link("../../../x")),
             member("T/base-links/x", K::Link("/etc/y")),
-            member("T/unmanaged/opt/app/current", K::Link("/opt/app/v2")),
             member("T/unmanaged/opt/app/data.bin", K::File(PAYLOAD.to_vec())),
         ],
     );
-    // The top directory, the snapshot and seven members.
+    // The top directory, the snapshot and six members.
     carried.limits.members = 16;
     let mut rows = vec![
         (
@@ -714,7 +724,6 @@ fn accepted_rows() -> Vec<(Case, Carried)> {
                         Exported::Link("/usr/lib64/myapp"),
                     ),
                     ("base-links/opt/myapp/conf.bin", Exported::File(LINKED)),
-                    ("unmanaged/opt/app/current", Exported::Link("/opt/app/v2")),
                     ("unmanaged/opt/app/data.bin", Exported::File(PAYLOAD)),
                 ],
                 held: vec![LINKED, PAYLOAD],

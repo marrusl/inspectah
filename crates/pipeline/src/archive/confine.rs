@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(
             v.to_string(),
             "subscription/entitlement is a symbolic link; links are only accepted under \
-             unmanaged/ and base-links/"
+             base-links/"
         );
     }
 

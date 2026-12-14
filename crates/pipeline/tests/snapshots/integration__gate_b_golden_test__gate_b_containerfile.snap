@@ -172,6 +172,11 @@ RUN npm install -g -- @angular/cli @types/node pm2 typescript
 COPY unmanaged/opt/legacy-app/requirements.txt /opt/legacy-app/requirements.txt
 COPY unmanaged/opt/myapp/ /opt/myapp/
 COPY unmanaged/usr/local/bin/ /usr/local/bin/
+# Symlinks below the directories copied above, kept with their
+# original targets. ADD unpacks the archive inside the build; a COPY
+# loses links whose targets do not exist on the build machine.
+# Listed in unmanaged-links.txt.
+ADD unmanaged-links.tar /
 # === Container Workloads (3) ===
 COPY quadlet/ /etc/containers/systemd/
 

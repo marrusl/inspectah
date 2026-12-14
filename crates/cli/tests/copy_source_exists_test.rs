@@ -49,16 +49,19 @@ use inspectah_refine::session::RefineSession;
 
 // ── The invariant ────────────────────────────────────────────────────
 
-/// Every `COPY` source the Containerfile at `root/Containerfile` names,
-/// resolved against `root`. Commented-out lines are excluded: they are
-/// suggestions for the operator, not instructions the build runs.
+/// Every `COPY` and `ADD` source the Containerfile at `root/Containerfile`
+/// names, resolved against `root`. Commented-out lines are excluded: they
+/// are suggestions for the operator, not instructions the build runs.
 fn copy_sources(containerfile: &str) -> Vec<String> {
     let mut sources = Vec::new();
     for line in containerfile.lines() {
-        let Some(rest) = line.strip_prefix("COPY ") else {
+        let Some(rest) = line
+            .strip_prefix("COPY ")
+            .or_else(|| line.strip_prefix("ADD "))
+        else {
             continue;
         };
-        // `COPY [--flag]... <src>... <dest>`: everything but the
+        // `COPY [--flag]... <src>... <dest>`, and `ADD` alike: everything but the
         // destination is a source. The renderer quotes destinations, never
         // sources, but strip quotes from both so a future quoted source
         // does not read as a missing file with a literal quote in its name.
@@ -202,6 +205,10 @@ const NOT_IMAGE_CONTENT: &[(&str, &str)] = &[
     (
         "kickstart-suggestion.ks",
         "a suggestion for the operator to adapt, consumed by Anaconda if used at all",
+    ),
+    (
+        "unmanaged-links.txt",
+        "the operator's listing of unmanaged-links.tar, never installed",
     ),
 ];
 
@@ -1264,4 +1271,45 @@ fn an_excluded_quadlet_is_not_carried_back_as_configuration() {
     }
     assert_every_copy_source_exists(label, &root);
     assert_every_staged_file_is_copied(label, &root);
+}
+
+// ── Carried links ────────────────────────────────────────────────────
+
+/// A host whose directory `COPY` carries links: every `COPY` and `ADD`
+/// source exists in the scan, aggregate and refine export trees, and the
+/// links archive is carried by its `ADD`, so nothing is left orphaned.
+#[test]
+fn copy_and_add_sources_exist_where_links_are_carried() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (host, _root) = crate::unmanaged_links_test::scanned(true);
+    let export = crate::unmanaged_links_test::refine_export(&host, dir.path());
+    let refine_root = unpack(&export, &dir.path().join("refine"));
+
+    let fleet = [
+        crate::fleet_payload_store_test::carrying_host("host-a"),
+        crate::fleet_payload_store_test::carrying_host("host-b"),
+    ];
+    let tarballs: Vec<std::path::PathBuf> = fleet
+        .iter()
+        .map(crate::fleet_payload_store_test::scan_tarball)
+        .collect();
+    let fleet_dir = dir.path().join("fleet");
+    std::fs::create_dir_all(&fleet_dir).expect("mkdir");
+    let (_, aggregate_root) = crate::fleet_payload_store_test::aggregate(&fleet_dir, &tarballs);
+
+    for (via, root) in [
+        ("scan", host.scan_tree.path()),
+        ("refine", refine_root.as_path()),
+        ("aggregate", aggregate_root.as_path()),
+    ] {
+        let containerfile = std::fs::read_to_string(root.join("Containerfile")).unwrap();
+        assert!(
+            containerfile
+                .lines()
+                .any(|l| l == "ADD unmanaged-links.tar /"),
+            "{via}: the fixture carries links:\n{containerfile}"
+        );
+        assert_every_copy_source_exists(via, root);
+        assert_every_staged_file_is_copied(via, root);
+    }
 }

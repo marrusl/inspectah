@@ -1512,16 +1512,17 @@ const NOT_IMAGE_CONTENT: &[&str] = &[
     "inspectah-users.toml",
     "compose",
     "aggregate",
+    "unmanaged-links.txt",
 ];
 
 /// The reverse COPY guard over an export tarball: every staged file is
-/// carried into the image by some active `COPY`, or lives under a member
-/// that is not image content.
+/// carried into the image by some active `COPY` or `ADD`, or lives under a
+/// member that is not image content.
 fn assert_every_staged_file_is_copied(tarball: &Path) {
     let file = containerfile(tarball);
     let sources: Vec<String> = active_lines(&file)
         .into_iter()
-        .filter_map(|l| l.strip_prefix("COPY "))
+        .filter_map(|l| l.strip_prefix("COPY ").or_else(|| l.strip_prefix("ADD ")))
         .filter_map(|rest| {
             let args: Vec<&str> = rest
                 .split_whitespace()

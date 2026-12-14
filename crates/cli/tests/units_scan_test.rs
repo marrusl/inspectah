@@ -5978,10 +5978,11 @@ fn t38_snapshot() -> InspectionSnapshot {
 }
 
 /// A refine session over `snap`'s scan tarball with each of [`T38_FILES`]
-/// in its `unmanaged/` payload, at the normal spelling of its path, and
-/// [`T38_LINK`] as a link: what an imported tarball can hold. The session
-/// exports from that tarball, which lives as long as the returned
-/// directory.
+/// in its `unmanaged/` payload, at the normal spelling of its path: what
+/// an imported tarball can hold. [`T38_LINK`] is a snapshot row only: no
+/// tarball holds a link under `unmanaged/`, and every reader refuses one.
+/// The session exports from that tarball, which lives as long as the
+/// returned directory.
 fn t38_session(snap: &InspectionSnapshot) -> (RefineSession, tempfile::TempDir) {
     let tree = render_export(snap);
     for (path, content) in T38_FILES {
@@ -5993,12 +5994,6 @@ fn t38_session(snap: &InspectionSnapshot) -> (RefineSession, tempfile::TempDir) 
         std::fs::create_dir_all(at.parent().expect("a parent")).expect("mkdir");
         std::fs::write(&at, content).expect("the payload writes");
     }
-    let link = tree
-        .path()
-        .join("unmanaged")
-        .join(T38_LINK.trim_start_matches('/'));
-    std::fs::create_dir_all(link.parent().expect("a parent")).expect("mkdir");
-    std::os::unix::fs::symlink("/etc/systemd/system/x.service", &link).expect("the link");
     let packed = tempfile::tempdir().expect("tempdir");
     let tarball = packed.path().join("scan.tar.gz");
     inspectah_pipeline::render::tarball::create_tarball(

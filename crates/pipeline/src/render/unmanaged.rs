@@ -270,8 +270,10 @@ pub fn unmanaged_redaction_notice(snap: &InspectionSnapshot) -> Option<ExportWar
         .then(|| ExportWarning::notice(format!("{}; see secrets-review.md.", reasons.join("; "))))
 }
 
-/// Comment block that replaces `COPY` for `/srv` findings.
-fn var_srv_comment_lines(paths: &[&str]) -> Vec<String> {
+/// Comment block that replaces `COPY` for `/srv` findings. A link is
+/// named with its target: none is staged, so the note is where it is
+/// recorded.
+fn var_srv_comment_lines(files: &[&UnmanagedFile]) -> Vec<String> {
     let mut lines = vec![
         "#".into(),
         "# Not copied: /srv is a symlink to /var/srv on bootc images, so content".into(),
@@ -281,7 +283,17 @@ fn var_srv_comment_lines(paths: &[&str]) -> Vec<String> {
         "# strategy: restore it into /var/srv after deployment, or give it its".into(),
         "# own mount. The files are in this export under unmanaged/srv/.".into(),
     ];
-    lines.extend(paths.iter().map(|p| format!("#   {p}")));
+    lines.extend(files.iter().map(|f| {
+        if f.file_type == FileType::Symlink && !f.link_target.is_empty() {
+            format!(
+                "#   {} -> {}",
+                sanitize_for_comment(&f.path),
+                sanitize_for_comment(&f.link_target)
+            )
+        } else {
+            format!("#   {}", f.path)
+        }
+    }));
     lines
 }
 
@@ -441,6 +453,38 @@ pub(crate) fn link_directory_destinations(snap: &InspectionSnapshot) -> Vec<Stri
     dirs
 }
 
+/// The included links a directory `COPY unmanaged/<dir>/` line carries,
+/// its own directory's or an ancestor's ([`is_copied`]), each with a
+/// target. These travel in `unmanaged-links.tar`
+/// ([`super::links_tar::write_unmanaged_links`]), never as staged links:
+/// podman on a Mac reads the build context over a file share that drops
+/// a link whose target does not exist there. A link no `COPY` carries
+/// keeps its `ln -sfn` line, FIXME or comment. The section
+/// [`unmanaged_file_lines`] renders and the archive both read this, so
+/// they agree.
+pub fn carried_unmanaged_links(snap: &InspectionSnapshot) -> Vec<&UnmanagedFile> {
+    let Some(section) = &snap.unmanaged_files else {
+        return Vec::new();
+    };
+    let included = rendered_files(snap, section);
+    let copies = directory_copies(&included);
+    copies
+        .iter()
+        .flat_map(|copy| copy.symlinks.iter().copied())
+        .filter(|file| !file.link_target.is_empty() && is_copied(&copies, file))
+        .collect()
+}
+
+/// The Containerfile section that adds `unmanaged-links.tar`, rendered
+/// after every unmanaged `COPY` and `ln -sfn` line when a link is
+/// carried.
+const LINKS_SECTION: [&str; 4] = [
+    "# Symlinks below the directories copied above, kept with their",
+    "# original targets. ADD unpacks the archive inside the build; a COPY",
+    "# loses links whose targets do not exist on the build machine.",
+    "# Listed in unmanaged-links.txt.",
+];
+
 /// Render Containerfile lines for unmanaged files.
 ///
 /// Groups files by parent directory for readability.
@@ -548,7 +592,16 @@ pub fn unmanaged_file_lines(snap: &InspectionSnapshot) -> Vec<String> {
         }
     }
 
-    let var_srv = included_var_srv_paths(snap);
+    if !carried_unmanaged_links(snap).is_empty() {
+        lines.extend(LINKS_SECTION.iter().map(|l| l.to_string()));
+        lines.push(format!("ADD {} /", super::links_tar::UNMANAGED_LINKS_TAR));
+    }
+
+    let var_srv: Vec<&UnmanagedFile> = included
+        .iter()
+        .copied()
+        .filter(|f| UnmanagedDestination::of(&f.path) == UnmanagedDestination::VarSrv)
+        .collect();
     if !var_srv.is_empty() {
         lines.extend(var_srv_comment_lines(&var_srv));
     }
@@ -834,13 +887,16 @@ fn unchecked_finding(path: &str, reason: UncheckedPayload) -> RedactionFinding {
 /// so the snapshot, the audit report and `secrets-review.md` describe
 /// the copies this wrote.
 ///
-/// Symlinks are recreated as symlinks, not followed, so nothing outside
-/// the scan roots is copied through one. Unless the snapshot is raw, one
+/// Symlinks are never followed, so nothing outside the scan roots is
+/// copied through one. Only a link below a directory the base holds as a
+/// link is staged, as a link under `base-links/`; for any other link the
+/// bundler stages its parent directory and the links archive or an
+/// `ln -sfn` line makes the link itself. Unless the snapshot is raw, one
 /// whose target holds a credential is withheld instead
 /// ([`screen_link_target`]). A link the walk recorded no target for is
 /// read again here, and a target that read finds is screened the same way
-/// and then recorded in `snap`, so the Containerfile names the link this
-/// stages instead of asking for it to be recreated by hand.
+/// and then recorded in `snap`, so the Containerfile carries the link
+/// instead of asking for it to be recreated by hand.
 ///
 /// Every included regular file is first asked of the scan's read gate
 /// again, through the walk's own check
@@ -934,8 +990,7 @@ pub fn bundle_unmanaged_files(
         let dest = render_dir.join(payload_dirs[i]).join(rel_path);
         let source = host_root.join(rel_path);
         if item.file_type == FileType::Symlink {
-            // Recreate the link rather than following its target, from
-            // the recorded target when there is one.
+            // Never followed: the recorded target, when there is one.
             let target = if !item.link_target.is_empty() {
                 item.link_target.clone()
             } else {
@@ -955,14 +1010,19 @@ pub fn bundle_unmanaged_files(
             }
             // A target only the fallback read is recorded as a scanned one
             // is, so the snapshot, and the Containerfile rendered from it
-            // after this, describe the link staged here. The renderer's
+            // after this, describe the link the export carries. The renderer's
             // `ln` refusals then apply to it as to any recorded target.
             item.link_target.clone_from(&target);
+            // The parent is staged either way, so a directory `COPY`
+            // makes it with its planned mode. Only a link below a base
+            // link is staged as a link, under `base-links/`, where no
+            // `COPY` reads; under `unmanaged/` the links archive or an
+            // `ln -sfn` line makes it.
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent)
                     .with_context(|| format!("failed to create dir for {}", dest.display()))?;
             }
-            if !target.is_empty() {
+            if !target.is_empty() && payload_dirs[i] != UNMANAGED_DIR {
                 std::os::unix::fs::symlink(&target, &dest)
                     .with_context(|| format!("failed to recreate symlink {}", item.path))?;
             }
@@ -1052,8 +1112,9 @@ pub fn is_store_key(key: &str) -> bool {
 /// ([`unmanaged_file_withheld`], a key whose bytes no input held among
 /// them) is staged as the scan's bundler stages it: an offered row's bytes
 /// from `store/<key>`, their SHA-256 checked against the key before they
-/// are written, with the mode the ownership plan gives the path; a link
-/// recreated with its recorded target, never followed. In a fleet only a
+/// are written, with the mode the ownership plan gives the path; a link's
+/// parent directory, and the link itself with its recorded target only
+/// below a base link, never followed. In a fleet only a
 /// path's selected variant carries the include, so this is each included
 /// path's selected offered variant and each included winning link. A
 /// store file that is missing, is not a regular file or does not match
@@ -1116,7 +1177,11 @@ pub fn stage_fleet_unmanaged(
         let dest = parent.join(name);
 
         if is_link {
-            std::os::unix::fs::symlink(&item.link_target, &dest).map_err(io_error)?;
+            // As the bundler: the parent is staged, and only a link below
+            // a base link is staged as a link.
+            if payload_dir(snapshot, item) != UNMANAGED_DIR {
+                std::os::unix::fs::symlink(&item.link_target, &dest).map_err(io_error)?;
+            }
             continue;
         }
 
@@ -1426,7 +1491,7 @@ mod tests {
         for path in [
             "/srv/www/index.html",
             "/srv/www/app.css",
-            "/srv/www/current",
+            "/srv/www/current -> /srv/www/index.html",
         ] {
             assert!(
                 lines.iter().any(|l| l == &format!("#   {path}")),
@@ -1906,11 +1971,22 @@ mod tests {
             std::fs::read(unmanaged.join("opt/app/run")).expect("the control file is bundled"),
             CONTROL_BYTES
         );
-        assert_eq!(
-            std::fs::read_link(unmanaged.join("opt/app/current"))
-                .expect("the control symlink is bundled"),
-            std::path::Path::new("/opt/app/releases/1")
+        // The control link is no staged link: its directory is staged, and
+        // the Containerfile makes it.
+        assert!(
+            std::fs::symlink_metadata(unmanaged.join("opt/app/current")).is_err(),
+            "no link is staged under unmanaged/"
         );
+        let item = snap
+            .unmanaged_files
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|f| f.path == "/opt/app/current")
+            .unwrap();
+        assert_eq!(item.link_target, "/opt/app/releases/1");
+        assert_eq!(unmanaged_file_withheld(item), None);
     }
 
     /// A symlink whose target holds a URL credential is withheld, from
@@ -1964,10 +2040,9 @@ mod tests {
                 snap.redactions
             );
         }
-        assert_eq!(
-            std::fs::read_link(unmanaged.join(&CONTROL[1..])).expect("the control is bundled"),
-            std::path::Path::new("/usr/local/bin/run-tool")
-        );
+        // No link is staged under `unmanaged/`: the control is made by its
+        // `ln -sfn` line, asserted below.
+        assert!(std::fs::symlink_metadata(unmanaged.join(&CONTROL[1..])).is_err());
         let json = serde_json::to_string(&snap).unwrap();
         assert!(!json.contains(SECRET), "{json}");
         assert!(
@@ -1998,11 +2073,22 @@ mod tests {
         let render = tempfile::tempdir().expect("a render directory");
         bundle_unmanaged_files(&mut raw, render.path(), host_root.path(), &gate)
             .expect("bundling succeeds");
+        let item_target = |snap: &InspectionSnapshot, path: &str| {
+            snap.unmanaged_files
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|f| f.path == path)
+                .unwrap()
+                .link_target
+                .clone()
+        };
         for path in [RECORDED, FALLBACK] {
             assert_eq!(
-                std::fs::read_link(render.path().join("unmanaged").join(&path[1..]))
-                    .expect("a raw scan recreates the link"),
-                std::path::Path::new(TARGET)
+                item_target(&raw, path),
+                TARGET,
+                "a raw scan keeps the target"
             );
             assert_eq!(redaction_of(&raw, path), PayloadRedaction::Unchanged);
         }
@@ -2010,7 +2096,7 @@ mod tests {
 
     /// A link the walk recorded no target for, whose target the bundler
     /// reads from disk, is recorded with that target, so the snapshot and
-    /// the Containerfile describe the link the export stages: no "recreate
+    /// the Containerfile describe the link the export carries: no "recreate
     /// manually" advice for a link a directory `COPY` carries, and an `ln`
     /// line with the recovered target for one no `COPY` carries. The
     /// advice stays when nothing can be read, and a recovered target that
@@ -2024,7 +2110,7 @@ mod tests {
         const PEERS: &[(&str, &[u8])] = &[("/opt/app/a", b"a\n"), ("/opt/app/b", b"b\n")];
         // (case, the link's target on disk, whether two regular peers sit
         // beside it, the Containerfile lines naming the link, by prefix).
-        // The bundler stages and records the target on disk unless it
+        // The bundler records the target on disk unless it
         // holds the credential.
         let cases: Vec<(&str, Option<&str>, bool, &[&str])> = vec![
             (
@@ -2072,11 +2158,9 @@ mod tests {
             bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate)
                 .expect("bundling succeeds");
 
-            let staged = std::fs::read_link(render.path().join("unmanaged").join(&LINK[1..]))
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if staged != want_target {
-                wrong.push(format!("{name}: staged {staged:?}"));
+            // No link is staged under `unmanaged/`; its directory is.
+            if std::fs::symlink_metadata(render.path().join("unmanaged").join(&LINK[1..])).is_ok() {
+                wrong.push(format!("{name}: a link is staged"));
             }
             let recorded = snap.unmanaged_files.as_ref().unwrap().items.last().unwrap();
             let withheld = on_disk == Some(CREDENTIAL);
@@ -2773,6 +2857,414 @@ mod tests {
         assert!(!render.path().join("unmanaged").exists(), "nothing written");
         for item in &snap.unmanaged_files.as_ref().unwrap().items {
             assert_eq!(item.content_hash, "", "{}", item.path);
+        }
+    }
+
+    /// The section [`unmanaged_file_lines`] renders when a directory
+    /// `COPY` carries a link.
+    const LINKS_SECTION: [&str; 5] = [
+        "# Symlinks below the directories copied above, kept with their",
+        "# original targets. ADD unpacks the archive inside the build; a COPY",
+        "# loses links whose targets do not exist on the build machine.",
+        "# Listed in unmanaged-links.txt.",
+        "ADD unmanaged-links.tar /",
+    ];
+
+    /// `/opt/myapp`'s planned mode: neither 0755 nor a umask default.
+    const MYAPP_DIR_MODE: u16 = 0o750;
+    /// The planned mode of `/opt/myapp/bin`, which holds only a link.
+    const MYAPP_BIN_MODE: u16 = 0o710;
+
+    /// A link recorded with its own mtime.
+    fn link_at(path: &str, target: &str, mtime: u64) -> UnmanagedFile {
+        let mut file = link(path, target);
+        file.provenance.last_modified = mtime;
+        file
+    }
+
+    /// Record `path` as a directory at `bits`.
+    fn record_dir(snap: &mut InspectionSnapshot, path: &str, bits: u16) {
+        snap.ownership
+            .get_or_insert_with(OwnershipSection::default)
+            .paths
+            .insert(
+                Destination::new(path).expect("a destination"),
+                PathRecord::Directory {
+                    host: root_owned(bits),
+                    clamp: None,
+                },
+            );
+    }
+
+    /// Mark each of `dirs` as a directory the base image holds as a link.
+    fn base_links(snap: &mut InspectionSnapshot, dirs: &[&str]) {
+        use inspectah_core::baseline::{BasePath, BaselineData};
+        snap.baseline = Some(BaselineData {
+            image_digest: "sha256:test".into(),
+            packages: Default::default(),
+            extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: dirs
+                .iter()
+                .map(|dir| {
+                    (
+                        Destination::new(dir).unwrap(),
+                        BasePath::DirectoryLink {
+                            target: format!("/usr/share{dir}"),
+                        },
+                    )
+                })
+                .collect(),
+            installs_weak_deps: true,
+            locale: Default::default(),
+            selinux: Default::default(),
+        });
+    }
+
+    /// A host's `/opt/myapp`: two regular files, a dangling `lib` and a
+    /// link in the link-only `bin/`, which the directory `COPY` carries,
+    /// beside `/opt/other/current`, which no `COPY` carries, and a link
+    /// below `/opt/linked`, a directory the base holds as a link. Each
+    /// directory has a planned mode and each link its own mtime.
+    fn myapp_snapshot() -> InspectionSnapshot {
+        let mut snap = test_snapshot_with_unmanaged(vec![
+            payload("/opt/myapp/a.conf", FileType::DataFile),
+            payload("/opt/myapp/b.conf", FileType::DataFile),
+            link_at("/opt/myapp/lib", "/usr/lib64/myapp", 1_700_000_101),
+            link_at("/opt/myapp/bin/run", "../lib/run", 1_700_000_102),
+            payload("/opt/other/data", FileType::DataFile),
+            link_at("/opt/other/current", "v2", 1_700_000_103),
+            link_at("/opt/linked/l", "/etc/l", 1_700_000_104),
+        ]);
+        for path in ["/opt/myapp/a.conf", "/opt/myapp/b.conf", "/opt/other/data"] {
+            record_host(&mut snap, path, root_owned(0o644));
+        }
+        record_dir(&mut snap, "/opt/myapp", MYAPP_DIR_MODE);
+        record_dir(&mut snap, "/opt/myapp/bin", MYAPP_BIN_MODE);
+        base_links(&mut snap, &["/opt/linked"]);
+        snap
+    }
+
+    /// The section renders only when a directory `COPY` carries a link,
+    /// after every unmanaged `COPY` and `ln -sfn` line and before the
+    /// ownership section; a link no `COPY` carries keeps its `ln -sfn`
+    /// line; no unmanaged line takes `--chown`.
+    #[test]
+    fn links_section_renders_only_when_links_are_carried() {
+        let none = test_snapshot_with_unmanaged(vec![
+            payload("/opt/other/data", FileType::DataFile),
+            link("/opt/other/current", "v2"),
+        ]);
+        let containerfile = super::super::containerfile::render_containerfile(&none, None, None);
+        assert!(
+            !containerfile.contains("unmanaged-links"),
+            "no link is carried:\n{containerfile}"
+        );
+
+        let snap = myapp_snapshot();
+        let containerfile = super::super::containerfile::render_containerfile(&snap, None, None);
+        let lines: Vec<&str> = containerfile.lines().collect();
+        let starts: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i..].starts_with(&LINKS_SECTION))
+            .collect();
+        assert_eq!(starts.len(), 1, "one links section in:\n{containerfile}");
+        let start = starts[0];
+        let last_unmanaged = lines
+            .iter()
+            .rposition(|l| l.starts_with("COPY unmanaged/") || l.contains(" ln -sfn "))
+            .expect("unmanaged lines");
+        assert!(last_unmanaged < start, "{containerfile}");
+        if let Some(ownership) = lines.iter().position(|l| *l == "# === Ownership ===") {
+            assert!(start < ownership, "{containerfile}");
+        }
+        assert!(
+            lines.contains(&"RUN mkdir -p -- '/opt/other' && ln -sfn -- 'v2' '/opt/other/current'"),
+            "{containerfile}"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.contains("unmanaged") && l.contains("--chown")),
+            "{containerfile}"
+        );
+        let carried: Vec<&str> = carried_unmanaged_links(&snap)
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect();
+        assert!(!carried.contains(&"/opt/other/current"), "{carried:?}");
+    }
+
+    /// Which links [`carried_unmanaged_links`] holds: the ones a directory
+    /// `COPY` carries. Each case left out renders what it rendered before
+    /// the archive existed.
+    #[test]
+    fn carried_links_are_directory_copy_links() {
+        let file = |path: &str| payload(path, FileType::DataFile);
+        let withheld = UnmanagedFile {
+            payload_redaction: PayloadRedaction::LinkTargetCredential,
+            ..link("/opt/app/secret", "https://host.example/repo")
+        };
+        let excluded = UnmanagedFile {
+            disposition: Disposition::excluded(),
+            ..link("/opt/app/old", "v1")
+        };
+        // (case, items, base-link directories, carried paths, the lines
+        // naming a link no `COPY` carries)
+        type Case<'a> = (
+            &'a str,
+            Vec<UnmanagedFile>,
+            &'a [&'a str],
+            &'a [&'a str],
+            &'a [&'a str],
+        );
+        let cases: Vec<Case<'_>> = vec![
+            (
+                "a link in a directory COPY's directory",
+                vec![
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
+                    link("/opt/app/current", "v2"),
+                ],
+                &[],
+                &["/opt/app/current"],
+                &[],
+            ),
+            (
+                "a link in a link-only subdirectory",
+                vec![
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
+                    link("/opt/app/bin/run", "../run"),
+                ],
+                &[],
+                &["/opt/app/bin/run"],
+                &[],
+            ),
+            (
+                "a target holding a control character",
+                vec![
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
+                    link("/opt/app/cur", "v1\nv2"),
+                ],
+                &[],
+                &["/opt/app/cur"],
+                &[],
+            ),
+            (
+                "a link no COPY carries",
+                vec![file("/opt/app/a"), link("/opt/app/current", "v2")],
+                &[],
+                &[],
+                &["RUN mkdir -p -- '/opt/app' && ln -sfn -- 'v2' '/opt/app/current'"],
+            ),
+            (
+                "a link with no target",
+                vec![
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
+                    link("/opt/app/current", ""),
+                ],
+                &[],
+                &[],
+                &["# SYMLINK: /opt/app/current -> unknown (recreate manually)"],
+            ),
+            (
+                "a refused link no COPY carries",
+                vec![file("/opt/app/a"), link("/opt/app/current", "v1\nv2")],
+                &[],
+                &[],
+                &[
+                    "# FIXME: unmanaged symlink /opt/app/current -> v1\\nv2 not recreated: \
+                   the target holds a line break or control character",
+                ],
+            ),
+            (
+                "an excluded link",
+                vec![file("/opt/app/a"), file("/opt/app/b"), excluded],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "a withheld link",
+                vec![file("/opt/app/a"), file("/opt/app/b"), withheld],
+                &[],
+                &[],
+                &[],
+            ),
+            (
+                "a link staged under base-links/",
+                vec![
+                    file("/opt/linked/a"),
+                    file("/opt/linked/b"),
+                    link("/opt/linked/l", "/etc/l"),
+                    file("/opt/app/a"),
+                ],
+                &["/opt/linked"],
+                &[],
+                &[],
+            ),
+            (
+                "a link under /srv",
+                vec![
+                    file("/srv/www/a"),
+                    file("/srv/www/b"),
+                    link("/srv/www/current", "a"),
+                ],
+                &[],
+                &[],
+                &[],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (name, items, dirs, want_carried, want_lines) in cases {
+            let link_paths: Vec<String> = items
+                .iter()
+                .filter(|f| f.file_type == FileType::Symlink)
+                .map(|f| f.path.clone())
+                .collect();
+            let mut snap = test_snapshot_with_unmanaged(items);
+            if !dirs.is_empty() {
+                base_links(&mut snap, dirs);
+            }
+            let carried: Vec<&str> = carried_unmanaged_links(&snap)
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect();
+            if carried != want_carried {
+                wrong.push(format!("{name}: carried {carried:?}"));
+            }
+            let lines = unmanaged_file_lines(&snap);
+            let naming: Vec<&str> = lines
+                .iter()
+                .map(String::as_str)
+                .filter(|l| !l.starts_with("#   "))
+                .filter(|l| link_paths.iter().any(|p| l.contains(p.as_str())))
+                .collect();
+            if naming != want_lines {
+                wrong.push(format!("{name}: {naming:#?}"));
+            }
+            let section = lines.iter().any(|l| l.contains("unmanaged-links"));
+            if section != !want_carried.is_empty() {
+                wrong.push(format!("{name}: links section {section}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// An included `/srv` link is named in the `/var` note with its
+    /// target, both escaped.
+    #[test]
+    fn srv_link_is_named_with_its_target() {
+        const PATH: &str = "/srv/www/cur\u{1b}rent";
+        const TARGET: &str = "index\n.html";
+        let snap = test_snapshot_with_unmanaged(vec![
+            payload("/srv/www/index.html", FileType::DataFile),
+            link(PATH, TARGET),
+            payload("/opt/app/server", FileType::DataFile),
+        ]);
+        let lines = unmanaged_file_lines(&snap);
+        let want = format!(
+            "#   {} -> {}",
+            sanitize_for_comment(PATH),
+            sanitize_for_comment(TARGET)
+        );
+        assert!(want.contains("\\n") && want.contains("\\u{1b}"), "{want}");
+        assert!(lines.contains(&want), "{lines:#?}");
+        assert!(
+            lines.contains(&"#   /srv/www/index.html".to_string()),
+            "{lines:#?}"
+        );
+    }
+
+    /// Every symlink below `tree`, without following links.
+    fn symlinks_below(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
+        if !tree.exists() {
+            return Vec::new();
+        }
+        walkdir::WalkDir::new(tree)
+            .follow_links(false)
+            .into_iter()
+            .map(|e| e.expect("walk"))
+            .filter(|e| e.path_is_symlink())
+            .map(|e| e.path().to_path_buf())
+            .collect()
+    }
+
+    /// The mode of the directory at `path`.
+    fn dir_mode(path: &std::path::Path) -> u32 {
+        let meta =
+            std::fs::symlink_metadata(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert!(meta.is_dir(), "{} is a directory", path.display());
+        meta.permissions().mode() & 0o7777
+    }
+
+    /// Neither the bundler nor the fleet stager stages a link under
+    /// `unmanaged/`; both still stage each link's parent directory at its
+    /// planned mode, and a link below a base link under `base-links/`.
+    #[test]
+    fn no_writer_stages_an_unmanaged_link() {
+        use inspectah_core::machine_state::ScreenedExecutor;
+        let snap = myapp_snapshot();
+        let files: Vec<(&str, &[u8])> = vec![
+            ("/opt/myapp/a.conf", b"a = 1\n"),
+            ("/opt/myapp/b.conf", b"b = 2\n"),
+            ("/opt/other/data", b"data\n"),
+        ];
+        let (root, host) = bundle_host(&files);
+        let render = tempfile::tempdir().unwrap();
+        let mut bundled = snap.clone();
+        bundle_unmanaged_files(
+            &mut bundled,
+            render.path(),
+            root.path(),
+            &ScreenedExecutor::new(&host),
+        )
+        .expect("bundles");
+
+        // The fleet stager, over the links alone: no store is needed.
+        let mut links_only = snap.clone();
+        links_only
+            .unmanaged_files
+            .as_mut()
+            .unwrap()
+            .items
+            .retain(|f| f.file_type == FileType::Symlink);
+        let staged = tempfile::tempdir().unwrap();
+        stage_fleet_unmanaged(
+            &links_only,
+            &staged.path().join("no-store"),
+            staged.path(),
+            &VerifiedUploads::new(),
+        )
+        .expect("stages");
+
+        for (writer, out) in [("bundler", render.path()), ("fleet", staged.path())] {
+            let unmanaged = out.join(UNMANAGED_DIR);
+            assert_eq!(
+                symlinks_below(&unmanaged),
+                Vec::<std::path::PathBuf>::new(),
+                "{writer}"
+            );
+            assert_eq!(
+                dir_mode(&unmanaged.join("opt/myapp")),
+                u32::from(MYAPP_DIR_MODE),
+                "{writer}"
+            );
+            assert_eq!(
+                dir_mode(&unmanaged.join("opt/myapp/bin")),
+                u32::from(MYAPP_BIN_MODE),
+                "{writer}"
+            );
+            assert!(unmanaged.join("opt/other").is_dir(), "{writer}");
+            assert_eq!(
+                std::fs::read_link(out.join(BASE_LINKS_DIR).join("opt/linked/l"))
+                    .unwrap_or_else(|e| panic!("{writer}: the base-links link: {e}")),
+                std::path::Path::new("/etc/l"),
+                "{writer}"
+            );
         }
     }
 }

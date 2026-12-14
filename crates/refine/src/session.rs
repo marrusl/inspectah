@@ -10,7 +10,8 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::repo::{RepoId, SectionId};
 use inspectah_pipeline::archive::{
-    ArchiveLimits, Member, create_confined_dir, is_single_normal_component, read_archive,
+    ArchiveLimits, Member, confined_rel, create_confined_dir, is_single_normal_component,
+    read_archive,
 };
 use inspectah_pipeline::export_warning::{ExportWarning, sanitize_bounded};
 use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, STORE_FILE_MODE};
@@ -5258,6 +5259,37 @@ pub(crate) fn extract_payload_dirs_with_limits(
     // every payload is written, as the scan's bundler sets it. A fleet's
     // `unmanaged/` is staged, and its modes set, by `stage_fleet_unmanaged`.
     if !fleet {
+        // No tarball holds a link under `unmanaged/`, so each included
+        // link's parent directory is made here, as the bundler stages it:
+        // an untouched export holds the scan's directories, and a link
+        // the scan excluded gets the directory a scan that included it
+        // stages.
+        for link in snap
+            .unmanaged_files
+            .iter()
+            .flat_map(|s| &s.items)
+            .filter(|f| {
+                f.file_type == inspectah_core::types::nonrpm::FileType::Symlink
+                    && f.disposition.is_included()
+                    && unmanaged_file_withheld(f).is_none()
+                    && payload_dir(snap, f) == UNMANAGED_DIR
+            })
+        {
+            let rel = format!("{UNMANAGED_DIR}/{}", link.path.trim_start_matches('/'));
+            let shown = sanitize_path_for_log(&link.path);
+            let rel = confined_rel(&rel).map_err(|v| {
+                RefineError::UntrustedSnapshot(format!(
+                    "the unmanaged link {shown} cannot be staged: {}",
+                    sanitize_path_for_log(&v.to_string())
+                ))
+            })?;
+            create_confined_dir(out, rel.parent()).map_err(|e| {
+                RefineError::TarballError(format!(
+                    "stage the directory of {shown}: {}",
+                    sanitize_path_for_log(&e.to_string())
+                ))
+            })?;
+        }
         let directory_modes =
             inspectah_pipeline::render::configtree::DirectoryModes::of(snap, verified);
         for tree in [UNMANAGED_DIR, BASE_LINKS_DIR] {
@@ -5868,6 +5900,8 @@ pub(crate) fn render_refine_export_with_limits(
         inspectah_pipeline::render::verify_base::VERIFY_BASE,
         inspectah_pipeline::render::sysusers::SYSUSERS_DIR,
         inspectah_pipeline::render::configtree::BASE_LINKS_DIR,
+        inspectah_pipeline::render::links_tar::UNMANAGED_LINKS_TAR,
+        inspectah_pipeline::render::links_tar::UNMANAGED_LINKS_LIST,
     ]
     .iter()
     .copied()
@@ -5912,6 +5946,12 @@ pub(crate) fn render_refine_export_with_limits(
         render_containerfile(snap, Some(&materialized_roots), Some(&ctx))
     };
     std::fs::write(out.join("Containerfile"), containerfile)?;
+
+    // 3b. unmanaged-links.tar and its listing, which the Containerfile's
+    //     unmanaged section ADDs, from the projected snapshot it renders
+    //     from, so an include or exclude in refine changes all three.
+    inspectah_pipeline::render::links_tar::write_unmanaged_links(snap, out)
+        .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
     // 4. audit-report.md
     let audit = inspectah_pipeline::render::audit::render_audit(snap, &ctx.verified_uploads);
@@ -10967,22 +11007,18 @@ mod tests {
             }
         }
 
+        /// No tarball holds a link under `unmanaged/`: the links archive
+        /// beside the Containerfile carries them. A source tarball that
+        /// holds one, as a scan written before that change does, is
+        /// refused, naming the member and the link rule. A link under
+        /// `base-links/` is accepted (the agreement table's accepted row).
         #[test]
-        fn real_unmanaged_symlinks_survive_with_their_absolute_targets() {
-            // The collector records link targets as `readlink` gives them,
-            // so a real one is often absolute. It is kept, inert, not refused.
+        fn an_unmanaged_link_member_is_refused() {
             let s = Sandbox::new();
+            let before = s.outside();
             let result = s.extract(
+                &["/opt/app/bin/run", "/opt/app/current"],
                 &[
-                    "/opt/app/bin/run",
-                    "/opt/app/etc/app.conf",
-                    "/opt/app/current",
-                ],
-                &[
-                    ("unmanaged/", tar::EntryType::Directory, ""),
-                    ("unmanaged/opt/", tar::EntryType::Directory, ""),
-                    ("unmanaged/opt/app/", tar::EntryType::Directory, ""),
-                    ("unmanaged/opt/app/bin/", tar::EntryType::Directory, ""),
                     (
                         "unmanaged/opt/app/bin/run",
                         tar::EntryType::Regular,
@@ -10993,27 +11029,20 @@ mod tests {
                         tar::EntryType::Symlink,
                         "/opt/app/lib/tool-1.2",
                     ),
-                    ("unmanaged/opt/app/etc/", tar::EntryType::Directory, ""),
-                    (
-                        "unmanaged/opt/app/etc/app.conf",
-                        tar::EntryType::Regular,
-                        "key=value\n",
-                    ),
                 ],
             );
-            result.expect("a real export extracts");
-            let app = s.out().join("unmanaged/opt/app");
-            let link = std::fs::symlink_metadata(app.join("current")).unwrap();
-            assert!(link.file_type().is_symlink());
-            assert_eq!(
-                std::fs::read_link(app.join("current")).unwrap(),
-                Path::new("/opt/app/lib/tool-1.2")
-            );
-            assert_eq!(std::fs::read(app.join("bin/run")).unwrap(), b"#!/bin/sh\n");
-            assert_eq!(
-                std::fs::read(app.join("etc/app.conf")).unwrap(),
-                b"key=value\n"
-            );
+            s.assert_contained(&before, "an unmanaged link");
+            match result {
+                Err(RefineError::ArchiveSafety(msg)) => {
+                    assert!(msg.contains("unmanaged/opt/app/current"), "{msg}");
+                    assert!(
+                        msg.contains("links are only accepted under base-links/"),
+                        "{msg}"
+                    );
+                }
+                other => panic!("expected ArchiveSafety, got: {other:?}"),
+            }
+            assert!(std::fs::symlink_metadata(s.out().join("unmanaged/opt/app/current")).is_err());
         }
 
         #[test]
@@ -11285,6 +11314,258 @@ mod export_pack_limits {
             matches!(result, Err(RefineError::TarballError(_))),
             "{result:?}"
         );
+    }
+}
+
+/// Refine's export writes the links archive and its listing from its
+/// projected snapshot, as it renders the Containerfile from it.
+#[cfg(test)]
+mod export_links {
+    use super::*;
+    use inspectah_core::types::account_name::AccountName;
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+    use inspectah_core::types::ownership::{
+        AccountRef, Mode, Ownership, OwnershipSection, PathRecord,
+    };
+    use inspectah_pipeline::render::links_tar::{UNMANAGED_LINKS_LIST, UNMANAGED_LINKS_TAR};
+    use std::os::unix::fs::PermissionsExt;
+
+    const FILES: [(&str, &[u8]); 2] = [("/opt/app/a", b"a = 1\n"), ("/opt/app/b", b"b = 2\n")];
+    const CURRENT: &str = "/opt/app/current";
+    const RUN: &str = "/opt/app/bin/run";
+    /// Excluded at scan, alone in its directory.
+    const OLD: &str = "/opt/app/legacy/old";
+    const APP_MODE: u16 = 0o750;
+    const LEGACY_MODE: u16 = 0o710;
+
+    fn root_owned(bits: u16) -> Ownership {
+        let root = AccountRef::Named {
+            name: AccountName::parse("root").unwrap(),
+            id: 0,
+        };
+        Ownership::Recorded {
+            owner: root.clone(),
+            group: root,
+            mode: Mode::new(bits).unwrap(),
+        }
+    }
+
+    fn link(path: &str, target: &str, mtime: u64, included: bool) -> UnmanagedFile {
+        let mut item = UnmanagedFile {
+            path: path.into(),
+            file_type: FileType::Symlink,
+            link_target: target.into(),
+            disposition: if included {
+                Disposition::included()
+            } else {
+                Disposition::excluded()
+            },
+            ..Default::default()
+        };
+        item.provenance.last_modified = mtime;
+        item
+    }
+
+    /// `/opt/app`'s two files and two links a directory `COPY` carries,
+    /// and a link the scan excluded, scanned, bundled and packed as
+    /// `inspectah scan` writes it.
+    fn scan_tarball(dir: &Path) -> PathBuf {
+        use inspectah_collect::executor::mock::MockExecutor;
+        let mut items: Vec<UnmanagedFile> = FILES
+            .iter()
+            .map(|(path, _)| UnmanagedFile {
+                path: (*path).into(),
+                file_type: FileType::DataFile,
+                disposition: Disposition::included(),
+                ..Default::default()
+            })
+            .collect();
+        items.push(link(CURRENT, "v2", 1_700_000_101, true));
+        items.push(link(RUN, "../run", 1_700_000_102, true));
+        items.push(link(OLD, "/usr/lib64/old", 1_700_000_103, false));
+        let mut ownership = OwnershipSection::default();
+        for (path, record) in [
+            (
+                "/opt/app",
+                PathRecord::Directory {
+                    host: root_owned(APP_MODE),
+                    clamp: None,
+                },
+            ),
+            (
+                "/opt/app/legacy",
+                PathRecord::Directory {
+                    host: root_owned(LEGACY_MODE),
+                    clamp: None,
+                },
+            ),
+        ]
+        .into_iter()
+        .chain(FILES.iter().map(|(path, _)| {
+            (
+                *path,
+                PathRecord::File {
+                    host: root_owned(0o644),
+                    clamp: None,
+                },
+            )
+        })) {
+            ownership
+                .paths
+                .insert(Destination::new(path).unwrap(), record);
+        }
+        let mut snap = InspectionSnapshot {
+            unmanaged_files: Some(UnmanagedFileSection {
+                items,
+                ..Default::default()
+            }),
+            ownership: Some(ownership),
+            ..InspectionSnapshot::new()
+        };
+        let host_root = dir.join("host");
+        let mut host = MockExecutor::new();
+        for (path, bytes) in FILES {
+            let on_disk = host_root.join(&path[1..]);
+            std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+            std::fs::write(&on_disk, bytes).unwrap();
+            host = host.with_file_bytes(path, bytes);
+        }
+        let tree = dir.join("scan");
+        inspectah_pipeline::render::unmanaged::bundle_unmanaged_files(
+            &mut snap,
+            &tree,
+            &host_root,
+            &inspectah_core::machine_state::ScreenedExecutor::new(&host),
+        )
+        .unwrap();
+        inspectah_pipeline::render::render_all(
+            &snap,
+            &inspectah_core::traits::renderer::RenderContext { target: None },
+            &tree,
+        )
+        .unwrap();
+        let tarball = dir.join("scan.tar.gz");
+        inspectah_pipeline::render::tarball::create_tarball(
+            &tree,
+            &tarball,
+            "scan",
+            &ArchiveLimits::SCAN,
+        )
+        .unwrap();
+        tarball
+    }
+
+    /// The export of the scan at `scan` after `ops`, unpacked under `dir`.
+    fn export_after(scan: &Path, dir: &Path, name: &str, ops: &[(&str, bool)]) -> PathBuf {
+        let mut session = crate::tarball::from_tarball(scan).unwrap();
+        session.set_tarball_path(scan.to_path_buf());
+        for (path, include) in ops {
+            session
+                .apply(crate::types::RefinementOp::SetInclude {
+                    item_id: crate::types::ItemId::UnmanagedFile {
+                        path: (*path).into(),
+                    },
+                    include: *include,
+                    acknowledged: true,
+                })
+                .unwrap_or_else(|e| panic!("{name}: {path}: {e:?}"));
+        }
+        let tarball = dir.join(format!("{name}.tar.gz"));
+        session
+            .export_plan(session.generation())
+            .unwrap()
+            .render(&tarball)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let unpacked = dir.join(name);
+        tar::Archive::new(flate2::read::GzDecoder::new(
+            std::fs::File::open(&tarball).unwrap(),
+        ))
+        .unpack(&unpacked)
+        .unwrap();
+        unpacked.join(name)
+    }
+
+    /// The links archive's paths, or `None` when there is none.
+    fn archived(root: &Path) -> Option<Vec<String>> {
+        let file = std::fs::File::open(root.join(UNMANAGED_LINKS_TAR)).ok()?;
+        Some(
+            tar::Archive::new(file)
+                .entries()
+                .unwrap()
+                .map(|e| {
+                    let e = e.unwrap();
+                    assert_eq!(e.header().entry_type(), tar::EntryType::Symlink);
+                    format!("/{}", e.path().unwrap().display())
+                })
+                .collect(),
+        )
+    }
+
+    /// The paths `unmanaged-links.txt` lists, or `None` when there is none.
+    fn listed(root: &Path) -> Option<Vec<String>> {
+        let list = std::fs::read_to_string(root.join(UNMANAGED_LINKS_LIST)).ok()?;
+        Some(
+            list.lines()
+                .map(|l| l.split(" -> ").next().unwrap().to_owned())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn refine_export_reflects_link_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let scan = scan_tarball(dir.path());
+        let both = Some(vec![RUN.to_owned(), CURRENT.to_owned()]);
+        // (case, ops, the archived and listed paths)
+        type Case<'a> = (&'a str, Vec<(&'a str, bool)>, Option<Vec<String>>);
+        let cases: Vec<Case<'_>> = vec![
+            ("untouched", vec![], both.clone()),
+            (
+                "one excluded",
+                vec![(CURRENT, false)],
+                Some(vec![RUN.to_owned()]),
+            ),
+            ("both excluded", vec![(CURRENT, false), (RUN, false)], None),
+            (
+                "the scan's exclusion included",
+                vec![(OLD, true)],
+                Some(vec![RUN.to_owned(), CURRENT.to_owned(), OLD.to_owned()]),
+            ),
+            ("a sibling file excluded", vec![(FILES[1].0, false)], None),
+        ];
+        for (name, ops, want) in cases {
+            let root = export_after(&scan, dir.path(), name, &ops);
+            assert_eq!(archived(&root), want, "{name}: the archive");
+            assert_eq!(listed(&root), want, "{name}: the listing");
+            let containerfile = std::fs::read_to_string(root.join("Containerfile")).unwrap();
+            assert_eq!(
+                containerfile.contains("ADD unmanaged-links.tar /"),
+                want.is_some(),
+                "{name}:\n{containerfile}"
+            );
+            if name == "a sibling file excluded" {
+                for (path, target) in [(CURRENT, "v2"), (RUN, "../run")] {
+                    let dir = Path::new(path).parent().unwrap().display().to_string();
+                    let line = format!("RUN mkdir -p -- '{dir}' && ln -sfn -- '{target}' '{path}'");
+                    assert!(
+                        containerfile.contains(&line),
+                        "{name}: {line}\n{containerfile}"
+                    );
+                }
+            }
+            if name == "the scan's exclusion included" {
+                let legacy = root.join("unmanaged/opt/app/legacy");
+                let meta = std::fs::symlink_metadata(&legacy)
+                    .unwrap_or_else(|e| panic!("{name}: {}: {e}", legacy.display()));
+                assert!(meta.is_dir(), "{name}");
+                assert_eq!(
+                    meta.permissions().mode() & 0o7777,
+                    u32::from(LEGACY_MODE),
+                    "{name}"
+                );
+            }
+        }
     }
 }
 

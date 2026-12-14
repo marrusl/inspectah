@@ -169,7 +169,7 @@ fn top_directory_rule() {
 #[test]
 fn link_zones() {
     let dir = tempfile::tempdir().unwrap();
-    let links: [(&str, &str); 6] = [
+    let links: [(&str, &str); 4] = [
         (
             "T/base-links/usr/local/bin/pm2",
             "../lib/node_modules/pm2/bin/pm2",
@@ -177,9 +177,6 @@ fn link_zones() {
         ("T/base-links/opt/myapp/lib", "/usr/lib64/myapp"),
         ("T/base-links/x", "/etc/y"),
         ("T/base-links/b", "../../../x"),
-        // Until the links tar change narrows the zones to `base-links/`.
-        ("T/unmanaged/opt/myapp/lib", "/usr/lib64/myapp"),
-        ("T/unmanaged/a", "../../../../../etc/passwd"),
     ];
     let members: Vec<(&str, K)> = links.iter().map(|(p, t)| (*p, K::Link(t))).collect();
     let tarball = scan(dir.path(), &members);
@@ -204,6 +201,9 @@ fn link_outside_zones_is_refused() {
         "T/repoless-packages/a.rpm",
         "T/aggregate/unmanaged/0123abcd",
         "T/base-links",
+        // `unmanaged/` holds no link: the links tar carries them.
+        "T/unmanaged/opt/myapp/lib",
+        "T/unmanaged/a",
     ];
     for name in names {
         for target in ["inside", "/etc/shadow"] {

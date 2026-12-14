@@ -56,12 +56,12 @@ pub const SNAPSHOT_NAME: &str = "inspection-snapshot.json";
 
 /// The directories, below the top directory, that may hold link members.
 ///
-/// `unmanaged/` is here only while the scan, the aggregate command and
-/// refine's export still stage links under it; the links tar change
-/// removes it.
-pub const LINK_ZONES: &[&str] = &["unmanaged", "base-links"];
+/// `unmanaged/` is not one: the links a directory `COPY unmanaged/...`
+/// carried travel in `unmanaged-links.tar`, a regular member the renderer
+/// writes beside the Containerfile, so no writer stages a link there.
+pub const LINK_ZONES: &[&str] = &["base-links"];
 
-/// The link zones as a refusal names them: `unmanaged/ and base-links/`.
+/// The link zones as a refusal names them: `base-links/`.
 pub(crate) fn link_zones_text() -> String {
     let zones: Vec<String> = LINK_ZONES.iter().map(|z| format!("{z}/")).collect();
     match zones.split_last() {
