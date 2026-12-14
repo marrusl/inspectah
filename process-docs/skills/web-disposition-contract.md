@@ -571,20 +571,28 @@ an operator sees them.
 - `DiffDrawer`'s title names the base (the selected version) first with
   `-` and the target with `+`, the signs its hunks use.
 - The view sends `stats` per section id, counted with core's `bucket`,
-  and two lists beside the sections: `fcontext_rules` (one `rule` per
+  and one list beside the sections: `fcontext_rules` (one `rule` per
   file-context key with its `item_id`, values, disposition, level,
   advisories and prevalence; an `unparsed` line with its raw text and the
-  `hosts` the merge keeps for it, and no id) and `kernel_arguments`
-  (read-only, each value with its hosts and `winner`, advisories from
-  `ArgumentTally::advisories`). A rule's id is `ItemId::FcontextRule {
+  `hosts` the merge keeps for it, and no id). The fleet's kernel
+  arguments are System Tuning items after the tuned row, one per tally
+  (`kernel_argument_items`), unzoned as the tuned row is, each with
+  `variants`: an option per value with its hosts, its `value` as
+  `argument_text` writes it, `typed` (`{"kind": "typed_value"}`, no
+  hosts) on a value typed in refine, listed last, and `unavailable`
+  (`{"kind": "unwritable_kernel_argument"}`) on a value `value_writable`
+  refuses. `VariantView` opens for every kernel argument row, one value
+  or more, and holds `KernelArgumentEditor` below the options;
+  `AggregateApp` sends its edit and discard under the row's guard key,
+  and `onError(err, op)` routes their refusal to that row's editor. A
+  rule's id is `ItemId::FcontextRule {
   key }`, with `key` an `FcontextRuleKey` (`path` for a label or unlabel
   rule's spec and file type, `equivalence` for its subject): an unparsed
   line has no key variant, so an op naming one does not deserialize
   (400). It accepts `SetInclude` only; a rule whose hosts differ is at
   `warn` (`value_differs_across_hosts`), so its include needs
   `acknowledged: true`, and it ships the most prevalent value, the one
-  the merge kept. The UI shows the arguments under System Tuning and the
-  rules under SELinux (`FleetLists.tsx`): `FcontextRuleList` takes
+  the merge kept. The UI shows the rules under SELinux (`FleetLists.tsx`): `FcontextRuleList` takes
   `onToggle` and `pendingKeys` from `AggregateApp` (the same
   `handleToggle` and pending guard as any row), and its confirmation
   (`fcontextConfirmation`, the `fcontext_include_ships` catalog entry,

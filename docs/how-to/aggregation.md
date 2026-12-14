@@ -332,8 +332,19 @@ the image sets a value; the radio group chooses which one. With the switch
 off, the image keeps its own default, and the value you chose applies once
 you include the row.
 
-Kernel arguments, under System Tuning, are read-only in this release: each
-shows its values with their hosts and whether it is carried.
+Each kernel argument is a row under System Tuning, after the tuned
+profile. Its switch decides whether the argument is written to the kargs.d
+file. Select the row to see its values, each written whole as a kernel
+command line writes it, such as `hugepages=4 hugepages=1500`, with how
+many hosts hold it; Show 40 hosts lists them. Choose one to ship it.
+
+Edit, below the values, opens the editor described in
+[Review and refine](review-and-refine.md#review-kernel-arguments): type a
+value no host holds, such as `hugepages=4096`, and it is listed last,
+labeled "Typed in refine", and selected. Discard typed value returns the
+row to the value most hosts hold. A refused value shows its reason below
+the field. A value that cannot be written, such as `opt=a"b`, is labeled
+"Cannot be written" and cannot be chosen.
 
 ### Confirm an include that ships one host's value
 

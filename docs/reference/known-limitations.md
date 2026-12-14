@@ -95,20 +95,22 @@ file. The secret has to be supplied at deploy time in any case.
 **Status.** Planned for a later release, which reads each file by its
 format.
 
-## A fleet's kernel arguments cannot be edited
+## A kernel argument value that cannot be written is left out
 
-**Symptom.** In fleet refine, System Tuning lists each kernel argument with
-its values, hosts and whether it is carried, but offers no switch and no
-value choice.
+**Symptom.** A kernel argument whose value holds an unclosed double quote,
+such as `opt=a"b`, is excluded with "Cannot be written", on a single host
+and in a fleet. Its switch cannot include it, and in a fleet that value
+cannot be chosen.
 
-**Cause.** Fleet arguments merge one by one, and the controls to include,
-exclude or choose a value for one are not built yet. A single host shows its
-command line read-only too.
+**Cause.** The kargs.d file sits before the arguments bootc adds, and no
+spelling of such a value reads back as itself there: the open quote would
+swallow the arguments after it.
 
-**Workaround.** Edit `config/usr/lib/bootc/kargs.d/inspectah-migrated.toml`
+**Workaround.** Type a value that can be written in the row's editor and
+include it, or edit `config/usr/lib/bootc/kargs.d/inspectah-migrated.toml`
 in the export by hand.
 
-**Status.** Planned for a later release.
+**Status.** By design.
 
 ## Some fleet choices are limited to what the hosts have
 

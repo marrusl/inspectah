@@ -1,5 +1,20 @@
 # Kernel Argument Rows Implementation Plan
 
+> ## Executed (2026-12-14)
+>
+> **Checkbox state below is not evidence.** Classified from the tree:
+> - Landing A, snapshot, merge, render and refine ops: schema 39
+>   (`2dc4e0b12`), the kargs.d file from the rows (`ab27c5af3`), the
+>   fleet merge (`725ca64b4`), the refine ops (`3c9169ba2`, `f1eb810c6`),
+>   docs (`1bfab01aa`).
+> - Landing B, single-host rows and the editor: the rows served
+>   (`2381df121`), the editor (`4d0dd7376`), the rows (`73ee37e07`),
+>   docs (`f67efb2f8`).
+> - Landing C, fleet rows: the rows served (`40a295b12`), the chooser
+>   (`bb9bdd469`), the editor (`a625a0db1`), wrapping and the host
+>   disclosure (`b675dcd2b`), the read-only list removed (`5c89520a0`),
+>   the browser checks (`55e69440e`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Every code task is test-first: write the failing test the task names, run it and see it fail for the stated reason, then implement.
 
 **Goal:** each operator kernel argument becomes a row with the include switch, on a single host and in a fleet; a fleet row offers every value its hosts hold through the variant chooser; both views take a typed value through the config variant edit ops; the kargs.d file is built from the rows.

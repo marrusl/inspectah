@@ -555,8 +555,8 @@ Exclude all covers the argument rows. It leaves typed values in place,
 and one undo reverses it. Undo, Redo and Reset to defaults cover these
 rows as they cover the others.
 
-In fleet refine, the kernel arguments are read-only for now; see
-[Aggregation](aggregation.md).
+In fleet refine, each kernel argument is a row too, with every value its
+hosts hold to choose from; see [Aggregation](aggregation.md).
 
 ## Handle version changes
 
