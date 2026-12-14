@@ -811,6 +811,35 @@ describe("LanguagePackageList aria-live announcements", () => {
       "Unpinned 2 packages in npm globals",
     );
   });
+
+  it("announces a single package in the singular after bulk unpin all", async () => {
+    const user = userEvent.setup();
+    const onePinnedEnv = makeLangEnv(
+      "npm",
+      "/usr/lib/node_modules",
+      [{ name: "typescript", detected_version: "5.4.0", pinned: true }],
+      { method: "npm global" },
+    );
+    render(
+      <LanguagePackageList
+        environments={[onePinnedEnv]}
+        onToggle={vi.fn()}
+        isPending={false}
+        onSetBulkPackagePin={vi.fn().mockResolvedValue("applied")}
+      />,
+    );
+
+    await user.click(
+      screen.getByTestId("lang-env-expand-npm:/usr/lib/node_modules"),
+    );
+    await user.click(
+      screen.getByTestId("lang-env-bulk-pin-npm:/usr/lib/node_modules"),
+    );
+
+    expect(await screen.findByTestId("lang-pkg-announcement")).toHaveTextContent(
+      "Unpinned 1 package in npm globals",
+    );
+  });
 });
 
 // --- Package pin keyboard toggle (Rider A) ---

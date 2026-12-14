@@ -321,7 +321,7 @@ describe("a pin", () => {
       "all packages",
       PIN_ALL,
       "/api/set-bulk-package-pin",
-      "Pinned 1 packages in npm globals",
+      "Pinned 1 package in npm globals",
     ],
   ])(
     "is announced for %s once the server applies it",

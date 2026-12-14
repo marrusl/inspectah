@@ -232,8 +232,9 @@ export function LanguagePackageList({
         const outcome = await onSetBulkPackagePin(ecosystem, envPath, pinned);
         if (outcome !== "applied") return;
         const action = pinned ? "Pinned" : "Unpinned";
+        const noun = pkgCount === 1 ? "package" : "packages";
         setAnnouncement(
-          `${action} ${pkgCount} packages in ${ecosystem} globals`,
+          `${action} ${pkgCount} ${noun} in ${ecosystem} globals`,
         );
       });
     },
