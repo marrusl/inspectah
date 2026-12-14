@@ -79,6 +79,13 @@
     "sequences/kernel-arguments/01-after-exclude.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/kernel-arguments/02-after-edit.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/kernel-arguments/03-after-discard.json": { "category": "body", "schema": "ViewResponse" },
-    "sequences/kernel-arguments/04-after-undo.json": { "category": "body", "schema": "ViewResponse" }
+    "sequences/kernel-arguments/04-after-undo.json": { "category": "body", "schema": "ViewResponse" },
+    "aggregate/kernel-arguments-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "post-responses/op/kernel-argument-fleet-refused.json": { "category": "error-envelope" },
+    "sequences/kernel-arguments-fleet/01-after-exclude.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/kernel-arguments-fleet/02-after-select.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/kernel-arguments-fleet/03-after-edit.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/kernel-arguments-fleet/04-after-discard.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/kernel-arguments-fleet/05-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" }
   }
 }

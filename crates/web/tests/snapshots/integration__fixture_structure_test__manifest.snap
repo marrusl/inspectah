@@ -20,6 +20,10 @@ expression: value
       "category": "body",
       "schema": "HealthResponse"
     },
+    "aggregate/kernel-arguments-aggregate-view.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "aggregate/machine-state-aggregate-view.json": {
       "category": "body",
       "schema": "AggregateViewResponse"
@@ -65,6 +69,9 @@ expression: value
     "post-responses/op/kernel-argument-edit.json": {
       "category": "wrapper",
       "schema": "OpResponse"
+    },
+    "post-responses/op/kernel-argument-fleet-refused.json": {
+      "category": "error-envelope"
     },
     "post-responses/op/kernel-argument-refused.json": {
       "category": "error-envelope"
@@ -144,6 +151,26 @@ expression: value
     "sequences/group-ungroup/01-after-ungroup.json": {
       "category": "body",
       "schema": "ViewResponse"
+    },
+    "sequences/kernel-arguments-fleet/01-after-exclude.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/kernel-arguments-fleet/02-after-select.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/kernel-arguments-fleet/03-after-edit.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/kernel-arguments-fleet/04-after-discard.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/kernel-arguments-fleet/05-after-undo.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
     },
     "sequences/kernel-arguments/01-after-exclude.json": {
       "category": "body",

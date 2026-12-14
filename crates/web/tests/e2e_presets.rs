@@ -532,6 +532,42 @@ pub fn not_carried_hosts() -> Vec<InspectionSnapshot> {
         .collect()
 }
 
+/// The value forty hosts of the kernel arguments fleet write for
+/// `memmap`: the argument repeated, over 120 characters.
+pub const KERNEL_ARGUMENTS_FLEET_MEMMAP: &str = "memmap=64M!0x100000000 memmap=128M!0x200000000 \
+     memmap=256M!0x300000000 memmap=512M!0x400000000 memmap=1G!0x500000000 \
+     memmap=2G!0x600000000";
+
+/// The one host's `memmap` value in the kernel arguments fleet.
+pub const KERNEL_ARGUMENTS_FLEET_MEMMAP_ODD: &str = "memmap=64M!0x100000000";
+
+/// The hosts of the kernel arguments fleet, `kf-01` to `kf-40` holding
+/// the long `memmap` value and the last host the short one.
+pub const KERNEL_ARGUMENTS_FLEET_HOSTS: usize = 41;
+
+/// The kernel arguments fleet: every host writes `nosmt`; forty hosts
+/// write `memmap` repeated as [`KERNEL_ARGUMENTS_FLEET_MEMMAP`], one
+/// writes it once, so the `memmap` row offers two values and discloses
+/// forty hosts behind one of them.
+pub fn kernel_arguments_fleet_hosts() -> Vec<InspectionSnapshot> {
+    (1..=KERNEL_ARGUMENTS_FLEET_HOSTS)
+        .map(|i| {
+            let name = format!("kf-{i:02}.example.com");
+            let memmap = if i < KERNEL_ARGUMENTS_FLEET_HOSTS {
+                KERNEL_ARGUMENTS_FLEET_MEMMAP
+            } else {
+                KERNEL_ARGUMENTS_FLEET_MEMMAP_ODD
+            };
+            let mut snap = fleet_host(&name);
+            snap.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(
+                &name,
+                &format!("nosmt {memmap}"),
+            ));
+            snap
+        })
+        .collect()
+}
+
 /// The `unit-states` fleet: three hosts with `chrony` installed and
 /// `chronyd.service` enabled on `us-a`, disabled on `us-b` and masked on
 /// `us-c`. A three-way tie, which the enabled host wins (spec § 6.4), so

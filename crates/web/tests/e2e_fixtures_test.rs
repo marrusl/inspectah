@@ -338,6 +338,114 @@ async fn kernel_arguments_preset_and_its_ops() {
     );
 }
 
+/// The kernel arguments fleet and the keyboard flow
+/// `e2e/kernel-arguments.spec.ts` drives on it: `nosmt` excluded, the
+/// one-host `memmap` value selected, a value typed, the typed value
+/// discarded, then undone; and the refusal of an edit that names another
+/// argument.
+#[tokio::test]
+async fn kernel_arguments_fleet_and_its_ops() {
+    const DIR: &str = "sequences/kernel-arguments-fleet";
+    let app = app(fleet(e2e_presets::kernel_arguments_fleet_hosts()));
+    let view = aggregate_view(&app).await;
+    let memmap = |view: &Value| -> Value {
+        aggregate_rows(view, "system_tuning")
+            .into_iter()
+            .find(|r| r["item_id"] == json!({"kind": "KernelArgument", "key": {"name": "memmap"}}))
+            .expect("a memmap row")
+            .clone()
+    };
+    let options = memmap(&view)["variants"]["options"].clone();
+    assert_eq!(
+        options[0]["value"],
+        e2e_presets::KERNEL_ARGUMENTS_FLEET_MEMMAP,
+        "{options}"
+    );
+    assert!(e2e_presets::KERNEL_ARGUMENTS_FLEET_MEMMAP.len() > 120);
+    assert_eq!(options[0]["host_count"], 40, "{options}");
+    assert_eq!(
+        options[1]["value"],
+        e2e_presets::KERNEL_ARGUMENTS_FLEET_MEMMAP_ODD,
+        "{options}"
+    );
+    record("aggregate/kernel-arguments-aggregate-view.json", view, None);
+
+    op(&app, set_include(kernel_argument("nosmt"), false)).await;
+    record(
+        &format!("{DIR}/01-after-exclude.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+
+    op(
+        &app,
+        select_variant(kernel_argument("memmap"), &options[1]["hash"]),
+    )
+    .await;
+    record(
+        &format!("{DIR}/02-after-select.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+
+    op(
+        &app,
+        kernel_argument_edit("memmap", "memmap=64M!0x100000000 memmap=32M!0x700000000"),
+    )
+    .await;
+    let edited = aggregate_view(&app).await;
+    let typed = memmap(&edited)["variants"]["selected"].clone();
+    record(&format!("{DIR}/03-after-edit.json"), edited, None);
+
+    op(
+        &app,
+        TimelineEntry::Op(RefinementOp::DiscardVariant {
+            item_id: kernel_argument("memmap"),
+            variant: inspectah_core::types::hash::ContentHash::new(
+                typed.as_str().expect("a hash").to_owned(),
+            )
+            .expect("a content hash"),
+            acknowledged: false,
+        }),
+    )
+    .await;
+    record(
+        &format!("{DIR}/04-after-discard.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+
+    step(&app, "/api/undo").await;
+    record(
+        &format!("{DIR}/05-after-undo.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+
+    let body = serde_json::to_value(kernel_argument_edit("memmap", "nosmt"))
+        .expect("the entry serializes");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/op")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&body).expect("a body")))
+                .expect("a request"),
+        )
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    record(
+        "post-responses/op/kernel-argument-fleet-refused.json",
+        serde_json::from_slice(&bytes).expect("a JSON refusal"),
+        Some(422),
+    );
+}
+
 /// The groups preset, the group excluded and then its optional member,
 /// and the group ungrouped.
 #[tokio::test]

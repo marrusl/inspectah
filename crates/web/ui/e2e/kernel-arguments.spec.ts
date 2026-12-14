@@ -17,6 +17,19 @@ import {
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const PRESET_VIEW = path.join(FIXTURES, "single-host", "view-kernel-arguments.json");
+// The fleet's rows, on the fleet `e2e_fixtures_test::kernel_arguments_fleet_and_its_ops`
+// records: `nosmt` on every host, and `memmap` repeated past 120
+// characters on forty hosts and written once on the forty-first.
+const FLEET_VIEW = path.join(FIXTURES, "aggregate", "kernel-arguments-aggregate-view.json");
+const FLEET_SEQUENCE = "sequences/kernel-arguments-fleet";
+/** The value forty hosts of the fleet hold. */
+const FLEET_MEMMAP =
+  "memmap=64M!0x100000000 memmap=128M!0x200000000 memmap=256M!0x300000000 " +
+  "memmap=512M!0x400000000 memmap=1G!0x500000000 memmap=2G!0x600000000";
+/** The value the forty-first host holds. */
+const FLEET_MEMMAP_ODD = "memmap=64M!0x100000000";
+/** The value the keyboard flow types. */
+const FLEET_MEMMAP_TYPED = "memmap=64M!0x100000000 memmap=32M!0x700000000";
 
 /** The desktop widths the rows must fit without cutting a value. */
 const WIDTHS = [1280, 1440];
@@ -255,5 +268,199 @@ test.describe("Kernel argument rows", () => {
       hugepages.getByText("Type only hugepages, once or more, as a kernel command line writes it."),
     ).toBeVisible();
     await expectClean(page, section);
+  });
+});
+
+test.describe("Fleet kernel argument rows", () => {
+  test.beforeEach(async ({ page }) => {
+    await applyMockApi(page, "aggregate-3", { "/api/aggregate/view": FLEET_VIEW });
+  });
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  /** Open System Tuning from the sidebar, from the keyboard. */
+  async function openFleetSystemTuning(page: Page) {
+    const entry = page
+      .getByTestId("aggregate-sidebar")
+      .getByRole("link", { name: /^System Tuning / });
+    await tabTo(page, entry);
+    await page.keyboard.press("Enter");
+    await expect(entry).toHaveAttribute("aria-current", "page");
+    await expect(fleetRow(page, "memmap")).toBeVisible();
+  }
+
+  function fleetRow(page: Page, name: string) {
+    return page.locator(
+      `[data-testid="aggregate-item-row"][data-item-id='${JSON.stringify({ key: { name }, kind: "KernelArgument" })}']`,
+    );
+  }
+
+  /** Open a fleet row's chooser from the keyboard. */
+  async function openChooser(page: Page, name: string) {
+    await tabTo(page, fleetRow(page, name));
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("radiogroup", { name: `${name} value` })).toBeVisible();
+  }
+
+  for (const width of WIDTHS) {
+    test(`at ${width} px a long value wraps whole, its hosts disclose, and the editor and its refusal fit`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: HEIGHT });
+      await page.goto("/");
+      await openFleetSystemTuning(page);
+      await openChooser(page, "memmap");
+
+      const option = page.getByTestId("variant-option").first();
+      const value = option.locator(".variant-view__option-value");
+      await expect(value).toHaveText(FLEET_MEMMAP);
+      const cut = await value.evaluate(
+        (el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight,
+      );
+      expect(cut).toBe(false);
+      await expectInside(option, value);
+      const lineHeight = await value.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+      expect((await value.boundingBox())!.height).toBeGreaterThan(lineHeight * 1.5);
+      await expectNoSidewaysScroll(page);
+
+      // The forty hosts open and close behind their disclosure.
+      const disclosure = option.getByRole("button", { name: "Show 40 hosts" });
+      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+      await expect(option.getByText("kf-01.example.com", { exact: false })).toHaveCount(0);
+      await tabTo(page, disclosure);
+      await page.keyboard.press("Enter");
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+      const hosts = option.getByText("kf-01.example.com", { exact: false });
+      await expect(hosts).toContainText("kf-40.example.com");
+      await expectInside(option, hosts);
+      await expectNoSidewaysScroll(page);
+      await page.keyboard.press("Enter");
+      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+      await expect(hosts).toHaveCount(0);
+
+      // The editor with a refusal shown stays inside the chooser.
+      await mockPostResponse(page, "/api/op", "post-responses/op/kernel-argument-fleet-refused.json");
+      const view = page.getByTestId("variant-view");
+      await tabTo(page, view.getByRole("button", { name: "Edit memmap value" }));
+      await page.keyboard.press("Enter");
+      const field = view.getByRole("textbox", { name: "New memmap value" });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue(FLEET_MEMMAP);
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("nosmt");
+      await page.keyboard.press("Enter");
+      await expect(
+        view.getByText("Type only memmap, once or more, as a kernel command line writes it."),
+      ).toBeVisible();
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(field).toBeFocused();
+      await expectInside(view, view.locator(".inspectah-kernel-argument-editor"));
+      await expectNoSidewaysScroll(page);
+    });
+  }
+
+  test("toggle, choose, edit, cancel, discard and undo, from the keyboard alone", async ({ page }) => {
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.goto("/");
+    await openFleetSystemTuning(page);
+    await mockSequence(
+      page,
+      "/api/aggregate/view",
+      [
+        FLEET_VIEW,
+        `${FLEET_SEQUENCE}/01-after-exclude.json`,
+        `${FLEET_SEQUENCE}/02-after-select.json`,
+        `${FLEET_SEQUENCE}/03-after-edit.json`,
+        `${FLEET_SEQUENCE}/04-after-discard.json`,
+        `${FLEET_SEQUENCE}/05-after-undo.json`,
+      ],
+      { triggerOn: ["/api/op", "/api/undo"] },
+    );
+
+    // Toggle: exclude nosmt.
+    const nosmt = fleetRow(page, "nosmt").getByRole("checkbox");
+    await expect(nosmt).toBeChecked();
+    await tabTo(page, nosmt);
+    await page.keyboard.press("Space");
+    await expect(nosmt).not.toBeChecked();
+
+    // Choose the forty-first host's value with the arrow keys.
+    await openChooser(page, "memmap");
+    const values = page.getByRole("radiogroup", { name: "memmap value" });
+    const held = values.getByRole("radio", { name: new RegExp(`^${FLEET_MEMMAP}`) });
+    const odd = values.getByRole("radio", { name: new RegExp(`^${FLEET_MEMMAP_ODD} 1 host`) });
+    await tabTo(page, held);
+    await page.keyboard.press("ArrowDown");
+    await expect(odd).toBeChecked();
+
+    // Edit and apply: a typed value is selected.
+    const view = page.getByTestId("variant-view");
+    const edit = view.getByRole("button", { name: "Edit memmap value" });
+    await tabTo(page, edit);
+    await page.keyboard.press("Enter");
+    const field = view.getByRole("textbox", { name: "New memmap value" });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(FLEET_MEMMAP_ODD);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(FLEET_MEMMAP_TYPED);
+    await page.keyboard.press("Enter");
+    const typed = values.getByRole("radio", { name: new RegExp(`^${FLEET_MEMMAP_TYPED} Typed in refine`) });
+    await expect(typed).toBeChecked();
+    await expect(edit).toBeFocused();
+
+    // Cancel: Escape closes the editor and sends nothing.
+    let posted = 0;
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().endsWith("/api/op")) posted += 1;
+    });
+    await page.keyboard.press("Enter");
+    await expect(field).toBeFocused();
+    await page.keyboard.type(" nosmt");
+    await page.keyboard.press("Escape");
+    await expect(field).toHaveCount(0);
+    await expect(edit).toBeFocused();
+    expect(posted).toBe(0);
+
+    // Discard the typed value: the forty hosts' value is selected again.
+    await page.keyboard.press("Enter");
+    await tabTo(page, view.getByRole("button", { name: "Discard typed memmap value" }));
+    await page.keyboard.press("Enter");
+    await expect(typed).toHaveCount(0);
+    await expect(held).toBeChecked();
+    expect(posted).toBe(1);
+
+    // Undo from the page control brings the typed value back.
+    await tabTo(page, page.getByRole("button", { name: "Undo" }), true);
+    await page.keyboard.press("Enter");
+    await expect(typed).toBeChecked();
+  });
+
+  test("the chooser, its disclosure, an open editor and a refusal have no axe violation", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.goto("/");
+    await openFleetSystemTuning(page);
+    await openChooser(page, "memmap");
+    const chooser = '[data-testid="variant-view"]';
+    await expectClean(page, chooser);
+
+    const view = page.getByTestId("variant-view");
+    await view.getByRole("button", { name: "Show 40 hosts" }).click();
+    await expectClean(page, chooser);
+
+    await mockPostResponse(page, "/api/op", "post-responses/op/kernel-argument-fleet-refused.json");
+    await tabTo(page, view.getByRole("button", { name: "Edit memmap value" }));
+    await page.keyboard.press("Enter");
+    await expectClean(page, chooser);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("nosmt");
+    await page.keyboard.press("Enter");
+    await expect(
+      view.getByText("Type only memmap, once or more, as a kernel command line writes it."),
+    ).toBeVisible();
+    await expectClean(page, chooser);
   });
 });
