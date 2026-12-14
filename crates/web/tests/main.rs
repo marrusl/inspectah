@@ -14,6 +14,9 @@ mod test_files_declared;
 mod sysctl_hosts;
 #[path = "../../cli/tests/support/unit_hosts.rs"]
 mod unit_hosts;
+// The argument rows the scan writes for a hand-built kernel command line.
+#[path = "../../pipeline/tests/kernel_rows_support.rs"]
+mod kernel_rows_support;
 
 mod aggregate_api_test;
 mod aggregate_dto_test;

@@ -21,26 +21,25 @@ use inspectah_core::aggregate::{Contribution, Contributions, HostContribution, I
 use inspectah_core::aggregate::{MergedFacts, MergedRows, merge_snapshots_with};
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::defaults::rules::{
-    ArgumentValue, Candidate, ConfigFacts, ContentFacts, PackageFacts, PackageFile, RepoFileFacts,
-    UnitFacts, UnitFileSource, content_and_presence, decide_fleet_unit_state,
-    fleet_installer_platform, fleet_kernel_argument, fleet_machine_identity, fleet_machine_state,
-    fleet_package_rules, host_agreement, incompatible_service, inspectah_own_repo_config,
-    inspectah_own_repo_file, stock_tuned_profile, unknown_provenance,
+    Candidate, ConfigFacts, ContentFacts, PackageFacts, PackageFile, RepoFileFacts, UnitFacts,
+    UnitFileSource, content_and_presence, decide_fleet_unit_state, fleet_installer_platform,
+    fleet_machine_identity, fleet_machine_state, fleet_package_rules, host_agreement,
+    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, stock_tuned_profile,
+    unknown_provenance,
 };
 use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::ValueEntry;
-use inspectah_core::types::kernelboot::{merge_argument_orders, value_writable};
+use inspectah_core::types::kernelboot::ArgumentSelection;
 use inspectah_core::types::selinux::FcontextRule;
 use inspectah_core::types::units::{CarriedUnit, UnitFragment};
 
-use super::host::{host_argument_rows, package_facts};
+use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
 use crate::render::configtree::kargs_plan;
 use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
-use crate::render::safety::{KernelArg, kernel_name_eq, operator_kargs};
 use crate::render::unit_plan::{etc_unit_path, export_installs, pulled_in_by_carried_owners};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -120,7 +119,6 @@ pub fn merge_fleet(
 /// }
 /// ```
 pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
-    let host_cmdlines = facts.host_cmdlines().to_vec();
     let (rows, contributions) = facts.into_parts();
     let mut snapshot = snapshot_of(rows);
     let locks = fleet_locks(&snapshot);
@@ -137,8 +135,8 @@ pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
     items.default_target(&mut snapshot);
     items.tuned_profile(&mut snapshot);
     items.fcontext_rules(&mut snapshot);
+    items.kernel_arguments(&mut snapshot);
     let stages = items.stages;
-    kernel_arguments(&mut snapshot, &host_cmdlines);
     context_rules(&mut snapshot, &stages);
     unit_state_rows(&mut snapshot, &stages);
     reconciliation(&mut snapshot);
@@ -431,6 +429,36 @@ impl ItemPass<'_> {
         }
     }
 
+    /// Each kernel argument row: one item per name, its values the
+    /// hosts' selections, its winner the first (kernel argument rows spec
+    /// § 5.1). Step 5's per-host rule comes first and is final, so no
+    /// host's include lifts it; then host agreement. A row still included
+    /// whose winner has no canonical spelling is excluded with
+    /// `unwritable_kernel_argument`. The selection is the winner, and the
+    /// fleet's `cmdline` is the kargs.d entries ([`kargs_plan`]) joined by
+    /// spaces, so the audit report shows what the image carries.
+    fn kernel_arguments(&mut self, snapshot: &mut InspectionSnapshot) {
+        let Some(kernel) = snapshot.kernel_boot.as_mut() else {
+            return;
+        };
+        for row in &mut kernel.argument_tallies {
+            let item = ItemKey::kernel_argument(&row.name);
+            let verdict =
+                self.value_verdict(&item, Some(&row.values), &Disposition::included(), false);
+            row.disposition = Disposition::included();
+            write_single(&mut row.disposition, &verdict);
+            if let Some(winner) = row.values.first() {
+                row.selected = ArgumentSelection::Observed(winner.value.clone());
+            }
+            if row.disposition.is_included() && !row.selection_writable() {
+                row.disposition =
+                    Disposition::decided(false, Some(DefaultReason::UnwritableKernelArgument));
+            }
+            self.record(item, &verdict);
+        }
+        kernel.cmdline = kargs_plan(kernel).written.join(" ");
+    }
+
     /// Steps 1 to 6 for an item whose payloads are a value list.
     fn value_verdict<V>(
         &self,
@@ -576,67 +604,6 @@ fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
         Disposition::Decided { reason, .. } => reason.clone(),
         Disposition::Locked { .. } | Disposition::Informational { .. } => None,
     }
-}
-
-/// The fleet's kernel arguments, merged one by one (spec § 6.6), from
-/// each host's command line in the merge's host order.
-///
-/// Each host's operator arguments ([`operator_kargs`], after the
-/// bootloader filter) group by name as the kernel compares names
-/// ([`kernel_name_eq`]), in order of first appearance; a host's value for
-/// a name is every occurrence of it, in order. Core's rule tallies and
-/// decides each argument ([`fleet_kernel_argument`]). Every occurrence is
-/// tallied as the host's line holds it. A value no spelling can close
-/// (one holding an odd number of `"`) can only stand last on a line, so
-/// when the winning value holds one, the argument is not carried, with
-/// `unwritable_kernel_argument`. The fleet's order merges the hosts'
-/// ([`merge_argument_orders`]), and its `cmdline` is the kargs.d entries
-/// ([`kargs_plan`]) joined by spaces, so the audit report shows what the
-/// image carries.
-fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String, String)]) {
-    let Some(kernel) = snapshot.kernel_boot.as_mut() else {
-        return;
-    };
-    let total = snapshot
-        .aggregate_meta
-        .as_ref()
-        .map_or(0, |m| u32::try_from(m.host_count).unwrap_or(u32::MAX));
-    let hosts: Vec<(&str, Vec<KernelArg<'_>>)> = host_cmdlines
-        .iter()
-        .map(|(host, cmdline)| (host.as_str(), operator_kargs(cmdline)))
-        .collect();
-    let mut names: Vec<&str> = Vec::new();
-    for arg in hosts.iter().flat_map(|(_, args)| args) {
-        if !names.iter().any(|n| kernel_name_eq(n, arg.name())) {
-            names.push(arg.name());
-        }
-    }
-    let tallies = names
-        .into_iter()
-        .map(|name| {
-            let observed: Vec<(String, ArgumentValue)> = hosts
-                .iter()
-                .filter_map(|(host, args)| {
-                    let value: ArgumentValue = args
-                        .iter()
-                        .filter(|a| kernel_name_eq(a.name(), name))
-                        .map(|a| a.value().map(str::to_string))
-                        .collect();
-                    (!value.is_empty()).then(|| (host.to_string(), value))
-                })
-                .collect();
-            fleet_kernel_argument(name.to_string(), observed, total, |winner| {
-                value_writable(name, &winner.value)
-            })
-        })
-        .collect();
-    kernel.argument_tallies = tallies;
-    let host_orders: Vec<Vec<String>> = host_cmdlines
-        .iter()
-        .map(|(host, cmdline)| host_argument_rows(cmdline, host).1)
-        .collect();
-    kernel.argument_order = merge_argument_orders(&host_orders);
-    kernel.cmdline = kargs_plan(kernel).written.join(" ");
 }
 
 /// Step 7: the context rules and the fleet-only default on the merged

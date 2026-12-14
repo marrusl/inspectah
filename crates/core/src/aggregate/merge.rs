@@ -1749,10 +1749,13 @@ where
 // Section adapters
 // ===========================================================================
 
+use crate::cmdline::kernel_name_eq;
 use crate::defaults::leaves::{LeafFacts, leaf_facts};
 use crate::types::config::ConfigSection;
 use crate::types::containers::ContainerSection;
-use crate::types::kernelboot::KernelBootSection;
+use crate::types::kernelboot::{
+    ArgumentSelection, ArgumentTally, KernelBootSection, merge_argument_orders,
+};
 use crate::types::network::NetworkSection;
 use crate::types::nonrpm::NonRpmSoftwareSection;
 use crate::types::rpm::RpmSection;
@@ -3593,6 +3596,8 @@ pub fn merge_kernelboot_sections(
         .next()
         .map(|(profile, _, ())| profile)
         .unwrap_or_default();
+    let (argument_tallies, argument_order) =
+        merge_kernel_arguments(&sections, total_hosts, hostnames);
     // locale/timezone: pass through from first host sorted by hostname (per spec)
     let locale = first_host_option(&sections, hostnames, |s| &s.locale);
     let timezone = first_host_option(&sections, hostnames, |s| &s.timezone);
@@ -3615,11 +3620,59 @@ pub fn merge_kernelboot_sections(
         alternatives,
         tuned_values,
         tuned_aggregate,
-        // The fleet pass tallies the arguments and orders them from each
-        // host's command line, which `MergedFacts` records.
-        argument_tallies: Vec::new(),
-        argument_order: Vec::new(),
+        argument_tallies,
+        argument_order,
     })
+}
+
+/// The fleet's kernel argument rows and order from the hosts' rows
+/// (kernel argument rows spec § 5.1). The order is the hosts' merged
+/// ([`merge_argument_orders`]), and the rows follow each name's first
+/// entry in it. A host's value for a name is its row's selection, typed or
+/// observed: what its own export would ship. Values group and rank as a
+/// payload's do, the most hosts first and a tie broken by the value's
+/// hash, and the row's prevalence is the winner's. Each row starts
+/// included with the winner selected; the fleet pass decides it.
+fn merge_kernel_arguments(
+    sections: &[Option<KernelBootSection>],
+    total_hosts: usize,
+    hostnames: &[String],
+) -> (Vec<ArgumentTally>, Vec<String>) {
+    let orders: Vec<Vec<String>> = sections
+        .iter()
+        .flatten()
+        .map(|s| s.argument_order.clone())
+        .collect();
+    let order = merge_argument_orders(&orders);
+    let mut names: Vec<&String> = Vec::new();
+    for entry in &order {
+        if !names.contains(&entry) {
+            names.push(entry);
+        }
+    }
+    let tallies = names
+        .into_iter()
+        .filter_map(|name| {
+            let ranked = rank_values(sections.iter().enumerate().filter_map(|(idx, s)| {
+                let row = s
+                    .as_ref()?
+                    .argument_tallies
+                    .iter()
+                    .find(|t| kernel_name_eq(&t.name, name))?;
+                Some((idx, row.selected.value().clone(), ()))
+            }));
+            let values = value_entries(&ranked, hostnames);
+            let winner = values.first()?.value.clone();
+            Some(ArgumentTally {
+                name: name.clone(),
+                disposition: Disposition::included(),
+                selected: ArgumentSelection::Observed(winner),
+                aggregate: value_prevalence(&values, total_hosts),
+                values,
+            })
+        })
+        .collect();
+    (tallies, order)
 }
 
 /// Merge non-RPM software sections from multiple hosts.

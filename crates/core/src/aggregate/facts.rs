@@ -167,7 +167,6 @@ impl MergedRows {
 #[derive(Debug)]
 pub struct MergedFacts {
     rows: MergedRows,
-    host_cmdlines: Vec<(String, String)>,
     host_tuned_profiles: Vec<(String, String)>,
     contributions: BTreeMap<ItemKey, Vec<HostContribution>>,
 }
@@ -191,7 +190,6 @@ impl MergedFacts {
                 .collect::<Vec<_>>()
         };
         Self {
-            host_cmdlines: per_host(|k| &k.cmdline),
             host_tuned_profiles: per_host(|k| &k.tuned_active),
             rows: MergedRows::from_merged(rows),
             contributions,
@@ -202,13 +200,6 @@ impl MergedFacts {
     /// the disposition its representative host gave it. Read only.
     pub fn rows(&self) -> &MergedRows {
         &self.rows
-    }
-
-    /// Each host's kernel command line, `(hostname, cmdline)`, in the
-    /// merge's host order. A host with no kernel and boot section has no
-    /// entry.
-    pub fn host_cmdlines(&self) -> &[(String, String)] {
-        &self.host_cmdlines
     }
 
     /// Each host's active tuned profile, `(hostname, profile)`, in the
@@ -298,6 +289,9 @@ pub enum RowKind {
     /// `kernel_boot.tuned_active`, the active tuned profile: one item per
     /// fleet, which every host with a profile holds a value of.
     TunedProfile,
+    /// One `kernel_boot.argument_tallies` row, by argument name: one item
+    /// per name, which every host with the argument holds a value of.
+    KernelArgument,
 }
 
 /// One merged item: its list and its identity key
@@ -418,6 +412,7 @@ impl RowKind {
             | Self::UnitState
             | Self::DefaultTarget
             | Self::TunedProfile
+            | Self::KernelArgument
             | Self::FcontextRule => true,
             Self::Package
             | Self::BaseImageOnlyPackage
@@ -462,6 +457,16 @@ impl ItemKey {
         Self {
             kind: RowKind::TunedProfile,
             key: String::new(),
+        }
+    }
+
+    /// A kernel argument row's item: keyed by its name with every `-` read
+    /// as `_`, so names the kernel compares as one are one item (kernel
+    /// argument rows spec § 4.1).
+    pub fn kernel_argument(name: &str) -> Self {
+        Self {
+            kind: RowKind::KernelArgument,
+            key: name.replace('-', "_"),
         }
     }
 
@@ -669,6 +674,19 @@ impl Recorder<'_> {
         for rule in host.selinux.iter().flat_map(|s| &s.fcontext_rules) {
             if let Some(disposition) = fcontext_disposition(rule) {
                 self.record(ItemKey::fcontext(rule), disposition);
+            }
+        }
+        // A row the host left excluded because its own value cannot be
+        // written makes no decision: the fleet judges writability on its
+        // own selection (kernel argument rows spec § 4.4).
+        for row in host.kernel_boot.iter().flat_map(|k| &k.argument_tallies) {
+            let item = ItemKey::kernel_argument(&row.name);
+            let unwritable =
+                Disposition::decided(false, Some(DefaultReason::UnwritableKernelArgument));
+            if row.disposition == unwritable {
+                self.push(item, Contribution::NoDecision);
+            } else {
+                self.record(item, &row.disposition);
             }
         }
     }
@@ -897,6 +915,9 @@ pub(super) fn write_tallies(
     }
     if let Some(kernel) = merged.kernel_boot.as_mut() {
         tallier.tally(&ItemKey::tuned_profile(), kernel.tuned_aggregate.as_mut());
+        for row in &mut kernel.argument_tallies {
+            tallier.tally(&ItemKey::kernel_argument(&row.name), row.aggregate.as_mut());
+        }
     }
     for rule in merged
         .selinux

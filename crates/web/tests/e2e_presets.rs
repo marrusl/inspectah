@@ -1047,8 +1047,8 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                 }),
                 ..Default::default()
             });
+            let cmdline = format!("ro quiet hugepages={}", if odd { "2048" } else { "1024" });
             snap.kernel_boot = Some(KernelBootSection {
-                cmdline: format!("ro quiet hugepages={}", if odd { "2048" } else { "1024" }),
                 tuned_active: if odd {
                     "virtual-guest"
                 } else {
@@ -1056,7 +1056,7 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                 }
                 .into(),
                 tuned_disposition: Disposition::included(),
-                ..Default::default()
+                ..crate::kernel_rows_support::kernel_with_rows(&cmdline)
             });
             snap.selinux = Some(SelinuxSection {
                 fcontext_rules: vec![FcontextRule::Label {

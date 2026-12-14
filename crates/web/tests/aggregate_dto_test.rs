@@ -330,8 +330,7 @@ fn value_host(
     h.kernel_boot = Some(KernelBootSection {
         tuned_active: tuned.into(),
         tuned_disposition: Disposition::from_bool(!tuned.is_empty()),
-        cmdline: cmdline.into(),
-        ..Default::default()
+        ..crate::kernel_rows_support::kernel_with_rows(cmdline)
     });
     h.selinux = Some(SelinuxSection {
         fcontext_rules: vec![label(context)],

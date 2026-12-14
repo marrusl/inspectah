@@ -274,8 +274,9 @@ fn locked_and_machine_state_rows_are_final() {
     );
 }
 
-/// The merge records each host's kernel command line and active tuned
-/// profile in host order; a host with no kernel and boot section has none.
+/// The merge records each host's active tuned profile in host order; a
+/// host with no kernel and boot section has none. A host's kernel
+/// arguments reach the fleet through its rows, not its command line.
 #[test]
 fn host_kernel_facts_in_host_order() {
     let kernel = |cmdline: &str, tuned: &str| KernelBootSection {
@@ -289,13 +290,6 @@ fn host_kernel_facts_in_host_order() {
     a.kernel_boot = Some(kernel("ro nomodeset", ""));
     let (facts, _) =
         merge_snapshots(vec![b, host("host-c"), a], None, None).expect("the hosts merge");
-    assert_eq!(
-        facts.host_cmdlines(),
-        [
-            ("host-a".to_string(), "ro nomodeset".to_string()),
-            ("host-b".to_string(), "ro quiet".to_string()),
-        ]
-    );
     assert_eq!(
         facts.host_tuned_profiles(),
         [

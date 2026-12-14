@@ -792,19 +792,17 @@ fn every_first_host_rule_uses_the_merge_host_order() {
                     },
                 ),
             );
-            s.kernel_boot = Some(KernelBootSection {
-                locale: Some(inspectah_core::locale::LocaleSettings::parse(&format!(
-                    "LANG=locale-of-{name}\n"
-                ))),
-                // One argument, one value, spelled three ways.
-                cmdline: match *name {
-                    "Web2" => "karg-x=1",
-                    "web1" => "karg_x=1",
-                    _ => "\"karg_x=1\"",
-                }
-                .into(),
-                ..Default::default()
+            // One argument, one value, spelled three ways, with the rows
+            // the scan writes for it.
+            let mut kernel = crate::kernel_rows_support::kernel_with_rows(match *name {
+                "Web2" => "karg-x=1",
+                "web1" => "karg_x=1",
+                _ => "\"karg_x=1\"",
             });
+            kernel.locale = Some(inspectah_core::locale::LocaleSettings::parse(&format!(
+                "LANG=locale-of-{name}\n"
+            )));
+            s.kernel_boot = Some(kernel);
             s
         })
         .collect();
@@ -836,7 +834,7 @@ fn every_first_host_rule_uses_the_merge_host_order() {
             .and_then(|l| l.get(inspectah_core::locale::LocaleVariable::Lang)),
         Some("locale-of-Web2")
     );
-    // A carried kernel argument is spelled as the first host wrote it.
+    // A carried kernel argument is named as the first host spells it.
     assert_eq!(fleet.kernel_boot.as_ref().unwrap().cmdline, "karg-x=1");
 }
 

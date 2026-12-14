@@ -12,12 +12,13 @@ use inspectah_core::types::kernelboot::{
 };
 use inspectah_core::types::network::NetworkSection;
 use inspectah_core::types::os::OsRelease;
-use inspectah_pipeline::defaults::decide_fleet;
+use inspectah_pipeline::defaults::{decide_fleet, decide_host};
 use inspectah_pipeline::render::configtree::{Destination, owed_kernel_arguments, staged_writes};
 use inspectah_pipeline::render::kickstart::render_kickstart;
 use inspectah_pipeline::render::safety::kernel_args;
 
-/// A host snapshot that passes aggregate validation, with `cmdline`.
+/// A host snapshot that passes aggregate validation, with `cmdline` and
+/// the argument rows the scan writes for it.
 fn host(name: &str, cmdline: &str) -> InspectionSnapshot {
     let mut snapshot = InspectionSnapshot::new();
     snapshot
@@ -32,6 +33,8 @@ fn host(name: &str, cmdline: &str) -> InspectionSnapshot {
         cmdline: cmdline.into(),
         ..Default::default()
     });
+    // The scan writes the host's argument rows, which the merge reads.
+    decide_host(&mut snapshot);
     snapshot
 }
 
@@ -255,6 +258,41 @@ fn fleet_order_follows_the_hosts() {
             "late"
         ])
     );
+}
+
+/// A host that set its row to anything does not lift a per-host or
+/// not-on-every-host exclusion: step 5 is final.
+#[test]
+fn per_host_rule_is_final() {
+    // Every host's `ip` and `hugepages` row is included by an edit.
+    let edited = |mut snapshot: InspectionSnapshot| {
+        let kernel = snapshot.kernel_boot.as_mut().expect("a kernel section");
+        for t in kernel
+            .argument_tallies
+            .iter_mut()
+            .filter(|t| t.name == "ip" || t.name == "hugepages")
+        {
+            t.disposition = t.disposition.with_edit(true);
+        }
+        snapshot
+    };
+    let hosts = vec![
+        edited(host("host-a", "nosmt ip=10.0.0.1 hugepages=512")),
+        edited(host("host-b", "nosmt ip=10.0.0.2 hugepages=512")),
+        edited(host("host-c", "nosmt ip=10.0.0.3")),
+    ];
+    let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let fleet = decide_fleet(facts);
+    assert_eq!(
+        tally(&fleet, "ip").disposition,
+        Disposition::decided(false, Some(DefaultReason::PerHostContent))
+    );
+    assert_eq!(
+        tally(&fleet, "hugepages").disposition,
+        Disposition::decided(false, Some(DefaultReason::NotOnEveryHost))
+    );
+    assert!(carried(tally(&fleet, "nosmt")));
+    assert_eq!(kernel(&fleet).cmdline, "nosmt");
 }
 
 /// Where the export writes the kernel arguments inspectah migrates.

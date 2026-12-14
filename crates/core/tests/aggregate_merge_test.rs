@@ -6897,3 +6897,246 @@ mod one_baseline_input {
         );
     }
 }
+
+// ===========================================================================
+// Kernel argument rows: the fleet's tallies, counts and order from the
+// hosts' rows (kernel argument rows spec § 4.4, § 5.1)
+// ===========================================================================
+
+mod kernel_argument_rows {
+    use inspectah_core::aggregate::merge_snapshots;
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::snapshot::InspectionSnapshot;
+    use inspectah_core::types::Disposition;
+    use inspectah_core::types::aggregate::{ReasonHosts, ValueEntry};
+    use inspectah_core::types::kernelboot::{ArgumentSelection, ArgumentTally, KernelBootSection};
+    use inspectah_core::types::os::OsRelease;
+
+    fn value(parts: &[&str]) -> Vec<Option<String>> {
+        parts.iter().map(|p| Some(p.to_string())).collect()
+    }
+
+    /// One host row: `observed` on the host, shipping `selected` (typed
+    /// when it differs), with `disposition`.
+    fn row(
+        host: &str,
+        name: &str,
+        observed: &[&str],
+        selected: &[&str],
+        disposition: Disposition,
+    ) -> ArgumentTally {
+        let selected = if observed == selected {
+            ArgumentSelection::Observed(value(selected))
+        } else {
+            ArgumentSelection::Typed(value(selected))
+        };
+        ArgumentTally {
+            name: name.into(),
+            disposition,
+            selected,
+            values: vec![ValueEntry {
+                value: value(observed),
+                hosts: vec![host.into()],
+            }],
+            aggregate: None,
+        }
+    }
+
+    /// A host named `name` with `rows` in `order`, serialized and reloaded
+    /// as an export would be.
+    fn host(name: &str, rows: Vec<ArgumentTally>, order: &[&str]) -> InspectionSnapshot {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot
+            .meta
+            .insert("hostname".into(), serde_json::json!(name));
+        snapshot.os_release = Some(OsRelease {
+            id: "rhel".into(),
+            version_id: "9.4".into(),
+            ..Default::default()
+        });
+        snapshot.kernel_boot = Some(KernelBootSection {
+            argument_tallies: rows,
+            argument_order: order.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        });
+        let json = snapshot.to_validated_json().expect("the host writes");
+        InspectionSnapshot::load(&json).expect("the host reads back")
+    }
+
+    fn merged(hosts: Vec<InspectionSnapshot>) -> KernelBootSection {
+        let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+        facts
+            .rows()
+            .kernel_boot
+            .clone()
+            .expect("the fleet has a kernel section")
+    }
+
+    fn tally<'a>(kernel: &'a KernelBootSection, name: &str) -> &'a ArgumentTally {
+        kernel
+            .argument_tallies
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("no tally {name}: {:?}", kernel.argument_tallies))
+    }
+
+    /// An edited exclusion, an untouched host and a host with a typed
+    /// value: each host's value is its selection, the typed one a fleet
+    /// value held by its host, and the decision counts are each host's.
+    #[test]
+    fn host_decisions_counted() {
+        let included = Disposition::included();
+        let kernel = merged(vec![
+            host(
+                "host-a",
+                vec![row(
+                    "host-a",
+                    "hugepages",
+                    &["1024"],
+                    &["1024"],
+                    Disposition::decided(false, None).with_edit(false),
+                )],
+                &["hugepages"],
+            ),
+            host(
+                "host-b",
+                vec![row(
+                    "host-b",
+                    "hugepages",
+                    &["1024"],
+                    &["1024"],
+                    included.clone(),
+                )],
+                &["hugepages"],
+            ),
+            host(
+                "host-c",
+                vec![row(
+                    "host-c",
+                    "hugepages",
+                    &["2048"],
+                    &["4096"],
+                    included.with_edit(true),
+                )],
+                &["hugepages"],
+            ),
+        ]);
+        let hugepages = tally(&kernel, "hugepages");
+        assert_eq!(
+            hugepages.values,
+            vec![
+                ValueEntry {
+                    value: value(&["1024"]),
+                    hosts: vec!["host-a".into(), "host-b".into()],
+                },
+                ValueEntry {
+                    value: value(&["4096"]),
+                    hosts: vec!["host-c".into()],
+                },
+            ]
+        );
+        assert_eq!(
+            hugepages.selected,
+            ArgumentSelection::Observed(value(&["1024"]))
+        );
+        let aggregate = hugepages.aggregate.as_ref().expect("a fleet prevalence");
+        assert_eq!(aggregate.count, 2);
+        assert_eq!(aggregate.total, 3);
+        assert_eq!(aggregate.included_on, 2, "{aggregate:?}");
+        assert_eq!(aggregate.edited_on, 1, "{aggregate:?}");
+        assert_eq!(aggregate.no_decision, 0, "{aggregate:?}");
+        assert_eq!(aggregate.reasons, Vec::<ReasonHosts>::new());
+    }
+
+    /// A host row excluded with `unwritable_kernel_argument` and untouched
+    /// contributes no decision: the fleet judges writability on its own
+    /// selection.
+    #[test]
+    fn unwritable_host_row_contributes_nothing() {
+        let unwritable = Disposition::decided(false, Some(DefaultReason::UnwritableKernelArgument));
+        let kernel = merged(vec![
+            host(
+                "host-a",
+                vec![row("host-a", "opt", &["a\"b"], &["a\"b"], unwritable)],
+                &["opt"],
+            ),
+            host(
+                "host-b",
+                vec![row(
+                    "host-b",
+                    "opt",
+                    &["good"],
+                    &["good"],
+                    Disposition::included(),
+                )],
+                &["opt"],
+            ),
+        ]);
+        let aggregate = tally(&kernel, "opt")
+            .aggregate
+            .as_ref()
+            .expect("a fleet prevalence");
+        assert_eq!(aggregate.no_decision, 1, "{aggregate:?}");
+        assert_eq!(aggregate.included_on, 1, "{aggregate:?}");
+        assert!(aggregate.reasons.is_empty(), "{aggregate:?}");
+    }
+
+    /// Five hosts with the interleaved huge-page line keep the
+    /// interleaving, and a later host's spelling of a name, `-` for `_`,
+    /// is the first host's.
+    #[test]
+    fn fleet_order_from_host_orders() {
+        let hosts = (0..5)
+            .map(|i| {
+                let name = format!("host-{i}");
+                let thp = if i == 0 {
+                    "transparent_hugepage"
+                } else {
+                    "transparent-hugepage"
+                };
+                host(
+                    &name,
+                    vec![
+                        row(
+                            &name,
+                            "hugepagesz",
+                            &["1G", "2M"],
+                            &["1G", "2M"],
+                            Disposition::included(),
+                        ),
+                        row(
+                            &name,
+                            "hugepages",
+                            &["4", "1500"],
+                            &["4", "1500"],
+                            Disposition::included(),
+                        ),
+                        row(&name, thp, &["never"], &["never"], Disposition::included()),
+                    ],
+                    &["hugepagesz", "hugepages", "hugepagesz", "hugepages", thp],
+                )
+            })
+            .collect();
+        let kernel = merged(hosts);
+        assert_eq!(
+            kernel.argument_order,
+            [
+                "hugepagesz",
+                "hugepages",
+                "hugepagesz",
+                "hugepages",
+                "transparent_hugepage"
+            ]
+        );
+        let names: Vec<&str> = kernel
+            .argument_tallies
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(names, ["hugepagesz", "hugepages", "transparent_hugepage"]);
+        assert_eq!(
+            tally(&kernel, "transparent_hugepage").values[0].hosts.len(),
+            5
+        );
+    }
+}

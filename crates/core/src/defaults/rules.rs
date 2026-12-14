@@ -15,10 +15,8 @@ use crate::defaults::tables::{is_incompatible_service, is_platform_plumbing, is_
 use crate::machine_state::{RuleTarget, classify_path};
 use crate::repo_ownership::is_inspectah_own_repo_path;
 use crate::types::Disposition;
-use crate::types::aggregate::ValueEntry;
 use crate::types::config::ConfigFileKind;
-use crate::types::hash::value_hash;
-use crate::types::kernelboot::{ArgumentSelection, ArgumentTally, is_stock_tuned_profile};
+use crate::types::kernelboot::is_stock_tuned_profile;
 use crate::types::machine_state::OverrideLevel;
 use crate::types::units::{UnitState, UnitStateChange};
 
@@ -613,71 +611,6 @@ pub fn fleet_package_rules(f: &PackageFacts, decided: &Disposition) -> Option<Di
 /// profile.
 pub fn stock_tuned_profile(profile: &str) -> Option<Candidate> {
     is_stock_tuned_profile(profile).then_some(Candidate::Reason(DefaultReason::StockTunedProfile))
-}
-
-pub use crate::types::kernelboot::ArgumentValue;
-
-/// § 6.6: one kernel argument across a fleet of `total` hosts, from each
-/// host's value for it, `(hostname, value)` in the merge's host order.
-///
-/// Equal values group, each with its hosts in host order, and rank as
-/// § 6.8 ranks a payload: the most hosts first, a tie broken by the lower
-/// [`value_hash`]. The argument is carried unless § 4.6 step 5 excludes
-/// it: `not_on_every_host`, or `per_host_content` when every host has it,
-/// the fleet has at least three, and its winning value is held by one.
-/// Every observed value is tallied and ranked as given. Only then, an
-/// argument step 5 would carry whose winner `writable` refuses (the
-/// winning host's spelling cannot stand beside other arguments) is not
-/// carried, with `unwritable_kernel_argument`.
-pub fn fleet_kernel_argument(
-    name: String,
-    observed: Vec<(String, ArgumentValue)>,
-    total: u32,
-    writable: impl FnOnce(&ValueEntry<ArgumentValue>) -> bool,
-) -> ArgumentTally {
-    let mut values: Vec<ValueEntry<ArgumentValue>> = Vec::new();
-    for (host, value) in observed {
-        match values.iter_mut().find(|v| v.value == value) {
-            Some(entry) => entry.hosts.push(host),
-            None => values.push(ValueEntry {
-                value,
-                hosts: vec![host],
-            }),
-        }
-    }
-    values.sort_by_cached_key(|v| {
-        let hash =
-            value_hash(&v.value).expect("a list of optional strings always serializes to JSON");
-        (std::cmp::Reverse(v.hosts.len()), hash)
-    });
-    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    let reason = content_and_presence(&ContentFacts {
-        values_differ: false,
-        present: count(values.iter().map(|v| v.hosts.len()).sum()),
-        total,
-        entry_kinds_differ: false,
-        per_host_rule: true,
-        winner_hosts: count(values.first().map_or(0, |v| v.hosts.len())),
-    })
-    .or_else(|| {
-        values
-            .first()
-            .filter(|winner| !writable(winner))
-            .map(|_| DefaultReason::UnwritableKernelArgument)
-    });
-    let selected = ArgumentSelection::Observed(
-        values
-            .first()
-            .map(|winner| winner.value.clone())
-            .unwrap_or_default(),
-    );
-    ArgumentTally {
-        name,
-        disposition: Disposition::decided(reason.is_none(), reason),
-        selected,
-        values,
-        aggregate: None,
-    }
 }
 
 #[cfg(test)]
