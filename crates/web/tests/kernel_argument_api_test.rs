@@ -139,11 +139,17 @@ fn discard(name: &str, parts: &[&str]) -> Value {
            "target": {"item_id": item_id(name), "variant": value_option_hash(&value)}})
 }
 
-/// What a case expects: a refusal body, or an error message that starts
-/// with a prefix.
+/// What a case expects: a refusal body, an error message that starts
+/// with a prefix, or an accepted op.
 enum Want {
     Body(Value),
     Prefix(&'static str),
+    Accepted,
+}
+
+/// An error body holding `message`.
+fn message(message: &str) -> Want {
+    Want::Body(json!({ "error": message }))
 }
 
 /// A refusal body: `key`, the row `name`, and `fields`.
@@ -209,14 +215,17 @@ async fn kernel_argument_op_responses() {
             vec![],
             select("hugepages", &["1024"]),
             StatusCode::BAD_REQUEST,
-            Want::Prefix(""),
+            message(
+                "SelectVariant on KernelArgument { name: \"hugepages\" } \
+                 needs a fleet that lists its values",
+            ),
         ),
         (
             Fleet,
             vec![],
             select("hugepages", &["2048"]),
             StatusCode::OK,
-            Want::Prefix(""),
+            Want::Accepted,
         ),
         (
             RedactedName,
@@ -281,7 +290,7 @@ async fn kernel_argument_op_responses() {
             vec![],
             discard("hugepages", &["1024"]),
             StatusCode::BAD_REQUEST,
-            Want::Prefix(""),
+            message("cannot discard a host's value of kernel argument hugepages"),
         ));
         cases.push((
             kind,
@@ -314,11 +323,13 @@ async fn kernel_argument_op_responses() {
         assert_eq!(status, want_status, "{kind:?} {op}: {body}");
         match want {
             Want::Body(want) => assert_eq!(body, want, "{kind:?} {op}"),
-            Want::Prefix(prefix) if status != StatusCode::OK => {
-                let message = body["error"].as_str().unwrap_or_default();
+            Want::Prefix(prefix) => {
+                let message = body["error"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{kind:?} {op}: no error in {body}"));
                 assert!(message.starts_with(prefix), "{kind:?} {op}: {body}");
             }
-            Want::Prefix(_) => {}
+            Want::Accepted => {}
         }
     }
 }
