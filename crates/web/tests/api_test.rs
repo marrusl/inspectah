@@ -7183,26 +7183,22 @@ async fn software_batch_toggle_excludes_language_environments_from_the_export() 
     }
 }
 
-/// The kind of each item a batch toggle recorded, in order, deduplicated.
-fn timeline_kinds(state: &AppState) -> Vec<String> {
-    let mut kinds: Vec<String> = Vec::new();
-    for item in timeline_items(state) {
-        let kind = serde_json::to_value(&item).expect("an item id serializes")["kind"]
-            .as_str()
-            .expect("kind")
-            .to_owned();
-        if !kinds.contains(&kind) {
-            kinds.push(kind);
-        }
-    }
-    kinds
+/// Each item a batch toggle recorded, in order, as the JSON its id
+/// serializes to: the kind and the whole key.
+fn timeline_ids(state: &AppState) -> Vec<serde_json::Value> {
+    timeline_items(state)
+        .iter()
+        .map(|item| serde_json::to_value(item).expect("an item id serializes"))
+        .collect()
 }
 
 /// Exclude all on one section of a multi-section group reaches that
 /// section's rows only: the sidebar sends the section id, and a sibling
-/// section's rows stay as they were. Each section has a decided row of its
-/// own here, so a toggle that ignored the section would show up as a
-/// sibling's kind in the timeline.
+/// section's rows stay as they were. Exclude all on the group's slug
+/// reaches every section's rows. Each section has a decided row of every
+/// kind it lists here (Systemd units a unit and a drop-in, Containers a
+/// quadlet and a flatpak), and the timeline must hold exactly those rows,
+/// so a row left out is caught as well as a sibling's row let in.
 #[tokio::test]
 async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
     use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
@@ -7217,10 +7213,26 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
     };
     let services = || {
         with(scheduled_timer_state(), &|snap| {
+            snap.units.as_mut().expect("units").drop_ins = vec![SystemdDropIn {
+                unit: "backup.timer".into(),
+                path: "/etc/systemd/system/backup.timer.d/override.conf".into(),
+                content: "[Timer]\nOnCalendar=hourly\n".into(),
+                disposition: Disposition::included(),
+                shadow_type: Some(inspectah_core::types::ShadowType::DropIn),
+                ..Default::default()
+            }];
             snap.containers = Some(ContainerSection {
                 quadlet_units: vec![QuadletUnit {
                     name: "myapp.container".into(),
                     path: "/etc/containers/systemd/myapp.container".into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                flatpak_apps: vec![FlatpakApp {
+                    app_id: "org.gimp.GIMP".into(),
+                    origin: "flathub".into(),
+                    remote: "flathub".into(),
+                    branch: "stable".into(),
                     disposition: Disposition::included(),
                     ..Default::default()
                 }],
@@ -7244,26 +7256,86 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
         })
     };
 
-    for (section, state, expected) in [
-        ("units", services(), &["Unit"][..]),
-        (
-            "scheduled_tasks",
-            services(),
-            &["CronJob", "GeneratedTimer"][..],
+    let id = |kind: &str, key: serde_json::Value| serde_json::json!({"kind": kind, "key": key});
+    let units = vec![
+        id("Unit", serde_json::json!({"unit": "backup.timer"})),
+        id(
+            "DropIn",
+            serde_json::json!({"path": "/etc/systemd/system/backup.timer.d/override.conf"}),
         ),
-        ("containers", services(), &["Quadlet"][..]),
-        ("non_rpm_software", software(), &["NonRpm"][..]),
-        ("language_packages", software(), &["LanguageEnv"][..]),
-        ("unmanaged_files", software(), &["UnmanagedFile"][..]),
+    ];
+    let containers = vec![
+        id(
+            "Quadlet",
+            serde_json::json!({"path": "/etc/containers/systemd/myapp.container"}),
+        ),
+        id(
+            "Flatpak",
+            serde_json::json!({"app_id": "org.gimp.GIMP", "remote": "flathub", "branch": "stable"}),
+        ),
+    ];
+    let scheduled = vec![
+        id("CronJob", serde_json::json!({"path": TIMER_CRON_PATH})),
+        id(
+            "GeneratedTimer",
+            serde_json::json!({"name": GENERATED_TIMER}),
+        ),
+    ];
+    let language = vec![
+        id(
+            "LanguageEnv",
+            serde_json::json!({"ecosystem": "pip", "path": "opt/app/venv"}),
+        ),
+        id(
+            "LanguageEnv",
+            serde_json::json!({"ecosystem": "npm", "path": "opt/webapp"}),
+        ),
+        id(
+            "LanguageEnv",
+            serde_json::json!({"ecosystem": "npm", "path": "usr/lib/node_modules"}),
+        ),
+    ];
+    let nonrpm_path = |path: &str| {
+        id(
+            "NonRpm",
+            serde_json::json!({"by": "path", "ecosystem": "other", "path": path}),
+        )
+    };
+    let nonrpm = vec![
+        nonrpm_path("usr/local/bin/tool"),
+        nonrpm_path("opt/app/bin/myapp"),
+    ];
+    let unmanaged = vec![id(
+        "UnmanagedFile",
+        serde_json::json!({"path": "/opt/app/bin/run"}),
+    )];
+
+    for (slug, state, expected) in [
+        ("units", services(), units.clone()),
+        ("scheduled_tasks", services(), scheduled.clone()),
+        ("containers", services(), containers.clone()),
+        (
+            "services-scheduling",
+            services(),
+            [units, containers, scheduled].concat(),
+        ),
+        ("non_rpm_software", software(), nonrpm.clone()),
+        ("language_packages", software(), language.clone()),
+        ("unmanaged_files", software(), unmanaged.clone()),
+        (
+            "software",
+            software(),
+            [language, nonrpm, unmanaged].concat(),
+        ),
     ] {
         let (status, body) = post_json(
             &app(state.clone()),
-            &format!("/api/batch-toggle/{section}"),
+            &format!("/api/batch-toggle/{slug}"),
             serde_json::json!({"include": false}),
         )
         .await;
-        assert_eq!(status, StatusCode::OK, "{section}: {body}");
-        assert_eq!(timeline_kinds(&state), expected, "{section}");
+        assert_eq!(status, StatusCode::OK, "{slug}: {body}");
+        assert_eq!(timeline_ids(&state), expected, "{slug}");
     }
 }
 
