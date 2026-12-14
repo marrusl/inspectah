@@ -425,9 +425,8 @@ fn load_inputs(
                 path: path.clone(),
                 snapshot,
             }),
-            Err(FleetInputError::Archive(e @ ArchiveError::Limit { .. })) => {
-                bail!("{}: {e}", path.display())
-            }
+            // The error names the file already, by its name alone.
+            Err(FleetInputError::Archive(e @ ArchiveError::Limit { .. })) => return Err(e.into()),
             Err(e) => unparseable.push(UnparseableFile {
                 path: path.clone(),
                 reason: inspectah_pipeline::archive::error_text(&e),
@@ -454,9 +453,8 @@ fn read_payloads(
             HostIdentity::of(&host.snapshot),
             host.path.display()
         );
-        let read = store
-            .read_input_with_limits(&host.path, &host.snapshot, &name, limits)
-            .map_err(|e| anyhow::anyhow!("{}: {e}", host.path.display()))?;
+        // The error names the file already, by its name alone.
+        let read = store.read_input_with_limits(&host.path, &host.snapshot, &name, limits)?;
         warnings.extend(read);
     }
     Ok(warnings)
@@ -620,8 +618,8 @@ mod tests {
     }
 
     /// A read past a limit, of a snapshot or of the payloads, fails the
-    /// run naming the file, the limit and the member; it is never one of
-    /// the warnings `--strict` counts.
+    /// run naming the file (by its name alone), the limit and the member;
+    /// it is never one of the warnings `--strict` counts.
     #[test]
     fn limit_breach_fails_the_run() {
         let dir = tempfile::tempdir().unwrap();
@@ -634,7 +632,10 @@ mod tests {
             Ok(_) => panic!("an input past the member count loaded"),
             Err(e) => format!("{e:#}"),
         };
-        assert!(err.contains("host-a.tar.gz"), "{err}");
+        // The file name once, never its directory.
+        let directory = dir.path().display().to_string();
+        assert_eq!(err.matches("host-a.tar.gz").count(), 1, "{err}");
+        assert!(!err.contains(&directory), "{err}");
         assert!(err.contains("member count limit of 2"), "{err}");
         assert!(err.contains("misc/b"), "{err}");
 
@@ -654,7 +655,8 @@ mod tests {
             Ok(w) => panic!("a payload read past the stream limit passed: {w:?}"),
             Err(e) => format!("{e:#}"),
         };
-        assert!(err.contains("host-b.tar.gz"), "{err}");
+        assert_eq!(err.matches("host-b.tar.gz").count(), 1, "{err}");
+        assert!(!err.contains(&directory), "{err}");
         assert!(err.contains("decompressed stream limit"), "{err}");
         assert!(err.contains("unmanaged/opt/x"), "{err}");
         assert_eq!(
