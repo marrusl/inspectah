@@ -10,6 +10,7 @@ use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::cmdline::{kernel_args, kernel_name_eq};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::kernelboot::{ArgumentSelection, ArgumentTally, KernelBootSection};
 use inspectah_core::types::os::OsRelease;
 use inspectah_pipeline::defaults::{decide_fleet, decide_host};
@@ -534,4 +535,30 @@ fn seeded_typed_value() {
         assert_eq!(row.selected, ArgumentSelection::Observed(value(&["1024"])));
         assert_eq!(row.disposition, disposition);
     }
+}
+
+/// A typed selection gives `minority_winner` at no host and no tie, and
+/// leaves every host's count as it was (kernel argument rows spec § 6.5).
+#[test]
+fn typed_selection_advisory() {
+    let mut session = RefineSession::new(five_hosts());
+    let before = tally(&session, "hugepages");
+    session.apply(edit("hugepages", "hugepages=4096")).unwrap();
+    let row = tally(&session, "hugepages");
+    assert_eq!(row.values, before.values);
+    assert_eq!(row.aggregate, before.aggregate);
+    let advisories = row.advisories(5);
+    assert!(
+        advisories.contains(&CarryAdvisory::MinorityWinner {
+            winner_hosts: 0,
+            total: 5
+        }),
+        "{advisories:?}"
+    );
+    assert!(
+        !advisories
+            .iter()
+            .any(|a| matches!(a, CarryAdvisory::TiedWinner { .. })),
+        "{advisories:?}"
+    );
 }

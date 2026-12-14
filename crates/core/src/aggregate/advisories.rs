@@ -291,6 +291,13 @@ pub fn item_tally(snapshot: &InspectionSnapshot, item: &ItemKey) -> Option<ItemT
                 total,
             ))
         }
+        RowKind::KernelArgument => snapshot
+            .kernel_boot
+            .as_ref()?
+            .argument_tallies
+            .iter()
+            .find(|row| ItemKey::kernel_argument(&row.name) == *item)
+            .map(|row| row.selection_tally(total)),
         RowKind::FcontextRule => snapshot
             .selinux
             .iter()

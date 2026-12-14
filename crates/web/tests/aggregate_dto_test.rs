@@ -1037,3 +1037,151 @@ async fn port_and_compose_switches_change_the_export() {
         false
     );
 }
+
+/// The five-host fleet of the kernel argument rows spec § 1: three hosts
+/// hold `hugepages=1024`, two `hugepages=2048`.
+fn hugepages_fleet() -> InspectionSnapshot {
+    let host_with = |name: &str, cmdline: &str| {
+        let mut h = host(name);
+        h.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(cmdline));
+        h
+    };
+    fleet(vec![
+        host_with("host-a", "nosmt hugepages=1024"),
+        host_with("host-b", "nosmt hugepages=1024"),
+        host_with("host-c", "nosmt hugepages=1024"),
+        host_with("host-d", "nosmt hugepages=2048"),
+        host_with("host-e", "nosmt hugepages=2048"),
+    ])
+}
+
+/// The `hugepages` entry of a fleet view's read-only kernel argument list.
+fn hugepages_entry(view: &Value) -> Value {
+    view["kernel_arguments"]
+        .as_array()
+        .expect("kernel_arguments")
+        .iter()
+        .find(|a| a["name"] == "hugepages")
+        .cloned()
+        .unwrap_or_else(|| panic!("a hugepages argument: {view}"))
+}
+
+/// The values of a list entry as `(value, hosts, winner)`.
+fn listed(entry: &Value) -> Vec<(Value, Value, bool)> {
+    entry["values"]
+        .as_array()
+        .expect("values")
+        .iter()
+        .map(|v| (v["value"].clone(), v["hosts"].clone(), v["winner"] == true))
+        .collect()
+}
+
+/// Reselecting the two-host value through the API moves the list's
+/// winner marker and the advisories to it (kernel argument rows spec
+/// § 6.5).
+#[tokio::test]
+async fn reselection_moves_advisories_and_marker() {
+    let app = served(hugepages_fleet());
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let entry = hugepages_entry(&view);
+    assert_eq!(
+        listed(&entry),
+        vec![
+            (json!(["1024"]), json!(["host-a", "host-b", "host-c"]), true),
+            (json!(["2048"]), json!(["host-d", "host-e"]), false),
+        ]
+    );
+    assert_eq!(
+        entry["advisories"],
+        json!([{"key": "payload_differs", "winner_hosts": 3, "total": 5}])
+    );
+    let (status, body) = op(
+        &app,
+        "SelectVariant",
+        json!({
+            "item_id": {"kind": "KernelArgument", "key": {"name": "hugepages"}},
+            "target": value_hash(&json!(["2048"])),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let entry = hugepages_entry(&view);
+    assert_eq!(
+        listed(&entry),
+        vec![
+            (
+                json!(["1024"]),
+                json!(["host-a", "host-b", "host-c"]),
+                false
+            ),
+            (json!(["2048"]), json!(["host-d", "host-e"]), true),
+        ]
+    );
+    assert_eq!(
+        entry["advisories"],
+        json!([
+            {"key": "minority_winner", "winner_hosts": 2, "total": 5},
+            {"key": "payload_differs", "winner_hosts": 2, "total": 5}
+        ])
+    );
+}
+
+/// The § 10 sequence on the § 1 fleet: `hugepages=4096` typed is listed
+/// after the hosts' values, holding no host and marked as the winner,
+/// with `minority_winner` at no host; every host count is unchanged. The
+/// same list after the export is reopened.
+#[tokio::test]
+async fn read_only_list_after_typed_edit() {
+    let session = Arc::new(Mutex::new(RefineSession::new(hugepages_fleet())));
+    let app = inspectah_web::router(
+        Arc::new(AppState {
+            session: session.clone(),
+        }),
+        "http://localhost:8642",
+    );
+    let (status, body) = op(
+        &app,
+        "EditVariant",
+        json!({
+            "item_id": {"kind": "KernelArgument", "key": {"name": "hugepages"}},
+            "content": "hugepages=4096",
+            "based_on": null,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let check = |view: &Value| {
+        let entry = hugepages_entry(view);
+        assert_eq!(
+            listed(&entry),
+            vec![
+                (
+                    json!(["1024"]),
+                    json!(["host-a", "host-b", "host-c"]),
+                    false
+                ),
+                (json!(["2048"]), json!(["host-d", "host-e"]), false),
+                (json!(["4096"]), json!([]), true),
+            ]
+        );
+        assert_eq!(
+            entry["advisories"],
+            json!([
+                {"key": "minority_winner", "winner_hosts": 0, "total": 5},
+                {"key": "payload_differs", "winner_hosts": 0, "total": 5}
+            ])
+        );
+    };
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    check(&view);
+    let exported = {
+        let session = session.lock().unwrap();
+        session
+            .export_plan(session.generation())
+            .expect("the session exports")
+            .projected()
+            .clone()
+    };
+    check(&aggregate_view(written_and_read(&exported)).await);
+}

@@ -15,6 +15,7 @@ use inspectah_core::types::aggregate::{
 };
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::{Bucket, bucket};
+use inspectah_core::types::kernelboot::ArgumentSelection;
 use inspectah_core::types::machine_state::OverrideLevel;
 use inspectah_core::types::nonrpm::NonRpmIdentity;
 use inspectah_core::types::selinux::{FcontextFileType, FcontextRule, FcontextValue};
@@ -605,7 +606,8 @@ pub struct AggregateKernelArgument {
     /// Why it is not carried; absent when it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<DefaultReason>,
-    /// Each value with its hosts, the winner first.
+    /// Each value with its hosts in rank order, then a typed selection;
+    /// `winner` marks the selection.
     pub values: Vec<AggregateKernelArgumentValue>,
     pub advisories: Vec<CarryAdvisory>,
 }
@@ -1795,14 +1797,23 @@ fn build_kernel_arguments(
                 Disposition::Decided { reason, .. } => reason.clone(),
                 Disposition::Locked { .. } | Disposition::Informational { .. } => None,
             },
+            // The marker is on the selection; a typed one is listed last,
+            // holding no host (kernel argument rows spec § 6.5).
             values: argument
                 .values
                 .iter()
-                .enumerate()
-                .map(|(i, v)| AggregateKernelArgumentValue {
+                .map(|v| AggregateKernelArgumentValue {
                     value: v.value.clone(),
                     hosts: v.hosts.clone(),
-                    winner: i == 0,
+                    winner: matches!(&argument.selected, ArgumentSelection::Observed(s) if *s == v.value),
+                })
+                .chain(match &argument.selected {
+                    ArgumentSelection::Typed(value) => Some(AggregateKernelArgumentValue {
+                        value: value.clone(),
+                        hosts: Vec::new(),
+                        winner: true,
+                    }),
+                    ArgumentSelection::Observed(_) => None,
                 })
                 .collect(),
             advisories: argument.advisories(ctx.total_hosts),

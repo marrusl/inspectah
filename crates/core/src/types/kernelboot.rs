@@ -185,11 +185,26 @@ impl ArgumentSelection {
 
 impl ArgumentTally {
     /// The carry advisories of this argument in a fleet of `total` hosts:
-    /// `tied_winner`, `minority_winner` and `payload_differs`, read from
-    /// [`Self::values`] as for any value list ([`ItemTally::of_values`]).
+    /// `tied_winner`, `minority_winner` and `payload_differs`, read at the
+    /// selection ([`Self::selection_tally`]), so they describe what ships.
     pub fn advisories(&self, total: usize) -> Vec<CarryAdvisory> {
         let total = u32::try_from(total).unwrap_or(u32::MAX);
-        ItemTally::of_values(&self.values, total).advisories()
+        self.selection_tally(total).advisories()
+    }
+
+    /// The tally of [`Self::values`] with the selection as its winner
+    /// (kernel argument rows spec § 6.5). A typed selection is first added
+    /// as an entry holding no host, so it wins at no host and no other
+    /// count changes.
+    pub fn selection_tally(&self, total: u32) -> ItemTally {
+        let mut values = self.values.clone();
+        if let ArgumentSelection::Typed(value) = &self.selected {
+            values.push(ValueEntry {
+                value: value.clone(),
+                hosts: Vec::new(),
+            });
+        }
+        ItemTally::of_selected_value(&values, self.selected.value(), total)
     }
 
     /// Whether every occurrence of the selection has a canonical spelling
