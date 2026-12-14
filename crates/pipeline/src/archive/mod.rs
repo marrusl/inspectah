@@ -7,6 +7,10 @@
 //!
 //! - exactly one top-level directory, every member below it; top-level
 //!   `._*` and `.DS_Store` members (a macOS repack) are skipped;
+//! - below it, at any depth, a regular `._*` member that starts with the
+//!   AppleDouble magic and a regular `.DS_Store` that starts with the
+//!   Finder magic (a macOS repack) are checked by every rule, counted,
+//!   and skipped;
 //! - every path ordinary components only ([`confined_path`]);
 //! - regular, directory and symlink members only ([`EntryKind::classify`]),
 //!   a PAX sparse file refused as a GNU sparse one is;
@@ -72,6 +76,47 @@ pub(crate) fn link_zones_text() -> String {
 fn is_macos_repack_member(name: &std::ffi::OsStr) -> bool {
     let name = name.to_string_lossy();
     name == ".DS_Store" || name.starts_with("._")
+}
+
+/// The magic a macOS AppleDouble file (`._name`, a file's metadata
+/// beside it) starts with.
+const APPLE_DOUBLE_MAGIC: &[u8] = &[0x00, 0x05, 0x16, 0x07];
+
+/// The magic a Finder `.DS_Store` file starts with: a version word of 1,
+/// then `Bud1`.
+const DS_STORE_MAGIC: &[u8] = b"\x00\x00\x00\x01Bud1";
+
+/// The most bytes [`macos_metadata_magic`] asks the reader to look at.
+const MAGIC_MAX: usize = DS_STORE_MAGIC.len();
+
+/// The magic a regular member named `name` (its final component) starts
+/// with when macOS `tar` added it: AppleDouble for `._*`, Finder's for
+/// `.DS_Store`. A member with the name and other content is a host file
+/// and is kept; the name alone does not decide.
+fn macos_metadata_magic(name: &std::ffi::OsStr) -> Option<&'static [u8]> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = name.as_bytes();
+    if name == b".DS_Store" {
+        Some(DS_STORE_MAGIC)
+    } else if name.starts_with(b"._") {
+        Some(APPLE_DOUBLE_MAGIC)
+    } else {
+        None
+    }
+}
+
+/// Read into `buf` until it is full or the reader ends; the bytes read.
+fn read_up_to(reader: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
+    let mut got = 0;
+    while got < buf.len() {
+        match reader.read(&mut buf[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(got)
 }
 
 /// The limits one archive read holds to.
@@ -316,7 +361,8 @@ fn limit_name(path: &Path) -> String {
 /// member before `visit` sees it; the end-of-stream rules (a missing
 /// snapshot, trailing bytes over the stream limit, a gzip CRC error) are
 /// checked after the last member, before `read_archive` returns `Ok`. The
-/// top directory member and skipped macOS members are not visited.
+/// top directory member and skipped macOS members, top-level or below,
+/// are not visited.
 ///
 /// A read failure the visitor meets in a member's data is reported as the
 /// reader's own error, whatever the visitor returned for it.
@@ -566,19 +612,34 @@ pub fn read_archive<E: From<ArchiveError>>(
                     read: 0,
                     failed: None,
                 };
-                let visited = visit(Member::Regular {
-                    rel,
-                    mode,
-                    size,
-                    data: &mut data,
-                });
-                if let Some(e) = data.failed.take() {
-                    return Err(classify(e, LimitAt::Member(name)).into());
+                // A macOS metadata member is told by its first bytes, which
+                // the visitor of a kept member is given back ahead of the
+                // rest. A skipped one has passed every rule and is counted;
+                // its data is read below like any member's.
+                let mut head = [0u8; MAGIC_MAX];
+                let mut got = 0;
+                let mut skip = false;
+                if let Some(magic) = rel.as_path().file_name().and_then(macos_metadata_magic) {
+                    got = read_up_to(&mut data, &mut head[..magic.len()])
+                        .map_err(|e| classify(e, LimitAt::Member(name.clone())))?;
+                    skip = head[..got] == *magic;
                 }
-                visited?;
+                let mut whole = (&head[..got]).chain(&mut data);
+                if !skip {
+                    let visited = visit(Member::Regular {
+                        rel,
+                        mode,
+                        size,
+                        data: &mut whole,
+                    });
+                    if let Some(e) = whole.get_mut().1.failed.take() {
+                        return Err(classify(e, LimitAt::Member(name)).into());
+                    }
+                    visited?;
+                }
                 // Read what the visitor left, so a stream limit crossed in
                 // a member's data names that member.
-                io::copy(&mut data, &mut io::sink())
+                io::copy(&mut whole, &mut io::sink())
                     .map_err(|e| classify(e, LimitAt::Member(name.clone())))?;
                 if data.read < size {
                     return Err(ArchiveError::Malformed {

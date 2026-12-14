@@ -585,6 +585,14 @@ struct Carried {
     /// The bytes of each payload the payload read holds, stored in a file
     /// named by their digest.
     held: Vec<&'static [u8]>,
+    /// The bytes of each payload the payload read must not hold.
+    not_held: Vec<&'static [u8]>,
+    /// Each path below the top directory that build's context holds, and
+    /// its bytes.
+    in_context: Vec<(&'static str, &'static [u8])>,
+    /// Each path below the top directory that neither the export nor
+    /// build's context holds.
+    absent: Vec<&'static str>,
 }
 
 /// One member the export writes.
@@ -729,6 +737,7 @@ fn accepted_rows() -> Vec<(Case, Carried)> {
                     ("unmanaged/opt/app/data.bin", Exported::File(PAYLOAD)),
                 ],
                 held: vec![LINKED, PAYLOAD],
+                ..Carried::default()
             },
         ),
         (
@@ -787,6 +796,60 @@ fn accepted_rows() -> Vec<(Case, Carried)> {
     );
     exact_stream.limits.stream_bytes = tar_len(&exact_stream.gz);
     rows.push((exact_stream, Carried::default()));
+
+    // A macOS repack below the top directory: the AppleDouble and Finder
+    // members are skipped, a same-named host file is kept.
+    const APPLE_DOUBLE: &[u8] = b"\x00\x05\x16\x07\x00\x02\x00\x00ATTR";
+    const DS_STORE: &[u8] = b"\x00\x00\x00\x01Bud1finder";
+    const HOST_DOT_UNDERSCORE: &[u8] = b"a host file named ._y\n";
+    const TMPFILES: &[u8] = b"d /run/x\n";
+    let repack_snap = snapshot_with(
+        vec![
+            row("/opt/app/._x", None, APPLE_DOUBLE),
+            row("/opt/app/._y", None, HOST_DOT_UNDERSCORE),
+        ],
+        &[],
+    );
+    let mut repack = fixed(
+        "a macOS repack below the top directory",
+        vec![
+            top(),
+            member(
+                "T/inspection-snapshot.json",
+                K::File(serde_json::to_vec(&repack_snap).unwrap()),
+            ),
+            member("T/config/etc/tmpfiles.d/x.conf", K::File(TMPFILES.to_vec())),
+            member(
+                "T/config/etc/tmpfiles.d/._x.conf",
+                K::File(APPLE_DOUBLE.to_vec()),
+            ),
+            member("T/config/etc/.DS_Store", K::File(DS_STORE.to_vec())),
+            member("T/unmanaged/opt/app/._x", K::File(APPLE_DOUBLE.to_vec())),
+            member(
+                "T/unmanaged/opt/app/._y",
+                K::File(HOST_DOT_UNDERSCORE.to_vec()),
+            ),
+        ],
+    );
+    repack.limits.members = 16;
+    rows.push((
+        repack,
+        Carried {
+            snap: Some(repack_snap),
+            exported: vec![("unmanaged/opt/app/._y", Exported::File(HOST_DOT_UNDERSCORE))],
+            held: vec![HOST_DOT_UNDERSCORE],
+            not_held: vec![APPLE_DOUBLE],
+            in_context: vec![
+                ("config/etc/tmpfiles.d/x.conf", TMPFILES),
+                ("unmanaged/opt/app/._y", HOST_DOT_UNDERSCORE),
+            ],
+            absent: vec![
+                "config/etc/tmpfiles.d/._x.conf",
+                "config/etc/.DS_Store",
+                "unmanaged/opt/app/._x",
+            ],
+        },
+    ));
     rows
 }
 
@@ -809,6 +872,8 @@ struct Readings {
     /// The payload read's store, and its directory.
     store: PayloadStore,
     store_dir: tempfile::TempDir,
+    /// Build's extracted context.
+    context: inspectah_pipeline::staging::StagingDir,
 }
 
 /// Each reader on `path`, the export and the payload read given `snap`.
@@ -873,6 +938,7 @@ fn every_reader(
         export,
         store,
         store_dir,
+        context: staging,
     }
 }
 
@@ -964,6 +1030,36 @@ fn every_reader_refuses_alike() {
             let stored = std::fs::read(readings.store_dir.path().join(&key))
                 .unwrap_or_else(|e| panic!("{}: the store has no file {key}: {e}", case.name));
             assert_eq!(stored, *bytes, "{}: the store's file {key}", case.name);
+        }
+        for bytes in &carried.not_held {
+            let key = digest(bytes);
+            assert!(
+                !readings.store.holds(&key),
+                "{}: the payload read holds {key}",
+                case.name
+            );
+        }
+        for (rel, bytes) in &carried.in_context {
+            let on_disk = readings.context.path().join(rel);
+            assert_eq!(
+                std::fs::read(&on_disk)
+                    .unwrap_or_else(|e| panic!("{}: build has no {rel}: {e}", case.name)),
+                *bytes,
+                "{}: build's {rel}",
+                case.name
+            );
+        }
+        for rel in &carried.absent {
+            for (reader, root) in [
+                ("refine export", readings.export.path()),
+                ("build", readings.context.path()),
+            ] {
+                assert!(
+                    std::fs::symlink_metadata(root.join(rel)).is_err(),
+                    "{}: {reader} wrote {rel}",
+                    case.name
+                );
+            }
         }
     }
 }

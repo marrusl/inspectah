@@ -1312,6 +1312,196 @@ fn extract_writes_inert_links() {
     );
 }
 
+/// The first bytes of a macOS AppleDouble file, then some of its header.
+fn apple_double(rest: &[u8]) -> Vec<u8> {
+    [&[0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00][..], rest].concat()
+}
+
+/// The first bytes of a Finder `.DS_Store` file, then some of its data.
+fn ds_store(rest: &[u8]) -> Vec<u8> {
+    [&b"\x00\x00\x00\x01Bud1"[..], rest].concat()
+}
+
+/// A visited member's path and, for a regular member, its bytes.
+type Seen = (String, Option<Vec<u8>>);
+
+/// Every visited regular member's path and bytes, and every other
+/// member's path with `None`.
+fn visited_data(path: &Path) -> Result<Vec<Seen>, ArchiveError> {
+    let mut seen = Vec::new();
+    read_archive(path, &BIG, |m| {
+        let rel = m.rel().as_path().display().to_string();
+        let bytes = match m {
+            Member::Regular { data, .. } => {
+                let mut bytes = Vec::new();
+                data.read_to_end(&mut bytes).unwrap();
+                Some(bytes)
+            }
+            _ => None,
+        };
+        seen.push((rel, bytes));
+        Ok::<(), ArchiveError>(())
+    })?;
+    Ok(seen)
+}
+
+/// A macOS repack below the top directory: a regular `._*` member that
+/// starts with the AppleDouble magic, and a regular `.DS_Store` that
+/// starts with the Finder magic, are skipped at any depth. A member with
+/// either name and other content, or of another kind, is an ordinary
+/// member, its bytes whole.
+#[test]
+fn macos_metadata_members_are_skipped_at_any_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = scan(
+        dir.path(),
+        &[
+            ("T/._inspection-snapshot.json", K::File(apple_double(b""))),
+            (
+                "T/config/etc/tmpfiles.d/x.conf",
+                K::File(b"d /run/x\n".to_vec()),
+            ),
+            (
+                "T/config/etc/tmpfiles.d/._x.conf",
+                K::File(apple_double(b"ATTR")),
+            ),
+            ("T/config/etc/.DS_Store", K::File(ds_store(b"finder"))),
+            ("T/config/etc/._plain", K::File(b"a host file\n".to_vec())),
+            ("T/config/etc/._short", K::File(vec![0x00, 0x05])),
+            ("T/config/etc/._empty", K::File(Vec::new())),
+            (
+                "T/config/etc/._late",
+                K::File([b"x", &apple_double(b"")[..]].concat()),
+            ),
+            ("T/unmanaged/opt/.DS_Store", K::File(b"not finder".to_vec())),
+            ("T/unmanaged/opt/._dir/", K::Dir),
+            ("T/base-links/._link", K::Link("/etc/x")),
+            ("T/base-links/.DS_Store", K::Link("/etc/y")),
+        ],
+    );
+    let seen = visited_data(&tarball).expect("a macOS repack reads");
+    let want: Vec<Seen> = [
+        ("inspection-snapshot.json", Some(b"{}".to_vec())),
+        ("config/etc/tmpfiles.d/x.conf", Some(b"d /run/x\n".to_vec())),
+        ("config/etc/._plain", Some(b"a host file\n".to_vec())),
+        ("config/etc/._short", Some(vec![0x00, 0x05])),
+        ("config/etc/._empty", Some(Vec::new())),
+        (
+            "config/etc/._late",
+            Some([b"x", &apple_double(b"")[..]].concat()),
+        ),
+        ("unmanaged/opt/.DS_Store", Some(b"not finder".to_vec())),
+        ("unmanaged/opt/._dir", None),
+        ("base-links/._link", None),
+        ("base-links/.DS_Store", None),
+    ]
+    .into_iter()
+    .map(|(p, d)| (p.to_string(), d))
+    .collect();
+    assert_eq!(seen, want);
+}
+
+/// A skipped member is checked by every reader rule, counts as a member
+/// and counts against the stream limit: it is only not visited.
+#[test]
+fn skipped_macos_metadata_members_are_still_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = |stream_bytes, members| ArchiveLimits {
+        stream_bytes,
+        members,
+        member_bytes: 1 << 20,
+    };
+
+    let twice = scan(
+        dir.path(),
+        &[
+            ("T/config/._x", K::File(apple_double(b""))),
+            ("T/config/._x", K::File(apple_double(b""))),
+        ],
+    );
+    assert!(matches!(
+        violation(&twice),
+        ArchiveViolation::DuplicatePath(_)
+    ));
+
+    let below = scan(
+        dir.path(),
+        &[
+            ("T/config/._x", K::File(apple_double(b""))),
+            ("T/config/._x/y", K::File(b"y".to_vec())),
+        ],
+    );
+    assert!(matches!(
+        violation(&below),
+        ArchiveViolation::AncestorNotDirectory { .. }
+    ));
+
+    let mut members = vec![
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+        ("T/config/._x", K::File(apple_double(b""))),
+    ];
+    let at_limit = archive(dir.path(), &members);
+    visited(&at_limit, &small(1 << 20, 3)).expect("exactly the member count");
+    members.push(("T/f", K::File(b"f".to_vec())));
+    let over = archive(dir.path(), &members);
+    assert_eq!(
+        limit(&over, &small(1 << 20, 3)),
+        (LimitKind::Members, 3, LimitAt::Member("f".into()))
+    );
+
+    let big = scan(
+        dir.path(),
+        &[("T/config/._big", K::File(apple_double(&[1; 3000])))],
+    );
+    let len = decompressed_len(&big);
+    visited(&big, &small(len, 100)).expect("exactly the stream length");
+    let (kind, value, _) = limit(&big, &small(len - 1, 100));
+    assert_eq!((kind, value), (LimitKind::Stream, len - 1));
+}
+
+/// The real-host failure: a scan tarball repacked with macOS `tar` gave
+/// `inspectah build` a context holding `etc/tmpfiles.d/._x.conf`, which a
+/// directory `COPY` put in the image. Build's extraction leaves it out.
+#[test]
+fn build_extraction_leaves_out_apple_double_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = scan(
+        dir.path(),
+        &[
+            ("T/config/", K::Dir),
+            ("T/config/etc/", K::Dir),
+            ("T/config/etc/tmpfiles.d/", K::Dir),
+            (
+                "T/config/etc/tmpfiles.d/x.conf",
+                K::File(b"d /run/x\n".to_vec()),
+            ),
+            (
+                "T/config/etc/tmpfiles.d/._x.conf",
+                K::File(apple_double(b"ATTR")),
+            ),
+            ("T/config/etc/tmpfiles.d/.DS_Store", K::File(ds_store(b""))),
+            (
+                "T/config/etc/tmpfiles.d/._y.conf",
+                K::File(b"d /run/y\n".to_vec()),
+            ),
+        ],
+    );
+    let staging = StagingDir::new().unwrap();
+    inspectah_pipeline::build::extract_context(&tarball, &BIG, &staging).expect("extracts");
+    let tmpfiles = staging.path().join("config/etc/tmpfiles.d");
+    let mut names: Vec<String> = std::fs::read_dir(&tmpfiles)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["._y.conf", "x.conf"]);
+    assert_eq!(
+        std::fs::read(tmpfiles.join("._y.conf")).unwrap(),
+        b"d /run/y\n"
+    );
+}
+
 #[test]
 fn error_text_escapes_member_names() {
     let dir = tempfile::tempdir().unwrap();

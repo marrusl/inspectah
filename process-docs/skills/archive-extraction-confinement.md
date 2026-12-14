@@ -165,7 +165,8 @@ snapshot's name is refused as a link outside the zones before anything opens
 it. `create_tarball` takes the same limits, so no writer produces a tarball a
 reader refuses.
 
-A member, for the count, is every tar record: a skipped macOS member, and
+A member, for the count, is every tar record: a skipped macOS member (top
+level or below it), and
 each GNU long-name, long-link and PAX record, as well as each member they
 describe. The writer counts a long-name record with `tar::Builder`'s own
 test (`Header::set_path` failing on a fresh GNU header) and a long-link
@@ -258,6 +259,41 @@ Every `read_archive` reader, refine's load and export, both of
 `aggregate`'s reads and `inspectah build`'s extraction, holds an extension
 record to the member size before reading it, and the whole stream to the
 budget.
+
+## macOS repack members are skipped by signature
+
+A scan tarball repacked with macOS `tar` (bsdtar, `COPYFILE_DISABLE` unset)
+carries a `._name` AppleDouble member beside nearly every file, and may carry
+`.DS_Store` files. Left in, a directory `COPY` puts them in the image
+(`/etc/tmpfiles.d/._x.conf`), and `bootc container lint` fails reading one
+as text ("stream did not contain valid UTF-8").
+
+`read_archive` skips:
+
+- at the top level, any member named `._*` or `.DS_Store`, by name: every
+  host file sits below the top directory, so nothing there can be one;
+- below the top directory, at any depth, a **regular** member whose final
+  component starts with `._` and whose first four bytes are the AppleDouble
+  magic `00 05 16 07`, and a regular `.DS_Store` whose first eight bytes are
+  the Finder magic `00 00 00 01 42 75 64 31` (`Bud1`).
+
+The name alone is not enough below the top directory: `._name` and
+`.DS_Store` are legal Linux file names, and a host file with one of them is
+a file the image should carry. A member with either name and other content,
+or a link, directory or other non-regular member with either name, is an
+ordinary member under every other rule. The reader reads at most the magic's
+length to decide, then hands a kept member's visitor those bytes ahead of
+the rest, so a short or empty `._name` is read whole.
+
+A skipped member is checked by every reader rule (a duplicate of it, or a
+member below it, is refused), counts as a member, and counts against the
+stream limit; it is only not visited. The writer counts every host file it
+packs, so a host file that happens to start with the magic counts on both
+sides, and reader and writer agree on the member count.
+
+When checking a repack by hand on the Mac, do not trust `tar tzf`: macOS
+`tar` hides `._*` members when it lists an archive. List the members with
+the `tar` crate, Python's `tarfile`, or GNU tar.
 
 ## Build extracts through the reader
 
