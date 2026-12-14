@@ -93,7 +93,7 @@ command reads each input's payloads into a store
 `aggregate/unmanaged/<digest>`, and stages `unmanaged/` from there with
 `render::unmanaged::stage_fleet_unmanaged`. Refine's export of a fleet
 (a snapshot with `aggregate_meta`) extracts no `unmanaged/` entry from
-the aggregate tarball: `extract_payload_dirs_with_budget` carries every
+the aggregate tarball: `extract_payload_dirs_with_limits` carries every
 store file instead, each a regular file named by a digest or the export
 fails, and `render_refine_export` then calls `stage_fleet_unmanaged` over
 the projected snapshot. So a refined fleet ships the bytes of whichever
@@ -228,7 +228,7 @@ then carried, never re-derived:
    `quadlet/` sets its mode**, or the operator's umask reaches the image:
    `write_tmpfiles_conf` sets 0644 on the `/var` fragment for this
    reason.
-3. **Re-staged** by refine's `extract_payload_dirs_with_budget`
+3. **Re-staged** by refine's `extract_payload_dirs_with_limits`
    (`session.rs`), which sets an extracted payload to its own plan's mode
    (`PayloadModes` over the projected snapshot), not the scan tarball
    member's, so a member packed wider than the plan is narrowed and its

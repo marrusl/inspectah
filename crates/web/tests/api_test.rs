@@ -7167,6 +7167,47 @@ async fn live_and_restored_webapp(
     (live, restored)
 }
 
+/// A source tarball that turns out malformed at export time, here cut
+/// off after the session loaded it, is a refused archive: 400 with the
+/// refusal, not a server error.
+#[tokio::test]
+async fn export_of_malformed_source_is_400() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tarball = tmp.path().join("scan.tar.gz");
+    let mut snap = InspectionSnapshot::new();
+    snap.redaction_state = Some(
+        inspectah_core::types::redaction::RedactionState::FullyRedacted {
+            redacted_by: "inspectah-test".into(),
+            config_hash: "abc".into(),
+        },
+    );
+    write_scan_tarball(&tarball, &snap);
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new_with_tarball(
+            snap,
+            tarball.clone(),
+        ))),
+    }));
+
+    let mut tar_bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(std::fs::File::open(&tarball).unwrap()),
+        &mut tar_bytes,
+    )
+    .unwrap();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, &tar_bytes[..512 + 16]).unwrap();
+    std::fs::write(&tarball, gz.finish().unwrap()).unwrap();
+
+    let (status, _, body) = post_tarball(&app).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("scan.tar.gz"),
+        "the refusal names the tarball: {body}"
+    );
+}
+
 /// A fleet's export is named after the fleet's label: no host's name
 /// stands for the fleet (spec § 6.11), and the fleet's `meta` holds none.
 #[tokio::test]

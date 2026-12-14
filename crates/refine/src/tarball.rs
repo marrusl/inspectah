@@ -3,30 +3,8 @@ use crate::session::RefineSession;
 use crate::types::RefineError;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::redaction::RedactionState;
-use inspectah_pipeline::archive::{ArchiveLimits, BudgetProbe, read_snapshot};
+use inspectah_pipeline::archive::{ArchiveLimits, read_snapshot};
 use std::path::Path;
-
-/// The most decompressed bytes an export's source read allows, the
-/// reader's stream limit.
-pub(crate) const MAX_STREAM_SIZE: u64 = ArchiveLimits::SCAN.stream_bytes;
-
-/// Map a read error from a budgeted archive. Running out of budget is an
-/// archive-safety refusal; anything else is an ordinary tarball error,
-/// passed through `other`.
-pub(crate) fn stream_error(
-    probe: &BudgetProbe,
-    e: std::io::Error,
-    other: impl FnOnce(std::io::Error) -> RefineError,
-) -> RefineError {
-    if probe.exhausted() {
-        RefineError::ArchiveSafety(format!(
-            "archive exceeds the {} MiB decompressed stream limit",
-            MAX_STREAM_SIZE / (1024 * 1024)
-        ))
-    } else {
-        other(e)
-    }
-}
 
 /// Load a scan or aggregate tarball into a session, at the production
 /// limits.

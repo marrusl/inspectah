@@ -123,9 +123,10 @@ writer produces a tarball a reader refuses.
 The `tar` crate (0.4.45) reads GNU long-name, GNU long-link and PAX records
 whole into memory with an unbounded `read_to_end` before it returns the entry
 they belong to. No check on an entry can bound them: the allocation is done by
-the time there is an entry. So any reader of an untrusted tarball wraps the gzip
-decoder in `BudgetReader` (`crates/pipeline/src/archive/confine.rs`) before
-handing it to `tar::Archive`, and keeps the `BudgetProbe`:
+the time there is an entry. So `read_archive` wraps the gzip decoder in
+`BudgetReader` (`crates/pipeline/src/archive/confine.rs`) before handing it to
+`tar::Archive`, and keeps the `BudgetProbe`. A new reader of an inspectah
+tarball is a `read_archive` visitor, not its own loop:
 
 - **Every consumed byte counts**: headers, padding, extension records and
   skipped entry data. The budget is `ArchiveLimits::stream_bytes`, 512 MiB
@@ -133,13 +134,14 @@ handing it to `tar::Archive`, and keeps the `BudgetProbe`:
 - **Exhaustion is an error, never an end of stream**, so a cut-off archive is
   not mistaken for a complete one.
 - **Classify errors with the probe.** `tar` wraps the reader's error in its
-  own, so ask `probe.exhausted()` and map that to `ArchiveSafety`
-  (`tarball::stream_error`). That includes errors from copying entry data,
-  which are otherwise reported as write errors.
+  own, so `read_archive` asks `probe.exhausted()` and reports
+  `ArchiveError::Limit`, which refine maps to `ArchiveSafety`. That includes
+  errors from a visitor copying entry data, which would otherwise be
+  reported as write errors.
 - **Keep the per-entry checks.** The stream bound is a backstop on memory;
   the entry-size and count limits still give the precise refusal.
 - **Test with small injected limits** (`from_tarball_with_limits`,
-  `extract_payload_dirs_with_budget`), a record twice the budget, one case
+  `extract_payload_dirs_with_limits`), a record twice the budget, one case
   each for PAX, long name and long link. Before the bound, the long-name and
   long-link cases fail with an ordinary unpack error, not acceptance, so
   assert the `ArchiveSafety` variant, not just an error.

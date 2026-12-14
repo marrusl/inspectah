@@ -1366,6 +1366,8 @@ fn export_allowlist_includes_unmanaged_root() {
     std::fs::create_dir_all(&unmanaged_dir).unwrap();
     std::fs::write(unmanaged_dir.join("server"), b"binary content").unwrap();
 
+    // The reader needs a snapshot member to accept the source.
+    std::fs::write(source_dir.join("inspection-snapshot.json"), b"{}").unwrap();
     let source_tarball_path = source_tempdir.path().join("source.tar.gz");
     inspectah_pipeline::render::tarball::create_tarball(
         source_dir,
@@ -1435,6 +1437,8 @@ fn export_prunes_excluded_unmanaged_files() {
     std::fs::write(unmanaged_dir.join("included"), b"included content").unwrap();
     std::fs::write(unmanaged_dir.join("excluded"), b"excluded content").unwrap();
 
+    // The reader needs a snapshot member to accept the source.
+    std::fs::write(source_dir.join("inspection-snapshot.json"), b"{}").unwrap();
     let source_tarball_path = source_tempdir.path().join("source.tar.gz");
     inspectah_pipeline::render::tarball::create_tarball(
         source_dir,
@@ -1499,6 +1503,8 @@ fn export_allowlist_includes_repoless_packages_root() {
     )
     .unwrap();
 
+    // The reader needs a snapshot member to accept the source.
+    std::fs::write(source_dir.join("inspection-snapshot.json"), b"{}").unwrap();
     let source_tarball_path = source_tempdir.path().join("source.tar.gz");
     inspectah_pipeline::render::tarball::create_tarball(
         source_dir,
@@ -1645,6 +1651,8 @@ fn export_merges_cached_and_uploaded_rpms() {
     )
     .unwrap();
 
+    // The reader needs a snapshot member to accept the source.
+    std::fs::write(source_dir.join("inspection-snapshot.json"), b"{}").unwrap();
     let source_tarball_path = source_tempdir.path().join("source.tar.gz");
     inspectah_pipeline::render::tarball::create_tarball(
         source_dir,

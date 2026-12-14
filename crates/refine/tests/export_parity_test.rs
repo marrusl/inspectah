@@ -2120,7 +2120,9 @@ fn create_source_tarball(
     // Add a top-level directory prefix to match real tarball format
     let prefix = "test-host-inspectah";
 
-    for (path, content) in entries {
+    // The reader needs a snapshot member to accept the source.
+    let snapshot = [("inspection-snapshot.json", "{}")];
+    for (path, content) in snapshot.into_iter().chain(entries) {
         let mut header = tar::Header::new_gnu();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);

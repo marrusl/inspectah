@@ -10,8 +10,7 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::repo::{RepoId, SectionId};
 use inspectah_pipeline::archive::{
-    ArchiveViolation, BudgetReader, EntryKind, SeenPaths, confined_rel, create_confined_dir,
-    is_single_normal_component,
+    ArchiveLimits, Member, create_confined_dir, is_single_normal_component, read_archive,
 };
 use inspectah_pipeline::export_warning::{ExportWarning, sanitize_bounded};
 use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, STORE_FILE_MODE};
@@ -22,6 +21,7 @@ use inspectah_pipeline::render::containerfile::{
 };
 use inspectah_pipeline::render::not_carried::{named_unit_owners, not_carried_notice};
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
+use inspectah_pipeline::render::tarball::PackError;
 use inspectah_pipeline::render::unmanaged::{PayloadModes, payload_dir};
 
 use crate::aggregate::variant_ops::{
@@ -5010,10 +5010,11 @@ impl RefineSession {
 fn write_aggregate_variants(snap: &InspectionSnapshot, out: &Path) -> Result<(), RefineError> {
     inspectah_pipeline::render::aggregate_variants::write_aggregate_variants(snap, out).map_err(
         |e| {
+            // The error names a path from the snapshot.
             if e.kind() == std::io::ErrorKind::InvalidData {
-                RefineError::UntrustedSnapshot(e.to_string())
+                RefineError::UntrustedSnapshot(sanitize_path_for_log(&e.to_string()))
             } else {
-                e.into()
+                std::io::Error::new(e.kind(), sanitize_path_for_log(&e.to_string())).into()
             }
         },
     )
@@ -5046,40 +5047,19 @@ const STORE_PREFIX: &str = "aggregate/unmanaged/";
 /// For a fleet (a snapshot with `aggregate_meta`) `unmanaged/` is not
 /// extracted; the payload store under `aggregate/unmanaged/` is carried
 /// instead, every entry, for `stage_fleet_unmanaged` to stage from.
-fn extract_payload_dirs_from_tarball(
+/// Held to `limits`, and a [`read_archive`] visitor: the reader checks every member, whatever
+/// this routes, so a source tarball the reader refuses fails the export
+/// even where the export takes nothing from the refused member. A refusal
+/// of the source, by the reader or by the routing here, is
+/// [`RefineError::ArchiveSafety`]; a write below `out` that fails is
+/// [`RefineError::TarballError`].
+pub(crate) fn extract_payload_dirs_with_limits(
     source_tarball: &Path,
     snap: &InspectionSnapshot,
     verified: &VerifiedUploads,
     out: &Path,
+    limits: &ArchiveLimits,
 ) -> Result<(), RefineError> {
-    extract_payload_dirs_with_budget(
-        source_tarball,
-        snap,
-        verified,
-        out,
-        crate::tarball::MAX_STREAM_SIZE,
-    )
-}
-
-/// [`extract_payload_dirs_from_tarball`] with the decompressed stream held
-/// to `stream_budget` bytes, so tests can exercise the bound without large
-/// archives.
-fn extract_payload_dirs_with_budget(
-    source_tarball: &Path,
-    snap: &InspectionSnapshot,
-    verified: &VerifiedUploads,
-    out: &Path,
-    stream_budget: u64,
-) -> Result<(), RefineError> {
-    let file = std::fs::File::open(source_tarball)
-        .map_err(|e| RefineError::TarballError(format!("open source tarball: {e}")))?;
-    let decoder = flate2::read::GzDecoder::new(file);
-    let (bounded, probe) = BudgetReader::new(decoder, stream_budget);
-    let mut archive = tar::Archive::new(bounded);
-    let tar_error = |e: std::io::Error| {
-        crate::tarball::stream_error(&probe, e, |e| RefineError::TarballError(e.to_string()))
-    };
-
     // The mode each extracted payload is staged with.
     let modes = PayloadModes::of(snap, verified);
     let fleet = snap.aggregate_meta.is_some();
@@ -5129,204 +5109,151 @@ fn extract_payload_dirs_with_budget(
     let carried_repoless =
         inspectah_pipeline::render::repoless::carried_cached_rpms(snap, verified);
 
-    // No early return when both sets are empty, which this used to have.
-    // The `repoless-packages/` component check below refuses an entry
-    // allowlisted or not, and skipping the scan when nothing is
-    // allowlisted would have made "or not" unreachable: the one snapshot
-    // that names a traversal is also the one whose NEVRA the allowlist
-    // refuses, so it emptied the set and skipped its own check. The cost
-    // is reading a source tarball an export takes nothing from.
-    // Every write below goes through the confinement primitives: an
-    // ordinary-components-only path, one entry per path, real directories
-    // as every ancestor on disk, and `create_new` on the leaf. Symlink
-    // targets are not restricted -- the collector records unmanaged link
-    // targets as the host holds them, absolute or relative -- because nothing here
-    // writes through a link; the packer preserves one rather than
-    // following it.
-    let mut seen = SeenPaths::new();
-    for entry in archive.entries().map_err(tar_error)? {
-        let mut entry = entry.map_err(tar_error)?;
-        let path = entry.path().map_err(tar_error)?;
-        let path_str = path.to_string_lossy().into_owned();
-        let entry_type = entry.header().entry_type();
+    // Every write below goes through the confinement primitives: the
+    // reader's ordinary-components-only path, one member per path and no
+    // member below a non-directory, real directories as every ancestor on
+    // disk, and `create_new` on the leaf. Symlink targets are not
+    // restricted -- the collector records unmanaged link targets as the
+    // host holds them, absolute or relative -- because nothing here writes
+    // through a link; the packer preserves one rather than following it.
+    read_archive(
+        source_tarball,
+        limits,
+        |member| -> Result<(), RefineError> {
+            // Below the top directory, as the reader gives it.
+            let dest_rel = member.rel();
+            let rel_owned = dest_rel.as_path().to_string_lossy().into_owned();
+            let rel = rel_owned.as_str();
+            let shown = || sanitize_path_for_log(rel);
 
-        // Strip the top-level directory prefix from the tarball entry
-        // (e.g. "hostname-inspectah/unmanaged/opt/foo" → "unmanaged/opt/foo").
-        let rel = path_str
-            .find('/')
-            .map(|i| &path_str[i + 1..])
-            .unwrap_or(&path_str);
-
-        // An unmanaged payload is under `unmanaged/`, or under `base-links/`
-        // beside the configuration files the config tree writes there.
-        let payload = rel
-            .strip_prefix(UNMANAGED_PREFIX)
-            .map(|file_rel| (UNMANAGED_DIR, file_rel))
-            .or_else(|| {
-                rel.strip_prefix(BASE_LINKS_DIR)
-                    .and_then(|r| r.strip_prefix('/'))
-                    .map(|file_rel| (BASE_LINKS_DIR, file_rel))
-            });
-        let (dest_rel, kind) = if let Some((dir, file_rel)) = payload {
-            if file_rel.is_empty() {
-                continue;
-            }
-            // `tar::Entry::path()` does not clean `..` -- only `unpack_in`
-            // does (tar 0.4.45, `entry.rs:415`). Allowlisted or not, an
-            // entry whose path is not all ordinary components fails the
-            // export, as in `repoless-packages/` below.
-            let dest_rel = confined_rel(rel).map_err(|_| {
-                RefineError::TarballError(format!(
-                    "source tarball entry escapes {dir}: {}",
-                    sanitize_path_for_log(&path_str)
-                ))
-            })?;
-            // A fleet stages `unmanaged/` from its store, not from here.
-            if fleet {
-                continue;
-            }
-            // The render's decision, asked of the entry's own path too, so
-            // no spelling of a withheld path is extracted. Under
-            // `base-links/` only the payloads the scan staged there are
-            // extracted: the config tree writes the rest.
-            if included_unmanaged.get(file_rel) != Some(&dir)
-                || unmanaged_withheld(file_rel).is_some()
-            {
-                continue;
-            }
-            // An unmanaged file legitimately can be a symlink; a hardlink
-            // or a special file is refused.
-            let kind =
-                EntryKind::classify(entry_type, &path_str).map_err(|v| archive_violation(&v))?;
-            (dest_rel, kind)
-        } else if let Some(filename) = rel.strip_prefix(REPOLESS_PREFIX) {
-            if filename.is_empty() {
-                continue;
-            }
-            // Allowlisted or not: an entry that names more than one
-            // ordinary component fails the export rather than being
-            // skipped, because a source tarball holding one is not a
-            // tarball this wrote.
-            let escapes = || {
-                RefineError::TarballError(format!(
-                    "source tarball entry escapes {REPOLESS_DIR}: {}",
-                    sanitize_path_for_log(&path_str)
-                ))
-            };
-            if !is_single_normal_component(filename) {
-                return Err(escapes());
-            }
-            if !carried_repoless.contains(filename) {
-                continue;
-            }
-            // A cached RPM is a regular file. A link at an allowlisted name
-            // would make the export's member a pointer at something the
-            // scan chose, so it fails the export rather than being
-            // followed or silently dropped.
-            if entry_type == tar::EntryType::Symlink || entry_type == tar::EntryType::Link {
-                return Err(RefineError::TarballError(format!(
-                    "source tarball entry in {REPOLESS_DIR} is a link, not a regular file: {}",
-                    sanitize_path_for_log(&path_str)
-                )));
-            }
-            let kind =
-                EntryKind::classify(entry_type, &path_str).map_err(|v| archive_violation(&v))?;
-            if kind != EntryKind::Regular {
-                return Err(RefineError::TarballError(format!(
-                    "source tarball entry in {REPOLESS_DIR} is not a regular file: {}",
-                    sanitize_path_for_log(&path_str)
-                )));
-            }
-            (confined_rel(rel).map_err(|_| escapes())?, kind)
-        } else if let Some(key) = rel.strip_prefix(STORE_PREFIX)
-            && fleet
-        {
-            if key.is_empty() {
-                continue;
-            }
-            // Every store file the aggregate command writes is a regular
-            // file named by a digest. Anything else fails the export: a
-            // source tarball holding one is not a tarball it wrote.
-            let not_ours = |what: &str| {
-                RefineError::TarballError(format!(
-                    "source tarball entry in {FLEET_PAYLOAD_STORE_DIR} {what}: {}",
-                    sanitize_path_for_log(&path_str)
-                ))
-            };
-            if !inspectah_pipeline::render::unmanaged::is_store_key(key) {
-                return Err(not_ours("is not named by a digest"));
-            }
-            let kind =
-                EntryKind::classify(entry_type, &path_str).map_err(|v| archive_violation(&v))?;
-            if kind != EntryKind::Regular {
-                return Err(not_ours("is not a regular file"));
-            }
-            let dest_rel = confined_rel(rel).map_err(|_| not_ours("escapes the store"))?;
-            (dest_rel, kind)
-        } else {
-            continue;
-        };
-
-        seen.record(dest_rel, kind)
-            .map_err(|v| archive_violation(&v))?;
-        let confined_io = |e: std::io::Error| {
-            RefineError::TarballError(format!(
-                "extract {}: {}",
-                sanitize_path_for_log(&path_str),
-                sanitize_path_for_log(&e.to_string())
-            ))
-        };
-        create_confined_dir(out, dest_rel.parent()).map_err(confined_io)?;
-        let dest = out.join(dest_rel.as_path());
-        match kind {
-            EntryKind::Directory => {
-                create_confined_dir(out, dest_rel).map_err(confined_io)?;
-            }
-            EntryKind::Symlink => {
-                // Preserve the link rather than dereferencing it. `symlink`
-                // fails on an existing leaf rather than replacing it.
-                if let Ok(Some(target)) = entry.link_name() {
-                    #[cfg(unix)]
-                    std::os::unix::fs::symlink(&target, &dest).map_err(confined_io)?;
+            // An unmanaged payload is under `unmanaged/`, or under `base-links/`
+            // beside the configuration files the config tree writes there.
+            let payload = rel
+                .strip_prefix(UNMANAGED_PREFIX)
+                .map(|file_rel| (UNMANAGED_DIR, file_rel))
+                .or_else(|| {
+                    rel.strip_prefix(BASE_LINKS_DIR)
+                        .and_then(|r| r.strip_prefix('/'))
+                        .map(|file_rel| (BASE_LINKS_DIR, file_rel))
+                });
+            if let Some((dir, file_rel)) = payload {
+                // A fleet stages `unmanaged/` from its store, not from here.
+                if file_rel.is_empty() || fleet {
+                    return Ok(());
                 }
-            }
-            EntryKind::Regular => {
-                // `create_new` refuses an existing leaf, including a
-                // symlink, dangling or not, rather than following it.
-                let mut options = std::fs::OpenOptions::new();
-                options.write(true).create_new(true);
-                // A carried store file is created as the aggregate command
-                // creates it; staging reads its mode where the ownership
-                // plan has none for the path.
-                if dest_rel.as_path().starts_with(FLEET_PAYLOAD_STORE_DIR) {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.mode(STORE_FILE_MODE);
-                }
-                let mut outfile = options.open(&dest).map_err(confined_io)?;
-                std::io::copy(&mut entry, &mut outfile).map_err(|e| {
-                    if probe.exhausted() {
-                        tar_error(e)
-                    } else {
-                        confined_io(e)
-                    }
-                })?;
-                // The packer ships an unmanaged payload with this copy's
-                // permission bits: the plan's for this export, which may
-                // narrow the member's, never widen it.
-                if let Some(image_path) = [UNMANAGED_DIR, BASE_LINKS_DIR]
-                    .iter()
-                    .find_map(|dir| dest_rel.as_path().strip_prefix(dir).ok())
+                // The render's decision, asked of the entry's own path too, so
+                // no spelling of a withheld path is extracted. Under
+                // `base-links/` only the payloads the scan staged there are
+                // extracted: the config tree writes the rest.
+                if included_unmanaged.get(file_rel) != Some(&dir)
+                    || unmanaged_withheld(file_rel).is_some()
                 {
-                    use std::os::unix::fs::PermissionsExt;
-                    let member = entry.header().mode().map_err(tar_error)?;
-                    let mode = modes.mode(&image_path.to_string_lossy(), member);
-                    outfile
-                        .set_permissions(std::fs::Permissions::from_mode(mode))
-                        .map_err(confined_io)?;
+                    return Ok(());
+                }
+                // An unmanaged file legitimately can be a symlink.
+            } else if let Some(filename) = rel.strip_prefix(REPOLESS_PREFIX) {
+                if filename.is_empty() {
+                    return Ok(());
+                }
+                // Allowlisted or not: an entry that names more than one
+                // ordinary component fails the export rather than being
+                // skipped, because a source tarball holding one is not a
+                // tarball this wrote.
+                if !is_single_normal_component(filename) {
+                    return Err(RefineError::ArchiveSafety(format!(
+                        "source tarball entry escapes {REPOLESS_DIR}: {}",
+                        shown()
+                    )));
+                }
+                if !carried_repoless.contains(filename) {
+                    return Ok(());
+                }
+                // A cached RPM is a regular file. A link at an allowlisted name
+                // would make the export's member a pointer at something the
+                // scan chose, so it fails the export rather than being
+                // followed or silently dropped.
+                if !matches!(member, Member::Regular { .. }) {
+                    return Err(RefineError::ArchiveSafety(format!(
+                        "source tarball entry in {REPOLESS_DIR} is not a regular file: {}",
+                        shown()
+                    )));
+                }
+            } else if let Some(key) = rel.strip_prefix(STORE_PREFIX)
+                && fleet
+            {
+                if key.is_empty() {
+                    return Ok(());
+                }
+                // Every store file the aggregate command writes is a regular
+                // file named by a digest. Anything else fails the export: a
+                // source tarball holding one is not a tarball it wrote.
+                let not_ours = |what: &str| {
+                    RefineError::ArchiveSafety(format!(
+                        "source tarball entry in {FLEET_PAYLOAD_STORE_DIR} {what}: {}",
+                        shown()
+                    ))
+                };
+                if !inspectah_pipeline::render::unmanaged::is_store_key(key) {
+                    return Err(not_ours("is not named by a digest"));
+                }
+                if !matches!(member, Member::Regular { .. }) {
+                    return Err(not_ours("is not a regular file"));
+                }
+            } else {
+                return Ok(());
+            }
+
+            let confined_io = |e: std::io::Error| {
+                RefineError::TarballError(format!(
+                    "extract {}: {}",
+                    shown(),
+                    sanitize_path_for_log(&e.to_string())
+                ))
+            };
+            create_confined_dir(out, dest_rel.parent()).map_err(confined_io)?;
+            let dest = out.join(dest_rel.as_path());
+            match member {
+                Member::Directory { .. } => {
+                    create_confined_dir(out, dest_rel).map_err(confined_io)?;
+                }
+                Member::Symlink { target, .. } => {
+                    // Preserve the link rather than dereferencing it. `symlink`
+                    // fails on an existing leaf rather than replacing it.
+                    std::os::unix::fs::symlink(target, &dest).map_err(confined_io)?;
+                }
+                Member::Regular { mode, data, .. } => {
+                    // `create_new` refuses an existing leaf, including a
+                    // symlink, dangling or not, rather than following it.
+                    let mut options = std::fs::OpenOptions::new();
+                    options.write(true).create_new(true);
+                    // A carried store file is created as the aggregate command
+                    // creates it; staging reads its mode where the ownership
+                    // plan has none for the path.
+                    if dest_rel.as_path().starts_with(FLEET_PAYLOAD_STORE_DIR) {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        options.mode(STORE_FILE_MODE);
+                    }
+                    let mut outfile = options.open(&dest).map_err(confined_io)?;
+                    // A read failure here is reported by the reader as its own.
+                    std::io::copy(data, &mut outfile).map_err(confined_io)?;
+                    // The packer ships an unmanaged payload with this copy's
+                    // permission bits: the plan's for this export, which may
+                    // narrow the member's, never widen it.
+                    if let Some(image_path) = [UNMANAGED_DIR, BASE_LINKS_DIR]
+                        .iter()
+                        .find_map(|dir| dest_rel.as_path().strip_prefix(dir).ok())
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let mode = modes.mode(&image_path.to_string_lossy(), mode);
+                        outfile
+                            .set_permissions(std::fs::Permissions::from_mode(mode))
+                            .map_err(confined_io)?;
+                    }
                 }
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     // Each directory made under `unmanaged/` gets the plan's mode once
     // every payload is written, as the scan's bundler sets it. A fleet's
     // `unmanaged/` is staged, and its modes set, by `stage_fleet_unmanaged`.
@@ -5343,15 +5270,6 @@ fn extract_payload_dirs_with_budget(
         }
     }
     Ok(())
-}
-
-/// A source tarball entry the confinement primitives refused, as the
-/// export's error. The violation names the entry's path itself.
-fn archive_violation(violation: &ArchiveViolation) -> RefineError {
-    RefineError::TarballError(format!(
-        "source tarball entry refused: {}",
-        sanitize_path_for_log(&violation.to_string())
-    ))
 }
 
 /// Why a staged upload could not be proved fit to export.
@@ -5719,6 +5637,28 @@ pub fn render_refine_export(
     source_tarball: Option<&Path>,
     upload_dir_canon: Option<&Path>,
 ) -> Result<Vec<ExportWarning>, RefineError> {
+    render_refine_export_with_limits(
+        snap,
+        tarball_path,
+        original_includes,
+        render_ctx,
+        source_tarball,
+        upload_dir_canon,
+        &ArchiveLimits::SCAN,
+    )
+}
+
+/// [`render_refine_export`] with the source tarball's read and the
+/// export's pack step held to `limits`.
+pub(crate) fn render_refine_export_with_limits(
+    snap: &InspectionSnapshot,
+    tarball_path: &Path,
+    original_includes: Option<&std::collections::HashMap<String, bool>>,
+    render_ctx: Option<&RenderContext>,
+    source_tarball: Option<&Path>,
+    upload_dir_canon: Option<&Path>,
+    limits: &ArchiveLimits,
+) -> Result<Vec<ExportWarning>, RefineError> {
     // Machine-state validation before anything is written, the aggregate
     // variant files and the Compose tree included: a projection holding a
     // credential or a file row at a class path is never exported.
@@ -5873,7 +5813,7 @@ pub fn render_refine_export(
     //     an untouched export equals the aggregate tarball (convergence
     //     spec § 6.2, § 12.2).
     if let Some(source) = source_tarball {
-        extract_payload_dirs_from_tarball(source, snap, &verified, out)?;
+        extract_payload_dirs_with_limits(source, snap, &verified, out, limits)?;
         if snap.aggregate_meta.is_some() {
             inspectah_pipeline::render::unmanaged::stage_fleet_unmanaged(
                 snap,
@@ -6008,13 +5948,12 @@ pub fn render_refine_export(
         .strip_suffix(".tar.gz")
         .or_else(|| stem.strip_suffix(".tgz"))
         .unwrap_or(&stem);
-    inspectah_pipeline::render::tarball::create_tarball(
-        out,
-        tarball_path,
-        prefix,
-        &inspectah_pipeline::archive::ArchiveLimits::SCAN,
-    )
-    .map_err(|e| RefineError::TarballError(e.to_string()))?;
+    inspectah_pipeline::render::tarball::create_tarball(out, tarball_path, prefix, limits)
+        .map_err(|e| match e {
+            // An export over a limit would be refused by every reader.
+            PackError::Limit { .. } => RefineError::ArchiveSafety(e.to_string()),
+            PackError::Render(_) => RefineError::TarballError(e.to_string()),
+        })?;
 
     Ok(warnings)
 }
@@ -10566,18 +10505,34 @@ mod tests {
             }
 
             /// Build `source.tar.gz` from `(path, type, payload-or-target)`
-            /// rows under a `top/` prefix, writing each name into the header
-            /// verbatim: `set_path` refuses `..`, a hostile tarball does not.
+            /// rows under a `top/` prefix, after a `top/inspection-snapshot.json`,
+            /// writing each name into the header verbatim: `set_path`
+            /// refuses `..`, a hostile tarball does not.
             fn tarball(&self, entries: &[(&str, tar::EntryType, &str)]) -> PathBuf {
+                let mut rows: Vec<(String, tar::EntryType, &str)> = vec![(
+                    "top/inspection-snapshot.json".into(),
+                    tar::EntryType::Regular,
+                    "{}",
+                )];
+                rows.extend(
+                    entries
+                        .iter()
+                        .map(|(name, kind, payload)| (format!("top/{name}"), *kind, *payload)),
+                );
+                self.raw_tarball(&rows)
+            }
+
+            /// [`Sandbox::tarball`] with each name as given, no prefix and
+            /// no snapshot added.
+            fn raw_tarball(&self, entries: &[(String, tar::EntryType, &str)]) -> PathBuf {
                 let path = self.root().join("source.tar.gz");
                 let file = std::fs::File::create(&path).unwrap();
                 let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
                 let mut builder = tar::Builder::new(encoder);
-                for (name, entry_type, payload) in entries {
+                for (full, entry_type, payload) in entries {
                     let mut header = tar::Header::new_gnu();
                     header.set_mode(0o644);
                     header.set_entry_type(*entry_type);
-                    let full = format!("top/{name}");
                     assert!(full.len() < 100, "{full} needs a long-name entry");
                     let field = &mut header.as_old_mut().name;
                     field.fill(0);
@@ -10606,11 +10561,12 @@ mod tests {
             ) -> Result<(), RefineError> {
                 let snap = unmanaged_snapshot(unmanaged);
                 let source = self.tarball(entries);
-                extract_payload_dirs_from_tarball(
+                extract_payload_dirs_with_limits(
                     &source,
                     &snap,
                     &VerifiedUploads::new(),
                     &self.out(),
+                    &ArchiveLimits::SCAN,
                 )
             }
         }
@@ -10668,11 +10624,12 @@ mod tests {
                 hosts: Vec::new(),
             });
             let source = sandbox.tarball(entries);
-            extract_payload_dirs_from_tarball(
+            extract_payload_dirs_with_limits(
                 &source,
                 &snap,
                 &VerifiedUploads::new(),
                 &sandbox.out(),
+                &ArchiveLimits::SCAN,
             )
         }
 
@@ -10882,12 +10839,15 @@ mod tests {
             }
             builder.into_inner().unwrap().finish().unwrap();
 
-            let result = extract_payload_dirs_with_budget(
+            let result = extract_payload_dirs_with_limits(
                 &source,
                 &unmanaged_snapshot(&["/opt/x"]),
                 &VerifiedUploads::new(),
                 &s.out(),
-                TEST_BUDGET,
+                &ArchiveLimits {
+                    stream_bytes: TEST_BUDGET,
+                    ..ArchiveLimits::SCAN
+                },
             );
             match result {
                 Err(RefineError::ArchiveSafety(msg)) => {
@@ -11074,6 +11034,178 @@ mod tests {
             );
         }
 
+        /// Small limits for the export's source read and pack step.
+        fn small_limits(stream_bytes: u64) -> ArchiveLimits {
+            ArchiveLimits {
+                stream_bytes,
+                ..ArchiveLimits::SCAN
+            }
+        }
+
+        /// The uncompressed tar of `source`, and `bytes` gzipped.
+        fn tar_of(source: &Path) -> Vec<u8> {
+            let mut out = Vec::new();
+            std::io::Read::read_to_end(
+                &mut flate2::read::GzDecoder::new(std::fs::File::open(source).unwrap()),
+                &mut out,
+            )
+            .unwrap();
+            out
+        }
+
+        fn gzip(bytes: &[u8]) -> Vec<u8> {
+            use std::io::Write;
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            e.write_all(bytes).unwrap();
+            e.finish().unwrap()
+        }
+
+        /// Every refusal of the source tarball, by the reader or by the
+        /// export's own routing, is a refused archive, never a server
+        /// fault.
+        #[test]
+        fn export_source_refusals_are_archive_safety() {
+            let refused = |what: &str, result: Result<(), RefineError>| {
+                assert!(
+                    matches!(result, Err(RefineError::ArchiveSafety(_))),
+                    "{what}: {result:?}"
+                );
+            };
+            let s = Sandbox::new();
+            refused(
+                "a repo-less member that is a link",
+                s.extract(
+                    &[],
+                    &[("repoless-packages/a.rpm", tar::EntryType::Symlink, "/etc/x")],
+                ),
+            );
+            let s = Sandbox::new();
+            refused(
+                "a store key that is not a digest",
+                extract_fleet(
+                    &s,
+                    &[],
+                    &[(
+                        "aggregate/unmanaged/not-a-digest",
+                        tar::EntryType::Regular,
+                        "x",
+                    )],
+                ),
+            );
+            let s = Sandbox::new();
+            refused(
+                "a duplicate unmanaged member",
+                s.extract(
+                    &["/opt/x"],
+                    &[
+                        ("unmanaged/opt/x", tar::EntryType::Regular, "a"),
+                        ("unmanaged/opt/x", tar::EntryType::Regular, "b"),
+                    ],
+                ),
+            );
+
+            let s = Sandbox::new();
+            let content: String = (0..20_000u32)
+                .map(|i| char::from(b'a' + (i * 7 % 26) as u8))
+                .collect();
+            let source = s.tarball(&[("unmanaged/opt/x", tar::EntryType::Regular, &content)]);
+            let len = tar_of(&source).len() as u64;
+            refused(
+                "one byte over the stream limit",
+                extract_payload_dirs_with_limits(
+                    &source,
+                    &unmanaged_snapshot(&["/opt/x"]),
+                    &VerifiedUploads::new(),
+                    &s.out(),
+                    &small_limits(len - 1),
+                ),
+            );
+
+            let good = std::fs::read(&source).unwrap();
+            let tar_bytes = tar_of(&source);
+            let mut corrupt = good.clone();
+            let middle = corrupt.len() / 2;
+            corrupt[middle] ^= 0xff;
+            let truncated = gzip(&tar_bytes[..2048 + 4000]);
+            let mut bad_sum = tar_bytes.clone();
+            bad_sum[1024 + 10] ^= 0x01;
+            for (what, bytes) in [
+                ("corrupt gzip", corrupt),
+                ("a truncated tar", truncated),
+                ("a header with a bad checksum", gzip(&bad_sum)),
+            ] {
+                let s = Sandbox::new();
+                let path = s.root().join("bad.tar.gz");
+                std::fs::write(&path, bytes).unwrap();
+                refused(
+                    what,
+                    extract_payload_dirs_with_limits(
+                        &path,
+                        &unmanaged_snapshot(&["/opt/x"]),
+                        &VerifiedUploads::new(),
+                        &s.out(),
+                        &ArchiveLimits::SCAN,
+                    ),
+                );
+            }
+        }
+
+        /// A member below the top directory only by a cut at the first
+        /// `/` is refused: `../unmanaged/x` is not `unmanaged/x`.
+        #[test]
+        fn export_refuses_unchecked_prefix() {
+            let s = Sandbox::new();
+            let source = s.raw_tarball(&[
+                (
+                    "top/inspection-snapshot.json".into(),
+                    tar::EntryType::Regular,
+                    "{}",
+                ),
+                ("../unmanaged/x".into(), tar::EntryType::Regular, PWNED),
+            ]);
+            let before = s.outside();
+            let result = extract_payload_dirs_with_limits(
+                &source,
+                &unmanaged_snapshot(&["/x"]),
+                &VerifiedUploads::new(),
+                &s.out(),
+                &ArchiveLimits::SCAN,
+            );
+            s.assert_contained(&before, "../unmanaged/x");
+            assert!(
+                matches!(result, Err(RefineError::ArchiveSafety(_))),
+                "{result:?}"
+            );
+            assert!(!s.out().join("unmanaged/x").exists());
+        }
+
+        /// A variant write that fails below a link names the path with its
+        /// control characters replaced.
+        #[test]
+        fn variant_write_error_is_sanitized() {
+            let s = Sandbox::new();
+            let variants = s.out().join("aggregate/variants");
+            std::fs::create_dir_all(&variants).unwrap();
+            std::os::unix::fs::symlink(s.victim_dir(), variants.join("e\x1btc")).unwrap();
+            let snap = InspectionSnapshot {
+                config: Some(ConfigSection {
+                    withheld: Vec::new(),
+                    files: vec![ConfigFileEntry {
+                        path: "/e\x1btc/app.conf".into(),
+                        content: PWNED.into(),
+                        variant_selection: VariantSelection::Alternative,
+                        ..Default::default()
+                    }],
+                }),
+                ..Default::default()
+            };
+            let text = write_aggregate_variants(&snap, &s.out())
+                .expect_err("a link is not a directory")
+                .to_string();
+            assert!(!text.contains('\x1b'), "{text:?}");
+            assert!(text.contains("e?tc"), "{text}");
+        }
+
         #[test]
         fn aggregate_variant_paths_cannot_leave_the_export_root() {
             // `aggregate/variants/` plus three `..` reaches the sandbox; a
@@ -11104,6 +11236,55 @@ mod tests {
                 assert!(result.is_err(), "{path}: aggregate variant write succeeded");
             }
         }
+    }
+}
+
+/// The export's pack step holds the tarball to the limits the reader
+/// holds it to.
+#[cfg(test)]
+mod export_pack_limits {
+    use super::*;
+
+    #[test]
+    fn export_writer_limit_is_archive_safety() {
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("refined.tar.gz");
+        let limits = ArchiveLimits {
+            member_bytes: 64,
+            ..ArchiveLimits::SCAN
+        };
+        let result = render_refine_export_with_limits(
+            &InspectionSnapshot::new(),
+            &tarball,
+            None,
+            None,
+            None,
+            None,
+            &limits,
+        );
+        match result {
+            Err(RefineError::ArchiveSafety(msg)) => {
+                assert!(msg.contains("member size limit"), "{msg}");
+                assert!(msg.contains(" at "), "names the member: {msg}");
+            }
+            other => panic!("expected ArchiveSafety, got {other:?}"),
+        }
+        assert!(!tarball.exists(), "no tarball is left behind");
+
+        let unwritable = dir.path().join("missing-dir/refined.tar.gz");
+        let result = render_refine_export_with_limits(
+            &InspectionSnapshot::new(),
+            &unwritable,
+            None,
+            None,
+            None,
+            None,
+            &ArchiveLimits::SCAN,
+        );
+        assert!(
+            matches!(result, Err(RefineError::TarballError(_))),
+            "{result:?}"
+        );
     }
 }
 

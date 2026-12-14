@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **A tarball repacked with macOS `tar` loads in refine**: the `._` and `.DS_Store` members macOS adds beside the top directory are skipped.
-- **Refine reports a corrupt or truncated tarball as refused**: a tarball with corrupt gzip data, a cut-off member or a bad header now answers 400 naming the problem, instead of a server error.
+- **Refine reports a corrupt or truncated tarball as refused**: a tarball with corrupt gzip data, a cut-off member or a bad header now answers 400 naming the problem, instead of a server error. This holds when the tarball is loaded and when an export reads its payloads from it.
+- **A refine export over the read limits is refused, not a server error**: the export answers 400 naming the limit and the member, and leaves no tarball behind.
 - **Every installed version of a system gem is listed**: with two or more versions of a gem installed side by side, such as `rake 13.1.0` and `rake 12.3.3`, the scan kept only the first, so the Containerfile's commented `gem install` left the others out. Each version is now listed and checked against its own gemspec.
 - **A system Python package is listed once**: when `/usr/lib/python3.x` and `/usr/lib64/python3.x` were one directory reached by two names, through a link or bind mount, every pip-installed package in it was listed twice, once under each. The directory is now listed once, under its real path when that is one of the names found, else under the first name found.
 - **Unmanaged `/usr` files are typed by their content**: the snapshot's `usr_entries` typed a single file from its name, so an extensionless ELF program read as a script, a link or text file named like `libx.so` read as ELF, and any other file read as a script. The type now comes from the file: a link, an ELF file, a `#!` script, or data. JAR files are still known by name.

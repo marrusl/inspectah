@@ -411,7 +411,9 @@ fn source_tarball(dir: &Path, entries: &[(&str, tar::EntryType, &str)]) -> PathB
     let file = std::fs::File::create(&path).unwrap();
     let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
     let mut builder = tar::Builder::new(encoder);
-    for (name, entry_type, payload) in entries {
+    // The reader needs a snapshot member to accept the source.
+    let snapshot = [("inspection-snapshot.json", tar::EntryType::Regular, "{}")];
+    for (name, entry_type, payload) in snapshot.iter().chain(entries) {
         let mut header = tar::Header::new_gnu();
         header.set_mode(0o644);
         header.set_entry_type(*entry_type);
@@ -876,17 +878,14 @@ fn a_link_in_the_source_tarball_cannot_become_the_exported_member() {
         h.upload(EXACT_RPM, b"staged").unwrap();
         h.include_all();
 
-        // The upload owns this path, so step 2e skips the entry whatever
-        // type it is, and step 2f writes the staged bytes.
-        let (out, warnings) = h.export(Some(&source));
-        assert_eq!(warnings, Vec::<ExportWarning>::new());
-        let exported = repoless_members(&out);
-        assert_eq!(exported.keys().collect::<Vec<_>>(), vec![EXACT_RPM]);
-        assert_eq!(exported[EXACT_RPM].entry_type, tar::EntryType::Regular);
-        assert_eq!(exported[EXACT_RPM].bytes, b"staged".to_vec());
-        assert_eq!(
-            repoless_active_lines(&containerfile(&out)),
-            install_lines(EXACT_RPM)
+        // The upload owns this path, so step 2e would skip the entry, but
+        // the reader checks every member whatever the export takes: a link
+        // outside the link zones, or a hard link anywhere, refuses the
+        // whole source tarball.
+        let err = h.export_err(Some(&source));
+        assert!(
+            matches!(&err, RefineError::ArchiveSafety(m) if m.contains(EXACT_RPM)),
+            "{entry_type:?}: {err}"
         );
         assert_eq!(
             std::fs::read(sentinel.join("target")).unwrap(),
@@ -973,7 +972,7 @@ fn a_link_at_a_non_uploaded_cached_rpm_fails_the_export() {
 
         let err = h.export_err(Some(&source));
         assert!(
-            matches!(&err, RefineError::TarballError(m) if m.contains(EXACT_RPM)),
+            matches!(&err, RefineError::ArchiveSafety(m) if m.contains(EXACT_RPM)),
             "{entry_type:?}: {err}"
         );
         assert!(!h.tmp.path().join("export-err.tar.gz").exists());
@@ -987,7 +986,7 @@ fn a_link_at_a_non_uploaded_cached_rpm_fails_the_export() {
 #[test]
 fn a_source_entry_that_escapes_the_payload_directory_fails_the_export() {
     // `tar::Entry::path()` does not clean `..`, so these arrive at the
-    // extraction with their traversal intact. Both rows pair a snapshot
+    // reader with their traversal intact, and it refuses them. Both rows pair a snapshot
     // `name` with the tarball entry that matches the NEVRA it formats to,
     // which is what makes the allowlist a possible route in.
     let cases: &[(&str, &str)] = &[
@@ -1021,7 +1020,7 @@ fn a_source_entry_that_escapes_the_payload_directory_fails_the_export() {
             h.include_all();
             let err = h.export_err(Some(&source));
             assert!(
-                matches!(&err, RefineError::TarballError(m) if m.contains("escapes")),
+                matches!(&err, RefineError::ArchiveSafety(m) if m.contains("path traversal")),
                 "{name} staged={staged}: {err}"
             );
             // Nothing was written beside the sentinel, and its own file is
