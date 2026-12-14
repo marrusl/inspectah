@@ -343,8 +343,11 @@ distro's furniture, and several inspectors pick it up:
   RHEL 9.8 and 10.2 (iproute2 moved to stateless config). It was
   reported as a static route on every stock scan until the collector
   kept only `rt_*` files there.
-- `/var/spool/at/spool` is a stock *directory* of the `at` package,
-  collected as an at job with every field empty.
+- `/var/spool/at/spool` is a stock *directory* of the `at` package. It
+  was collected as an at job with every field empty until the collector
+  kept only regular files in the spool. The same run showed every job
+  wrapped in `at`'s `${SHELL:-/bin/sh} << 'marcinDELIMITER...'`
+  here-document, which a hand-written fixture job never has.
 - The `/var` walk returns ~65 directories on a lightly-used host, of
   which the great majority are `man` locale caches and dnf cache
   directories.

@@ -1138,6 +1138,37 @@ fn is_preamble_line(line: &str) -> bool {
 }
 
 /// Parses an at spool file to extract command, user, and working dir.
+/// The command `at` (3.1.14 and later) writes around every job's body:
+/// the body is a here-document fed to the user's shell, ended by a
+/// generated delimiter such as `marcinDELIMITER34e87a3c`.
+const AT_HEREDOC_OPENER: &str = "${SHELL:-/bin/sh} << ";
+
+/// The job's own command lines: the body of `at`'s here-document wrapper
+/// when the lines open with one, up to its delimiter, else the lines as
+/// they are (older `at` writes the commands bare). The wrapper and its
+/// delimiter are `at` scaffolding, not something to port to a timer.
+fn unwrap_at_heredoc(lines: &[String]) -> &[String] {
+    let Some((first, body)) = lines.split_first() else {
+        return lines;
+    };
+    let Some(rest) = first.strip_prefix(AT_HEREDOC_OPENER) else {
+        return lines;
+    };
+    let rest = rest.trim();
+    let delimiter = rest
+        .strip_prefix('\'')
+        .and_then(|r| r.strip_suffix('\''))
+        .unwrap_or(rest);
+    if delimiter.is_empty() {
+        return lines;
+    }
+    let end = body
+        .iter()
+        .position(|line| line == delimiter)
+        .unwrap_or(body.len());
+    &body[..end]
+}
+
 fn parse_at_job(content: &str, rel_path: &str) -> AtJob {
     if content.is_empty() {
         return AtJob {
@@ -1195,7 +1226,7 @@ fn parse_at_job(content: &str, rel_path: &str) -> AtJob {
         }
     }
 
-    let command = cmd_lines.join("; ");
+    let command = unwrap_at_heredoc(&cmd_lines).join("; ");
     AtJob {
         file: rel_path.into(),
         command,
@@ -1228,6 +1259,16 @@ fn scan_at_jobs(
             continue;
         }
         let file_path = format!("/var/spool/at/{entry_name}");
+        // Jobs are regular files. The spool also holds directories, such
+        // as the stock `spool` subdirectory, which are not jobs; and a
+        // FIFO or device is never opened. A failed lstat falls through
+        // to the read, which reports as before.
+        if exec
+            .symlink_metadata(Path::new(&file_path))
+            .is_ok_and(|meta| !meta.is_regular())
+        {
+            continue;
+        }
         // A job the read gate refused has no known command: no row, and
         // a degraded reason. Any other read error keeps today's row.
         let content = match read_noting_refusal(exec, &file_path, degraded_reasons) {
@@ -2257,6 +2298,68 @@ mod tests {
             "command should contain echo output, got: {}",
             job.command
         );
+    }
+
+    /// at 3.1.14 and later wrap the job in a here-document to the shell;
+    /// the command recorded is the body alone. The spool file is the
+    /// layout measured on RHEL 9.8. A bare job, as older `at` writes it,
+    /// and an opener with no closing delimiter are kept whole.
+    #[test]
+    fn at_job_command_is_the_heredoc_body() {
+        let wrapped = "#!/bin/sh\n\
+            # atrun uid=0 gid=0\n\
+            # mail root 0\n\
+            umask 22\n\
+            HOME=/root; export HOME\n\
+            cd /root || {\n\
+            \t echo 'Execution directory inaccessible' >&2\n\
+            \t exit 1\n\
+            }\n\
+            ${SHELL:-/bin/sh} << 'marcinDELIMITER34e87a3c'\n\
+            touch /tmp/driftify-at-probe\n\
+            echo done\n\
+            \n\
+            marcinDELIMITER34e87a3c\n";
+        let bare = "#!/bin/sh\n# mail root 0\n/opt/run.sh --once\n";
+        let unclosed = "#!/bin/sh\n# mail root 0\n\
+            ${SHELL:-/bin/sh} << 'marcinDELIMITER0'\n\
+            /opt/run.sh\n";
+        let cases = [
+            (wrapped, "touch /tmp/driftify-at-probe; echo done"),
+            (bare, "/opt/run.sh --once"),
+            (unclosed, "/opt/run.sh"),
+        ];
+        for (content, want) in cases {
+            let job = parse_at_job(content, "var/spool/at/a00001");
+            assert_eq!(job.command, want, "spool file {content:?}");
+            assert_eq!(job.user, "root");
+        }
+    }
+
+    /// Only regular files in the spool are jobs: the stock `spool`
+    /// subdirectory is skipped, and a FIFO is never opened (the mock
+    /// panics on a read of one).
+    #[test]
+    fn at_spool_directories_and_special_files_are_not_jobs() {
+        let job = "#!/bin/sh\n# mail root 0\n\
+            ${SHELL:-/bin/sh} << 'marcinDELIMITER1'\n\
+            /opt/run.sh\n\
+            marcinDELIMITER1\n";
+        let exec = MockExecutor::new()
+            .with_dir("/var/spool/at", vec!["a00001", "spool", "fifo"])
+            .with_dir("/var/spool/at/spool", vec![])
+            .with_special_file("/var/spool/at/fifo")
+            .with_file("/var/spool/at/a00001", job);
+
+        let mut section = ScheduledTaskSection::default();
+        let mut hints = Vec::new();
+        let mut degraded = Vec::new();
+        scan_at_jobs(&exec, &mut section, &mut hints, &mut degraded);
+
+        let files: Vec<&str> = section.at_jobs.iter().map(|j| j.file.as_str()).collect();
+        assert_eq!(files, ["var/spool/at/a00001"]);
+        assert_eq!(section.at_jobs[0].command, "/opt/run.sh");
+        assert!(degraded.is_empty(), "{degraded:?}");
     }
 
     // ---- Test 12: test_scan_at_jobs_empty ----
