@@ -26,7 +26,8 @@ export interface KernelArgumentEditorProps {
   /**
    * The draft of the row's edit or discard that is in flight, was
    * refused, or was never sent, kept by the owner. An editor that mounts while it is set,
-   * after a section switch, opens on it.
+   * after a section switch, opens on it. The owner keeps none once the
+   * row's request is applied.
    */
   keptDraft?: string;
   /**
@@ -76,15 +77,18 @@ export function KernelArgumentEditor({
   }, [selection]);
 
   // An editor that mounted on a request still in flight, after a section
-  // switch, did not send it, so no answer reaches `settle`. It learns the
-  // outcome when the row is released: kept open on a refusal, closed when
-  // applied. Focus stays where the operator has it.
+  // switch or a collapse, did not send it, so no answer reaches `settle`.
+  // It learns the outcome when the row is released, from the draft the
+  // owner still keeps: one kept, with or without a refusal, means the
+  // request was refused or never sent and the editor stays open on it;
+  // none kept means it was applied and the editor closes. Focus stays
+  // where the operator has it.
   const adoptedRequest = useRef(pending && keptDraft !== undefined);
   useEffect(() => {
     if (!adoptedRequest.current || pending) return;
     adoptedRequest.current = false;
-    if (failure === undefined) setOpen(false);
-  }, [pending, failure]);
+    if (keptDraft === undefined) setOpen(false);
+  }, [pending, keptDraft]);
 
   useEffect(() => {
     if (focusTarget === null || pending) return;

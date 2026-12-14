@@ -486,6 +486,95 @@ describe("the fleet kernel argument editor (kernel argument rows spec § 7, Flee
     expect(applyOp).toHaveBeenCalledTimes(1);
   });
 
+  // An edit or a discard queued behind nosmt's held toggle, and the draft
+  // its editor holds when it is sent.
+  const queuedBehindToggle = [
+    {
+      kind: "edit",
+      view: kernelArgumentsView,
+      name: "hugepages",
+      draft: "hugepages=32 hugepages=1500",
+      send: async () => {
+        const field = screen.getByRole("textbox", { name: "New hugepages value" });
+        await userEvent.clear(field);
+        await userEvent.type(field, "hugepages=32 hugepages=1500{Enter}");
+      },
+    },
+    {
+      kind: "discard",
+      view: optTypedViewJson as unknown as AggregateViewResponse,
+      name: "opt",
+      draft: "opt=fine",
+      send: async () => {
+        await userEvent.click(screen.getByRole("button", { name: "Discard typed opt value" }));
+      },
+    },
+  ];
+
+  /** Holds nosmt's toggle in flight; the returned function fails it. */
+  async function holdNosmtToggle(view: AggregateViewResponse): Promise<() => Promise<void>> {
+    let failToggle: (err: Error) => void = () => {};
+    vi.mocked(applyOp).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failToggle = reject;
+        }),
+    );
+    await openSystemTuning(view);
+    await userEvent.click(within(rowFor("nosmt")).getByRole("checkbox"));
+    expect(applyOp).toHaveBeenCalledTimes(1);
+    return () => act(async () => failToggle(new Error("server error")));
+  }
+
+  it.each(queuedBehindToggle.map((c) => [c.kind, c] as const))(
+    "keeps a dropped %s's draft open in an editor reopened before the earlier failure",
+    async (_kind, { view, name, draft, send }) => {
+      const failToggle = await holdNosmtToggle(view);
+      await expandRow(name);
+      await userEvent.click(screen.getByRole("button", { name: `Edit ${name} value` }));
+      await send();
+      expect(applyOp).toHaveBeenCalledTimes(1);
+
+      // Collapsed and reopened while still queued, the editor adopts the
+      // request; then the toggle fails and the request is dropped unsent.
+      await expandRow(name);
+      expect(screen.queryByTestId("variant-view")).toBeNull();
+      await expandRow(name);
+      const adopted = screen.getByRole("textbox", { name: `New ${name} value` });
+      expect(adopted).toHaveValue(draft);
+      expect(adopted).toBeDisabled();
+      await failToggle();
+
+      await waitFor(() =>
+        expect(screen.getByRole("textbox", { name: `New ${name} value` })).not.toBeDisabled(),
+      );
+      const kept = screen.getByRole("textbox", { name: `New ${name} value` });
+      expect(kept).toHaveValue(draft);
+      // Nothing refused this draft, so the field shows no refusal.
+      expect(kept).not.toHaveAttribute("aria-invalid", "true");
+      expect(screen.queryByRole("button", { name: `Edit ${name} value` })).toBeNull();
+      expect(applyOp).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(queuedBehindToggle.map((c) => [c.kind, c] as const))(
+    "keeps a dropped %s's draft open in the editor that sent it",
+    async (_kind, { view, name, draft, send }) => {
+      const failToggle = await holdNosmtToggle(view);
+      await expandRow(name);
+      await userEvent.click(screen.getByRole("button", { name: `Edit ${name} value` }));
+      await send();
+      const field = screen.getByRole("textbox", { name: `New ${name} value` });
+      await failToggle();
+
+      await waitFor(() => expect(field).not.toBeDisabled());
+      expect(field).toHaveValue(draft);
+      expect(field).not.toHaveAttribute("aria-invalid", "true");
+      await waitFor(() => expect(field).toHaveFocus());
+      expect(applyOp).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("keeps any other refusal of a kernel argument row out of its editor", async () => {
     // The view shows `opt=fine` typed on the excluded row, but is stale:
     // the server refuses including `opt`, whose selection it still holds
