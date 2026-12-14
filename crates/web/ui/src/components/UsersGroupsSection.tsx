@@ -35,7 +35,6 @@ export interface UsersGroupsSectionProps {
   preservedHashInImage: boolean;
   sessionIsSensitive: boolean;
   onViewUpdate: (view: ViewResponse) => void;
-  onMutationError: (err: Error) => void;
   /**
    * Requests in flight, by username: a user's password requests. The owner
    * must outlive this section, which unmounts on a section switch.
@@ -70,16 +69,12 @@ const NEW_PASSWORD_FAILURE: UserFailure = {
   message: "Failed to set password. Please try again.",
 };
 
-const toError = (err: unknown) =>
-  err instanceof Error ? err : new Error(String(err));
-
 export function UsersGroupsSection({
   users,
   localUserDelivery,
   preservedHashInImage,
   sessionIsSensitive,
   onViewUpdate,
-  onMutationError,
   pendingGuard,
   userFailures,
   deliveryGuard,
@@ -99,23 +94,21 @@ export function UsersGroupsSection({
         const recordFailure = beginDeliveryAttempt(DELIVERY_KEY);
         return setLocalUserDelivery(delivery)
           .then(onViewUpdate)
-          .catch((err: unknown) => {
+          .catch(() => {
             recordFailure(DELIVERY_FAILURE);
-            onMutationError(toError(err));
           });
       });
     },
-    [runDelivery, beginDeliveryAttempt, onViewUpdate, onMutationError],
+    [runDelivery, beginDeliveryAttempt, onViewUpdate],
   );
 
   /**
    * Sends the password choice. For a new password, `hashPassword` runs
    * inside the guard, so a second click while it hashes is dropped too.
    * A choice that fails, in the hash or in the request, is recorded in
-   * `userFailures`; only a failed request is also reported to
-   * `onMutationError`. Returns the outcome (rejecting on failure), or
-   * `undefined` when the user already has a request in flight and this one
-   * was dropped.
+   * `userFailures`, which the user's card shows. Returns the outcome
+   * (rejecting on failure), or `undefined` when the user already has a
+   * request in flight and this one was dropped.
    */
   const handlePasswordChange = useCallback(
     (
@@ -129,13 +122,8 @@ export function UsersGroupsSection({
         outcome = (async () => {
           try {
             const hash = hashPassword ? await hashPassword() : undefined;
-            try {
-              const view = await setUserPassword(username, choice, hash);
-              onViewUpdate(view);
-            } catch (err) {
-              onMutationError(toError(err));
-              throw err;
-            }
+            const view = await setUserPassword(username, choice, hash);
+            onViewUpdate(view);
           } catch (err) {
             recordFailure(
               choice === "new" ? NEW_PASSWORD_FAILURE : PASSWORD_OPTION_FAILURE,
@@ -149,7 +137,7 @@ export function UsersGroupsSection({
       });
       return outcome;
     },
-    [runGuarded, onViewUpdate, onMutationError, beginAttempt],
+    [runGuarded, onViewUpdate, beginAttempt],
   );
 
   const image = localUserDelivery === "image";

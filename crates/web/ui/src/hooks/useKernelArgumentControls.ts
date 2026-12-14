@@ -40,7 +40,6 @@ export interface KernelArgumentControlsOptions {
   /** The rows on screen: a failure ends when its row leaves the view. */
   rows: readonly KernelArgumentDto[];
   onViewUpdate: (view: ViewResponse) => void;
-  onMutationError: (err: Error) => void;
   /** Bumped after a successful reset, which ends every failure. */
   resetCounter?: number;
   /** Set after a successful Undo or Redo, which ends every failure. */
@@ -76,7 +75,6 @@ function asError(err: unknown): Error {
 export function useKernelArgumentControls({
   rows,
   onViewUpdate,
-  onMutationError,
   resetCounter = 0,
   historyChange,
 }: KernelArgumentControlsOptions): KernelArgumentControls {
@@ -135,11 +133,10 @@ export function useKernelArgumentControls({
           .catch((err) => {
             const error = asError(err);
             record(`Could not ${include ? "include" : "exclude"} ${name}: ${error.message}`);
-            onMutationError(error);
           });
       });
     },
-    [runGuarded, beginInclude, onViewUpdate, onMutationError],
+    [runGuarded, beginInclude, onViewUpdate],
   );
 
   // An edit or a discard, answered true when the server applied it and
@@ -161,14 +158,13 @@ export function useKernelArgumentControls({
             .catch((err) => {
               const error = asError(err);
               record({ message: error.message, draft });
-              onMutationError(error);
               resolve(false);
             })
             .finally(() => setSentDraft(name, undefined));
         });
         if (!sent) resolve(false);
       }),
-    [runGuarded, beginEdit, setSentDraft, onViewUpdate, onMutationError],
+    [runGuarded, beginEdit, setSentDraft, onViewUpdate],
   );
 
   const applyEdit = useCallback(

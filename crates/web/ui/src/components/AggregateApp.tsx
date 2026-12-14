@@ -50,6 +50,7 @@ import {
 } from "./MachineStateGroup";
 import { WarnConfirmDialog } from "./WarnConfirmDialog";
 import { leftUnchangedMessage, leftUnchangedRefusal } from "./MainContent";
+import { OpFailureAlert, useOpFailure } from "./OpFailureAlert";
 import { FleetAccounts } from "./aggregate/FleetAccounts";
 import {
   AggregateSidebar,
@@ -302,6 +303,11 @@ export function AggregateApp({
   // op: a refusal of one goes to its row's editor, with the draft it
   // refused, not to the page (kernel argument rows spec § 7, Fleet).
   const kernelEditRecorders = useRef(new Map<RefinementOp, (message: string) => void>());
+  // A refused change with no row of its own to show it, shown above the
+  // section. `error` is the load failure, rendered only while no view has
+  // loaded, so it cannot carry this.
+  const opFailure = useOpFailure();
+  const reportOpFailure = opFailure.report;
   const handleMutationError = useCallback(
     (err: Error, op?: RefinementOp) => {
       const recordKernelEdit = op ? kernelEditRecorders.current.get(op) : undefined;
@@ -332,9 +338,9 @@ export function AggregateApp({
         }
         return;
       }
-      setError(err.message);
+      reportOpFailure(err);
     },
-    [publishView, announceLeftUnchanged],
+    [publishView, announceLeftUnchanged, reportOpFailure],
   );
   const {
     mutate,
@@ -978,6 +984,10 @@ export function AggregateApp({
                       />
                     </div>
                   )}
+                  <OpFailureAlert
+                    failure={opFailure.failure}
+                    onDismiss={opFailure.dismiss}
+                  />
                   {refetchError && (
                     <div className="refetch-error" data-testid="refetch-error">
                       {refetchError}

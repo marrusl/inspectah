@@ -386,8 +386,6 @@ export function DecisionList({
         .catch(() => {
           // If re-fetch also fails, the error toast is already visible
         });
-
-      onMutationError(err);
     },
     [onMutationError, onViewUpdate],
   );

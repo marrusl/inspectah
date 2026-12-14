@@ -104,6 +104,11 @@ export interface MainContentProps {
   viewData: ViewResponse | null;
   sections: ReferenceSection[] | null;
   onViewUpdate: (view: ViewResponse) => void;
+  /**
+   * A failed request that no row, toast or form on the page shows. App
+   * shows it above the section. A failure a row keeps (`useItemFailures`)
+   * does not come here too, or the operator hears it twice.
+   */
   onMutationError: (err: Error) => void;
   sectionSearchOpen: boolean;
   onSectionSearchClose: () => void;
@@ -573,7 +578,6 @@ export function MainContent({
   const kernelArgumentControls = useKernelArgumentControls({
     rows: viewData?.kernel_arguments ?? NO_KERNEL_ARGUMENTS,
     onViewUpdate,
-    onMutationError,
     resetCounter,
     historyChange,
   });
@@ -747,9 +751,6 @@ export function MainContent({
           .catch((err: unknown) => {
             const failure = machineStateFailure(err);
             recordFailure(failure);
-            onMutationError(
-              err instanceof Error ? err : new Error(String(err)),
-            );
             // The row already held the decision, so this view is stale:
             // fetch the server's, which the row then shows.
             if (failure.kind === "nothing_to_change") {
@@ -794,9 +795,6 @@ export function MainContent({
             const failure = repoFailure(err);
             recordFailure(failure);
             announceRefusedLeftUnchanged(err);
-            onMutationError(
-              err instanceof Error ? err : new Error(String(err)),
-            );
             // The switch posts only a direction the server accepts, so a
             // `nothing to change:` means this view was stale: fetch the
             // server's, which the row then shows.
@@ -1214,7 +1212,6 @@ export function MainContent({
         preservedHashInImage={viewData?.preserved_hash_in_image ?? false}
         sessionIsSensitive={viewData?.session_is_sensitive ?? false}
         onViewUpdate={onViewUpdate}
-        onMutationError={onMutationError}
         pendingGuard={usersGuard}
         userFailures={userFailures}
         deliveryGuard={deliveryGuard}
@@ -1501,7 +1498,6 @@ export function MainContent({
                             recordFailure(
                               `Could not ${include ? "include" : "exclude"} ${name}: ${error.message}`,
                             );
-                            onMutationError(error);
                           });
                       });
                     },

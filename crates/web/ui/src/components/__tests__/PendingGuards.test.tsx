@@ -243,6 +243,11 @@ interface GuardCase {
   control: () => HTMLElement;
   /** What the operator does, when it is not a click on the control. */
   trigger?: () => void;
+  /**
+   * The failure is kept for the row (`useItemFailures`), which shows it,
+   * so it is not also reported to `onMutationError` for the page.
+   */
+  failureOnRow?: true;
 }
 
 const pressSpace = (testId: string) => () =>
@@ -261,6 +266,7 @@ const CASES: GuardCase[] = [
     request: "applyOp",
     renderWith: renderMainContent,
     control: () => screen.getByRole("switch", { name: /^vendor:/ }),
+    failureOnRow: true,
   },
   {
     name: "group ungroup button",
@@ -326,6 +332,7 @@ const CASES: GuardCase[] = [
     request: "applyOp",
     renderWith: renderScheduled,
     control: () => screen.getByRole("checkbox", { name: "Toggle cron-backup" }),
+    failureOnRow: true,
   },
   {
     name: "machine-state include",
@@ -333,18 +340,21 @@ const CASES: GuardCase[] = [
     renderWith: renderMachineState,
     control: () =>
       screen.getByRole("checkbox", { name: "Include /etc/hostname" }),
+    failureOnRow: true,
   },
   {
     name: "local user delivery switch",
     request: "setLocalUserDelivery",
     renderWith: renderUsers,
     control: () => screen.getByRole("radio", { name: /^Image/ }),
+    failureOnRow: true,
   },
   {
     name: "user set password button",
     request: "setUserPassword",
     renderWith: renderPasswordForm,
     control: () => screen.getByRole("button", { name: "Set password" }),
+    failureOnRow: true,
   },
 ];
 
@@ -395,7 +405,7 @@ describe.each(CASES)("pending guard: $name", (c) => {
     fail(new Error("connection reset"));
 
     await waitFor(() => expect(control).toBeEnabled());
-    expect(onMutationError).toHaveBeenCalledTimes(1);
+    expect(onMutationError).toHaveBeenCalledTimes(c.failureOnRow ? 0 : 1);
 
     await act(async () => control.click());
     expect(mock).toHaveBeenCalledTimes(2);
@@ -736,19 +746,19 @@ describe.each([
             fail = reject;
           }),
       );
-      return { fail: (err: Error) => fail(err), reportedAsRequest: false };
+      return { fail: (err: Error) => fail(err) };
     },
   },
   {
     failure: "the request rejects",
     arrange: () => {
       const { fail } = holdRequests("setUserPassword");
-      return { fail, reportedAsRequest: true };
+      return { fail };
     },
   },
 ])("set password failure while on another section: $failure", ({ arrange }) => {
   it("shows the failure on return, releases the user, and allows a retry", async () => {
-    const { fail, reportedAsRequest } = arrange();
+    const { fail } = arrange();
     const onMutationError = vi.fn();
     const props: MainContentProps = {
       activeSection: "users_groups",
@@ -783,7 +793,8 @@ describe.each([
     expect(
       screen.getByText("Failed to set password. Please try again."),
     ).toBeVisible();
-    expect(onMutationError).toHaveBeenCalledTimes(reportedAsRequest ? 1 : 0);
+    // The card shows it, so the page does not as well.
+    expect(onMutationError).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(
         screen.getByRole("radio", { name: "No password" }),

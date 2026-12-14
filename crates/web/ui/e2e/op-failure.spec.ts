@@ -1,0 +1,70 @@
+import { test, expect, type Page } from "@playwright/test";
+import { applyMockApi, clearMocks } from "./helpers/mock-api";
+import { expectNoAxeViolations, sidebarLink } from "./helpers/assertions";
+
+// A change the server refuses is shown on the page. The refusal here is
+// the one an operator meets through an SSH forward to another local port:
+// the page loads, and every write answers 403 from the origin guard.
+
+/** Answers every POST to `route` with the origin guard's 403. */
+async function refuseOrigin(page: Page, route: string): Promise<void> {
+  await page.route(`**${route}`, (routeObj) => {
+    if (routeObj.request().method() !== "POST") {
+      routeObj.continue();
+      return;
+    }
+    routeObj.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "origin not allowed" }),
+    });
+  });
+}
+
+async function expectOriginRefusal(page: Page): Promise<void> {
+  const alert = page.getByTestId("op-failure");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText("Change not applied");
+  await expect(alert).toContainText("refuses changes from this page's address");
+  await expectNoAxeViolations(page);
+  await alert.getByRole("button", { name: "Dismiss the failure" }).click();
+  await expect(alert).toHaveCount(0);
+}
+
+test.describe("refused change", () => {
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  test("single host: a refused package exclude is shown and can be dismissed", async ({
+    page,
+  }) => {
+    await applyMockApi(page, "single-host");
+    await refuseOrigin(page, "/api/op");
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+    await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Packages").click();
+
+    const toggle = page
+      .locator('[data-testid^="package-row-"] input[type="checkbox"]:checked')
+      .first();
+    await expect(toggle).toBeVisible();
+    await toggle.click({ force: true });
+
+    await expectOriginRefusal(page);
+  });
+
+  test("fleet: a refused Undo is shown and can be dismissed", async ({ page }) => {
+    await applyMockApi(page, "aggregate-3");
+    await refuseOrigin(page, "/api/undo");
+    await page.goto("/");
+    await expect(
+      page.getByTestId("aggregate-app").locator(".inspectah-statsbar"),
+    ).toBeVisible({ timeout: 10_000 });
+
+    await page.keyboard.press("Control+z");
+
+    await expectOriginRefusal(page);
+    await expect(page.getByTestId("aggregate-content")).toBeVisible();
+  });
+});

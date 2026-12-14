@@ -17,6 +17,7 @@ import { useView } from "./hooks/useView";
 import { useSections } from "./hooks/useSections";
 import { useHealth } from "./hooks/useHealth";
 import { useMutation } from "./hooks/useMutation";
+import { OpFailureAlert, useOpFailure } from "./components/OpFailureAlert";
 import type { MutationKind } from "./hooks/useMutation";
 import { usePendingGuard } from "./hooks/usePendingGuard";
 import { useRpmUpload } from "./hooks/useRpmUpload";
@@ -304,13 +305,29 @@ function SingleHostApp({
     [view.invalidate],
   );
 
+  // The last change the server refused, or that never reached it, shown
+  // above the section. A failure a row or a toast already shows is not
+  // reported here.
+  const opFailure = useOpFailure();
+  const reportOpFailure = opFailure.report;
+
   const onMutationError = useCallback(
     (err: Error) => {
       view.invalidate();
       console.error("Mutation failed:", err.message);
+      reportOpFailure(err);
       undoFocusRef.current = null;
     },
-    [view.invalidate],
+    [view.invalidate, reportOpFailure],
+  );
+
+  // A section's own request failed and its row shows nothing of it.
+  const onSectionMutationError = useCallback(
+    (err: Error) => {
+      console.error("Mutation failed:", err.message);
+      reportOpFailure(err);
+    },
+    [reportOpFailure],
   );
 
   const mutation = useMutation(onMutationSuccess, onMutationError);
@@ -463,29 +480,32 @@ function SingleHostApp({
     ) =>
       setPackagePin(ecosystem, envPath, pkg, version, pinned)
         .then(() => view.invalidate())
-        .catch((err: unknown) =>
-          console.error("Failed to set package pin:", err),
-        ),
-    [view.invalidate],
+        .catch((err: unknown) => {
+          console.error("Failed to set package pin:", err);
+          reportOpFailure(err);
+        }),
+    [view.invalidate, reportOpFailure],
   );
 
   const handleSetBulkPackagePin = useCallback(
     (ecosystem: string, envPath: string, pinned: boolean) =>
       setBulkPackagePin(ecosystem, envPath, pinned)
         .then(() => view.invalidate())
-        .catch((err: unknown) =>
-          console.error("Failed to set bulk package pin:", err),
-        ),
-    [view.invalidate],
+        .catch((err: unknown) => {
+          console.error("Failed to set bulk package pin:", err);
+          reportOpFailure(err);
+        }),
+    [view.invalidate, reportOpFailure],
   );
 
   const handleRemoveRpmUpload = useCallback(
     (nameArch: string) => {
       rpmUpload.removeUpload(nameArch).catch((err: unknown) => {
         console.error("Failed to remove uploaded RPM:", err);
+        reportOpFailure(err);
       });
     },
-    [rpmUpload],
+    [rpmUpload, reportOpFailure],
   );
 
   const handleUploadClick = useCallback((canonicalKey: string) => {
@@ -580,8 +600,9 @@ function SingleHostApp({
     } catch (err) {
       view.invalidate();
       console.error("Reset failed:", err);
+      reportOpFailure(err);
     }
-  }, [view, onMutationSuccess]);
+  }, [view, onMutationSuccess, reportOpFailure]);
 
   const closeSidebarOverlay = useCallback(() => {
     setSidebarOverlayOpen(false);
@@ -867,15 +888,17 @@ function SingleHostApp({
               ref={mainContentRef}
               tabIndex={-1}
             >
+              <OpFailureAlert
+                failure={opFailure.failure}
+                onDismiss={opFailure.dismiss}
+              />
               <MainContent
                 activeSection={activeSection}
                 loading={viewLoading}
                 viewData={view.data}
                 sections={sections.data}
                 onViewUpdate={() => view.invalidate()}
-                onMutationError={(err) =>
-                  console.error("Mutation failed:", err.message)
-                }
+                onMutationError={onSectionMutationError}
                 sectionSearchOpen={sectionSearchOpen}
                 onSectionSearchClose={onSectionSearchClose}
                 filterClearCounter={filterClearCounter}

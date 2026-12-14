@@ -65,7 +65,6 @@ export function SystemTuningSectionWithGuard({
   const kernelArgumentControls = useKernelArgumentControls({
     rows: kernelArguments,
     onViewUpdate: props.onViewUpdate,
-    onMutationError: props.onMutationError,
   });
   return (
     <SystemTuningSection

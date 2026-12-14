@@ -301,9 +301,10 @@ describe.each([
 });
 
 /**
- * A failed "No password" or "Keep existing" choice used to reach only
- * `onMutationError`, which logs. The card shows it where it is visible
- * with the card closed, since it does not come from the new-password form.
+ * A failed "No password" or "Keep existing" choice shows on the card,
+ * where it is visible with the card closed, since it does not come from
+ * the new-password form. The card is the only place it shows: it is not
+ * also reported to `onMutationError` for the page.
  */
 describe.each([
   {
@@ -331,7 +332,7 @@ describe.each([
       if (away) rerender(<MainContent {...props} />);
 
       expect(screen.getByText(message)).toBeVisible();
-      expect(props.onMutationError).toHaveBeenCalledTimes(1);
+      expect(props.onMutationError).not.toHaveBeenCalled();
       await waitFor(() => expect(aliceNoPassword()).toBeEnabled());
 
       prepare();
@@ -481,7 +482,7 @@ describe("a failed local user delivery change", () => {
     expect(screen.getByTestId("local-user-delivery-failure")).toHaveTextContent(
       MESSAGE,
     );
-    expect(props.onMutationError).toHaveBeenCalledTimes(1);
+    expect(props.onMutationError).not.toHaveBeenCalled();
     await waitFor(() => expect(image()).toBeEnabled());
 
     await act(async () => image().click());

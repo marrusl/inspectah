@@ -600,6 +600,9 @@ describe("the fleet kernel argument editor (kernel argument rows spec § 7, Flee
     await waitFor(() => expect(within(optRow).getByRole("checkbox")).not.toBeDisabled());
     const field = screen.getByRole("textbox", { name: "New opt value" });
     expect(field).not.toHaveAttribute("aria-invalid", "true");
-    expect(screen.queryByText(/This value holds a double quote that is never closed/)).toBeNull();
+    // The refusal is the include's, not the draft's: it is shown on the
+    // page, and only there.
+    const refusal = screen.getByText(/This value holds a double quote that is never closed/);
+    expect(screen.getByTestId("op-failure")).toContainElement(refusal);
   });
 });

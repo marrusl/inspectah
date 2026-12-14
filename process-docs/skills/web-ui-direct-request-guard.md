@@ -75,8 +75,14 @@ runGuarded(key, () =>
   this: `MainContent` holds each user's last failed request by username,
   and the card shows it on return. The generated timer toggle does the
   same by generated name, and `ContextItem` shows the failure in the
-  row's live region. `onMutationError` is not a substitute: in
-  `MainContent` it only logs. A failure shown in a form keeps the input
+  row's live region. `onMutationError` is for a failure nothing else
+  shows: App and AggregateApp hold the last one in `useOpFailure` and
+  show it above the section (`OpFailureAlert`, a polite live region that
+  stays in the page), with a specific message for the origin guard's 403.
+  A failure a row keeps does not also go to `onMutationError`, or it is
+  announced twice; neither does a `nothing to change:` 422 or a
+  `warn_rows_left_unchanged` refusal, which `opFailureText` drops. A
+  failure shown in a form keeps the input
   it refused as well: `useKernelArgumentControls` keeps a kernel argument
   edit's or discard's draft while it is in flight and with its refusal,
   and `KernelArgumentEditor` mounts open on that draft. Coming back while
