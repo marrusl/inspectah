@@ -10,12 +10,26 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import { applyOp } from "../../../api/client";
+import { ApiError } from "../../../api/types";
 import type {
   AggregateHealthInfo,
   AggregateViewResponse,
   HealthResponse,
 } from "../../../api/types";
-import { aggregate3View, recordedRow, rowsOf, variantKindsView } from "./recordedRows";
+import {
+  aggregate3View,
+  kernelArgumentsView,
+  recordedRow,
+  rowsOf,
+  variantKindsView,
+} from "./recordedRows";
+import editedViewJson from "../../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate-edited.aggregate-view.json";
+import editedAnswerJson from "../../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate-edited.op.json";
+import optTypedExcludedViewJson from "../../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate-opt-typed-excluded.aggregate-view.json";
+import optTypedViewJson from "../../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate-opt-typed.aggregate-view.json";
+import namesDifferJson from "../../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate-names-differ.refusal.json";
+import discardRefusedJson from "../../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate-discard.refusal.json";
+import includeRefusedJson from "../../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate-include.refusal.json";
 
 const mockFetchAggregateView = vi.fn<() => Promise<AggregateViewResponse>>();
 vi.mock("../../../api/aggregate-client", () => ({
@@ -239,5 +253,164 @@ describe("the fleet variant view", () => {
       ).not.toBeDisabled(),
     );
     expect(applyOp).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** A refusal recorded through the router, as the client raises it. */
+function recordedRefusal(recorded: { _status: number; error: string }): ApiError {
+  const { _status: status, ...body } = recorded;
+  return new ApiError(status, body);
+}
+
+describe("the fleet kernel argument editor (kernel argument rows spec § 7, Fleet)", () => {
+  const editedView = editedViewJson as unknown as AggregateViewResponse;
+  const optTypedView = optTypedViewJson as unknown as AggregateViewResponse;
+
+  async function openSystemTuning(view: AggregateViewResponse) {
+    renderApp(view);
+    const sidebar = await screen.findByTestId("aggregate-sidebar");
+    await userEvent.click(within(sidebar).getByText("System Tuning", { exact: false }));
+  }
+
+  /** Expand the fleet row of the kernel argument `name`. */
+  async function expandRow(name: string) {
+    const row = screen
+      .getAllByTestId("aggregate-item-row")
+      .find((r) => {
+        const id = JSON.parse(r.dataset.itemId ?? "{}");
+        return id.kind === "KernelArgument" && id.key.name === name;
+      })!;
+    await userEvent.click(row);
+  }
+
+  /** The editor below the options of the open variant view. */
+  function expectEditorBelowOptions(name: string) {
+    const view = screen.getByTestId("variant-view");
+    const options = within(view).getByRole("radiogroup", { name: `${name} value` });
+    const edit = within(view).getByRole("button", { name: `Edit ${name} value` });
+    expect(options.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+
+  it("offers the editor below the options of a row with one value, in the flat layout", async () => {
+    await openSystemTuning(kernelArgumentsView);
+    await expandRow("nosmt");
+    expectEditorBelowOptions("nosmt");
+  });
+
+  it("offers the editor below the options of a row with one value, in the zone layout", async () => {
+    // Every host holding one value: only the recorded first option.
+    const view = structuredClone(variantKindsView);
+    const section = view.sections.find((s) => s.id === "system_tuning")!;
+    expect(section.zones).toBeDefined();
+    const row = rowsOf(section).find((r) => r.item_id.kind === "KernelArgument")!;
+    row.variants = { ...row.variants!, count: 1, options: [row.variants!.options[0]] };
+    await openSystemTuning(view);
+    await expandRow("hugepages");
+    expectEditorBelowOptions("hugepages");
+  });
+
+  it("sends a typed value as an edit and closes the editor once the view after it arrives", async () => {
+    vi.mocked(applyOp).mockResolvedValueOnce(editedAnswerJson as never);
+    await openSystemTuning(kernelArgumentsView);
+    mockFetchAggregateView.mockResolvedValue(structuredClone(editedView));
+    await expandRow("hugepages");
+    const hugepages = recordedRow(kernelArgumentsView, "system_tuning", "hugepages");
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    const field = screen.getByRole("textbox", { name: "New hugepages value" });
+    expect(field).toHaveValue("hugepages=16 hugepages=1500");
+    await userEvent.clear(field);
+    await userEvent.type(field, "hugepages=32 hugepages=1500{Enter}");
+
+    expect(applyOp).toHaveBeenCalledWith({
+      op: "EditVariant",
+      target: {
+        item_id: hugepages.item_id,
+        content: "hugepages=32 hugepages=1500",
+        based_on: null,
+      },
+    });
+    const edit = await screen.findByRole("button", { name: "Edit hugepages value" });
+    await waitFor(() => expect(edit).toHaveFocus());
+    const typed = within(screen.getByRole("radiogroup", { name: "hugepages value" })).getByRole(
+      "radio",
+      { name: /hugepages=32 hugepages=1500/ },
+    );
+    expect(typed).toBeChecked();
+  });
+
+  it("shows a refused edit in the row's editor, with the draft kept, not as a page error", async () => {
+    vi.mocked(applyOp).mockRejectedValueOnce(recordedRefusal(namesDifferJson));
+    await openSystemTuning(kernelArgumentsView);
+    await expandRow("hugepages");
+    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    const field = screen.getByRole("textbox", { name: "New hugepages value" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "nosmt{Enter}");
+
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    expect(field).toHaveValue("nosmt");
+    expect(field).toHaveAccessibleDescription(
+      expect.stringContaining(
+        "Type only hugepages, once or more, as a kernel command line writes it.",
+      ),
+    );
+    await waitFor(() => expect(field).toHaveFocus());
+    // The page is still the fleet view, not an error screen.
+    expect(screen.getByTestId("aggregate-sidebar")).toBeInTheDocument();
+  });
+
+  it("shows a refused discard in the row's editor, the typed value still selected and in the field", async () => {
+    vi.mocked(applyOp).mockRejectedValueOnce(recordedRefusal(discardRefusedJson));
+    await openSystemTuning(optTypedView);
+    await expandRow("opt");
+    const opt = recordedRow(optTypedView, "system_tuning", "opt");
+    await userEvent.click(screen.getByRole("button", { name: "Edit opt value" }));
+    const field = screen.getByRole("textbox", { name: "New opt value" });
+    expect(field).toHaveValue("opt=fine");
+    await userEvent.click(screen.getByRole("button", { name: "Discard typed opt value" }));
+
+    expect(applyOp).toHaveBeenCalledWith({
+      op: "DiscardVariant",
+      target: { item_id: opt.item_id, variant: opt.variants!.selected },
+    });
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    expect(field).toHaveValue("opt=fine");
+    expect(field).toHaveAccessibleDescription(
+      expect.stringContaining(
+        'Discarding would return opt to opt=a"b, which cannot be written while the argument is included. Exclude it first, then discard.',
+      ),
+    );
+    expect(within(screen.getByRole("radiogroup", { name: "opt value" })).getByRole("radio", {
+      name: /opt=fine/,
+    })).toBeChecked();
+  });
+
+  it("keeps any other refusal of a kernel argument row out of its editor", async () => {
+    // The view shows `opt=fine` typed on the excluded row, but is stale:
+    // the server refuses including `opt`, whose selection it still holds
+    // as a value no spelling can write.
+    vi.mocked(applyOp).mockRejectedValueOnce(recordedRefusal(includeRefusedJson));
+    await openSystemTuning(optTypedExcludedViewJson as unknown as AggregateViewResponse);
+    await expandRow("opt");
+    await userEvent.click(screen.getByRole("button", { name: "Edit opt value" }));
+    const optRow = screen
+      .getAllByTestId("aggregate-item-row")
+      .find((r) => JSON.parse(r.dataset.itemId ?? "{}").key?.name === "opt")!;
+    const toggle = within(optRow).getByRole("checkbox");
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() =>
+      expect(applyOp).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "SetInclude",
+          target: expect.objectContaining({ include: true }),
+        }),
+      ),
+    );
+    await waitFor(() => expect(within(optRow).getByRole("checkbox")).not.toBeDisabled());
+    const field = screen.getByRole("textbox", { name: "New opt value" });
+    expect(field).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(/This value holds a double quote that is never closed/)).toBeNull();
   });
 });

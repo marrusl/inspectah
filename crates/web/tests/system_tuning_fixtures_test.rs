@@ -962,6 +962,145 @@ async fn kernel_arguments_aggregate_of_two_hosts() {
     record("kernel-arguments-aggregate", session, AGGREGATE_ENDPOINTS).await;
 }
 
+/// `POST` `body` to `/api/op`, which must refuse it with 422, and record
+/// the refusal body as `file_name` with its status under `_status`. A
+/// refusal is named `<session>.refusal.json`, not `.op.json`, which the
+/// round-trip gate reads as an `OpResponse`.
+async fn record_refusal(app: &axum::Router, body: serde_json::Value, file_name: &str) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/op")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&body).expect("the body serializes"),
+                ))
+                .expect("a request"),
+        )
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{body}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let mut answer: serde_json::Value = serde_json::from_slice(&bytes).expect("a JSON refusal");
+    answer["_status"] = serde_json::json!(status.as_u16());
+    compare_or_write(file_name, "/api/op", &answer);
+}
+
+/// The fleet editor's flows on the two-host fleet, each answer recorded
+/// through the router: on the typed fleet, an edit naming another
+/// argument refused, then `hugepages` typed again and the view after it;
+/// on a fleet where `opt` holds the typed `opt=fine`, its view while the
+/// row is still excluded and once it is included, and the discard
+/// refused, since the winner `opt=a"b` cannot be written while included;
+/// and on the untouched fleet, including `opt` refused.
+#[tokio::test]
+async fn kernel_arguments_aggregate_ops() {
+    use inspectah_refine::types::{ItemId, RefinementOp};
+    let typed = {
+        let mut session = kernel_arguments_aggregate_session();
+        session
+            .apply(RefinementOp::EditVariant {
+                item_id: ItemId::KernelArgument {
+                    name: "hugepages".into(),
+                },
+                content: "hugepages=16 hugepages=1500".into(),
+                based_on: None,
+                acknowledged: false,
+            })
+            .expect("a writable value is typed");
+        app(Arc::new(AppState {
+            session: Arc::new(Mutex::new(session)),
+        }))
+    };
+    record_refusal(
+        &typed,
+        kernel_argument_edit("hugepages", "nosmt"),
+        "kernel-arguments-aggregate-names-differ.refusal.json",
+    )
+    .await;
+    let answer = post_json(
+        &typed,
+        "/api/op",
+        kernel_argument_edit("hugepages", "hugepages=32 hugepages=1500"),
+    )
+    .await;
+    compare_or_write(
+        "kernel-arguments-aggregate-edited.op.json",
+        "/api/op",
+        &answer,
+    );
+    compare_or_write(
+        "kernel-arguments-aggregate-edited.aggregate-view.json",
+        "/api/aggregate/view",
+        &get_json(&typed, "/api/aggregate/view").await,
+    );
+
+    let opt_typed = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(kernel_arguments_aggregate_session())),
+    }));
+    post_json(
+        &opt_typed,
+        "/api/op",
+        kernel_argument_edit("opt", "opt=fine"),
+    )
+    .await;
+    compare_or_write(
+        "kernel-arguments-aggregate-opt-typed-excluded.aggregate-view.json",
+        "/api/aggregate/view",
+        &get_json(&opt_typed, "/api/aggregate/view").await,
+    );
+    post_json(
+        &opt_typed,
+        "/api/op",
+        serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+            "item_id": kernel_argument_item("opt"), "include": true}}),
+    )
+    .await;
+    let view = get_json(&opt_typed, "/api/aggregate/view").await;
+    compare_or_write(
+        "kernel-arguments-aggregate-opt-typed.aggregate-view.json",
+        "/api/aggregate/view",
+        &view,
+    );
+    let fine = view["sections"]
+        .as_array()
+        .expect("sections")
+        .iter()
+        .find(|s| s["id"] == "system_tuning")
+        .and_then(|s| s["items"].as_array())
+        .expect("the flat System Tuning rows")
+        .iter()
+        .find(|row| row["item_id"]["key"]["name"] == "opt")
+        .expect("an opt row")["variants"]["selected"]
+        .clone();
+    record_refusal(
+        &opt_typed,
+        serde_json::json!({"kind": "Op", "op": "DiscardVariant", "target": {
+            "item_id": kernel_argument_item("opt"), "variant": fine}}),
+        "kernel-arguments-aggregate-discard.refusal.json",
+    )
+    .await;
+
+    let untouched = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(kernel_arguments_aggregate_session())),
+    }));
+    record_refusal(
+        &untouched,
+        serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+            "item_id": kernel_argument_item("opt"), "include": true}}),
+        "kernel-arguments-aggregate-include.refusal.json",
+    )
+    .await;
+}
+
 /// An aggregate session sends no single-host argument rows on `/api/view`
 /// or an `/api/op` answer (plan, implementation choice 4); the fleet's
 /// arguments are on `/api/aggregate/view`.

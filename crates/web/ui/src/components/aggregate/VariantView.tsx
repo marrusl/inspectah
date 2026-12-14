@@ -11,6 +11,7 @@ import type {
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../hooks/useAggregateDiff";
 import { DiffDrawer } from "./DiffDrawer";
+import { KernelArgumentEditor } from "../KernelArgumentEditor";
 import { UnshippedList, detailText } from "./PayloadDetail";
 
 /** How many characters of a version's hash the view shows. */
@@ -49,6 +50,26 @@ const VALUE_KINDS: ReadonlySet<ItemId["kind"]> = new Set([
   "KernelArgument",
 ]);
 
+/**
+ * What a fleet kernel argument row's editor sends, and what it shows
+ * while and after a request is in flight (kernel argument rows spec § 7,
+ * Fleet). Owned by the fleet app, which stays mounted for the session, so
+ * a request in flight and its refusal survive a section switch. Rows are
+ * named by their argument name; requests by the row's `item_id`.
+ */
+export interface KernelArgumentEdits {
+  /** The catalog sentence of the row's last refused edit or discard. */
+  failure: (name: string) => string | undefined;
+  /** The draft of the row's edit or discard in flight or refused. */
+  keptDraft: (name: string) => string | undefined;
+  /** Type `content` as the row's value; resolves true when applied. */
+  apply: (itemId: ItemId, content: string) => Promise<boolean>;
+  /** Discard the typed value `hash`, with `draft` in the editor. */
+  discard: (itemId: ItemId, hash: string, draft: string) => Promise<boolean>;
+  /** The operator closed the editor: its shown refusal is acknowledged. */
+  dismiss: (name: string) => void;
+}
+
 export interface VariantViewProps {
   /**
    * The row whose versions are offered: an aggregate row, or a repo file,
@@ -65,6 +86,8 @@ export interface VariantViewProps {
    * stale selection.
    */
   pending?: boolean;
+  /** A kernel argument row's editor, shown below its options. */
+  kernelArgumentEdits?: KernelArgumentEdits;
 }
 
 // ---------------------------------------------------------------------------
@@ -279,6 +302,7 @@ export function VariantView({
   onSelectVariant,
   diffHook,
   pending = false,
+  kernelArgumentEdits,
 }: VariantViewProps) {
   // Each rendered picker names its own radio group, so two pickers of
   // one item (a repo file two repos own) never share a group.
@@ -304,6 +328,7 @@ export function VariantView({
     }
   };
   const status = selectionStatus(selectedHash, selectedOption !== undefined);
+  const kernelName = item.item_id.kind === "KernelArgument" ? item.item_id.key.name : null;
   const diffable = DIFFABLE_KINDS.has(item.item_id.kind);
   // A value row whose switch is off keeps the image's own default; its
   // choice stays operable and applies once the row is included.
@@ -454,6 +479,26 @@ export function VariantView({
           );
         })}
       </div>
+
+      {kernelName !== null && kernelArgumentEdits && selectedOption && (
+        <div className="variant-view__editor">
+          <KernelArgumentEditor
+            name={kernelName}
+            selection={{
+              hash: selectedOption.hash,
+              text: selectedOption.value ?? "",
+              typed: selectedOption.typed,
+              unavailable: selectedOption.unavailable,
+            }}
+            pending={pending}
+            failure={kernelArgumentEdits.failure(kernelName)}
+            keptDraft={kernelArgumentEdits.keptDraft(kernelName)}
+            onApply={(content) => kernelArgumentEdits.apply(item.item_id, content)}
+            onDiscard={(hash, draft) => kernelArgumentEdits.discard(item.item_id, hash, draft)}
+            onDismiss={() => kernelArgumentEdits.dismiss(kernelName)}
+          />
+        </div>
+      )}
 
       {switchedOff && (
         <p className="variant-view__image-default" data-testid="variant-image-default">

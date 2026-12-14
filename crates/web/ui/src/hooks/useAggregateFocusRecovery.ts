@@ -2,8 +2,11 @@ import { useEffect, useRef, useCallback } from "react";
 
 /**
  * Tracks the last focused aggregate item (by data-item-id) and restores
- * focus after view updates (e.g. refetch). If the previously focused
- * item no longer exists, falls back to the first item with data-item-id.
+ * focus after view updates (e.g. refetch) when the update lost it. If the
+ * previously focused item no longer exists, falls back to the first item
+ * with data-item-id. Focus still on a control in the page is left there:
+ * an editor that closes after its edit applied returns focus to its own
+ * button (kernel argument rows spec § 7).
  *
  * @param generation - The view generation counter; focus recovery runs
  *   whenever this changes (indicating a refetch).
@@ -39,6 +42,10 @@ export function useAggregateFocusRecovery(generation: number | null): void {
 
     // Use requestAnimationFrame to let the DOM settle after the state update
     requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && active.isConnected) {
+        return;
+      }
       const el = document.querySelector(
         `[data-item-id='${CSS.escape(savedId)}']`,
       );

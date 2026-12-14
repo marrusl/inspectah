@@ -16,6 +16,7 @@ import {
   opensVariantView,
 } from "./AggregateItemRow";
 import { VariantView } from "./VariantView";
+import type { KernelArgumentEdits } from "./VariantView";
 import { ItemDetailPane } from "./ItemDetailPane";
 
 export interface NavTarget {
@@ -46,6 +47,8 @@ export interface AggregateSectionContentProps {
   repoOwners?: ReadonlyMap<string, string>;
   /** Reveal a repo's row under Repositories, in Packages. */
   onNavigateToRepo?: (sectionId: string) => void;
+  /** The kernel argument rows' editor, owned by the fleet app. */
+  kernelArgumentEdits?: KernelArgumentEdits;
 }
 
 /**
@@ -127,6 +130,7 @@ export function AggregateSectionContent({
   diffHook,
   repoOwners,
   onNavigateToRepo,
+  kernelArgumentEdits,
 }: AggregateSectionContentProps) {
   const [forceExpandZone, setForceExpandZone] = useState<string | null>(null);
   const [revealCounter, setRevealCounter] = useState(0);
@@ -243,6 +247,7 @@ export function AggregateSectionContent({
                     onSelectVariant={onSelectVariant}
                     diffHook={diffHook}
                     pending={pendingKeys?.has(key) ?? false}
+                    kernelArgumentEdits={kernelArgumentEdits}
                   />
                 )}
               {expanded &&
@@ -300,6 +305,7 @@ export function AggregateSectionContent({
                 onSelectVariant={onSelectVariant}
                 diffHook={diffHook}
                 pending={pendingKeys?.has(key) ?? false}
+                kernelArgumentEdits={kernelArgumentEdits}
               />
             )}
           {expanded && !hasVariants && opensDetail(item) && (

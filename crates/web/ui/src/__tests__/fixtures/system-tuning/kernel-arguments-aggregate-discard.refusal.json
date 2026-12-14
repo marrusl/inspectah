@@ -1,0 +1,12 @@
+{
+  "_status": 422,
+  "error": "kernel_argument_discard_unwritable",
+  "item_id": {
+    "key": {
+      "name": "opt"
+    },
+    "kind": "KernelArgument"
+  },
+  "name": "opt",
+  "value": "opt=a\"b"
+}

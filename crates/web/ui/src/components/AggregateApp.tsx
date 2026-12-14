@@ -29,6 +29,7 @@ import { fetchAggregateView } from "../api/aggregate-client";
 import "../aggregate.css";
 import { useAggregateMutation } from "../hooks/useAggregateMutation";
 import { usePendingGuard } from "../hooks/usePendingGuard";
+import { useItemFailures } from "../hooks/useItemFailures";
 import {
   PrevalenceDisplayContext,
   usePrevalenceDisplayState,
@@ -55,7 +56,8 @@ import {
   sidebarSectionIds,
 } from "./aggregate/AggregateSidebar";
 import { AggregateBanner } from "./aggregate/AggregateBanner";
-import { AggregateSectionContent } from "./aggregate/AggregateSection";
+import { AggregateSectionContent, sectionRows } from "./aggregate/AggregateSection";
+import type { KernelArgumentEdits } from "./aggregate/VariantView";
 import { itemDisplayName } from "./aggregate/AggregateItemRow";
 import { RepoBar } from "./RepoBar";
 import {
@@ -296,8 +298,17 @@ export function AggregateApp({
     const id = ++toastIdRef.current;
     setToasts((prev) => [...prev, { id, message }]);
   }, []);
+  // The recorder of each kernel argument edit or discard in flight, by its
+  // op: a refusal of one goes to its row's editor, with the draft it
+  // refused, not to the page (kernel argument rows spec § 7, Fleet).
+  const kernelEditRecorders = useRef(new Map<RefinementOp, (message: string) => void>());
   const handleMutationError = useCallback(
     (err: Error, op?: RefinementOp) => {
+      const recordKernelEdit = op ? kernelEditRecorders.current.get(op) : undefined;
+      if (recordKernelEdit) {
+        recordKernelEdit(err.message);
+        return;
+      }
       const left = leftUnchangedRefusal(err);
       if (left !== null) {
         announceLeftUnchanged(left);
@@ -337,18 +348,51 @@ export function AggregateApp({
     handleMutationError,
     announceLeftUnchanged,
   );
-  // An Undo or Redo can replace any repo's state, so it ends every
-  // failure the rows show.
+  // A kernel argument row's refused edit or discard, kept here so it
+  // survives the row's editor unmounting, and the draft of each one in
+  // flight, by argument name.
+  const kernelEditFailures = useItemFailures<{ message: string; draft: string }>();
+  const {
+    begin: beginKernelEdit,
+    clear: clearKernelEditFailure,
+    clearAll: clearKernelEditFailures,
+    retain: retainKernelEditFailures,
+  } = kernelEditFailures;
+  const [kernelSentDrafts, setKernelSentDrafts] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const setKernelSentDraft = useCallback((name: string, draft: string | undefined) => {
+    setKernelSentDrafts((prev) => {
+      const next = new Map(prev);
+      if (draft === undefined) next.delete(name);
+      else next.set(name, draft);
+      return next;
+    });
+  }, []);
+  // An Undo or Redo can replace any repo's or kernel argument's state, so
+  // it ends every failure the rows show.
   const undo = useCallback(() => {
     setRepoFailures(new Map());
     setOpNotice(null);
+    clearKernelEditFailures();
     undoOp();
-  }, [undoOp]);
+  }, [undoOp, clearKernelEditFailures]);
   const redo = useCallback(() => {
     setRepoFailures(new Map());
     setOpNotice(null);
+    clearKernelEditFailures();
     redoOp();
-  }, [redoOp]);
+  }, [redoOp, clearKernelEditFailures]);
+  // A kernel argument's failure ends when its row leaves the view.
+  useEffect(() => {
+    const tuning = view?.sections.find((s) => s.id === "system_tuning");
+    const present = new Set(
+      (tuning ? sectionRows(tuning) : []).flatMap((row) =>
+        row.item_id.kind === "KernelArgument" ? [row.item_id.key.name] : [],
+      ),
+    );
+    retainKernelEditFailures(present);
+  }, [view, retainKernelEditFailures]);
 
   // --- Divergent review tracking (session-layer state) ---
   const [confirmedDivergentIds, setConfirmedDivergentIds] = useState<
@@ -487,6 +531,55 @@ export function AggregateApp({
       });
     },
     [mutate, confirmDivergent, runGuarded],
+  );
+
+  // A kernel argument's edit or discard is held under the row's key, as
+  // its toggle and selection are, and answers whether the server applied
+  // it, so the editor closes or keeps the refused draft.
+  const sendKernelValueOp = useCallback(
+    (itemId: ItemId, op: RefinementOp, draft: string): Promise<boolean> => {
+      if (itemId.kind !== "KernelArgument") return Promise.resolve(false);
+      const name = itemId.key.name;
+      return new Promise<boolean>((resolve) => {
+        let sent = false;
+        runGuarded(JSON.stringify(itemId), () => {
+          sent = true;
+          const record = beginKernelEdit(name);
+          kernelEditRecorders.current.set(op, (message) => record({ message, draft }));
+          setKernelSentDraft(name, draft);
+          confirmDivergent(itemId);
+          return mutate(op)
+            .then(resolve)
+            .finally(() => {
+              kernelEditRecorders.current.delete(op);
+              setKernelSentDraft(name, undefined);
+            });
+        });
+        if (!sent) resolve(false);
+      });
+    },
+    [runGuarded, beginKernelEdit, setKernelSentDraft, confirmDivergent, mutate],
+  );
+  const kernelArgumentEdits = useMemo<KernelArgumentEdits>(
+    () => ({
+      failure: (name) => kernelEditFailures.failures.get(name)?.message,
+      keptDraft: (name) =>
+        kernelSentDrafts.get(name) ?? kernelEditFailures.failures.get(name)?.draft,
+      apply: (itemId, content) =>
+        sendKernelValueOp(
+          itemId,
+          { op: "EditVariant", target: { item_id: itemId, content, based_on: null } },
+          content,
+        ),
+      discard: (itemId, hash, draft) =>
+        sendKernelValueOp(
+          itemId,
+          { op: "DiscardVariant", target: { item_id: itemId, variant: hash } },
+          draft,
+        ),
+      dismiss: clearKernelEditFailure,
+    }),
+    [kernelEditFailures.failures, kernelSentDrafts, sendKernelValueOp, clearKernelEditFailure],
   );
 
   // A machine-state row's include goes through the same guarded op as any
@@ -952,6 +1045,7 @@ export function AggregateApp({
                       diffHook={diffHook}
                       repoOwners={repoOwners}
                       onNavigateToRepo={handleNavigateToRepo}
+                      kernelArgumentEdits={kernelArgumentEdits}
                     />
                     {activeSection === "system_tuning" && (
                       <>

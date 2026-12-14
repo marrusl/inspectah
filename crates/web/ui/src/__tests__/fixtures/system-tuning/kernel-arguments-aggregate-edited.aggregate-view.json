@@ -1,0 +1,599 @@
+{
+  "can_redo": false,
+  "can_undo": true,
+  "containerfile_preview": "# FROM line omitted: target image could not be determined. Use --base-image to specify.\n# Not checked against a base image: the scan could not read one.\n\n# Leaf classification: 0/2 hosts (partial authority)\n\n# Source repo unknown: dnf could not be run on the host, so the scan could not look up which repository these packages came from. Make the dnf command usable on the host, then re-scan. (1)\n#   bash.x86_64\n\n# === Configuration Files ===\nCOPY config/usr/ /usr/\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 2,
+  "kernel_arguments": [
+    {
+      "advisories": [],
+      "carried": true,
+      "name": "hugepagesz",
+      "values": [
+        {
+          "hosts": [
+            "host-a",
+            "host-b"
+          ],
+          "value": [
+            "1G",
+            "2M"
+          ],
+          "winner": true
+        }
+      ]
+    },
+    {
+      "advisories": [
+        {
+          "key": "minority_winner",
+          "total": 2,
+          "winner_hosts": 0
+        },
+        {
+          "key": "payload_differs",
+          "total": 2,
+          "winner_hosts": 0
+        }
+      ],
+      "carried": true,
+      "name": "hugepages",
+      "values": [
+        {
+          "hosts": [
+            "host-a"
+          ],
+          "value": [
+            "4",
+            "1500"
+          ],
+          "winner": false
+        },
+        {
+          "hosts": [
+            "host-b"
+          ],
+          "value": [
+            "8",
+            "1500"
+          ],
+          "winner": false
+        },
+        {
+          "hosts": [],
+          "value": [
+            "32",
+            "1500"
+          ],
+          "winner": true
+        }
+      ]
+    },
+    {
+      "advisories": [],
+      "carried": true,
+      "name": "nosmt",
+      "values": [
+        {
+          "hosts": [
+            "host-a",
+            "host-b"
+          ],
+          "value": [
+            null
+          ],
+          "winner": true
+        }
+      ]
+    },
+    {
+      "advisories": [
+        {
+          "key": "tied_winner",
+          "tied_count": 1,
+          "total": 2,
+          "winner_hosts": 1,
+          "winner_hosts_list": [
+            "host-b"
+          ]
+        },
+        {
+          "key": "payload_differs",
+          "total": 2,
+          "winner_hosts": 1
+        }
+      ],
+      "carried": true,
+      "name": "printk.time",
+      "values": [
+        {
+          "hosts": [
+            "host-b"
+          ],
+          "value": [
+            ""
+          ],
+          "winner": true
+        },
+        {
+          "hosts": [
+            "host-a"
+          ],
+          "value": [
+            null
+          ],
+          "winner": false
+        }
+      ]
+    },
+    {
+      "advisories": [
+        {
+          "key": "tied_winner",
+          "tied_count": 1,
+          "total": 2,
+          "winner_hosts": 1,
+          "winner_hosts_list": [
+            "host-a"
+          ]
+        },
+        {
+          "key": "payload_differs",
+          "total": 2,
+          "winner_hosts": 1
+        }
+      ],
+      "carried": false,
+      "name": "opt",
+      "reason": {
+        "kind": "unwritable_kernel_argument"
+      },
+      "values": [
+        {
+          "hosts": [
+            "host-a"
+          ],
+          "value": [
+            "a\"b"
+          ],
+          "winner": true
+        },
+        {
+          "hosts": [
+            "host-b"
+          ],
+          "value": [
+            "good"
+          ],
+          "winner": false
+        }
+      ]
+    }
+  ],
+  "machine_state": [
+    {
+      "absent_hosts": [],
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "machine_identity",
+          "member": "hostname"
+        }
+      },
+      "hosts": [
+        "host-a",
+        "host-b"
+      ],
+      "member": "hostname",
+      "mode": null,
+      "names_machine": true,
+      "notice": {
+        "by": "provisioning",
+        "kind": "automatic"
+      },
+      "override": "locked",
+      "path": "/etc/hostname",
+      "prevalence": {
+        "count": 2,
+        "edited_on": 0,
+        "included_on": 0,
+        "no_decision": 0,
+        "reasons": [
+          {
+            "hosts": [
+              "host-a",
+              "host-b"
+            ],
+            "reason": {
+              "kind": "machine_state",
+              "member": "hostname"
+            }
+          }
+        ],
+        "total": 2
+      },
+      "reason": "host_identity",
+      "size": null,
+      "unread_hosts": [],
+      "values": [
+        {
+          "content": "host-b\n",
+          "hosts": [
+            "host-b"
+          ]
+        },
+        {
+          "content": "host-a\n",
+          "hosts": [
+            "host-a"
+          ]
+        }
+      ]
+    }
+  ],
+  "machine_state_notices": [
+    {
+      "kind": "notice",
+      "text": "1 kernel argument left out: A value of this argument holds an unclosed double quote, so written beside other arguments it would take them into its value."
+    }
+  ],
+  "machine_state_steps": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "repo_conflict_count": 0,
+  "repo_files": [],
+  "repo_groups": [],
+  "sections": [
+    {
+      "display_name": "Packages",
+      "id": "packages",
+      "items": []
+    },
+    {
+      "display_name": "Configuration Files",
+      "id": "config",
+      "items": []
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "items": [
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
+          "item_id": {
+            "key": {
+              "name": "hugepagesz"
+            },
+            "kind": "KernelArgument"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "",
+          "triage": {
+            "bucket": "site",
+            "reason": "context_item"
+          },
+          "variants": {
+            "count": 1,
+            "options": [
+              {
+                "hash": "9c11b15f7e1a40d972c1f94378e1f1eff25dc832f02df47e9c04c4a8686607c5",
+                "host_count": 2,
+                "hosts": [
+                  "host-a",
+                  "host-b"
+                ],
+                "selected": true,
+                "value": "hugepagesz=1G hugepagesz=2M"
+              }
+            ],
+            "selected": "9c11b15f7e1a40d972c1f94378e1f1eff25dc832f02df47e9c04c4a8686607c5"
+          }
+        },
+        {
+          "advisories": [
+            {
+              "key": "minority_winner",
+              "total": 2,
+              "winner_hosts": 0
+            },
+            {
+              "key": "payload_differs",
+              "total": 2,
+              "winner_hosts": 0
+            }
+          ],
+          "disposition": {
+            "edited": true,
+            "include": true,
+            "kind": "decided"
+          },
+          "item_id": {
+            "key": {
+              "name": "hugepages"
+            },
+            "kind": "KernelArgument"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "",
+          "triage": {
+            "bucket": "site",
+            "reason": "context_item"
+          },
+          "variants": {
+            "count": 3,
+            "options": [
+              {
+                "hash": "1e531c6b310466b935a1336c8ccfd40bd17af8b8b46df55e764be7158ae0bce1",
+                "host_count": 1,
+                "hosts": [
+                  "host-a"
+                ],
+                "selected": false,
+                "value": "hugepages=4 hugepages=1500"
+              },
+              {
+                "hash": "498f6582893daf812bbfe95745ad4ddf5c7b0837a3d4a6521931be01b198a5ef",
+                "host_count": 1,
+                "hosts": [
+                  "host-b"
+                ],
+                "selected": false,
+                "value": "hugepages=8 hugepages=1500"
+              },
+              {
+                "hash": "a42bd41f81488688027e53281558ffae5ebce34c8b649a1522fdbd71205ecc98",
+                "host_count": 0,
+                "hosts": [],
+                "selected": true,
+                "typed": {
+                  "kind": "typed_value"
+                },
+                "value": "hugepages=32 hugepages=1500"
+              }
+            ],
+            "selected": "a42bd41f81488688027e53281558ffae5ebce34c8b649a1522fdbd71205ecc98"
+          }
+        },
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
+          "item_id": {
+            "key": {
+              "name": "nosmt"
+            },
+            "kind": "KernelArgument"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "",
+          "triage": {
+            "bucket": "site",
+            "reason": "context_item"
+          },
+          "variants": {
+            "count": 1,
+            "options": [
+              {
+                "hash": "1d8fc6ceb1f94c6326d6d5483d258fcb2e179e9869325b245d105c2219bf69fd",
+                "host_count": 2,
+                "hosts": [
+                  "host-a",
+                  "host-b"
+                ],
+                "selected": true,
+                "value": "nosmt"
+              }
+            ],
+            "selected": "1d8fc6ceb1f94c6326d6d5483d258fcb2e179e9869325b245d105c2219bf69fd"
+          }
+        },
+        {
+          "advisories": [
+            {
+              "key": "tied_winner",
+              "tied_count": 1,
+              "total": 2,
+              "winner_hosts": 1,
+              "winner_hosts_list": [
+                "host-b"
+              ]
+            },
+            {
+              "key": "payload_differs",
+              "total": 2,
+              "winner_hosts": 1
+            }
+          ],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
+          "item_id": {
+            "key": {
+              "name": "printk.time"
+            },
+            "kind": "KernelArgument"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "",
+          "triage": {
+            "bucket": "site",
+            "reason": "context_item"
+          },
+          "variants": {
+            "count": 2,
+            "options": [
+              {
+                "hash": "055539df4a0b804c58caf46c0cd2941af10d64c1395ddd8e50b5f55d945841e6",
+                "host_count": 1,
+                "hosts": [
+                  "host-b"
+                ],
+                "selected": true,
+                "value": "printk.time="
+              },
+              {
+                "hash": "1d8fc6ceb1f94c6326d6d5483d258fcb2e179e9869325b245d105c2219bf69fd",
+                "host_count": 1,
+                "hosts": [
+                  "host-a"
+                ],
+                "selected": false,
+                "value": "printk.time"
+              }
+            ],
+            "selected": "055539df4a0b804c58caf46c0cd2941af10d64c1395ddd8e50b5f55d945841e6"
+          }
+        },
+        {
+          "advisories": [
+            {
+              "key": "tied_winner",
+              "tied_count": 1,
+              "total": 2,
+              "winner_hosts": 1,
+              "winner_hosts_list": [
+                "host-a"
+              ]
+            },
+            {
+              "key": "payload_differs",
+              "total": 2,
+              "winner_hosts": 1
+            }
+          ],
+          "disposition": {
+            "edited": false,
+            "include": false,
+            "kind": "decided",
+            "reason": {
+              "kind": "unwritable_kernel_argument"
+            }
+          },
+          "item_id": {
+            "key": {
+              "name": "opt"
+            },
+            "kind": "KernelArgument"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 1,
+            "no_decision": 1,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "",
+          "triage": {
+            "bucket": "site",
+            "reason": "context_item"
+          },
+          "variants": {
+            "count": 2,
+            "options": [
+              {
+                "hash": "14ca67106e8063cad91f941e5c3760dcb4c1ddb2d8c86a65fa93e75ca425004b",
+                "host_count": 1,
+                "hosts": [
+                  "host-a"
+                ],
+                "selected": true,
+                "unavailable": {
+                  "kind": "unwritable_kernel_argument"
+                },
+                "value": "opt=a\"b"
+              },
+              {
+                "hash": "ed71c300dc1b1f158b4597c23e02f35664d9cab02a6a25f7c179e6a467bf5469",
+                "host_count": 1,
+                "hosts": [
+                  "host-b"
+                ],
+                "selected": false,
+                "value": "opt=good"
+              }
+            ],
+            "selected": "14ca67106e8063cad91f941e5c3760dcb4c1ddb2d8c86a65fa93e75ca425004b"
+          }
+        }
+      ]
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "config": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "packages": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "system_tuning": {
+      "excluded": 1,
+      "included": 4,
+      "informational": 0,
+      "total": 5
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [],
+    "host_count": 2,
+    "leaf_authority_hosts": 0,
+    "leaf_total_hosts": 2,
+    "variants_without_picker": {}
+  },
+  "sysctl": {
+    "state": "aggregate"
+  },
+  "users_groups": []
+}

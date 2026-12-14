@@ -118,6 +118,36 @@ describe("useAggregateFocusRecovery", () => {
     expect(document.activeElement).toBe(getByTestId("item-a"));
   });
 
+  it("leaves focus on a control still in the page, such as an editor's button", () => {
+    function EditorHarness() {
+      const [gen, setGen] = useState(1);
+      useAggregateFocusRecovery(gen);
+      return (
+        <div>
+          <div data-item-id="item-a" tabIndex={0} data-testid="item-a">
+            Item A
+          </div>
+          <button data-testid="edit" onClick={() => setGen((g) => g + 1)}>
+            Edit
+          </button>
+        </div>
+      );
+    }
+    const { getByTestId } = render(<EditorHarness />);
+    act(() => {
+      getByTestId("item-a").focus();
+    });
+    const edit = getByTestId("edit");
+    act(() => {
+      edit.focus();
+      edit.click();
+    });
+    act(() => {
+      flushRaf();
+    });
+    expect(document.activeElement).toBe(edit);
+  });
+
   it("does nothing when generation is null", () => {
     function NullGenHarness() {
       useAggregateFocusRecovery(null);

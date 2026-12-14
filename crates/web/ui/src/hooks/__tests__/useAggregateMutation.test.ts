@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useAggregateMutation } from "../useAggregateMutation";
 import type { AggregateViewResponse, RefinementOp } from "../../api/types";
+import namesDifferJson from "../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate-names-differ.refusal.json";
 
 const MOCK_AGGREGATE_VIEW: AggregateViewResponse = {
   generation: 1,
@@ -285,5 +286,58 @@ describe("useAggregateMutation", () => {
       expect(onViewUpdate).toHaveBeenCalledWith(MOCK_AGGREGATE_VIEW),
     );
     expect(fetchSpy).toHaveBeenCalledWith("/api/redo", expect.any(Object));
+  });
+
+  it("resolves an op to whether the server applied it, and hands a refused op to onError", async () => {
+    // The fleet's refusal of an edit naming another argument, recorded
+    // through the router (`kernel_arguments_aggregate_ops`).
+    const { _status: status, ...refusal } = namesDifferJson;
+    let refuse = true;
+    mockFetch({
+      "/api/op": () =>
+        Promise.resolve(
+          refuse
+            ? ({
+                ok: false,
+                status,
+                json: () => Promise.resolve(refusal),
+              } as unknown as Response)
+            : ({ ok: true, json: () => Promise.resolve({}) } as Response),
+        ),
+      "/api/aggregate/view": () =>
+        Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve(MOCK_AGGREGATE_VIEW),
+        } as Response),
+    });
+    const onError = vi.fn();
+    const { result } = renderHook(() => useAggregateMutation(vi.fn(), onError));
+    const edit: RefinementOp = {
+      op: "EditVariant",
+      target: {
+        item_id: { kind: "KernelArgument", key: { name: "hugepages" } },
+        content: "nosmt",
+        based_on: null,
+      },
+    };
+
+    let applied: boolean | undefined;
+    await act(async () => {
+      applied = await result.current.mutate(edit);
+    });
+    expect(applied).toBe(false);
+    expect(onError).toHaveBeenCalledTimes(1);
+    const [err, op] = onError.mock.calls[0];
+    expect(op).toBe(edit);
+    expect((err as Error).message).toBe(
+      "Type only hugepages, once or more, as a kernel command line writes it.",
+    );
+
+    refuse = false;
+    await act(async () => {
+      applied = await result.current.mutate(edit);
+    });
+    expect(applied).toBe(true);
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 });
