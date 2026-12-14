@@ -1244,14 +1244,6 @@ fn is_parameter_name_byte(b: u8) -> bool {
 /// The quote characters a config file can wrap a kernel command line in.
 const CONFIG_QUOTES: [u8; 2] = *b"\"'";
 
-/// What may follow the quote that closes the string a credential sits in
-/// and still end the string there, besides ASCII whitespace and the end
-/// of the line: the separators and closing brackets of a list
-/// (`kargs = ["cifspass=x", "quiet"]`). Anything else continues the word
-/// past the quote, as a shell joins `'pass'"'"'word'` into one, so the
-/// value runs to the end of the line.
-const STRING_END_TRAILERS: &[u8] = b",;)]}";
-
 /// Text every line holding one of dracut's credential arguments holds, so
 /// a line without any is not read: `cifspass`, and the end of both
 /// `netroot` and `root`.
@@ -1275,11 +1267,13 @@ const DRACUT_CREDENTIAL_NAME_TEXT: [&str; 2] = ["cifspass", "root"];
 /// value's first byte, the replacement runs to just before the quote
 /// that closes the outermost quoted string the name sits in
 /// ([`quoted_value_end`]), or to the end of the line when the name sits
-/// in no quote, the string is not closed on the line, or something other
-/// than a word end follows the closing quote. Other arguments in the same
+/// in no quote, the string is not closed on the line, or anything but
+/// whitespace follows the closing quote. Other arguments in the same
 /// string go with the credential, a deliberate trade: their bytes are
-/// safe to lose and a password's are not. The string's own quotes stay,
-/// so the line still parses. An empty value ([`is_empty_config_value`])
+/// safe to lose and a password's are not. When the value ends at the
+/// closing quote, the string's own quotes stay, so the line still parses;
+/// a value run to the end of the line takes the closing quote and any
+/// list syntax after it with it. An empty value ([`is_empty_config_value`])
 /// is no match.
 ///
 /// Comment lines are read too: a commented-out command line still holds
@@ -1419,12 +1413,14 @@ fn shell_quote_states(line: &[u8]) -> Vec<Option<u8>> {
 /// Where a credential's replacement ends when its name sits inside a
 /// string the line opened with `quote`, given where its value `start`s:
 /// at the first `quote` after the value's first byte that no backslash
-/// escapes, when ASCII whitespace, the end of the line or one of
-/// [`STRING_END_TRAILERS`] follows it. The value's first byte is part of
-/// the value even when it is a quote, as in `cifspass="pass "`. When no
-/// such quote is found, or anything else follows it, so a shell would
-/// join more to the word (`'pass'"'"'word'`), the replacement runs to the
-/// end of the line.
+/// escapes, when ASCII whitespace or the end of the line follows it. The
+/// value's first byte is part of the value even when it is a quote, as in
+/// `cifspass="pass "`. When no such quote is found, or anything else
+/// follows it, the replacement runs to the end of the line: a shell
+/// joins whatever follows the quote to the word (`'pass'"'"'word'`, and
+/// `"cifspass=pass",word` is the password `pass,word`), and a list's
+/// separators and brackets (`kargs = ["cifspass=x", "quiet"]`) cannot be
+/// told apart from such a suffix, so they go with the credential.
 fn quoted_value_end(line: &[u8], quote: u8, start: usize) -> usize {
     let mut escaped = false;
     for (i, &b) in line.iter().enumerate().skip(start) {
@@ -1433,9 +1429,7 @@ fn quoted_value_end(line: &[u8], quote: u8, start: usize) -> usize {
         } else if b == b'\\' {
             escaped = true;
         } else if b == quote && i > start {
-            let ends_word = line.get(i + 1).is_none_or(|next| {
-                next.is_ascii_whitespace() || STRING_END_TRAILERS.contains(next)
-            });
+            let ends_word = line.get(i + 1).is_none_or(u8::is_ascii_whitespace);
             return if ends_word { i } else { line.len() };
         }
     }
@@ -9911,9 +9905,11 @@ PORT=8080
     /// a credential's value, everything up to the closing quote of the
     /// quoted string the name sits in is replaced, or up to the end of the
     /// line when the name sits in no quote, the string is not closed on
-    /// the line, or the shell would join more to the word after the
-    /// closing quote. Neighbouring arguments in the same string go with
-    /// it; the string's own quotes and assignment stay. The same text
+    /// the line, or anything but whitespace follows the closing quote, as
+    /// a shell would join it to the word, punctuation included. Neighbouring
+    /// arguments in the same string go with it. The assignment stays, and
+    /// so does the string's closing quote unless the value runs to the end
+    /// of the line, which takes a list's closing syntax too. The same text
     /// comes out of the config pass and the unmanaged payload pass, and
     /// the findings name each replacement.
     #[test]
@@ -9988,13 +9984,13 @@ PORT=8080
                 "/etc/app/kargs.toml",
                 "kargs = [\"netroot=iscsi:alice:Canary7k@192.0.2.10::::iqn.example:disk\", \
                  \"cifspass=Canary9k\"]\n",
-                "kargs = [\"netroot=REDACTED_PASSWORD_2\", \"cifspass=REDACTED_PASSWORD_1\"]\n",
+                "kargs = [\"netroot=REDACTED_PASSWORD_1\n",
             ),
             (
                 "/etc/app/kargs.json",
                 "{\"kargs\":[\"cifspass=Canary7k\",\"netroot=iscsi:u:Canary8k@192.0.2.10::::\
                  iqn.example:a\"]}\n",
-                "{\"kargs\":[\"cifspass=REDACTED_PASSWORD_2\",\"netroot=REDACTED_PASSWORD_1\"]}\n",
+                "{\"kargs\":[\"cifspass=REDACTED_PASSWORD_1\n",
             ),
             (
                 "/etc/default/grub",
@@ -10012,6 +10008,17 @@ PORT=8080
                 "/etc/default/grub",
                 "GRUB_CMDLINE_LINUX='quiet cifspass=Can'\"'\"'ary7k ro'\n",
                 "GRUB_CMDLINE_LINUX='quiet cifspass=REDACTED_PASSWORD_1\n",
+            ),
+            (
+                "/etc/default/grub",
+                "GRUB_CMDLINE_LINUX=\"quiet cifspass=Canary\",7k\n",
+                "GRUB_CMDLINE_LINUX=\"quiet cifspass=REDACTED_PASSWORD_1\n",
+            ),
+            (
+                "/etc/default/grub",
+                "GRUB_CMDLINE_LINUX=\"quiet netroot=iscsi:u\",name:Canary7k@192.0.2.10::::\
+                 iqn.example:a\n",
+                "GRUB_CMDLINE_LINUX=\"quiet netroot=REDACTED_PASSWORD_1\n",
             ),
             (
                 "/etc/default/grub",

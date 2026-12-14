@@ -852,8 +852,9 @@ struct GrubCredentialHost {
     /// The arguments owed at install time.
     owed: &'static [&'static str],
     /// What the redacted `/etc/default/grub` row starts and ends with:
-    /// its assignment and its quotes stay, and the rest of the quoted
-    /// string after the first credential goes with the credential.
+    /// its assignment stays, and the rest of the quoted string after the
+    /// first credential goes with the credential, as does the rest of
+    /// the line when anything but whitespace follows the closing quote.
     grub_starts: &'static str,
     grub_ends: &'static str,
 }
@@ -920,6 +921,27 @@ const GRUB_CREDENTIAL_HOSTS: &[GrubCredentialHost] = &[
         grub_starts: "GRUB_CMDLINE_LINUX=\"quiet cifspass=REDACTED_PASSWORD_",
         grub_ends: "\"\n",
     },
+    GrubCredentialHost {
+        label: "double quotes, a cifspass suffix the shell joins after the quote",
+        cmdline: "BOOT_IMAGE=/vmlinuz root=/dev/mapper/rhel-root ro \
+                  cifspass=Canary,7k nosmt=force\n",
+        grub: "GRUB_CMDLINE_LINUX=\"quiet nosmt=force cifspass=Canary\",7k\n",
+        secrets: &["Canary,7k", ",7k", "7k", "Canary"],
+        owed: &["cifspass=<value>"],
+        grub_starts: "GRUB_CMDLINE_LINUX=\"quiet nosmt=force cifspass=REDACTED_PASSWORD_",
+        grub_ends: "\n",
+    },
+    GrubCredentialHost {
+        label: "double quotes, a CHAP password the shell joins after the quote",
+        cmdline: "BOOT_IMAGE=/vmlinuz root=/dev/mapper/rhel-root ro \
+                  netroot=iscsi:u,name:Canary7k@192.0.2.10::::iqn.example:a nosmt=force\n",
+        grub: "GRUB_CMDLINE_LINUX=\"quiet nosmt=force netroot=iscsi:u\",name:Canary7k@192.0.2.10::::\
+               iqn.example:a\n",
+        secrets: &["name:Canary7k", "Canary7k", "Canary", "7k"],
+        owed: &["netroot=<value>"],
+        grub_starts: "GRUB_CMDLINE_LINUX=\"quiet nosmt=force netroot=REDACTED_PASSWORD_",
+        grub_ends: "\n",
+    },
 ];
 
 /// When `/etc/default/grub` configures the same credential-bearing dracut
@@ -927,7 +949,8 @@ const GRUB_CREDENTIAL_HOSTS: &[GrubCredentialHost] = &[
 /// made on the collected file: the row stays an advisory in fixed text,
 /// since kargs.d leaves the redacted arguments out and owes them. The
 /// row's retained content is redacted from each credential's value to the
-/// end of its quoted string, the assignment and quotes kept, so no
+/// end of its quoted string, or of the line when the shell would join
+/// more to the string, the assignment kept, so no
 /// password, nor any fragment of one, reaches the serialized
 /// snapshot or any file of either export, and kargs.d holds neither a
 /// password nor a placeholder.

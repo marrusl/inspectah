@@ -141,13 +141,17 @@ by splitting on whitespace or matching raw text:
   everything from the value's first byte to just before the quote that
   closes the outermost string the name sits in, found by scanning
   forward for the next unescaped quote of that kind. With no enclosing
-  quote, no closing quote, or anything but whitespace, `,;)]}` or the
-  line's end right after it (a shell joins `'pass'"'"'word'` into one
-  word), it runs to the end of the line. Over-redaction is deliberate:
+  quote, no closing quote, or anything but whitespace or the line's end
+  right after it, it runs to the end of the line: a shell joins what
+  follows the quote to the word, punctuation included
+  (`'pass'"'"'word'`, and `"cifspass=pass",word` is `pass,word`), so a
+  JSON or TOML list line loses its closing syntax with the credential.
+  Over-redaction is deliberate:
   `GRUB_CMDLINE_LINUX="quiet cifspass=\"a b\" ro"` becomes
   `"quiet cifspass=REDACTED_PASSWORD_1"`, losing `ro`, and several
-  credentials in one string become one token. The string's own quotes
-  stay so the line still parses. `/proc/cmdline` keeps the per-argument
+  credentials in one string become one token. When the value ends at
+  the closing quote, the string's own quotes stay so the line still
+  parses. `/proc/cmdline` keeps the per-argument
   `kernel_args` recognizer above, since it has no shell layer. This pass
   runs after `settle_default_grub`, which compares the file as collected.
 
