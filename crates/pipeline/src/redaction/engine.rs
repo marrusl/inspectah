@@ -1244,51 +1244,43 @@ fn is_parameter_name_byte(b: u8) -> bool {
 /// The quote characters a config file can wrap a kernel command line in.
 const CONFIG_QUOTES: [u8; 2] = *b"\"'";
 
-/// What may follow the quote that closes a credential's value and still
-/// leave the value ending at that quote: more quotes, and the separators
-/// and closing brackets of a list (`kargs = ["cifspass=x", "quiet"]`).
-/// Anything else after the quote continues the value, as a shell joins
-/// `'pass'"'"'word'` into one word, so the value runs to its argument's end.
-const VALUE_CLOSE_TRAILERS: &[u8] = b"\"',;)]}";
-
-/// How many times [`dracut_credential_matches`] reads a value again as a
-/// command line of its own. One reaches `GRUB_CMDLINE_LINUX="..."` and
-/// `kernelopts=...`; two also reaches an argument nested in either. The
-/// bound keeps the reading linear in the line: a value lies inside its
-/// argument, so each read covers the line at most once, and a line of
-/// `a=a=a=...` is read a bounded number of times instead of once per `=`.
-const NESTED_COMMAND_LINE_READS: usize = 2;
+/// What may follow the quote that closes the string a credential sits in
+/// and still end the string there, besides ASCII whitespace and the end
+/// of the line: the separators and closing brackets of a list
+/// (`kargs = ["cifspass=x", "quiet"]`). Anything else continues the word
+/// past the quote, as a shell joins `'pass'"'"'word'` into one, so the
+/// value runs to the end of the line.
+const STRING_END_TRAILERS: &[u8] = b",;)]}";
 
 /// Text every line holding one of dracut's credential arguments holds, so
-/// a line without any is not parsed: `cifspass`, and the end of both
+/// a line without any is not read: `cifspass`, and the end of both
 /// `netroot` and `root`.
 const DRACUT_CREDENTIAL_NAME_TEXT: [&str; 2] = ["cifspass", "root"];
 
-/// The values of dracut's credential arguments ([`is_dracut_credential`])
-/// in config text, where a kernel command line is written inside another
-/// file's syntax: `GRUB_CMDLINE_LINUX="..."` in `/etc/default/grub`, a
-/// kickstart's `--append="..."`, a grubenv's `kernelopts=...`, a BLS
-/// entry's `options` line. The generic pattern reads none of them, since
-/// they hold no credential key, and the URL maskers none, since they hold
-/// no `://`.
+/// The values of dracut's credential arguments in config text, where a
+/// kernel command line is written inside another file's syntax:
+/// `GRUB_CMDLINE_LINUX="..."` in `/etc/default/grub`, a kickstart's
+/// `--append="..."`, a grubenv's `kernelopts=...`, a BLS entry's
+/// `options` line. The generic pattern reads none of them, since they
+/// hold no credential key, and the URL maskers none, since they hold no
+/// `://`.
 ///
-/// Each line is read as a kernel command line ([`kernel_args`]), and the
-/// value of each argument that is not a credential is read again as one
-/// (up to [`NESTED_COMMAND_LINE_READS`] deep), so an argument inside
-/// `NAME="..."` or `kernelopts=...` is found, quoted or not. The name is
-/// the parameter name the argument's name ends in, so `'cifspass` and
-/// `["cifspass` are `cifspass`. A value runs as the kernel reads it,
-/// except that when the name sits inside a quote the line opened, the
-/// value ends at that quote's closing character: the quote is the file's
-/// syntax, not part of the password. Quotes are read by shell rules, so
-/// an apostrophe inside `"..."` and a double quote inside `'...'` are
-/// part of the value. The value is cut at the closing quote only when the
-/// cut is certain ([`CommandLineReader::value_end`]); otherwise it runs
-/// to its argument's end, since redacting a few bytes of the file's
-/// syntax is safe and leaving part of a password is not. The whole value
-/// is the secret, as on the kernel command line, so both directions of
-/// an iSCSI root's CHAP credentials go together. An `iscsi:` value with
-/// no `@` names no credentials and is no match.
+/// The file's quoting is not parsed beyond finding the string a
+/// credential sits in. Each attempt to read it precisely closed one
+/// quoting form and left the next (an apostrophe in `"..."`, then an
+/// escaped `\"`) holding a password, so the extent is conservative
+/// instead. A credential is `cifspass=`, or `root=` or `netroot=` whose
+/// value, past any leading quotes and backslashes, starts `iscsi:` with
+/// an `@` later on the line ([`dracut_credential_name`]). From its
+/// value's first byte, the replacement runs to just before the quote
+/// that closes the outermost quoted string the name sits in
+/// ([`quoted_value_end`]), or to the end of the line when the name sits
+/// in no quote, the string is not closed on the line, or something other
+/// than a word end follows the closing quote. Other arguments in the same
+/// string go with the credential, a deliberate trade: their bytes are
+/// safe to lose and a password's are not. The string's own quotes stay,
+/// so the line still parses. An empty value ([`is_empty_config_value`])
+/// is no match.
 ///
 /// Comment lines are read too: a commented-out command line still holds
 /// a password that works.
@@ -1305,134 +1297,149 @@ fn dracut_credential_matches(content: &str) -> Vec<(usize, EligibleMatch)> {
         {
             continue;
         }
-        let reader = CommandLineReader::new(line);
-        let mut spans = Vec::new();
-        reader.read(0..line.len(), NESTED_COMMAND_LINE_READS, &mut spans);
-        matches.extend(spans.into_iter().map(|(claim, value)| {
-            (
-                generic,
-                EligibleMatch {
-                    claim: line_start + claim.start..line_start + claim.end,
-                    start: line_start + value.start,
-                    end: line_start + value.end,
-                    line_num: number + 1,
-                },
-            )
-        }));
+        let line = line.trim_end_matches(['\n', '\r']);
+        matches.extend(
+            dracut_credential_spans(line)
+                .into_iter()
+                .map(|(claim, value)| {
+                    (
+                        generic,
+                        EligibleMatch {
+                            claim: line_start + claim.start..line_start + claim.end,
+                            start: line_start + value.start,
+                            end: line_start + value.end,
+                            line_num: number + 1,
+                        },
+                    )
+                }),
+        );
     }
     matches
 }
 
-/// One config line, read as a kernel command line by
-/// [`dracut_credential_matches`].
-struct CommandLineReader<'l> {
-    line: &'l str,
-    /// For each byte offset, the quote of [`CONFIG_QUOTES`] the line has
-    /// open there, read by shell rules: inside `"..."` only an unescaped
-    /// `"` closes, so an apostrophe and `\"` are literal; inside `'...'`
-    /// only `'` closes, and a backslash escapes nothing.
-    open_quote: Vec<Option<u8>>,
-    /// Whether every quote the line opens is closed by its end. A line
-    /// that leaves one open was not written in the syntax the reader
-    /// assumes, so no value on it is cut at a quote.
-    balanced: bool,
+/// Each dracut credential on `line` (no line break): the span from its
+/// name to the end of its replacement, and the replacement's span, as
+/// [`dracut_credential_matches`] describes. Each `=` is looked at once,
+/// and the search resumes past each replacement, so the reading is
+/// linear in the line.
+fn dracut_credential_spans(line: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    let bytes = line.as_bytes();
+    let open_quote = shell_quote_states(bytes);
+    let last_at = line.rfind('@');
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(eq) = line[from..].find('=').map(|i| from + i) {
+        from = eq + 1;
+        let Some(name_start) = dracut_credential_name(line, eq, last_at) else {
+            continue;
+        };
+        let start = eq + 1;
+        if is_empty_config_value(&bytes[start..]) {
+            continue;
+        }
+        let end = match open_quote[name_start] {
+            Some(quote) => quoted_value_end(bytes, quote, start),
+            None => bytes.len(),
+        };
+        found.push((name_start..end, start..end));
+        from = end;
+    }
+    found
 }
 
-impl<'l> CommandLineReader<'l> {
-    fn new(line: &'l str) -> Self {
-        let mut open_quote = Vec::with_capacity(line.len() + 1);
-        let mut open = None;
-        // Whether the byte before is a backslash that escapes this one.
-        let mut escaping = false;
-        open_quote.push(open);
-        for b in line.bytes() {
-            if escaping {
-                escaping = false;
-            } else if open == Some(b'\'') {
-                if b == b'\'' {
-                    open = None;
-                }
-            } else if b == b'\\' {
-                escaping = true;
-            } else if open == Some(b) {
+/// Where the name of a dracut credential argument whose `=` is at `eq`
+/// starts, or `None` when the text before `eq` is no such name. The name
+/// is `cifspass` ([`DRACUT_PASSWORD_NAMES`]), or `netroot` or `root`
+/// ([`ISCSI_ROOT_NAMES`]) when the value, past any leading quotes and
+/// backslashes, starts with [`ISCSI_SCHEME`] and `last_at`, the line's
+/// last `@`, lies after it. The name must start the line or follow a
+/// byte no parameter name holds ([`is_parameter_name_byte`]), so
+/// `chroot=` is not `root=`.
+fn dracut_credential_name(line: &str, eq: usize, last_at: Option<usize>) -> Option<usize> {
+    let before = &line[..eq];
+    let name_at = |name: &str| {
+        let start = before.strip_suffix(name)?.len();
+        (start == 0 || !is_parameter_name_byte(line.as_bytes()[start - 1])).then_some(start)
+    };
+    if let Some(start) = DRACUT_PASSWORD_NAMES.iter().find_map(|name| name_at(name)) {
+        return Some(start);
+    }
+    let start = ISCSI_ROOT_NAMES.iter().find_map(|name| name_at(name))?;
+    let value = line[eq + 1..].trim_start_matches(['"', '\'', '\\']);
+    let scheme_end = line.len() - value.len() + ISCSI_SCHEME.len();
+    let is_iscsi = value
+        .get(..ISCSI_SCHEME.len())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(ISCSI_SCHEME));
+    (is_iscsi && last_at.is_some_and(|at| at >= scheme_end)).then_some(start)
+}
+
+/// Whether the config value `value` (from just past the `=` to the end of
+/// the line) is empty: it ends the word at once, or after an empty quoted
+/// string (`""`, `''`, `\"\"`), as `cifspass= quiet` and
+/// `cifspass="" quiet` do.
+fn is_empty_config_value(value: &[u8]) -> bool {
+    let rest = [b"\\\"\\\"".as_slice(), b"\"\"", b"''"]
+        .iter()
+        .find_map(|empty| value.strip_prefix(*empty))
+        .unwrap_or(value);
+    rest.first().is_none_or(u8::is_ascii_whitespace)
+}
+
+/// For each byte offset of `line` and its end, the quote of
+/// [`CONFIG_QUOTES`] the line has open there, read by shell rules: inside
+/// `"..."` only an unescaped `"` closes, so an apostrophe and `\"` are
+/// literal; inside `'...'` only `'` closes, and a backslash escapes
+/// nothing. A quote opened inside another is literal, so the quote open
+/// at a byte is that of the outermost string holding it.
+fn shell_quote_states(line: &[u8]) -> Vec<Option<u8>> {
+    let mut states = Vec::with_capacity(line.len() + 1);
+    let mut open = None;
+    // Whether the byte before is a backslash that escapes this one.
+    let mut escaping = false;
+    states.push(open);
+    for &b in line {
+        if escaping {
+            escaping = false;
+        } else if open == Some(b'\'') {
+            if b == b'\'' {
                 open = None;
-            } else if open.is_none() && CONFIG_QUOTES.contains(&b) {
-                open = Some(b);
             }
-            open_quote.push(open);
+        } else if b == b'\\' {
+            escaping = true;
+        } else if open == Some(b) {
+            open = None;
+        } else if open.is_none() && CONFIG_QUOTES.contains(&b) {
+            open = Some(b);
         }
-        Self {
-            line,
-            open_quote,
-            balanced: open.is_none(),
-        }
+        states.push(open);
     }
+    states
+}
 
-    /// Where a credential's value ends, given where its name starts and
-    /// where the kernel reads the value as running. When the name sits
-    /// inside a quote the line opened, the value ends at the byte that
-    /// closes that quote, but only when the cut is certain: the line's
-    /// quotes balance, and nothing after the closing quote in the
-    /// argument but [`VALUE_CLOSE_TRAILERS`]. Otherwise the value runs to
-    /// `kernel_end`, so a password is never shortened: in
-    /// `'cifspass=pass'"'"'word'` the quote after `pass` closes, but the
-    /// shell joins what follows into the same password.
-    fn value_end(&self, name_start: usize, start: usize, kernel_end: usize) -> usize {
-        let Some(quote) = self.open_quote[name_start] else {
-            return kernel_end;
-        };
-        if !self.balanced {
-            return kernel_end;
-        }
-        let Some(close) = (start..kernel_end)
-            .find(|&i| self.open_quote[i] == Some(quote) && self.open_quote[i + 1].is_none())
-        else {
-            return kernel_end;
-        };
-        if self.line.as_bytes()[close..kernel_end]
-            .iter()
-            .all(|b| VALUE_CLOSE_TRAILERS.contains(b))
-        {
-            close
-        } else {
-            kernel_end
+/// Where a credential's replacement ends when its name sits inside a
+/// string the line opened with `quote`, given where its value `start`s:
+/// at the first `quote` after the value's first byte that no backslash
+/// escapes, when ASCII whitespace, the end of the line or one of
+/// [`STRING_END_TRAILERS`] follows it. The value's first byte is part of
+/// the value even when it is a quote, as in `cifspass="pass "`. When no
+/// such quote is found, or anything else follows it, so a shell would
+/// join more to the word (`'pass'"'"'word'`), the replacement runs to the
+/// end of the line.
+fn quoted_value_end(line: &[u8], quote: u8, start: usize) -> usize {
+    let mut escaped = false;
+    for (i, &b) in line.iter().enumerate().skip(start) {
+        if escaped {
+            escaped = false;
+        } else if b == b'\\' {
+            escaped = true;
+        } else if b == quote && i > start {
+            let ends_word = line.get(i + 1).is_none_or(|next| {
+                next.is_ascii_whitespace() || STRING_END_TRAILERS.contains(next)
+            });
+            return if ends_word { i } else { line.len() };
         }
     }
-
-    /// Reads `self.line[region]` as a kernel command line: pushes each
-    /// credential argument's span and its value's span, both in the line,
-    /// and reads the value of every other argument again while `nested`
-    /// allows.
-    fn read(
-        &self,
-        region: Range<usize>,
-        nested: usize,
-        found: &mut Vec<(Range<usize>, Range<usize>)>,
-    ) {
-        let base = region.start;
-        for arg in kernel_args(&self.line[region]) {
-            let Some(value) = arg.value_span() else {
-                continue;
-            };
-            let name = arg.name();
-            let bare = name.len()
-                - name
-                    .bytes()
-                    .rev()
-                    .take_while(|&b| is_parameter_name_byte(b))
-                    .count();
-            let name_start = base + arg.name_span().start + bare;
-            let start = base + value.start;
-            let end = self.value_end(name_start, start, base + value.end);
-            if is_dracut_credential(&name[bare..], Some(&self.line[start..end])) {
-                if end > start {
-                    found.push((name_start..end, start..end));
-                }
-            } else if nested > 0 {
-                self.read(base + value.start..base + value.end, nested - 1, found);
-            }
-        }
-    }
+    line.len()
 }
 
 /// The secrets on a kernel command line, for detection and replacement
@@ -9900,14 +9907,15 @@ PORT=8080
     }
 
     /// dracut's credential arguments inside config text, where a kernel
-    /// command line sits in another file's syntax: each credential value
-    /// is replaced whole, both directions of an iSCSI root's CHAP
-    /// credentials, `root=` and `netroot=`, and `cifspass=`, and the
-    /// file's own quotes, assignment and other arguments stay. A quote of
-    /// one kind inside a quote of the other is part of the password, and
-    /// where a value's end at a quote is uncertain the whole argument is
-    /// replaced. The same text comes out of the config pass and the
-    /// unmanaged payload pass, and the findings name each replacement.
+    /// command line sits in another file's syntax. From the first byte of
+    /// a credential's value, everything up to the closing quote of the
+    /// quoted string the name sits in is replaced, or up to the end of the
+    /// line when the name sits in no quote, the string is not closed on
+    /// the line, or the shell would join more to the word after the
+    /// closing quote. Neighbouring arguments in the same string go with
+    /// it; the string's own quotes and assignment stay. The same text
+    /// comes out of the config pass and the unmanaged payload pass, and
+    /// the findings name each replacement.
     #[test]
     fn test_dracut_credentials_in_config_text_are_redacted_whole() {
         let cases: &[(&str, &str, &str)] = &[
@@ -9915,8 +9923,7 @@ PORT=8080
                 "/etc/default/grub",
                 "GRUB_CMDLINE_LINUX=\"netroot=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::\
                  iqn.example:disk cifspass=Canary9k\"\n",
-                "GRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_2 \
-                 cifspass=REDACTED_PASSWORD_1\"\n",
+                "GRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_1\"\n",
             ),
             (
                 "/etc/default/grub",
@@ -9936,6 +9943,17 @@ PORT=8080
             ),
             (
                 "/etc/default/grub",
+                "GRUB_CMDLINE_LINUX=\"quiet netroot=\\\"iscsi:u:Canary7k@192.0.2.10::::\
+                 iqn.example:a\\\" ro\"\n",
+                "GRUB_CMDLINE_LINUX=\"quiet netroot=REDACTED_PASSWORD_1\"\n",
+            ),
+            (
+                "/etc/default/grub",
+                "GRUB_CMDLINE_LINUX=\"quiet cifspass=\\\"Canary 7k\\\" ro\"\n",
+                "GRUB_CMDLINE_LINUX=\"quiet cifspass=REDACTED_PASSWORD_1\"\n",
+            ),
+            (
+                "/etc/default/grub",
                 "#GRUB_CMDLINE_LINUX=\"cifspass=Canary7k\"\n",
                 "#GRUB_CMDLINE_LINUX=\"cifspass=REDACTED_PASSWORD_1\"\n",
             ),
@@ -9943,23 +9961,28 @@ PORT=8080
                 "/boot/grub2/grubenv",
                 "kernelopts=root=iscsi:alice:Canary7k:bob:Canary8k@192.0.2.10::::iqn.example:disk \
                  ro\n",
-                "kernelopts=root=REDACTED_PASSWORD_1 ro\n",
+                "kernelopts=root=REDACTED_PASSWORD_1\n",
             ),
             (
                 "/root/anaconda-ks.cfg",
                 "bootloader --append=\"netroot=iscsi:alice:Canary7k@192.0.2.10::::iqn.example:disk \
                  quiet\" --location=mbr\n",
-                "bootloader --append=\"netroot=REDACTED_PASSWORD_1 quiet\" --location=mbr\n",
+                "bootloader --append=\"netroot=REDACTED_PASSWORD_1\" --location=mbr\n",
             ),
             (
                 "/etc/dracut.conf.d/net.conf",
                 "kernel_cmdline+=\" cifsuser=alice cifspass=\"Canary7k \"\n",
-                "kernel_cmdline+=\" cifsuser=alice cifspass=\"REDACTED_PASSWORD_1 \"\n",
+                "kernel_cmdline+=\" cifsuser=alice cifspass=REDACTED_PASSWORD_1\"\n",
             ),
             (
                 "/etc/app/boot.conf",
                 "options \"netroot=iscsi:alice:Canary 7k@192.0.2.10::::iqn.example:disk\" rw\n",
                 "options \"netroot=REDACTED_PASSWORD_1\" rw\n",
+            ),
+            (
+                "/etc/app/boot.conf",
+                "options cifspass=\"Canary 7k\" rw\r\n",
+                "options cifspass=REDACTED_PASSWORD_1\r\n",
             ),
             (
                 "/etc/app/kargs.toml",
@@ -9968,10 +9991,16 @@ PORT=8080
                 "kargs = [\"netroot=REDACTED_PASSWORD_2\", \"cifspass=REDACTED_PASSWORD_1\"]\n",
             ),
             (
+                "/etc/app/kargs.json",
+                "{\"kargs\":[\"cifspass=Canary7k\",\"netroot=iscsi:u:Canary8k@192.0.2.10::::\
+                 iqn.example:a\"]}\n",
+                "{\"kargs\":[\"cifspass=REDACTED_PASSWORD_2\",\"netroot=REDACTED_PASSWORD_1\"]}\n",
+            ),
+            (
                 "/etc/default/grub",
                 "GRUB_CMDLINE_LINUX=\"netroot=iscsi:u:Canary'7k@192.0.2.10::::iqn.example:a \
                  netroot=iscsi:u:Canary'7k@192.0.2.11::::iqn.example:b\"\n",
-                "GRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_2 netroot=REDACTED_PASSWORD_1\"\n",
+                "GRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_1\"\n",
             ),
             (
                 "/etc/default/grub",
@@ -9982,12 +10011,17 @@ PORT=8080
             (
                 "/etc/default/grub",
                 "GRUB_CMDLINE_LINUX='quiet cifspass=Can'\"'\"'ary7k ro'\n",
-                "GRUB_CMDLINE_LINUX='quiet cifspass=REDACTED_PASSWORD_1 ro'\n",
+                "GRUB_CMDLINE_LINUX='quiet cifspass=REDACTED_PASSWORD_1\n",
+            ),
+            (
+                "/etc/default/grub",
+                "GRUB_CMDLINE_LINUX=\"quiet cifspass=Canary7k ro\n",
+                "GRUB_CMDLINE_LINUX=\"quiet cifspass=REDACTED_PASSWORD_1\n",
             ),
             (
                 "/etc/default/grub",
                 "# don't: GRUB_CMDLINE_LINUX=\"cifspass=Canary7k'\"\n",
-                "# don't: GRUB_CMDLINE_LINUX=\"cifspass=REDACTED_PASSWORD_1\"\n",
+                "# don't: GRUB_CMDLINE_LINUX=\"cifspass=REDACTED_PASSWORD_1\n",
             ),
         ];
         for (path, input, want) in cases {
@@ -10015,13 +10049,14 @@ PORT=8080
     }
 
     /// Text that names dracut's parameters without a credential stays as
-    /// written: an iSCSI root with no `@`, a root that is not iSCSI, a
+    /// written: an iSCSI root with no `@`, quoted or not, a root that is not iSCSI, a
     /// parameter whose name only ends in `root`, a `cifspass=` with no
     /// value, and prose that mentions `netroot`.
     #[test]
     fn test_dracut_parameters_without_credentials_stay() {
         for text in [
             "GRUB_CMDLINE_LINUX=\"netroot=iscsi:192.0.2.10::::iqn.example:disk quiet\"\n",
+            "GRUB_CMDLINE_LINUX=\"netroot=\\\"iscsi:192.0.2.10::::iqn.example:a\\\" ro\"\n",
             "GRUB_CMDLINE_LINUX=\"root=/dev/mapper/rhel-root ro\"\n",
             "kernelopts=root=UUID=0123 ro rd.lvm.lv=rhel/root\n",
             "options chroot=iscsi:alice:pw@192.0.2.10::::iqn.example:disk\n",

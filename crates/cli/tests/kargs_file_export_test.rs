@@ -846,12 +846,14 @@ struct GrubCredentialHost {
     label: &'static str,
     cmdline: &'static str,
     grub: &'static str,
-    /// The passwords that must reach no file.
+    /// The passwords that must reach no file, each fragment a reader
+    /// could recover on its own listed separately.
     secrets: &'static [&'static str],
     /// The arguments owed at install time.
     owed: &'static [&'static str],
     /// What the redacted `/etc/default/grub` row starts and ends with:
-    /// its assignment and its quotes stay.
+    /// its assignment and its quotes stay, and the rest of the quoted
+    /// string after the first credential goes with the credential.
     grub_starts: &'static str,
     grub_ends: &'static str,
 }
@@ -868,7 +870,7 @@ const GRUB_CREDENTIAL_HOSTS: &[GrubCredentialHost] = &[
         secrets: &["Canary7k", "Canary8k", "Canary9k"],
         owed: &["netroot=<value>", "cifspass=<value>"],
         grub_starts: "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_",
-        grub_ends: " nosmt=force\"\n",
+        grub_ends: "\"\n",
     },
     GrubCredentialHost {
         label: "single quotes, root reverse direction and netroot",
@@ -883,7 +885,7 @@ const GRUB_CREDENTIAL_HOSTS: &[GrubCredentialHost] = &[
         secrets: &["Canary7k", "Canary8k", "Canary9k"],
         owed: &["netroot=<value>"],
         grub_starts: "GRUB_CMDLINE_LINUX='root=REDACTED_PASSWORD_",
-        grub_ends: " nosmt=force'\n",
+        grub_ends: "'\n",
     },
     GrubCredentialHost {
         label: "double quotes, an apostrophe in two netroot passwords",
@@ -892,10 +894,31 @@ const GRUB_CREDENTIAL_HOSTS: &[GrubCredentialHost] = &[
                   netroot=iscsi:u:Canary'7k@192.0.2.11::::iqn.example:b nosmt=force\n",
         grub: "GRUB_CMDLINE_LINUX=\"netroot=iscsi:u:Canary'7k@192.0.2.10::::iqn.example:a \
                netroot=iscsi:u:Canary'7k@192.0.2.11::::iqn.example:b nosmt=force\"\n",
-        secrets: &["Canary"],
+        secrets: &["Canary", "7k"],
         owed: &["netroot=<value>"],
         grub_starts: "GRUB_CMDLINE_LINUX=\"netroot=REDACTED_PASSWORD_",
-        grub_ends: " nosmt=force\"\n",
+        grub_ends: "\"\n",
+    },
+    GrubCredentialHost {
+        label: "double quotes, an escaped-quote netroot value",
+        cmdline: "BOOT_IMAGE=/vmlinuz root=/dev/mapper/rhel-root ro \
+                  netroot=\"iscsi:u:Canary7k@192.0.2.10::::iqn.example:a\" nosmt=force\n",
+        grub: "GRUB_CMDLINE_LINUX=\"quiet netroot=\\\"iscsi:u:Canary7k@192.0.2.10::::\
+               iqn.example:a\\\" ro nosmt=force\"\n",
+        secrets: &["Canary7k", "Canary", "7k"],
+        owed: &["netroot=<value>"],
+        grub_starts: "GRUB_CMDLINE_LINUX=\"quiet netroot=REDACTED_PASSWORD_",
+        grub_ends: "\"\n",
+    },
+    GrubCredentialHost {
+        label: "double quotes, an escaped-quote cifspass value with a space",
+        cmdline: "BOOT_IMAGE=/vmlinuz root=/dev/mapper/rhel-root ro \
+                  cifspass=\"Canary 7k\" nosmt=force\n",
+        grub: "GRUB_CMDLINE_LINUX=\"quiet cifspass=\\\"Canary 7k\\\" ro nosmt=force\"\n",
+        secrets: &["Canary 7k", "Canary", "7k"],
+        owed: &["cifspass=<value>"],
+        grub_starts: "GRUB_CMDLINE_LINUX=\"quiet cifspass=REDACTED_PASSWORD_",
+        grub_ends: "\"\n",
     },
 ];
 
@@ -903,8 +926,9 @@ const GRUB_CREDENTIAL_HOSTS: &[GrubCredentialHost] = &[
 /// arguments as the running kernel, the comparison with kargs.d is still
 /// made on the collected file: the row stays an advisory in fixed text,
 /// since kargs.d leaves the redacted arguments out and owes them. The
-/// row's retained content is redacted as the command line is, its
-/// assignment and quotes kept, so no password reaches the serialized
+/// row's retained content is redacted from each credential's value to the
+/// end of its quoted string, the assignment and quotes kept, so no
+/// password, nor any fragment of one, reaches the serialized
 /// snapshot or any file of either export, and kargs.d holds neither a
 /// password nor a placeholder.
 #[test]
