@@ -515,6 +515,51 @@ const KARGS_BOOTLOADER_NAMES: &[&str] = &[
     "crashkernel",
 ];
 
+/// Kernel parameter names that identify this host's disks, devices or
+/// network hardware, drawn from `dracut.cmdline(7)` and
+/// `systemd-cryptsetup-generator(8)` as RHEL 9.8 and 10.2 ship them. An
+/// image carrying one would point every host's initramfs at this host's
+/// hardware, so it is never carried; the value belongs to install time
+/// (`bootc install to-disk --karg`). The audit report's command line still shows
+/// it. An argument that is an operator's behavior choice (`rd.break`,
+/// `rd.driver.blacklist`, `rd.md=0`, `rd.luks.options`) is carried, and
+/// so are the ones whose value may or may not name this host (`ip`,
+/// `bootdev`, `netroot`, `fcoe`, `rd.nvmf.discover`,
+/// `rd.luks.allow-discards`).
+const KARGS_HOST_DEVICE_NAMES: &[&str] = &[
+    // LVM volume group, LUKS, MD and DM RAID sets by name or UUID.
+    "rd.lvm.vg",
+    "rd.luks.name",
+    "rd.luks.data",
+    "luks.uuid",
+    "luks.name",
+    "luks.data",
+    // A key file's path, and the device that holds it.
+    "rd.luks.key",
+    "luks.key",
+    "rd.md.uuid",
+    "rd.dm.uuid",
+    // The host's root filesystem and its other block devices.
+    "rootflags",
+    "rootfstype",
+    "rootfallback",
+    "resume_offset",
+    "rd.zipl",
+    // The host's own storage-network identity.
+    "rd.nvmf.hostnqn",
+    "rd.nvmf.hostid",
+    "rd.iscsi.initiator",
+    // NIC MAC addresses.
+    "ifname",
+    "BOOTIF",
+    // s390 channel devices, FCP adapters, WWPNs and LUNs.
+    "rd.zfcp",
+    "rd.dasd",
+    "rd.znet",
+    "rd.znet_ifname",
+    "rd.cio_accept",
+];
+
 /// Kernel parameter names that set the SELinux mode or relabel at boot.
 /// The image's mode is its `/etc/selinux/config` line alone (SELinux mode
 /// and policy spec decision 16): a carried `enforcing=0` would override
@@ -542,10 +587,13 @@ pub fn standalone_spelling(arg: &KernelArg<'_>) -> Option<String> {
 }
 
 /// Returns true if `arg` names a parameter the boot loader, installer or
-/// base image owns. The parsed name decides, so quoting cannot hide one.
+/// base image owns, or one naming this host's hardware
+/// ([`KARGS_HOST_DEVICE_NAMES`]). The parsed name decides, so quoting
+/// cannot hide one.
 pub fn is_bootloader_karg(arg: &KernelArg<'_>) -> bool {
     KARGS_BOOTLOADER_NAMES
         .iter()
+        .chain(KARGS_HOST_DEVICE_NAMES)
         .any(|name| kernel_name_eq(arg.name(), name))
 }
 
@@ -895,6 +943,73 @@ mod tests {
             "root",
         ] {
             assert_eq!(operator_raws(cmdline), Vec::<&str>::new(), "{cmdline:?}");
+        }
+    }
+
+    /// An argument naming this host's disks, devices or network hardware
+    /// is dropped; an operator's behavior choice from the same families,
+    /// and one whose value may or may not name this host, is carried.
+    #[test]
+    fn host_device_kargs_drop_and_operator_choices_carry() {
+        let dropped = [
+            "rd.lvm.vg=rhel",
+            "rd.luks.name=0a1b=cryptroot",
+            "rd.luks.data=0a1b=/dev/sdb1",
+            "luks.uuid=0a1b",
+            "luks.name=0a1b=cryptroot",
+            "luks.data=0a1b=/dev/sdb1",
+            "rd.luks.key=/keyfile:UUID=cccc",
+            "luks.key=/keyfile",
+            "rd.md.uuid=7b6a0c2e:1f3d9a44:8e2b6c10:5d4f3e21",
+            "rd.dm.uuid=isw_abcdef_Volume0",
+            "rootflags=subvol=root",
+            "rootfstype=xfs",
+            "rootfallback=/dev/sda3",
+            "resume_offset=34816",
+            "rd.zipl=UUID=0fb28157-99e3-4395-adef-da3f7d44835a",
+            "rd.nvmf.hostnqn=nqn.2014-08.org.nvmexpress:uuid:0a1b",
+            "rd.nvmf.hostid=0a1b2c3d",
+            "rd.iscsi.initiator=iqn.2026-12.com.example:web01",
+            "ifname=bootnet:52:54:00:12:34:56",
+            "BOOTIF=01-52-54-00-12-34-56",
+            "rd.zfcp=0.0.4000,0x5005076300C213e9,0x5022000000000000",
+            "rd.dasd=0.0.0200",
+            "rd.znet=qeth,0.0.0600,0.0.0601,0.0.0602,layer2=1",
+            "rd.znet_ifname=bootnet:0.0.0600,0.0.0601,0.0.0602",
+            "rd.cio_accept=0.0.0180,0.0.0800",
+            "\"rd.md.uuid=7b6a0c2e\"",
+            "rd.znet-ifname=bootnet:0.0.0600",
+        ];
+        for arg in dropped {
+            assert_eq!(operator_raws(arg), Vec::<&str>::new(), "{arg:?}");
+        }
+        let carried = [
+            "rd.break=pre-mount",
+            "rd.driver.blacklist=nouveau",
+            "rd.driver.pre=vfio-pci",
+            "rd.md=0",
+            "rd.md.conf=0",
+            "rd.lvm=0",
+            "rd.dm=0",
+            "rd.luks=0",
+            "rd.luks.crypttab=0",
+            "rd.luks.options=discard",
+            "rd.luks.allow-discards",
+            "rd.luks.timeout=30",
+            "rd.multipath=default",
+            "rd.shell=0",
+            "rd.timeout=60",
+            "rd.neednet=1",
+            "ip=dhcp",
+            "bootdev=bootnet",
+            "nameserver=192.0.2.53",
+            "netroot=iscsi:192.0.2.10::::iqn.2026-12.com.example:target",
+            "fcoe=edd:nodcb",
+            "rd.nvmf.discover=tcp,192.0.2.20,,4420",
+            "rd.iscsi.target.name=iqn.2026-12.com.example:target",
+        ];
+        for arg in carried {
+            assert_eq!(operator_raws(arg), vec![arg], "{arg:?}");
         }
     }
 }

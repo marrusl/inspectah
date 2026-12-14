@@ -95,16 +95,16 @@ const EXAMPLE_HOSTS: [(&str, &str); 3] = [
     (
         "host-a",
         "BOOT_IMAGE=/vmlinuz root=/dev/sda1 ro mitigations=auto,nosmt hugepages=512 audit=1 \
-         ip=10.0.0.1 rd.md.uuid=A rd.md.uuid=B",
+         ip=10.0.0.1 rd.driver.pre=A rd.driver.pre=B",
     ),
     (
         "host-b",
         "root=/dev/sda2 ro mitigations=auto,nosmt hugepages=512 audit=1 ip=10.0.0.2 \
-         rd.md.uuid=A rd.md.uuid=B console=ttyS0",
+         rd.driver.pre=A rd.driver.pre=B console=ttyS0",
     ),
     (
         "host-c",
-        "root=/dev/sda3 mitigations=auto,nosmt audit=0 ip=10.0.0.3 rd.md.uuid=A rd.md.uuid=B",
+        "root=/dev/sda3 mitigations=auto,nosmt audit=0 ip=10.0.0.3 rd.driver.pre=A rd.driver.pre=B",
     ),
 ];
 
@@ -157,9 +157,9 @@ fn fleet_tallies_on_the_new_type() {
     assert_eq!(reason(ip), Some(DefaultReason::PerHostContent));
     assert_eq!(ip.values.len(), 3);
 
-    let uuid = tally(&fleet, "rd.md.uuid");
-    assert!(carried(uuid));
-    assert_eq!(uuid.values, vec![entry(&[Some("A"), Some("B")], &all)]);
+    let pre = tally(&fleet, "rd.driver.pre");
+    assert!(carried(pre));
+    assert_eq!(pre.values, vec![entry(&[Some("A"), Some("B")], &all)]);
 
     for t in tallies(&fleet) {
         assert_eq!(
@@ -176,28 +176,28 @@ fn fleet_tallies_on_the_new_type() {
             "hugepages",
             "audit",
             "ip",
-            "rd.md.uuid",
-            "rd.md.uuid"
+            "rd.driver.pre",
+            "rd.driver.pre"
         ]
     );
 
     let names: Vec<&str> = tallies(&fleet).iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
-        ["mitigations", "hugepages", "audit", "ip", "rd.md.uuid"],
+        ["mitigations", "hugepages", "audit", "ip", "rd.driver.pre"],
         "every operator argument, in order of first appearance; no bootloader one"
     );
     assert_eq!(
         kernel(&fleet).cmdline,
-        "mitigations=auto,nosmt audit=1 rd.md.uuid=A rd.md.uuid=B"
+        "mitigations=auto,nosmt audit=1 rd.driver.pre=A rd.driver.pre=B"
     );
     assert_eq!(
         kargs_file(&fleet),
         Some(strings(&[
             "mitigations=auto,nosmt",
             "audit=1",
-            "rd.md.uuid=A",
-            "rd.md.uuid=B"
+            "rd.driver.pre=A",
+            "rd.driver.pre=B"
         ]))
     );
 }
@@ -428,21 +428,21 @@ fn an_unspellable_winner_is_not_carried() {
 #[test]
 fn repeated_argument_is_one_value() {
     let fleet = fleet(&[
-        ("host-a", "rd.md.uuid=A rd.md.uuid=B"),
-        ("host-b", "rd.md.uuid=A"),
-        ("host-c", "rd.md.uuid=A rd.md.uuid=B"),
+        ("host-a", "rd.driver.pre=A rd.driver.pre=B"),
+        ("host-b", "rd.driver.pre=A"),
+        ("host-c", "rd.driver.pre=A rd.driver.pre=B"),
     ]);
     assert_eq!(tallies(&fleet).len(), 1);
-    let uuid = tally(&fleet, "rd.md.uuid");
+    let pre = tally(&fleet, "rd.driver.pre");
     assert_eq!(
-        uuid.values,
+        pre.values,
         vec![
             entry(&[Some("A"), Some("B")], &["host-a", "host-c"]),
             entry(&[Some("A")], &["host-b"]),
         ]
     );
-    assert!(carried(uuid));
-    assert_eq!(kernel(&fleet).cmdline, "rd.md.uuid=A rd.md.uuid=B");
+    assert!(carried(pre));
+    assert_eq!(kernel(&fleet).cmdline, "rd.driver.pre=A rd.driver.pre=B");
 }
 
 /// Carried arguments are written in the order of their first appearance,
