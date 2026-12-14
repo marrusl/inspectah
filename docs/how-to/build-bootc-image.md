@@ -200,13 +200,16 @@ whole with `COPY unmanaged/...`, the link is not in that directory of the
 export. It is in `unmanaged-links.tar`, beside the Containerfile, which an
 `ADD unmanaged-links.tar /` line unpacks after the `COPY` lines.
 `unmanaged-links.txt` lists the same links, one `/<path> -> <target>` per
-line, so you can read them without unpacking the archive.
+line, ordered by path, with special characters escaped for display, so you
+can read them without unpacking the archive.
 
 The archive is there because podman on a Mac reads the build context over
 a file share that loses a link whose target does not exist on the Mac,
 and gives no error. `ADD` unpacks the archive inside the build, so
-`inspectah build` and a manual `podman build` get the same links. Any
-other symlink is made by a `ln -sfn` line in the Containerfile.
+`inspectah build` and a manual `podman build` get the same links. Other
+eligible image-bound unmanaged symlinks are recreated with `ln -sfn`
+lines in the Containerfile. Comments identify links that need manual
+handling, and `/srv` links belong to your `/var` strategy.
 
 A tarball you repacked with macOS `tar` builds: `._*` and `.DS_Store`
 metadata members are skipped. See

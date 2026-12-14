@@ -245,7 +245,7 @@ measured with the refine API:
 - **An RPM over 256 MiB: refused with HTTP 413.**
 
 ```json
-{"error":"Request payload is too large"}
+{"error":"the RPM is larger than the 256 MiB upload limit"}
 ```
 
 Matching is by filename. inspectah does not read the RPM header, so a

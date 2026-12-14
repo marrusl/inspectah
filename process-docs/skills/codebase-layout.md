@@ -226,7 +226,7 @@ React/TypeScript UI embedded into the Rust binary via `rust-embed`:
 Playwright end-to-end tests live beside `src/`, in `crates/web/ui/e2e/`.
 
 **Backend API:** `crates/web/src/` — axum handlers for REST endpoints
-  - `upload.rs` — `POST /api/upload-rpm` for repo-less RPM uploads (256 MiB route-specific limit)
+  - `upload.rs` — `POST /api/upload-rpm` for repo-less RPM uploads (256 MiB RPM limit; the request-body limit adds 64 KiB for multipart framing)
   - `sysctl_view.rs`: `project_sysctl`, the sysctl panel DTOs projected from `sysctl_report` for single-host and aggregate views
 
 ## Refine logic
