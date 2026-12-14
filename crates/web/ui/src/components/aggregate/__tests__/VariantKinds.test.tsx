@@ -503,6 +503,23 @@ describe("the value rows' choice and the file-context switch (spec § 9.3)", () 
     expect(onSelect).toHaveBeenCalledWith({ kind: "TunedSelection" }, hash);
   });
 
+  it("offers a kernel argument's values in its chooser, named by the argument, with no diff", async () => {
+    const item = kindRow("system_tuning", "KernelArgument");
+    const onSelect = vi.fn();
+    render(
+      <VariantView item={item} ack={makeAck()} onSelectVariant={onSelect} diffHook={makeDiffHook()} />,
+    );
+    const group = screen.getByRole("radiogroup", { name: "hugepages value" });
+    const options = within(group).getAllByTestId("variant-option");
+    expect(options[0]).toHaveTextContent(`hugepages=1024 3 hosts: ${THREE.join(", ")}`);
+    expect(options[1]).toHaveTextContent(`hugepages=2048 1 host: ${ODD}`);
+    expect(screen.queryByRole("button", { name: "Diff vs selected" })).toBeNull();
+    expect(screen.queryByTestId("variant-image-default")).toBeNull();
+    await userEvent.click(within(group).getByRole("radio", { name: /hugepages=2048/ }));
+    const hash = item.variants!.options.find((o) => o.value === "hugepages=2048")!.hash;
+    expect(onSelect).toHaveBeenCalledWith(item.item_id, hash);
+  });
+
   it("keeps the generic name on a content row's radio group", () => {
     render(
       <VariantView

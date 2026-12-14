@@ -13,6 +13,7 @@ import {
   AggregateItemRow,
   itemDisplayName,
   opensDetail,
+  opensVariantView,
 } from "./AggregateItemRow";
 import { VariantView } from "./VariantView";
 import { ItemDetailPane } from "./ItemDetailPane";
@@ -222,7 +223,7 @@ export function AggregateSectionContent({
         {filtered.map((item) => {
           const key = itemIdKey(item.item_id);
           const expanded = isItemExpanded(item);
-          const hasVariants = item.variants != null && item.variants.count > 1;
+          const hasVariants = opensVariantView(item);
           return (
             <div key={key}>
               <AggregateItemRow
@@ -279,7 +280,7 @@ export function AggregateSectionContent({
     items.map((item) => {
       const key = itemIdKey(item.item_id);
       const expanded = isItemExpanded(item);
-      const hasVariants = item.variants != null && item.variants.count > 1;
+      const hasVariants = opensVariantView(item);
       return (
         <div key={key}>
           <AggregateItemRow

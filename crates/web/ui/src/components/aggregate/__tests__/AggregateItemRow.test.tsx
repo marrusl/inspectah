@@ -12,6 +12,7 @@ import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import {
   aggregate3View,
   fleetRowsView,
+  kernelArgumentsView,
   recordedRow,
   reposView,
   rowsOf,
@@ -511,6 +512,35 @@ describe("itemDisplayName", () => {
   it("names a kernel argument row by its argument name", () => {
     expect(itemDisplayName({ kind: "KernelArgument", key: { name: "hugepages" } })).toBe(
       "hugepages",
+    );
+  });
+});
+
+describe("a fleet kernel argument row (kernel argument rows spec § 7, Fleet)", () => {
+  const kernelRow = (name: string) => recordedRow(kernelArgumentsView, "system_tuning", name);
+
+  it("is named by its selected value's text, with the typed label when the value was typed", () => {
+    renderRow(kernelRow("hugepages"));
+    const row = screen.getByTestId("aggregate-item-row");
+    expect(within(row).getByText("hugepages=16 hugepages=1500")).toBeInTheDocument();
+    expect(within(row).getByText("Typed in refine")).toBeInTheDocument();
+    expect(within(row).getByRole("checkbox", { name: "hugepages=16 hugepages=1500" })).toBeChecked();
+  });
+
+  it("names a value a host holds without the typed label", () => {
+    renderRow(kernelRow("nosmt"));
+    const row = screen.getByTestId("aggregate-item-row");
+    expect(within(row).getByText("nosmt")).toBeInTheDocument();
+    expect(within(row).queryByText("Typed in refine")).toBeNull();
+  });
+
+  it("shows the reason in place of the switch while its selected value cannot be written", () => {
+    renderRow(kernelRow("opt"));
+    const row = screen.getByTestId("aggregate-item-row");
+    expect(within(row).getByText('opt=a"b')).toBeInTheDocument();
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    expect(within(row).getByTestId("disposition-reason-label")).toHaveTextContent(
+      "Cannot be written",
     );
   });
 });

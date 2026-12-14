@@ -9,6 +9,7 @@ import type {
 } from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import { isLocked } from "../../api/disposition";
+import { catalogLabel } from "../../catalog/catalog";
 import { DispositionControl } from "../DispositionControl";
 import { RowNote } from "../RowNote";
 import {
@@ -54,6 +55,17 @@ const SHADOW_LABELS: Record<ConfigShadow, string> = {
  */
 export function opensDetail(item: AggregateItem): boolean {
   return item.shadowed_by === undefined;
+}
+
+/**
+ * Whether the row's detail is its variant view: a row with more than one
+ * version or value, and a kernel argument row whatever its count, so a
+ * value every host holds can still be edited (kernel argument rows spec
+ * § 7, Fleet).
+ */
+export function opensVariantView(item: AggregateItem): boolean {
+  if (item.variants == null) return false;
+  return item.variants.count > 1 || item.item_id.kind === "KernelArgument";
 }
 
 /* ---- Section metadata helpers ---- */
@@ -173,13 +185,20 @@ export function AggregateItemRow({
   repoOwners,
   onNavigateToRepo,
 }: AggregateItemRowProps) {
-  // The tuned row names no profile (decision 53): it reads as the value
-  // its options select.
-  const selectedValue = item.variants?.options.find((o) => o.selected)?.value;
+  // The tuned row names no profile (decision 53), and a kernel argument
+  // row reads as the argument it ships (kernel argument rows spec § 7):
+  // each reads as the value its options select.
+  const selectedOption = item.variants?.options.find((o) => o.selected);
+  const selectedValue = selectedOption?.value;
+  const readsAsValue =
+    item.item_id.kind === "TunedSelection" || item.item_id.kind === "KernelArgument";
   const name =
-    item.item_id.kind === "TunedSelection" && selectedValue !== undefined
-      ? selectedValue
-      : itemDisplayName(item.item_id);
+    readsAsValue && selectedValue !== undefined ? selectedValue : itemDisplayName(item.item_id);
+  // A kernel argument whose selection cannot be written shows the reason
+  // in place of its switch (spec § 4.5); choosing or typing another value
+  // brings the switch back.
+  const unwritable =
+    item.item_id.kind === "KernelArgument" && selectedOption?.unavailable !== undefined;
   const hasVariants = item.variants != null && item.variants.count > 1;
   const locked = isLocked(item.disposition);
   const opens = opensDetail(item);
@@ -309,11 +328,17 @@ export function AggregateItemRow({
         // and reveal look up, and a second would make it ambiguous.
         label={name}
         pending={pending}
+        readOnly={unwritable}
         onChange={(include, acknowledged) =>
           onToggle(item.item_id, include, acknowledged)
         }
       />
       <div className="aggregate-item-row__name">{name}</div>
+      {selectedOption?.typed && (
+        <Label color="purple" isCompact className="aggregate-item-row__typed">
+          {catalogLabel("typed_value", "reason")}
+        </Label>
+      )}
 
       {sectionMeta}
 

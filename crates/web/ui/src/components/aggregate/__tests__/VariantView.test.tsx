@@ -1,11 +1,18 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VariantView } from "../VariantView";
 import type { AggregateItem, ItemId } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
-import { aggregate3View, noSelectionView, recordedRow, variantKindsView, repoFileDiff } from "./recordedRows";
+import {
+  aggregate3View,
+  kernelArgumentsView,
+  noSelectionView,
+  recordedRow,
+  variantKindsView,
+  repoFileDiff,
+} from "./recordedRows";
 
 /**
  * The recorded variant-kinds `/etc/app/tier.conf` row: three versions,
@@ -370,4 +377,54 @@ describe("VariantView", () => {
 
   // The language-environment and unmanaged-file comparisons are tested
   // on recorded rows in VariantKinds.test.tsx (spec § 9.4).
+});
+
+describe("a fleet kernel argument row's options (kernel argument rows spec § 7, Fleet)", () => {
+  const kernelRow = (name: string) => recordedRow(kernelArgumentsView, "system_tuning", name);
+
+  function renderKernelRow(item: AggregateItem) {
+    const onSelect = vi.fn();
+    render(
+      <VariantView item={item} ack={makeAck()} onSelectVariant={onSelect} diffHook={makeDiffHook()} />,
+    );
+    return onSelect;
+  }
+
+  it("names its radio group by the argument and offers each value written as the argument, with no diff", async () => {
+    const item = kernelRow("printk.time");
+    const onSelect = renderKernelRow(item);
+    const group = screen.getByRole("radiogroup", { name: "printk.time value" });
+    const options = within(group).getAllByTestId("variant-option");
+    expect(options[0]).toHaveTextContent("printk.time= 1 host: host-b");
+    expect(options[1]).toHaveTextContent("printk.time 1 host: host-a");
+    expect(screen.queryByRole("button", { name: /diff vs selected/i })).toBeNull();
+    const bare = item.variants!.options.find((o) => o.value === "printk.time")!;
+    await userEvent.click(within(group).getByRole("radio", { name: /^printk\.time 1 host/ }));
+    expect(onSelect).toHaveBeenCalledWith(item.item_id, bare.hash);
+  });
+
+  it("shows the typed label in place of a typed value's host count", () => {
+    renderKernelRow(kernelRow("hugepages"));
+    const options = screen.getAllByTestId("variant-option");
+    const typed = options[2];
+    expect(typed).toHaveTextContent("hugepages=16 hugepages=1500");
+    expect(typed).toHaveTextContent("Typed in refine");
+    expect(typed).not.toHaveTextContent(/0 hosts/);
+    expect(options[0]).toHaveTextContent("hugepages=4 hugepages=1500 1 host: host-a");
+    expect(options[0]).not.toHaveTextContent("Typed in refine");
+  });
+
+  it("disables a value no spelling can write, its label named by aria-describedby", () => {
+    renderKernelRow(kernelRow("opt"));
+    const unwritable = screen.getByRole("radio", { name: /opt=a"b/ });
+    expect(unwritable).toBeDisabled();
+    expect(unwritable).toHaveAccessibleDescription(
+      expect.stringContaining("Cannot be written"),
+    );
+    const good = screen.getByRole("radio", { name: /opt=good/ });
+    expect(good).not.toBeDisabled();
+    expect(good).not.toHaveAttribute("aria-describedby");
+    // The row is off: the choice applies once it is included.
+    expect(screen.getByTestId("variant-image-default")).toBeInTheDocument();
+  });
 });

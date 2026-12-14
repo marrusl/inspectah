@@ -5,6 +5,7 @@ import type { AggregateSection, AggregateViewResponse } from "../../../api/types
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import {
   aggregate3View,
+  kernelArgumentsView,
   recordedRow,
   reposView,
   softwareView,
@@ -255,5 +256,65 @@ describe("AggregateSectionContent", () => {
       key: { by: "path", ecosystem: "other", path: "/opt/b/tool" },
     });
     expect(within(a).getByRole("checkbox")).toBeChecked();
+  });
+});
+
+describe("a fleet kernel argument row opens its chooser (kernel argument rows spec § 7, Fleet)", () => {
+  const diffHook = {
+    fetchDiff: vi.fn(),
+    diff: null,
+    isLoading: false,
+    error: null,
+    clearDiff: vi.fn(),
+  };
+
+  function renderExpanded(section: AggregateSection, name: string) {
+    // The recorded id, as the row hands it to the parent on expanding.
+    const expanded = [
+      ...(section.items ?? []),
+      ...(section.zones
+        ? [
+            ...section.zones.consensus.items,
+            ...section.zones.near_consensus.items,
+            ...section.zones.divergent.items,
+          ]
+        : []),
+    ].find((r) => r.item_id.kind === "KernelArgument" && r.item_id.key.name === name)!.item_id;
+    render(
+      <AggregateSectionContent
+        section={section}
+        filterText=""
+        onToggle={vi.fn()}
+        ack={defaultAck}
+        expandedItemId={expanded}
+        onSelectVariant={vi.fn()}
+        diffHook={diffHook}
+      />,
+    );
+  }
+
+  it("opens the variant view on a row with one value, in the flat layout", () => {
+    const section = recordedSection(kernelArgumentsView, "system_tuning");
+    expect(section.zones).toBeUndefined();
+    renderExpanded(section, "nosmt");
+    const group = screen.getByRole("radiogroup", { name: "nosmt value" });
+    expect(within(group).getAllByRole("radio")).toHaveLength(1);
+    expect(screen.queryByTestId("item-detail-pane")).toBeNull();
+  });
+
+  it("opens the variant view on a row with one value, in the zone layout", () => {
+    const section = recordedSection(variantKindsView, "system_tuning");
+    expect(section.zones).toBeDefined();
+    // Every host holding one value: only the recorded first option.
+    const row = [
+      ...section.zones!.consensus.items,
+      ...section.zones!.near_consensus.items,
+      ...section.zones!.divergent.items,
+    ].find((r) => r.item_id.kind === "KernelArgument")!;
+    row.variants = { ...row.variants!, count: 1, options: [row.variants!.options[0]] };
+    renderExpanded(section, "hugepages");
+    const group = screen.getByRole("radiogroup", { name: "hugepages value" });
+    expect(within(group).getAllByRole("radio")).toHaveLength(1);
+    expect(screen.queryByTestId("item-detail-pane")).toBeNull();
   });
 });

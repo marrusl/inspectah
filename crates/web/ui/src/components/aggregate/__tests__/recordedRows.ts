@@ -3,7 +3,7 @@
  * every body here is recorded through a real merge, the fleet pass and
  * the router, by `e2e_fixtures_test` (the `aggregate-3`, software,
  * fleet-rows, variant-kinds, unit-states and machine-state presets) and `system_tuning_fixtures_test` (the case-21
- * fleet and the two-host repo fleet). Tests start from these
+ * fleet, the two-host repo fleet and the two-host kernel argument fleet). Tests start from these
  * rows and override only the field a case is about.
  */
 import type {
@@ -19,6 +19,7 @@ import fleetRowsJson from "../../../../e2e/fixtures/aggregate/fleet-rows-aggrega
 import twoHostJson from "../../../__tests__/fixtures/system-tuning/aggregate.aggregate-view.json";
 import noSelectionJson from "../../../__tests__/fixtures/system-tuning/no-selected-variant.aggregate-view.json";
 import reposJson from "../../../__tests__/fixtures/system-tuning/repos-aggregate.aggregate-view.json";
+import kernelArgumentsJson from "../../../__tests__/fixtures/system-tuning/kernel-arguments-aggregate.aggregate-view.json";
 import variantKindsJson from "../../../../e2e/fixtures/aggregate/variant-kinds-aggregate-view.json";
 import unitStatesJson from "../../../../e2e/fixtures/aggregate/unit-states-aggregate-view.json";
 import bannerJson from "../../../../e2e/fixtures/aggregate/banner-aggregate-view.json";
@@ -55,6 +56,14 @@ export const noSelectionView = noSelectionJson as unknown as AggregateViewRespon
  * file-context rule, an SELinux port label and a kernel argument.
  */
 export const variantKindsView = variantKindsJson as unknown as AggregateViewResponse;
+/**
+ * Two hosts, flat, with `hugepages` typed as `hugepages=16 hugepages=1500`
+ * over the hosts' two repeated values: `hugepagesz` and `nosmt` held the
+ * same by both, `printk.time` bare on one and empty on the other, and
+ * `opt`, whose selected value `opt=a"b` no spelling can write, so the
+ * row is excluded (`kernel-arguments-aggregate`).
+ */
+export const kernelArgumentsView = kernelArgumentsJson as unknown as AggregateViewResponse;
 /**
  * Three hosts holding `chronyd.service` enabled, disabled and masked: the
  * row keeps the enabled host and names each other state with its host.

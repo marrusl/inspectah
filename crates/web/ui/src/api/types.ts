@@ -1971,13 +1971,18 @@ export interface AggregateTriageDto {
 export interface AggregateVariantOption {
   hash: string;
   /**
-   * A value option's display text: the default target's name or the
-   * tuned profile's. Absent on a content option, which shows its hash.
+   * A value option's display text: the default target's name, the tuned
+   * profile's, or a kernel argument as written. Absent on a content
+   * option, which shows its hash.
    */
   value?: string;
   hosts: string[];
   host_count: number;
   selected: boolean;
+  /** On a kernel argument value the operator typed, which no host holds. */
+  typed?: { kind: "typed_value" };
+  /** On a kernel argument value that cannot be selected, with why. */
+  unavailable?: { kind: "unwritable_kernel_argument" };
 }
 
 export interface AggregateVariants {

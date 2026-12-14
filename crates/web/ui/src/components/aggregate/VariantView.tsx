@@ -1,5 +1,6 @@
 import { useId, useState, useRef } from "react";
-import { Button } from "@patternfly/react-core";
+import { Button, Label } from "@patternfly/react-core";
+import { catalogLabel } from "../../catalog/catalog";
 import type {
   AggregateItem,
   ItemId,
@@ -24,21 +25,29 @@ const DIFFABLE_KINDS: ReadonlySet<ItemId["kind"]> = new Set(["Config", "RepoFile
 
 /**
  * The radio group's accessible name: a value row's names the row (spec
- * § 9.3); every other row's names the versions.
+ * § 9.3), a kernel argument's the argument, since a fleet shows many of
+ * them (kernel argument rows spec § 4.5); every other row's names the
+ * versions.
  */
-function radioGroupName(kind: ItemId["kind"]): string {
-  switch (kind) {
+function radioGroupName(itemId: ItemId): string {
+  switch (itemId.kind) {
     case "DefaultTarget":
       return "Default target value";
     case "TunedSelection":
       return "Tuned profile";
+    case "KernelArgument":
+      return `${itemId.key.name} value`;
     default:
       return "Variant options";
   }
 }
 
-/** The two rows whose options are values, not content (spec § 9.2). */
-const VALUE_KINDS: ReadonlySet<ItemId["kind"]> = new Set(["DefaultTarget", "TunedSelection"]);
+/** The rows whose options are values, not content (spec § 9.2). */
+const VALUE_KINDS: ReadonlySet<ItemId["kind"]> = new Set([
+  "DefaultTarget",
+  "TunedSelection",
+  "KernelArgument",
+]);
 
 export interface VariantViewProps {
   /**
@@ -361,12 +370,13 @@ export function VariantView({
       <div
         className="variant-view__options"
         role="radiogroup"
-        aria-label={radioGroupName(item.item_id.kind)}
+        aria-label={radioGroupName(item.item_id)}
       >
         {variants.options.map((option) => {
           const hostLabel =
             option.host_count === 1 ? "1 host" : `${option.host_count} hosts`;
           const isSelected = option.hash === selectedHash;
+          const unavailableId = `${radioName}-${option.hash}-unavailable`;
 
           return (
             <label
@@ -379,7 +389,8 @@ export function VariantView({
                 name={radioName}
                 value={option.hash}
                 checked={isSelected}
-                disabled={pending}
+                disabled={pending || option.unavailable !== undefined}
+                aria-describedby={option.unavailable ? unavailableId : undefined}
                 onChange={() => handleSelect(option.hash)}
               />
               <span className="variant-view__option-info">
@@ -390,10 +401,33 @@ export function VariantView({
                     {option.hash.substring(0, HASH_PREFIX)}
                   </span>
                 )}{" "}
-                <span className="variant-view__option-hosts">{hostLabel}:</span>{" "}
-                <span className="variant-view__option-hostnames">
-                  {option.hosts.join(", ")}
-                </span>
+                {option.typed ? (
+                  // A typed value is held by no host: its label stands in
+                  // for the host count (kernel argument rows spec § 7).
+                  <Label color="purple" isCompact className="variant-view__option-typed">
+                    {catalogLabel(option.typed.kind, "reason")}
+                  </Label>
+                ) : (
+                  <>
+                    <span className="variant-view__option-hosts">{hostLabel}:</span>{" "}
+                    <span className="variant-view__option-hostnames">
+                      {option.hosts.join(", ")}
+                    </span>
+                  </>
+                )}
+                {option.unavailable && (
+                  <>
+                    {" "}
+                    <Label
+                      id={unavailableId}
+                      color="orange"
+                      isCompact
+                      className="variant-view__option-unavailable"
+                    >
+                      {catalogLabel(option.unavailable.kind, "reason")}
+                    </Label>
+                  </>
+                )}
               </span>
               {isSelected && (
                 <span
