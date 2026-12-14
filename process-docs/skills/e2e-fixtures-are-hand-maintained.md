@@ -270,6 +270,15 @@ decision fields of a recorded included, excluded or locked row when the
 decision is what it varies. Never build a row object by hand.
 `fixture_round_trip_test` round-trips every recording too.
 
+The `kernel-arguments` session is recorded after each op its rows send
+(`kernel-arguments-nosmt-excluded`, `-edited` and `-discarded`, each an
+`.op.json`) and through Undo, Redo and reset (`-undone`, `-redone` and
+`-reset`, each a `.view.json`); the recorder checks that each answer is
+also the view the session serves next. `MainContent.kernel-arguments.test.tsx`
+answers its ops with them, and `KernelArguments.history.test.tsx` serves
+them in a full `App`, driving the editor and the page's Undo, Redo and
+Reset.
+
 Anything run-specific in a body has to be pinned at the input, not
 scrubbed from the output: the fleet merge writes the wall clock into
 `aggregate_meta.merged_at`, which `/api/health` reports, so the

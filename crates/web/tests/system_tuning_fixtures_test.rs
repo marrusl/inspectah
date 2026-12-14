@@ -712,11 +712,9 @@ fn hugepages_row(view: &serde_json::Value) -> serde_json::Value {
         .clone()
 }
 
-/// The argument-rows host after `hugepages` is typed as
-/// `hugepages=8 hugepages=1500`: one row with a typed value beside the
-/// host's, an unwritable row, and the interleaved pair.
-#[tokio::test]
-async fn kernel_arguments_host() {
+/// The argument-rows host with `hugepages` typed as
+/// `hugepages=8 hugepages=1500`, the `kernel-arguments` recording.
+fn kernel_arguments_typed_session() -> RefineSession {
     use inspectah_refine::types::{ItemId, RefinementOp};
     let mut session = kernel_arguments_session();
     session
@@ -729,7 +727,98 @@ async fn kernel_arguments_host() {
             acknowledged: false,
         })
         .expect("a writable value is typed");
-    record("kernel-arguments", session, SINGLE_HOST_ENDPOINTS).await;
+    session
+}
+
+/// The argument-rows host after `hugepages` is typed as
+/// `hugepages=8 hugepages=1500`: one row with a typed value beside the
+/// host's, an unwritable row, and the interleaved pair.
+#[tokio::test]
+async fn kernel_arguments_host() {
+    record(
+        "kernel-arguments",
+        kernel_arguments_typed_session(),
+        SINGLE_HOST_ENDPOINTS,
+    )
+    .await;
+}
+
+/// `POST` `body` to `path`, record the answer as `file_name`, and check
+/// that the view the session then serves is that answer, so a test may
+/// serve it as `/api/view` too.
+async fn record_step(app: &axum::Router, path: &str, body: serde_json::Value, file_name: &str) {
+    let answer = post_json(app, path, body).await;
+    compare_or_write(file_name, path, &answer);
+    let mut as_view = answer;
+    if let Some(object) = as_view.as_object_mut() {
+        object.remove("left_unchanged");
+    }
+    assert_eq!(
+        get_json(app, "/api/view").await,
+        as_view,
+        "the view after {path} is its answer"
+    );
+}
+
+/// The steps the kernel argument op and history tests serve, from the
+/// `kernel-arguments` recording: `nosmt` excluded; `hugepages`'s typed
+/// value discarded; and, on a third session, `hugepages` typed again as
+/// `hugepages=16 hugepages=1500`, that edit undone and redone, then a
+/// reset.
+#[tokio::test]
+async fn kernel_arguments_ops_and_history() {
+    let excluded = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(kernel_arguments_typed_session())),
+    }));
+    record_step(
+        &excluded,
+        "/api/op",
+        serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+            "item_id": kernel_argument_item("nosmt"), "include": false}}),
+        "kernel-arguments-nosmt-excluded.op.json",
+    )
+    .await;
+
+    let discarded = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(kernel_arguments_typed_session())),
+    }));
+    let typed = hugepages_row(&get_json(&discarded, "/api/view").await)["selected"]["hash"].clone();
+    record_step(
+        &discarded,
+        "/api/op",
+        serde_json::json!({"kind": "Op", "op": "DiscardVariant", "target": {
+            "item_id": kernel_argument_item("hugepages"), "variant": typed}}),
+        "kernel-arguments-discarded.op.json",
+    )
+    .await;
+
+    let history = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(kernel_arguments_typed_session())),
+    }));
+    let api = &history;
+    record_step(
+        api,
+        "/api/op",
+        kernel_argument_edit("hugepages", "hugepages=16 hugepages=1500"),
+        "kernel-arguments-edited.op.json",
+    )
+    .await;
+    let empty = serde_json::json!({});
+    record_step(
+        api,
+        "/api/undo",
+        empty.clone(),
+        "kernel-arguments-undone.view.json",
+    )
+    .await;
+    record_step(
+        api,
+        "/api/redo",
+        empty.clone(),
+        "kernel-arguments-redone.view.json",
+    )
+    .await;
+    record_step(api, "/api/reset", empty, "kernel-arguments-reset.view.json").await;
 }
 
 /// The single host's argument rows (kernel argument rows spec § 6.3):

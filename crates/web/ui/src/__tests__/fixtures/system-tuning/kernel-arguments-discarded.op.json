@@ -1,0 +1,203 @@
+{
+  "baseline_summary": null,
+  "config_files": [],
+  "containerfile_preview": "# FROM line omitted: target image could not be determined. Use --base-image to specify.\n# Not checked against a base image: the scan could not read one.\n\n# Source repo unknown: dnf could not be run on the host, so the scan could not look up which repository these packages came from. Make the dnf command usable on the host, then re-scan. (1)\n#   bash.x86_64\n\n# === Configuration Files ===\nCOPY config/usr/ /usr/\n\n# Carried file ownership: getfacl is not installed, so ACLs were not checked; getcap is not installed, so capabilities were not checked; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "declined_generated": [],
+  "flatpaks": [],
+  "generated_timers": [],
+  "generation": 2,
+  "has_unmanaged_scan": false,
+  "kernel_arguments": [
+    {
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "level": "plain",
+      "name": "hugepagesz",
+      "observed": {
+        "hash": "9c11b15f7e1a40d972c1f94378e1f1eff25dc832f02df47e9c04c4a8686607c5",
+        "text": "hugepagesz=1G hugepagesz=2M"
+      },
+      "selected": {
+        "hash": "9c11b15f7e1a40d972c1f94378e1f1eff25dc832f02df47e9c04c4a8686607c5",
+        "text": "hugepagesz=1G hugepagesz=2M"
+      }
+    },
+    {
+      "disposition": {
+        "edited": true,
+        "include": true,
+        "kind": "decided"
+      },
+      "level": "plain",
+      "name": "hugepages",
+      "observed": {
+        "hash": "1e531c6b310466b935a1336c8ccfd40bd17af8b8b46df55e764be7158ae0bce1",
+        "text": "hugepages=4 hugepages=1500"
+      },
+      "selected": {
+        "hash": "1e531c6b310466b935a1336c8ccfd40bd17af8b8b46df55e764be7158ae0bce1",
+        "text": "hugepages=4 hugepages=1500"
+      }
+    },
+    {
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "level": "plain",
+      "name": "nosmt",
+      "observed": {
+        "hash": "1d8fc6ceb1f94c6326d6d5483d258fcb2e179e9869325b245d105c2219bf69fd",
+        "text": "nosmt"
+      },
+      "selected": {
+        "hash": "1d8fc6ceb1f94c6326d6d5483d258fcb2e179e9869325b245d105c2219bf69fd",
+        "text": "nosmt"
+      }
+    },
+    {
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "unwritable_kernel_argument"
+        }
+      },
+      "level": "plain",
+      "name": "opt",
+      "observed": {
+        "hash": "14ca67106e8063cad91f941e5c3760dcb4c1ddb2d8c86a65fa93e75ca425004b",
+        "text": "opt=a\"b",
+        "unavailable": {
+          "kind": "unwritable_kernel_argument"
+        }
+      },
+      "selected": {
+        "hash": "14ca67106e8063cad91f941e5c3760dcb4c1ddb2d8c86a65fa93e75ca425004b",
+        "text": "opt=a\"b",
+        "unavailable": {
+          "kind": "unwritable_kernel_argument"
+        }
+      }
+    }
+  ],
+  "left_unchanged": [],
+  "local_user_delivery": "provisioning",
+  "machine_state": [],
+  "machine_state_notices": [
+    {
+      "kind": "notice",
+      "text": "1 kernel argument left out: A value of this argument holds an unclosed double quote, so written beside other arguments it would take them into its value."
+    }
+  ],
+  "machine_state_steps": [],
+  "manual_links": [],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": [],
+  "packages": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": false,
+          "kind": "decided",
+          "reason": {
+            "cause": "dnf_unavailable",
+            "kind": "needs_review"
+          }
+        },
+        "epoch": "0",
+        "name": "bash",
+        "release": "3.el9",
+        "repo_attribution": {
+          "cause": "dnf_unavailable",
+          "kind": "lookup_failed"
+        },
+        "source_repo": "",
+        "state": "added",
+        "version": "5.2.26"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_dnf_unavailable",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    }
+  ],
+  "preserved_hash_in_image": false,
+  "quadlets": [],
+  "repo_groups": [
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [],
+      "package_count": 1,
+      "provenance": "unknown",
+      "section_id": "",
+      "tier": "none"
+    }
+  ],
+  "repo_owned": [],
+  "session_is_sensitive": false,
+  "stats": {
+    "baseline_available": false,
+    "can_redo": false,
+    "can_undo": true,
+    "needs_review_count": 1,
+    "ops_applied": 2,
+    "sections": [
+      {
+        "excluded": 1,
+        "included": 0,
+        "informational": 0,
+        "kind": "package",
+        "total": 1
+      },
+      {
+        "excluded": 0,
+        "included": 0,
+        "informational": 0,
+        "kind": "config",
+        "total": 0
+      }
+    ]
+  },
+  "sysctl": {
+    "as_written": [],
+    "explanation": {
+      "drift": [],
+      "settings": [],
+      "state": "resolved"
+    },
+    "files": [],
+    "not_carried": [],
+    "state": "host",
+    "tuned_active": null,
+    "vendor_replacements": []
+  },
+  "tuned": [],
+  "undetermined_installs": [],
+  "unit_dropins": [],
+  "unit_states": [],
+  "users_groups_decisions": [],
+  "version_changes": []
+}

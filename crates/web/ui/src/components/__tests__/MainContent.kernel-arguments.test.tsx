@@ -8,11 +8,10 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MainContent } from "../MainContent";
 import type { MainContentProps } from "../MainContent";
-import type { KernelArgumentDto, ViewResponse } from "../../api/types";
+import type { ViewResponse } from "../../api/types";
 import { ApiError } from "../../api/types";
 import * as client from "../../api/client";
-import { recordedView } from "../../__tests__/fixtures/recorded";
-import { decidedRow } from "../../test-utils/recordedRows";
+import { recordedOp, recordedView } from "../../__tests__/fixtures/recorded";
 import { catalogSentence } from "../../catalog/catalog";
 
 vi.mock("../../api/client", () => ({
@@ -24,19 +23,10 @@ vi.mock("../../api/client", () => ({
 
 /** The recorded host: `hugepages` typed as `hugepages=8 hugepages=1500`. */
 const recorded = () => recordedView("kernel-arguments");
-
-/** `view` with the row `name` changed by `change`, as the server's next view. */
-function withRow(
-  view: ViewResponse,
-  name: string,
-  change: (row: KernelArgumentDto) => KernelArgumentDto,
-): ViewResponse {
-  return {
-    ...view,
-    generation: view.generation + 1,
-    kernel_arguments: view.kernel_arguments.map((r) => (r.name === name ? change(r) : r)),
-  };
-}
+/** The router's answers to ops on the recorded host. */
+const nosmtExcluded = () => recordedOp("kernel-arguments-nosmt-excluded");
+const hugepagesEdited = () => recordedOp("kernel-arguments-edited");
+const hugepagesDiscarded = () => recordedOp("kernel-arguments-discarded");
 
 function baseProps(viewData: ViewResponse = recorded()): MainContentProps {
   return {
@@ -78,7 +68,7 @@ beforeEach(() => {
 
 describe("single-host kernel argument rows", () => {
   it("sends SetInclude from the row's switch and shows the next view's state", async () => {
-    const after = withRow(recorded(), "nosmt", (r) => ({ ...r, ...decidedRow(false) }));
+    const after = nosmtExcluded();
     vi.mocked(client.applyOp).mockResolvedValue(after);
     const props = baseProps();
     const { rerender } = render(<MainContent {...props} />);
@@ -94,54 +84,56 @@ describe("single-host kernel argument rows", () => {
     expect(screen.getByRole("checkbox", { name: "Include nosmt" })).not.toBeChecked();
   });
 
-  it("shows each state the view sends after an op, an undo, a redo and a reset", () => {
-    const edited = recorded();
-    const untouched = withRow(edited, "hugepages", (r) => ({
-      ...r,
-      ...decidedRow(true),
-      selected: r.observed,
-    }));
-    const props = baseProps(edited);
+  it("sends an edit and a discard through the editor, and shows each answer", async () => {
+    const props = baseProps();
     const { rerender } = render(<MainContent {...props} />);
     const row = () => screen.getByTestId("kernel-argument-hugepages");
-    expect(within(row()).getByText("hugepages=8 hugepages=1500")).toBeInTheDocument();
-    for (const [view, typed] of [
-      [untouched, false],
-      [edited, true],
-      [untouched, false],
-    ] as const) {
-      rerender(<MainContent {...props} viewData={view} />);
-      expect(within(row()).queryByText("hugepages=8 hugepages=1500") !== null).toBe(typed);
-      expect(within(row()).getByText("hugepages=4 hugepages=1500")).toBeInTheDocument();
-    }
-  });
+    const openDraft = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+      return (screen.getByRole("textbox", { name: "New hugepages value" }) as HTMLInputElement)
+        .value;
+    };
 
-  it("sends an edit and a discard through the editor", async () => {
-    vi.mocked(client.applyOp).mockResolvedValue(recorded());
-    render(<MainContent {...baseProps()} />);
-    await userEvent.click(screen.getByRole("button", { name: "Edit nosmt value" }));
-    const field = screen.getByRole("textbox", { name: "New nosmt value" });
+    vi.mocked(client.applyOp).mockResolvedValue(hugepagesEdited());
+    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    const field = screen.getByRole("textbox", { name: "New hugepages value" });
     await userEvent.clear(field);
-    await userEvent.type(field, "nosmt={Enter}");
+    await userEvent.type(field, "hugepages=16 hugepages=1500{Enter}");
     expect(client.applyOp).toHaveBeenLastCalledWith({
       op: "EditVariant",
       target: {
-        item_id: { kind: "KernelArgument", key: { name: "nosmt" } },
-        content: "nosmt=",
+        item_id: { kind: "KernelArgument", key: { name: "hugepages" } },
+        content: "hugepages=16 hugepages=1500",
         based_on: null,
       },
     });
+    await waitFor(() => expect(props.onViewUpdate).toHaveBeenCalledWith(hugepagesEdited()));
+    rerender(<MainContent {...props} viewData={hugepagesEdited()} />);
+    await waitFor(() =>
+      expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull(),
+    );
+    expect(within(row()).getByText("hugepages=16 hugepages=1500")).toBeInTheDocument();
+    expect(within(row()).getByText("Typed in refine")).toBeInTheDocument();
+    expect(await openDraft()).toBe("hugepages=16 hugepages=1500");
 
-    const hugepages = recorded().kernel_arguments.find((r) => r.name === "hugepages")!;
-    await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    vi.mocked(client.applyOp).mockResolvedValue(hugepagesDiscarded());
     await userEvent.click(screen.getByRole("button", { name: "Discard typed hugepages value" }));
     expect(client.applyOp).toHaveBeenLastCalledWith({
       op: "DiscardVariant",
       target: {
         item_id: { kind: "KernelArgument", key: { name: "hugepages" } },
-        variant: hugepages.selected.hash,
+        variant: hugepagesEdited().kernel_arguments.find((r) => r.name === "hugepages")!.selected
+          .hash,
       },
     });
+    await waitFor(() => expect(props.onViewUpdate).toHaveBeenCalledWith(hugepagesDiscarded()));
+    rerender(<MainContent {...props} viewData={hugepagesDiscarded()} />);
+    await waitFor(() =>
+      expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull(),
+    );
+    expect(within(row()).queryByText("Typed in refine")).toBeNull();
+    expect(within(row()).getAllByText("hugepages=4 hugepages=1500")).toHaveLength(1);
+    expect(await openDraft()).toBe("hugepages=4 hugepages=1500");
   });
 
   it("shows a refused SetInclude on the row's failure line", async () => {
@@ -321,7 +313,7 @@ describe("single-host kernel argument rows", () => {
       rerender(<MainContent {...props} activeSection="containers" />);
       rerender(<MainContent {...props} />);
       expect(field()).toBeDisabled();
-      await act(async () => held.succeed(recorded()));
+      await act(async () => held.succeed(hugepagesEdited()));
       expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull();
       expect(screen.getByRole("button", { name: "Edit hugepages value" })).toBeEnabled();
     });
@@ -332,7 +324,7 @@ describe("single-host kernel argument rows", () => {
       const { rerender } = render(<MainContent {...props} />);
       await flows[0].start();
       rerender(<MainContent {...props} activeSection="containers" />);
-      await act(async () => held.succeed(recorded()));
+      await act(async () => held.succeed(hugepagesEdited()));
       rerender(<MainContent {...props} />);
       expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull();
     });
@@ -346,7 +338,7 @@ describe("single-host kernel argument rows", () => {
     rerender(<MainContent {...props} activeSection="containers" />);
     rerender(<MainContent {...props} />);
     expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeDisabled();
-    await act(async () => held.succeed(recorded()));
+    await act(async () => held.succeed(nosmtExcluded()));
     expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeEnabled();
   });
 });
