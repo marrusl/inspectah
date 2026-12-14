@@ -753,6 +753,53 @@ pub struct GeneratedTimerDto {
     pub cron_job_excluded: Option<String>,
 }
 
+/// Where a kernel argument value comes from, when no host holds it: a
+/// catalog label (kernel argument rows spec § 6.2, § 6.3).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ValueOrigin {
+    /// The operator typed it in refine.
+    TypedValue,
+}
+
+/// Why a kernel argument value cannot be shipped: a catalog label and
+/// sentence (kernel argument rows spec § 5.2).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ValueUnavailable {
+    /// A `"` no spelling closes.
+    UnwritableKernelArgument,
+}
+
+/// One value of a single host's kernel argument row (spec § 6.3).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ArgumentValueDto {
+    /// `value_option_hash` of the value: what `DiscardVariant` names.
+    pub hash: String,
+    /// The argument as written (§ 4.3), every occurrence.
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<ValueOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<ValueUnavailable>,
+}
+
+/// One operator kernel argument row on a single host (spec § 6.3).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct KernelArgumentDto {
+    /// The row's `ItemId::KernelArgument` key.
+    pub name: String,
+    /// The row's decision.
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The host's own value.
+    pub observed: ArgumentValueDto,
+    /// The value the row ships when included: `observed`, unless a typed
+    /// value is selected.
+    pub selected: ArgumentValueDto,
+}
+
 /// The `/api/view` body. The first five fields are `RefinedView`'s wire
 /// fields, listed here so each config row can carry its `withheld`; the
 /// adapter destructures `RefinedView` whole, so a field added there does
@@ -799,6 +846,11 @@ pub struct ViewResponse {
     /// The read-only sysctl panel. Always present.
     pub sysctl: SysctlViewDto,
     pub tuned: Vec<TunedDecisionDto>,
+    /// A single host's operator kernel argument rows, in tally order.
+    /// Always present; empty when the host has no operator argument, and
+    /// on an aggregate session, whose arguments `/api/aggregate/view`
+    /// serves.
+    pub kernel_arguments: Vec<KernelArgumentDto>,
     pub users_groups_decisions: Vec<UserGroupDecisionDto>,
     /// The users section's delivery switch. Always present;
     /// `provisioning` when the snapshot has no users section.
@@ -997,4 +1049,31 @@ pub struct SectionMetaDto {
     pub id: String,
     pub label: String,
     pub is_triage: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kernel argument value labels are catalog keys, by their wire
+    /// names (`process-docs/skills/catalog.md`).
+    #[test]
+    fn value_labels_are_catalog_keys() {
+        for (label, key) in [
+            (
+                serde_json::to_value(ValueOrigin::TypedValue).unwrap(),
+                "typed_value",
+            ),
+            (
+                serde_json::to_value(ValueUnavailable::UnwritableKernelArgument).unwrap(),
+                "unwritable_kernel_argument",
+            ),
+        ] {
+            assert_eq!(label, serde_json::json!({ "kind": key }));
+            assert!(
+                inspectah_core::catalog::label(key).is_some(),
+                "{key} has no catalog entry"
+            );
+        }
+    }
 }

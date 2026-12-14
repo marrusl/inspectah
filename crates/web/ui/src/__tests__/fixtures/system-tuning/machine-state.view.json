@@ -50,6 +50,7 @@
   "generated_timers": [],
   "generation": 0,
   "has_unmanaged_scan": false,
+  "kernel_arguments": [],
   "local_user_delivery": "provisioning",
   "machine_state": [
     {

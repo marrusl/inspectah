@@ -93,6 +93,7 @@ expression: json
   "generated_timers": [],
   "generation": 0,
   "has_unmanaged_scan": false,
+  "kernel_arguments": [],
   "language_packages": [
     {
       "advisories": [],

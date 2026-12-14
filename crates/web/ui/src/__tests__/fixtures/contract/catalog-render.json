@@ -786,6 +786,12 @@
     },
     {
       "message": {
+        "kind": "typed_value"
+      },
+      "sentence": "This value was typed in refine. No host holds it."
+    },
+    {
+      "message": {
         "kind": "redaction_state_differs",
         "raw_hosts": [
           "db-1",

@@ -15,6 +15,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::timezone::TimezoneOutcome;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
+use inspectah_core::types::kernelboot::{ArgumentValue, argument_text, value_writable};
 use inspectah_core::types::network::IFCFG_DEPRECATION_NOTE;
 use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::ownership::Ownership;
@@ -28,6 +29,7 @@ use inspectah_pipeline::render::advisory::config_advisories;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::unit_plan::AdvisoryReason;
 use inspectah_pipeline::render::var_dirs::EffectiveBacking;
+use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::group_state;
 use inspectah_refine::projection::{
     GeneratedTimerView, GenericRefItem, RefContainers, RefKernelBoot, RefLocale, RefNetwork,
@@ -43,13 +45,13 @@ use crate::sysctl_view::project_sysctl;
 /// read with `fleet` false (convergence spec § 3.2 rule 2).
 const SINGLE_HOST: bool = false;
 use crate::web_types::{
-    ConfigFileDto, ContextAdvisory, ContextDecision, ContextItem, ContextSubsection,
-    DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GeneratedTimerDto, GroupInfo,
-    GroupMemberInfo, LanguagePackageDto, LanguagePackageEnvDto, MachineStateRowDto,
-    PackageProvenance, PackageRowDto, ProvenanceSignalsDto, ProvisioningStepDto,
-    QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto, TunedDecisionDto,
-    UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto, VersionChangeEntry,
-    ViewResponse,
+    ArgumentValueDto, ConfigFileDto, ContextAdvisory, ContextDecision, ContextItem,
+    ContextSubsection, DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GeneratedTimerDto,
+    GroupInfo, GroupMemberInfo, KernelArgumentDto, LanguagePackageDto, LanguagePackageEnvDto,
+    MachineStateRowDto, PackageProvenance, PackageRowDto, ProvenanceSignalsDto,
+    ProvisioningStepDto, QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto,
+    TunedDecisionDto, UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto,
+    ValueOrigin, ValueUnavailable, VersionChangeEntry, ViewResponse,
 };
 
 /// Build a complete [`ViewResponse`] from session state.
@@ -644,6 +646,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         generated_timers: generated_timer_dtos(&decisions.generated_timers),
         sysctl: project_sysctl(&projected),
         tuned,
+        kernel_arguments: kernel_argument_dtos(&projected),
         users_groups_decisions: decisions
             .users_groups
             .iter()
@@ -785,6 +788,46 @@ fn generated_timer_dtos(views: &[GeneratedTimerView]) -> Vec<GeneratedTimerDto> 
             cron_job_excluded: view.cron_job_excluded.clone(),
         })
         .collect()
+}
+
+/// A single host's kernel argument rows, from the projected snapshot's
+/// tallies in tally order (kernel argument rows spec § 6.3). An aggregate
+/// session sends none: a fleet tally holds a value per group of hosts, not
+/// one host's own value, and `/api/aggregate/view` serves the fleet's
+/// arguments (plan, implementation choice 4).
+fn kernel_argument_dtos(snap: &InspectionSnapshot) -> Vec<KernelArgumentDto> {
+    if snap.aggregate_meta.is_some() {
+        return Vec::new();
+    }
+    snap.kernel_boot
+        .iter()
+        .flat_map(|k| &k.argument_tallies)
+        .filter_map(|tally| {
+            // A single host's tally holds exactly one value, the host's
+            // (§ 5.1); the load checks refuse a snapshot without it.
+            let observed = &tally.values.first()?.value;
+            let selected = tally.selected.value();
+            Some(KernelArgumentDto {
+                name: tally.name.clone(),
+                disposition: tally.disposition.clone(),
+                level: tally.disposition.level(SINGLE_HOST),
+                observed: argument_value_dto(&tally.name, observed, false),
+                selected: argument_value_dto(&tally.name, selected, tally.selected.is_typed()),
+            })
+        })
+        .collect()
+}
+
+/// One kernel argument value as the row shows it: its hash, its text as
+/// written, and whether it was typed or cannot be written.
+fn argument_value_dto(name: &str, value: &ArgumentValue, typed: bool) -> ArgumentValueDto {
+    ArgumentValueDto {
+        hash: value_option_hash(value).as_str().to_owned(),
+        text: argument_text(name, value),
+        typed: typed.then_some(ValueOrigin::TypedValue),
+        unavailable: (!value_writable(name, value))
+            .then_some(ValueUnavailable::UnwritableKernelArgument),
+    }
 }
 
 /// A drop-in row's carry advisories: `full_shadow` when the file replaces

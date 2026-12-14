@@ -1,0 +1,185 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "containerfile_preview": "# FROM line omitted: target image could not be determined. Use --base-image to specify.\n# Not checked against a base image: the scan could not read one.\n\n# Leaf classification: 0/2 hosts (partial authority)\n\n# Source repo unknown: dnf could not be run on the host, so the scan could not look up which repository these packages came from. Make the dnf command usable on the host, then re-scan. (1)\n#   bash.x86_64\n\n# === Configuration Files ===\nCOPY config/usr/ /usr/\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 0,
+  "kernel_arguments": [
+    {
+      "advisories": [
+        {
+          "key": "tied_winner",
+          "tied_count": 1,
+          "total": 2,
+          "winner_hosts": 1,
+          "winner_hosts_list": [
+            "host-a"
+          ]
+        },
+        {
+          "key": "payload_differs",
+          "total": 2,
+          "winner_hosts": 1
+        }
+      ],
+      "carried": true,
+      "name": "hugepages",
+      "values": [
+        {
+          "hosts": [
+            "host-a"
+          ],
+          "value": [
+            "1024"
+          ],
+          "winner": true
+        },
+        {
+          "hosts": [
+            "host-b"
+          ],
+          "value": [
+            "2048"
+          ],
+          "winner": false
+        }
+      ]
+    },
+    {
+      "advisories": [],
+      "carried": true,
+      "name": "nosmt",
+      "values": [
+        {
+          "hosts": [
+            "host-a",
+            "host-b"
+          ],
+          "value": [
+            null
+          ],
+          "winner": true
+        }
+      ]
+    }
+  ],
+  "machine_state": [
+    {
+      "absent_hosts": [],
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "machine_identity",
+          "member": "hostname"
+        }
+      },
+      "hosts": [
+        "host-a",
+        "host-b"
+      ],
+      "member": "hostname",
+      "mode": null,
+      "names_machine": true,
+      "notice": {
+        "by": "provisioning",
+        "kind": "automatic"
+      },
+      "override": "locked",
+      "path": "/etc/hostname",
+      "prevalence": {
+        "count": 2,
+        "edited_on": 0,
+        "included_on": 0,
+        "no_decision": 0,
+        "reasons": [
+          {
+            "hosts": [
+              "host-a",
+              "host-b"
+            ],
+            "reason": {
+              "kind": "machine_state",
+              "member": "hostname"
+            }
+          }
+        ],
+        "total": 2
+      },
+      "reason": "host_identity",
+      "size": null,
+      "unread_hosts": [],
+      "values": [
+        {
+          "content": "host-b\n",
+          "hosts": [
+            "host-b"
+          ]
+        },
+        {
+          "content": "host-a\n",
+          "hosts": [
+            "host-a"
+          ]
+        }
+      ]
+    }
+  ],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "repo_conflict_count": 0,
+  "repo_files": [],
+  "repo_groups": [],
+  "sections": [
+    {
+      "display_name": "Packages",
+      "id": "packages",
+      "items": []
+    },
+    {
+      "display_name": "Configuration Files",
+      "id": "config",
+      "items": []
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "items": []
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "config": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "packages": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [],
+    "host_count": 2,
+    "leaf_authority_hosts": 0,
+    "leaf_total_hosts": 2,
+    "variants_without_picker": {}
+  },
+  "sysctl": {
+    "state": "aggregate"
+  },
+  "users_groups": []
+}

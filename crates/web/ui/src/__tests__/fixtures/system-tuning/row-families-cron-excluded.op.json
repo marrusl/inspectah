@@ -138,6 +138,7 @@
   ],
   "generation": 1,
   "has_unmanaged_scan": true,
+  "kernel_arguments": [],
   "language_packages": [
     {
       "advisories": [],

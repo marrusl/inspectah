@@ -634,3 +634,249 @@ async fn row_families_after_excluding_the_cron_job() {
     let body: serde_json::Value = serde_json::from_slice(&bytes).expect("the op returns JSON");
     compare_or_write("row-families-cron-excluded.op.json", "/api/op", &body);
 }
+
+/// `POST` `body` to `path` and return the JSON answer, which must be 200.
+async fn post_json(app: &axum::Router, path: &str, body: serde_json::Value) -> serde_json::Value {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&body).expect("the body serializes"),
+                ))
+                .expect("a request"),
+        )
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{path} {body}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{path} returns JSON: {e}"))
+}
+
+/// The kernel command line of the argument-rows host: the bootloader's
+/// names, which have no row, the interleaved huge-page line, a bare flag
+/// and an argument whose value no spelling can write.
+const KERNEL_ARGUMENTS_CMDLINE: &str = "BOOT_IMAGE=/vmlinuz root=/dev/mapper/rhel-root ro quiet \
+     hugepagesz=1G hugepages=4 hugepagesz=2M hugepages=1500 nosmt opt=a\"b\n";
+
+/// The argument-rows host, scanned and opened as `inspectah refine` opens
+/// it.
+fn kernel_arguments_session() -> RefineSession {
+    let snap = reload(&scan(
+        SysctlHost::new().file("/proc/cmdline", KERNEL_ARGUMENTS_CMDLINE),
+    ));
+    session(&snap)
+}
+
+fn kernel_argument_item(name: &str) -> serde_json::Value {
+    serde_json::json!({"kind": "KernelArgument", "key": {"name": name}})
+}
+
+/// The `EditVariant` that types `content` on the row `name`.
+fn kernel_argument_edit(name: &str, content: &str) -> serde_json::Value {
+    serde_json::json!({"kind": "Op", "op": "EditVariant", "target": {
+        "item_id": kernel_argument_item(name), "content": content, "based_on": null}})
+}
+
+/// `{"hash", "text"}` of `parts`, as the row DTO sends a value.
+fn argument_value(name: &str, parts: &[&str]) -> serde_json::Value {
+    let value: Vec<Option<String>> = parts.iter().map(|p| Some((*p).to_owned())).collect();
+    let text = parts
+        .iter()
+        .map(|p| format!("{name}={p}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    serde_json::json!({
+        "hash": inspectah_refine::aggregate::variant_ops::value_option_hash(&value).as_str(),
+        "text": text,
+    })
+}
+
+/// The `hugepages` row of a view body.
+fn hugepages_row(view: &serde_json::Value) -> serde_json::Value {
+    view["kernel_arguments"]
+        .as_array()
+        .expect("kernel_arguments is a list")
+        .iter()
+        .find(|row| row["name"] == "hugepages")
+        .unwrap_or_else(|| panic!("no hugepages row in {}", view["kernel_arguments"]))
+        .clone()
+}
+
+/// The argument-rows host after `hugepages` is typed as
+/// `hugepages=8 hugepages=1500`: one row with a typed value beside the
+/// host's, an unwritable row, and the interleaved pair.
+#[tokio::test]
+async fn kernel_arguments_host() {
+    use inspectah_refine::types::{ItemId, RefinementOp};
+    let mut session = kernel_arguments_session();
+    session
+        .apply(RefinementOp::EditVariant {
+            item_id: ItemId::KernelArgument {
+                name: "hugepages".into(),
+            },
+            content: "hugepages=8 hugepages=1500".into(),
+            based_on: None,
+            acknowledged: false,
+        })
+        .expect("a writable value is typed");
+    record("kernel-arguments", session, SINGLE_HOST_ENDPOINTS).await;
+}
+
+/// The single host's argument rows (kernel argument rows spec § 6.3):
+/// one per operator argument in tally order, each value with the hash
+/// `DiscardVariant` names, the unwritable row's values marked
+/// `unavailable`, and the rows following every op, undo, redo and reset.
+#[tokio::test]
+async fn kernel_arguments_view() {
+    let router = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(kernel_arguments_session())),
+    }));
+    let api = &router;
+    let scanned = get_json(api, "/api/view").await;
+    let names: Vec<&str> = scanned["kernel_arguments"]
+        .as_array()
+        .expect("kernel_arguments is a list")
+        .iter()
+        .map(|row| row["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, ["hugepagesz", "hugepages", "nosmt", "opt"]);
+
+    let observed = argument_value("hugepages", &["4", "1500"]);
+    let untouched = serde_json::json!({
+        "name": "hugepages",
+        "disposition": {"kind": "decided", "include": true, "edited": false},
+        "level": "plain",
+        "observed": observed,
+        "selected": observed,
+    });
+    assert_eq!(hugepages_row(&scanned), untouched);
+
+    let opt = scanned["kernel_arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "opt")
+        .expect("an opt row")
+        .clone();
+    let unavailable = serde_json::json!({"kind": "unwritable_kernel_argument"});
+    assert_eq!(opt["observed"]["unavailable"], unavailable, "{opt}");
+    assert_eq!(opt["selected"]["unavailable"], unavailable, "{opt}");
+    assert_eq!(opt["observed"]["text"], "opt=a\"b", "{opt}");
+    assert_eq!(
+        opt["disposition"],
+        serde_json::json!({"kind": "decided", "include": false, "edited": false,
+                           "reason": {"kind": "unwritable_kernel_argument"}}),
+        "{opt}"
+    );
+
+    let mut typed = argument_value("hugepages", &["8", "1500"]);
+    typed["typed"] = serde_json::json!({"kind": "typed_value"});
+    let edited = serde_json::json!({
+        "name": "hugepages",
+        "disposition": {"kind": "decided", "include": true, "edited": true},
+        "level": "plain",
+        "observed": observed,
+        "selected": typed,
+    });
+    let edit = kernel_argument_edit("hugepages", "hugepages=8 hugepages=1500");
+    let after_edit = post_json(api, "/api/op", edit.clone()).await;
+    assert_eq!(hugepages_row(&after_edit), edited);
+    assert_eq!(hugepages_row(&get_json(api, "/api/view").await), edited);
+
+    let after_undo = post_json(api, "/api/undo", serde_json::json!({})).await;
+    assert_eq!(hugepages_row(&after_undo), untouched);
+    let after_redo = post_json(api, "/api/redo", serde_json::json!({})).await;
+    assert_eq!(hugepages_row(&after_redo), edited);
+
+    // The typed value's hash is what `DiscardVariant` accepts.
+    let discard = serde_json::json!({"kind": "Op", "op": "DiscardVariant", "target": {
+        "item_id": kernel_argument_item("hugepages"),
+        "variant": typed["hash"]}});
+    let after_discard = post_json(api, "/api/op", discard).await;
+    assert_eq!(hugepages_row(&after_discard)["selected"], observed);
+
+    post_json(api, "/api/op", edit).await;
+    let after_reset = post_json(api, "/api/reset", serde_json::json!({})).await;
+    assert_eq!(hugepages_row(&after_reset), untouched);
+
+    // A host whose line holds only the bootloader's names has no row.
+    let plain = Arc::new(AppState {
+        session: Arc::new(Mutex::new(session(&reload(&scan(SysctlHost::new()))))),
+    });
+    let view = get_json(&app(plain), "/api/view").await;
+    assert_eq!(view["kernel_arguments"], serde_json::json!([]));
+}
+
+/// A fleet host named `hostname` whose kernel command line is `cmdline`.
+fn kernel_fleet_host(hostname: &str, cmdline: &str) -> InspectionSnapshot {
+    reload(&scan(
+        SysctlHost::new()
+            .file("/etc/hostname", &format!("{hostname}\n"))
+            .file("/proc/cmdline", cmdline),
+    ))
+}
+
+/// Two fleet hosts holding operator kernel arguments, merged and
+/// decided as `inspectah aggregate` writes them.
+fn kernel_arguments_aggregate_session() -> RefineSession {
+    let hosts = vec![
+        kernel_fleet_host("host-a", "ro quiet hugepages=1024 nosmt\n"),
+        kernel_fleet_host("host-b", "ro quiet hugepages=2048 nosmt\n"),
+    ];
+    let (merged, _warnings) = merge_snapshots(hosts, None, None).expect("the two hosts merge");
+    let mut merged = inspectah_pipeline::defaults::decide_fleet(merged);
+    merged
+        .aggregate_meta
+        .as_mut()
+        .expect("a merge records aggregate meta")
+        .merged_at = FIXED_MERGED_AT.into();
+    session(&reload(&merged))
+}
+
+#[tokio::test]
+async fn kernel_arguments_aggregate_of_two_hosts() {
+    record(
+        "kernel-arguments-aggregate",
+        kernel_arguments_aggregate_session(),
+        AGGREGATE_ENDPOINTS,
+    )
+    .await;
+}
+
+/// An aggregate session sends no single-host argument rows on `/api/view`
+/// or an `/api/op` answer (plan, implementation choice 4); the fleet's
+/// arguments are on `/api/aggregate/view`.
+#[tokio::test]
+async fn aggregate_view_has_no_single_host_kernel_arguments() {
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(kernel_arguments_aggregate_session())),
+    }));
+    let view = get_json(&app, "/api/view").await;
+    assert_eq!(view["kernel_arguments"], serde_json::json!([]), "{view}");
+    let op = serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+        "item_id": kernel_argument_item("nosmt"), "include": false}});
+    let answer = post_json(&app, "/api/op", op).await;
+    assert_eq!(
+        answer["kernel_arguments"],
+        serde_json::json!([]),
+        "{answer}"
+    );
+    let aggregate = get_json(&app, "/api/aggregate/view").await;
+    let names: Vec<&str> = aggregate["kernel_arguments"]
+        .as_array()
+        .expect("the fleet's read-only list")
+        .iter()
+        .map(|row| row["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, ["hugepages", "nosmt"], "{aggregate}");
+}

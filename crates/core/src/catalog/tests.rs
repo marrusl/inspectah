@@ -46,7 +46,8 @@ const RENDER_FIXTURE: &str =
 /// `row_locked`, `locks_contradicted`, `warn_unacknowledged`,
 /// `warn_rows_left_unchanged`, `batch_not_accepted`,
 /// `bulk_include_not_accepted` and the `kernel_argument_*` keys are the
-/// refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`).
+/// refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`);
+/// `typed_value` is `inspectah_web::web_types::ValueOrigin::TypedValue`.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "unresolved_redaction_hint",
     "row_locked",
@@ -62,6 +63,7 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "kernel_argument_not_written_as_typed",
     "kernel_argument_value_unwritable",
     "kernel_argument_discard_unwritable",
+    "typed_value",
 ];
 
 /// The typed fields of a key outside core that has any, with an example

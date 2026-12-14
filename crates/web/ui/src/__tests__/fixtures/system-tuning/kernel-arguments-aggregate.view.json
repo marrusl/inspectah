@@ -1,0 +1,81 @@
+{
+  "baseline_summary": null,
+  "config_files": [],
+  "containerfile_preview": "# FROM line omitted: target image could not be determined. Use --base-image to specify.\n# Not checked against a base image: the scan could not read one.\n\n# Leaf classification: 0/2 hosts (partial authority)\n\n# Source repo unknown: dnf could not be run on the host, so the scan could not look up which repository these packages came from. Make the dnf command usable on the host, then re-scan. (1)\n#   bash.x86_64\n\n# === Configuration Files ===\nCOPY config/usr/ /usr/\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "declined_generated": [],
+  "flatpaks": [],
+  "generated_timers": [],
+  "generation": 0,
+  "has_unmanaged_scan": false,
+  "kernel_arguments": [],
+  "local_user_delivery": "provisioning",
+  "machine_state": [
+    {
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "machine_identity",
+          "member": "hostname"
+        }
+      },
+      "member": "hostname",
+      "mode": null,
+      "names_machine": true,
+      "notice": {
+        "by": "provisioning",
+        "kind": "automatic"
+      },
+      "override": "locked",
+      "path": "/etc/hostname",
+      "reason": "host_identity",
+      "size": null
+    }
+  ],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "manual_links": [],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": [],
+  "packages": [],
+  "preserved_hash_in_image": false,
+  "quadlets": [],
+  "repo_groups": [],
+  "repo_owned": [],
+  "session_is_sensitive": false,
+  "stats": {
+    "baseline_available": false,
+    "can_redo": false,
+    "can_undo": false,
+    "needs_review_count": 0,
+    "ops_applied": 0,
+    "sections": [
+      {
+        "excluded": 0,
+        "included": 0,
+        "informational": 0,
+        "kind": "package",
+        "total": 0
+      },
+      {
+        "excluded": 0,
+        "included": 0,
+        "informational": 0,
+        "kind": "config",
+        "total": 0
+      }
+    ]
+  },
+  "sysctl": {
+    "state": "aggregate"
+  },
+  "tuned": [],
+  "undetermined_installs": [],
+  "unit_dropins": [],
+  "unit_states": [],
+  "users_groups_decisions": [],
+  "version_changes": []
+}

@@ -362,6 +362,10 @@
     "label": "Discard leaves an unwritable value",
     "sentence": "Discarding would return {name} to {value}, which cannot be written while the argument is included. Exclude it first, then discard."
   },
+  "typed_value": {
+    "label": "Typed in refine",
+    "sentence": "This value was typed in refine. No host holds it."
+  },
   "redaction_state_differs": {
     "label": "Redaction differs across hosts",
     "sentence": "Scanned with redaction off: {raw_hosts}. Scanned with it on: {redacted_hosts}. A file can differ between these hosts only because one copy has its secrets replaced."
