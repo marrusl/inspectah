@@ -15,6 +15,7 @@
 //! - exactly one `inspection-snapshot.json`, a regular member directly
 //!   below the top directory;
 //! - the [`ArchiveLimits`]: decompressed stream, member count, member size;
+//! - the tar's end-of-archive marker, both zero blocks of it;
 //! - the decompressed stream read to its end, every gzip member of it,
 //!   so trailing data counts against the stream limit and gzip's length
 //!   and CRC check runs on each member.
@@ -80,6 +81,10 @@ pub struct ArchiveLimits {
 
 /// Bytes in one MiB.
 const MIB: u64 = 1024 * 1024;
+
+/// Bytes in one tar block: a header, a unit of member data, half the
+/// end-of-archive marker.
+const TAR_BLOCK: usize = 512;
 
 impl ArchiveLimits {
     /// The limits every production reader and writer uses: a stream of
@@ -503,10 +508,35 @@ pub fn read_archive<E: From<ArchiveError>>(
         }
     }
 
+    // The end-of-archive marker is two zero blocks. `tar`'s iterator ends
+    // at the first zero block, and also at EOF on a block boundary, which
+    // a cut archive reaches as well; so the second zero block is read
+    // here, and anything short of it is a cut archive, not a complete one.
+    let mut rest = archive.into_inner();
+    let mut second = [0u8; TAR_BLOCK];
+    let mut got = 0;
+    while got < TAR_BLOCK {
+        match rest.read(&mut second[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(classify(e, LimitAt::HeaderAfter(last.clone())).into()),
+        }
+    }
+    if got < TAR_BLOCK || second.iter().any(|b| *b != 0) {
+        return Err(ArchiveError::Malformed {
+            file: file.clone(),
+            source: io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the archive ends without its end-of-archive marker",
+            ),
+        }
+        .into());
+    }
     // Past the end-of-archive marker, to the end of the decompressed
     // stream: trailing bytes count against the stream limit, and the gzip
     // trailer's length and CRC are checked.
-    io::copy(&mut archive.into_inner(), &mut io::sink())
+    io::copy(&mut rest, &mut io::sink())
         .map_err(|e| classify(e, LimitAt::HeaderAfter(last.clone())))?;
 
     if top.is_none() {

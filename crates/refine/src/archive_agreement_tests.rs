@@ -416,10 +416,17 @@ fn refusal_rows() -> Vec<(Case, Expect)> {
     let mut bad_sum = good.clone();
     // The second header's checksum field.
     bad_sum[512 + 148] ^= 0x01;
+    // Cut at a member boundary: no end-of-archive marker, or half of one.
+    let body = &good[..good.len() - 1024];
     for (name, gz) in [
         ("corrupt gzip", corrupt),
         ("a truncated tar", truncated),
         ("a header with a bad checksum", gzip(&bad_sum)),
+        ("no end-of-archive marker", gzip(body)),
+        (
+            "one zero block of the end-of-archive marker",
+            gzip(&good[..good.len() - 512]),
+        ),
     ] {
         rows.push((
             Case {

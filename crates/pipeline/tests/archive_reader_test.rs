@@ -638,6 +638,43 @@ fn appended_gzip_members() {
     assert!(matches!(err, ArchiveError::Malformed { .. }), "{err}");
 }
 
+/// A tar ends with two zero blocks. EOF at a member boundary before them
+/// is a cut archive, not a complete one. Review finding: zero or one zero
+/// block was accepted.
+#[test]
+fn end_marker_is_required() {
+    const BLOCK: usize = 512;
+    let dir = tempfile::tempdir().unwrap();
+    let whole = tar_bytes(rows(&[
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+    ]));
+    let body = &whole[..whole.len() - 2 * BLOCK];
+    assert!(whole[body.len()..].iter().all(|b| *b == 0));
+
+    let complete = write(dir.path(), "complete.tar.gz", &gzip(&whole));
+    visited(&complete, &BIG).expect("two zero blocks end the archive");
+    let padded = [whole.clone(), vec![0; 8 * BLOCK]].concat();
+    let padded = write(dir.path(), "padded.tar.gz", &gzip(&padded));
+    visited(&padded, &BIG).expect("zero padding after the end marker reads");
+
+    let one_then_data = [body, &[0; BLOCK][..], &[b'x'; BLOCK][..]].concat();
+    for (what, bytes) in [
+        ("no zero block", body.to_vec()),
+        ("one zero block", [body, &[0; BLOCK][..]].concat()),
+        ("one zero block, then data", one_then_data),
+        ("half a zero block", [body, &[0; BLOCK / 2][..]].concat()),
+        ("an empty tar", Vec::new()),
+    ] {
+        let path = write(dir.path(), "cut.tar.gz", &gzip(&bytes));
+        let err = refusal(&path, &BIG);
+        assert!(
+            matches!(err, ArchiveError::Malformed { .. }),
+            "{what}: {err}"
+        );
+    }
+}
+
 #[test]
 fn malformed_archives() {
     let dir = tempfile::tempdir().unwrap();
