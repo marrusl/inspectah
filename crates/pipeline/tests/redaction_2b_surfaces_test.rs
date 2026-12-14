@@ -133,13 +133,20 @@ fn podman_env_with_secret_redacted() {
 // Test 3: Sudoers with embedded password redacted
 // ---------------------------------------------------------------------------
 
+/// A format-valid GitHub token: `ghp_` then 36 characters.
+const SUDOERS_GITHUB_TOKEN: &str = "ghp_SUDOERSxCANARYxxxxxxxxxxxxxxxxxxxxxx";
+
 #[test]
 fn sudoers_with_embedded_password_redacted() {
+    assert_eq!(SUDOERS_GITHUB_TOKEN.len(), 40, "ghp_ plus 36 characters");
     let mut snapshot = InspectionSnapshot::new();
     snapshot.users_groups = Some(UserGroupSection {
         sudoers_rules: vec![
             "deploy ALL=(ALL) NOPASSWD:ALL".into(),
             "# password=supersecret for automated login".into(),
+            // A token is found on a comment line too; the password beside
+            // it must not lose the uncommented-body scan that finds it.
+            format!("# password=SUDOERS_CANARY token {SUDOERS_GITHUB_TOKEN}"),
         ],
         ..Default::default()
     });
@@ -163,6 +170,28 @@ fn sudoers_with_embedded_password_redacted() {
         snapshot.redactions.iter().any(|f| f.path == "/etc/sudoers"),
         "finding must reference /etc/sudoers"
     );
+
+    // Both credentials on the mixed entry are gone, and each has a finding.
+    let json = serde_json::to_string(&snapshot).expect("snapshot serializes");
+    for planted in ["SUDOERS_CANARY", SUDOERS_GITHUB_TOKEN] {
+        assert!(
+            !json.contains(planted),
+            "{planted} must be redacted, got: {:?}",
+            users.sudoers_rules
+        );
+    }
+    let sudoers_kinds: Vec<_> = snapshot
+        .redactions
+        .iter()
+        .filter(|f| f.path == "/etc/sudoers")
+        .filter_map(|f| f.finding_kind.clone())
+        .collect();
+    for kind in [FindingKind::Password, FindingKind::GenericCredential] {
+        assert!(
+            sudoers_kinds.contains(&kind),
+            "a {kind:?} finding must reference /etc/sudoers, got: {sudoers_kinds:?}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -3345,24 +3345,19 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
 
     // Scan sudoers rules for secrets via generic pattern pass.
     // Commented rules (# prefix) still need redaction — a commented-out
-    // password is still a secret in the file.
+    // password is still a secret in the file. So a commented rule is
+    // scanned without its `#` and the prefix restored after. Scanning the
+    // whole rule first and the body only when that changed nothing lost
+    // a password beside a GitHub token, which is found on comment lines.
     if let Some(ref mut users) = snapshot.users_groups {
         for rule in &mut users.sudoers_rules {
-            let redacted = redact_string(rule);
-            if let Cow::Owned(ref new_val) = redacted {
-                let findings = scan_content(rule, "/etc/sudoers");
-                all_findings.extend(findings);
-                *rule = new_val.clone();
-            } else if let Some(body) = rule.strip_prefix('#') {
-                // Comment-line filter skipped this — retry on the body.
-                let body_trimmed = body.trim_start();
-                let prefix_len = rule.len() - body_trimmed.len();
-                let body_redacted = redact_string(body_trimmed);
-                if let Cow::Owned(ref new_body) = body_redacted {
-                    let findings = scan_content(body_trimmed, "/etc/sudoers");
-                    all_findings.extend(findings);
-                    *rule = format!("{}{}", &rule[..prefix_len], new_body);
-                }
+            let prefix_len = rule
+                .strip_prefix('#')
+                .map_or(0, |body| rule.len() - body.trim_start().len());
+            let (prefix, body) = rule.split_at(prefix_len);
+            if let Cow::Owned(new_body) = redact_string(body) {
+                all_findings.extend(scan_content(body, "/etc/sudoers"));
+                *rule = format!("{prefix}{new_body}");
             }
             // A command in a rule can take a URL with a credential.
             all_findings.extend(redact_url_credentials(rule, SUDOERS_PATH));
