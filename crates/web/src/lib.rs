@@ -74,21 +74,43 @@ async fn origin_guard(
     next.run(req).await
 }
 
+/// Most bytes of the refused Origin, and of the request path, that the
+/// refusal log line writes. A real origin is a scheme, a host and a port,
+/// far shorter; the cap keeps a client that sends one as long as the
+/// request head allows from writing that much to stderr per request.
+const REFUSAL_LOG_FIELD_BYTES: usize = 256;
+
 /// The server's log line for a write `origin_guard` refused. An operator
 /// who forwarded refine to another local port sees every change refused,
 /// so the line names the origin the browser sent and the one to open.
-/// The origin is written in `Debug` form, which escapes any byte that is
-/// not visible ASCII, so a hostile header cannot write terminal controls.
+/// The origin and the path are each cut at [`REFUSAL_LOG_FIELD_BYTES`]
+/// and escaped with `escape_ascii`, which escapes every byte that is not
+/// printable ASCII (a tab and a quote included), so a hostile header
+/// cannot write terminal controls or end its own quotes.
 fn origin_refusal_line(
     method: &Method,
     path: &str,
     origin: &HeaderValue,
     served_origin: &str,
 ) -> String {
+    let (path, path_cut) = log_field(path.as_bytes());
+    let (origin, origin_cut) = log_field(origin.as_bytes());
     format!(
-        "refused {method} {path}: Origin {origin:?} is not this server's origin; \
-         open the page at {served_origin}"
+        "refused {method} {path}{path_cut}: Origin \"{origin}\"{origin_cut} is not this \
+         server's origin; open the page at {served_origin}"
     )
+}
+
+/// `bytes` cut at [`REFUSAL_LOG_FIELD_BYTES`] and escaped, and the mark
+/// that follows it: empty, or what was cut, outside any quotes.
+fn log_field(bytes: &[u8]) -> (String, String) {
+    let shown = &bytes[..bytes.len().min(REFUSAL_LOG_FIELD_BYTES)];
+    let cut = if shown.len() < bytes.len() {
+        format!(" [cut at {} of {} bytes]", shown.len(), bytes.len())
+    } else {
+        String::new()
+    };
+    (shown.escape_ascii().to_string(), cut)
 }
 
 /// Hostnames a request may name. The server binds 127.0.0.1 only, so a
@@ -274,5 +296,49 @@ mod tests {
         let line = origin_refusal_line(&Method::POST, "/api/op", &hostile, "http://127.0.0.1:8642");
         assert!(line.is_ascii(), "{line:?}");
         assert!(line.contains("\\x9b"), "{line:?}");
+
+        // A header value can hold a horizontal tab, which is escaped too,
+        // as is a quote, so the value cannot end its own quotes early.
+        let tabbed = HeaderValue::from_bytes(b"http://x\t\"y").unwrap();
+        let line = origin_refusal_line(&Method::POST, "/api/op", &tabbed, "http://127.0.0.1:8642");
+        assert!(line.contains("Origin \"http://x\\t\\\"y\" is"), "{line:?}");
+    }
+
+    /// A client on the loopback can send an Origin and a path as long as
+    /// the request head allows. The line keeps the first
+    /// [`REFUSAL_LOG_FIELD_BYTES`] of each and says how long each was.
+    #[test]
+    fn origin_refusal_line_cuts_a_long_origin_and_path() {
+        let long_origin = format!("http://{}", "a".repeat(10_000));
+        let long_path = format!("/api/{}", "p".repeat(10_000));
+        let line = origin_refusal_line(
+            &Method::DELETE,
+            &long_path,
+            &HeaderValue::from_str(&long_origin).unwrap(),
+            "http://127.0.0.1:8642",
+        );
+        let origin_shown = &long_origin[..REFUSAL_LOG_FIELD_BYTES];
+        let path_shown = &long_path[..REFUSAL_LOG_FIELD_BYTES];
+        assert_eq!(
+            line,
+            format!(
+                "refused DELETE {path_shown} [cut at {REFUSAL_LOG_FIELD_BYTES} of 10005 bytes]: \
+                 Origin \"{origin_shown}\" [cut at {REFUSAL_LOG_FIELD_BYTES} of 10007 bytes] \
+                 is not this server's origin; open the page at http://127.0.0.1:8642"
+            )
+        );
+
+        // The cap counts the bytes the header holds, so escaping cannot
+        // stretch the line past four times it.
+        let wide = HeaderValue::from_bytes(&[0x9b; 10_000]).unwrap();
+        let line = origin_refusal_line(&Method::POST, "/api/op", &wide, "http://127.0.0.1:8642");
+        assert!(
+            line.len() < 4 * REFUSAL_LOG_FIELD_BYTES + 200,
+            "{}",
+            line.len()
+        );
+        assert!(line.contains(&format!(
+            "[cut at {REFUSAL_LOG_FIELD_BYTES} of 10000 bytes]"
+        )));
     }
 }
