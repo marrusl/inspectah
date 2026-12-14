@@ -24,15 +24,21 @@ export interface KernelArgumentEditorProps {
   /** The catalog sentence of the row's last refused edit or discard. */
   failure?: string;
   /**
+   * The draft of the row's edit or discard that is in flight or was
+   * refused, kept by the owner. An editor that mounts while it is set,
+   * after a section switch, opens on it.
+   */
+  keptDraft?: string;
+  /**
    * Send the typed `content` as an edit. Resolves true when the server
    * applied it, false when it refused it.
    */
   onApply: (content: string) => Promise<boolean>;
   /**
-   * Discard the typed value named by `hash`. Resolves true when the
-   * server applied it, false when it refused it.
+   * Discard the typed value named by `hash`, with `draft` in the field.
+   * Resolves true when the server applied it, false when it refused it.
    */
-  onDiscard: (hash: string) => Promise<boolean>;
+  onDiscard: (hash: string, draft: string) => Promise<boolean>;
   /** The operator closed the editor: a shown refusal is acknowledged. */
   onDismiss?: () => void;
 }
@@ -42,12 +48,13 @@ export function KernelArgumentEditor({
   selection,
   pending,
   failure,
+  keptDraft,
   onApply,
   onDiscard,
   onDismiss,
 }: KernelArgumentEditorProps) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(selection.text);
+  const [open, setOpen] = useState(keptDraft !== undefined);
+  const [draft, setDraft] = useState(keptDraft ?? selection.text);
   const openButton = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   // Where focus goes next. It moves only once the row's request has
@@ -57,10 +64,26 @@ export function KernelArgumentEditor({
   const failureId = useId();
 
   // The draft follows the selection: after an applied edit, a discard,
-  // an undo, a redo or a reset, it is the new selection's text.
+  // an undo, a redo or a reset, it is the new selection's text. Only a
+  // change does that, so a kept draft survives the mount.
+  const shownSelection = useRef(selection);
   useEffect(() => {
+    const shown = shownSelection.current;
+    if (shown.hash === selection.hash && shown.text === selection.text) return;
+    shownSelection.current = selection;
     setDraft(selection.text);
-  }, [selection.hash, selection.text]);
+  }, [selection]);
+
+  // An editor that mounted on a request still in flight, after a section
+  // switch, did not send it, so no answer reaches `settle`. It learns the
+  // outcome when the row is released: kept open on a refusal, closed when
+  // applied. Focus stays where the operator has it.
+  const adoptedRequest = useRef(pending && keptDraft !== undefined);
+  useEffect(() => {
+    if (!adoptedRequest.current || pending) return;
+    adoptedRequest.current = false;
+    if (failure === undefined) setOpen(false);
+  }, [pending, failure]);
 
   useEffect(() => {
     if (focusTarget === null || pending) return;
@@ -93,7 +116,7 @@ export function KernelArgumentEditor({
 
   const discard = () => {
     if (pending) return;
-    void onDiscard(selection.hash).then(settle);
+    void onDiscard(selection.hash, draft).then(settle);
   };
 
   if (!open) {

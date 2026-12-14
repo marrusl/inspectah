@@ -76,7 +76,13 @@ runGuarded(key, () =>
   and the card shows it on return. The generated timer toggle does the
   same by generated name, and `ContextItem` shows the failure in the
   row's live region. `onMutationError` is not a substitute: in
-  `MainContent` it only logs.
+  `MainContent` it only logs. A failure shown in a form keeps the input
+  it refused as well: `useKernelArgumentControls` keeps a kernel argument
+  edit's or discard's draft while it is in flight and with its refusal,
+  and `KernelArgumentEditor` mounts open on that draft. Coming back while
+  the request is still in flight then finds the editor open and disabled,
+  its live region already in the page, so the refusal that lands later is
+  announced.
 - **A kept failure ends with the record it was about.** Kept with a
   long-lived owner, a failure outlives the item too, unless something
   ends it. `useItemFailures` gives each item a lifetime: `clearAll` ends

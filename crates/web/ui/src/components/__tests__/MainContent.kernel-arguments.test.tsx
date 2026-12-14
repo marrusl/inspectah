@@ -213,6 +213,131 @@ describe("single-host kernel argument rows", () => {
     expect(screen.getByRole("checkbox", { name: "Include nosmt" })).toBeEnabled();
   });
 
+  describe("an edit or discard answered while the operator is away", () => {
+    const NAMES_DIFFER = "Type only hugepages, once or more, as a kernel command line writes it.";
+    const DISCARD_REFUSED = catalogSentence({
+      kind: "kernel_argument_discard_unwritable",
+      name: "hugepages",
+      value: "hugepages=4 hugepages=1500",
+    });
+    const flows = [
+      {
+        kind: "edit",
+        draft: "nosmt",
+        refusal: () => refused("kernel_argument_names_differ", "hugepages", { name: "hugepages" }),
+        sentence: NAMES_DIFFER,
+        start: async () => {
+          await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+          const field = screen.getByRole("textbox", { name: "New hugepages value" });
+          await userEvent.clear(field);
+          await userEvent.type(field, "nosmt{Enter}");
+        },
+      },
+      {
+        kind: "discard",
+        // A refused discard leaves the typed value selected and in the field.
+        draft: "hugepages=8 hugepages=1500",
+        refusal: () =>
+          refused("kernel_argument_discard_unwritable", "hugepages", {
+            name: "hugepages",
+            value: "hugepages=4 hugepages=1500",
+          }),
+        sentence: DISCARD_REFUSED,
+        start: async () => {
+          await userEvent.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+          await userEvent.click(
+            screen.getByRole("button", { name: "Discard typed hugepages value" }),
+          );
+        },
+      },
+    ] as const;
+
+    const field = () =>
+      screen.getByRole("textbox", { name: "New hugepages value" }) as HTMLInputElement;
+    const described = () =>
+      document.getElementById(field().getAttribute("aria-describedby") ?? "")!;
+
+    for (const flow of flows) {
+      it(`shows a refused ${flow.kind} that landed while away, the editor open on its draft`, async () => {
+        const held = hold();
+        const props = baseProps();
+        const { rerender } = render(<MainContent {...props} />);
+        await flow.start();
+        rerender(<MainContent {...props} activeSection="containers" />);
+        await act(async () => held.fail(flow.refusal()));
+        rerender(<MainContent {...props} />);
+
+        expect(field().value).toBe(flow.draft);
+        expect(field()).toBeEnabled();
+        expect(field().getAttribute("aria-invalid")).toBe("true");
+        expect(within(described()).getByText(flow.sentence)).toBeInTheDocument();
+      });
+
+      it(`${flow.kind}: keeps the request in flight open on return, then announces its refusal`, async () => {
+        const held = hold();
+        const props = baseProps();
+        const { rerender } = render(<MainContent {...props} />);
+        await flow.start();
+        rerender(<MainContent {...props} activeSection="containers" />);
+        rerender(<MainContent {...props} />);
+
+        // The editor is open on the draft that was sent, disabled until the
+        // answer, and its live region is already in the page.
+        expect(field().value).toBe(flow.draft);
+        expect(field()).toBeDisabled();
+        const region = described();
+        expect(region.getAttribute("aria-live")).toBe("polite");
+        expect(region.textContent).toBe("");
+
+        await act(async () => held.fail(flow.refusal()));
+        expect(field()).toBeEnabled();
+        expect(field().value).toBe(flow.draft);
+        expect(field().getAttribute("aria-invalid")).toBe("true");
+        expect(described()).toBe(region);
+        expect(within(region).getByText(flow.sentence)).toBeInTheDocument();
+      });
+    }
+
+    it("closes for good once the operator cancels a kept refusal", async () => {
+      const held = hold();
+      const props = baseProps();
+      const { rerender } = render(<MainContent {...props} />);
+      await flows[0].start();
+      rerender(<MainContent {...props} activeSection="containers" />);
+      await act(async () => held.fail(flows[0].refusal()));
+      rerender(<MainContent {...props} />);
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      rerender(<MainContent {...props} activeSection="containers" />);
+      rerender(<MainContent {...props} />);
+      expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Edit hugepages value" })).toBeEnabled();
+    });
+
+    it("closes once an edit still in flight on return is applied", async () => {
+      const held = hold();
+      const props = baseProps();
+      const { rerender } = render(<MainContent {...props} />);
+      await flows[0].start();
+      rerender(<MainContent {...props} activeSection="containers" />);
+      rerender(<MainContent {...props} />);
+      expect(field()).toBeDisabled();
+      await act(async () => held.succeed(recorded()));
+      expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Edit hugepages value" })).toBeEnabled();
+    });
+
+    it("comes back closed after an applied edit", async () => {
+      const held = hold();
+      const props = baseProps();
+      const { rerender } = render(<MainContent {...props} />);
+      await flows[0].start();
+      rerender(<MainContent {...props} activeSection="containers" />);
+      await act(async () => held.succeed(recorded()));
+      rerender(<MainContent {...props} />);
+      expect(screen.queryByRole("textbox", { name: "New hugepages value" })).toBeNull();
+    });
+  });
+
   it("keeps the guard across a section switch while a request is in flight", async () => {
     const held = hold();
     const props = baseProps();

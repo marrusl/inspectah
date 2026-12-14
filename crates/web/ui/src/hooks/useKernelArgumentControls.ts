@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { KernelArgumentDto, RefinementOp, ViewResponse } from "../api/types";
 import { applyOp } from "../api/client";
 import { usePendingGuard } from "./usePendingGuard";
@@ -17,12 +17,21 @@ export interface KernelArgumentControls {
   includeFailure: (name: string) => string | undefined;
   /** The row's last refused edit or discard, as its editor shows it. */
   editFailure: (name: string) => string | undefined;
+  /**
+   * The draft of the row's edit or discard that is in flight or was
+   * refused. Kept here, so an editor that mounts again after a section
+   * switch opens on it rather than on the selection.
+   */
+  keptDraft: (name: string) => string | undefined;
   /** Include or exclude the row. */
   setInclude: (name: string, include: boolean) => void;
   /** Type `content` as the row's value; resolves true when applied. */
   applyEdit: (name: string, content: string) => Promise<boolean>;
-  /** Discard the row's typed value `hash`; resolves true when applied. */
-  discard: (name: string, hash: string) => Promise<boolean>;
+  /**
+   * Discard the row's typed value `hash`, with `draft` in the editor;
+   * resolves true when applied.
+   */
+  discard: (name: string, hash: string, draft: string) => Promise<boolean>;
   /** The operator closed the editor: its shown refusal is acknowledged. */
   dismissEditFailure: (name: string) => void;
 }
@@ -47,6 +56,12 @@ export function kernelArgumentGuardKey(name: string): string {
   return JSON.stringify(["kernel-argument", name]);
 }
 
+/** A refused edit or discard: the catalog sentence and the draft it refused. */
+interface EditRefusal {
+  message: string;
+  draft: string;
+}
+
 function asError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err));
 }
@@ -67,7 +82,19 @@ export function useKernelArgumentControls({
 }: KernelArgumentControlsOptions): KernelArgumentControls {
   const { pendingKeys, runGuarded } = usePendingGuard();
   const includeFailures = useItemFailures<string>();
-  const editFailures = useItemFailures<string>();
+  const editFailures = useItemFailures<EditRefusal>();
+  // The draft of each row's edit or discard in flight, by name.
+  const [sentDrafts, setSentDrafts] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const setSentDraft = useCallback((name: string, draft: string | undefined) => {
+    setSentDrafts((prev) => {
+      const next = new Map(prev);
+      if (draft === undefined) next.delete(name);
+      else next.set(name, draft);
+      return next;
+    });
+  }, []);
   const {
     begin: beginInclude,
     clearAll: clearIncludeFailures,
@@ -119,12 +146,13 @@ export function useKernelArgumentControls({
   // false when it refused it or another request for the row was in
   // flight. A refusal is kept for the row's editor.
   const sendValueOp = useCallback(
-    (name: string, op: RefinementOp): Promise<boolean> =>
+    (name: string, op: RefinementOp, draft: string): Promise<boolean> =>
       new Promise<boolean>((resolve) => {
         let sent = false;
         runGuarded(kernelArgumentGuardKey(name), () => {
           sent = true;
           const record = beginEdit(name);
+          setSentDraft(name, draft);
           return applyOp(op)
             .then((view) => {
               onViewUpdate(view);
@@ -132,35 +160,44 @@ export function useKernelArgumentControls({
             })
             .catch((err) => {
               const error = asError(err);
-              record(error.message);
+              record({ message: error.message, draft });
               onMutationError(error);
               resolve(false);
-            });
+            })
+            .finally(() => setSentDraft(name, undefined));
         });
         if (!sent) resolve(false);
       }),
-    [runGuarded, beginEdit, onViewUpdate, onMutationError],
+    [runGuarded, beginEdit, setSentDraft, onViewUpdate, onMutationError],
   );
 
   const applyEdit = useCallback(
     (name: string, content: string) =>
-      sendValueOp(name, {
-        op: "EditVariant",
-        target: {
-          item_id: { kind: "KernelArgument", key: { name } },
-          content,
-          based_on: null,
+      sendValueOp(
+        name,
+        {
+          op: "EditVariant",
+          target: {
+            item_id: { kind: "KernelArgument", key: { name } },
+            content,
+            based_on: null,
+          },
         },
-      }),
+        content,
+      ),
     [sendValueOp],
   );
 
   const discard = useCallback(
-    (name: string, hash: string) =>
-      sendValueOp(name, {
-        op: "DiscardVariant",
-        target: { item_id: { kind: "KernelArgument", key: { name } }, variant: hash },
-      }),
+    (name: string, hash: string, draft: string) =>
+      sendValueOp(
+        name,
+        {
+          op: "DiscardVariant",
+          target: { item_id: { kind: "KernelArgument", key: { name } }, variant: hash },
+        },
+        draft,
+      ),
     [sendValueOp],
   );
 
@@ -168,7 +205,9 @@ export function useKernelArgumentControls({
     () => ({
       isPending: (name: string) => pendingKeys.has(kernelArgumentGuardKey(name)),
       includeFailure: (name: string) => includeFailures.failures.get(name),
-      editFailure: (name: string) => editFailures.failures.get(name),
+      editFailure: (name: string) => editFailures.failures.get(name)?.message,
+      keptDraft: (name: string) =>
+        sentDrafts.get(name) ?? editFailures.failures.get(name)?.draft,
       setInclude,
       applyEdit,
       discard,
@@ -178,6 +217,7 @@ export function useKernelArgumentControls({
       pendingKeys,
       includeFailures.failures,
       editFailures.failures,
+      sentDrafts,
       setInclude,
       applyEdit,
       discard,

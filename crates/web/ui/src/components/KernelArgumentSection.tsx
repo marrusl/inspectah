@@ -61,8 +61,9 @@ export function KernelArgumentSection({ rows, controls }: KernelArgumentSectionP
                 selection={row.selected}
                 pending={pending}
                 failure={controls.editFailure(row.name)}
+                keptDraft={controls.keptDraft(row.name)}
                 onApply={(content) => controls.applyEdit(row.name, content)}
-                onDiscard={(hash) => controls.discard(row.name, hash)}
+                onDiscard={(hash, draft) => controls.discard(row.name, hash, draft)}
                 onDismiss={() => controls.dismissEditFailure(row.name)}
               />
             </div>
