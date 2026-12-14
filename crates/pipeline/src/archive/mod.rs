@@ -214,12 +214,24 @@ impl ArchiveError {
 /// `error` and each of its causes, joined with `: `, as one line: how a
 /// caller that shows an archive error as text, not through `anyhow`,
 /// prints it.
+///
+/// A cause can name a member as the tar header holds it (the `tar`
+/// crate's "when getting mode for ..."), so each cause's control
+/// characters are escaped as [`member_name`] escapes them. Only control
+/// characters are: a label already escaped holds none, and its
+/// backslashes are not escaped again.
 pub fn error_text(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut cause = error.source();
     while let Some(e) = cause {
         text.push_str(": ");
-        text.push_str(&e.to_string());
+        for c in e.to_string().chars() {
+            if c.is_control() {
+                text.extend(c.escape_debug());
+            } else {
+                text.push(c);
+            }
+        }
         cause = e.source();
     }
     text

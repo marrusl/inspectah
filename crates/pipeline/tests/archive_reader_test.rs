@@ -1325,6 +1325,57 @@ fn error_text_escapes_member_names() {
     );
 }
 
+/// A malformed numeric header field's cause names the member as the tar
+/// header holds it, so `error_text` escapes the control characters in each
+/// cause, keeping its one line, and leaves escaped labels as they are.
+/// Review finding: a newline and ESC in such a member's name reached
+/// refine's CLI error raw.
+#[test]
+fn error_text_escapes_malformed_header_causes() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "T/config/a\nb\x1bc";
+    // Each numeric field the reader parses, holding text that is no number.
+    for field in ["mode", "size"] {
+        let (mut header, data) = raw_header(name, &K::File(Vec::new()));
+        let old = header.as_old_mut();
+        let bytes = if field == "mode" {
+            &mut old.mode[..]
+        } else {
+            &mut old.size[..]
+        };
+        bytes.fill(0);
+        bytes[..3].copy_from_slice(b"zz\x07");
+        header.set_cksum();
+        let mut tar = tar_bytes(rows(&[
+            ("T/", K::Dir),
+            ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+        ]));
+        // Before the end-of-archive blocks, with the bytes as crafted:
+        // the builder would reparse the size field.
+        let end = tar.len() - 1024;
+        let mut member = header.as_bytes().to_vec();
+        member.extend_from_slice(&data);
+        tar.splice(end..end, member);
+        let tarball = write(dir.path(), "scan-web01.tar.gz", &gzip(&tar));
+        let err = refusal(&tarball, &BIG);
+        assert!(
+            matches!(err, ArchiveError::Malformed { .. }),
+            "{field}: {err:?}"
+        );
+        let text = inspectah_pipeline::archive::error_text(&err);
+        assert!(
+            !text.chars().any(char::is_control),
+            "{field}: a control character in {text:?}"
+        );
+        assert!(text.contains("a\\nb\\u{1b}c"), "{field}: {text}");
+        assert!(!text.contains("\\\\"), "{field}: escaped twice: {text}");
+        assert!(
+            text.starts_with("scan-web01.tar.gz is not a readable gzip-compressed tar archive: "),
+            "{field}: {text}"
+        );
+    }
+}
+
 /// A filesystem or decoder failure keeps its cause as the error's
 /// `source`, so a library caller can reach the `io::Error` beneath it.
 /// Review finding: `Error::source` returned nothing for every variant.
