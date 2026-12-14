@@ -4,23 +4,28 @@
 //! tarball is a preflight failure naming the member and the rule, before
 //! any podman command is built.
 //!
-//! The dry runs need `podman` on `PATH`, since a build looks it up before
-//! it extracts; without one they say so and check only the extraction.
+//! The dry runs and `--keep-context` runs go through the binary with a
+//! stand-in `podman` first on `PATH`, since a build looks podman up before
+//! it extracts, so they run on every machine. `HOME` and `XDG_CACHE_HOME`
+//! point into each test's own [`StagingDir`], so a kept context never
+//! lands in the user's cache, and the whole tree, read-only directories
+//! included, is removed when the test ends, passing or failing.
 
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use crate::fake_podman::fake_podman;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
 use inspectah_pipeline::archive::ArchiveLimits;
-use inspectah_pipeline::build::{
-    BuildConfig, BuildOutcome, BuildReport, extract_context, plan_and_execute,
-};
+use inspectah_pipeline::build::extract_context;
 use inspectah_pipeline::render::links_tar::{UNMANAGED_LINKS_LIST, UNMANAGED_LINKS_TAR};
-use inspectah_pipeline::staging::{StagingDir, remove_tree};
+use inspectah_pipeline::staging::StagingDir;
 
 /// The text the reader refuses a link outside `base-links/` with.
 const LINK_RULE: &str = "links are only accepted under base-links/";
@@ -86,46 +91,100 @@ fn crafted(dir: &Path, name: &str, extra: &[(&str, K)]) -> PathBuf {
     path
 }
 
-fn podman_present() -> bool {
-    std::process::Command::new("which")
-        .arg("podman")
+/// The stdout line a dry run prints before its podman command.
+const DRY_RUN_PREFIX: &str = "Dry run, would execute:\n";
+
+/// The stderr prefix of a preflight failure.
+const PREFLIGHT_PREFIX: &str = "error: preflight check failed: ";
+
+/// The stderr line that names a kept build context.
+const KEPT_PREFIX: &str = "Build context kept at ";
+
+/// The stand-in `podman`: a dry run only looks it up, so it is never run.
+const NEVER_RUN: &str = "#!/bin/sh\nexit 99\n";
+
+/// The test's own directory, removed with every read-only directory
+/// below it when the test ends, however it ends.
+fn test_root() -> StagingDir {
+    StagingDir::new().expect("the test directory is made")
+}
+
+/// `HOME` for a run below `root`, holding the cache a kept context goes in.
+fn home(root: &Path) -> PathBuf {
+    root.join("home")
+}
+
+/// The directory a kept context goes in below `root`'s `HOME`: the
+/// `dirs` crate's cache directory, then `inspectah/builds`.
+fn builds_dir(root: &Path) -> PathBuf {
+    let cache = if cfg!(target_os = "macos") {
+        home(root).join("Library/Caches")
+    } else {
+        home(root).join(".cache")
+    };
+    cache.join("inspectah/builds")
+}
+
+/// `inspectah build --dry-run <tarball> <extra>` run with the stand-in
+/// podman first on `PATH` and `HOME` below `root`. With `occupy`, the run
+/// first fills `build-<its pid>` in the builds directory: `sh` makes it
+/// with its own pid and `exec`s the binary, which keeps that pid.
+fn run_build(root: &Path, tarball: &Path, extra: &[&str], occupy: bool) -> Output {
+    let bin = fake_podman(root, NEVER_RUN);
+    let home = home(root);
+    std::fs::create_dir_all(&home).expect("create HOME");
+    let script = if occupy {
+        "mkdir -p \"$1/build-$$\" && : > \"$1/build-$$/occupied\" && shift && exec \"$@\""
+    } else {
+        "shift && exec \"$@\""
+    };
+    Command::new("/bin/sh")
+        .args(["-c", script, "sh"])
+        .arg(builds_dir(root))
+        .arg(env!("CARGO_BIN_EXE_inspectah"))
+        .arg("build")
+        .arg(tarball)
+        .args(["--tag", "img:v1", "--dry-run"])
+        .args(extra)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", &home)
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .stdin(Stdio::null())
         .output()
-        .is_ok_and(|o| o.status.success())
+        .expect("inspectah build runs")
 }
 
-fn dry_run(tarball: &Path, keep_context: bool) -> BuildReport {
-    plan_and_execute(&BuildConfig {
-        tarball: tarball.to_path_buf(),
-        tag: "img:v1".into(),
-        dry_run: true,
-        keep_context,
-        podman_args: vec![],
-    })
+/// The dry run's podman command. A run that does not succeed fails here.
+fn dry_run_command(tarball: &Path) -> String {
+    let root = test_root();
+    let output = run_build(root.path(), tarball, &[], false);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    stdout
+        .split_once(DRY_RUN_PREFIX)
+        .unwrap_or_else(|| panic!("no dry-run command:\n{stdout}"))
+        .1
+        .trim_end()
+        .to_owned()
 }
 
-/// The dry run's podman command, `None` without podman on `PATH`.
-fn dry_run_command(tarball: &Path) -> Option<String> {
-    if !podman_present() {
-        eprintln!("no podman on PATH: the dry run is not checked");
-        return None;
-    }
-    match dry_run(tarball, false).outcome.expect("an outcome") {
-        BuildOutcome::DryRun { command } => Some(command),
-        other => panic!("expected a dry run, got {other:?}"),
-    }
+/// The preflight reason in `output`'s stderr. A run that succeeds, or
+/// fails any other way, fails here.
+fn preflight_reason(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    stderr
+        .lines()
+        .find_map(|l| l.strip_prefix(PREFLIGHT_PREFIX))
+        .unwrap_or_else(|| panic!("no preflight failure:\n{stderr}"))
+        .to_owned()
 }
 
-/// The preflight reason a dry run refuses `tarball` with, `None` without
-/// podman on `PATH`. A dry run that builds a command fails here.
-fn dry_run_refusal(tarball: &Path) -> Option<String> {
-    if !podman_present() {
-        eprintln!("no podman on PATH: the dry run is not checked");
-        return None;
-    }
-    match dry_run(tarball, false).outcome.expect("an outcome") {
-        BuildOutcome::PreflightFailed { reason } => Some(reason),
-        other => panic!("expected a preflight failure, got {other:?}"),
-    }
+/// The preflight reason a dry run refuses `tarball` with.
+fn dry_run_refusal(tarball: &Path) -> String {
+    let root = test_root();
+    preflight_reason(&run_build(root.path(), tarball, &[], false))
 }
 
 /// `tarball` extracted as a build extracts it.
@@ -216,7 +275,7 @@ fn carrying_scan_tarball(dir: &Path) -> PathBuf {
 /// members, and the dry run builds from the extracted directory.
 #[test]
 fn build_extracts_the_links_files() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_root();
     let tarball = carrying_scan_tarball(dir.path());
     let members = regular_members(&tarball);
     let context = extracted(&tarball).expect("the scan tarball extracts");
@@ -234,17 +293,16 @@ fn build_extracts_the_links_files() {
         String::from_utf8_lossy(&members[UNMANAGED_LINKS_LIST]),
         "/opt/myapp/bin/run -> ../lib/run\n/opt/myapp/lib -> /usr/lib64/myapp\n"
     );
-    if let Some(command) = dry_run_command(&tarball) {
-        assert!(!command.starts_with("cd "), "{command}");
-        assert!(command.ends_with("-f Containerfile ."), "{command}");
-    }
+    let command = dry_run_command(&tarball);
+    assert!(!command.starts_with("cd "), "{command}");
+    assert!(command.ends_with("-f Containerfile ."), "{command}");
 }
 
 /// The driftify links and an escaping relative link under `base-links/`
 /// extract as inert links with their targets.
 #[test]
 fn build_accepts_base_links_links() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_root();
     let links = [
         (
             "T/base-links/usr/local/bin/pm2",
@@ -264,14 +322,15 @@ fn build_accepts_base_links_links() {
             "{rel}"
         );
     }
-    dry_run_command(&tarball);
+    let command = dry_run_command(&tarball);
+    assert!(command.ends_with("-f Containerfile ."), "{command}");
 }
 
 /// A link under `unmanaged/`, as a tarball written before the links
 /// archive holds, is refused naming the member and the rule.
 #[test]
 fn build_refuses_an_unmanaged_link() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_root();
     let member = "unmanaged/opt/myapp/lib";
     let tarball = crafted(
         dir.path(),
@@ -279,8 +338,7 @@ fn build_refuses_an_unmanaged_link() {
         &[("T/unmanaged/opt/myapp/lib", K::Link("/usr/lib64/myapp"))],
     );
     let refusal = extracted(&tarball).err().expect("refused");
-    let mut reasons = vec![refusal];
-    reasons.extend(dry_run_refusal(&tarball));
+    let reasons = [refusal, dry_run_refusal(&tarball)];
     for reason in reasons {
         assert!(reason.contains(member), "{reason}");
         assert!(reason.contains(LINK_RULE), "{reason}");
@@ -291,7 +349,7 @@ fn build_refuses_an_unmanaged_link() {
 /// `..` inside one component is an ordinary name.
 #[test]
 fn build_accepts_dotdot_in_a_name() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_root();
     let tarball = crafted(
         dir.path(),
         "dotdot",
@@ -299,17 +357,17 @@ fn build_accepts_dotdot_in_a_name() {
     );
     let context = extracted(&tarball).expect("a foo..bar name extracts");
     assert!(context.path().join("config/etc/foo..bar").is_file());
-    dry_run_command(&tarball);
+    let command = dry_run_command(&tarball);
+    assert!(command.ends_with("-f Containerfile ."), "{command}");
 }
 
 /// A GNU sparse member is refused, not written as a regular file.
 #[test]
 fn build_refuses_sparse() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_root();
     let tarball = crafted(dir.path(), "sparse", &[("T/config/etc/sparse", K::Sparse)]);
     let refusal = extracted(&tarball).err().expect("refused");
-    let mut reasons = vec![refusal];
-    reasons.extend(dry_run_refusal(&tarball));
+    let reasons = [refusal, dry_run_refusal(&tarball)];
     for reason in reasons {
         assert!(reason.contains("config/etc/sparse"), "{reason}");
         assert!(reason.contains("sparse file"), "{reason}");
@@ -320,7 +378,7 @@ fn build_refuses_sparse() {
 /// command is built, so no `-v` mount reads through it.
 #[test]
 fn subscription_link_is_refused_before_podman() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_root();
     let tarball = crafted(
         dir.path(),
         "subscription-link",
@@ -330,8 +388,7 @@ fn subscription_link_is_refused_before_podman() {
         ],
     );
     let refusal = extracted(&tarball).err().expect("refused");
-    let mut reasons = vec![refusal];
-    reasons.extend(dry_run_refusal(&tarball));
+    let reasons = [refusal, dry_run_refusal(&tarball)];
     for reason in reasons {
         assert!(reason.contains("subscription/entitlement"), "{reason}");
         assert!(reason.contains(LINK_RULE), "{reason}");
@@ -349,33 +406,36 @@ fn names_in(dir: &Path) -> std::collections::BTreeSet<String> {
         .unwrap_or_default()
 }
 
+/// The kept-context receipt in `output`'s stderr, if any.
+fn kept_receipt(output: &Output) -> Option<PathBuf> {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .find_map(|l| l.strip_prefix(KEPT_PREFIX))
+        .map(PathBuf::from)
+}
+
 /// `--keep-context` extracts into staging beside the kept directory and
 /// renames it to `build-<pid>`: the kept directory holds the tree, the
 /// links files included, and no staging directory is left beside it. A
 /// `build-<pid>` that already holds something fails with the preflight
-/// message and keeps nothing.
+/// message, keeps nothing and gains nothing. A tarball refused after a
+/// regular member was written leaves neither a kept context nor staging.
+/// Review finding: the test skipped without podman, and passed against a
+/// flow that left a partly written context when a later member was
+/// refused.
 #[test]
 fn keep_context_extracts_through_staging() {
-    if !podman_present() {
-        eprintln!("skipped: a build looks podman up before it extracts");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let tarball = carrying_scan_tarball(dir.path());
-    let builds = dirs::cache_dir()
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("inspectah/builds");
-    let kept = builds.join(format!("build-{}", std::process::id()));
-    remove_tree(&kept).unwrap();
-    let before = names_in(&builds);
+    let root = test_root();
+    let builds = builds_dir(root.path());
+    let tarball = carrying_scan_tarball(root.path());
 
-    let report = dry_run(&tarball, true);
-    assert!(
-        matches!(report.outcome, Ok(BuildOutcome::DryRun { .. })),
-        "{:?}",
-        report.outcome
-    );
-    assert_eq!(report.kept_context.as_deref(), Some(kept.as_path()));
+    let output = run_build(root.path(), &tarball, &["--keep-context"], false);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let kept = kept_receipt(&output).unwrap_or_else(|| panic!("no receipt:\n{stderr}"));
+    assert_eq!(kept.parent(), Some(builds.as_path()), "{stderr}");
+    let kept_name = kept.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(kept_name.starts_with("build-"), "{kept_name}");
     let members = regular_members(&tarball);
     for name in ["Containerfile", UNMANAGED_LINKS_TAR, UNMANAGED_LINKS_LIST] {
         assert_eq!(
@@ -384,30 +444,59 @@ fn keep_context_extracts_through_staging() {
             "{name}"
         );
     }
-    let mut want = before.clone();
-    want.insert(format!("build-{}", std::process::id()));
-    assert_eq!(names_in(&builds), want, "only the kept directory is new");
+    let mut want = std::collections::BTreeSet::from([kept_name]);
+    assert_eq!(names_in(&builds), want, "only the kept directory is made");
 
-    let report = dry_run(&tarball, true);
-    assert_eq!(report.kept_context, None, "the directory was there before");
-    match report.outcome.expect("an outcome") {
-        BuildOutcome::PreflightFailed { reason } => {
-            assert!(
-                reason.contains("already exists and is non-empty"),
-                "{reason}"
-            );
-            assert!(reason.contains(&kept.display().to_string()), "{reason}");
-        }
-        other => panic!("expected a preflight failure, got {other:?}"),
-    }
-    assert_eq!(names_in(&builds), want, "no staging directory is left");
-    remove_tree(&kept).unwrap();
+    let output = run_build(root.path(), &tarball, &["--keep-context"], true);
+    let reason = preflight_reason(&output);
+    assert_eq!(
+        kept_receipt(&output),
+        None,
+        "the directory was there before"
+    );
+    assert!(
+        reason.contains("already exists and is non-empty"),
+        "{reason}"
+    );
+    let names = names_in(&builds);
+    let occupied: Vec<&String> = names.difference(&want).collect();
+    assert_eq!(
+        occupied.len(),
+        1,
+        "only the occupied directory is new: {names:?}"
+    );
+    let occupied = builds.join(occupied[0]);
+    assert!(reason.contains(&occupied.display().to_string()), "{reason}");
+    assert_eq!(
+        names_in(&occupied),
+        std::collections::BTreeSet::from(["occupied".to_owned()]),
+        "nothing is written into it"
+    );
+    want = names;
+
+    let refused = crafted(
+        root.path(),
+        "refused-late",
+        &[
+            ("T/config/etc/a.conf", K::File(b"x")),
+            ("T/unmanaged/opt/myapp/lib", K::Link("/usr/lib64/myapp")),
+        ],
+    );
+    let output = run_build(root.path(), &refused, &["--keep-context"], false);
+    let reason = preflight_reason(&output);
+    assert!(reason.contains(LINK_RULE), "{reason}");
+    assert_eq!(kept_receipt(&output), None, "nothing is kept");
+    assert_eq!(
+        names_in(&builds),
+        want,
+        "neither a kept context nor staging is left"
+    );
 }
 
 /// Whether this process writes into a directory it has no write bit on,
 /// as root does: a `0555` directory does not stop it.
 fn writes_into_read_only_directories() -> bool {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_root();
     let probe = dir.path().join("probe");
     std::fs::create_dir(&probe).unwrap();
     std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -425,7 +514,7 @@ fn read_only_directories_receive_their_files_and_keep_their_modes() {
         eprintln!("skipped: running with root's access, a 0555 directory is writable");
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_root();
     let tarball = crafted(
         dir.path(),
         "read-only",
