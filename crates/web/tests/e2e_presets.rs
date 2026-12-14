@@ -257,6 +257,39 @@ pub fn single_host() -> InspectionSnapshot {
     snap
 }
 
+/// The kernel command line of the `view-kernel-arguments` preset: the
+/// bootloader's names, which have no row, the interleaved huge-page line,
+/// a bare flag, a long `isolcpus` list and a value no spelling can write.
+pub const KERNEL_ARGUMENTS_CMDLINE: &str = "BOOT_IMAGE=/vmlinuz root=/dev/mapper/rhel-root ro quiet \
+     hugepagesz=1G hugepages=4 hugepagesz=2M hugepages=1500 nosmt \
+     isolcpus=managed_irq,domain,2-3,6-7,10-11,14-15,18-19,22-23,26-27,30-31,34-35,38-39,42-43,46-47,50-51,54-55,58-59,62-63 \
+     opt=a\"b";
+
+/// The `isolcpus` value the preset holds as typed in refine.
+pub const KERNEL_ARGUMENTS_TYPED_ISOLCPUS: &str = "managed_irq,domain,1-3,5-7,9-11,13-15,17-19,21-23,25-27,29-31,33-35,37-39,41-43,45-47,49-51,53-55,57-59,61-63";
+
+/// The `view-kernel-arguments` preset: the single host with operator
+/// kernel arguments, `isolcpus` holding a typed value beside the host's,
+/// as a refined export holds it.
+pub fn kernel_arguments() -> InspectionSnapshot {
+    use inspectah_core::types::kernelboot::{ArgumentSelection, KernelBootSection};
+    let mut snap = single_host();
+    let mut kernel: KernelBootSection = crate::kernel_rows_support::kernel_with_rows(
+        "test-host-01.example.com",
+        KERNEL_ARGUMENTS_CMDLINE,
+    );
+    let isolcpus = kernel
+        .argument_tallies
+        .iter_mut()
+        .find(|t| t.name == "isolcpus")
+        .expect("an isolcpus row");
+    isolcpus.selected =
+        ArgumentSelection::Typed(vec![Some(KERNEL_ARGUMENTS_TYPED_ISOLCPUS.to_owned())]);
+    isolcpus.disposition = isolcpus.disposition.with_edit(true);
+    snap.kernel_boot = Some(kernel);
+    snap
+}
+
 /// The `view-with-groups` preset: the single host with a renderable
 /// "Web Server" group whose members are httpd and mod_ssl, an optional
 /// member installed, and one ungrouped package.

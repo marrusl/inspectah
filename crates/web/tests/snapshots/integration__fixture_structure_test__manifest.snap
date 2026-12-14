@@ -62,6 +62,13 @@ expression: value
       "category": "wrapper",
       "schema": "OpResponse"
     },
+    "post-responses/op/kernel-argument-edit.json": {
+      "category": "wrapper",
+      "schema": "OpResponse"
+    },
+    "post-responses/op/kernel-argument-refused.json": {
+      "category": "error-envelope"
+    },
     "post-responses/op/machine-state-include.json": {
       "category": "wrapper",
       "schema": "OpResponse"
@@ -135,6 +142,22 @@ expression: value
       "schema": "ViewResponse"
     },
     "sequences/group-ungroup/01-after-ungroup.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/kernel-arguments/01-after-exclude.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/kernel-arguments/02-after-edit.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/kernel-arguments/03-after-discard.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/kernel-arguments/04-after-undo.json": {
       "category": "body",
       "schema": "ViewResponse"
     },
@@ -269,6 +292,10 @@ expression: value
     "single-host/user-preview.json": {
       "category": "body",
       "schema": "UserPreviewResponse"
+    },
+    "single-host/view-kernel-arguments.json": {
+      "category": "body",
+      "schema": "ViewResponse"
     },
     "single-host/view-units-kitchen-sink.json": {
       "category": "body",

@@ -50,9 +50,10 @@ export function KernelArgumentEditor({
   const [draft, setDraft] = useState(selection.text);
   const openButton = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  // Whether the editor has been open, so closing it returns focus to the
-  // button, and the first render does not take focus.
-  const wasOpen = useRef(false);
+  // Where focus goes next. It moves only once the row's request has
+  // settled: a disabled control cannot take it, and the owner's guard
+  // releases the row after the answer is handled.
+  const [focusTarget, setFocusTarget] = useState<"field" | "button" | null>(null);
   const failureId = useId();
 
   // The draft follows the selection: after an applied edit, a discard,
@@ -62,25 +63,26 @@ export function KernelArgumentEditor({
   }, [selection.hash, selection.text]);
 
   useEffect(() => {
-    if (open) {
-      field.current?.focus();
-    } else if (wasOpen.current) {
-      openButton.current?.focus();
-    }
-    wasOpen.current = open;
-  }, [open]);
+    if (focusTarget === null || pending) return;
+    const target = focusTarget === "field" ? field.current : openButton.current;
+    if (!target) return;
+    target.focus();
+    setFocusTarget(null);
+  }, [focusTarget, pending, open]);
 
   const close = () => {
     setOpen(false);
+    setFocusTarget("button");
     onDismiss?.();
   };
 
   const settle = (applied: boolean) => {
     if (applied) {
       setOpen(false);
+      setFocusTarget("button");
     } else {
       // A refusal keeps the draft and the focus in the field.
-      field.current?.focus();
+      setFocusTarget("field");
     }
   };
 
@@ -105,6 +107,7 @@ export function KernelArgumentEditor({
         onClick={() => {
           setDraft(selection.text);
           setOpen(true);
+          setFocusTarget("field");
         }}
       >
         Edit

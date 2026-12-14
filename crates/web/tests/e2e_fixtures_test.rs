@@ -233,6 +233,111 @@ async fn single_host_local_user_delivery_image() {
     );
 }
 
+fn kernel_argument(name: &str) -> ItemId {
+    ItemId::KernelArgument { name: name.into() }
+}
+
+fn kernel_argument_edit(name: &str, content: &str) -> TimelineEntry {
+    TimelineEntry::Op(RefinementOp::EditVariant {
+        item_id: kernel_argument(name),
+        content: content.into(),
+        based_on: None,
+        acknowledged: false,
+    })
+}
+
+/// The kernel arguments preset and the keyboard flow
+/// `e2e/kernel-arguments.spec.ts` drives: `nosmt` excluded, `hugepages`
+/// typed, `isolcpus`'s typed value discarded, then undone; and the
+/// refusal of an edit that names another argument.
+#[tokio::test]
+async fn kernel_arguments_preset_and_its_ops() {
+    let app = app(e2e_presets::kernel_arguments());
+    let scanned = view(&app).await;
+    record(
+        "single-host/view-kernel-arguments.json",
+        scanned.clone(),
+        None,
+    );
+
+    op(&app, set_include(kernel_argument("nosmt"), false)).await;
+    record(
+        "sequences/kernel-arguments/01-after-exclude.json",
+        view(&app).await,
+        None,
+    );
+
+    let answer = op(
+        &app,
+        kernel_argument_edit("hugepages", "hugepages=8 hugepages=1500"),
+    )
+    .await;
+    record(
+        "post-responses/op/kernel-argument-edit.json",
+        answer,
+        Some(200),
+    );
+    record(
+        "sequences/kernel-arguments/02-after-edit.json",
+        view(&app).await,
+        None,
+    );
+
+    let typed = scanned["kernel_arguments"]
+        .as_array()
+        .expect("kernel_arguments")
+        .iter()
+        .find(|row| row["name"] == "isolcpus")
+        .expect("an isolcpus row")["selected"]["hash"]
+        .as_str()
+        .expect("a hash")
+        .to_owned();
+    op(
+        &app,
+        TimelineEntry::Op(RefinementOp::DiscardVariant {
+            item_id: kernel_argument("isolcpus"),
+            variant: inspectah_core::types::hash::ContentHash::new(typed).expect("a content hash"),
+            acknowledged: false,
+        }),
+    )
+    .await;
+    record(
+        "sequences/kernel-arguments/03-after-discard.json",
+        view(&app).await,
+        None,
+    );
+
+    step(&app, "/api/undo").await;
+    record(
+        "sequences/kernel-arguments/04-after-undo.json",
+        view(&app).await,
+        None,
+    );
+
+    let body = serde_json::to_value(kernel_argument_edit("hugepages", "nosmt"))
+        .expect("the entry serializes");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/op")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&body).expect("a body")))
+                .expect("a request"),
+        )
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    record(
+        "post-responses/op/kernel-argument-refused.json",
+        serde_json::from_slice(&bytes).expect("a JSON refusal"),
+        Some(422),
+    );
+}
+
 /// The groups preset, the group excluded and then its optional member,
 /// and the group ungrouped.
 #[tokio::test]

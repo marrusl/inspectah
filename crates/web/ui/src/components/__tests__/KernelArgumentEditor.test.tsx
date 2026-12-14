@@ -192,4 +192,51 @@ describe("KernelArgumentEditor", () => {
     rerender(<Harness selection={untyped()} />);
     expect(field.value).toBe("hugepages=4 hugepages=1500");
   });
+
+  it("moves focus once the row's request has settled, not while it disables the controls", async () => {
+    const user = userEvent.setup();
+    // The owner's guard releases the row after the answer is handled, so
+    // the controls are still disabled when the editor learns the outcome.
+    function Owner({ applies }: { applies: boolean }) {
+      const [pending, setPending] = useState(false);
+      const [failure, setFailure] = useState<string | undefined>();
+      const send = async () => {
+        setPending(true);
+        await new Promise((r) => setTimeout(r, 0));
+        setFailure(applies ? undefined : REFUSAL);
+        setTimeout(() => setPending(false), 5);
+        return applies;
+      };
+      return (
+        <KernelArgumentEditor
+          name="hugepages"
+          selection={untyped()}
+          pending={pending}
+          failure={failure}
+          onApply={send}
+          onDiscard={send}
+        />
+      );
+    }
+    const { unmount } = render(<Owner applies={false} />);
+    await user.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    await user.type(screen.getByRole("textbox", { name: "New hugepages value" }), "{Enter}");
+    // jsdom keeps focus on a field that is disabled, where a browser drops
+    // it, so the field must be enabled as well as focused.
+    await waitFor(() => {
+      const field = screen.getByRole("textbox", { name: "New hugepages value" });
+      expect(field).toBeEnabled();
+      expect(document.activeElement).toBe(field);
+    });
+    unmount();
+
+    render(<Owner applies />);
+    await user.click(screen.getByRole("button", { name: "Edit hugepages value" }));
+    await user.type(screen.getByRole("textbox", { name: "New hugepages value" }), "{Enter}");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Edit hugepages value" }),
+      ),
+    );
+  });
 });

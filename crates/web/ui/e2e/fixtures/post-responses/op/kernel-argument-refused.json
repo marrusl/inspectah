@@ -1,0 +1,11 @@
+{
+  "_status": 422,
+  "error": "kernel_argument_names_differ",
+  "item_id": {
+    "key": {
+      "name": "hugepages"
+    },
+    "kind": "KernelArgument"
+  },
+  "name": "hugepages"
+}
