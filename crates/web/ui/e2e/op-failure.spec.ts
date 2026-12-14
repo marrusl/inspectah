@@ -161,9 +161,8 @@ test.describe("refused change", () => {
     answer();
     await expect(page.getByTestId("op-failure")).toBeVisible();
     await expect(announcer).toHaveText("");
-    // The open package list holds its Pin all button directly in a
-    // `role="list"`, which axe rejects; close it before the page-wide check.
-    await expand.click();
+    // Check the page with the package list still open, as the operator sees it.
+    await expect(page.getByTestId("lang-env-sublist-npm:/opt/node-app")).toBeVisible();
     await expectOriginRefusal(page);
   });
 

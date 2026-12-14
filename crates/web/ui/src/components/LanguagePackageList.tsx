@@ -361,8 +361,6 @@ export function LanguagePackageList({
               {isExpandable && isExpanded && (
                 <div
                   className="inspectah-lang-pkg-sublist"
-                  role="list"
-                  aria-label={`Packages in ${env.path}`}
                   data-testid={`lang-env-sublist-${itemKey}`}
                   onKeyDown={(e) => handleSublistKeyDown(e, itemKey)}
                 >
@@ -395,80 +393,85 @@ export function LanguagePackageList({
                       </button>
                     </div>
                   )}
-                  {env.packages.map((pkg) => {
-                    const isSearchMatch =
-                      queryLower !== "" &&
-                      pkg.name.toLowerCase().includes(queryLower);
-                    return (
-                      <div
-                        key={packageRowKey(pkg.name, pkg.detected_version)}
-                        role="listitem"
-                        tabIndex={0}
-                        className={`inspectah-lang-pkg-sublist__item${isSearchMatch ? " inspectah-lang-pkg-sublist__item--search-match" : ""}`}
-                        data-testid={`lang-pkg-${pkg.name}`}
-                        data-search-match={
-                          isSearchMatch ? "true" : undefined
-                        }
-                        aria-keyshortcuts={
-                          onSetPackagePin ? "Enter Space" : undefined
-                        }
-                        onKeyDown={
-                          onSetPackagePin
-                            ? (e: React.KeyboardEvent) => {
-                                // The pin checkbox handles Space itself; only
-                                // act when the row is the focused element, or
-                                // one keystroke fires two ops.
-                                if (e.target !== e.currentTarget) return;
-                                if (e.key !== "Enter" && e.key !== " ") return;
-                                e.preventDefault();
+                  <div
+                    role="list"
+                    aria-label={`Packages in ${env.path}`}
+                  >
+                    {env.packages.map((pkg) => {
+                      const isSearchMatch =
+                        queryLower !== "" &&
+                        pkg.name.toLowerCase().includes(queryLower);
+                      return (
+                        <div
+                          key={packageRowKey(pkg.name, pkg.detected_version)}
+                          role="listitem"
+                          tabIndex={0}
+                          className={`inspectah-lang-pkg-sublist__item${isSearchMatch ? " inspectah-lang-pkg-sublist__item--search-match" : ""}`}
+                          data-testid={`lang-pkg-${pkg.name}`}
+                          data-search-match={
+                            isSearchMatch ? "true" : undefined
+                          }
+                          aria-keyshortcuts={
+                            onSetPackagePin ? "Enter Space" : undefined
+                          }
+                          onKeyDown={
+                            onSetPackagePin
+                              ? (e: React.KeyboardEvent) => {
+                                  // The pin checkbox handles Space itself; only
+                                  // act when the row is the focused element, or
+                                  // one keystroke fires two ops.
+                                  if (e.target !== e.currentTarget) return;
+                                  if (e.key !== "Enter" && e.key !== " ") return;
+                                  e.preventDefault();
+                                  handlePackagePin(
+                                    env.ecosystem,
+                                    env.path,
+                                    pkg.name,
+                                    pkg.detected_version,
+                                    !pkg.pinned,
+                                  );
+                                }
+                              : undefined
+                          }
+                        >
+                          <span className="inspectah-lang-pkg-sublist__name">
+                            {pkg.name}
+                          </span>
+                          <span className="inspectah-lang-pkg-sublist__version">
+                            {pkg.detected_version}
+                          </span>
+                          {onSetPackagePin && (
+                            <input
+                              type="checkbox"
+                              checked={pkg.pinned}
+                              disabled={
+                                isPending ||
+                                pinPending.has(
+                                  pinGuardKey(
+                                    env.ecosystem,
+                                    env.path,
+                                    pkg.name,
+                                    pkg.detected_version,
+                                  ),
+                                )
+                              }
+                              aria-label={`Pin ${pkg.name} to version ${pkg.detected_version}`}
+                              onChange={() =>
                                 handlePackagePin(
                                   env.ecosystem,
                                   env.path,
                                   pkg.name,
                                   pkg.detected_version,
                                   !pkg.pinned,
-                                );
+                                )
                               }
-                            : undefined
-                        }
-                      >
-                        <span className="inspectah-lang-pkg-sublist__name">
-                          {pkg.name}
-                        </span>
-                        <span className="inspectah-lang-pkg-sublist__version">
-                          {pkg.detected_version}
-                        </span>
-                        {onSetPackagePin && (
-                          <input
-                            type="checkbox"
-                            checked={pkg.pinned}
-                            disabled={
-                              isPending ||
-                              pinPending.has(
-                                pinGuardKey(
-                                  env.ecosystem,
-                                  env.path,
-                                  pkg.name,
-                                  pkg.detected_version,
-                                ),
-                              )
-                            }
-                            aria-label={`Pin ${pkg.name} to version ${pkg.detected_version}`}
-                            onChange={() =>
-                              handlePackagePin(
-                                env.ecosystem,
-                                env.path,
-                                pkg.name,
-                                pkg.detected_version,
-                                !pkg.pinned,
-                              )
-                            }
-                            data-testid={`lang-pkg-pin-${pkg.name}`}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
+                              data-testid={`lang-pkg-pin-${pkg.name}`}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
