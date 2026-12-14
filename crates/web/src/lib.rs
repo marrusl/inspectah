@@ -58,7 +58,11 @@ async fn origin_guard(
             None => {
                 // No Origin header — allow (non-browser clients)
             }
-            Some(_) => {
+            Some(origin) => {
+                eprintln!(
+                    "{}",
+                    origin_refusal_line(req.method(), req.uri().path(), origin, &served_origin)
+                );
                 return (
                     StatusCode::FORBIDDEN,
                     axum::response::Json(serde_json::json!({"error": "origin not allowed"})),
@@ -68,6 +72,23 @@ async fn origin_guard(
         }
     }
     next.run(req).await
+}
+
+/// The server's log line for a write `origin_guard` refused. An operator
+/// who forwarded refine to another local port sees every change refused,
+/// so the line names the origin the browser sent and the one to open.
+/// The origin is written in `Debug` form, which escapes any byte that is
+/// not visible ASCII, so a hostile header cannot write terminal controls.
+fn origin_refusal_line(
+    method: &Method,
+    path: &str,
+    origin: &HeaderValue,
+    served_origin: &str,
+) -> String {
+    format!(
+        "refused {method} {path}: Origin {origin:?} is not this server's origin; \
+         open the page at {served_origin}"
+    )
 }
 
 /// Hostnames a request may name. The server binds 127.0.0.1 only, so a
@@ -224,4 +245,34 @@ pub fn router(state: Arc<AppState>, served_origin: &str) -> Router {
         // the layers above do not reach the static-asset fallback. This
         // one must, or a rebinding page could still load through it.
         .layer(axum::middleware::from_fn(host_guard))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The line names the refused origin and the one to open, and escapes
+    /// a byte the header carried that is not visible ASCII.
+    #[test]
+    fn origin_refusal_line_names_both_origins_and_escapes_controls() {
+        let line = origin_refusal_line(
+            &Method::POST,
+            "/api/op",
+            &HeaderValue::from_static("http://localhost:9000"),
+            "http://127.0.0.1:8642",
+        );
+        assert_eq!(
+            line,
+            "refused POST /api/op: Origin \"http://localhost:9000\" is not this \
+             server's origin; open the page at http://127.0.0.1:8642"
+        );
+
+        // A header value cannot hold an ASCII control byte, but it can hold
+        // 0x9b, which some terminals read as the C1 control sequence
+        // introducer.
+        let hostile = HeaderValue::from_bytes(b"http://x\x9b2J").unwrap();
+        let line = origin_refusal_line(&Method::POST, "/api/op", &hostile, "http://127.0.0.1:8642");
+        assert!(line.is_ascii(), "{line:?}");
+        assert!(line.contains("\\x9b"), "{line:?}");
+    }
 }
