@@ -4,6 +4,7 @@
 //! install-time step on the surfaces that name provisioning steps.
 
 use crate::sysctl_hosts::{SysctlHost, export_session, reload, render_export, scan, session};
+use inspectah_pipeline::staging::StagingDir;
 
 /// Where the export stages the kernel arguments file.
 const KARGS_FILE: &str = "config/usr/lib/bootc/kargs.d/inspectah-migrated.toml";
@@ -22,7 +23,7 @@ fn kargs_host() -> SysctlHost {
     )
 }
 
-fn read(tree: &tempfile::TempDir, name: &str) -> String {
+fn read(tree: &StagingDir, name: &str) -> String {
     std::fs::read_to_string(tree.path().join(name))
         .unwrap_or_else(|e| panic!("the export's {name} reads: {e}"))
 }
@@ -52,7 +53,7 @@ fn parse_kargs(file: &str) -> Vec<String> {
 }
 
 /// Every check one export tree must pass.
-fn assert_export(label: &str, tree: &tempfile::TempDir) {
+fn assert_export(label: &str, tree: &StagingDir) {
     let kargs = read(tree, KARGS_FILE);
     assert_eq!(
         parse_kargs(&kargs),
@@ -164,7 +165,7 @@ const QUOTED_CMDLINES: &[(&str, &str)] = &[
 
 /// One quoted host's export tree: the kargs file carries no filtered
 /// name, and no word of the password reaches any file in it.
-fn assert_quoted_export(label: &str, tree: &tempfile::TempDir) {
+fn assert_quoted_export(label: &str, tree: &StagingDir) {
     let kargs = read(tree, KARGS_FILE);
     assert_eq!(
         parse_kargs(&kargs),
@@ -290,7 +291,7 @@ fn assert_no_exempt_word_secret(label: &str, what: &str, text: &str) {
 }
 
 /// One exempt-word host's export tree.
-fn assert_exempt_word_export(host: &ExemptWordHost, label: &str, tree: &tempfile::TempDir) {
+fn assert_exempt_word_export(host: &ExemptWordHost, label: &str, tree: &StagingDir) {
     let kargs = read(tree, KARGS_FILE);
     assert_eq!(parse_kargs(&kargs), host.kargs, "{label}:\n{kargs}");
     assert!(!kargs.contains("iscsi"), "{label}: {kargs}");
@@ -391,7 +392,7 @@ const SPACE_FIRST_HOSTS: &[SpaceFirstHost] = &[
 ];
 
 /// One space-first host's export tree.
-fn assert_space_first_export(host: &SpaceFirstHost, label: &str, tree: &tempfile::TempDir) {
+fn assert_space_first_export(host: &SpaceFirstHost, label: &str, tree: &StagingDir) {
     let kargs = read(tree, KARGS_FILE);
     assert_eq!(
         parse_kargs(&kargs),
@@ -544,7 +545,7 @@ const CROSS_ARGUMENT_HOSTS: &[CrossArgumentHost] = &[
 ];
 
 /// One cross-argument host's export tree.
-fn assert_cross_argument_export(host: &CrossArgumentHost, label: &str, tree: &tempfile::TempDir) {
+fn assert_cross_argument_export(host: &CrossArgumentHost, label: &str, tree: &StagingDir) {
     let kargs = read(tree, KARGS_FILE);
     assert_eq!(parse_kargs(&kargs), host.kargs, "{label}:\n{kargs}");
     assert!(!kargs.contains("REDACTED"), "{label}: {kargs}");

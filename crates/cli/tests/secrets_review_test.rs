@@ -5,6 +5,7 @@
 
 use crate::sysctl_hosts::{SysctlHost, export_session, reload, render_export, scan, session};
 use inspectah_core::aggregate::merge_snapshots;
+use inspectah_pipeline::staging::StagingDir;
 
 /// A config file with two secrets the image carries.
 const APP_CONF: &str = "/etc/app/app.conf";
@@ -82,7 +83,7 @@ fn assert_no_canary(label: &str, md: &str) {
     }
 }
 
-fn read(tree: &tempfile::TempDir, name: &str) -> String {
+fn read(tree: &StagingDir, name: &str) -> String {
     std::fs::read_to_string(tree.path().join(name))
         .unwrap_or_else(|e| panic!("the export's {name} reads: {e}"))
 }

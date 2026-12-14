@@ -1083,9 +1083,10 @@ pub fn reload(snap: &InspectionSnapshot) -> InspectionSnapshot {
     InspectionSnapshot::load(&json).expect("the written snapshot loads")
 }
 
-/// The scan's export tree, as `render_all` writes it.
-pub fn render_export(snap: &InspectionSnapshot) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
+/// The scan's export tree, as `render_all` writes it, in a directory of
+/// the same type [`export_session`] returns, so one helper reads both.
+pub fn render_export(snap: &InspectionSnapshot) -> inspectah_pipeline::staging::StagingDir {
+    let dir = inspectah_pipeline::staging::StagingDir::new().expect("staging");
     render::render_all(snap, &RenderContext { target: None }, dir.path()).expect("render");
     dir
 }
@@ -1161,8 +1162,9 @@ pub fn in_no_systemctl_instruction(containerfile: &str, unit: &str) -> bool {
 
 /// `session` exported at its current generation, unpacked with the
 /// tarball's top-level directory stripped, so the tree has the layout
-/// [`render_export`] writes.
-pub fn export_session(session: &RefineSession) -> tempfile::TempDir {
+/// [`render_export`] writes. The tree is removed when the returned
+/// directory drops, read-only directories included.
+pub fn export_session(session: &RefineSession) -> inspectah_pipeline::staging::StagingDir {
     let packed = tempfile::tempdir().expect("tempdir");
     let tarball = packed.path().join("export.tar.gz");
     session
@@ -1170,20 +1172,13 @@ pub fn export_session(session: &RefineSession) -> tempfile::TempDir {
         .expect("the generation matches")
         .render(&tarball)
         .expect("the export writes");
-    // Extracted as `inspectah build` extracts it, into staging beside the
-    // returned directory, then renamed over it (a rename replaces an
-    // empty directory).
-    let tree = tempfile::tempdir().expect("tempdir");
-    let staging =
-        inspectah_pipeline::staging::StagingDir::new_in(tree.path().parent().expect("a parent"))
-            .expect("staging");
+    // Extracted as `inspectah build` extracts it.
+    let tree = inspectah_pipeline::staging::StagingDir::new().expect("staging");
     inspectah_pipeline::build::extract_context(
         &tarball,
         &inspectah_pipeline::archive::ArchiveLimits::SCAN,
-        &staging,
+        &tree,
     )
     .expect("the export unpacks");
-    std::fs::rename(staging.path(), tree.path()).expect("the tree moves into place");
-    staging.keep();
     tree
 }

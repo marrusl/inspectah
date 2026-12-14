@@ -29,6 +29,7 @@ use inspectah_core::types::machine_state::{
     CarriableMember, MachineStateMember, WithheldConfigEntry,
 };
 use inspectah_core::types::sysctl::SysctlFileBody;
+use inspectah_pipeline::staging::StagingDir;
 
 /// A marker run inside every synthetic key, searched for in every
 /// artifact in raw, hex and base64 form.
@@ -1793,7 +1794,7 @@ fn a_carriable_override_ships_the_file_on_both_paths() {
             .any(|r| r.path == IQN && r.disposition.as_ref().is_some_and(|d| d.is_included()))
     );
 
-    let staged = |tree: &tempfile::TempDir| {
+    let staged = |tree: &StagingDir| {
         std::fs::read_to_string(tree.path().join("config/etc/iscsi/initiatorname.iscsi")).ok()
     };
     let refine_tree = export_session(&session);
@@ -2611,7 +2612,7 @@ fn provisioning_surfaces(
     snap: &InspectionSnapshot,
     session: &inspectah_refine::session::RefineSession,
 ) -> Vec<(&'static str, String)> {
-    let read = |tree: &tempfile::TempDir, name: &str| {
+    let read = |tree: &StagingDir, name: &str| {
         std::fs::read_to_string(tree.path().join(name)).unwrap_or_default()
     };
     let scan = render_export(snap);
@@ -2717,7 +2718,7 @@ fn a_plain_override_ships_the_file_and_owes_nothing_on_both_paths() {
         .apply(set_include(SYSPURPOSE, true))
         .expect("the include applies");
     let projected = reload(&session.snapshot_projected());
-    let staged = |tree: &tempfile::TempDir| {
+    let staged = |tree: &StagingDir| {
         std::fs::read_to_string(tree.path().join(format!("config{SYSPURPOSE}"))).ok()
     };
     let refine_tree = export_session(&session);

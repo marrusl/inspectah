@@ -8,6 +8,7 @@
 //! store and stages `unmanaged/` from it with the same function.
 
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_pipeline::staging::StagingDir;
 use std::path::{Path, PathBuf};
 
 use crate::sysctl_hosts::SysctlHost;
@@ -316,7 +317,7 @@ fn force_include(snap: &mut InspectionSnapshot, path: &str) {
 
 /// `snap` rendered and its unmanaged payloads staged from `store`, as the
 /// aggregate command writes its tree.
-fn render_fleet(snap: &InspectionSnapshot, store: &Path) -> tempfile::TempDir {
+fn render_fleet(snap: &InspectionSnapshot, store: &Path) -> StagingDir {
     let tree = crate::sysctl_hosts::render_export(snap);
     stage_fleet_unmanaged(snap, store, tree.path(), &VerifiedUploads::new())
         .expect("the fleet stages");

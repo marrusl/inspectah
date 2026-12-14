@@ -12,6 +12,7 @@ use std::path::Path;
 use crate::sysctl_hosts::{SysctlHost, export_session, render_export, scan, session};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
+use inspectah_pipeline::staging::StagingDir;
 
 /// An SSSD configuration with an AD bind password, as an admin writes it.
 const SSSD_CONF: &str = "\
@@ -57,7 +58,7 @@ fn containerfile(tree: &Path) -> String {
 }
 
 /// The two export trees of `snap`: the scan's, then refine's.
-fn both_exports(snap: &InspectionSnapshot) -> [(&'static str, tempfile::TempDir); 2] {
+fn both_exports(snap: &InspectionSnapshot) -> [(&'static str, StagingDir); 2] {
     [
         ("scan export", render_export(snap)),
         ("refine export", export_session(&session(snap))),
@@ -759,7 +760,7 @@ fn an_ostree_default_grub_is_settled_and_never_copied() {
             .cloned()
             .collect()
     };
-    let not_copied = |label: &str, tree: &tempfile::TempDir| {
+    let not_copied = |label: &str, tree: &StagingDir| {
         assert!(
             !tree.path().join("config/etc/default/grub").exists(),
             "{label}: /etc/default/grub is never copied"

@@ -16,6 +16,7 @@ use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSecti
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::selinux::{HostSelinuxMode, SelinuxMode, SelinuxModes, SelinuxSection};
+use inspectah_pipeline::staging::StagingDir;
 use proptest::prelude::*;
 
 use crate::sysctl_hosts::{
@@ -58,7 +59,7 @@ enum Record {
 }
 
 /// Both exports of `snap`: the scan's, then a refine session's.
-fn exports(snap: &InspectionSnapshot) -> [(&'static str, tempfile::TempDir); 2] {
+fn exports(snap: &InspectionSnapshot) -> [(&'static str, StagingDir); 2] {
     [
         ("scan export", render_export(snap)),
         ("refine export", export_session(&session(snap))),

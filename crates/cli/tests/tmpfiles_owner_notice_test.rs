@@ -19,6 +19,7 @@ use inspectah_collect::inspectors::users::UsersGroupsInspector;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
+use inspectah_pipeline::staging::StagingDir;
 use inspectah_refine::types::RefinementOp;
 
 const FRAGMENT: &str = "/etc/tmpfiles.d/appone.conf";
@@ -138,7 +139,7 @@ fn with_image_delivery(mut snap: InspectionSnapshot) -> InspectionSnapshot {
 
 /// The scan export and the refine export of `snap`, each with local users
 /// delivered to the image on that path when `image` is set.
-fn both_exports(snap: &InspectionSnapshot, image: bool) -> [(&'static str, tempfile::TempDir); 2] {
+fn both_exports(snap: &InspectionSnapshot, image: bool) -> [(&'static str, StagingDir); 2] {
     let scan_snap = if image {
         with_image_delivery(snap.clone())
     } else {

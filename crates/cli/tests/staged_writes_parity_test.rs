@@ -18,6 +18,7 @@ use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSecti
 use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
 use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
 use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+use inspectah_pipeline::staging::StagingDir;
 
 const WORKER_UNIT: &str = "/etc/systemd/system/worker.service";
 const WORKER_CHILD: &str = "/etc/systemd/system/worker.service/extra.conf";
@@ -216,7 +217,7 @@ fn with_cron(snap: &mut InspectionSnapshot, cron_expr: &str) {
 }
 
 /// The scan export and the refine export of `snap`, each with its label.
-fn both_exports(snap: &InspectionSnapshot) -> [(&'static str, tempfile::TempDir); 2] {
+fn both_exports(snap: &InspectionSnapshot) -> [(&'static str, StagingDir); 2] {
     [
         ("scan export", render_export(snap)),
         ("refine export", export_session(&session(snap))),
@@ -350,7 +351,7 @@ fn var_snapshot(
 
 /// The provisioning line `/var/<dir>` gets in the export's tmpfiles.d
 /// fragment, if any.
-fn provisioned(tree: &tempfile::TempDir, dir: &str) -> bool {
+fn provisioned(tree: &StagingDir, dir: &str) -> bool {
     std::fs::read_to_string(
         tree.path()
             .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),

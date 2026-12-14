@@ -23,6 +23,7 @@ use inspectah_core::types::units::{
 };
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::safety::shell_word;
+use inspectah_pipeline::staging::StagingDir;
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefineError, RefinementOp};
 use unit_hosts::{
@@ -687,7 +688,7 @@ fn a_drop_in_cannot_contradict_an_explicit_parent_exclusion() {
 const UNIT_SECTION: &str = "# === Systemd Unit State ===";
 
 /// The `Containerfile` of an export tree.
-fn containerfile_in(tree: &tempfile::TempDir) -> String {
+fn containerfile_in(tree: &StagingDir) -> String {
     std::fs::read_to_string(tree.path().join("Containerfile")).expect("Containerfile")
 }
 
@@ -798,7 +799,7 @@ fn fragment_of<'a>(snap: &'a InspectionSnapshot, unit: &str) -> &'a UnitFragment
 }
 
 /// A fresh session over `snap` with `ops` applied in order, exported.
-fn exported_after(snap: &InspectionSnapshot, ops: &[(ItemId, bool)]) -> tempfile::TempDir {
+fn exported_after(snap: &InspectionSnapshot, ops: &[(ItemId, bool)]) -> StagingDir {
     let mut session = session(snap);
     for (item_id, include) in ops {
         session
@@ -1544,7 +1545,7 @@ fn t18_d_a_shadow_with_two_variants_declines_the_command() {
 }
 
 /// Whether the export tree stages `path` under `drop-ins/`.
-fn staged_at_drop_ins(tree: &tempfile::TempDir, path: &str) -> bool {
+fn staged_at_drop_ins(tree: &StagingDir, path: &str) -> bool {
     tree.path().join("drop-ins").join(&path[1..]).is_file()
 }
 
@@ -1785,7 +1786,7 @@ fn etc_path(unit: &str) -> String {
 }
 
 /// Whether the export tree stages a file at `path`, in either tree.
-fn staged_at(tree: &tempfile::TempDir, path: &str) -> bool {
+fn staged_at(tree: &StagingDir, path: &str) -> bool {
     ["config", "drop-ins"]
         .iter()
         .any(|root| tree.path().join(root).join(&path[1..]).exists())
@@ -2528,7 +2529,7 @@ const README_DISABLE: &str = "A `disable` removes the administrator's links and 
 /// nothing; no such README has either sentence.
 #[test]
 fn the_readme_explains_carried_unit_states_when_there_are_any() {
-    let readme = |tree: &tempfile::TempDir| {
+    let readme = |tree: &StagingDir| {
         std::fs::read_to_string(tree.path().join("README.md")).expect("README.md")
     };
     let tree = render_export(&scan(t5_host()));
@@ -4806,7 +4807,7 @@ fn with_cron_backup(host: UnitHost) -> UnitHost {
 }
 
 /// The scan export and the refine export of `snap`, each with its label.
-fn both_exports(snap: &InspectionSnapshot) -> [(&'static str, tempfile::TempDir); 2] {
+fn both_exports(snap: &InspectionSnapshot) -> [(&'static str, StagingDir); 2] {
     [
         ("scan", render_export(snap)),
         ("refine", export_session(&session(snap))),
@@ -5545,7 +5546,7 @@ const PAIR_NOT_CARRIED: GeneratedCarriage = GeneratedCarriage {
     enable: false,
 };
 
-fn generated_carriage(tree: &tempfile::TempDir) -> GeneratedCarriage {
+fn generated_carriage(tree: &StagingDir) -> GeneratedCarriage {
     let cf = containerfile_in(tree);
     GeneratedCarriage {
         timer: files_named(tree.path(), CRON_BACKUP_TIMER).len(),
