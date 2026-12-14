@@ -916,11 +916,22 @@ fn kernel_fleet_host(hostname: &str, cmdline: &str) -> InspectionSnapshot {
 }
 
 /// Two fleet hosts holding operator kernel arguments, merged and
-/// decided as `inspectah aggregate` writes them.
+/// decided as `inspectah aggregate` writes them: the interleaved huge-page
+/// line with a different repeated `hugepages` value on each host, a bare
+/// flag both hold, a bare flag on one and an empty assignment on the
+/// other, and an argument one host holds in a value no spelling can write.
 fn kernel_arguments_aggregate_session() -> RefineSession {
     let hosts = vec![
-        kernel_fleet_host("host-a", "ro quiet hugepages=1024 nosmt\n"),
-        kernel_fleet_host("host-b", "ro quiet hugepages=2048 nosmt\n"),
+        kernel_fleet_host(
+            "host-a",
+            "ro quiet hugepagesz=1G hugepages=4 hugepagesz=2M hugepages=1500 nosmt \
+             printk.time opt=a\"b\n",
+        ),
+        kernel_fleet_host(
+            "host-b",
+            "ro quiet hugepagesz=1G hugepages=8 hugepagesz=2M hugepages=1500 nosmt \
+             printk.time= opt=good\n",
+        ),
     ];
     let (merged, _warnings) = merge_snapshots(hosts, None, None).expect("the two hosts merge");
     let mut merged = inspectah_pipeline::defaults::decide_fleet(merged);
@@ -932,14 +943,23 @@ fn kernel_arguments_aggregate_session() -> RefineSession {
     session(&reload(&merged))
 }
 
+/// The two-host fleet with `hugepages` typed as
+/// `hugepages=16 hugepages=1500`, a value neither host holds.
 #[tokio::test]
 async fn kernel_arguments_aggregate_of_two_hosts() {
-    record(
-        "kernel-arguments-aggregate",
-        kernel_arguments_aggregate_session(),
-        AGGREGATE_ENDPOINTS,
-    )
-    .await;
+    use inspectah_refine::types::{ItemId, RefinementOp};
+    let mut session = kernel_arguments_aggregate_session();
+    session
+        .apply(RefinementOp::EditVariant {
+            item_id: ItemId::KernelArgument {
+                name: "hugepages".into(),
+            },
+            content: "hugepages=16 hugepages=1500".into(),
+            based_on: None,
+            acknowledged: false,
+        })
+        .expect("a writable value is typed");
+    record("kernel-arguments-aggregate", session, AGGREGATE_ENDPOINTS).await;
 }
 
 /// An aggregate session sends no single-host argument rows on `/api/view`
@@ -967,5 +987,9 @@ async fn aggregate_view_has_no_single_host_kernel_arguments() {
         .iter()
         .map(|row| row["name"].as_str().expect("a name"))
         .collect();
-    assert_eq!(names, ["hugepages", "nosmt"], "{aggregate}");
+    assert_eq!(
+        names,
+        ["hugepagesz", "hugepages", "nosmt", "printk.time", "opt"],
+        "{aggregate}"
+    );
 }

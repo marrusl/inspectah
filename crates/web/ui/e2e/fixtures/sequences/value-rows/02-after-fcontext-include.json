@@ -682,7 +682,7 @@
       "id": "system_tuning",
       "zones": {
         "consensus": {
-          "count": 1,
+          "count": 2,
           "items": [
             {
               "advisories": [
@@ -747,6 +747,66 @@
                   }
                 ],
                 "selected": "ea6fa651f35bae060a27723ff7a4ec1eb27325c446e9522137b62eff7ac6bbb3"
+              }
+            },
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "name": "hugepages"
+                },
+                "kind": "KernelArgument"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item"
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "3fae20c1a607e1af5b25e0d5910b5a7e2bca9cfdff8191ec8a44606cd6f6c222",
+                    "host_count": 3,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com",
+                      "var-c.example.com"
+                    ],
+                    "selected": true,
+                    "value": "hugepages=1024"
+                  },
+                  {
+                    "hash": "8b53c16362e992fb315cedb8319cce38ffd1ee44f85a92ff59e9674627c7f518",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": false,
+                    "value": "hugepages=2048"
+                  }
+                ],
+                "selected": "3fae20c1a607e1af5b25e0d5910b5a7e2bca9cfdff8191ec8a44606cd6f6c222"
               }
             }
           ]
@@ -1467,9 +1527,9 @@
     },
     "system_tuning": {
       "excluded": 1,
-      "included": 0,
+      "included": 1,
       "informational": 0,
-      "total": 1
+      "total": 2
     },
     "units": {
       "excluded": 0,

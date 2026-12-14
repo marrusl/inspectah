@@ -5,7 +5,7 @@
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],
-  "generation": 0,
+  "generation": 1,
   "has_unmanaged_scan": false,
   "kernel_arguments": [],
   "local_user_delivery": "provisioning",
@@ -33,7 +33,12 @@
       "size": null
     }
   ],
-  "machine_state_notices": [],
+  "machine_state_notices": [
+    {
+      "kind": "notice",
+      "text": "1 kernel argument left out: A value of this argument holds an unclosed double quote, so written beside other arguments it would take them into its value."
+    }
+  ],
   "machine_state_steps": [],
   "manual_links": [],
   "mount_findings": [],
@@ -49,9 +54,9 @@
   "stats": {
     "baseline_available": false,
     "can_redo": false,
-    "can_undo": false,
+    "can_undo": true,
     "needs_review_count": 0,
-    "ops_applied": 0,
+    "ops_applied": 1,
     "sections": [
       {
         "excluded": 0,

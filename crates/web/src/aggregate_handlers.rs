@@ -15,7 +15,9 @@ use inspectah_core::types::aggregate::{
 };
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::{Bucket, bucket};
-use inspectah_core::types::kernelboot::ArgumentSelection;
+use inspectah_core::types::kernelboot::{
+    ArgumentSelection, ArgumentValue, argument_text, value_writable,
+};
 use inspectah_core::types::machine_state::OverrideLevel;
 use inspectah_core::types::nonrpm::NonRpmIdentity;
 use inspectah_core::types::selinux::{FcontextFileType, FcontextRule, FcontextValue};
@@ -33,7 +35,7 @@ use std::sync::Arc;
 
 use crate::handlers::AppState;
 use crate::sysctl_view::project_sysctl;
-use crate::web_types::SysctlViewDto;
+use crate::web_types::{SysctlViewDto, ValueOrigin, ValueUnavailable};
 
 /// A fleet row's override level is read for a fleet's snapshot (spec
 /// § 3.2 rule 2): a `machine_state` reason on a member that names the
@@ -319,6 +321,13 @@ pub struct AggregateVariantOption {
     pub hosts: Vec<String>,
     pub host_count: usize,
     pub selected: bool,
+    /// On a kernel argument value the operator typed, which no host holds
+    /// (kernel argument rows spec § 6.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<ValueOrigin>,
+    /// On a kernel argument value that cannot be selected, with why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<ValueUnavailable>,
 }
 
 /// A row's section-specific metadata, by the kind of row.
@@ -1160,13 +1169,16 @@ fn build_aggregate_summary(
 }
 
 /// Whether a row with variants offers the variant picker: its kind is one
-/// the variant ops name (a content kind by its path, or one of the two
-/// value rows, spec § 9.2), and no other section decides it. The section a
-/// row is listed in does not decide it (spec § 9.3 item 2).
+/// the variant ops name (a content kind by its path, or one of the value
+/// rows, spec § 9.2, kernel argument rows spec § 6.2), and no other
+/// section decides it. The section a row is listed in does not decide it
+/// (spec § 9.3 item 2).
 fn offers_variant_picker(item: &AggregateItem) -> bool {
     item.shadowed_by.is_none()
-        && (matches!(item.item_id, ItemId::DefaultTarget | ItemId::TunedSelection)
-            || inspectah_refine::aggregate::variant_ops::item_path(&item.item_id).is_some())
+        && (matches!(
+            item.item_id,
+            ItemId::DefaultTarget | ItemId::TunedSelection | ItemId::KernelArgument { .. }
+        ) || inspectah_refine::aggregate::variant_ops::item_path(&item.item_id).is_some())
 }
 
 /// Iterate over all items in a section regardless of zone/flat layout.
@@ -1628,12 +1640,13 @@ fn build_aggregate_sections_with(
     }
 
     // Tuned — the active profile, its counts from the merged facts and
-    // each profile the hosts hold (spec § 6.8, § 9.2).
+    // each profile the hosts hold (spec § 6.8, § 9.2), then one row per
+    // kernel argument (kernel argument rows spec § 6.2).
     {
         let kernel = snap.kernel_boot.as_ref();
         let fp = kernel.and_then(|k| k.tuned_aggregate.as_ref());
         let values = kernel.and_then(|k| k.tuned_values.as_ref());
-        let items: Vec<AggregateItem> = classify_tuned(snap)
+        let mut items: Vec<AggregateItem> = classify_tuned(snap)
             .iter()
             .map(|t| AggregateItem {
                 variants: values
@@ -1647,6 +1660,7 @@ fn build_aggregate_sections_with(
                 )
             })
             .collect();
+        items.extend(kernel_argument_items(snap, ctx));
 
         // Always present, so the System Tuning section and its sysctl
         // panel are reachable on a fleet with no tuned selection.
@@ -1778,6 +1792,56 @@ fn build_fcontext_rows(
                 advisories: item_advisories(snap, &ItemKey::fcontext(rule)),
                 prevalence: aggregate_prevalence_dto(aggregate.as_ref(), ctx),
             }))
+        })
+        .collect()
+}
+
+/// One System Tuning row per fleet kernel argument, in tally order
+/// (kernel argument rows spec § 6.2): its disposition, its advisories at
+/// the selection, the host decision counts the merge wrote into its
+/// `aggregate`, and every value its hosts hold as an option written as
+/// the argument (§ 4.3), followed by a typed selection, which no host
+/// holds. A value no spelling can write is offered as unavailable.
+fn kernel_argument_items(snap: &InspectionSnapshot, ctx: &AggregateContext) -> Vec<AggregateItem> {
+    snap.kernel_boot
+        .iter()
+        .flat_map(|k| &k.argument_tallies)
+        .map(|tally| {
+            let option =
+                |value: &ArgumentValue, hosts: &[String], typed: bool| AggregateVariantOption {
+                    hash: value_option_hash(value).as_str().to_string(),
+                    value: Some(argument_text(&tally.name, value)),
+                    hosts: hosts.to_vec(),
+                    host_count: hosts.len(),
+                    selected: tally.selected.value() == value,
+                    typed: typed.then_some(ValueOrigin::TypedValue),
+                    unavailable: (!value_writable(&tally.name, value))
+                        .then_some(ValueUnavailable::UnwritableKernelArgument),
+                };
+            let options = tally
+                .values
+                .iter()
+                .map(|v| option(&v.value, &v.hosts, false))
+                .chain(match &tally.selected {
+                    ArgumentSelection::Typed(value) => Some(option(value, &[], true)),
+                    ArgumentSelection::Observed(_) => None,
+                })
+                .collect();
+            let fp = tally.aggregate.as_ref();
+            AggregateItem {
+                variants: Some(selected_variants(options)),
+                ..AggregateItem::new(
+                    ItemId::KernelArgument {
+                        name: tally.name.clone(),
+                    },
+                    &tally.disposition,
+                    item_advisories(snap, &ItemKey::kernel_argument(&tally.name)),
+                    // Unzoned, as the tuned row is, so the System Tuning
+                    // rows stay one list.
+                    default_context_triage(None, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
+            }
         })
         .collect()
 }
@@ -2319,6 +2383,8 @@ fn build_language_package_variants(
                 hosts: fp.map(|f| f.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|f| f.count.max(0) as usize).unwrap_or(0),
                 selected: entry.disposition.is_included(),
+                typed: None,
+                unavailable: None,
             }
         })
         .collect();
@@ -2392,6 +2458,8 @@ fn build_unmanaged_file_variants(
                 hosts: fp.map(|a| a.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|a| a.count.max(0) as usize).unwrap_or(0),
                 selected: is_selected(f.variant_selection),
+                typed: None,
+                unavailable: None,
             }
         })
         .collect();
@@ -2602,6 +2670,8 @@ fn build_content_variants(
             hosts: fp.map(|f| f.hosts.clone()).unwrap_or_default(),
             host_count: fp.map(|f| f.count.max(0) as usize).unwrap_or(0),
             selected: is_selected(*vs),
+            typed: None,
+            unavailable: None,
         })
         .collect();
     selected_variants(options)
@@ -2635,6 +2705,8 @@ fn build_compose_variants(
                 .map(|f| f.count.max(0) as usize)
                 .unwrap_or(0),
             selected: is_selected(c.variant_selection),
+            typed: None,
+            unavailable: None,
         })
         .collect();
     selected_variants(options)
@@ -2697,6 +2769,8 @@ fn value_variants<T: PartialEq + Serialize>(
                 host_count: v.hosts.len(),
                 hosts: v.hosts.clone(),
                 selected: v.value == *selected,
+                typed: None,
+                unavailable: None,
             })
             .collect(),
     )

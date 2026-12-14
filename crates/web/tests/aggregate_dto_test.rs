@@ -1280,3 +1280,184 @@ async fn read_only_list_after_typed_edit() {
     };
     check(&aggregate_view(written_and_read(&exported)).await);
 }
+
+/// The fleet kernel argument row `name` in System Tuning.
+fn kernel_argument_row<'a>(view: &'a Value, name: &str) -> &'a Value {
+    row(
+        view,
+        "system_tuning",
+        "KernelArgument",
+        json!({"name": name}),
+    )
+}
+
+/// Each fleet kernel argument is a System Tuning row after the tuned row
+/// (kernel argument rows spec § 6.2): its disposition, its host decision
+/// counts with the tuned row's fields, and every value its hosts hold as
+/// an option written as the argument (§ 4.3), with a typed value last.
+#[tokio::test]
+async fn kernel_argument_aggregate_rows() {
+    // The § 6.2 example: `hugepages=4096` typed on the § 1 fleet.
+    let app = served(hugepages_fleet());
+    let (status, body) = op(
+        &app,
+        "EditVariant",
+        json!({
+            "item_id": {"kind": "KernelArgument", "key": {"name": "hugepages"}},
+            "content": "hugepages=4096",
+            "based_on": null,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let kinds: Vec<&Value> = rows(section(&view, "system_tuning"))
+        .into_iter()
+        .map(|r| &r["item_id"])
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            &json!({"kind": "KernelArgument", "key": {"name": "nosmt"}}),
+            &json!({"kind": "KernelArgument", "key": {"name": "hugepages"}}),
+        ],
+        "one row per tally, in tally order"
+    );
+    let hugepages = kernel_argument_row(&view, "hugepages");
+    assert_no_retired_fields(hugepages);
+    assert_eq!(
+        hugepages["disposition"],
+        json!({"kind": "decided", "include": true, "edited": true})
+    );
+    assert_eq!(
+        hugepages["prevalence"],
+        json!({"count": 5, "total": 5, "included_on": 5, "edited_on": 0,
+               "no_decision": 0, "reasons": []})
+    );
+    let typed = value_hash(&json!(["4096"]));
+    assert_eq!(
+        hugepages["variants"],
+        json!({"count": 3, "selected": typed, "options": [
+            {"hash": value_hash(&json!(["1024"])), "value": "hugepages=1024",
+             "hosts": ["host-a", "host-b", "host-c"], "host_count": 3, "selected": false},
+            {"hash": value_hash(&json!(["2048"])), "value": "hugepages=2048",
+             "hosts": ["host-d", "host-e"], "host_count": 2, "selected": false},
+            {"hash": typed, "value": "hugepages=4096", "hosts": [], "host_count": 0,
+             "selected": true, "typed": {"kind": "typed_value"}},
+        ]})
+    );
+    assert_eq!(
+        hugepages["advisories"],
+        json!([
+            {"key": "minority_winner", "winner_hosts": 0, "total": 5},
+            {"key": "payload_differs", "winner_hosts": 0, "total": 5}
+        ])
+    );
+    // The row offers the picker, so the banner counts no row without one.
+    assert_eq!(
+        view["summary"]["variants_without_picker"],
+        json!({}),
+        "{}",
+        view["summary"]
+    );
+    // A row every host agrees on still offers its one value.
+    let nosmt = kernel_argument_row(&view, "nosmt");
+    assert_eq!(
+        nosmt["variants"],
+        json!({"count": 1, "selected": value_hash(&json!([null])), "options": [
+            {"hash": value_hash(&json!([null])), "value": "nosmt",
+             "hosts": ["host-a", "host-b", "host-c", "host-d", "host-e"],
+             "host_count": 5, "selected": true},
+        ]})
+    );
+
+    // A bare flag and an empty assignment are two options with their
+    // literal text; a value no spelling can write carries `unavailable`;
+    // the counts read the tuned row's fields.
+    let view = aggregate_view(fleet(vec![
+        value_host(
+            "host-a",
+            "graphical.target",
+            "web-tuned",
+            "var_t",
+            "printk.time opt=good",
+        ),
+        value_host(
+            "host-b",
+            "graphical.target",
+            "web-tuned",
+            "var_t",
+            "printk.time opt=good",
+        ),
+        value_host(
+            "host-c",
+            "graphical.target",
+            "web-tuned",
+            "var_t",
+            "printk.time= opt=a\"b",
+        ),
+    ]))
+    .await;
+    let printk = kernel_argument_row(&view, "printk.time");
+    let options = |row: &Value| -> Vec<(Value, Value, Value)> {
+        row["variants"]["options"]
+            .as_array()
+            .expect("options")
+            .iter()
+            .map(|o| {
+                (
+                    o["value"].clone(),
+                    o["hosts"].clone(),
+                    o["unavailable"].clone(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        options(printk),
+        vec![
+            (
+                json!("printk.time"),
+                json!(["host-a", "host-b"]),
+                Value::Null
+            ),
+            (json!("printk.time="), json!(["host-c"]), Value::Null),
+        ]
+    );
+    let opt = kernel_argument_row(&view, "opt");
+    assert_eq!(
+        options(opt),
+        vec![
+            (json!("opt=good"), json!(["host-a", "host-b"]), Value::Null),
+            (
+                json!("opt=a\"b"),
+                json!(["host-c"]),
+                json!({"kind": "unwritable_kernel_argument"})
+            ),
+        ]
+    );
+    let tuned = row(&view, "system_tuning", "TunedSelection", Value::Null);
+    let fields = |row: &Value| -> Vec<String> {
+        let mut keys: Vec<String> = row["prevalence"]
+            .as_object()
+            .expect("prevalence")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(fields(opt), fields(tuned));
+    // host-c's own row is excluded as unwritable and untouched, so it
+    // contributes no decision (§ 4.4).
+    assert_eq!(
+        opt["prevalence"],
+        json!({"count": 3, "total": 3, "included_on": 2, "edited_on": 0,
+               "no_decision": 1, "reasons": []})
+    );
+    let kinds: Vec<&Value> = rows(section(&view, "system_tuning"))
+        .into_iter()
+        .map(|r| &r["item_id"]["kind"])
+        .collect();
+    assert_eq!(kinds[0], "TunedSelection", "the tuned row comes first");
+}

@@ -173,7 +173,11 @@ describe("the fleet variant view", () => {
     const other = tuned.variants!.options.find((o) => !o.selected)!;
     expect(other.value).toBe("virtual-guest");
 
-    await userEvent.click(screen.getByRole("button", { name: /2 variants/ }));
+    // The fleet's hugepages row holds two values too: open the tuned row's.
+    const tunedRow = screen
+      .getAllByTestId("aggregate-item-row")
+      .find((r) => r.dataset.itemId === JSON.stringify(tuned.item_id))!;
+    await userEvent.click(within(tunedRow).getByRole("button", { name: /2 variants/ }));
     const group = screen.getByRole("radiogroup", { name: "Tuned profile" });
     expect(screen.getByTestId("variant-image-default")).toHaveTextContent(
       "This row is off, so the image keeps its own default.",
