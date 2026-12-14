@@ -603,6 +603,41 @@ fn deep_name_storage_is_proportional() {
     );
 }
 
+/// A gzip file is a series of members, and `tar xzf` reads them all, so
+/// the reader does too: a member after the first counts against the
+/// stream limit and has its CRC checked. Review finding: a second member
+/// past the limit, and one with a bad CRC, were both accepted.
+#[test]
+fn appended_gzip_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = gzip(&tar_bytes(rows(&[
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+    ])));
+    let first_len = decompressed_len(&write(dir.path(), "first.tar.gz", &first));
+    /// What the appended member holds, in bytes.
+    const APPENDED: usize = 4096;
+    let limits = ArchiveLimits {
+        stream_bytes: first_len + APPENDED as u64,
+        ..BIG
+    };
+    let appended = |len: usize| [first.clone(), gzip(&vec![0; len])].concat();
+
+    let fits = write(dir.path(), "fits.tar.gz", &appended(APPENDED));
+    visited(&fits, &limits).expect("an appended member within the stream limit reads");
+
+    let over = write(dir.path(), "over.tar.gz", &appended(APPENDED + 1));
+    let (kind, value, _) = limit(&over, &limits);
+    assert_eq!((kind, value), (LimitKind::Stream, limits.stream_bytes));
+
+    let mut bad_crc = appended(APPENDED);
+    let crc = bad_crc.len() - 8;
+    bad_crc[crc] ^= 0xff;
+    let bad_crc = write(dir.path(), "bad-crc.tar.gz", &bad_crc);
+    let err = refusal(&bad_crc, &limits);
+    assert!(matches!(err, ArchiveError::Malformed { .. }), "{err}");
+}
+
 #[test]
 fn malformed_archives() {
     let dir = tempfile::tempdir().unwrap();

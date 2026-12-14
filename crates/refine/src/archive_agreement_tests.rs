@@ -431,6 +431,30 @@ fn refusal_rows() -> Vec<(Case, Expect)> {
         ));
     }
 
+    // A second gzip member: past the stream limit, and with a bad CRC.
+    let first = gzip(&tar_of(vec![top(), snapshot_member()]));
+    let past_stream = [first.clone(), gzip(&vec![0; SMALL.stream_bytes as usize])].concat();
+    let mut bad_crc = [first, gzip(&varied(4096))].concat();
+    let crc = bad_crc.len() - 8;
+    bad_crc[crc] ^= 0xff;
+    for (name, gz, expect) in [
+        (
+            "an appended gzip member past the stream",
+            past_stream,
+            stream_limit,
+        ),
+        ("an appended gzip member with a bad CRC", bad_crc, malformed),
+    ] {
+        rows.push((
+            Case {
+                name: name.into(),
+                gz,
+                limits: SMALL,
+            },
+            expect,
+        ));
+    }
+
     // The snapshot rule, at the snapshot's own path.
     for (name, extra) in [
         ("no snapshot", vec![file("T/misc/a")]),

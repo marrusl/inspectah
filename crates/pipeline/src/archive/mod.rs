@@ -15,8 +15,9 @@
 //! - exactly one `inspection-snapshot.json`, a regular member directly
 //!   below the top directory;
 //! - the [`ArchiveLimits`]: decompressed stream, member count, member size;
-//! - the decompressed stream read to its end, so trailing data counts
-//!   against the stream limit and gzip's length and CRC check runs.
+//! - the decompressed stream read to its end, every gzip member of it,
+//!   so trailing data counts against the stream limit and gzip's length
+//!   and CRC check runs on each member.
 //!
 //! [`extract`] writes the accepted members under a [`StagingDir`], and
 //! [`read_snapshot`] keeps the snapshot's text.
@@ -312,8 +313,16 @@ pub fn read_archive<E: From<ArchiveError>>(
         source,
     })?;
     let (source, source_probe) = SourceReader::new(opened);
-    let (bounded, budget) =
-        BudgetReader::new(flate2::read::GzDecoder::new(source), limits.stream_bytes);
+    // Every gzip member, not only the first: a gzip file is a series of
+    // members (RFC 1952) and `tar xzf` decodes them all, so the stream
+    // checked here is the stream another reader of the file would see, and
+    // a later member counts against the stream limit and has its CRC
+    // checked. `GzDecoder` would stop after the first member and leave the
+    // rest of the file unread.
+    let (bounded, budget) = BudgetReader::new(
+        flate2::read::MultiGzDecoder::new(source),
+        limits.stream_bytes,
+    );
     let mut archive = tar::Archive::new(bounded);
 
     // An I/O failure from the decoder or the parser, classified: the
