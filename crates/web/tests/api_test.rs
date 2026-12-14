@@ -2037,6 +2037,107 @@ async fn null_origin_post_rejected() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
+/// Set in the child of [`origin_guard_logs_one_line_per_refused_write`].
+const ORIGIN_LOG_CHILD_ENV: &str = "INSPECTAH_ORIGIN_LOG_CHILD";
+
+/// The origin guard writes one stderr line for each write it refuses and
+/// none for a write or a read it lets through. The test harness captures
+/// a test's stderr where no test can read it, so the requests run in a
+/// child process of this binary and the line count is taken from its
+/// stderr.
+#[test]
+fn origin_guard_logs_one_line_per_refused_write() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "api_test::origin_guard_logs_one_line_per_refused_write_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(ORIGIN_LOG_CHILD_ENV, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "the child failed:\n{stdout}\n{stderr}"
+    );
+    let refused: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("refused "))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            "refused POST /api/undo: Origin \"http://localhost:9000\" is not this server's \
+             origin; open the page at http://localhost:8642",
+            "refused DELETE /api/upload-rpm/tool-a.x86_64: Origin \"null\" is not this \
+             server's origin; open the page at http://localhost:8642",
+        ],
+        "stderr:\n{stderr}"
+    );
+}
+
+/// The child of [`origin_guard_logs_one_line_per_refused_write`]: two
+/// refused writes, then a write with the served origin, one with none and
+/// a read with a foreign one, none of which the guard refuses.
+#[tokio::test]
+#[ignore = "run by origin_guard_logs_one_line_per_refused_write, which reads its stderr"]
+async fn origin_guard_logs_one_line_per_refused_write_child() {
+    assert!(
+        std::env::var_os(ORIGIN_LOG_CHILD_ENV).is_some(),
+        "run by the parent test"
+    );
+    let app = app(test_state());
+    for (method, uri, origin, status) in [
+        (
+            "POST",
+            "/api/undo",
+            Some("http://localhost:9000"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "DELETE",
+            "/api/upload-rpm/tool-a.x86_64",
+            Some("null"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "POST",
+            "/api/undo",
+            Some("http://localhost:8642"),
+            StatusCode::CONFLICT,
+        ),
+        ("POST", "/api/undo", None, StatusCode::CONFLICT),
+        (
+            "GET",
+            "/api/health",
+            Some("http://localhost:9000"),
+            StatusCode::OK,
+        ),
+    ] {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json");
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        let body = if method == "GET" {
+            Body::empty()
+        } else {
+            Body::from("{}")
+        };
+        let response = app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{method} {uri} from {origin:?}");
+    }
+}
+
 #[tokio::test]
 async fn matching_origin_post_allowed() {
     let app = app(test_state());
