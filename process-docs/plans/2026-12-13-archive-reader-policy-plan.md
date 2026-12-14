@@ -4,7 +4,7 @@
 
 **Goal:** inspectah reads its own tarballs through one streaming reader with one set of limits, one top-directory rule and one link rule, so build, refine and aggregate accept and refuse the same archives, and inspectah never writes an archive it will refuse to read.
 
-**Architecture:** a new module `crates/pipeline/src/archive/` holds the confinement primitives (moved from `build/extract.rs`), `ArchiveLimits`, `ArchiveError`, and three entry points: `read_archive` (stream every member once, checked, to a visitor), `extract` (write the accepted members under a `&StagingDir`) and `read_snapshot` (stream the archive, keep the snapshot). Every archive rule lives in `read_archive`, whatever a caller's visitor or filter selects. The five production readers call them: build extract, refine load, refine export, aggregate snapshot, aggregate payloads. Each reader's entry point takes `&ArchiveLimits`; production passes `ArchiveLimits::SCAN` and tests pass small limits, so there is no operator flag. The tarball writer checks the same limits while it packs.
+**Architecture:** a new module `crates/pipeline/src/archive/` holds the confinement primitives (moved from `build/extract.rs`), `ArchiveLimits`, `ArchiveError`, and three entry points: `read_archive` (stream every member once, checked, to a visitor), `extract` (write the accepted members under a `&StagingDir`) and `read_snapshot` (stream the archive, keep the snapshot). Every archive rule lives in `read_archive`, whatever a caller's visitor or filter selects. The five production readers call them: build extract, refine load, refine export, aggregate snapshot, aggregate payloads. Each reader's entry point takes `&ArchiveLimits`; production passes `ArchiveLimits::SCAN` and tests pass small limits, so there is no operator flag. The tarball writer checks the same limits while it packs. Build writes no link to the client filesystem: it streams every symlink the Containerfile carries into `unmanaged-links.tar` in the build context, which the Containerfile `ADD`s, so links reach the image the same way on every build path.
 
 **Tech Stack:** Rust (`tar` 0.4.45, `flate2`, `thiserror`), test archives built in-test with `tar::Builder`.
 
@@ -25,6 +25,7 @@ All (Mark Russell, 2026-12-13).
 9. **Duplicates are refused by every reader**: any path that appears twice, a repeated directory included, and any type change (Mark Russell, 2026-12-13).
 10. **One snapshot.** Exactly one `inspection-snapshot.json`, a regular member directly under the top directory. A second one is a duplicate; a link there is outside the link zones; a directory there, or none, is refused.
 11. **Task 1 gates the plan.** If podman follows a link in any `COPY` case, the plan stops after Task 1 and the options go to Mark; build's response is decided after the check, not before it (Mark Russell, 2026-12-13).
+12. **Build carries every link in an archive** (Mark Russell, 2026-12-13). Task 1 measured podman on a Mac dropping links whose targets do not exist on the Mac from a directory `COPY`. Regular files keep their plain `COPY unmanaged/...` lines. Every symlink the Containerfile carries, live or dangling, goes into one tar that `inspectah build` writes into the build context, `unmanaged-links.tar`, so behaviour is the same on every build path. The Containerfile `ADD`s it after the last `COPY unmanaged/` line, and the section renders only when links exist. `unmanaged-links.txt` sits next to the tar, one `path -> target` per line, sorted. Each tar header carries exactly the owner the same path would get through `COPY` today, never the build machine's uid, and the scanned mode and mtime; the tar is deterministic, so the same scan gives the same bytes. `inspectah build` prints one line naming the count, on every platform.
 
 ## Reader rules
 
@@ -40,13 +41,15 @@ What `read_archive` checks, in one pass, for every member whatever the caller se
 
 | Landing | Tasks | Branch | Lands |
 |---|---|---|---|
-| Real host, podman links | 1 | none | report only; gates the rest of the plan |
+| Real host, podman links | 1 | none | done 2026-12-13, report only |
 | A, one reader | 2 to 6 | `feat/archive-reader` | after Task 6 |
-| B, build | 7 | `feat/build-archive-reader` | after Landing A |
+| B, build and the links tar | 7 | `feat/build-archive-reader` | after Landing A |
 | Real host, end to end | 8 | none (runs `main` after Landing B) | report, plus fixes it finds |
 | Docs | 9 | shared checkout, docs-only commits | after Task 8 |
 
-Task 1 runs first, as its own dispatch with the VM skill. Landing A starts only after Task 1 passes, because a failing probe can change the link rule Landing A implements (decision 11).
+Task 1 ran first, as its own dispatch with the VM skill. Its gate (decision 12) leaves Landing A's link rule as written and moves build's links into the links tar (Task 7), so Landing A starts now.
+
+Out of scope: refine and the report listing links from the same data, and a post-build check that the image holds every link.
 
 ## Global Constraints
 
@@ -66,6 +69,7 @@ Task 1 runs first, as its own dispatch with the VM skill. Landing A starts only 
 4. **A malformed archive reported as a server fault.** Corrupt gzip, truncated tar and a bad header are `ArchiveSafety` (400); only a failure of the filesystem itself is `TarballError`. Tasks 4 and 5.
 5. **A write outside the staging root.** `extract` takes `&StagingDir` only; build's `--keep-context` extracts to staging and renames. Task 7, `keep_context_extracts_through_staging`.
 6. **A writer that produces what the reader refuses.** Task 3, `writer_refuses_what_the_reader_refuses`.
+7. **A link that reaches the image some other way, or not at all.** Build writes no link to the client filesystem, the links tar holds exactly the links the Containerfile carries, and its headers never carry the build machine's uid or the time of the build. Task 7, `links_tar_matches_the_scan`, `no_link_reaches_the_client_filesystem`, `links_tar_is_byte_identical`; Task 8 on podman-remote.
 
 ---
 
@@ -73,14 +77,17 @@ Task 1 runs first, as its own dispatch with the VM skill. Landing A starts only 
 
 | File | Responsibility |
 |---|---|
-| `crates/pipeline/src/archive/mod.rs` (new) | `ArchiveLimits`, `ArchiveError`, `LimitKind`, `LimitAt`, `Member`, `read_archive`, `extract`, `read_snapshot`, the reader rules (Task 2) |
+| `crates/pipeline/src/archive/mod.rs` (new) | `ArchiveLimits`, `ArchiveError`, `LimitKind`, `LimitAt`, `Member`, `read_archive`, `extract`, `read_snapshot`, the reader rules (Task 2); `Extractor`, the writer half of `extract`, and a link member's mode and mtime (Task 7) |
 | `crates/pipeline/src/archive/confine.rs` (new) | `EntryKind`, `ArchiveViolation`, `ConfinedRel`, `confined_rel`, `confined_path`, `is_single_normal_component`, `create_confined_dir`, `SeenPaths`, `BudgetReader`, `BudgetProbe`, `DeferredDirectoryModes`, moved from `build/extract.rs`; `SourceReader`, `SourceProbe` (new) (Task 2) |
 | `crates/pipeline/src/build/extract.rs` | Deleted (Task 7). Its importers move to `crate::archive` in Task 2 |
 | `crates/pipeline/src/staging.rs` | `StagingDir::new_in`, `StagingDir::keep` (Task 7) |
 | `crates/pipeline/src/render/tarball.rs` | `PackError`; limit checks in `create_tarball`; `list_tarball_entries` goes (Tasks 2, 3) |
 | `crates/pipeline/src/orchestrate.rs` | `PipelineError::Pack` (Task 3) |
 | `crates/pipeline/src/fleet_input.rs` (new) | `load_snapshot`, aggregate's snapshot read, moved out of the CLI so tests can call it (Task 6) |
-| `crates/pipeline/src/build/mod.rs` | `extract_context`, build's extraction entry point; `--keep-context` through staging (Task 7) |
+| `crates/pipeline/src/build/mod.rs` | `extract_context`, build's extraction entry point, which streams links into the links tar; `--keep-context` through staging; `BuildReport::links_carried` (Task 7) |
+| `crates/pipeline/src/build/links_tar.rs` (new) | `LinkEntry`, `write_links_tar`: the deterministic `unmanaged-links.tar` and `unmanaged-links.txt` (Task 7) |
+| `crates/pipeline/src/render/unmanaged.rs` | `UNMANAGED_LINKS_TAR`, `UNMANAGED_LINKS_LIST`, `carried_unmanaged_links`; the links section replaces the `ln -sfn` lines (Task 7) |
+| `crates/cli/src/commands/build.rs` | Prints the links line from `BuildReport` (Task 7) |
 | `crates/refine/src/tarball.rs` | `from_tarball_with_limits`, on `read_snapshot`; `extract_safe*`, `flatten_if_needed`, the file `read_snapshot` and the size constants go (Task 4) |
 | `crates/refine/src/session.rs` | `extract_payload_dirs_with_limits` on `read_archive`; refusals map to `ArchiveSafety`; the export's pack step takes `&ArchiveLimits`; `write_aggregate_variants` sanitizes I/O text (Task 5) |
 | `crates/refine/src/archive_agreement_tests.rs` (new, `#[cfg(test)]`) | The crafted archives and the reader-agreement table across the five readers, in refine because refine's unit tests reach its private export reader and every public reader below it (Tasks 6, 7) |
@@ -93,7 +100,7 @@ Task 1 runs first, as its own dispatch with the VM skill. Landing A starts only 
 
 ### Task 1: Does podman follow a link in a `COPY` source?
 
-Real-host task, no Rust, its own dispatch, run before any other task. Follow `process-docs/skills/real-host-validation-runs.md`: revert the rhel9 test VM to its clean snapshot first; record every command and its output. Three runs of the same probe: Linux podman on RHEL 9 as root (rootful), the same VM as an unprivileged user (rootless), and podman-remote on the Mac against its podman machine. The podman-remote run matters on its own: the client sends the build context to the machine as an archive, so link handling can differ from a local build.
+Real-host task, no Rust, its own dispatch, run before any other task. Done 2026-12-13; its result below is the record, and Task 1 runs no further probe. Follow `process-docs/skills/real-host-validation-runs.md`: revert the rhel9 test VM to its clean snapshot first; record every command and its output. Three runs of the same probe: Linux podman on RHEL 9 as root (rootful), the same VM as an unprivileged user (rootless), and podman-remote on the Mac against its podman machine. The podman-remote run matters on its own: the client sends the build context to the machine as an archive, so link handling can differ from a local build.
 
 Each run has two hosts that could follow a link: the **client**, which reads the context, and the **engine**, which runs the `COPY`. For the two VM runs they are the same host. For podman-remote the client is the Mac and the engine is the podman machine, reached with `podman machine ssh`. A link followed at either end must put a token in the image, so a sentinel exists at every link target on both hosts.
 
@@ -115,9 +122,9 @@ Each run has two hosts that could follow a link: the **client**, which reads the
   - `podman run --rm <image> sh -c 'ls -ld /probe-a /probe-c /probe-d; test -L <path> && readlink <path>'` for (a), (c), (d).
   - For (b), recursively: `podman run --rm <image> sh -c 'find /probe-b -exec ls -ld {} +; for l in abs-file abs-dir rel-out opt/myapp/lib; do test -L /probe-b/$l && echo "link $l -> $(readlink /probe-b/$l)" || echo "NOT A LINK $l"; done'`.
 
-**Pass** (podman does not follow), required of all three runs: every build ran with both sentinels confirmed, and no image contains either token. In (b), `/probe-b/abs-file`, `/probe-b/abs-dir`, `/probe-b/rel-out` and `/probe-b/opt/myapp/lib` each remain a link with the host's target. Cases (a), (c) and (d) fail the build or copy a link, never the token. Because the sentinel exists at the host target on both ends, a failed build in these cases cannot come from following the link to a missing host target; record the error text so the reason it failed is on file.
+**Probe pass** (podman does not follow), required of all three runs: every build ran with both sentinels confirmed, and no image contains either token. In (b), `/probe-b/abs-file`, `/probe-b/abs-dir`, `/probe-b/rel-out` and `/probe-b/opt/myapp/lib` each remain a link with the host's target. Cases (a), (c) and (d) fail the build or copy a link, never the token. Because the sentinel exists at the host target on both ends, a failed build in these cases cannot come from following the link to a missing host target; record the error text so the reason it failed is on file.
 
-**Fail:** any case in any run puts either token in the image, or in (b) any of the four is not a link. Report which case, which run and whose token.
+**Probe fail:** any case in any run puts either token in the image, or in (b) any of the four is not a link. Report which case, which run and whose token.
 
 **Measured, 2026-12-13: Fail.** rhel9 is RHEL 9.8 aarch64 with podman 5.8.2 and base `registry.access.redhat.com/ubi9/ubi-minimal:latest` (`860c46b4c366`), pulled for the run. podman-remote is client 6.1.4 on the Mac against `podman-machine-default` (libkrun, rootful, Fedora CoreOS 44, podman 6.1.4 built from an upstream pull request), base `registry.access.redhat.com/ubi9/ubi:latest` (`a12ca37280f3`) from local storage. Every build ran with every sentinel confirmed, and no image held either token.
 
@@ -133,13 +140,14 @@ Each run has two hosts that could follow a link: the **client**, which reads the
 
 Logs: the run report of 2026-12-13, kept outside this repository.
 
-**What the outcome changes:**
-- Pass: Landing A starts, and Task 7 runs as written.
-- Fail: the plan stops here. Task 1's report goes to Mark, with options for build's response, and no later task starts until Mark decides (decision 11).
+**Gate for the rest of the plan:** links reach the image through the links tar on every build path (decision 12). The measured result does not stand in the way:
+- No host file reached any image. (a), (c) and (d) fail the build or copy what the link names inside the context, and no inspectah `COPY` names a link as its source or passes through one: after Task 7 the build context holds no link at all.
+- (b)'s drop on podman-remote is answered by Task 7, which carries every link the Containerfile carries in the links tar instead of a directory `COPY` or an `ln -sfn` line. The engine extracts the tar itself, so no link crosses the machine share as a link (the diagnosis after the probe built an `ADD` of a tar holding dangling links on podman-remote and kept every one).
+- Task 8 checks the gate on rhel9 and on podman-remote from a real fleet tarball.
 
 ### Task 2: The archive module
 
-Depends on Task 1 passing.
+Depends on Task 1.
 
 **Files:**
 - Create: `crates/pipeline/src/archive/mod.rs`, `crates/pipeline/src/archive/confine.rs`; `pub mod archive;` in `crates/pipeline/src/lib.rs`
@@ -347,30 +355,65 @@ Depends on Tasks 4 and 5 (the table calls their entry points). Closes the aggreg
 - [ ] **Step 4: Run** the same filters. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(aggregate): bound the tarball read, fail on a limit, one snapshot at the expected path`.
 
-### Task 7: Build on the reader
+### Task 7: Build on the reader, links in the links tar
 
-Depends on Landing A (and so on Task 1 passing). Closes the build link and build budget items.
+Depends on Landing A. Closes the build link and build budget items.
+
+**What build does with links** (decision 12):
+- **Which links.** The links tar holds `carried_unmanaged_links(snap)`: every unmanaged link today's Containerfile carries, through a directory `COPY` or an `ln -sfn` line. That is an included, not withheld, link from `rendered_files` with a non-empty target that is either inside a directory `COPY` or passes `symlink_refusal`. A link with no recorded target keeps its `# SYMLINK: ... unknown` comment, and a refused link no directory `COPY` carries keeps its `# FIXME`; neither is in the tar. `unmanaged_file_lines` and build both call `carried_unmanaged_links`, so the section and the tar agree by construction.
+- **`base-links/` links are not carried.** The renderer stages `base-links/` where no `COPY` reads it, and the Containerfile's FIXME says its files are not copied, so nothing under `base-links/` reaches the image today, links included. Build drops those link members: it neither writes them to disk nor puts them in the tar. The build line therefore names `unmanaged/` only.
+- **Streamed, never extracted.** Build reads the archive once with `read_archive`. Directory and regular members go to `Extractor`, the writer half of `extract`; every link member is held in memory (path, target, mode, mtime) and never written to the client filesystem; the snapshot member's text is kept. After the stream ends, build parses the snapshot, takes `carried_unmanaged_links`, and writes the links tar from the held members. This is the chosen route because it keeps links off the client filesystem entirely: a Windows client, where extraction writes links only under `#[cfg(unix)]`, carries them the same as Linux and macOS; the extracted `unmanaged/` holds regular files only, so no directory `COPY` meets a link on any build path; and it uses the shared reader's one pass, with no second read of the tarball. Links are bounded by the member limit, so holding them in memory is small.
+- **Agreement with the tarball.** A carried link with no link member at `unmanaged/<path>`, or whose member target differs from the snapshot's `link_target`, fails `PreflightFailed` naming the path: the tarball and its Containerfile disagree. A link member under `unmanaged/` that is not carried is dropped like a `base-links/` link. A top-level member named `unmanaged-links.tar` or `unmanaged-links.txt` fails `PreflightFailed` naming it, so the archive cannot supply its own.
+- **The tar.** `unmanaged-links.tar` at the context root, uncompressed, symlink entries only: no directory or regular entries, so the extraction changes no directory that a `COPY` or the base made. Entry path is the image path without its leading `/` (`opt/myapp/lib`). Fixed header fields: GNU headers through `tar::Builder::append_link`, which writes GNU long-name and long-link records for a path or target over 100 bytes; uid and gid 0 and empty user and group names, the owner `COPY` gives every unmanaged path today, since the renderer emits no `--chown` on unmanaged lines and the ownership section's `chown -h` runs after the `ADD` as it runs after the `COPY` today; mode the scanned member's header mode masked to `0o7777`; mtime the scanned member's header mtime; device fields zero. Entries sorted by path bytes. ADD keeps the header owner and does not apply `--chown` to an extracted archive (buildah v1.45.2 `add.go` and `copier`), which is why the header owner must be the `COPY` owner.
+- **The list.** `unmanaged-links.txt` beside it: one `/<path> -> <target>` per line, in the tar's order, each line ending in `\n`, path and target escaped as the Global Constraints escape member paths, so a line break in a target cannot split a line.
+- **Neither file** is written when no link is carried, and the renderer emits no section.
+- **The line.** `BuildReport::links_carried` holds the count; the CLI prints `Carrying N symlinks from unmanaged/ in unmanaged-links.tar (see unmanaged-links.txt)` when it is above 0 (`1 symlink` for one), from the same code on every platform.
+
+**Rendered section**, appended to the unmanaged section after its last `COPY unmanaged/` line and before the `/srv` comments, and so before the ownership section. The `RUN mkdir -p` line renders only when a carried link's directory is made by no `COPY` (`link_directory_destinations`, the directories today's `ln` lines make, which `verify-base.sh` already lists); the archive holds no directory entries, so that line keeps the parent explicit, as today:
+
+```
+# Symlinks from the scanned host, kept with their original targets.
+# ADD unpacks the archive inside the build; a plain COPY loses
+# links whose targets do not exist on the build machine.
+# Listed in unmanaged-links.txt.
+RUN mkdir -p -- /usr/local/tools
+ADD unmanaged-links.tar /
+```
 
 **Files:**
-- Modify: `crates/pipeline/src/build/mod.rs`: `pub fn extract_context(tarball: &Path, limits: &ArchiveLimits, staging: &StagingDir) -> Result<(), BuildOutcome>`, which calls `archive::extract(.., limits, staging, |_| true)` and turns a refusal into `PreflightFailed` naming the file, the member and the rule, and a filesystem failure into today's extraction error. `plan_and_execute` calls it with `ArchiveLimits::SCAN`. Without `--keep-context`, `staging` is today's `StagingDir`. With it, `staging` is `StagingDir::new_in(<cache>/inspectah/builds)`, renamed to `build-<pid>` after extraction and kept with `StagingDir::keep`; an existing non-empty target fails the rename and gives today's preflight message. The "exists and is non-empty" pre-check goes.
+- Modify: `crates/pipeline/src/archive/mod.rs`: `pub struct Extractor<'r>` (`new(&'r StagingDir)`, `write(&mut self, Member<'_>) -> Result<(), ArchiveError>`, `finish(self) -> Result<(), ArchiveError>`, which applies the deferred directory modes); `extract` becomes `read_archive` plus `Extractor`, unchanged in behavior. `Member::Symlink` gains `mode: u32` and `mtime: u64` from the header.
+- Modify: `crates/pipeline/src/build/mod.rs`: `pub fn extract_context(tarball: &Path, limits: &ArchiveLimits, staging: &StagingDir) -> Result<ContextReport, BuildOutcome>`, the streamed read above; a refusal becomes `PreflightFailed` naming the file, the member and the rule, and a filesystem failure today's extraction error. `ContextReport { links_carried: usize }` feeds `BuildReport::links_carried`. `plan_and_execute` calls it with `ArchiveLimits::SCAN`. Without `--keep-context`, `staging` is today's `StagingDir`. With it, `staging` is `StagingDir::new_in(<cache>/inspectah/builds)`, renamed to `build-<pid>` after extraction and kept with `StagingDir::keep`; an existing non-empty target fails the rename and gives today's preflight message. The "exists and is non-empty" pre-check goes.
+- Create: `crates/pipeline/src/build/links_tar.rs`: `pub struct LinkEntry { path, target, mode, mtime }`, `pub fn write_links_tar(context: &Path, links: &[LinkEntry]) -> io::Result<()>`, writing both files.
+- Modify: `crates/pipeline/src/render/unmanaged.rs`: `pub const UNMANAGED_LINKS_TAR: &str = "unmanaged-links.tar"`, `pub const UNMANAGED_LINKS_LIST: &str = "unmanaged-links.txt"`, `pub fn carried_unmanaged_links(snap) -> Vec<&UnmanagedFile>`; `unmanaged_file_lines` emits the section above in place of the `ln -sfn` lines.
 - Modify: `crates/pipeline/src/staging.rs` (`new_in(parent) -> io::Result<Self>`, `keep(self) -> PathBuf`)
+- Modify: `crates/cli/src/commands/build.rs` (the line)
 - Delete: `crates/pipeline/src/build/extract.rs` (`TarballExtractor`); `mod extract` from `build/mod.rs`
 - Modify: test callers of `TarballExtractor` extract with `archive::extract` into a `StagingDir`: `crates/pipeline/tests/{ownership_contract,build_subscription,directory_mode_export}_test.rs`, `crates/pipeline/src/render/tarball.rs` tests, `crates/cli/tests/{directory_mode_refine_export,copy_source_exists,read_only_directory_open,unmanaged_redaction}_test.rs`, `crates/cli/tests/support/{sysctl_hosts,unit_hosts}.rs`
-- Modify: `crates/refine/src/archive_agreement_tests.rs` (build's column)
-- Test: `crates/pipeline/tests/build_subscription_test.rs`, `crates/cli/tests/build_cli_test.rs`, `crates/refine/src/archive_agreement_tests.rs`
+- Modify: `crates/refine/src/archive_agreement_tests.rs` (build's column); the insta snapshots and expected Containerfiles that hold an unmanaged `ln -sfn` line or a directory `COPY` carrying a link
+- Test: `crates/pipeline/src/render/unmanaged.rs` unit tests, `crates/pipeline/tests/build_links_tar_test.rs` (new), `crates/pipeline/tests/build_subscription_test.rs`, `crates/cli/tests/build_cli_test.rs`, `crates/refine/src/archive_agreement_tests.rs`
 
 - [ ] **Step 1: Failing tests.**
-  - `build_accepts_fleet_links`: a tarball holding the two driftify links and an escaping relative link in each zone extracts, and each is a link with its member target (today: `symlink escape`).
+  - `links_section_renders_only_when_links_are_carried` (renderer unit test): a snapshot with no carried link renders no section and no mention of `unmanaged-links`; one with a dangling link inside a directory `COPY` and a link in a directory no `COPY` makes renders exactly the section above, after the last `COPY unmanaged/` line and before the ownership section, with the one `RUN mkdir -p` naming only the second link's directory; a snapshot of links only, with no regular unmanaged file, renders the section without a `COPY unmanaged/` line. No unmanaged line holds `ln -sfn` or `--chown`.
+  - `carried_links_are_todays_links`, a table over `carried_unmanaged_links`: in are a link inside a directory `COPY` (one with a control character in its target included, as the `COPY` carries it today) and a link outside one that passes `symlink_refusal`; out are a link with no target, a refused link outside any directory `COPY`, an excluded link, a withheld link, a link staged under `base-links/` and a link under `/srv`. The out cases keep today's comments.
+  - `links_tar_matches_the_scan` in `build_links_tar_test.rs`, from a tarball built in-test with a snapshot carrying both driftify links, a dangling absolute link, a 16-level relative link, a link whose target is over 100 bytes and one whose path is over 100 bytes, plus a refused link no `COPY` carries and a link under `base-links/`: `extract_context` writes `unmanaged-links.tar` whose entries, read with `tar::Archive`, are exactly the carried links, each a symlink entry with the member's target, uid 0, gid 0, empty user and group names, and the mode and mtime of the scanned member's header, sorted by path, with no directory or regular entry. `links_carried` is the carried count.
+  - `links_tar_is_byte_identical`: two extractions of the same tarball into different staging directories, and one of a tarball holding the same members in reverse order with a different archive mtime on its directories, give byte-identical `unmanaged-links.tar` and `unmanaged-links.txt`.
+  - `links_list_matches_the_tar`: each line of `unmanaged-links.txt` is `/<path> -> <target>` for the tar entry at the same position; a target holding `\n` appears escaped on one line.
+  - `no_link_reaches_the_client_filesystem`: after `extract_context`, a walk of the staging directory with `symlink_metadata` finds no symlink, under `unmanaged/` and `base-links/` included, and the regular files beside the links are written.
+  - `no_carried_links_no_files`: a tarball whose snapshot carries no link writes neither file and reports 0.
+  - `carried_link_must_match_the_tarball`: a snapshot carrying a link the archive does not hold, and one whose member target differs, each fail `PreflightFailed` naming the path, and no podman command is built (dry run).
+  - `links_tar_name_is_reserved`: a member `T/unmanaged-links.tar`, and one `T/unmanaged-links.txt`, each fail `PreflightFailed` naming the member.
+  - `build_reports_carried_links` in `build_cli_test.rs`, dry run: a tarball carrying 3 links prints `Carrying 3 symlinks from unmanaged/ in unmanaged-links.tar (see unmanaged-links.txt)`, one carrying 1 prints `Carrying 1 symlink from unmanaged/ in unmanaged-links.tar (see unmanaged-links.txt)`, one carrying none prints no such line.
+  - `build_accepts_fleet_links`: a tarball holding the two driftify links and an escaping relative link in each zone passes `extract_context` (today: `symlink escape`); the unmanaged links are in the links tar with their targets.
   - `build_accepts_dotdot_in_a_name`: `T/config/etc/foo..bar` extracts (today: path traversal).
   - `build_refuses_sparse`: a `GNUSparse` member refuses (today: written as regular).
   - `subscription_link_is_refused_before_podman`: `T/subscription/entitlement -> /home` gives `PreflightFailed` naming the member, and no podman command is built (dry run).
-  - `keep_context_extracts_through_staging`: with `--keep-context` the kept directory holds the tree, no staging directory is left beside it, and a pre-existing non-empty `build-<pid>` fails with the preflight message.
-  - `every_reader_refuses_alike` gains build's column, `extract_context` into a `StagingDir` with the table's small limits: every refusal row refuses naming the same member and rule, and every accepted row extracts with its links' targets kept.
-  - `real_scan_tarballs_build_extract`, `#[ignore]`: every `*.tar.gz` below `INSPECTAH_REAL_TARBALLS` extracts through `extract_context` and holds a `Containerfile`; the test fails if it finds none.
-- [ ] **Step 2: Run** `cargo test -p inspectah-pipeline --test integration build_subscription` and `cargo test -p inspectah-refine --lib archive_agreement`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Port `read_only_directories_receive_their_files_and_keep_their_modes` to build's path.
-- [ ] **Step 4: Run** the filters, `cargo test -p inspectah-cli --test integration build`, and with `INSPECTAH_REAL_TARBALLS` set, `cargo test -p inspectah-pipeline --test integration real_scan_tarballs_build -- --ignored`. Expected: PASS.
-- [ ] **Step 5: Commit** `fix(build)!: extract through the shared reader, links kept under unmanaged/ and base-links/`.
+  - `keep_context_extracts_through_staging`: with `--keep-context` the kept directory holds the tree, `unmanaged-links.tar` and `unmanaged-links.txt`, no staging directory is left beside it, and a pre-existing non-empty `build-<pid>` fails with the preflight message.
+  - `every_reader_refuses_alike` gains build's column, `extract_context` into a `StagingDir` with the table's small limits: every refusal row refuses naming the same member and rule, and every accepted row passes and leaves no link in the staging directory.
+  - `real_scan_tarballs_build_extract`, `#[ignore]`: every `*.tar.gz` below `INSPECTAH_REAL_TARBALLS` passes `extract_context`, holds a `Containerfile`, and, when its Containerfile has the links section, an `unmanaged-links.tar` whose entries are its snapshot's carried links; the test fails if it finds no tarball.
+- [ ] **Step 2: Run** `cargo test -p inspectah-pipeline --lib unmanaged`, `cargo test -p inspectah-pipeline --test integration build_links_tar`, `cargo test -p inspectah-pipeline --test integration build_subscription`, `cargo test -p inspectah-cli --test integration build_reports` and `cargo test -p inspectah-refine --lib archive_agreement`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Port `read_only_directories_receive_their_files_and_keep_their_modes` to build's path. Update the insta snapshots with `cargo insta review`, accepting only changes to the unmanaged links lines, and the expected Containerfiles the same way; report the list.
+- [ ] **Step 4: Run** the filters, `cargo test -p inspectah-cli --test integration build`, and with `INSPECTAH_REAL_TARBALLS` set, `cargo test -p inspectah-pipeline --test integration real_scan_tarballs_build -- --ignored`. Expected: PASS; report the count of tarballs and of carried links.
+- [ ] **Step 5: Commit** `fix(build)!: carry unmanaged links in an archive the Containerfile adds`.
 
 ## After the landings
 
@@ -378,25 +421,28 @@ Depends on Landing A (and so on Task 1 passing). Closes the build link and build
 
 Hosts: the rhel9 and rhel10 test VMs, reverted to their clean snapshots before use (`process-docs/skills/real-host-validation-runs.md`). Build `inspectah` from `main` after Landing B. Record every command and its output.
 
-- [ ] **Step 1:** On each VM after `driftify --profile standard`: `inspectah scan --include-unmanaged`; `inspectah aggregate` over that scan and a second one; `inspectah build` of the single-host scan and of the fleet tarball, as root. Both builds succeed, and in each image `/opt/myapp/lib` and the npm bin links are links with the host's targets.
+- [ ] **Step 1:** On each VM after `driftify --profile standard`: `inspectah scan --include-unmanaged`; `inspectah aggregate` over that scan and a second one; `inspectah build` of the single-host scan and of the fleet tarball, as root. Both builds succeed and print the links line. In each image, every line of the context's `unmanaged-links.txt` (from `--keep-context`) is checked: `test -L` holds, `readlink` gives the listed target, `stat -c '%u:%g %a'` gives the owner the Containerfile's ownership section sets for that path (0:0 unless a `chown -h` line names it) and mode 777, the mode the scan recorded, since Linux keeps no mode of its own for a link. `/opt/myapp/lib` and the npm bin links are among them.
 - [ ] **Step 2:** Refine the fleet tarball, export it untouched, load the export back into refine, and `inspectah build` it.
 - [ ] **Step 3:** On the Mac, repack a scan tarball with macOS `tar` (no `COPYFILE_DISABLE`), and check that refine and aggregate load it, and that `inspectah build` through podman-remote builds it with the unmanaged links still links in the image.
-- [ ] **Step 4: Report.** Any failure is fixed in a new worktree dispatch with a test that pins it, before Task 9.
+- [ ] **Step 4: podman-remote and rhel9 from a fleet tarball with dangling links.** Copy Step 1's rhel9 fleet tarball to the Mac and check that its `unmanaged/` holds links whose targets do not exist on the Mac (`/opt/myapp/lib -> /usr/lib64/myapp` and the relative npm bin links). On the Mac, `inspectah build --keep-context` it through podman-remote against `podman-machine-default` as it is configured, without changing the machine or the connection; on rhel9, build the same tarball as root. In both images, check every line of `unmanaged-links.txt` as Step 1 does: a link, the scanned target, the owner and the mode. Any listed link that is missing or not a link fails the gate (Task 1).
+- [ ] **Step 5: Report.** Any failure is fixed in a new worktree dispatch with a test that pins it, before Task 9.
 
 ### Task 9: Docs, CHANGELOG and skills
 
 **Files:**
 - Modify: `CHANGELOG.md` `## [Unreleased]`, per `process-docs/changelog-policy.md`:
   - Changed: **Breaking: one rule for reading inspectah tarballs**: `build`, `refine` and `aggregate` now read a tarball the same way. A tarball needs exactly one top directory, may hold links only under `unmanaged/` and `base-links/`, and no member or directory twice. A tarball may hold up to 590.1 MiB uncompressed, 10,000 members and 256 MiB per member; `build` and `aggregate` had no limit. A malformed or over-limit tarball fails, naming the member. Re-scan the host; for a file over 256 MiB, re-scan with `--exclude-path`.
+  - Changed: **Breaking: unmanaged symlinks reach the image through an archive**: the Containerfile no longer recreates unmanaged links with `ln -sfn` or copies them with `COPY unmanaged/`. `inspectah build` writes every link the Containerfile carries into `unmanaged-links.tar`, listed in `unmanaged-links.txt`, and the Containerfile adds it with `ADD unmanaged-links.tar /`. To build by hand, start from `inspectah build --keep-context`, which keeps both files. Re-scan the host.
   - Changed: `inspectah aggregate` stops when an input exceeds a tarball limit, instead of skipping it.
   - Changed: a scan, aggregate or refine export that would exceed those limits fails, naming the member, instead of writing a tarball that cannot be read back.
   - Changed: refine accepts an RPM upload of up to 256 MiB, down from 500 MiB, so a refined export always loads back.
   - Fixed: `inspectah build` accepts tarballs with unmanaged links, fleet tarballs included, keeping each link's target.
+  - Fixed: building with podman on a Mac keeps unmanaged links whose targets do not exist on the Mac, instead of leaving them out of the image without an error.
   - Fixed: a tarball repacked with macOS `tar` loads in `refine` and `aggregate` and builds.
   - Fixed: `inspectah build` accepts a file whose name contains `..`, such as `foo..bar`.
   - Fixed: refine reports a corrupt or truncated tarball as a refused tarball (400), not a server error.
-- Modify: `docs/how-to/repoless-rpms.md` (the upload limit), `docs/reference/output-artifacts.md` (the tarball rules and limits, if it describes the tarball layout), the `inspectah build` how-to (the `--keep-context` and link text, if any)
-- Modify: `process-docs/skills/archive-extraction-confinement.md`: rewrite around `crate::archive` (the primitives' new home, the three entry points, the reader rules including ancestor consistency and the stream drained to its end, the link zones, the top-directory rule, one `ArchiveLimits` passed by every entry point, the writer check and `PackError`, the refusal and filesystem error split); the "session loader's limits" section becomes the shared limits; the sparse and stream-budget sections stay with the new paths
+- Modify: `docs/how-to/repoless-rpms.md` (the upload limit), `docs/reference/output-artifacts.md` (the tarball rules and limits, if it describes the tarball layout), `docs/how-to/build-bootc-image.md`: a note on why unmanaged links come from `unmanaged-links.tar` (podman on a Mac reads the build context over a file share that loses links whose targets do not exist on the Mac; `ADD` unpacks the archive inside the build, so every build path gets the same links), what `unmanaged-links.txt` lists, and that a hand `podman build` starts from `--keep-context`, plus the `--keep-context` text
+- Modify: `process-docs/skills/archive-extraction-confinement.md`: rewrite around `crate::archive` (the primitives' new home, the three entry points, the reader rules including ancestor consistency and the stream drained to its end, the link zones, the top-directory rule, one `ArchiveLimits` passed by every entry point, the writer check and `PackError`, the refusal and filesystem error split, build streaming links into `unmanaged-links.tar` and writing none to disk, and why); the "session loader's limits" section becomes the shared limits; the sparse and stream-budget sections stay with the new paths
 - Modify: `process-docs/skills/sensitive-tarball-gate.md` ("the checked-in fixtures have it at the root" is no longer true; aggregate no longer matches the basename at any depth)
 - Modify: `process-docs/skills/codebase-layout.md` (`pipeline/src/archive/`, `pipeline/src/fleet_input.rs`, `build/extract.rs` gone), `process-docs/skills/index.md` if a skill is added or renamed
 - Modify: `process-docs/plans/README.md` and this plan's marker, per the README's form
@@ -413,7 +459,7 @@ Read in the project's open backlog on 2026-12-13. The backlog is kept outside th
 
 | Item | Still right | This plan |
 |---|---|---|
-| `inspectah-build-rejects-tarballs-with-unmanaged-symlinks` | Yes, and wider than written: fleet tarballs and relative `..` links are refused too | **Closes** (Task 7) |
+| `inspectah-build-rejects-tarballs-with-unmanaged-symlinks` | Yes, and wider than written: fleet tarballs and relative `..` links are refused too. Once build accepts them, podman on a Mac drops the dangling ones (Task 1) | **Closes** (Task 7: accepted, and carried in the links tar) |
 | `inspectah-build-extractor-has-no-stream-budget` | Yes; it misses build's acceptance of sparse members | **Closes** (Task 7, both halves) |
 | `inspectah-refine-extraction-lacks-the-build-extractors-duplicate-member-and-link-target-checks` | Duplicate half yes; link half stale (it asks for build's old target rule) | **Closes** (Task 4: duplicates refused, no extraction; links follow decision 2) |
 | `inspectah-aggregate-tarball-load-is-unbounded` | Yes; it misses the any-depth snapshot match | **Closes** (Task 6) |
