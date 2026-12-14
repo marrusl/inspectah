@@ -54,6 +54,57 @@ test.describe("refused change", () => {
     await expectOriginRefusal(page);
   });
 
+  test("single host: a refused Exclude all is shown, not only announced", async ({
+    page,
+  }) => {
+    await applyMockApi(page, "single-host");
+    await refuseOrigin(page, "/api/batch-toggle/config");
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+    const entry = sidebarLink(
+      page.locator(".inspectah-layout__sidebar"),
+      "Configuration Files",
+    );
+    await entry.focus();
+    await page.keyboard.press("Control+Shift+X");
+
+    await expectOriginRefusal(page);
+    await expect(page.getByTestId("batch-toggle-announce")).toHaveText("");
+  });
+
+  test("single host: a configuration refusal that lands after leaving the section is shown", async ({
+    page,
+  }) => {
+    await applyMockApi(page, "single-host");
+    // Hold the op until the operator has moved to another section.
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route("**/api/op", async (route) => {
+      await answered;
+      await route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "origin not allowed" }),
+      });
+    });
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+    const sidebar = page.locator(".inspectah-layout__sidebar");
+    await sidebarLink(sidebar, "Configuration Files").click();
+    const toggle = page
+      .locator('[data-testid^="decision-item-configs:"] input[type="checkbox"]:not([disabled])')
+      .first();
+    await expect(toggle).toBeVisible();
+    await toggle.click({ force: true });
+    await sidebarLink(sidebar, "Packages").click();
+    await expect(page.getByRole("heading", { level: 2, name: "Packages" })).toBeVisible();
+
+    answer();
+    await expectOriginRefusal(page);
+  });
+
   test("fleet: a refused Undo is shown and can be dismissed", async ({ page }) => {
     await applyMockApi(page, "aggregate-3");
     await refuseOrigin(page, "/api/undo");
