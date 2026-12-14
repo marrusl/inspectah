@@ -13,13 +13,17 @@ attacker writes both halves of it.
 
 ## The primitives
 
-`crates/pipeline/src/build/extract.rs` holds the shared pieces. Use them; do not
-write another extractor's worth of checks inline.
+`crates/pipeline/src/archive/confine.rs` holds the shared pieces, re-exported from
+`inspectah_pipeline::archive`. Use them; do not write another extractor's worth
+of checks inline. A reader of an inspectah tarball does not call them one by one:
+it goes through `archive::read_archive`, which applies every reader rule to every
+member (one top directory, the link zones, the snapshot rule, the
+`ArchiveLimits`) before a visitor sees it.
 
 | Primitive | Closes |
 |---|---|
 | `confined_rel(&str) -> Result<ConfinedRel, ArchiveViolation>` (`confined_path(&Path)` for a tar member's own, possibly non-UTF-8, path) | `..`, root, prefix and leading `.` components. A component test, not a substring test: `foo..bar` is a legal name. |
-| `SeenPaths::record(ConfinedRel, EntryKind)` | Defence in depth, not the load-bearing check: it refuses a second entry at a path already written (symlink then file, file then symlink) with a clearer error, but the on-disk checks below close every such route on their own (shown by mutation). Repeated directory entries are allowed. Keys compare by component, so `a//b` equals `a/b`. |
+| `SeenPaths::record(ConfinedRel, EntryKind)` | Defence in depth, not the load-bearing check: it refuses a second entry at a path already written (symlink then file, file then symlink) with a clearer error, but the on-disk checks below close every such route on their own (shown by mutation). Every repeat is refused, a repeated directory included. Each member's ancestors are recorded as implied directories, so a member below a link or a regular file, and a link or regular member at a path an earlier member implied as a directory, are refused in either order (`AncestorNotDirectory`). Keys compare by component, so `a//b` equals `a/b`. |
 | `create_confined_dir(root, ConfinedRel) -> io::Result<PathBuf>` | A symlink or non-directory at any ancestor, checked on disk with `symlink_metadata`, creating missing components one at a time with `create_dir`. Also catches a link an earlier export step left under the root, which no in-memory record would see. |
 | `EntryKind::classify(tar::EntryType, &str)` | Hardlinks, special files (char, block, FIFO, unknown) and GNU sparse files (below). |
 | `OpenOptions::new().write(true).create_new(true)` on the leaf, inline at the call site | Any existing leaf, including a symlink, dangling or not. `O_EXCL` never follows a final link. |
@@ -118,7 +122,7 @@ The `tar` crate (0.4.45) reads GNU long-name, GNU long-link and PAX records
 whole into memory with an unbounded `read_to_end` before it returns the entry
 they belong to. No check on an entry can bound them: the allocation is done by
 the time there is an entry. So any reader of an untrusted tarball wraps the gzip
-decoder in `BudgetReader` (`crates/pipeline/src/build/extract.rs`) before
+decoder in `BudgetReader` (`crates/pipeline/src/archive/confine.rs`) before
 handing it to `tar::Archive`, and keeps the `BudgetProbe`:
 
 - **Every consumed byte counts**: headers, padding, extension records and

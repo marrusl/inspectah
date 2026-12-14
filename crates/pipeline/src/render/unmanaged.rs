@@ -1072,7 +1072,7 @@ pub fn stage_fleet_unmanaged(
     out: &Path,
     uploads: &VerifiedUploads,
 ) -> Result<(), StageError> {
-    use crate::build::extract::{confined_rel, create_confined_dir};
+    use crate::archive::{confined_rel, create_confined_dir};
     use crate::fleet_payloads::printable;
 
     let Some(section) = snapshot.unmanaged_files.as_ref() else {

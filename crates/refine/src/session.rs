@@ -9,7 +9,7 @@ use inspectah_core::types::aggregate::PrevalenceZone;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::repo::{RepoId, SectionId};
-use inspectah_pipeline::build::extract::{
+use inspectah_pipeline::archive::{
     ArchiveViolation, BudgetReader, EntryKind, SeenPaths, confined_rel, create_confined_dir,
     is_single_normal_component,
 };

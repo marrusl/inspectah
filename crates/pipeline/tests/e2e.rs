@@ -17,17 +17,29 @@ use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
+use inspectah_pipeline::archive::{ArchiveError, ArchiveLimits, read_archive};
 use inspectah_pipeline::collect::collect;
 use inspectah_pipeline::orchestrate::run_pipeline;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact};
 use inspectah_pipeline::render;
-use inspectah_pipeline::render::tarball::{create_tarball, list_tarball_entries};
+use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::validate::validate;
 use tempfile::TempDir;
 
 // ---------------------------------------------------------------------------
 // Test helpers
 // ---------------------------------------------------------------------------
+
+/// Each member's path below the top directory, through the reader.
+fn list_tarball_entries(tarball_path: &std::path::Path) -> Vec<String> {
+    let mut entries = Vec::new();
+    read_archive(tarball_path, &ArchiveLimits::SCAN, |m| {
+        entries.push(m.rel().as_path().display().to_string());
+        Ok::<(), ArchiveError>(())
+    })
+    .expect("the tarball passes the reader");
+    entries
+}
 
 fn test_os_release() -> OsRelease {
     OsRelease {

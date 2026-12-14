@@ -14,7 +14,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::VariantSelection;
 use sha2::{Digest, Sha256};
 
-use crate::build::extract::{confined_rel, create_confined_dir};
+use crate::archive::{confined_rel, create_confined_dir};
 
 /// Where a fleet's alternative variants are written, under the output root.
 pub const AGGREGATE_VARIANTS_DIR: &str = "aggregate/variants";
@@ -32,7 +32,7 @@ const SHORT_HASH_LEN: usize = 12;
 /// replaced.
 pub fn write_aggregate_variants(snap: &InspectionSnapshot, out: &Path) -> std::io::Result<()> {
     let variant_dir = |path: &str| -> std::io::Result<PathBuf> {
-        let untrusted = |v: crate::build::extract::ArchiveViolation| {
+        let untrusted = |v: crate::archive::ArchiveViolation| {
             let shown: String = v
                 .to_string()
                 .chars()

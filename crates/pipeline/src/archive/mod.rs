@@ -1,0 +1,611 @@
+//! The one reader of inspectah tarballs.
+//!
+//! Every production read of an inspectah tarball (build's extraction,
+//! refine's load and export, the aggregate command's snapshot and payload
+//! reads) goes through [`read_archive`], which streams each member once and
+//! checks every reader rule on it, whatever the caller then selects:
+//!
+//! - exactly one top-level directory, every member below it; top-level
+//!   `._*` and `.DS_Store` members (a macOS repack) are skipped;
+//! - every path ordinary components only ([`confined_path`]);
+//! - regular, directory and symlink members only ([`EntryKind::classify`]);
+//! - a link only below a link zone ([`LINK_ZONES`]), its target kept as-is;
+//! - no path twice, no member below a link or a regular file
+//!   ([`SeenPaths`]);
+//! - exactly one `inspection-snapshot.json`, a regular member directly
+//!   below the top directory;
+//! - the [`ArchiveLimits`]: decompressed stream, member count, member size;
+//! - the decompressed stream read to its end, so trailing data counts
+//!   against the stream limit and gzip's length and CRC check runs.
+//!
+//! [`extract`] writes the accepted members under a [`StagingDir`], and
+//! [`read_snapshot`] keeps the snapshot's text.
+
+mod confine;
+
+pub use confine::ArchiveViolation;
+#[cfg(test)]
+pub(crate) use confine::set_confined_dir_mode;
+pub use confine::{
+    BudgetProbe, BudgetReader, ConfinedRel, DeferredDirectoryModes, EntryKind, SeenPaths,
+    SourceProbe, SourceReader, confined_path, confined_rel, create_confined_dir,
+    is_single_normal_component, member_name,
+};
+
+use std::io::{self, Read};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+
+use crate::render::unmanaged::PAYLOAD_MODE_BITS;
+use crate::staging::StagingDir;
+
+/// The snapshot's name, directly below the top directory.
+pub const SNAPSHOT_NAME: &str = "inspection-snapshot.json";
+
+/// The directories, below the top directory, that may hold link members.
+///
+/// `unmanaged/` is here only while the scan, the aggregate command and
+/// refine's export still stage links under it; the links tar change
+/// removes it.
+pub const LINK_ZONES: &[&str] = &["unmanaged", "base-links"];
+
+/// The link zones as a refusal names them: `unmanaged/ and base-links/`.
+pub(crate) fn link_zones_text() -> String {
+    let zones: Vec<String> = LINK_ZONES.iter().map(|z| format!("{z}/")).collect();
+    match zones.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// Top-level member names a macOS repack adds, skipped by the reader.
+fn is_macos_repack_member(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name == ".DS_Store" || name.starts_with("._")
+}
+
+/// The limits one archive read holds to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveLimits {
+    /// Decompressed bytes in the whole stream, headers, padding, extension
+    /// records and trailing bytes included.
+    pub stream_bytes: u64,
+    /// Members, skipped macOS members included.
+    pub members: u32,
+    /// Bytes in any one member, as its header (or a PAX `size`) states.
+    pub member_bytes: u64,
+}
+
+/// Bytes in one MiB.
+const MIB: u64 = 1024 * 1024;
+
+impl ArchiveLimits {
+    /// The limits every production reader and writer uses: a stream of
+    /// 512 MiB plus 8 KiB of headers for each of 10,000 members (about
+    /// 590.1 MiB), 10,000 members, and 256 MiB per member.
+    pub const SCAN: Self = Self {
+        stream_bytes: 512 * MIB + 10_000 * 8 * 1024,
+        members: 10_000,
+        member_bytes: 256 * MIB,
+    };
+}
+
+/// Which of the [`ArchiveLimits`] was crossed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitKind {
+    /// [`ArchiveLimits::stream_bytes`].
+    Stream,
+    /// [`ArchiveLimits::members`].
+    Members,
+    /// [`ArchiveLimits::member_bytes`].
+    Member,
+}
+
+impl LimitKind {
+    /// The limit, and its value as a message prints it: bytes with their
+    /// MiB value to one decimal, or the count.
+    pub fn describe(self, limit: u64) -> String {
+        match self {
+            Self::Stream => format!("decompressed stream limit of {}", bytes_text(limit)),
+            Self::Members => format!("member count limit of {limit}"),
+            Self::Member => format!("member size limit of {}", bytes_text(limit)),
+        }
+    }
+}
+
+/// `n` bytes, with their MiB value to one decimal.
+fn bytes_text(n: u64) -> String {
+    format!("{n} bytes ({:.1} MiB)", n as f64 / MIB as f64)
+}
+
+/// Where a limit was crossed. A stream limit can be crossed inside an
+/// extension record or the trailing bytes, before or after any member
+/// exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LimitAt {
+    /// At this member, below the top directory.
+    Member(String),
+    /// In the headers or trailing bytes after this member, or before the
+    /// first member when `None`.
+    HeaderAfter(Option<String>),
+}
+
+impl std::fmt::Display for LimitAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Member(m) => write!(f, "at {m}"),
+            Self::HeaderAfter(Some(m)) => write!(f, "after {m}"),
+            Self::HeaderAfter(None) => write!(f, "before the first member"),
+        }
+    }
+}
+
+/// Why an archive could not be read. Each names the tarball by its file
+/// name, not its directory.
+#[derive(Debug)]
+pub enum ArchiveError {
+    /// The filesystem: the file cannot be opened.
+    Open { file: String, source: io::Error },
+    /// The filesystem: a read of the file itself failed (`SourceProbe` saw it).
+    SourceRead { file: String, source: io::Error },
+    /// The content: corrupt gzip, a bad CRC or length, truncated tar, a malformed header.
+    Malformed { file: String, source: io::Error },
+    /// A reader rule refused a member.
+    Violation {
+        file: String,
+        violation: ArchiveViolation,
+    },
+    /// A limit was crossed.
+    Limit {
+        file: String,
+        kind: LimitKind,
+        limit: u64,
+        at: LimitAt,
+    },
+    /// The filesystem: `extract` could not write below the staging root.
+    Write {
+        file: String,
+        member: String,
+        source: io::Error,
+    },
+}
+
+impl ArchiveError {
+    /// `Malformed`, `Violation` and `Limit`: the archive is refused.
+    /// The other variants are filesystem failures.
+    pub fn is_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::Malformed { .. } | Self::Violation { .. } | Self::Limit { .. }
+        )
+    }
+}
+
+// Each message carries its cause's text, so `source` is not also returned
+// from `Error::source`: a printed chain would say it twice.
+impl std::fmt::Display for ArchiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Open { file, source } => write!(f, "cannot open {file}: {source}"),
+            Self::SourceRead { file, source } => write!(f, "cannot read {file}: {source}"),
+            Self::Malformed { file, source } => {
+                write!(
+                    f,
+                    "{file} is not a readable gzip-compressed tar archive: {source}"
+                )
+            }
+            Self::Violation { file, violation } => {
+                write!(f, "{file} is not an inspectah tarball: {violation}")
+            }
+            Self::Limit {
+                file,
+                kind,
+                limit,
+                at,
+            } => write!(f, "{file} exceeds the {} {at}", kind.describe(*limit)),
+            Self::Write {
+                file,
+                member,
+                source,
+            } => write!(f, "cannot extract {member} from {file}: {source}"),
+        }
+    }
+}
+
+impl std::error::Error for ArchiveError {}
+
+/// One accepted member, below the top directory.
+pub enum Member<'e> {
+    /// A directory member, with its header mode.
+    Directory { rel: ConfinedRel<'e>, mode: u32 },
+    /// A regular member, with its header mode, its size, and its bytes.
+    Regular {
+        rel: ConfinedRel<'e>,
+        mode: u32,
+        size: u64,
+        data: &'e mut dyn Read,
+    },
+    /// A link member, only ever in a link zone, with its target as the
+    /// archive holds it.
+    Symlink {
+        rel: ConfinedRel<'e>,
+        target: &'e Path,
+    },
+}
+
+impl<'e> Member<'e> {
+    /// The member's path below the top directory.
+    pub fn rel(&self) -> ConfinedRel<'e> {
+        match self {
+            Self::Directory { rel, .. } | Self::Regular { rel, .. } | Self::Symlink { rel, .. } => {
+                *rel
+            }
+        }
+    }
+}
+
+/// A member's data, counting what is read and keeping the first read
+/// error, so the reader can classify a failure the visitor saw and tell a
+/// member cut short.
+struct MemberData<'a, R> {
+    inner: &'a mut R,
+    read: u64,
+    failed: Option<io::Error>,
+}
+
+impl<R: Read> Read for MemberData<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.inner.read(buf) {
+            Ok(n) => {
+                self.read += n as u64;
+                Ok(n)
+            }
+            Err(e) => {
+                self.failed
+                    .get_or_insert_with(|| io::Error::new(e.kind(), e.to_string()));
+                Err(e)
+            }
+        }
+    }
+}
+
+/// The file name of `path`, as an error names the tarball.
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .map(|n| member_name(Path::new(n)))
+        .unwrap_or_else(|| member_name(path))
+}
+
+/// A member's path as a limit names it: below the top directory when it
+/// has more than one component, else as the archive holds it.
+fn limit_name(path: &Path) -> String {
+    let mut components = path.components();
+    components.next();
+    let below = components.as_path();
+    if below.as_os_str().is_empty() {
+        member_name(path)
+    } else {
+        member_name(below)
+    }
+}
+
+/// Stream every member of `path` once, checking every reader rule on it,
+/// and pass each accepted member to `visit`.
+///
+/// `rel` is below the top directory. Every reader rule has passed for a
+/// member before `visit` sees it; the end-of-stream rules (a missing
+/// snapshot, trailing bytes over the stream limit, a gzip CRC error) are
+/// checked after the last member, before `read_archive` returns `Ok`. The
+/// top directory member and skipped macOS members are not visited.
+///
+/// A read failure the visitor meets in a member's data is reported as the
+/// reader's own error, whatever the visitor returned for it.
+pub fn read_archive<E: From<ArchiveError>>(
+    path: &Path,
+    limits: &ArchiveLimits,
+    mut visit: impl FnMut(Member<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    let file = file_label(path);
+    let opened = std::fs::File::open(path).map_err(|source| ArchiveError::Open {
+        file: file.clone(),
+        source,
+    })?;
+    let (source, source_probe) = SourceReader::new(opened);
+    let (bounded, budget) =
+        BudgetReader::new(flate2::read::GzDecoder::new(source), limits.stream_bytes);
+    let mut archive = tar::Archive::new(bounded);
+
+    // An I/O failure from the decoder or the parser, classified: the
+    // file's own read, the stream limit, or a malformed archive.
+    let classify = |e: io::Error, at: LimitAt| -> ArchiveError {
+        if let Some(source) = source_probe.take() {
+            ArchiveError::SourceRead {
+                file: file.clone(),
+                source,
+            }
+        } else if budget.exhausted() {
+            ArchiveError::Limit {
+                file: file.clone(),
+                kind: LimitKind::Stream,
+                limit: limits.stream_bytes,
+                at,
+            }
+        } else {
+            ArchiveError::Malformed {
+                file: file.clone(),
+                source: e,
+            }
+        }
+    };
+    let violation = |violation: ArchiveViolation| ArchiveError::Violation {
+        file: file.clone(),
+        violation,
+    };
+
+    let mut top: Option<PathBuf> = None;
+    let mut top_seen = false;
+    let mut seen = SeenPaths::new();
+    let mut count: u64 = 0;
+    let mut snapshot = false;
+    let mut last: Option<String> = None;
+
+    let mut entries = archive
+        .entries()
+        .map_err(|e| classify(e, LimitAt::HeaderAfter(None)))?;
+    loop {
+        let mut entry = match entries.next() {
+            None => break,
+            Some(Ok(entry)) => entry,
+            Some(Err(e)) => return Err(classify(e, LimitAt::HeaderAfter(last.clone())).into()),
+        };
+        let raw: PathBuf = entry
+            .path()
+            .map_err(|e| classify(e, LimitAt::HeaderAfter(last.clone())))?
+            .into_owned();
+        let name = limit_name(&raw);
+        last = Some(name.clone());
+
+        count += 1;
+        if count > u64::from(limits.members) {
+            return Err(ArchiveError::Limit {
+                file: file.clone(),
+                kind: LimitKind::Members,
+                limit: u64::from(limits.members),
+                at: LimitAt::Member(name),
+            }
+            .into());
+        }
+        // `entry.size()` is the size the reader yields, which a PAX
+        // `size` record overrides over the ustar field.
+        let size = entry.size();
+        if size > limits.member_bytes {
+            return Err(ArchiveError::Limit {
+                file: file.clone(),
+                kind: LimitKind::Member,
+                limit: limits.member_bytes,
+                at: LimitAt::Member(name),
+            }
+            .into());
+        }
+
+        let whole = confined_path(&raw).map_err(violation)?;
+        let mut components = whole.as_path().components();
+        let first = match components.next() {
+            Some(Component::Normal(first)) => first,
+            _ => unreachable!("confined_path accepts one or more normal components only"),
+        };
+        let rel_path = components.as_path();
+        let entry_type = entry.header().entry_type();
+        if rel_path.as_os_str().is_empty() && is_macos_repack_member(first) {
+            continue;
+        }
+        match &top {
+            None => top = Some(PathBuf::from(first)),
+            Some(t) if t.as_os_str() == first => {}
+            Some(_) => {
+                return Err(
+                    violation(ArchiveViolation::OutsideTopDirectory(member_name(&raw))).into(),
+                );
+            }
+        }
+        let kind = EntryKind::classify(entry_type, &member_name(&raw)).map_err(violation)?;
+        if rel_path.as_os_str().is_empty() {
+            // The top directory's own member.
+            if kind != EntryKind::Directory {
+                return Err(
+                    violation(ArchiveViolation::OutsideTopDirectory(member_name(&raw))).into(),
+                );
+            }
+            if top_seen {
+                return Err(violation(ArchiveViolation::DuplicatePath(member_name(&raw))).into());
+            }
+            top_seen = true;
+            continue;
+        }
+        let rel = confined_path(rel_path).map_err(violation)?;
+        if kind == EntryKind::Symlink && !in_link_zone(rel) {
+            return Err(
+                violation(ArchiveViolation::LinkOutsideZones(member_name(rel_path))).into(),
+            );
+        }
+        seen.record(rel, kind).map_err(violation)?;
+        if rel_path == Path::new(SNAPSHOT_NAME) {
+            if kind != EntryKind::Regular {
+                return Err(violation(ArchiveViolation::SnapshotNotRegular).into());
+            }
+            snapshot = true;
+        }
+
+        let header_mode = |entry: &tar::Entry<'_, _>| {
+            entry.header().mode().map_err(|e| ArchiveError::Malformed {
+                file: file.clone(),
+                source: e,
+            })
+        };
+        match kind {
+            EntryKind::Directory => {
+                let mode = header_mode(&entry)?;
+                visit(Member::Directory { rel, mode })?;
+            }
+            EntryKind::Symlink => {
+                let target: PathBuf = entry
+                    .link_name()
+                    .map_err(|e| classify(e, LimitAt::Member(name.clone())))?
+                    .map(|t| t.into_owned())
+                    .unwrap_or_default();
+                visit(Member::Symlink {
+                    rel,
+                    target: &target,
+                })?;
+            }
+            EntryKind::Regular => {
+                let mode = header_mode(&entry)?;
+                let mut data = MemberData {
+                    inner: &mut entry,
+                    read: 0,
+                    failed: None,
+                };
+                let visited = visit(Member::Regular {
+                    rel,
+                    mode,
+                    size,
+                    data: &mut data,
+                });
+                if let Some(e) = data.failed.take() {
+                    return Err(classify(e, LimitAt::Member(name)).into());
+                }
+                visited?;
+                // Read what the visitor left, so a stream limit crossed in
+                // a member's data names that member.
+                io::copy(&mut data, &mut io::sink())
+                    .map_err(|e| classify(e, LimitAt::Member(name.clone())))?;
+                if data.read < size {
+                    return Err(ArchiveError::Malformed {
+                        file: file.clone(),
+                        source: io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            format!("{name} is cut short"),
+                        ),
+                    }
+                    .into());
+                }
+            }
+        }
+    }
+
+    // Past the end-of-archive marker, to the end of the decompressed
+    // stream: trailing bytes count against the stream limit, and the gzip
+    // trailer's length and CRC are checked.
+    io::copy(&mut archive.into_inner(), &mut io::sink())
+        .map_err(|e| classify(e, LimitAt::HeaderAfter(last.clone())))?;
+
+    if top.is_none() {
+        return Err(violation(ArchiveViolation::NoTopDirectory).into());
+    }
+    if !snapshot {
+        return Err(violation(ArchiveViolation::SnapshotMissing).into());
+    }
+    Ok(())
+}
+
+/// Whether `rel` is strictly below one of the [`LINK_ZONES`].
+fn in_link_zone(rel: ConfinedRel<'_>) -> bool {
+    let mut components = rel.as_path().components();
+    matches!(components.next(), Some(Component::Normal(first)) if LINK_ZONES.iter().any(|z| first == *z))
+        && components.next().is_some()
+}
+
+/// Write the members `want` accepts under `root`, with the confinement
+/// primitives and the header modes ([`DeferredDirectoryModes`],
+/// [`PAYLOAD_MODE_BITS`]).
+///
+/// `want` selects what is written, never what is checked: it runs inside
+/// a [`read_archive`] visitor, so every member is checked whatever `want`
+/// returns. A link is written with its target as-is and never followed.
+pub fn extract(
+    path: &Path,
+    limits: &ArchiveLimits,
+    root: &StagingDir,
+    mut want: impl FnMut(&Path) -> bool,
+) -> Result<(), ArchiveError> {
+    let file = file_label(path);
+    let root = root.path();
+    let mut directory_modes = DeferredDirectoryModes::new();
+    read_archive(path, limits, |member| {
+        let rel = member.rel();
+        if !want(rel.as_path()) {
+            return Ok(());
+        }
+        let cannot = |source: io::Error| ArchiveError::Write {
+            file: file.clone(),
+            member: member_name(rel.as_path()),
+            source,
+        };
+        match member {
+            Member::Directory { rel, mode } => {
+                directory_modes.create(root, rel, mode).map_err(cannot)?;
+            }
+            Member::Regular {
+                rel, mode, data, ..
+            } => {
+                create_confined_dir(root, rel.parent()).map_err(cannot)?;
+                // `create_new` refuses an existing leaf, including a
+                // symlink, rather than following it.
+                let mut out = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(root.join(rel.as_path()))
+                    .map_err(cannot)?;
+                io::copy(data, &mut out).map_err(cannot)?;
+                // `COPY` gives the image file this copy's mode.
+                out.set_permissions(std::fs::Permissions::from_mode(mode & PAYLOAD_MODE_BITS))
+                    .map_err(cannot)?;
+            }
+            Member::Symlink { rel, target } => {
+                create_confined_dir(root, rel.parent()).map_err(cannot)?;
+                std::os::unix::fs::symlink(target, root.join(rel.as_path())).map_err(cannot)?;
+            }
+        }
+        Ok(())
+    })?;
+    directory_modes
+        .apply(root)
+        .map_err(|source| ArchiveError::Write {
+            file,
+            member: "directory modes".to_string(),
+            source,
+        })
+}
+
+/// The snapshot's text (decision 10: exactly one, a regular member
+/// directly below the top directory), after every member has been checked.
+pub fn read_snapshot(path: &Path, limits: &ArchiveLimits) -> Result<String, ArchiveError> {
+    let file = file_label(path);
+    let mut text: Option<Vec<u8>> = None;
+    read_archive(path, limits, |member| {
+        if let Member::Regular { rel, data, .. } = member
+            && rel.as_path() == Path::new(SNAPSHOT_NAME)
+        {
+            let mut bytes = Vec::new();
+            data.read_to_end(&mut bytes)
+                .map_err(|source| ArchiveError::Malformed {
+                    file: file.clone(),
+                    source,
+                })?;
+            text = Some(bytes);
+        }
+        Ok::<(), ArchiveError>(())
+    })?;
+    let bytes = text.ok_or_else(|| ArchiveError::Violation {
+        file: file.clone(),
+        violation: ArchiveViolation::SnapshotMissing,
+    })?;
+    String::from_utf8(bytes).map_err(|e| ArchiveError::Malformed {
+        file,
+        source: io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{SNAPSHOT_NAME} is not UTF-8: {e}"),
+        ),
+    })
+}

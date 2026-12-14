@@ -208,29 +208,22 @@ pub fn create_tarball(
     Ok(())
 }
 
-/// List all entry names in a gzipped tarball.
-pub fn list_tarball_entries(tarball_path: &Path) -> Vec<String> {
-    let f = match std::fs::File::open(tarball_path) {
-        Ok(f) => f,
-        Err(_) => return Vec::new(),
-    };
-    let gz = flate2::read::GzDecoder::new(f);
-    let mut ar = tar::Archive::new(gz);
-    let mut entries = Vec::new();
-    if let Ok(iter) = ar.entries() {
-        for entry in iter.flatten() {
-            if let Ok(path) = entry.path() {
-                entries.push(path.to_string_lossy().to_string());
-            }
-        }
-    }
-    entries
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::{ArchiveError, ArchiveLimits, read_archive};
     use tempfile::TempDir;
+
+    /// Each member's path below the top directory, through the reader.
+    fn list_tarball_entries(tarball_path: &Path) -> Vec<String> {
+        let mut entries = Vec::new();
+        read_archive(tarball_path, &ArchiveLimits::SCAN, |m| {
+            entries.push(m.rel().as_path().display().to_string());
+            Ok::<(), ArchiveError>(())
+        })
+        .expect("the tarball passes the reader");
+        entries
+    }
 
     #[test]
     fn test_sanitize_hostname() {
@@ -248,6 +241,7 @@ mod tests {
         std::fs::create_dir_all(source.join("subdir")).unwrap();
         std::fs::write(source.join("file.txt"), "hello").unwrap();
         std::fs::write(source.join("subdir/nested.txt"), "world").unwrap();
+        std::fs::write(source.join("inspection-snapshot.json"), "{}").unwrap();
 
         let tarball_path = dir.path().join("test.tar.gz");
         create_tarball(&source, &tarball_path, "prefix").unwrap();
@@ -269,6 +263,7 @@ mod tests {
         std::fs::write(source.join("z.txt"), "z").unwrap();
         std::fs::write(source.join("a.txt"), "a").unwrap();
         std::fs::write(source.join("m.txt"), "m").unwrap();
+        std::fs::write(source.join("inspection-snapshot.json"), "{}").unwrap();
 
         let tarball_path = dir.path().join("sorted.tar.gz");
         create_tarball(&source, &tarball_path, "test").unwrap();

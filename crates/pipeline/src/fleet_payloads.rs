@@ -44,9 +44,7 @@ use std::path::{Path, PathBuf};
 use inspectah_core::snapshot::InspectionSnapshot;
 use sha2::{Digest, Sha256};
 
-use crate::build::extract::{
-    BudgetReader, EntryKind, SeenPaths, confined_rel, create_confined_dir,
-};
+use crate::archive::{BudgetReader, EntryKind, SeenPaths, confined_rel, create_confined_dir};
 use crate::render::configtree::unmanaged_file_withheld;
 use crate::render::repoless::{REPOLESS_DIR, cached_rpm_name, carried_cached_rpms};
 use crate::render::unmanaged::payload_dir;

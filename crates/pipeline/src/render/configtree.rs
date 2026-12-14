@@ -37,7 +37,7 @@ use super::safety::{
 };
 use super::selinux::SELINUX_CONFIG;
 use super::users::toml_string;
-use crate::build::extract::is_single_normal_component;
+use crate::archive::is_single_normal_component;
 
 /// The directory systemd reads the administrator's unit files from. A
 /// zero-length unit file directly in it is a mask.

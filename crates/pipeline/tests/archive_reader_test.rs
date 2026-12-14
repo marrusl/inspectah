@@ -1,0 +1,733 @@
+//! The one archive reader (`inspectah_pipeline::archive`): every reader
+//! rule, each limit at and one over its value, malformed input, and the
+//! snapshot rule. Every archive is built in-test with synthetic names.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use inspectah_pipeline::archive::{
+    ArchiveError, ArchiveLimits, ArchiveViolation, LimitAt, LimitKind, Member, extract,
+    read_archive, read_snapshot,
+};
+use inspectah_pipeline::staging::StagingDir;
+
+/// What one crafted member is.
+#[derive(Clone)]
+enum K {
+    Dir,
+    File(Vec<u8>),
+    Link(&'static str),
+    Hard(&'static str),
+    Fifo,
+    Sparse,
+}
+
+/// One raw member: a header and its data.
+type Row = (tar::Header, Vec<u8>);
+
+/// A GNU header whose name and link name are written as raw bytes, so a
+/// name the `tar` crate would refuse to set (`..`, a leading `/`) can be
+/// crafted.
+fn raw_header(name: &str, kind: &K) -> Row {
+    let mut h = tar::Header::new_gnu();
+    let (entry_type, data, link): (tar::EntryType, Vec<u8>, Option<&str>) = match kind {
+        K::Dir => (tar::EntryType::Directory, Vec::new(), None),
+        K::File(d) => (tar::EntryType::Regular, d.clone(), None),
+        K::Link(t) => (tar::EntryType::Symlink, Vec::new(), Some(t)),
+        K::Hard(t) => (tar::EntryType::Link, Vec::new(), Some(t)),
+        K::Fifo => (tar::EntryType::Fifo, Vec::new(), None),
+        K::Sparse => (tar::EntryType::GNUSparse, Vec::new(), None),
+    };
+    h.set_entry_type(entry_type);
+    h.set_mode(if matches!(kind, K::Dir) { 0o755 } else { 0o644 });
+    let old = h.as_old_mut();
+    old.name[..name.len()].copy_from_slice(name.as_bytes());
+    if let Some(t) = link {
+        old.linkname[..t.len()].copy_from_slice(t.as_bytes());
+    }
+    if matches!(kind, K::Sparse) {
+        // A sparse header's real size, which the parser reads first.
+        h.as_gnu_mut().unwrap().realsize = *b"00000000000\0";
+    }
+    h.set_size(data.len() as u64);
+    h.set_cksum();
+    (h, data)
+}
+
+fn rows(members: &[(&str, K)]) -> Vec<Row> {
+    members.iter().map(|(n, k)| raw_header(n, k)).collect()
+}
+
+/// The uncompressed tar of `rows`, end-of-archive blocks included.
+fn tar_bytes(rows: Vec<Row>) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (h, data) in rows {
+        builder.append(&h, &data[..]).unwrap();
+    }
+    builder.into_inner().unwrap()
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(bytes).unwrap();
+    gz.finish().unwrap()
+}
+
+/// Write `gz` as `name` in `dir`.
+fn write(dir: &Path, name: &str, gz: &[u8]) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, gz).unwrap();
+    path
+}
+
+/// A tarball of `members` as given.
+fn archive(dir: &Path, members: &[(&str, K)]) -> PathBuf {
+    write(dir, "scan-web01.tar.gz", &gzip(&tar_bytes(rows(members))))
+}
+
+/// `T/`, `T/inspection-snapshot.json`, then `members`.
+fn scan(dir: &Path, members: &[(&str, K)]) -> PathBuf {
+    let mut all = vec![
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+    ];
+    all.extend_from_slice(members);
+    archive(dir, &all)
+}
+
+/// Large limits, so only the reader rules decide.
+const BIG: ArchiveLimits = ArchiveLimits::SCAN;
+
+/// Every visited member's path and, for a link, its target.
+fn visited(
+    path: &Path,
+    limits: &ArchiveLimits,
+) -> Result<Vec<(String, Option<PathBuf>)>, ArchiveError> {
+    let mut seen = Vec::new();
+    read_archive(path, limits, |m| {
+        let target = match &m {
+            Member::Symlink { target, .. } => Some(target.to_path_buf()),
+            _ => None,
+        };
+        seen.push((m.rel().as_path().display().to_string(), target));
+        Ok::<(), ArchiveError>(())
+    })?;
+    Ok(seen)
+}
+
+fn refusal(path: &Path, limits: &ArchiveLimits) -> ArchiveError {
+    match visited(path, limits) {
+        Ok(v) => panic!("{} was accepted: {v:?}", path.display()),
+        Err(e) => e,
+    }
+}
+
+fn violation(path: &Path) -> ArchiveViolation {
+    match refusal(path, &BIG) {
+        ArchiveError::Violation { violation, .. } => violation,
+        other => panic!("not a violation: {other}"),
+    }
+}
+
+#[test]
+fn top_directory_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let one = scan(dir.path(), &[("T/config/", K::Dir)]);
+    visited(&one, &BIG).expect("one top directory");
+
+    let two = scan(dir.path(), &[("U/x", K::File(b"x".to_vec()))]);
+    assert!(matches!(violation(&two), ArchiveViolation::OutsideTopDirectory(p) if p == "U/x"));
+
+    let top_file = scan(dir.path(), &[("README", K::File(b"x".to_vec()))]);
+    assert!(
+        matches!(violation(&top_file), ArchiveViolation::OutsideTopDirectory(p) if p == "README")
+    );
+
+    let empty = archive(dir.path(), &[]);
+    assert!(matches!(
+        violation(&empty),
+        ArchiveViolation::NoTopDirectory
+    ));
+
+    // A macOS repack: neither member reaches the visitor.
+    let repack = archive(
+        dir.path(),
+        &[
+            ("._T", K::File(b"apple".to_vec())),
+            ("T/", K::Dir),
+            ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+            (".DS_Store", K::File(b"ds".to_vec())),
+        ],
+    );
+    let seen = visited(&repack, &BIG).expect("a macOS repack reads");
+    assert_eq!(
+        seen.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        ["inspection-snapshot.json"]
+    );
+}
+
+#[test]
+fn link_zones() {
+    let dir = tempfile::tempdir().unwrap();
+    let links: [(&str, &str); 6] = [
+        (
+            "T/base-links/usr/local/bin/pm2",
+            "../lib/node_modules/pm2/bin/pm2",
+        ),
+        ("T/base-links/opt/myapp/lib", "/usr/lib64/myapp"),
+        ("T/base-links/x", "/etc/y"),
+        ("T/base-links/b", "../../../x"),
+        // Until the links tar change narrows the zones to `base-links/`.
+        ("T/unmanaged/opt/myapp/lib", "/usr/lib64/myapp"),
+        ("T/unmanaged/a", "../../../../../etc/passwd"),
+    ];
+    let members: Vec<(&str, K)> = links.iter().map(|(p, t)| (*p, K::Link(t))).collect();
+    let tarball = scan(dir.path(), &members);
+    let seen = visited(&tarball, &BIG).expect("links in the zones read");
+    for (path, target) in links {
+        let rel = path.strip_prefix("T/").unwrap();
+        assert!(
+            seen.iter()
+                .any(|(p, t)| p == rel && t.as_deref() == Some(Path::new(target))),
+            "{path} -> {target} reached the visitor unchanged: {seen:?}"
+        );
+    }
+}
+
+#[test]
+fn link_outside_zones_is_refused() {
+    let names = [
+        "T/Containerfile",
+        "T/subscription/entitlement",
+        "T/subscription/metadata.json",
+        "T/config/etc/x",
+        "T/repoless-packages/a.rpm",
+        "T/aggregate/unmanaged/0123abcd",
+        "T/base-links",
+    ];
+    for name in names {
+        for target in ["inside", "/etc/shadow"] {
+            let dir = tempfile::tempdir().unwrap();
+            let tarball = scan(dir.path(), &[(name, K::Link(target))]);
+            let rel = name.strip_prefix("T/").unwrap();
+            assert!(
+                matches!(violation(&tarball), ArchiveViolation::LinkOutsideZones(p) if p == rel),
+                "{name} -> {target}"
+            );
+        }
+    }
+    // The snapshot itself as a link, with no other snapshot.
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = archive(
+        dir.path(),
+        &[
+            ("T/", K::Dir),
+            ("T/inspection-snapshot.json", K::Link("/dev/zero")),
+        ],
+    );
+    assert!(matches!(
+        violation(&tarball),
+        ArchiveViolation::LinkOutsideZones(p) if p == "inspection-snapshot.json"
+    ));
+}
+
+#[test]
+fn component_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let ok = scan(dir.path(), &[("T/a/foo..bar", K::File(b"x".to_vec()))]);
+    visited(&ok, &BIG).expect("foo..bar is a name");
+    for (name, absolute) in [("T/../x", false), ("T/a/../../x", false), ("/T/x", true)] {
+        let tarball = scan(dir.path(), &[(name, K::File(b"x".to_vec()))]);
+        let v = violation(&tarball);
+        let right = if absolute {
+            matches!(v, ArchiveViolation::AbsolutePath(_))
+        } else {
+            matches!(v, ArchiveViolation::PathTraversal(_))
+        };
+        assert!(right, "{name}: {v}");
+    }
+}
+
+#[test]
+fn ancestor_consistency() {
+    // The upper member, the member below it, and the two names each
+    // refusal gives.
+    type Pair = (
+        (&'static str, K),
+        (&'static str, K),
+        &'static str,
+        &'static str,
+    );
+    let pairs: [Pair; 2] = [
+        (
+            ("T/base-links/d", K::Link("/tmp/x")),
+            ("T/base-links/d/f", K::File(b"f".to_vec())),
+            "base-links/d/f",
+            "base-links/d",
+        ),
+        (
+            ("T/config/a", K::File(b"a".to_vec())),
+            ("T/config/a/b", K::File(b"b".to_vec())),
+            "config/a/b",
+            "config/a",
+        ),
+    ];
+    for (upper, lower, path_want, ancestor_want) in pairs {
+        for order in [
+            [upper.clone(), lower.clone()],
+            [lower.clone(), upper.clone()],
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let tarball = scan(dir.path(), &order);
+            let v = violation(&tarball);
+            assert!(
+                matches!(&v, ArchiveViolation::AncestorNotDirectory { path, ancestor }
+                    if path == path_want && ancestor == ancestor_want),
+                "{} then {}: {v}",
+                order[0].0,
+                order[1].0
+            );
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let implied_then_named = scan(
+        dir.path(),
+        &[
+            ("T/config/a/f", K::File(b"f".to_vec())),
+            ("T/config/a/", K::Dir),
+        ],
+    );
+    visited(&implied_then_named, &BIG).expect("an implied directory may arrive later");
+}
+
+#[test]
+fn duplicates() {
+    let cases: [(&str, Vec<(&str, K)>); 5] = [
+        (
+            "repeated regular",
+            vec![
+                ("T/a", K::File(b"1".to_vec())),
+                ("T/a", K::File(b"2".to_vec())),
+            ],
+        ),
+        (
+            "repeated directory",
+            vec![("T/d/", K::Dir), ("T/d/", K::Dir)],
+        ),
+        (
+            "regular then link",
+            vec![
+                ("T/base-links/a", K::File(b"1".to_vec())),
+                ("T/base-links/a", K::Link("x")),
+            ],
+        ),
+        (
+            "directory then regular",
+            vec![("T/d/", K::Dir), ("T/d", K::File(b"1".to_vec()))],
+        ),
+        (
+            "two snapshots",
+            vec![("T/inspection-snapshot.json", K::File(b"{\"x\":1}".to_vec()))],
+        ),
+    ];
+    for (what, members) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = scan(dir.path(), &members);
+        let v = violation(&tarball);
+        assert!(
+            matches!(
+                v,
+                ArchiveViolation::DuplicatePath(_) | ArchiveViolation::TypeReplacement { .. }
+            ),
+            "{what}: {v}"
+        );
+    }
+}
+
+/// The decompressed length of a gzip file, measured with `flate2` alone.
+fn decompressed_len(path: &Path) -> u64 {
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
+        .read_to_end(&mut out)
+        .unwrap();
+    out.len() as u64
+}
+
+fn limit(path: &Path, limits: &ArchiveLimits) -> (LimitKind, u64, LimitAt) {
+    match refusal(path, limits) {
+        ArchiveError::Limit {
+            kind, limit, at, ..
+        } => (kind, limit, at),
+        other => panic!("not a limit: {other}"),
+    }
+}
+
+fn pax_record(key: &str, value: &str) -> Vec<u8> {
+    let body = format!(" {key}={value}\n");
+    let mut len = body.len() + 1;
+    while format!("{len}{body}").len() != len {
+        len += 1;
+    }
+    format!("{len}{body}").into_bytes()
+}
+
+#[test]
+fn limits_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = |stream_bytes, members, member_bytes| ArchiveLimits {
+        stream_bytes,
+        members,
+        member_bytes,
+    };
+
+    // Members: the skipped macOS members count.
+    let mut at_limit = vec![
+        ("._T", K::File(b"a".to_vec())),
+        (".DS_Store", K::File(b"d".to_vec())),
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+        ("T/f1", K::File(b"1".to_vec())),
+    ];
+    let members = archive(dir.path(), &at_limit);
+    visited(&members, &small(1 << 20, 5, 1 << 20)).expect("exactly the member count");
+    at_limit.push(("T/f2", K::File(b"2".to_vec())));
+    let over = archive(dir.path(), &at_limit);
+    assert_eq!(
+        limit(&over, &small(1 << 20, 5, 1 << 20)),
+        (LimitKind::Members, 5, LimitAt::Member("f2".into()))
+    );
+
+    // Member size.
+    let exact = scan(dir.path(), &[("T/big", K::File(vec![7; 100]))]);
+    visited(&exact, &small(1 << 20, 100, 100)).expect("exactly the member size");
+    let over = scan(dir.path(), &[("T/big", K::File(vec![7; 101]))]);
+    assert_eq!(
+        limit(&over, &small(1 << 20, 100, 100)),
+        (LimitKind::Member, 100, LimitAt::Member("big".into()))
+    );
+
+    // Stream: the archive's whole decompressed length, then one less.
+    let tarball = scan(dir.path(), &[("T/data", K::File(vec![1; 3000]))]);
+    let len = decompressed_len(&tarball);
+    visited(&tarball, &small(len, 100, 1 << 20)).expect("exactly the stream length");
+    let (kind, value, _) = limit(&tarball, &small(len - 1, 100, 1 << 20));
+    assert_eq!((kind, value), (LimitKind::Stream, len - 1));
+
+    // A PAX `size` record over a ustar size of 0.
+    let mut pax = tar::Header::new_ustar();
+    pax.set_entry_type(tar::EntryType::XHeader);
+    pax.set_path("T/PaxHeaders/big").unwrap();
+    let record = pax_record("size", "1000");
+    pax.set_size(record.len() as u64);
+    pax.set_cksum();
+    let mut target = tar::Header::new_ustar();
+    target.set_entry_type(tar::EntryType::Regular);
+    target.set_path("T/big").unwrap();
+    target.set_size(0);
+    target.set_cksum();
+    let mut all = rows(&[
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+    ]);
+    all.push((pax, record));
+    all.push((target, vec![0; 1024]));
+    let pax_tarball = write(dir.path(), "pax.tar.gz", &gzip(&tar_bytes(all)));
+    assert_eq!(
+        limit(&pax_tarball, &small(1 << 20, 100, 100)),
+        (LimitKind::Member, 100, LimitAt::Member("big".into()))
+    );
+
+    // GNU long-name records past the stream budget, refused while read.
+    const BUDGET: u64 = 64 * 1024;
+    let mut long_name = vec![b'a'; 2 * BUDGET as usize];
+    long_name.push(0);
+    let mut ln = tar::Header::new_gnu();
+    ln.set_entry_type(tar::EntryType::GNULongName);
+    ln.set_path("././@LongLink").unwrap();
+    ln.set_size(long_name.len() as u64);
+    ln.set_cksum();
+    let mut all = rows(&[("T/", K::Dir)]);
+    all.push((ln, long_name));
+    all.extend(rows(&[("T/x", K::File(Vec::new()))]));
+    let long = write(dir.path(), "long.tar.gz", &gzip(&tar_bytes(all)));
+    let (kind, _, at) = limit(&long, &small(BUDGET, 100, 1 << 20));
+    assert_eq!(kind, LimitKind::Stream);
+    assert!(matches!(at, LimitAt::HeaderAfter(_)), "{at:?}");
+
+    // A sparse member.
+    let sparse = scan(dir.path(), &[("T/s", K::Sparse)]);
+    let err = refusal(&sparse, &BIG);
+    assert!(
+        matches!(
+            err,
+            ArchiveError::Violation {
+                violation: ArchiveViolation::SpecialFileType { .. },
+                ..
+            }
+        ),
+        "a sparse member refuses: {err}"
+    );
+}
+
+#[test]
+fn malformed_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    // Varied bytes, so the deflate stream has data to corrupt.
+    let content: Vec<u8> = (0..20_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let good_tar = tar_bytes(rows(&[
+        ("T/", K::Dir),
+        ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+        ("T/data", K::File(content)),
+    ]));
+    let good = gzip(&good_tar);
+
+    let mut flipped = good.clone();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 0xff;
+
+    let cut = gzip(&good_tar[..2048 + 512 + 4000]);
+
+    let mut bad_sum = good_tar.clone();
+    bad_sum[1536 + 10] ^= 0x01; // the third header's name, after its checksum was set
+    let bad_sum = gzip(&bad_sum);
+
+    let mut bad_crc = good.clone();
+    let crc = bad_crc.len() - 8;
+    bad_crc[crc] ^= 0xff;
+
+    for (what, bytes) in [
+        ("flipped deflate byte", flipped),
+        ("cut inside a member", cut),
+        ("bad header checksum", bad_sum),
+        ("bad gzip CRC", bad_crc),
+    ] {
+        let path = write(dir.path(), "bad.tar.gz", &bytes);
+        let err = match visited(&path, &BIG) {
+            Ok(v) => panic!("{what} was accepted: {v:?}"),
+            Err(e) => e,
+        };
+        assert!(
+            matches!(err, ArchiveError::Malformed { .. }),
+            "{what}: {err}"
+        );
+        assert!(err.is_refusal(), "{what}");
+    }
+
+    let a_directory = dir.path().join("scan.tar.gz");
+    std::fs::create_dir(&a_directory).unwrap();
+    let err = refusal(&a_directory, &BIG);
+    assert!(matches!(err, ArchiveError::SourceRead { .. }), "{err}");
+    assert!(!err.is_refusal());
+
+    let missing = dir.path().join("missing.tar.gz");
+    let err = refusal(&missing, &BIG);
+    assert!(matches!(err, ArchiveError::Open { .. }), "{err}");
+    assert!(!err.is_refusal());
+    assert!(
+        err.to_string().starts_with("cannot open missing.tar.gz"),
+        "{err}"
+    );
+}
+
+#[test]
+fn snapshot_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let ok = archive(
+        dir.path(),
+        &[
+            ("T/", K::Dir),
+            (
+                "T/unmanaged/x/inspection-snapshot.json",
+                K::File(b"decoy".to_vec()),
+            ),
+            (
+                "T/inspection-snapshot.json",
+                K::File(b"{\"real\":true}".to_vec()),
+            ),
+        ],
+    );
+    assert_eq!(read_snapshot(&ok, &BIG).unwrap(), "{\"real\":true}");
+
+    let deep_only = archive(
+        dir.path(),
+        &[
+            ("T/", K::Dir),
+            (
+                "T/unmanaged/x/inspection-snapshot.json",
+                K::File(b"{}".to_vec()),
+            ),
+        ],
+    );
+    for err in [
+        refusal(&deep_only, &BIG),
+        read_snapshot(&deep_only, &BIG).unwrap_err(),
+    ] {
+        assert!(
+            matches!(
+                err,
+                ArchiveError::Violation {
+                    violation: ArchiveViolation::SnapshotMissing,
+                    ..
+                }
+            ),
+            "{err}"
+        );
+    }
+
+    let a_dir = archive(
+        dir.path(),
+        &[("T/", K::Dir), ("T/inspection-snapshot.json/", K::Dir)],
+    );
+    for err in [
+        refusal(&a_dir, &BIG),
+        read_snapshot(&a_dir, &BIG).unwrap_err(),
+    ] {
+        assert!(
+            matches!(
+                err,
+                ArchiveError::Violation {
+                    violation: ArchiveViolation::SnapshotNotRegular,
+                    ..
+                }
+            ),
+            "{err}"
+        );
+    }
+
+    let refused_after = scan(dir.path(), &[("T/h", K::Hard("inspection-snapshot.json"))]);
+    let err = read_snapshot(&refused_after, &BIG).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ArchiveError::Violation {
+                violation: ArchiveViolation::Hardlink(_),
+                ..
+            }
+        ),
+        "{err}"
+    );
+}
+
+#[test]
+fn extract_writes_inert_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let links = [
+        (
+            "T/base-links/usr/local/bin/pm2",
+            "../lib/node_modules/pm2/bin/pm2",
+        ),
+        ("T/base-links/opt/myapp/lib", "/usr/lib64/myapp"),
+        ("T/base-links/x", "/etc/y"),
+        ("T/base-links/b", "../../../x"),
+    ];
+    let members: Vec<(&str, K)> = links.iter().map(|(p, t)| (*p, K::Link(t))).collect();
+    let tarball = scan(dir.path(), &members);
+    let root = StagingDir::new().unwrap();
+    extract(&tarball, &BIG, &root, |_| true).expect("extracts");
+    for (path, target) in links {
+        let on_disk = root.path().join(path.strip_prefix("T/").unwrap());
+        assert_eq!(
+            std::fs::read_link(&on_disk).unwrap(),
+            Path::new(target),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(root.path().join("inspection-snapshot.json")).unwrap(),
+        b"{}"
+    );
+
+    // `want` selects what is written, never what is checked.
+    let below_link = scan(
+        dir.path(),
+        &[
+            ("T/base-links/d", K::Link("/tmp")),
+            ("T/base-links/d/f", K::File(b"f".to_vec())),
+        ],
+    );
+    let root = StagingDir::new().unwrap();
+    let err = extract(&below_link, &BIG, &root, |_| false).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ArchiveError::Violation {
+                violation: ArchiveViolation::AncestorNotDirectory { .. },
+                ..
+            }
+        ),
+        "{err}"
+    );
+}
+
+#[test]
+fn error_text_escapes_member_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = scan(dir.path(), &[("T/config/a\nb\x1bc", K::Fifo)]);
+    let text = refusal(&tarball, &BIG).to_string();
+    assert!(!text.contains('\n') && !text.contains('\x1b'), "{text:?}");
+    assert!(text.contains("a\\nb\\u{1b}c"), "{text}");
+    assert!(
+        text.starts_with("scan-web01.tar.gz is not an inspectah tarball: "),
+        "{text}"
+    );
+}
+
+/// The committed fixture tarballs, below the workspace root.
+fn committed_fixtures() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut fixtures = vec![root.join("testdata/e2e-fixture.tar.gz")];
+    for name in ["app-servers", "db-servers", "web-servers"] {
+        fixtures.push(root.join(format!("tests/e2e/fixtures/factor-topology/{name}.tar.gz")));
+    }
+    fixtures
+}
+
+#[test]
+#[ignore = "the committed fixtures have no top directory until refine load's change repacks them"]
+fn committed_fixtures_pass_the_reader() {
+    for fixture in committed_fixtures() {
+        visited(&fixture, &BIG).unwrap_or_else(|e| panic!("{}: {e}", fixture.display()));
+        read_snapshot(&fixture, &BIG).unwrap_or_else(|e| panic!("{}: {e}", fixture.display()));
+    }
+}
+
+/// Every `*.tar.gz` below `dir`.
+fn tarballs_below(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            tarballs_below(&path, found);
+        } else if path.to_string_lossy().ends_with(".tar.gz") {
+            found.push(path);
+        }
+    }
+}
+
+/// Real scan tarballs, kept outside the repository, at the directory
+/// `INSPECTAH_REAL_TARBALLS` names. Fails when it finds none.
+#[test]
+#[ignore = "reads real scan tarballs from INSPECTAH_REAL_TARBALLS"]
+fn real_scan_tarballs_pass_the_reader() {
+    let dir = std::env::var_os("INSPECTAH_REAL_TARBALLS")
+        .expect("INSPECTAH_REAL_TARBALLS names a directory of real scan tarballs");
+    let mut found = Vec::new();
+    tarballs_below(Path::new(&dir), &mut found);
+    assert!(
+        !found.is_empty(),
+        "no *.tar.gz below {}",
+        Path::new(&dir).display()
+    );
+    let mut failures = Vec::new();
+    for tarball in &found {
+        let root = StagingDir::new().unwrap();
+        let result = visited(tarball, &BIG)
+            .map(drop)
+            .and_then(|()| extract(tarball, &BIG, &root, |_| true))
+            .and_then(|()| read_snapshot(tarball, &BIG).map(drop));
+        if let Err(e) = result {
+            failures.push(format!("{}: {e}", tarball.display()));
+        }
+    }
+    eprintln!("read {} real scan tarballs", found.len());
+    assert!(failures.is_empty(), "{failures:#?}");
+}

@@ -19,7 +19,7 @@ use inspectah_core::util::{
     METHOD_NPM_MANIFEST, METHOD_PIP_DIST_INFO, METHOD_PYTHON_VENV, env_hash,
 };
 
-use crate::build::extract::is_single_normal_component;
+use crate::archive::is_single_normal_component;
 
 use super::comment::{LINE_TERMINATORS, escape_comment_text};
 use super::safety::shell_word;

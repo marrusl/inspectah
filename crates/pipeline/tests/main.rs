@@ -11,6 +11,7 @@ mod selinux_support;
 mod test_files_declared;
 
 mod account_plan_test;
+mod archive_reader_test;
 mod build_subscription_test;
 mod comment_escape_test;
 mod configtree_single_source_test;

@@ -3,7 +3,7 @@ use crate::session::RefineSession;
 use crate::types::RefineError;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::redaction::RedactionState;
-use inspectah_pipeline::build::extract::{
+use inspectah_pipeline::archive::{
     BudgetProbe, BudgetReader, DeferredDirectoryModes, confined_path,
 };
 use std::io::Read;
