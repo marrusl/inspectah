@@ -690,8 +690,10 @@ fn an_sqlite_file_over_the_read_cap_is_not_streamed() {
 /// `key4.db-wal` holds the one private-key row its `key4.db` does not,
 /// and by its own bytes it is no credential, so only its database names
 /// it. A certificate database's and an ordinary database's companions
-/// ship, a companion beside no database is judged by its own bytes, and
-/// a database that cannot be checked leaves its companion unchecked.
+/// ship. A `key4.db` companion beside no database is withheld by its
+/// name; any other companion beside no database, a renamed key log
+/// included, is judged by its own bytes and ships. A database that
+/// cannot be checked leaves its companion unchecked.
 #[test]
 fn an_sqlite_companion_file_is_withheld_as_its_database() {
     const KEY4: &[u8] = include_bytes!("../../core/testdata/keystores/wal/key4.db");
@@ -715,6 +717,10 @@ fn an_sqlite_companion_file_is_withheld_as_its_database() {
         .with_file_bytes("/opt/app/app.db", APP)
         .with_file_bytes("/opt/app/app.db-wal", APP_WAL)
         .with_file_bytes("/opt/orphan/key4.db-wal", KEY4_WAL)
+        .with_file_bytes("/opt/orphan/key4.db-shm", KEY4_SHM)
+        .with_file_bytes("/opt/orphan/cert9.db-wal", CERT9_WAL)
+        .with_file_bytes("/opt/orphan/renamed.db-wal", KEY4_WAL)
+        .with_file_bytes("/opt/orphan/key4.db-wal.bak", KEY4_WAL)
         .with_file_bytes("/opt/locked/key4.db-wal", KEY4_WAL)
         .with_file_error("/opt/locked/key4.db", std::io::ErrorKind::PermissionDenied);
     let gate = ScreenedExecutor::new(&exec);
@@ -727,13 +733,109 @@ fn an_sqlite_companion_file_is_withheld_as_its_database() {
         ("/opt/nssdb/cert9.db-wal", Screened::Ordinary),
         ("/opt/app/app.db", Screened::Ordinary),
         ("/opt/app/app.db-wal", Screened::Ordinary),
-        ("/opt/orphan/key4.db-wal", Screened::Ordinary),
+        ("/opt/orphan/key4.db-wal", key),
+        ("/opt/orphan/key4.db-shm", key),
+        ("/opt/orphan/cert9.db-wal", Screened::Ordinary),
+        ("/opt/orphan/renamed.db-wal", Screened::Ordinary),
+        ("/opt/orphan/key4.db-wal.bak", Screened::Ordinary),
     ];
     for (path, want) in cases {
         assert_eq!(gate.screen_payload(path).unwrap(), *want, "{path}");
     }
     let err = gate
         .screen_payload("/opt/locked/key4.db-wal")
+        .expect_err("its database cannot be checked");
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+}
+
+/// The magic that opens an SQLite rollback journal's header.
+const JOURNAL_MAGIC: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+/// The sector size the constructed journals declare, which is where the
+/// first page record starts.
+const JOURNAL_SECTOR: usize = 512;
+/// The page size of `testdata/keystores/key4.db`.
+const KEY4_PAGE: usize = 4096;
+/// The page of `testdata/keystores/key4.db` that is the root of its
+/// `nssPrivate` table, holding the one private-key row.
+const KEY4_PRIVATE_PAGE: u32 = 2;
+
+/// A rollback journal of `database` holding one page record, the
+/// `page`th page's original content, laid out as SQLite's file format
+/// gives it: a header (magic, record count, checksum nonce, the
+/// database's size in pages, sector size, page size) padded to a sector,
+/// then the page number, the page and its checksum. `zeroed` zeroes the
+/// header, as `journal_mode=PERSIST` leaves a journal after a commit,
+/// with the records still in it.
+fn rollback_journal(database: &[u8], page: u32, zeroed: bool) -> Vec<u8> {
+    let nonce: u32 = 0x5eed_1e55;
+    let pages = u32::try_from(database.len() / KEY4_PAGE).expect("the fixture is small");
+    let mut journal = Vec::new();
+    if zeroed {
+        journal.resize(JOURNAL_SECTOR, 0);
+    } else {
+        journal.extend_from_slice(&JOURNAL_MAGIC);
+        for field in [1, nonce, pages, JOURNAL_SECTOR as u32, KEY4_PAGE as u32] {
+            journal.extend_from_slice(&field.to_be_bytes());
+        }
+        journal.resize(JOURNAL_SECTOR, 0);
+    }
+    let start = (page as usize - 1) * KEY4_PAGE;
+    let content = &database[start..start + KEY4_PAGE];
+    let checksum = (1..=KEY4_PAGE / 200).fold(nonce, |sum, i| {
+        sum.wrapping_add(u32::from(content[KEY4_PAGE - 200 * i]))
+    });
+    journal.extend_from_slice(&page.to_be_bytes());
+    journal.extend_from_slice(content);
+    journal.extend_from_slice(&checksum.to_be_bytes());
+    journal
+}
+
+/// An SQLite rollback journal is withheld as its database is. Each
+/// journal here is constructed, not captured from a host: it holds the
+/// page of a real `key4.db` (`testdata/keystores/README`) that carries
+/// the private-key row, as a journal holds it while that page is being
+/// replaced, after an interrupted transaction, or under a persistent
+/// journal mode with its header zeroed. By its own bytes it is no
+/// credential, so only its database names it. A certificate database's
+/// journal ships, a `key4.db-journal` beside no database is withheld by
+/// its name, and a database that cannot be checked leaves its journal
+/// unchecked.
+#[test]
+fn an_sqlite_rollback_journal_is_withheld_as_its_database() {
+    const KEY4: &[u8] = include_bytes!("../../core/testdata/keystores/key4.db");
+    const CERT9: &[u8] = include_bytes!("../../core/testdata/keystores/cert9.db");
+    let hot = rollback_journal(KEY4, KEY4_PRIVATE_PAGE, false);
+    let persisted = rollback_journal(KEY4, KEY4_PRIVATE_PAGE, true);
+    for journal in [&hot, &persisted] {
+        assert_eq!(
+            inspectah_core::machine_state::payload_credential(&mut &journal[..]).unwrap(),
+            None,
+            "the journal alone is not recognized"
+        );
+    }
+    let exec = MockExecutor::new()
+        .with_file_bytes("/opt/nssdb/key4.db", KEY4)
+        .with_file_bytes("/opt/nssdb/key4.db-journal", &hot)
+        .with_file_bytes("/opt/persist/key4.db", KEY4)
+        .with_file_bytes("/opt/persist/key4.db-journal", &persisted)
+        .with_file_bytes("/opt/nssdb/cert9.db", CERT9)
+        .with_file_bytes("/opt/nssdb/cert9.db-journal", &hot)
+        .with_file_bytes("/opt/orphan/key4.db-journal", &hot)
+        .with_file_bytes("/opt/locked/key4.db-journal", &hot)
+        .with_file_error("/opt/locked/key4.db", std::io::ErrorKind::PermissionDenied);
+    let gate = ScreenedExecutor::new(&exec);
+    let key = Screened::Withheld(MachineStateMember::PrivateKeyFile);
+    let cases: &[(&str, Screened)] = &[
+        ("/opt/nssdb/key4.db-journal", key),
+        ("/opt/persist/key4.db-journal", key),
+        ("/opt/nssdb/cert9.db-journal", Screened::Ordinary),
+        ("/opt/orphan/key4.db-journal", key),
+    ];
+    for (path, want) in cases {
+        assert_eq!(gate.screen_payload(path).unwrap(), *want, "{path}");
+    }
+    let err = gate
+        .screen_payload("/opt/locked/key4.db-journal")
         .expect_err("its database cannot be checked");
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
 }

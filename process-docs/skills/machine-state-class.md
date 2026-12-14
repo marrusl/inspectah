@@ -360,14 +360,23 @@ from the whole file, all by content and never by file name:
   UTF-16 or reserved bytes, so this is not worth a b-tree parser. The certificate database (`cert9.db`) has only
   `nssPublic`; any other SQLite file, one that holds the word
   `nssPrivate` as data included, is not a credential either.
-- SQLite companion files (`-wal`, `-shm`): `screen_payload` withholds
-  `<db>-wal` and `<db>-shm` as `<db>` is withheld. A write-ahead log
-  opens with its own magic (`37 7f 06 82` or `83`), not the database
-  header, and holds whole pages written since the last checkpoint: a real
-  `key4.db-wal` held the one `nssPrivate` row its `key4.db` did not, and
-  no detector reads the log by its bytes. The name decides only together
-  with the database, so an ordinary `app.db-wal` or a `cert9.db-wal`
-  ships, and a log beside no database is judged by its own bytes.
+- SQLite companion files (`-wal`, `-shm`, `-journal`): `screen_payload`
+  withholds `<db>-wal`, `<db>-shm` and `<db>-journal` as `<db>` is
+  withheld, and an unreadable `<db>` leaves its companion unchecked, an
+  error. A write-ahead log opens with its own magic (`37 7f 06 82` or
+  `83`), not the database header, and holds whole pages written since
+  the last checkpoint: a real `key4.db-wal` held the one `nssPrivate` row
+  its `key4.db` did not, and no detector reads the log by its bytes. A
+  rollback journal (magic `d9 d5 05 f9 20 a1 63 d7`, or a zeroed header
+  under `journal_mode=PERSIST`) holds the original pages a transaction
+  replaces, key pages included. The name decides only together with the
+  database, so an ordinary `app.db-wal` or a `cert9.db-wal` ships. When
+  `<db>` is missing, a `key4.db-wal`, `key4.db-shm` or `key4.db-journal`
+  is withheld by its name (`NSS_SQLITE_KEY_DATABASE_NAMES`), and any
+  other companion is judged by its own bytes, so a key log renamed on
+  its own still ships (Mark Russell, 2026-12-14). Do not try to read WAL
+  or journal pages as a database: neither has the header the detector
+  needs. `key3.db` is Berkeley DB and has no SQLite companions.
 - NSS legacy key database, Berkeley DB 1.85 hash (`key3.db`): the hash
   magic `0x061561` at offset 0 in either byte order and, anywhere in the
   file, a `global-salt` or `password-check` record or the PKCS#12 OID

@@ -168,9 +168,18 @@ fn is_line_terminator(c: char) -> bool {
     matches!(c, '\u{2028}' | '\u{2029}' | '\u{85}')
 }
 
-/// The suffixes SQLite gives the files beside a database in WAL mode: the
-/// write-ahead log and its shared-memory index.
-const SQLITE_COMPANION_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
+/// The suffixes SQLite gives the files beside a database: in WAL mode the
+/// write-ahead log and its shared-memory index, otherwise the rollback
+/// journal, which holds the pages a transaction is replacing and is kept
+/// after an interrupted one or under a persistent journal mode.
+const SQLITE_COMPANION_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// The file names of NSS key databases that have SQLite companion files.
+/// A companion beside a missing database of one of these names is
+/// withheld by name, since nothing is left to say whether its database
+/// held keys. The legacy `key3.db` is a Berkeley DB file and has no
+/// SQLite companions.
+const NSS_SQLITE_KEY_DATABASE_NAMES: [&str; 1] = ["key4.db"];
 
 /// The database `path` is a companion file of by its name
 /// ([`SQLITE_COMPANION_SUFFIXES`]), or `None` when the name has no such
@@ -2500,11 +2509,13 @@ impl<'a> ScreenedExecutor<'a> {
     /// withheld as its database is: a write-ahead log holds rows written
     /// since the last checkpoint, private keys in an NSS `key4.db`
     /// included, but has its own header, so no detector reads it as the
-    /// database. The unmanaged walk asks it before recording an item, and
-    /// the bundler asks it again before copying. An error is a file the
+    /// database. A companion whose database is missing is withheld when
+    /// the database's name is an NSS key database's
+    /// ([`NSS_SQLITE_KEY_DATABASE_NAMES`]), and otherwise judged by its own
+    /// bytes alone. The unmanaged walk asks it before recording an item,
+    /// and the bundler asks it again before copying. An error is a file the
     /// check could not read to its end; it is not a classification, and
-    /// the caller decides what an unchecked file means. A companion whose
-    /// database is missing is judged by its own bytes alone.
+    /// the caller decides what an unchecked file means.
     pub fn screen_payload(&self, path: &str) -> io::Result<Screened> {
         let screened = match self.screen(path) {
             Screened::CarriableAlias(member) => {
@@ -2519,7 +2530,12 @@ impl<'a> ScreenedExecutor<'a> {
             match self.screen_payload(database) {
                 Ok(Screened::Withheld(member)) => return Ok(Screened::Withheld(member)),
                 Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let name = database.rsplit_once('/').map_or(database, |(_, name)| name);
+                    if NSS_SQLITE_KEY_DATABASE_NAMES.contains(&name) {
+                        return Ok(Screened::Withheld(MachineStateMember::PrivateKeyFile));
+                    }
+                }
                 Err(e) => return Err(e),
             }
         }

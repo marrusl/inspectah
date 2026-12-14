@@ -303,7 +303,9 @@ header, a PEM private key anywhere in the file, and a DER private key or
 PKCS#12 archive by the structure the file opens with. Java JKS and JCEKS
 keystores and PuTTY `.ppk` keys are recognized by their first bytes, and
 NSS key databases (`key4.db`, legacy `key3.db`) by their key records
-anywhere in the file; a database's `-wal` and `-shm` files go with it.
+anywhere in the file; a database's `-wal`, `-shm` and `-journal` files
+go with it, and a `key4.db` companion is withheld when its database is
+missing.
 A PuTTY key or NSS key database is withheld as a private key, and a Java keystore as a Java keystore, to be supplied at
 deploy time; NSS certificate and module databases (`cert9.db`,
 `cert8.db`, `secmod.db`) are not withheld. Every
