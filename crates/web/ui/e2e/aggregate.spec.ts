@@ -703,7 +703,7 @@ test.describe("Fleet variant kinds", () => {
     await expectClean(page, '[data-testid="machine-state-versions-/etc/rhsm/syspurpose/syspurpose.json"]');
   });
 
-  test("the value rows name their radio groups and show values, the kernel arguments and the file-context rules their hosts", async ({ page }) => {
+  test("the value rows name their radio groups and show values and hosts, the kernel arguments and the file-context rules too", async ({ page }) => {
     await open(page);
     const sidebar = page.getByTestId("aggregate-sidebar");
     await sidebar.getByText("System Tuning").click();
@@ -721,8 +721,12 @@ test.describe("Fleet variant kinds", () => {
     );
     await expect(profiles.getByRole("radio", { name: /virtual-guest/ })).toBeEnabled();
     await expectClean(page, '[data-testid="variant-view"]');
-    await expect(page.getByTestId("kernel-argument-hugepages")).toContainText("hugepages=2048");
-    await expectClean(page, '[data-testid="fleet-kernel-arguments"]');
+    // A kernel argument is a System Tuning row whose values are its options.
+    const hugepages = page.getByTestId("aggregate-item-row").filter({ hasText: "hugepages=1024" });
+    await hugepages.getByRole("button", { name: /2 variants/ }).click();
+    const values = page.getByRole("radiogroup", { name: "hugepages value" });
+    await expect(values.getByTestId("variant-option").nth(1)).toContainText("hugepages=2048 1 host");
+    await expectClean(page, '[data-testid="variant-view"]');
 
     await sidebar.getByText("Systemd units").click();
     const target = page.getByTestId("aggregate-item-row").filter({ hasText: "default.target" });

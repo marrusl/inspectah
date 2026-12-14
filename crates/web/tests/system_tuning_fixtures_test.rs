@@ -1103,7 +1103,7 @@ async fn kernel_arguments_aggregate_ops() {
 
 /// An aggregate session sends no single-host argument rows on `/api/view`
 /// or an `/api/op` answer (plan, implementation choice 4); the fleet's
-/// arguments are on `/api/aggregate/view`.
+/// arguments are the System Tuning rows of `/api/aggregate/view`.
 #[tokio::test]
 async fn aggregate_view_has_no_single_host_kernel_arguments() {
     let app = app(Arc::new(AppState {
@@ -1120,11 +1120,16 @@ async fn aggregate_view_has_no_single_host_kernel_arguments() {
         "{answer}"
     );
     let aggregate = get_json(&app, "/api/aggregate/view").await;
-    let names: Vec<&str> = aggregate["kernel_arguments"]
+    let names: Vec<&str> = aggregate["sections"]
         .as_array()
-        .expect("the fleet's read-only list")
+        .expect("sections")
         .iter()
-        .map(|row| row["name"].as_str().expect("a name"))
+        .find(|s| s["id"] == "system_tuning")
+        .and_then(|s| s["items"].as_array())
+        .expect("the System Tuning rows")
+        .iter()
+        .filter(|row| row["item_id"]["kind"] == "KernelArgument")
+        .map(|row| row["item_id"]["key"]["name"].as_str().expect("a name"))
         .collect();
     assert_eq!(
         names,

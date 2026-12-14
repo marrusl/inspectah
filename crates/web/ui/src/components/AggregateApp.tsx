@@ -71,7 +71,7 @@ import { SysctlPanel } from "./SysctlPanel";
 import { RepoFileVersions } from "./aggregate/RepoFileVersions";
 import { UnownedRepoFiles } from "./aggregate/UnownedRepoFiles";
 import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
-import { FcontextRuleList, KernelArgumentList } from "./aggregate/FleetLists";
+import { FcontextRuleList } from "./aggregate/FleetLists";
 import { PackageList } from "./PackageList";
 import type { PackageListPackage } from "./PackageList";
 
@@ -1048,10 +1048,7 @@ export function AggregateApp({
                       kernelArgumentEdits={kernelArgumentEdits}
                     />
                     {activeSection === "system_tuning" && (
-                      <>
-                        <SysctlPanel sysctl={aggregateView.sysctl} />
-                        <KernelArgumentList args={aggregateView.kernel_arguments} />
-                      </>
+                      <SysctlPanel sysctl={aggregateView.sysctl} />
                     )}
                     {activeSection === "selinux" && (
                       <FcontextRuleList

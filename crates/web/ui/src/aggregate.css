@@ -447,6 +447,17 @@
   overflow-wrap: anywhere;
 }
 
+/* The kernel argument editor below a fleet row's options. Its closed
+   form is one inline link button, which on its own line falls under the
+   24px pointer target minimum (WCAG 2.5.8): give it the height. */
+.variant-view__editor {
+  margin-bottom: var(--pf-t--global--spacer--md);
+}
+
+.variant-view__editor > .pf-v6-c-button.pf-m-inline {
+  min-height: 24px;
+}
+
 .variant-view__selected-indicator {
   flex-shrink: 0;
   display: inline-flex;
@@ -808,8 +819,7 @@
 }
 
 .variant-view__unshipped ul,
-.aggregate-fleet-list__values,
-.aggregate-fleet-list__advisories ul {
+.aggregate-fleet-list__values {
   margin: 0;
   padding-left: var(--pf-t--global--spacer--lg);
 }
@@ -835,7 +845,7 @@
   overflow-wrap: anywhere;
 }
 
-/* --- Read-only fleet lists: kernel arguments, file-context rules --- */
+/* --- Fleet list: file-context rules --- */
 
 .aggregate-fleet-list {
   margin-top: var(--pf-t--global--spacer--lg);
@@ -864,10 +874,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm);
-}
-
-.aggregate-fleet-list__advisories-heading {
-  font-weight: var(--pf-t--global--font--weight--body--bold);
 }
 
 .inspectah-repo-file-versions {

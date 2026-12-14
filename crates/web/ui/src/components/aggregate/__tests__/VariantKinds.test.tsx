@@ -18,7 +18,7 @@ import { DiffDrawer } from "../DiffDrawer";
 import { RepoFileVersions } from "../RepoFileVersions";
 import { UnownedRepoFiles } from "../UnownedRepoFiles";
 import { VersionsDisclosure } from "../VersionsDisclosure";
-import { FcontextRuleList, KernelArgumentList } from "../FleetLists";
+import { FcontextRuleList } from "../FleetLists";
 import { fetchAggregateDiff } from "../../../api/aggregate-client";
 import type { AggregateDiffResponse, AggregateItem } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
@@ -418,16 +418,6 @@ describe("§ 9.2 kinds with a payload and no picker", () => {
       "/srv/legacy -z bogus_t Not parsed Held by 3 hosts. var-b.example.com, var-c.example.com, var-d.example.com",
     );
     expect(within(line).queryByRole("checkbox")).toBeNull();
-  });
-
-  it("Kernel argument: each value with its hosts, the winner marked, carried, with its advisory", () => {
-    render(<KernelArgumentList args={variantKindsView.kernel_arguments} />);
-    const row = screen.getByTestId("kernel-argument-hugepages");
-    expect(row).toHaveTextContent("Carried");
-    const values = within(row).getAllByTestId("kernel-argument-value");
-    expect(values[0]).toHaveTextContent(`hugepages=1024 Kept Held by 3 hosts. ${THREE.join(", ")}`);
-    expect(values[1]).toHaveTextContent(`hugepages=2048 Held by 1 host. ${ODD}`);
-    expect(within(row).getByTestId("fleet-advisory")).toHaveAttribute("data-key", "payload_differs");
   });
 });
 

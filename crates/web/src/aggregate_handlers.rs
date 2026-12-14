@@ -64,9 +64,6 @@ pub struct AggregateViewResponse {
     /// § 9.2): one row per rule key with its values and their hosts, and
     /// one per line the parser could not place.
     pub fcontext_rules: Vec<AggregateFcontextRow>,
-    /// The fleet's kernel arguments, read-only (spec § 6.6, § 9.2): one
-    /// per name, in the order the carried command line writes them.
-    pub kernel_arguments: Vec<AggregateKernelArgument>,
     pub repo_groups: Vec<crate::handlers::RepoGroupInfo>,
     /// Each repo file whose hosts hold more than one version, with its
     /// versions and their hosts (spec § 9.2, decision 9): the picker its
@@ -606,31 +603,6 @@ pub struct AggregateFcontextRule {
     pub prevalence: AggregatePrevalenceDto,
 }
 
-/// One kernel argument across a fleet (spec § 6.6, § 9.2).
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AggregateKernelArgument {
-    pub name: String,
-    pub carried: bool,
-    /// Why it is not carried; absent when it is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<DefaultReason>,
-    /// Each value with its hosts in rank order, then a typed selection;
-    /// `winner` marks the selection.
-    pub values: Vec<AggregateKernelArgumentValue>,
-    pub advisories: Vec<CarryAdvisory>,
-}
-
-/// One value of a kernel argument: every occurrence on a host's line, each
-/// `null` for a bare flag.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AggregateKernelArgumentValue {
-    pub value: Vec<Option<String>>,
-    pub hosts: Vec<String>,
-    pub winner: bool,
-}
-
 // ---------------------------------------------------------------------------
 // DTOs — aggregate diff endpoint
 // ---------------------------------------------------------------------------
@@ -900,7 +872,6 @@ fn build_aggregate_view_response(
         sections,
         stats,
         fcontext_rules,
-        kernel_arguments: build_kernel_arguments(&snap, ctx),
         repo_groups,
         repo_files: build_repo_files(&snap),
         repo_conflict_count,
@@ -1846,45 +1817,6 @@ fn kernel_argument_items(snap: &InspectionSnapshot, ctx: &AggregateContext) -> V
         .collect()
 }
 
-/// Every kernel argument of a fleet, with its advisories.
-fn build_kernel_arguments(
-    snap: &InspectionSnapshot,
-    ctx: &AggregateContext,
-) -> Vec<AggregateKernelArgument> {
-    snap.kernel_boot
-        .iter()
-        .flat_map(|k| &k.argument_tallies)
-        .map(|argument| AggregateKernelArgument {
-            name: argument.name.clone(),
-            carried: argument.disposition.is_included(),
-            reason: match &argument.disposition {
-                Disposition::Decided { reason, .. } => reason.clone(),
-                Disposition::Locked { .. } | Disposition::Informational { .. } => None,
-            },
-            // The marker is on the selection; a typed one is listed last,
-            // holding no host (kernel argument rows spec § 6.5).
-            values: argument
-                .values
-                .iter()
-                .map(|v| AggregateKernelArgumentValue {
-                    value: v.value.clone(),
-                    hosts: v.hosts.clone(),
-                    winner: matches!(&argument.selected, ArgumentSelection::Observed(s) if *s == v.value),
-                })
-                .chain(match &argument.selected {
-                    ArgumentSelection::Typed(value) => Some(AggregateKernelArgumentValue {
-                        value: value.clone(),
-                        hosts: Vec::new(),
-                        winner: true,
-                    }),
-                    ArgumentSelection::Observed(_) => None,
-                })
-                .collect(),
-            advisories: argument.advisories(ctx.total_hosts),
-        })
-        .collect()
-}
-
 // ---------------------------------------------------------------------------
 // Reference section builders (services, containers, etc.)
 // ---------------------------------------------------------------------------
@@ -2054,8 +1986,8 @@ fn build_reference_sections(
 
     // Kernel & Boot has no item list of its own: sysctl files are decided
     // as Configuration Files, loaded modules are inventory, which carries
-    // no decision to aggregate, and the kernel arguments are the view's
-    // read-only `kernel_arguments` list.
+    // no decision to aggregate, and the kernel arguments are System Tuning
+    // rows (`kernel_argument_items`).
 
     // Non-RPM Software: one row per merged item, the included entry's or
     // the first. Items are told apart by the identity the merge groups

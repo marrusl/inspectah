@@ -2122,15 +2122,6 @@ export interface AggregateRepoFile {
   variants: AggregateVariants;
 }
 
-/** One kernel argument across a fleet, read-only. */
-export interface AggregateKernelArgument {
-  name: string;
-  carried: boolean;
-  reason?: DispositionReason;
-  values: { value: (string | null)[]; hosts: string[]; winner: boolean }[];
-  advisories: CarryAdvisory[];
-}
-
 export interface AggregateViewResponse {
   generation: number;
   can_undo: boolean;
@@ -2142,7 +2133,6 @@ export interface AggregateViewResponse {
   /** Each section's rows by bucket, keyed by section id. */
   stats: Record<string, AggregateSectionStats>;
   fcontext_rules: AggregateFcontextRow[];
-  kernel_arguments: AggregateKernelArgument[];
   repo_groups: RepoGroupInfo[];
   /** Each repo file whose hosts hold more than one version. */
   repo_files: AggregateRepoFile[];

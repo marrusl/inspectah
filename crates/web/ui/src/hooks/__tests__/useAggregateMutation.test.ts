@@ -12,7 +12,6 @@ const MOCK_AGGREGATE_VIEW: AggregateViewResponse = {
   session_is_sensitive: false,
   stats: {},
   fcontext_rules: [],
-  kernel_arguments: [],
   repo_files: [],
   summary: {
     host_count: 3,

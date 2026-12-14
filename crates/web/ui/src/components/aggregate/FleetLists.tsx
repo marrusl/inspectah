@@ -1,8 +1,7 @@
-// The fleet's lists beside its sections (convergence spec § 9.2): the
-// kernel arguments, shown with System Tuning, and the SELinux file-context
-// rules, shown with SELinux. Each value is listed with the server's hosts
-// for it. A kernel argument is not a row (§ 6.6), so its list is
-// read-only. A keyed file-context rule has a switch (§ 6.8): including a
+// The fleet's list beside its sections (convergence spec § 9.2): the
+// SELinux file-context rules, shown with SELinux. Each value is listed
+// with the server's hosts for it. A keyed file-context rule has a switch
+// (§ 6.8): including a
 // rule the hosts set differently waits on a confirmation that names each
 // value with its hosts (§ 9.1, decision 43). An unparsed line stays
 // read-only, with its hosts.
@@ -11,15 +10,12 @@ import { useId } from "react";
 import { Label } from "@patternfly/react-core";
 import type {
   AggregateFcontextRow,
-  AggregateKernelArgument,
-  CarryAdvisory,
   FcontextValue,
   ItemId,
   VariantDetailMessage,
 } from "../../api/types";
-import { catalogLabel, catalogSentence, isCatalogKey } from "../../catalog/catalog";
+import { catalogLabel, catalogSentence } from "../../catalog/catalog";
 import {
-  ADVISORIES_HEADING,
   DispositionControl,
   type DispositionConfirmation,
 } from "../DispositionControl";
@@ -27,93 +23,6 @@ import { HostsLine, KeptLabel } from "./PayloadDetail";
 
 /** A no-op change handler, for a list rendered with no `onToggle`. */
 const READ_ONLY_CHANGE = () => {};
-
-/** One occurrence of an argument as the command line writes it. */
-function occurrenceText(name: string, value: string | null): string {
-  return value === null ? name : `${name}=${value}`;
-}
-
-/** A catalog key's label, with the wire name when the catalog lacks it. */
-function keyLabel(key: string, set: "advisory" | "reason"): string {
-  const label = catalogLabel(key, set);
-  return isCatalogKey(key) ? label : `${label} (${key})`;
-}
-
-function AdvisoryList({ advisories }: { advisories: readonly CarryAdvisory[] }) {
-  const headingId = useId();
-  if (advisories.length === 0) return null;
-  return (
-    <div className="aggregate-fleet-list__advisories">
-      <span id={headingId} className="aggregate-fleet-list__advisories-heading">
-        {ADVISORIES_HEADING}
-      </span>
-      <ul aria-labelledby={headingId}>
-        {advisories.map((a, i) => (
-          <li key={`${a.key}-${i}`} data-testid="fleet-advisory" data-key={a.key}>
-            <Label color="blue" isCompact>
-              {keyLabel(a.key, "advisory")}
-            </Label>{" "}
-            {catalogSentence(a)}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/**
- * The fleet's kernel arguments, one per name: whether the image carries
- * it (and why not), each value with its hosts, the winner first.
- */
-export function KernelArgumentList({ args }: { args: readonly AggregateKernelArgument[] }) {
-  const headingId = useId();
-  if (args.length === 0) return null;
-  return (
-    <section
-      className="aggregate-fleet-list"
-      data-testid="fleet-kernel-arguments"
-      aria-labelledby={headingId}
-    >
-      <h3 id={headingId} className="aggregate-fleet-list__heading">
-        Kernel arguments
-      </h3>
-      <ul className="aggregate-fleet-list__items">
-        {args.map((arg) => (
-          <li
-            key={arg.name}
-            className="aggregate-fleet-list__item"
-            data-testid={`kernel-argument-${arg.name}`}
-          >
-            <div className="aggregate-fleet-list__title">
-              <code>{arg.name}</code>{" "}
-              <span className="aggregate-fleet-list__state">
-                {arg.carried ? "Carried" : "Not carried"}
-              </span>
-              {arg.reason && (
-                <>
-                  {" "}
-                  <Label color="grey" isCompact>
-                    {keyLabel(arg.reason.kind, "reason")}
-                  </Label>{" "}
-                  <span>{catalogSentence(arg.reason)}</span>
-                </>
-              )}
-            </div>
-            <ul className="aggregate-fleet-list__values">
-              {arg.values.map((v) => (
-                <li key={JSON.stringify(v.value)} data-testid="kernel-argument-value">
-                  <code>{v.value.map((o) => occurrenceText(arg.name, o)).join(" ")}</code>{" "}
-                  {v.winner && <KeptLabel />} <HostsLine hosts={v.hosts} />
-                </li>
-              ))}
-            </ul>
-            <AdvisoryList advisories={arg.advisories} />
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
 
 /** A file-context value as `semanage fcontext` writes it. */
 function fcontextValueText(value: FcontextValue): string {

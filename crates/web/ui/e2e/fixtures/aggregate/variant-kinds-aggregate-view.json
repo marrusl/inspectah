@@ -127,41 +127,6 @@
     }
   ],
   "generation": 0,
-  "kernel_arguments": [
-    {
-      "advisories": [
-        {
-          "key": "payload_differs",
-          "total": 4,
-          "winner_hosts": 3
-        }
-      ],
-      "carried": true,
-      "name": "hugepages",
-      "values": [
-        {
-          "hosts": [
-            "var-a.example.com",
-            "var-b.example.com",
-            "var-c.example.com"
-          ],
-          "value": [
-            "1024"
-          ],
-          "winner": true
-        },
-        {
-          "hosts": [
-            "var-d.example.com"
-          ],
-          "value": [
-            "2048"
-          ],
-          "winner": false
-        }
-      ]
-    }
-  ],
   "machine_state": [
     {
       "absent_hosts": [],

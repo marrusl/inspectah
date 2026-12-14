@@ -341,8 +341,8 @@ fn value_host(
 
 /// The value rows carry their counts from the merged facts (spec § 6.8,
 /// § 9.2): a tuned profile on 2 of 3 hosts reads 2/3, the default target
-/// and the file-context rule list each value with its hosts, and the
-/// kernel arguments are a read-only list with their advisories.
+/// and the file-context rule list each value with its hosts, and each
+/// kernel argument is a System Tuning row with its values and advisories.
 #[tokio::test]
 async fn fleet_tuned_default_target_fcontext_rows_carry_counts() {
     let view = aggregate_view(fleet(vec![
@@ -416,17 +416,12 @@ async fn fleet_tuned_default_target_fcontext_rows_carry_counts() {
     assert_eq!(values[0]["hosts"], json!(["host-a", "host-b"]));
     assert_eq!(values[1]["hosts"], json!(["host-c"]));
 
-    let arguments = view["kernel_arguments"]
-        .as_array()
-        .expect("kernel_arguments");
-    let audit = arguments
-        .iter()
-        .find(|a| a["name"] == "audit")
-        .unwrap_or_else(|| panic!("an audit argument: {arguments:?}"));
-    assert_eq!(audit["values"][0]["value"], json!(["1"]));
-    assert_eq!(audit["values"][0]["hosts"], json!(["host-a", "host-b"]));
-    assert_eq!(audit["values"][0]["winner"], true);
-    assert_eq!(audit["values"][1]["winner"], false);
+    let audit = kernel_argument_row(&view, "audit");
+    let options = &audit["variants"]["options"];
+    assert_eq!(options[0]["value"], "audit=1", "{audit}");
+    assert_eq!(options[0]["hosts"], json!(["host-a", "host-b"]));
+    assert_eq!(options[0]["selected"], true);
+    assert_eq!(options[1]["selected"], false);
     assert!(
         audit["advisories"]
             .as_array()
@@ -884,7 +879,7 @@ async fn exclude_all_on_selinux_excludes_the_file_context_rules() {
 /// "Exclude all" on System Tuning in a fleet turns every decided kernel
 /// argument row off in the same batch as the tuned row, leaves each
 /// selection (a typed value stays selected) and is undone in one step;
-/// the read-only list shows the result (kernel argument rows spec § 6.6).
+/// the rows show the result (kernel argument rows spec § 6.6).
 #[tokio::test]
 async fn exclude_all_tuning_covers_kernel_arguments_in_a_fleet() {
     let app = served(fleet(vec![
@@ -918,24 +913,23 @@ async fn exclude_all_tuning_covers_kernel_arguments_in_a_fleet() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Each argument's carried flag and the value its marker names.
+    // Each argument row's include and the value it selects.
     let list = |view: &Value| -> Vec<(String, bool, Value)> {
-        view["kernel_arguments"]
-            .as_array()
-            .expect("the read-only list")
-            .iter()
-            .map(|arg| {
-                let winner = arg["values"]
+        rows(section(view, "system_tuning"))
+            .into_iter()
+            .filter(|r| r["item_id"]["kind"] == "KernelArgument")
+            .map(|r| {
+                let selected = r["variants"]["options"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .find(|v| v["winner"] == true)
-                    .map(|v| v["value"].clone())
+                    .find(|o| o["selected"] == true)
+                    .map(|o| o["value"].clone())
                     .unwrap_or(Value::Null);
                 (
-                    arg["name"].as_str().unwrap().to_owned(),
-                    arg["carried"].as_bool().unwrap(),
-                    winner,
+                    r["item_id"]["key"]["name"].as_str().unwrap().to_owned(),
+                    r["disposition"]["include"].as_bool().unwrap(),
+                    selected,
                 )
             })
             .collect()
@@ -944,8 +938,8 @@ async fn exclude_all_tuning_covers_kernel_arguments_in_a_fleet() {
         row(view, "system_tuning", "TunedSelection", Value::Null)["disposition"]["include"].clone()
     };
     let before = vec![
-        ("hugepages".to_owned(), true, json!(["4096"])),
-        ("nosmt".to_owned(), true, json!([null])),
+        ("hugepages".to_owned(), true, json!("hugepages=4096")),
+        ("nosmt".to_owned(), true, json!("nosmt")),
     ];
     let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
     assert_eq!(list(&view), before);
@@ -963,8 +957,8 @@ async fn exclude_all_tuning_covers_kernel_arguments_in_a_fleet() {
     assert_eq!(
         list(&view),
         vec![
-            ("hugepages".to_owned(), false, json!(["4096"])),
-            ("nosmt".to_owned(), false, json!([null])),
+            ("hugepages".to_owned(), false, json!("hugepages=4096")),
+            ("nosmt".to_owned(), false, json!("nosmt")),
         ]
     );
     assert_eq!(tuned_included(&view), false);
@@ -1150,30 +1144,29 @@ fn hugepages_fleet() -> InspectionSnapshot {
     ])
 }
 
-/// The `hugepages` entry of a fleet view's read-only kernel argument list.
+/// The `hugepages` row of a fleet view's System Tuning section.
 fn hugepages_entry(view: &Value) -> Value {
-    view["kernel_arguments"]
-        .as_array()
-        .expect("kernel_arguments")
-        .iter()
-        .find(|a| a["name"] == "hugepages")
-        .cloned()
-        .unwrap_or_else(|| panic!("a hugepages argument: {view}"))
+    kernel_argument_row(view, "hugepages").clone()
 }
 
-/// The values of a list entry as `(value, hosts, winner)`.
+/// The options of a kernel argument row as `(value, hosts, selected)`.
 fn listed(entry: &Value) -> Vec<(Value, Value, bool)> {
-    entry["values"]
+    entry["variants"]["options"]
         .as_array()
-        .expect("values")
+        .expect("options")
         .iter()
-        .map(|v| (v["value"].clone(), v["hosts"].clone(), v["winner"] == true))
+        .map(|o| {
+            (
+                o["value"].clone(),
+                o["hosts"].clone(),
+                o["selected"] == true,
+            )
+        })
         .collect()
 }
 
-/// Reselecting the two-host value through the API moves the list's
-/// winner marker and the advisories to it (kernel argument rows spec
-/// § 6.5).
+/// Reselecting the two-host value through the API moves the row's
+/// selection and the advisories to it (kernel argument rows spec § 6.5).
 #[tokio::test]
 async fn reselection_moves_advisories_and_marker() {
     let app = served(hugepages_fleet());
@@ -1182,8 +1175,12 @@ async fn reselection_moves_advisories_and_marker() {
     assert_eq!(
         listed(&entry),
         vec![
-            (json!(["1024"]), json!(["host-a", "host-b", "host-c"]), true),
-            (json!(["2048"]), json!(["host-d", "host-e"]), false),
+            (
+                json!("hugepages=1024"),
+                json!(["host-a", "host-b", "host-c"]),
+                true
+            ),
+            (json!("hugepages=2048"), json!(["host-d", "host-e"]), false),
         ]
     );
     assert_eq!(
@@ -1206,11 +1203,11 @@ async fn reselection_moves_advisories_and_marker() {
         listed(&entry),
         vec![
             (
-                json!(["1024"]),
+                json!("hugepages=1024"),
                 json!(["host-a", "host-b", "host-c"]),
                 false
             ),
-            (json!(["2048"]), json!(["host-d", "host-e"]), true),
+            (json!("hugepages=2048"), json!(["host-d", "host-e"]), true),
         ]
     );
     assert_eq!(
@@ -1222,12 +1219,12 @@ async fn reselection_moves_advisories_and_marker() {
     );
 }
 
-/// The § 10 sequence on the § 1 fleet: `hugepages=4096` typed is listed
-/// after the hosts' values, holding no host and marked as the winner,
-/// with `minority_winner` at no host; every host count is unchanged. The
-/// same list after the export is reopened.
+/// The § 10 sequence on the § 1 fleet: `hugepages=4096` typed is offered
+/// after the hosts' values, holding no host and selected, with
+/// `minority_winner` at no host; every host count is unchanged. The same
+/// row after the export is reopened.
 #[tokio::test]
-async fn read_only_list_after_typed_edit() {
+async fn typed_row_after_typed_edit() {
     let session = Arc::new(Mutex::new(RefineSession::new(hugepages_fleet())));
     let app = inspectah_web::router(
         Arc::new(AppState {
@@ -1252,12 +1249,12 @@ async fn read_only_list_after_typed_edit() {
             listed(&entry),
             vec![
                 (
-                    json!(["1024"]),
+                    json!("hugepages=1024"),
                     json!(["host-a", "host-b", "host-c"]),
                     false
                 ),
-                (json!(["2048"]), json!(["host-d", "host-e"]), false),
-                (json!(["4096"]), json!([]), true),
+                (json!("hugepages=2048"), json!(["host-d", "host-e"]), false),
+                (json!("hugepages=4096"), json!([]), true),
             ]
         );
         assert_eq!(
@@ -1460,4 +1457,23 @@ async fn kernel_argument_aggregate_rows() {
         .map(|r| &r["item_id"]["kind"])
         .collect();
     assert_eq!(kinds[0], "TunedSelection", "the tuned row comes first");
+}
+
+/// The aggregate view carries no separate kernel argument list: the
+/// fleet's arguments are the System Tuning rows, one per tally (kernel
+/// argument rows spec § 6.2).
+#[tokio::test]
+async fn aggregate_view_has_no_kernel_argument_list() {
+    let view = aggregate_view(hugepages_fleet()).await;
+    assert!(
+        view.get("kernel_arguments").is_none(),
+        "{}",
+        view["kernel_arguments"]
+    );
+    let names: Vec<&Value> = rows(section(&view, "system_tuning"))
+        .into_iter()
+        .filter(|r| r["item_id"]["kind"] == "KernelArgument")
+        .map(|r| &r["item_id"]["key"]["name"])
+        .collect();
+    assert_eq!(names, vec![&json!("nosmt"), &json!("hugepages")]);
 }

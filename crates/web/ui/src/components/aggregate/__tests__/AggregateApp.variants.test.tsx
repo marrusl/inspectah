@@ -161,16 +161,24 @@ describe("the fleet variant view", () => {
     expect(options[1]).toHaveTextContent("1 host: var-d.example.com");
   });
 
-  it("lists the kernel arguments with System Tuning and the file-context rules with SELinux", async () => {
+  it("shows the kernel arguments as System Tuning rows and the file-context rules with SELinux", async () => {
     renderApp(variantKindsView);
     const sidebar = await screen.findByTestId("aggregate-sidebar");
     await userEvent.click(within(sidebar).getByText("System Tuning", { exact: false }));
-    expect(screen.getByTestId("kernel-argument-hugepages")).toHaveTextContent("hugepages=2048");
+    const hugepages = recordedRow(variantKindsView, "system_tuning", "hugepages");
+    const row = screen
+      .getAllByTestId("aggregate-item-row")
+      .find((r) => r.dataset.itemId === JSON.stringify(hugepages.item_id));
+    expect(row).toHaveTextContent("hugepages=1024");
     expect(screen.queryByTestId("fleet-fcontext-rules")).toBeNull();
 
     await userEvent.click(within(sidebar).getByRole("link", { name: /^Security & Access Control / }));
     expect(screen.getAllByTestId("fcontext-rule")[0]).toHaveTextContent("/srv/www(/.*)?");
-    expect(screen.queryByTestId("fleet-kernel-arguments")).toBeNull();
+    expect(
+      screen
+        .queryAllByTestId("aggregate-item-row")
+        .filter((r) => JSON.parse(r.dataset.itemId ?? "{}").kind === "KernelArgument"),
+    ).toHaveLength(0);
   });
 
   it("selects a tuned profile by value while the row is off, held until the view arrives", async () => {
