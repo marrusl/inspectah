@@ -46,7 +46,8 @@ function shortcutGroups(isAggregateMode: boolean): ShortcutGroup[] {
           : [
               {
                 keys: "Ctrl+Shift+X",
-                description: "Exclude all in the focused sidebar group",
+                description:
+                  "Exclude all in the section whose sidebar link has focus, except a default target",
               },
             ]),
         { keys: "?", description: "Show keyboard shortcuts" },

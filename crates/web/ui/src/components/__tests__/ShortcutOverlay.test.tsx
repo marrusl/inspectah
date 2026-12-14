@@ -81,7 +81,7 @@ describe("ShortcutOverlay", () => {
 
     const global = screen.getByTestId("shortcuts-global");
     expect(global).toHaveTextContent("Ctrl+Shift+X");
-    expect(global).toHaveTextContent("Exclude all in the focused sidebar group");
+    expect(global).toHaveTextContent("Exclude all in the section whose sidebar link has focus, except a default target");
     expect(global).not.toHaveTextContent("Ctrl+Shift+A");
   });
 
