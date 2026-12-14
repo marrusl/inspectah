@@ -399,6 +399,32 @@ fn edit_refusals_in_order() {
     }
 }
 
+/// A row whose name holds a redaction placeholder is owed whole by the
+/// kargs.d plan, so no edit may type a value for it: check 5 reads the
+/// name as well as the value, after check 4.
+#[test]
+fn edit_refuses_a_placeholder_in_the_name() {
+    use KernelArgumentRefusal as R;
+    const NAME: &str = "REDACTED_GITHUBTOKEN_1";
+    let line = format!("nosmt {NAME}");
+    for snapshot in [
+        host("web01", &line),
+        fleet(vec![host("a", &line), host("b", &line)]),
+    ] {
+        let mut session = RefineSession::new(snapshot);
+        let cases = [
+            ("nosmt".to_string(), R::NamesDiffer { name: NAME.into() }),
+            (format!("{NAME}=replacement"), R::RedactionPlaceholder),
+            (NAME.to_string(), R::RedactionPlaceholder),
+        ];
+        for (content, want) in &cases {
+            let err = session.apply(edit(NAME, content)).unwrap_err();
+            assert!(refused(&err, NAME, want), "{content:?}: {err:?}");
+        }
+        assert!(session.undo().is_err(), "nothing was recorded");
+    }
+}
+
 /// Discarding a typed value returns the row to its default; a host's
 /// value cannot be discarded, and any other hash is unknown.
 #[test]

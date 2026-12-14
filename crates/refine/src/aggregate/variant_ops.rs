@@ -206,9 +206,13 @@ pub fn validate_kernel_argument_edit(
             name: row.name.clone(),
         });
     }
-    if args
-        .iter()
-        .any(|a| a.value().is_some_and(|v| holds_redaction_token(v.bytes())))
+    // The name too: the kargs.d plan owes a row whose name holds one
+    // whole, so a value typed for it would never ship.
+    if holds_redaction_token(row.name.bytes())
+        || args.iter().any(|a| {
+            holds_redaction_token(a.name().bytes())
+                || a.value().is_some_and(|v| holds_redaction_token(v.bytes()))
+        })
     {
         return refuse(KernelArgumentRefusal::RedactionPlaceholder);
     }

@@ -49,7 +49,13 @@ enum Kind {
     Fleet,
     /// Two hosts that both hold `opt=a"b`.
     UnwritableFleet,
+    /// One host whose line holds an argument named by a redaction
+    /// placeholder: `nosmt REDACTED_GITHUBTOKEN_1`.
+    RedactedName,
 }
+
+/// The argument name the redaction leaves in `Kind::RedactedName`.
+const REDACTED_NAME: &str = "REDACTED_GITHUBTOKEN_1";
 
 fn session(kind: Kind) -> RefineSession {
     let snapshot = match kind {
@@ -68,6 +74,7 @@ fn session(kind: Kind) -> RefineSession {
             let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
             written_and_read(&decide_fleet(facts))
         }
+        Kind::RedactedName => host("web01", &format!("nosmt {REDACTED_NAME}")),
     };
     RefineSession::new(snapshot)
 }
@@ -151,7 +158,7 @@ fn refusal(key: &str, name: &str, fields: Value) -> Want {
 /// Each op, after its setup ops, answers with its status and body.
 #[tokio::test]
 async fn kernel_argument_op_responses() {
-    use Kind::{Fleet, Single, UnwritableFleet};
+    use Kind::{Fleet, RedactedName, Single, UnwritableFleet};
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let none = || json!({});
     let mut cases: Vec<(Kind, Vec<Value>, Value, StatusCode, Want)> = vec![
@@ -210,6 +217,17 @@ async fn kernel_argument_op_responses() {
             select("hugepages", &["2048"]),
             StatusCode::OK,
             Want::Prefix(""),
+        ),
+        (
+            RedactedName,
+            vec![],
+            edit(REDACTED_NAME, &format!("{REDACTED_NAME}=replacement")),
+            unprocessable,
+            refusal(
+                "kernel_argument_redaction_placeholder",
+                REDACTED_NAME,
+                none(),
+            ),
         ),
     ];
     for kind in [Single, Fleet] {
