@@ -1460,6 +1460,124 @@ fn skipped_macos_metadata_members_are_still_checked() {
     assert_eq!((kind, value), (LimitKind::Stream, len - 1));
 }
 
+/// What reading one peek-boundary case gives.
+enum Peek {
+    /// Accepted, every visited member's path and bytes.
+    Read(Vec<Seen>),
+    /// Refused as malformed.
+    Malformed,
+    /// Refused at the stream limit, in this member's data.
+    Stream(&'static str),
+}
+
+/// The edges of the signature peek: a kept member exactly the magic's
+/// length is given back whole, a member cut off before the magic's length
+/// is refused as malformed, and a stream limit crossed inside the peek or
+/// inside a skipped member's data is refused naming that member.
+#[test]
+fn macos_metadata_peek_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = |member: (&str, K)| {
+        tar_bytes(rows(&[
+            ("T/", K::Dir),
+            ("T/inspection-snapshot.json", K::File(b"{}".to_vec())),
+            member,
+        ]))
+    };
+    // The top directory's header, then the snapshot's header and block.
+    const MEMBER_DATA_AT: usize = 512 * 4;
+    let snapshot = || ("inspection-snapshot.json".to_string(), Some(b"{}".to_vec()));
+    let kept = |path: &str, bytes: &[u8]| {
+        Peek::Read(vec![snapshot(), (path.to_string(), Some(bytes.to_vec()))])
+    };
+    let near_apple_double = b"\x00\x05\x16\x06".to_vec();
+    let near_ds_store = b"\x00\x00\x00\x01Bud2".to_vec();
+    let skipped_big = head(("T/config/._big", K::File(apple_double(&[1; 3000]))));
+
+    let cases: Vec<(&str, Vec<u8>, u64, Peek)> = vec![
+        (
+            "kept ._ member exactly four bytes",
+            head(("T/config/._four", K::File(near_apple_double.clone()))),
+            BIG.stream_bytes,
+            kept("config/._four", &near_apple_double),
+        ),
+        (
+            "kept .DS_Store exactly eight bytes",
+            head(("T/config/.DS_Store", K::File(near_ds_store.clone()))),
+            BIG.stream_bytes,
+            kept("config/.DS_Store", &near_ds_store),
+        ),
+        (
+            "skipped ._ member that is only the magic",
+            head(("T/config/._four", K::File(apple_double(b"")[..4].to_vec()))),
+            BIG.stream_bytes,
+            Peek::Read(vec![snapshot()]),
+        ),
+        (
+            "skipped .DS_Store that is only the magic",
+            head(("T/config/.DS_Store", K::File(ds_store(b"")))),
+            BIG.stream_bytes,
+            Peek::Read(vec![snapshot()]),
+        ),
+        (
+            "._ member cut off inside the peek",
+            head(("T/config/._x", K::File(apple_double(b"ATTR"))))[..MEMBER_DATA_AT + 2].to_vec(),
+            BIG.stream_bytes,
+            Peek::Malformed,
+        ),
+        (
+            ".DS_Store cut off inside the peek",
+            head(("T/config/.DS_Store", K::File(ds_store(b"finder"))))[..MEMBER_DATA_AT + 5]
+                .to_vec(),
+            BIG.stream_bytes,
+            Peek::Malformed,
+        ),
+        (
+            "stream limit inside the peek",
+            skipped_big.clone(),
+            (MEMBER_DATA_AT + 2) as u64,
+            Peek::Stream("config/._big"),
+        ),
+        (
+            "stream limit inside skipped data",
+            skipped_big,
+            (MEMBER_DATA_AT + 1000) as u64,
+            Peek::Stream("config/._big"),
+        ),
+    ];
+
+    for (what, tar, stream_bytes, want) in cases {
+        let path = write(dir.path(), "peek.tar.gz", &gzip(&tar));
+        let limits = ArchiveLimits {
+            stream_bytes,
+            ..BIG
+        };
+        match want {
+            Peek::Read(want) => {
+                assert_eq!(visited_data(&path).expect(what), want, "{what}");
+            }
+            Peek::Malformed => {
+                let err = refusal(&path, &limits);
+                assert!(
+                    matches!(err, ArchiveError::Malformed { .. }),
+                    "{what}: {err}"
+                );
+            }
+            Peek::Stream(member) => {
+                assert_eq!(
+                    limit(&path, &limits),
+                    (
+                        LimitKind::Stream,
+                        stream_bytes,
+                        LimitAt::Member(member.into())
+                    ),
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
 /// The real-host failure: a scan tarball repacked with macOS `tar` gave
 /// `inspectah build` a context holding `etc/tmpfiles.d/._x.conf`, which a
 /// directory `COPY` put in the image. Build's extraction leaves it out.
