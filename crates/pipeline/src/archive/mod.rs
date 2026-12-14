@@ -156,20 +156,30 @@ impl std::fmt::Display for LimitAt {
 
 /// Why an archive could not be read. Each names the tarball by its file
 /// name, not its directory.
-#[derive(Debug)]
+///
+/// A filesystem or decoder failure keeps its cause as the error's
+/// [`source`](std::error::Error::source), and its message does not repeat
+/// it: print it with its causes ([`error_text`], or `{:#}` through
+/// `anyhow`) where a reader sees it.
+#[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
     /// The filesystem: the file cannot be opened.
+    #[error("cannot open {file}")]
     Open { file: String, source: io::Error },
     /// The filesystem: a read of the file itself failed (`SourceProbe` saw it).
+    #[error("cannot read {file}")]
     SourceRead { file: String, source: io::Error },
     /// The content: corrupt gzip, a bad CRC or length, truncated tar, a malformed header.
+    #[error("{file} is not a readable gzip-compressed tar archive")]
     Malformed { file: String, source: io::Error },
     /// A reader rule refused a member.
+    #[error("{file} is not an inspectah tarball: {violation}")]
     Violation {
         file: String,
         violation: ArchiveViolation,
     },
     /// A limit was crossed.
+    #[error("{file} exceeds the {} {at}", kind.describe(*limit))]
     Limit {
         file: String,
         kind: LimitKind,
@@ -177,6 +187,7 @@ pub enum ArchiveError {
         at: LimitAt,
     },
     /// The filesystem: `extract` could not write below the staging root.
+    #[error("cannot extract {member} from {file}")]
     Write {
         file: String,
         member: String,
@@ -195,38 +206,19 @@ impl ArchiveError {
     }
 }
 
-// Each message carries its cause's text, so `source` is not also returned
-// from `Error::source`: a printed chain would say it twice.
-impl std::fmt::Display for ArchiveError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Open { file, source } => write!(f, "cannot open {file}: {source}"),
-            Self::SourceRead { file, source } => write!(f, "cannot read {file}: {source}"),
-            Self::Malformed { file, source } => {
-                write!(
-                    f,
-                    "{file} is not a readable gzip-compressed tar archive: {source}"
-                )
-            }
-            Self::Violation { file, violation } => {
-                write!(f, "{file} is not an inspectah tarball: {violation}")
-            }
-            Self::Limit {
-                file,
-                kind,
-                limit,
-                at,
-            } => write!(f, "{file} exceeds the {} {at}", kind.describe(*limit)),
-            Self::Write {
-                file,
-                member,
-                source,
-            } => write!(f, "cannot extract {member} from {file}: {source}"),
-        }
+/// `error` and each of its causes, joined with `: `, as one line: how a
+/// caller that shows an archive error as text, not through `anyhow`,
+/// prints it.
+pub fn error_text(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(e) = cause {
+        text.push_str(": ");
+        text.push_str(&e.to_string());
+        cause = e.source();
     }
+    text
 }
-
-impl std::error::Error for ArchiveError {}
 
 /// One accepted member, below the top directory.
 pub enum Member<'e> {

@@ -1146,10 +1146,11 @@ mod section_stats_tests {
 /// failure of the filesystem itself is [`RefineError::TarballError`].
 impl From<inspectah_pipeline::archive::ArchiveError> for RefineError {
     fn from(e: inspectah_pipeline::archive::ArchiveError) -> Self {
+        let text = inspectah_pipeline::archive::error_text(&e);
         if e.is_refusal() {
-            RefineError::ArchiveSafety(e.to_string())
+            RefineError::ArchiveSafety(text)
         } else {
-            RefineError::TarballError(e.to_string())
+            RefineError::TarballError(text)
         }
     }
 }

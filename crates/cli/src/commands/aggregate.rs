@@ -430,7 +430,7 @@ fn load_inputs(
             }
             Err(e) => unparseable.push(UnparseableFile {
                 path: path.clone(),
-                reason: e.to_string(),
+                reason: inspectah_pipeline::archive::error_text(&e),
             }),
         }
     }

@@ -44,7 +44,8 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use sha2::{Digest, Sha256};
 
 use crate::archive::{
-    ArchiveError, ArchiveLimits, Member, confined_rel, create_confined_dir, read_archive,
+    ArchiveError, ArchiveLimits, Member, confined_rel, create_confined_dir, error_text,
+    read_archive,
 };
 use crate::render::configtree::unmanaged_file_withheld;
 use crate::render::repoless::{REPOLESS_DIR, cached_rpm_name, carried_cached_rpms};
@@ -275,7 +276,7 @@ impl PayloadStore {
                 self.discard_incoming();
                 let reason = match failure {
                     ReadFailure::Archive(e @ ArchiveError::Limit { .. }) => return Err(e),
-                    ReadFailure::Archive(e) => e.to_string(),
+                    ReadFailure::Archive(e) => error_text(&e),
                     ReadFailure::Store(reason) => reason,
                 };
                 Ok(vec![PayloadWarning::InputRefused {

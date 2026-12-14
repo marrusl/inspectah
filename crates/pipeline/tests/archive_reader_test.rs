@@ -1117,7 +1117,8 @@ fn link_targets_are_whole() {
             matches!(err, ArchiveError::Malformed { .. }),
             "{what}: {err}"
         );
-        assert!(err.to_string().contains("base-links/l"), "{what}: {err}");
+        let text = inspectah_pipeline::archive::error_text(&err);
+        assert!(text.contains("base-links/l"), "{what}: {text}");
     }
 }
 
@@ -1321,6 +1322,32 @@ fn error_text_escapes_member_names() {
     assert!(
         text.starts_with("scan-web01.tar.gz is not an inspectah tarball: "),
         "{text}"
+    );
+}
+
+/// A filesystem or decoder failure keeps its cause as the error's
+/// `source`, so a library caller can reach the `io::Error` beneath it.
+/// Review finding: `Error::source` returned nothing for every variant.
+#[test]
+fn errors_keep_their_causes() {
+    use std::error::Error as _;
+    let dir = tempfile::tempdir().unwrap();
+    let missing = refusal(&dir.path().join("missing.tar.gz"), &BIG);
+    let cause = missing
+        .source()
+        .and_then(|s| s.downcast_ref::<std::io::Error>())
+        .unwrap_or_else(|| panic!("Open keeps its io::Error: {missing:?}"));
+    assert_eq!(cause.kind(), std::io::ErrorKind::NotFound);
+    // Printed with its causes, the cause is said once.
+    let text = inspectah_pipeline::archive::error_text(&missing);
+    assert!(text.starts_with("cannot open missing.tar.gz: "), "{text}");
+    assert_eq!(text.matches(&cause.to_string()).count(), 1, "{text}");
+
+    let corrupt = write(dir.path(), "corrupt.tar.gz", b"not gzip at all");
+    let malformed = refusal(&corrupt, &BIG);
+    assert!(
+        matches!(malformed, ArchiveError::Malformed { .. }) && malformed.source().is_some(),
+        "Malformed keeps its cause: {malformed:?}"
     );
 }
 
