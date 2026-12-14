@@ -569,8 +569,9 @@ struct Carried {
     snap: Option<InspectionSnapshot>,
     /// Each path the export writes, below its directory, and what it is.
     exported: Vec<(&'static str, Exported)>,
-    /// Each payload key the payload read holds.
-    held: Vec<String>,
+    /// The bytes of each payload the payload read holds, stored in a file
+    /// named by their digest.
+    held: Vec<&'static [u8]>,
 }
 
 /// One member the export writes.
@@ -716,7 +717,7 @@ fn accepted_rows() -> Vec<(Case, Carried)> {
                     ("unmanaged/opt/app/current", Exported::Link("/opt/app/v2")),
                     ("unmanaged/opt/app/data.bin", Exported::File(PAYLOAD)),
                 ],
-                held: vec![digest(LINKED), digest(PAYLOAD)],
+                held: vec![LINKED, PAYLOAD],
             },
         ),
         (
@@ -796,7 +797,7 @@ struct Readings {
     export: tempfile::TempDir,
     /// The payload read's store, and its directory.
     store: PayloadStore,
-    _store_dir: tempfile::TempDir,
+    store_dir: tempfile::TempDir,
 }
 
 /// Each reader on `path`, the export and the payload read given `snap`.
@@ -855,7 +856,7 @@ fn every_reader(
         ],
         export,
         store,
-        _store_dir: store_dir,
+        store_dir,
     }
 }
 
@@ -937,12 +938,16 @@ fn every_reader_refuses_alike() {
                 }
             }
         }
-        for key in &carried.held {
+        for bytes in &carried.held {
+            let key = digest(bytes);
             assert!(
-                readings.store.holds(key),
+                readings.store.holds(&key),
                 "{}: the payload read holds {key}",
                 case.name
             );
+            let stored = std::fs::read(readings.store_dir.path().join(&key))
+                .unwrap_or_else(|e| panic!("{}: the store has no file {key}: {e}", case.name));
+            assert_eq!(stored, *bytes, "{}: the store's file {key}", case.name);
         }
     }
 }
