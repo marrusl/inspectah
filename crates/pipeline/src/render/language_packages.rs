@@ -1584,6 +1584,64 @@ mod tests {
         }
     }
 
+    /// The pip filter belongs to the medium-confidence venv line alone. With
+    /// the same seed-holding package set, the system pip line keeps every
+    /// pin, and a venv with a requirements.txt still installs from it with
+    /// the manifest staged as collected.
+    #[test]
+    fn pip_seed_filter_stays_off_the_system_and_requirements_paths() {
+        const ALL_PINS: &str =
+            "humanize==4.13.0 PIP==21.3.1 setuptools==53.0.0 tabulate==0.9.0 wheel==0.37.1";
+
+        let system = NonRpmItem {
+            path: "/usr/lib/python3.9/site-packages".into(),
+            name: "system-pip".into(),
+            method: METHOD_PIP_DIST_INFO.into(),
+            confidence: MEDIUM_CONFIDENCE.into(),
+            disposition: Disposition::excluded(),
+            packages: SEEDED_VENV_PACKAGES
+                .iter()
+                .map(|(n, v)| LanguagePackage {
+                    name: n.to_string(),
+                    version: v.to_string(),
+                    pinned: false,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let lines = language_package_lines(&test_snap(vec![system], &["python3"]));
+        let want = format!("# RUN pip install {ALL_PINS}");
+        assert!(lines.contains(&want), "{want}\n{lines:#?}");
+
+        let venv = pip_venv_item(
+            "/opt/myapp/venv",
+            HIGH_CONFIDENCE,
+            true,
+            SEEDED_VENV_PACKAGES.to_vec(),
+        );
+        let manifest = venv.manifest_files["requirements.txt"].clone();
+        let snap = test_snap(vec![venv], &["python3"]);
+        let lines = language_package_lines(&snap);
+        let want = "    && /opt/myapp/venv/bin/pip install -r /tmp/venv-requirements.txt \\";
+        assert!(lines.iter().any(|l| l == want), "{want}\n{lines:#?}");
+        assert!(
+            !lines.iter().any(|l| l.contains("install humanize")),
+            "the requirements path must not render an inline list:\n{lines:#?}"
+        );
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_language_package_manifests(&snap, tmp.path()).expect("manifests must be written");
+        let staged = std::fs::read_to_string(
+            tmp.path()
+                .join("language-packages/pip")
+                .join(env_hash("/opt/myapp/venv"))
+                .join("requirements.txt"),
+        )
+        .expect("requirements.txt must be staged");
+        assert_eq!(staged, manifest);
+        assert!(staged.contains("PIP==21.3.1"), "{staged}");
+    }
+
     #[test]
     fn pip_c_extension_emits_toolchain_warning() {
         let mut item = pip_venv_item(
