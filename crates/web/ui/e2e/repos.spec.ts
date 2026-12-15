@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { applyMockApi, clearMocks, mockSequence } from "./helpers/mock-api";
 import { sidebarLink } from "./helpers/assertions";
 
@@ -135,6 +136,35 @@ test.describe("Repo disagreement (position 29)", () => {
   test.afterEach(async ({ page }) => {
     await clearMocks(page);
   });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`a third-party repo's name meets text contrast, ${theme} theme`, async ({ page }) => {
+      await page.addInitScript((t) => localStorage.setItem("inspectah-theme", t), theme);
+      await mockSequence(
+        page,
+        "/api/view",
+        ["sequences/repo-disagree-single-host/00-enabled-all-excluded.json"],
+        { triggerOn: [] },
+      );
+      await page.goto("/");
+      await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Packages").click();
+
+      // "vendor" is a third-party repo with a switch, so its name takes the
+      // third-party colour.
+      const row = page.getByTestId("repo-bar-row-vendor");
+      await expect(row.getByText("vendor", { exact: true })).toBeVisible();
+
+      const results = await new AxeBuilder({ page })
+        .include('[data-testid="repo-bar-row-vendor"]')
+        .withRules(["color-contrast"])
+        .analyze();
+      expect(
+        results.violations.flatMap((v) =>
+          v.nodes.map((n) => `${v.id}: ${n.target.join(" ")}: ${n.failureSummary}`),
+        ),
+      ).toEqual([]);
+    });
+  }
 
   test("kept, members excluded, then included; undo and redo", async ({
     page,
