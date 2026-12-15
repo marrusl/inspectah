@@ -132,6 +132,28 @@ describe("useModalStacking", () => {
     expect(withHook).toEqual(patternflyAlone);
   });
 
+  it("leaves the page to PatternFly while a single dialog is open", async () => {
+    // PatternFly's own writes already match what the hook would write, so
+    // only a change the hook watches, made after they settle, shows
+    // whether it acts on a single dialog.
+    const { container } = render(<Page dialogs={["one"]} />);
+    await settle();
+    expect(pageChild(container)).toHaveAttribute("aria-hidden", "true");
+
+    pageChild(container).removeAttribute("aria-hidden");
+    await settle();
+    expect(pageChild(container)).not.toHaveAttribute("aria-hidden");
+
+    const sibling = document.createElement("div");
+    try {
+      document.body.appendChild(sibling);
+      await settle();
+      expect(sibling).not.toHaveAttribute("aria-hidden");
+    } finally {
+      sibling.remove();
+    }
+  });
+
   it("leaves a Popper portal alone when one opens over stacked dialogs", async () => {
     // A menu or tooltip opened from the newest dialog portals to the body
     // after PatternFly's last write; hiding it would hide the menu the
@@ -189,5 +211,16 @@ describe("useModalStacking", () => {
     // underneath hides the newer one, and nothing undoes it.
     expect(bodyChildOf("over")).toHaveAttribute("aria-hidden", "true");
     expect(writes).not.toContain("remove");
+
+    // A body child added with both dialogs still open is not hidden: the
+    // observer of the body's children has stopped too.
+    const sibling = document.createElement("div");
+    try {
+      document.body.appendChild(sibling);
+      await settle();
+      expect(sibling).not.toHaveAttribute("aria-hidden");
+    } finally {
+      sibling.remove();
+    }
   });
 });
