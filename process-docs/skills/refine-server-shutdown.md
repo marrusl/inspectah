@@ -60,9 +60,13 @@ repos and variants only, and a saved drop-in, pin, user delivery, default
 target or Flatpak change once stopped with no line. The `edited` flag an
 op sets on every row it changes is stripped before the comparison, so a
 change and its inverse stop silently, as Undo and Reset do; a plain `==`
-on the two snapshots would report them as changed. Two projections and,
-when they differ, two JSON conversions cost about 20 ms in a release build
-on a 228-package scan, well inside the lock wait.
+on the two snapshots would report them as changed. The comparison is not
+bounded by `POST_SERVE_LOCK_WAIT`: that limit covers only acquiring the
+lock, and `is_dirty()` runs synchronously under the guard once it is held,
+so its cost adds to shutdown in full. Two projections and, when they
+differ, two JSON conversions took about 20 ms in a release build, measured
+on one 228-package scan; that is a single measurement, not a bound for
+larger scans.
 
 ## Dropping the runtime waits on blocking tasks
 
