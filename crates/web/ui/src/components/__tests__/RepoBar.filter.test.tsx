@@ -101,3 +101,28 @@ describe("RepoBar click-to-filter", () => {
     expect(screen.queryByRole("button", { name: /Show only packages from/ })).toBeNull();
   });
 });
+
+describe("RepoBar selected repo marker", () => {
+  it("marks the pressed repo beside its name with more than colour, and only that one", async () => {
+    const repo = repoWithPackages();
+    render(<Harness repos={REPOS} />);
+    const button = screen.getByRole("button", {
+      name: `Show only packages from ${repo.section_id}`,
+    });
+    expect(screen.queryByTestId("repo-filter-marker")).toBeNull();
+
+    await userEvent.click(button);
+    const marker = screen.getByTestId("repo-filter-marker");
+    // Inside the button, beside the name; aria-pressed already says it.
+    expect(button).toContainElement(marker);
+    expect(marker).toHaveAttribute("aria-hidden", "true");
+    expect(marker.querySelector("svg")).not.toBeNull();
+    expect(button).toHaveClass("inspectah-repo-bar__filter--active");
+    // The button's name stays the same; the marker adds nothing to it.
+    expect(button).toHaveAccessibleName(`Show only packages from ${repo.section_id}`);
+
+    await userEvent.click(button);
+    expect(screen.queryByTestId("repo-filter-marker")).toBeNull();
+    expect(button).not.toHaveClass("inspectah-repo-bar__filter--active");
+  });
+});

@@ -486,6 +486,18 @@ body,
   font-size: var(--pf-t--global--font--size--body--sm);
 }
 
+/* The repo the package list is narrowed to: a filter icon before its name,
+   and the name in bold, so it shows without colour or focus. */
+.inspectah-repo-bar__filter--active {
+  font-weight: var(--pf-t--global--font--weight--body--bold);
+}
+
+.inspectah-repo-bar__filter-marker {
+  display: inline-flex;
+  margin-inline-end: var(--pf-t--global--spacer--xs);
+  vertical-align: middle;
+}
+
 .inspectah-repo-bar__count {
   color: var(--pf-t--global--text--color--subtle);
   font-size: var(--pf-t--global--font--size--body--sm);

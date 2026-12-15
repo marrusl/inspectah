@@ -6,6 +6,7 @@ import {
   Label,
   Switch,
 } from "@patternfly/react-core";
+import { FilterIcon } from "@patternfly/react-icons";
 import type { RepoGroupInfo, RepoOwnedEntry } from "../api/types";
 import {
   CARRIAGE_ONLY_NOTE,
@@ -206,15 +207,30 @@ function RepoName({
     return name;
   }
   const pressed = repoFilter === repo.section_id;
+  // The pressed repo carries a filter icon and a bold name, which stay
+  // after focus moves on; aria-pressed says the same to screen readers.
   return (
     <Button
       variant="link"
       isInline
-      className="inspectah-repo-bar__filter"
+      className={
+        pressed
+          ? "inspectah-repo-bar__filter inspectah-repo-bar__filter--active"
+          : "inspectah-repo-bar__filter"
+      }
       aria-pressed={pressed}
       aria-label={`Show only packages from ${displayName(repo)}`}
       onClick={() => onRepoFilterChange(pressed ? null : repo.section_id)}
     >
+      {pressed && (
+        <span
+          className="inspectah-repo-bar__filter-marker"
+          aria-hidden="true"
+          data-testid="repo-filter-marker"
+        >
+          <FilterIcon />
+        </span>
+      )}
       {name}
     </Button>
   );
