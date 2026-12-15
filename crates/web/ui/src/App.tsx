@@ -17,7 +17,11 @@ import { useView } from "./hooks/useView";
 import { useSections } from "./hooks/useSections";
 import { useHealth } from "./hooks/useHealth";
 import { useServerConnection } from "./hooks/useServerConnection";
-import { ServerDisconnectedOverlay } from "./components/ServerDisconnectedOverlay";
+import {
+  ServerConnectionNotice,
+  changesPausedReason,
+} from "./components/ServerConnectionNotice";
+import { pauseChanges } from "./api/changeGate";
 import { initialSectionFromHash, useSectionHistory } from "./hooks/useSectionHistory";
 import { useMutation } from "./hooks/useMutation";
 import { OpFailureAlert, useOpFailure } from "./components/OpFailureAlert";
@@ -61,6 +65,13 @@ function App() {
   const health = useHealth();
   // Once the page has loaded, keep asking whether the server is still there.
   const connection = useServerConnection(health.data !== null);
+  // While it is not answering, and after it answers again until the page
+  // is reloaded, the page sends no changes.
+  const pausedReason = changesPausedReason(connection.status);
+  useEffect(() => {
+    pauseChanges(pausedReason);
+    return () => pauseChanges(null);
+  }, [pausedReason]);
 
   // Wait for health to resolve before choosing a path. Without this,
   // aggregate sessions would transiently mount SingleHostApp (and its
@@ -70,20 +81,19 @@ function App() {
   }
 
   return (
-    <>
+    <ServerConnectionNotice connection={connection} onReload={reloadPage}>
       {health.data?.aggregate ? (
         <AggregateApp aggregate={health.data.aggregate} health={health.data} />
       ) : (
         <SingleHostApp healthFromRouter={health} />
       )}
-      {health.data !== null && (
-        <ServerDisconnectedOverlay
-          connected={connection.connected}
-          onCheckNow={connection.checkNow}
-        />
-      )}
-    </>
+    </ServerConnectionNotice>
   );
+}
+
+/** Reload the page; the URL's hash keeps the section on screen. */
+function reloadPage() {
+  window.location.reload();
 }
 
 /** Row test id prefixes a reveal looks for, in order. */

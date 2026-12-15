@@ -185,6 +185,21 @@ runGuarded(key, () =>
   `acknowledged: true`. The machine-state dialog does the same through
   `onSetInclude`. Opening the dialog sends nothing, so it holds no key.
 
+## Every request that is not a GET goes through `sendChange`
+
+Separate from the per-item guard, `crates/web/ui/src/api/changeGate.ts`
+holds one page-wide switch. While the refine server does not answer, and
+after it answers again until the page is reloaded (it may be a restarted
+server holding another scan), App pauses changes, and `sendChange`
+rejects every request that is not a GET with a `ChangesPausedError`
+before it leaves the browser. The callers' own failure handling shows
+it, as it would a refusal. `postJson` in both API clients, `markViewed`,
+`exportTarball` and the RPM upload and removal use it; a new request
+that is not a GET calls `sendChange`, not `fetch`, and gets a case in
+`api/__tests__/changeGate.test.ts`. A switch rather than a disabled
+state on each control, because the requests start in many places and a
+control that forgot to check would still send.
+
 ## Guarded controls and their keys
 
 | Control | Rendered in | Guard owner | Key |

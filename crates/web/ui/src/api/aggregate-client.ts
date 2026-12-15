@@ -4,6 +4,7 @@ import type {
   AggregateDiffResponse,
 } from "./types";
 import { ApiError } from "./types";
+import { sendChange } from "./changeGate";
 
 // --- Internal helpers ---
 
@@ -19,7 +20,7 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const res = await sendChange(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

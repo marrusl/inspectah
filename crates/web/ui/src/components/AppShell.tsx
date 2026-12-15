@@ -7,6 +7,7 @@ import { ShortcutOverlay } from "./ShortcutOverlay";
 import { GlobalSearch } from "./GlobalSearch";
 import type { GlobalSearchHandle } from "./GlobalSearch";
 import { ExportDialog } from "./ExportDialog";
+import { useConnectionBanner } from "./ServerConnectionNotice";
 import type {
   DefaultTargetView,
   DropInDecisionDto,
@@ -207,6 +208,9 @@ export function AppShell({
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [filterClearCounter, setFilterClearCounter] = useState(0);
   const globalSearchRef = useRef<GlobalSearchHandle>(null);
+  // Shown above the stats bar while the refine server is not answering,
+  // or has answered again and the page needs a reload.
+  const connectionBanner = useConnectionBanner();
 
   // Reset section search when active section changes
   useEffect(() => {
@@ -306,6 +310,7 @@ export function AppShell({
       {/* The page's one top-level heading, for screen readers to jump to;
           each section's own heading is an h2 under it. */}
       <h1 className="inspectah-sr-only">inspectah refine</h1>
+      {connectionBanner}
       <StatsBar
         stats={stats}
         onUndo={onUndo}

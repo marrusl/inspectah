@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo } from "react";
 import type { RpmUploadRowState } from "../api/types";
 import { ApiError } from "../api/types";
+import { sendChange } from "../api/changeGate";
 
 interface RepolessEntry {
   name: string;
@@ -161,7 +162,7 @@ export function useRpmUpload(): UseRpmUploadResult {
       const formData = new FormData();
       formData.append("file", file);
 
-      const response = await fetch("/api/upload-rpm", {
+      const response = await sendChange("/api/upload-rpm", {
         method: "POST",
         body: formData,
       });
@@ -200,7 +201,7 @@ export function useRpmUpload(): UseRpmUploadResult {
   );
 
   const removeUpload = useCallback(async (packageName: string) => {
-    const response = await fetch(`/api/upload-rpm/${packageName}`, {
+    const response = await sendChange(`/api/upload-rpm/${packageName}`, {
       method: "DELETE",
     });
 

@@ -12,6 +12,7 @@ import type {
   LocalUserDelivery,
 } from "./types";
 import { ApiError } from "./types";
+import { sendChange } from "./changeGate";
 import { parseExportWarnings } from "./exportWarnings";
 import type { ExportWarning } from "./exportWarnings";
 
@@ -32,7 +33,7 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const res = await sendChange(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -45,6 +46,20 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 export function fetchHealth(): Promise<HealthResponse> {
   return getJson("/api/health");
+}
+
+/**
+ * Whether the refine server answers at all. Any HTTP response counts, an
+ * error status or a body that is not JSON included, so this is decided
+ * when `fetch` settles and the body is never read: only a request that
+ * gets no response (refused, reset, or aborted through `signal`) is
+ * `false`, which is the one way `fetch` rejects.
+ */
+export function serverAnswers(signal: AbortSignal): Promise<boolean> {
+  return fetch("/api/health", { method: "GET", cache: "no-store", signal }).then(
+    () => true,
+    () => false,
+  );
 }
 
 export function fetchView(): Promise<ViewResponse> {
@@ -142,7 +157,7 @@ export function resetDefaults(): Promise<ViewResponse> {
 }
 
 export async function markViewed(id: string): Promise<void> {
-  const res = await fetch("/api/viewed", {
+  const res = await sendChange("/api/viewed", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id }),
@@ -252,7 +267,7 @@ export async function exportTarball(
   if (acknowledgeSensitive) {
     headers["X-Acknowledge-Sensitive"] = "true";
   }
-  const res = await fetch("/api/tarball", {
+  const res = await sendChange("/api/tarball", {
     method: "POST",
     headers,
     body: JSON.stringify({ generation }),
