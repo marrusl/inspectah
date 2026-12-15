@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1-beta.2] - 2026-12-15
+
 ### Added
 - **Refine edits a single host's kernel arguments**: System Tuning lists each kernel argument on the host's command line, with a switch to leave it out of the kargs.d file and an editor to type a new value, such as `hugepages=8 hugepages=1500`.
 - **Fleet refine decides each kernel argument**: in a fleet, System Tuning lists each kernel argument as a row. Its switch leaves the argument out of the kargs.d file, its values show each one whole with the hosts that hold it, and one can be chosen or a new value typed in refine, such as `hugepages=4096`.
@@ -865,7 +867,8 @@ Final release of the Go implementation before the Rust rewrite.
 
 ---
 
-[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.1...HEAD
+[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.2...HEAD
+[0.9.1-beta.2]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.1...v0.9.1-beta.2
 [0.9.1-beta.1]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.8...v0.9.1-beta.1
 [0.9.0-beta.8]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.7...v0.9.0-beta.8
 [0.9.0-beta.7]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.6...v0.9.0-beta.7
