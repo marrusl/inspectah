@@ -6,6 +6,11 @@ import AxeBuilder from "@axe-core/playwright";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
 import { expectNoAxeViolations, sidebarLink } from "./helpers/assertions";
 
+/** The `data-testid` of the focused element, or "" when it has none. */
+async function focusedTestId(page: Page): Promise<string> {
+  return page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");
+}
+
 /** Whether keyboard focus is inside the element the locator names. */
 async function focusIsInside(page: Page, selector: string): Promise<boolean> {
   return page.evaluate(
@@ -100,6 +105,24 @@ test.describe("Section history: single host", () => {
     await page.goBack();
     await expect(page).not.toHaveURL(/no_such_section/);
   });
+
+  test("Back and Forward to Packages put focus on its first row", async ({ page }) => {
+    await open(page, "/");
+    const sidebar = page.locator(SIDEBAR);
+    await sidebarLink(sidebar, "Systemd units").click();
+    await expect(page).toHaveURL(/#units$/);
+    await expect.poll(() => focusIsInside(page, MAIN)).toBe(true);
+
+    await page.goBack();
+    await expect(page).toHaveURL(/#packages$/);
+    await expect.poll(() => focusedTestId(page)).toMatch(/^(group|package)-row-/);
+
+    await page.goForward();
+    await expect(page).toHaveURL(/#units$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/#packages$/);
+    await expect.poll(() => focusedTestId(page)).toMatch(/^(group|package)-row-/);
+  });
 });
 
 test.describe("Section history: fleet", () => {
@@ -143,6 +166,23 @@ test.describe("Section history: fleet", () => {
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
     expect(results.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  test("Back to Packages puts focus on its first package row", async ({ page }) => {
+    await open(page, "/");
+    const sidebar = page.getByTestId("aggregate-sidebar");
+    const link = (name: string) => sidebar.getByRole("link", { name: new RegExp(`^${name}( |$)`) });
+
+    await link("Configuration Files").click();
+    await expect(page).toHaveURL(/#config$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/#packages$/);
+    await expect(link("Packages")).toHaveAttribute("aria-current", "page");
+    await expect.poll(() => focusedTestId(page)).toMatch(/^(group|package)-row-/);
+
+    await page.goForward();
+    await expect(page).toHaveURL(/#config$/);
+    await expect.poll(() => focusIsInside(page, '[data-testid="aggregate-content"]')).toBe(true);
   });
 
   test("a pasted #<section> URL opens that section", async ({ page }) => {

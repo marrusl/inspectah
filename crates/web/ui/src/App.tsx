@@ -23,6 +23,7 @@ import {
 } from "./components/ServerConnectionNotice";
 import { pauseChanges } from "./api/changeGate";
 import { initialSectionFromHash, useSectionHistory } from "./hooks/useSectionHistory";
+import { isModalOpen, useModalFocusFallback } from "./hooks/useModalFocusFallback";
 import { useMutation } from "./hooks/useMutation";
 import { OpFailureAlert, useOpFailure } from "./components/OpFailureAlert";
 import type { MutationKind } from "./hooks/useMutation";
@@ -32,6 +33,7 @@ import { useGroups } from "./hooks/useGroups";
 import { isTextInput } from "./hooks/useKeyboard";
 import { Sidebar } from "./components/Sidebar";
 import { MainContent } from "./components/MainContent";
+import { PACKAGE_ROW_SELECTOR } from "./components/PackageList";
 import { changedUsers } from "./components/userHistory";
 import type { HistoryChange } from "./components/userHistory";
 import type { PinOutcome } from "./components/LanguagePackageList";
@@ -184,10 +186,109 @@ function SingleHostApp({
    *  sidebar after pressing 1-8. */
   const keyboardNavRef = useRef<boolean>(false);
 
+  // The active section, for focus moves that run after the render that
+  // changed it (a frame later, or when a dialog closes).
+  const activeSectionRef = useRef(activeSection);
+  activeSectionRef.current = activeSection;
+
+  /**
+   * Focus the active section's first reviewable row, else its heading:
+   * where a sidebar click, Back or Forward puts focus.
+   */
+  const focusSectionContent = useCallback(() => {
+    const container = mainContentRef.current;
+    if (!container) return;
+
+    const section = activeSectionRef.current;
+
+    // For version_changes, prefer context-item data rows over group header
+    // rows (which also have role="row") per the approved spec.
+    const preferContextItem = section === "version_changes";
+
+    if (preferContextItem) {
+      const firstContextItem = container.querySelector(
+        '[data-testid^="context-item-"]',
+      ) as HTMLElement | null;
+      if (firstContextItem) {
+        firstContextItem.focus();
+        return;
+      }
+    }
+
+    // Language packages: focus first environment row
+    if (section === "language_packages") {
+      const firstLangRow = container.querySelector(
+        '[data-testid^="lang-env-row-"]',
+      ) as HTMLElement | null;
+      if (firstLangRow) {
+        firstLangRow.focus();
+        return;
+      }
+    }
+
+    // Unmanaged files: focus first group header (data-focusable on group headers)
+    if (section === "unmanaged_files") {
+      const firstGroupHeader = container.querySelector(
+        '[data-focusable="true"]',
+      ) as HTMLElement | null;
+      if (firstGroupHeader) {
+        firstGroupHeader.focus();
+        return;
+      }
+    }
+
+    // Packages: the first group or package row the list shows. Its sort
+    // header is a `role="row"` too, but not a focusable one.
+    if (section === "packages") {
+      const firstPackageRow =
+        container.querySelector<HTMLElement>(PACKAGE_ROW_SELECTOR);
+      if (firstPackageRow) {
+        firstPackageRow.focus();
+        return;
+      }
+    }
+
+    // Only a row that can take focus: one with no tabindex cannot, and
+    // focusing it would leave focus on the body.
+    const firstRow = container.querySelector(
+      '[role="row"][tabindex]',
+    ) as HTMLElement | null;
+    if (firstRow) {
+      firstRow.focus();
+      return;
+    }
+
+    if (!preferContextItem) {
+      const firstContextItem = container.querySelector(
+        '[data-testid^="context-item-"]',
+      ) as HTMLElement | null;
+      if (firstContextItem) {
+        firstContextItem.focus();
+        return;
+      }
+    }
+
+    const heading = container.querySelector("h2, h3") as HTMLElement | null;
+    if (heading) {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus();
+      return;
+    }
+
+    container.focus();
+  }, []);
+
   useEffect(() => {
     const focusedWhenScheduled = document.activeElement;
     requestAnimationFrame(() => {
       if (pendingFocusItemRef.current) return;
+
+      // Focus belongs to an open dialog; when it closes, the section
+      // takes focus if it has nowhere to return to (below).
+      if (isModalOpen()) {
+        keyboardNavRef.current = false;
+        return;
+      }
 
       if (focusMovedIntoTextField(focusedWhenScheduled)) {
         keyboardNavRef.current = false;
@@ -205,73 +306,10 @@ function SingleHostApp({
         return;
       }
 
-      const container = mainContentRef.current;
-      if (!container) return;
-
-      // For version_changes, prefer context-item data rows over group header
-      // rows (which also have role="row") per the approved spec.
-      const preferContextItem = activeSection === "version_changes";
-
-      if (preferContextItem) {
-        const firstContextItem = container.querySelector(
-          '[data-testid^="context-item-"]',
-        ) as HTMLElement | null;
-        if (firstContextItem) {
-          firstContextItem.focus();
-          return;
-        }
-      }
-
-      // Language packages: focus first environment row
-      if (activeSection === "language_packages") {
-        const firstLangRow = container.querySelector(
-          '[data-testid^="lang-env-row-"]',
-        ) as HTMLElement | null;
-        if (firstLangRow) {
-          firstLangRow.focus();
-          return;
-        }
-      }
-
-      // Unmanaged files: focus first group header (data-focusable on group headers)
-      if (activeSection === "unmanaged_files") {
-        const firstGroupHeader = container.querySelector(
-          '[data-focusable="true"]',
-        ) as HTMLElement | null;
-        if (firstGroupHeader) {
-          firstGroupHeader.focus();
-          return;
-        }
-      }
-
-      const firstRow = container.querySelector(
-        '[role="row"]',
-      ) as HTMLElement | null;
-      if (firstRow) {
-        firstRow.focus();
-        return;
-      }
-
-      if (!preferContextItem) {
-        const firstContextItem = container.querySelector(
-          '[data-testid^="context-item-"]',
-        ) as HTMLElement | null;
-        if (firstContextItem) {
-          firstContextItem.focus();
-          return;
-        }
-      }
-
-      const heading = container.querySelector("h2, h3") as HTMLElement | null;
-      if (heading) {
-        heading.setAttribute("tabindex", "-1");
-        heading.focus();
-        return;
-      }
-
-      container.focus();
+      focusSectionContent();
     });
-  }, [activeSection]);
+  }, [activeSection, focusSectionContent]);
+  useModalFocusFallback(focusSectionContent);
 
   useEffect(() => {
     const mql = window.matchMedia("(max-width: 1023px)");

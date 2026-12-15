@@ -236,6 +236,32 @@ test.describe("Server connection", () => {
     await expect(banner(page)).toHaveCount(0);
   });
 
+  test("single host: Back during an outage keeps focus in the dialog, and Escape focuses the new section", async ({
+    page,
+  }) => {
+    await open(page, "single-host");
+    const sidebar = page.locator(SIDEBAR);
+    await sidebarLink(sidebar, "Systemd units").click();
+    await expect(page).toHaveURL(/#units$/);
+    await expect.poll(() => focusIsInside(page, MAIN)).toBe(true);
+
+    await loseServer(page);
+    await expect(lostDialog(page).getByRole("button", { name: "Check now" })).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL(/#packages$/);
+    // The section changed behind the dialog; focus did not leave it.
+    await page.clock.runFor(100);
+    expect(await focusIsInside(page, '[role="dialog"]')).toBe(true);
+
+    // The row focus would return to has gone with its section: the new
+    // section's first row takes it.
+    await page.keyboard.press("Escape");
+    await expect(lostDialog(page)).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? ""))
+      .toMatch(/^(group|package)-row-/);
+  });
+
   test("fleet: the dialog, the banner and the reload prompt work the same way", async ({ page }) => {
     await open(page, "aggregate-3", "/#config");
     await loseServer(page);

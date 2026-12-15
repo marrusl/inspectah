@@ -40,6 +40,7 @@ import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
 import { useGroups } from "../hooks/useGroups";
 import { initialSectionFromHash, useSectionHistory } from "../hooks/useSectionHistory";
+import { isModalOpen, useModalFocusFallback } from "../hooks/useModalFocusFallback";
 import { AppShell } from "./AppShell";
 import {
   MACHINE_STATE_ITEM_PREFIX,
@@ -74,7 +75,7 @@ import { RepoFileVersions } from "./aggregate/RepoFileVersions";
 import { UnownedRepoFiles } from "./aggregate/UnownedRepoFiles";
 import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
 import { FcontextRuleList } from "./aggregate/FleetLists";
-import { PackageList } from "./PackageList";
+import { PACKAGE_ROW_SELECTOR, PackageList } from "./PackageList";
 import type { PackageListPackage } from "./PackageList";
 
 /**
@@ -234,6 +235,28 @@ function repoRow(sectionId: string): HTMLElement | null {
     if (el.getAttribute("data-testid") === testId) return el;
   }
   return null;
+}
+
+/**
+ * Focus the fleet section's first reviewable row: an item row, or on
+ * Packages a group or package row. A section with neither has its first
+ * heading focused, else the content area, as the single-host page does.
+ */
+function focusFleetSectionContent(): void {
+  const content = document.querySelector<HTMLElement>(
+    '[data-testid="aggregate-content"]',
+  );
+  if (!content) return;
+  const row =
+    content.querySelector<HTMLElement>('[data-testid="aggregate-item-row"]') ??
+    content.querySelector<HTMLElement>(PACKAGE_ROW_SELECTOR);
+  if (row) {
+    row.focus();
+    return;
+  }
+  const target = content.querySelector<HTMLElement>("h2, h3") ?? content;
+  target.setAttribute("tabindex", "-1");
+  target.focus();
 }
 
 /** Build the correct RefinementOp for a aggregate item toggle. */
@@ -490,20 +513,21 @@ export function AggregateApp({
   machineStateRevealRef.current = machineStateReveal;
 
   // Clear section filter and close variant view when switching sections,
-  // then move focus to the first reviewable item in the new section.
+  // then move focus to the first reviewable item in the new section. While
+  // a dialog is open focus stays in it; when it closes, the section takes
+  // focus if it has nowhere to return to.
   useEffect(() => {
     setFilterText("");
     setExpandedItemId(null);
     // Defer focus to next frame so the section content has rendered.
     const timer = setTimeout(() => {
       if (machineStateRevealRef.current !== undefined) return;
-      const firstRow = document.querySelector(
-        '[data-testid="aggregate-content"] [data-testid="aggregate-item-row"]',
-      ) as HTMLElement | null;
-      if (firstRow) firstRow.focus();
+      if (isModalOpen()) return;
+      focusFleetSectionContent();
     }, 0);
     return () => clearTimeout(timer);
   }, [activeSection]);
+  useModalFocusFallback(focusFleetSectionContent);
 
   // Build a set of divergent item keys for fast membership checks
   const divergentKeySet = useMemo(() => {

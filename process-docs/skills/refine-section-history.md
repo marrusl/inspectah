@@ -1,6 +1,6 @@
 ---
 name: refine-section-history
-description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages, and Vitest's setup resets the URL before each test because the apps read their first section from it.
+description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row and waits while a modal is open (`useModalFocusFallback`); and Vitest's setup resets the URL before each test because the apps read their first section from it.
 ---
 
 # Section history lives in the hash
@@ -33,11 +33,32 @@ number key, but absent from `/api/groups`, must be added to
 Retired ids (`RETIRED_SECTIONS`) are mapped to Packages before the first
 render.
 
+## Focus after a section change
+
+Both apps move focus to the section's first reviewable row, else a
+focusable heading: `focusSectionContent` in `App.tsx`,
+`focusFleetSectionContent` in `AggregateApp.tsx`. Packages is named
+explicitly (`PACKAGE_ROW_SELECTOR`): its rows are `listitem`s, and its
+sort header is a `role="row"` that takes no focus. The generic row query
+asks for `[role="row"][tabindex]` for the same reason; a `.focus()` on a
+row with no tabindex does nothing and leaves focus on the body.
+
+While a modal is open (`isModalOpen()`, any `aria-modal="true"`), a
+section change, from Back or Forward behind the disconnect dialog for
+example, does not move focus: it belongs to the dialog.
+`useModalFocusFallback` runs the section focus when the last modal closes
+and PatternFly's focus return found nothing to return to (the element
+that had focus left with its section). Where that element is still in
+the page, PatternFly's return stands. A new section focus path goes
+through the same function, so it gets the deferral and the fallback too.
+
 ## Tests
 
 jsdom keeps one URL per test file, and the apps read their first section
 from it, so `src/test-setup.ts` resets the URL to `/` before every test.
 A test that wants a section on load sets the hash before rendering. The
 hook's own cases are in `hooks/__tests__/useSectionHistory.test.ts`; the
-browser flows (Back, Forward, reload, pasted URL, both views) are in
-`e2e/history.spec.ts`.
+browser flows (Back, Forward, reload, pasted URL, focus on Packages,
+both views) are in
+`e2e/history.spec.ts`, and Back during an outage in
+`e2e/server-connection.spec.ts`.
