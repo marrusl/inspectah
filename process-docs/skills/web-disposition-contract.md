@@ -833,6 +833,26 @@ would undercount while the rows still render as advisories. Current
 code refuses such a toggle, so this is reachable only through an old
 sidecar.
 
+## 5. The unnamed repo: a display name, not an identity
+
+A package whose repo the scan could not name gives a `RepoGroupInfo`
+with an empty `section_id` and `tier: "none"` (core's `repo_tier` also
+returns `None` for `@commandline`).
+
+- **Display only.** Show an empty id as "Unknown repository" through
+  `repoNameOrUnknown` (`components/repoControl.ts`); the repo bar, the
+  repo group header, the package list's repo column and its filter
+  summary all do. Never pass the fallback text anywhere but the screen.
+- **The raw empty id stays the identity.** React keys, test ids
+  (`repo-bar-row-`), op targets and repo filter values use `""`, so the
+  fallback cannot collide with a real repo named "Unknown repository".
+- **Not filterable.** The unnamed row renders its name as plain text,
+  never a filter button (`RepoBar.tsx`, the `section_id === ""` check).
+- **`RepoTier` mirrors all four server values**, `none` included. A
+  `Record<RepoTier, ...>` must place `none`: the package list's Repo sort
+  puts it after `third_party`, and a missing key there made the
+  comparator return `NaN`.
+
 ## The fixtures round-trip through the DTOs
 
 Every single-host response type derives `Deserialize` as well as
