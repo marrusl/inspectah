@@ -950,7 +950,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tarball = dir.path().join("test.tar.gz");
         write_units_tarball(&tarball);
-        write_sidecar_excluding_unit(&tarball, "Unit");
+        let older = write_sidecar_excluding_unit(&tarball, "Unit");
         let mut session = {
             let Some(_ro) = ReadOnly::new(dir.path()) else {
                 return;
@@ -975,6 +975,30 @@ mod tests {
             "the resume write never marks a change unsaved"
         );
         assert!(!matches!(
+            session_exit_check(&session),
+            ExitCheck::Unsaved { .. }
+        ));
+
+        // The resume write's failure was permanent, so the next change's
+        // save is skipped even with the directory writable again: the
+        // failure stands, the change is unsaved, and the file still holds
+        // the session as resumed.
+        assert!(
+            matches!(
+                failure,
+                AutosaveState::Failed {
+                    retrying: false,
+                    ..
+                }
+            ),
+            "{failure:?}"
+        );
+        session.undo().unwrap();
+        assert_eq!(*session.autosave_state(), failure);
+        assert!(session.has_unsaved_change(), "the skipped save is unsaved");
+        let sidecar = inspectah_refine::autosave::session_file_path(&tarball);
+        assert_eq!(std::fs::read(&sidecar).unwrap(), older, "the older file");
+        assert!(matches!(
             session_exit_check(&session),
             ExitCheck::Unsaved { .. }
         ));
