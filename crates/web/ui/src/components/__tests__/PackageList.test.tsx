@@ -204,30 +204,49 @@ describe("PackageList", () => {
 
   // --- Sort: repo tier-first (single-machine right column sort) ---
 
-  it("sorts by repo tier-first when right column sort active (single-machine)", () => {
+  it("sorts by repo tier-first in both directions (single-machine)", async () => {
+    // One package per tier. Neither the package names nor the repo ids
+    // sort into tier order, in either direction, so a comparator that
+    // skipped the tier step and fell back to repo id or name would fail.
+    //   tier order:      distro, official_optional, third_party, none
+    //   names, A-Z:      ant (official), curl (distro), custom-agent (none), htop (third)
+    //   repo ids, A-Z:   "" (none), codeready (official), epel (third), rhel (distro)
+    const tierRepos: RepoGroupInfo[] = [
+      { ...distroRepo, section_id: "rhel-9-for-x86_64-baseos-rpms" },
+      { ...officialRepo, section_id: "codeready-builder-for-rhel-9-x86_64-rpms" },
+      { ...thirdPartyRepo, section_id: "epel" },
+      { ...thirdPartyRepo, section_id: "", tier: "none", provenance: "unknown", control: "none" },
+    ];
     const pkgs = [
-      makePkg("nginx", "epel"), // third_party
-      makePkg("bash", "baseos"), // distro
-      makePkg("devel", "crb"), // official_optional
+      makePkg("htop", "epel"),
+      makePkg("custom-agent", ""),
+      makePkg("curl", "rhel-9-for-x86_64-baseos-rpms"),
+      makePkg("ant", "codeready-builder-for-rhel-9-x86_64-rpms"),
     ];
     render(
       <PackageList
         mode="single"
         packages={pkgs}
-        repoGroups={allRepos}
+        repoGroups={tierRepos}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
       />,
     );
-    // Click the right column header ("Repo") to sort by repo tier
-    const repoHeader = screen.getByRole("columnheader", { name: /repo/i });
-    fireEvent.click(repoHeader);
+    const shown = () =>
+      screen
+        .getAllByTestId(/^package-row-/)
+        .map((row) => row.getAttribute("data-testid")!.replace("package-row-", ""));
+    const repoHeader = () => screen.getByRole("columnheader", { name: /repo/i });
+    const packagesHeader = () => screen.getByRole("columnheader", { name: /packages/i });
 
-    const rows = screen.getAllByTestId(/^package-row-/);
-    // distro first, then official_optional, then third_party
-    expect(rows[0]).toHaveAttribute("data-testid", "package-row-bash");
-    expect(rows[1]).toHaveAttribute("data-testid", "package-row-devel");
-    expect(rows[2]).toHaveAttribute("data-testid", "package-row-nginx");
+    await userEvent.click(screen.getByRole("button", { name: /^Sort by Repo/ }));
+    expect(repoHeader()).toHaveAttribute("aria-sort", "ascending");
+    expect(packagesHeader()).toHaveAttribute("aria-sort", "none");
+    expect(shown()).toEqual(["curl", "ant", "htop", "custom-agent"]);
+
+    await userEvent.click(screen.getByRole("button", { name: /^Sort by Repo/ }));
+    expect(repoHeader()).toHaveAttribute("aria-sort", "descending");
+    expect(shown()).toEqual(["custom-agent", "htop", "ant", "curl"]);
   });
 
   // --- Sort: the recorded unnamed repo (tier "none") sorts after every named tier ---
