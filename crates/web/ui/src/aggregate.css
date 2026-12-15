@@ -879,3 +879,13 @@
 .inspectah-repo-file-versions {
   margin: 0 0 var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--md);
 }
+
+/* The fleet section heading stays visually hidden (`inspectah-sr-only`);
+   while it has focus the section's content area takes the focus outline,
+   so a sighted keyboard user sees where focus went. Shown in place, the
+   heading would move the content under a pointer mid-click as it took and
+   lost focus. */
+.aggregate-content:has(> .aggregate-section-heading:focus) {
+  outline: 2px solid var(--pf-t--global--color--brand--default);
+  outline-offset: -2px;
+}

@@ -3,6 +3,9 @@
 // hash, with one history entry per section change.
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import * as fs from "fs";
+import * as path from "path";
+import { fileURLToPath } from "url";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
 import { expectNoAxeViolations, sidebarLink } from "./helpers/assertions";
 
@@ -218,6 +221,95 @@ test.describe("Section history: fleet", () => {
     await page.goForward();
     await expect(page).toHaveURL(/#config$/);
     await expect.poll(() => focusIsInside(page, '[data-testid="aggregate-content"]')).toBe(true);
+  });
+
+  /**
+   * The fleet's section heading has focus, and the focus is seen: the
+   * heading stays hidden, so nothing moves, and the content area takes the
+   * outline.
+   */
+  async function expectFocusedSectionHeading(page: Page, name: string) {
+    const content = page.getByTestId("aggregate-content");
+    const heading = content.getByRole("heading", { level: 2, name, exact: true });
+    await expect(heading).toBeFocused();
+    const box = await heading.boundingBox();
+    expect(box?.width ?? 0).toBeLessThanOrEqual(1);
+    expect(await content.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
+  }
+
+  test("Back to a section with no rows focuses its heading", async ({ page }) => {
+    await open(page, "/#config");
+    const sidebar = page.getByTestId("aggregate-sidebar");
+    const link = (name: string) => sidebar.getByRole("link", { name: new RegExp(`^${name}( |$)`) });
+
+    await link("System Tuning").click();
+    await expect(page).toHaveURL(/#system_tuning$/);
+    await expectFocusedSectionHeading(page, "System Tuning");
+    await link("Configuration Files").click();
+    await expect(page).toHaveURL(/#config$/);
+    await expect.poll(() => focusedTestId(page)).toBe("aggregate-item-row");
+
+    await page.goBack();
+    await expect(page).toHaveURL(/#system_tuning$/);
+    await expectFocusedSectionHeading(page, "System Tuning");
+    // The outline goes with the focus.
+    await page.keyboard.press("Tab");
+    expect(
+      await page
+        .getByTestId("aggregate-content")
+        .evaluate((el) => getComputedStyle(el).outlineStyle),
+    ).toBe("none");
+  });
+
+  test("a collapsed first zone: focus goes to the first row that shows, else the heading", async ({
+    page,
+  }) => {
+    // Systemd units with a divergent row as well as its near-consensus one,
+    // so it has zones as Configuration Files does.
+    const fixture = path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "fixtures",
+      "aggregate",
+      "aggregate-view.json",
+    );
+    const view = JSON.parse(fs.readFileSync(fixture, "utf8"));
+    const units = view.sections.find((s: { id: string }) => s.id === "units");
+    const httpd = units.zones.near_consensus.items[0];
+    units.zones.divergent = {
+      count: 1,
+      items: [
+        {
+          ...httpd,
+          item_id: { kind: "Unit", key: { unit: "sshd.service" } },
+          triage: { ...httpd.triage, zone: "Divergent" },
+        },
+      ],
+    };
+    await page.route("**/api/aggregate/view", (route) => route.fulfill({ json: view }));
+
+    await open(page, "/#config");
+    const sidebar = page.getByTestId("aggregate-sidebar");
+    const link = (name: string) => sidebar.getByRole("link", { name: new RegExp(`^${name}( |$)`) });
+    const divergentToggle = page
+      .getByTestId("zone-divergent")
+      .getByRole("button", { name: /Divergent/ });
+    await divergentToggle.click();
+    await expect(divergentToggle).toHaveAttribute("aria-expanded", "false");
+
+    // The zone stays collapsed in the next section with zones: its first
+    // row is in the page but hidden, so the first row that shows takes focus.
+    await link("Systemd units").click();
+    await expect(page).toHaveURL(/#units$/);
+    await expect(divergentToggle).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-item-id") ?? ""))
+      .toContain("httpd.service");
+
+    // Back to Configuration Files, whose rows are all in collapsed zones.
+    await page.goBack();
+    await expect(page).toHaveURL(/#config$/);
+    await expect(divergentToggle).toHaveAttribute("aria-expanded", "false");
+    await expectFocusedSectionHeading(page, "Configuration Files");
   });
 
   test("a pasted #<section> URL opens that section", async ({ page }) => {

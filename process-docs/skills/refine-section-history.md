@@ -1,6 +1,6 @@
 ---
 name: refine-section-history
-description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row and waits while a modal is open (`useModalFocusFallback`); a dialog that opens over another needs `useModalStacking` until PatternFly react-core 6.7; and Vitest's setup resets the URL before each test because the apps read their first section from it.
+description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row that shows, else a heading naming the section, and waits while a modal is open (`useModalFocusFallback`); a dialog that opens over another needs `useModalStacking` until PatternFly react-core 6.7; and Vitest's setup resets the URL before each test because the apps read their first section from it.
 ---
 
 # Section history lives in the hash
@@ -37,7 +37,19 @@ render.
 
 Both apps move focus to the section's first reviewable row, else a
 focusable heading: `focusSectionContent` in `App.tsx`,
-`focusFleetSectionContent` in `AggregateApp.tsx`. Packages is named
+`focusFleetSectionContent` in `AggregateApp.tsx`. On a fleet the row
+must show and take focus: a collapsed zone keeps its rows in the page
+under a `hidden` region, and a zone's collapsed state carries over to
+the next section with zones, so the first row in the page can be one a
+`.focus()` cannot reach. The fleet skips rows under `[hidden]`, checks
+that each focus landed, and otherwise focuses the section heading: an
+`h2` naming the current section, first in `aggregate-content`. It stays
+visually hidden; while it has focus the content area takes the focus
+outline (`:has()` in `aggregate.css`), so a sighted keyboard user sees
+where focus went. Do not reveal the heading on focus instead: it moves
+the content as it takes and loses focus, and a click that starts on
+moved content is lost. A subsection heading (Sysctl, System accounts) is
+never the fallback. Packages is named
 explicitly (`PACKAGE_ROW_SELECTOR`): its rows are `listitem`s, and its
 sort header is a `role="row"` that takes no focus. The generic row query
 asks for `[role="row"][tabindex]` for the same reason; a `.focus()` on a
@@ -72,6 +84,7 @@ from it, so `src/test-setup.ts` resets the URL to `/` before every test.
 A test that wants a section on load sets the hash before rendering. The
 hook's own cases are in `hooks/__tests__/useSectionHistory.test.ts`; the
 browser flows (Back, Forward, reload, pasted URL, the `configs` and
-`compose` aliases, focus on Packages, both views) are in
-`e2e/history.spec.ts`, and Back during an outage in
-`e2e/server-connection.spec.ts`.
+`compose` aliases, focus on Packages, both views, and on a fleet a
+collapsed first zone and a section with no rows) are in
+`e2e/history.spec.ts`; Back during an outage, in both views, and a
+dialog stacked over Export are in `e2e/server-connection.spec.ts`.

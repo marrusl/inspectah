@@ -328,6 +328,37 @@ test.describe("Server connection", () => {
     }
   }
 
+  test("fleet: Back during an outage to a section with no rows, then Escape, focuses its heading", async ({
+    page,
+  }) => {
+    await open(page, "aggregate-3", "/#system_tuning");
+    await page
+      .getByTestId("aggregate-sidebar")
+      .getByRole("link", { name: /^Configuration Files/ })
+      .click();
+    await expect(page).toHaveURL(/#config$/);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? ""))
+      .toBe("aggregate-item-row");
+
+    await loseServer(page);
+    await expect(lostDialog(page).getByRole("button", { name: "Check now" })).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL(/#system_tuning$/);
+    await page.clock.runFor(100);
+    expect(await focusIsInside(page, LOST_DIALOG)).toBe(true);
+
+    // The row focus would return to went with its section, and the new
+    // section has no row: its heading takes focus.
+    await page.keyboard.press("Escape");
+    await expect(lostDialog(page)).toHaveCount(0);
+    await expect(
+      page
+        .getByTestId("aggregate-content")
+        .getByRole("heading", { level: 2, name: "System Tuning", exact: true }),
+    ).toBeFocused();
+  });
+
   test("fleet: the dialog, the banner and the reload prompt work the same way", async ({ page }) => {
     await open(page, "aggregate-3", "/#config");
     await loseServer(page);

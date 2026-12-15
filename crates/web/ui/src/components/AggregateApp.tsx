@@ -237,26 +237,45 @@ function repoRow(sectionId: string): HTMLElement | null {
   return null;
 }
 
+/** The fleet section's heading: what takes focus when no row can. */
+const SECTION_HEADING_TESTID = "aggregate-section-heading";
+
 /**
- * Focus the fleet section's first reviewable row: an item row, or on
- * Packages a group or package row. A section with neither has its first
- * heading focused, else the content area, as the single-host page does.
+ * Focus the first of `rows` that shows and takes focus. A collapsed zone
+ * keeps its rows in the page under a `hidden` region, where `.focus()`
+ * does nothing, so each focus is checked rather than assumed.
+ */
+function focusFirstShown(rows: Iterable<HTMLElement>): boolean {
+  for (const row of rows) {
+    if (row.closest("[hidden]") !== null) continue;
+    row.focus();
+    if (document.activeElement === row) return true;
+  }
+  return false;
+}
+
+/**
+ * Focus the fleet section's first reviewable row that shows: an item row,
+ * or on Packages a group or package row. A section with none, its rows
+ * filtered out or in collapsed zones included, has its heading focused,
+ * which names the section.
  */
 function focusFleetSectionContent(): void {
   const content = document.querySelector<HTMLElement>(
     '[data-testid="aggregate-content"]',
   );
   if (!content) return;
-  const row =
-    content.querySelector<HTMLElement>('[data-testid="aggregate-item-row"]') ??
-    content.querySelector<HTMLElement>(PACKAGE_ROW_SELECTOR);
-  if (row) {
-    row.focus();
+  if (
+    focusFirstShown(
+      content.querySelectorAll<HTMLElement>('[data-testid="aggregate-item-row"]'),
+    ) ||
+    focusFirstShown(content.querySelectorAll<HTMLElement>(PACKAGE_ROW_SELECTOR))
+  ) {
     return;
   }
-  const target = content.querySelector<HTMLElement>("h2, h3") ?? content;
-  target.setAttribute("tabindex", "-1");
-  target.focus();
+  content
+    .querySelector<HTMLElement>(`[data-testid="${SECTION_HEADING_TESTID}"]`)
+    ?.focus();
 }
 
 /** Build the correct RefinementOp for a aggregate item toggle. */
@@ -997,6 +1016,16 @@ export function AggregateApp({
                   className="inspectah-layout__main aggregate-content"
                   data-testid="aggregate-content"
                 >
+                  {/* The section's name for screen readers, and focus's
+                      landing when no row can take it. Visually hidden; the
+                      content area shows the focus (aggregate.css). */}
+                  <h2
+                    className="inspectah-sr-only aggregate-section-heading"
+                    tabIndex={-1}
+                    data-testid={SECTION_HEADING_TESTID}
+                  >
+                    {activeAggregateSection?.display_name ?? activeSection}
+                  </h2>
                   <AggregateBanner
                     summary={aggregateView.summary}
                     ackState={ack}
