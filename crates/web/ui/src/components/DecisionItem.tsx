@@ -14,11 +14,11 @@ import type {
 import { advisoryOf } from "../api/disposition";
 import { isRowToggleKey } from "../hooks/useRowNavigation";
 import {
-  attentionLabelColor,
   extractTriageBucket,
   formatReasonText,
   formatTriageBucket,
   formatTriageReason,
+  reasonLabelColor,
   triageBucketLabelColor,
   triageBucketToAttention,
 } from "./attentionUtils";
@@ -391,7 +391,14 @@ export function DecisionItem({
         )}
         {badgeText && !locked && (
           <div role="gridcell" className="inspectah-decision-row__badge">
-            <Label color={attentionLabelColor(topAttention)}>{badgeText}</Label>
+            <Label
+              color={reasonLabelColor(
+                triageTag ? triageTag.primary_reason : topReason?.reason,
+                topAttention,
+              )}
+            >
+              {badgeText}
+            </Label>
           </div>
         )}
         <div role="gridcell" className="inspectah-decision-row__expand">

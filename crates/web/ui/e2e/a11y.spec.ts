@@ -420,3 +420,86 @@ test.describe("Accessibility: the fleet flows", () => {
     await expectStrict(page, ['[data-testid="aggregate-toasts"]']);
   });
 });
+
+/**
+ * Config reason pills are coloured by reason (Modified blue, Unowned
+ * purple, Orphaned orange, a row that needs review red). Each colour's text
+ * must hold contrast on its fill in both themes, so the rows are scanned
+ * with every WCAG A and AA rule, colour contrast included, light and dark.
+ */
+test.describe("Accessibility: config reason pills", () => {
+  const REASONS: [string, string, string, Record<string, null>][] = [
+    ["/etc/modprobe.d/driftify.conf", "unowned", "config_unowned", { site: null }],
+    ["/etc/systemd/system/sshd.service", "rpm_owned_modified", "config_modified", { site: null }],
+    ["/etc/init.d/legacy-app", "orphaned", "config_orphaned", { site: null }],
+    ["/etc/app/token.conf", "unowned", "unresolved_redaction_hint", { investigate: null }],
+  ];
+
+  /** Serve the recorded host with one config row per reason, then open Configuration Files. */
+  async function openConfigRows(page: Page) {
+    await applyMockApi(page, "single-host", {});
+    const view = JSON.parse(recorded("row-families.view"));
+    const template = view.config_files[0];
+    view.config_files = REASONS.map(([path, kind, reason, bucket]) => {
+      const base = view.config_files.find(
+        (c: { entry: { path: string } }) => c.entry.path === path,
+      ) ?? template;
+      return {
+        ...base,
+        entry: { ...base.entry, path, kind },
+        triage: { ...base.triage, primary_reason: reason, triage: { mode: "single_host", ...bucket } },
+      };
+    });
+    for (const [route, body] of [
+      ["**/api/health", recorded("row-families.health")],
+      ["**/api/groups", recorded("row-families.groups")],
+      ["**/api/view", JSON.stringify(view)],
+      ["**/api/snapshot/sections", recorded("row-families.sections")],
+    ] as const) {
+      await page.route(route, (r) =>
+        r.fulfill({ status: 200, contentType: "application/json", body }),
+      );
+    }
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Sections" })
+      .getByRole("link", { name: /^Configuration Files / })
+      .click();
+  }
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  for (const dark of [false, true]) {
+    test(`the pills hold contrast in the ${dark ? "dark" : "light"} theme`, async ({ page }) => {
+      // Set before the page loads: toggling the class on a loaded page
+      // scans PatternFly's colour transition mid-way.
+      await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+      await openConfigRows(page);
+      await expect(page.locator("html")).toHaveClass(
+        dark ? /pf-v6-theme-dark/ : /^(?!.*pf-v6-theme-dark)/,
+      );
+      for (const [text, colour] of [
+        ["Unowned", "purple"],
+        ["Modified", "blue"],
+        ["Orphaned", "orange"],
+        ["Unresolved redaction hint", "red"],
+      ]) {
+        await expect(
+          page.locator(`.pf-v6-c-label.pf-m-${colour}`, { hasText: text }).first(),
+        ).toBeVisible();
+      }
+      const results = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+        .include('[data-testid^="decision-item-configs:"]')
+        .analyze();
+      expect(
+        results.violations.map(
+          (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+        ),
+      ).toEqual([]);
+    });
+  }
+});

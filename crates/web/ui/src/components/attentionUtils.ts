@@ -20,6 +20,34 @@ export function attentionLabelColor(
   }
 }
 
+/**
+ * Config reasons whose pill takes a colour of its own, so Unowned, Modified
+ * and Orphaned read as different at a glance (a demo review). Teal was
+ * rejected for Unowned: in the light theme it is too close to blue.
+ */
+const REASON_LABEL_COLORS: Record<string, "blue" | "purple" | "orange"> = {
+  config_modified: "blue",
+  config_unowned: "purple",
+  config_orphaned: "orange",
+};
+
+/**
+ * A reason pill's colour: by its reason where the reason has one, else by
+ * its attention level. A row that needs review stays red whatever its
+ * reason.
+ */
+export function reasonLabelColor(
+  reason: TriageReason | AttentionReason | null | undefined,
+  level: AttentionLevel,
+): "red" | "blue" | "green" | "purple" | "orange" {
+  if (level === "needs_review" || typeof reason !== "string") {
+    return attentionLabelColor(level);
+  }
+  return Object.prototype.hasOwnProperty.call(REASON_LABEL_COLORS, reason)
+    ? REASON_LABEL_COLORS[reason]
+    : attentionLabelColor(level);
+}
+
 /** Format an AttentionReason for display, optionally incorporating detail. */
 export function formatReasonText(
   reason: AttentionReason,

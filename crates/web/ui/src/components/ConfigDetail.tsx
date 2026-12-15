@@ -8,7 +8,7 @@ import {
   Label,
 } from "@patternfly/react-core";
 import type { RefinedConfig, AttentionTag } from "../api/types";
-import { attentionLabelColor, formatReasonText } from "./attentionUtils";
+import { formatReasonText, reasonLabelColor } from "./attentionUtils";
 import { HostOwnership } from "./HostOwnership";
 
 export interface ConfigDetailProps {
@@ -74,7 +74,7 @@ export function ConfigDetail({ config }: ConfigDetailProps) {
                   key={i}
                   style={{ marginRight: "var(--pf-t--global--spacer--sm)" }}
                 >
-                  <Label color={attentionLabelColor(tag.level)}>
+                  <Label color={reasonLabelColor(tag.reason, tag.level)}>
                     {formatReasonText(tag.reason, tag.detail)}
                   </Label>
                   {tag.detail && (
