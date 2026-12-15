@@ -449,6 +449,14 @@ export function PackageList({
     });
   }, [visibleGroups, searchLower]);
 
+  // Excluded repos' packages, by the same search as the rest
+  const displayExcluded = useMemo(() => {
+    if (!searchLower) return excludedPackages;
+    return excludedPackages.filter((pkg) =>
+      pkg.name.toLowerCase().includes(searchLower),
+    );
+  }, [excludedPackages, searchLower]);
+
   // Determine which groups and packages to display
   const displayGroups = searchLower ? filteredGroups : visibleGroups;
   const displayPackages = searchLower
@@ -600,7 +608,7 @@ export function PackageList({
 
       <ExcludedZone
         mode={mode}
-        packages={excludedPackages}
+        packages={displayExcluded}
         hasEverToggled={hasEverToggled}
         onToggle={onToggle}
         pendingKeys={pendingKeys}

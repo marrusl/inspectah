@@ -118,4 +118,23 @@ test.describe("Repo filter", () => {
     await toggle(page, BASEOS).click();
     await expect(rows(page)).toHaveCount(before);
   });
+  test("fleet: the filter combines with the section search", async ({ page }) => {
+    await open(page, "aggregate-3");
+    await toggle(page, BASEOS).click();
+    const filtered = await rows(page).count();
+    expect(filtered).toBeGreaterThan(0);
+    const name = await rows(page).first().getAttribute("data-testid");
+    const bare = name!.replace("package-row-", "").split(".")[0];
+
+    await page.keyboard.press("/");
+    const search = page.getByRole("textbox", { name: "Filter section items" });
+    await expect(search).toBeFocused();
+    await search.fill("no-such-package");
+    await expect(rows(page)).toHaveCount(0);
+    await search.fill(bare);
+    await expect(rows(page).first()).toBeVisible();
+    // Search alone narrows the fleet list too: a query for one package.
+    await page.getByRole("button", { name: "Show all repos" }).click();
+    await expect(rows(page)).toHaveCount(1);
+  });
 });

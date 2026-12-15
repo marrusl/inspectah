@@ -1098,6 +1098,7 @@ export function AggregateApp({
                         mode="aggregate"
                         repoFilter={repoFilter}
                         onClearRepoFilter={() => setRepoFilter(null)}
+                        searchQuery={filterText}
                         packages={aggregatePackages}
                         repoGroups={aggregateView.repo_groups}
                         onToggle={handleAggregatePackageToggle}

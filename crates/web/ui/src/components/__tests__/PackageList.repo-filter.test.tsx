@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
 import { PackageList, type PackageListPackage } from "../PackageList";
-import type { GroupInfo, ViewResponse } from "../../api/types";
+import type { GroupInfo, RepoGroupInfo, ViewResponse } from "../../api/types";
 import { singleHostPackages } from "../singleHostPackages";
 import singleHostView from "../../../e2e/fixtures/single-host/view.json";
 
@@ -89,4 +89,71 @@ describe("PackageList repo filter", () => {
     expect(within(zone).getByText("Has baseos")).toBeInTheDocument();
     expect(within(zone).queryByText("Elsewhere")).toBeNull();
   });
+});
+
+describe("PackageList search over excluded repos", () => {
+  // A third-party repo whose switch excluded it and its packages: they are
+  // listed under From excluded repos, not with the rest.
+  const EXCLUDED = "third-party-rpms";
+  const excludedRepo: RepoGroupInfo = {
+    ...VIEW.repo_groups.find((r) => r.section_id === BASEOS)!,
+    section_id: EXCLUDED,
+    is_distro: false,
+    tier: "third_party",
+    control: "full",
+    kept: false,
+    package_count: 2,
+  };
+  const template = PACKAGES[0];
+  const fromExcluded: PackageListPackage[] = ["widget.x86_64", "gadget.x86_64"].map(
+    (name) => ({ ...structuredClone(template), name, source_repo: EXCLUDED }),
+  );
+
+  it.each(["single", "aggregate"] as const)(
+    "%s: the section search narrows the excluded repo's packages too",
+    (mode) => {
+      renderList({
+        mode,
+        packages: [...PACKAGES, ...fromExcluded],
+        repoGroups: [...VIEW.repo_groups, excludedRepo],
+        searchQuery: "widget",
+      });
+      const zone = screen.getByTestId("excluded-zone");
+      expect(zone).toHaveTextContent("1 package");
+      expect(zone).toHaveTextContent("widget.x86_64");
+      expect(zone).not.toHaveTextContent("gadget.x86_64");
+    },
+  );
+
+  it.each(["single", "aggregate"] as const)(
+    "%s: an excluded repo chosen in the repo bar and a query neither package matches lists none",
+    (mode) => {
+      renderList({
+        mode,
+        packages: [...PACKAGES, ...fromExcluded],
+        repoGroups: [...VIEW.repo_groups, excludedRepo],
+        repoFilter: EXCLUDED,
+        onClearRepoFilter: vi.fn(),
+        searchQuery: "no-such-package",
+      });
+      expect(namesShown()).toEqual([]);
+      const zone = screen.getByTestId("excluded-zone");
+      expect(zone).toHaveTextContent("0 packages");
+      expect(zone).not.toHaveTextContent(/widget|gadget/);
+    },
+  );
+
+  it.each(["single", "aggregate"] as const)(
+    "%s: a repo and a query that does not match it list nothing",
+    (mode) => {
+      const target = PACKAGES.find((p) => p.source_repo === BASEOS)!;
+      renderList({
+        mode,
+        repoFilter: APPSTREAM,
+        onClearRepoFilter: vi.fn(),
+        searchQuery: target.name.split(".")[0],
+      });
+      expect(namesShown()).not.toContain(target.name);
+    },
+  );
 });
