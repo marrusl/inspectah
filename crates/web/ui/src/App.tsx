@@ -873,35 +873,47 @@ function SingleHostApp({
             ? groups.error
             : null;
 
+  // The status region for save announcements stays the same node through
+  // the initial error and the loaded layout, the loading state included:
+  // each returns it second, after its own layout. The first view can
+  // record a save failure while the error is on screen, and after Retry
+  // the same failure is not announced again (autosave spec § 3).
+  const announcer = (
+    <AutosaveAnnouncer announcement={autosaveAlert.announcement} />
+  );
+
   if (initialLoadError) {
     return (
-      <Page className="inspectah-page">
-        <PageSection>
-          <EmptyState
-            titleText="Failed to load"
-            headingLevel="h2"
-            data-testid="initial-load-error"
-          >
-            <EmptyStateBody>
-              {initialLoadError.message ||
-                "Could not connect to the inspectah server."}
-            </EmptyStateBody>
-            <EmptyStateFooter>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  view.refetch();
-                  health.refetch();
-                  sections.refetch();
-                  groups.refetch();
-                }}
-              >
-                Retry
-              </Button>
-            </EmptyStateFooter>
-          </EmptyState>
-        </PageSection>
-      </Page>
+      <>
+        <Page className="inspectah-page">
+          <PageSection>
+            <EmptyState
+              titleText="Failed to load"
+              headingLevel="h2"
+              data-testid="initial-load-error"
+            >
+              <EmptyStateBody>
+                {initialLoadError.message ||
+                  "Could not connect to the inspectah server."}
+              </EmptyStateBody>
+              <EmptyStateFooter>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    view.refetch();
+                    health.refetch();
+                    sections.refetch();
+                    groups.refetch();
+                  }}
+                >
+                  Retry
+                </Button>
+              </EmptyStateFooter>
+            </EmptyState>
+          </PageSection>
+        </Page>
+        {announcer}
+      </>
     );
   }
 
@@ -1069,7 +1081,7 @@ function SingleHostApp({
           </>
         )}
       </AppShell>
-      <AutosaveAnnouncer announcement={autosaveAlert.announcement} />
+      {announcer}
 
       <RpmUploadModal
         isOpen={uploadTarget !== null}

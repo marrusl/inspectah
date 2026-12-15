@@ -47,6 +47,8 @@ let generation: number;
 let serverState: AutosaveState;
 /** When set, the first view is answered once this settles. */
 let firstViewHeld: Promise<void> | null;
+/** When set, a GET of the groups fails once this settles. */
+let groupsFailure: Promise<void> | null;
 
 /** Serve a recorded single-host or fleet session. */
 function serve(
@@ -70,6 +72,10 @@ function serve(
         serverState = changeAnswer;
         const body = { ...fixture(`${layout}.view`), generation, autosave: serverState };
         return { ok: true, status: 200, json: async () => body };
+      }
+      if (url === "/api/groups" && groupsFailure) {
+        await groupsFailure;
+        return { ok: false, status: 500, json: async () => ({ error: "groups failed" }) };
       }
       if (url === viewRoute) {
         viewsServed += 1;
@@ -97,6 +103,7 @@ beforeEach(() => {
   generation = 10;
   serverState = { state: "none" };
   firstViewHeld = null;
+  groupsFailure = null;
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -158,6 +165,39 @@ describe("single host", () => {
     });
     await waitFor(() => expect(screen.queryByRole("button", { name: TITLE })).toBeNull());
     expect(undo).toHaveFocus();
+  });
+
+  it("keeps one save announcement region through a failed first load and its Retry", async () => {
+    refetchFails = false;
+    let failGroups!: () => void;
+    groupsFailure = new Promise((resolve) => {
+      failGroups = resolve;
+    });
+    let releaseView!: () => void;
+    firstViewHeld = new Promise((resolve) => {
+      releaseView = resolve;
+    });
+    render(<App />);
+    const region = await screen.findByTestId("autosave-announcement");
+    expect(region).toHaveAttribute("role", "status");
+    expect(region).toHaveTextContent(/^$/);
+
+    await act(async () => failGroups());
+    await screen.findByTestId("initial-load-error");
+    expect(screen.getByTestId("autosave-announcement")).toBe(region);
+    expect(region).toHaveTextContent(/^$/);
+
+    // The held first view carries the failure while the error is on screen.
+    serverState = FAILED;
+    await act(async () => releaseView());
+    await waitFor(() => expect(region).toHaveTextContent(TITLE));
+    expect(screen.getByTestId("autosave-announcement")).toBe(region);
+
+    groupsFailure = null;
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("heading", { level: 2, name: "Packages" });
+    await alertButton();
+    expect(screen.getByTestId("autosave-announcement")).toBe(region);
   });
 });
 
