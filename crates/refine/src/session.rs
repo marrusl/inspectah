@@ -290,6 +290,26 @@ fn package_attributed_to_repo(pkg: &PackageEntry, index: &RepoIndex, repo: &str)
     index.repo_identity(&pkg.source_repo) == repo
 }
 
+/// `snap` as JSON with the `edited` flag of every decided disposition
+/// removed: the decisions it holds, without which rows an operator touched.
+fn decisions_of(snap: &InspectionSnapshot) -> serde_json::Result<serde_json::Value> {
+    fn strip_edited(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if map.get("kind").and_then(serde_json::Value::as_str) == Some("decided") {
+                    map.remove("edited");
+                }
+                map.values_mut().for_each(strip_edited);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip_edited),
+            _ => {}
+        }
+    }
+    let mut value = serde_json::to_value(snap)?;
+    strip_edited(&mut value);
+    Ok(value)
+}
+
 /// What an operator op writes on one row it reaches, directly or through
 /// a cascade, a group switch or a batch: a decided row whose include
 /// differs takes `include` through [`Disposition::with_edit`], keeping its
@@ -2398,19 +2418,10 @@ impl RefineSession {
             count
         };
 
-        // View directives (e.g. UngroupGroup) are not captured by
-        // section-include or variant-selection diffs, so we check the
-        // active timeline for any View entries.  Using `cursor > 0`
-        // would incorrectly mark net-zero variant round-trips as dirty.
-        let has_active_directives = self.timeline[..self.cursor]
-            .iter()
-            .any(|e| matches!(e, TimelineEntry::View(_)));
-
-        let is_dirty = sections
-            .iter()
-            .any(|s| !s.included.is_empty() || !s.excluded.is_empty())
-            || variants_changed > 0
-            || has_active_directives;
+        // The sections and the variant count list what the summary shows;
+        // whether anything differs is asked of the whole projection, which
+        // also counts the decisions no section lists.
+        let is_dirty = self.differs_from_defaults(&projected);
 
         ChangesSummary {
             sections,
@@ -2419,8 +2430,43 @@ impl RefineSession {
         }
     }
 
+    /// Whether the decisions differ from the defaults, the question the
+    /// stop line asks (autosave spec § 2.7). See
+    /// [`Self::differs_from_defaults`].
     pub fn is_dirty(&self) -> bool {
-        self.pending_changes().is_dirty
+        self.differs_from_defaults(&self.project_snapshot())
+    }
+
+    /// Whether `projected`, the projection at the cursor, holds a decision
+    /// the defaults do not: it differs from the projection of an empty
+    /// timeline, or a view directive is active, which changes no row.
+    ///
+    /// Whole projections are compared, as the no-op rules compare them, so
+    /// every decision an op can make counts, with no list of kinds to keep
+    /// complete. The `edited` flag an op sets on each row it changes is
+    /// left out of the comparison: it records that the operator touched
+    /// the row, not a decision, so a change followed by its inverse
+    /// compares as the defaults, as an Undo or a Reset does, and the
+    /// cursor alone could not tell those apart.
+    fn differs_from_defaults(&self, projected: &InspectionSnapshot) -> bool {
+        let has_active_directives = self.timeline[..self.cursor]
+            .iter()
+            .any(|e| matches!(e, TimelineEntry::View(_)));
+        if has_active_directives {
+            return true;
+        }
+        let defaults = self.project_defaults();
+        if *projected == defaults {
+            return false;
+        }
+        match (decisions_of(projected), decisions_of(&defaults)) {
+            (Ok(now), Ok(defaults)) => now != defaults,
+            // A projection that does not serialize cannot be compared
+            // without `edited`. It differs as typed values, so it is
+            // reported as differing: the stop line then names the session
+            // file, which is never the wrong advice.
+            (Err(_), _) | (_, Err(_)) => true,
+        }
     }
 
     pub fn generation(&self) -> u64 {
@@ -3701,6 +3747,23 @@ impl RefineSession {
         extra: &[RefinementOp],
         left_unchanged: &mut Vec<ItemId>,
     ) -> InspectionSnapshot {
+        self.project_history(&self.timeline[..self.cursor], extra, left_unchanged)
+    }
+
+    /// The projection of the defaults: an empty timeline replayed onto the
+    /// original snapshot, as every projection is replayed.
+    fn project_defaults(&self) -> InspectionSnapshot {
+        self.project_history(&[], &[], &mut Vec::new())
+    }
+
+    /// `history` projected onto the original snapshot, with `extra`
+    /// appended, as [`Self::project_ops_reporting`] describes.
+    fn project_history(
+        &self,
+        history: &[TimelineEntry],
+        extra: &[RefinementOp],
+        left_unchanged: &mut Vec<ItemId>,
+    ) -> InspectionSnapshot {
         let fleet = self.is_fleet();
         let mut snap = self.original.clone();
         // What each repo's exclude remembered, until its next include
@@ -3715,13 +3778,11 @@ impl RefineSession {
         // The repo index at this point of the replay, so a repo op reads
         // the sections and keys the selection at that point ships.
         let mut replay_index = ReplayRepoIndex::new(self);
-        let timeline_ops = self.timeline[..self.cursor]
-            .iter()
-            .flat_map(|entry| match entry {
-                TimelineEntry::Op(op) => std::slice::from_ref(op),
-                TimelineEntry::Batch { ops } => ops.as_slice(),
-                TimelineEntry::View(_) => &[],
-            });
+        let timeline_ops = history.iter().flat_map(|entry| match entry {
+            TimelineEntry::Op(op) => std::slice::from_ref(op),
+            TimelineEntry::Batch { ops } => ops.as_slice(),
+            TimelineEntry::View(_) => &[],
+        });
 
         {
             let timeline_ops = timeline_ops.map(|op| (op, false));
@@ -4264,7 +4325,7 @@ impl RefineSession {
         // package, its repo or a group, stands.
         inspectah_pipeline::render::not_carried::hold_owners_losing_a_repo(
             &mut snap,
-            &self.packages_included_explicitly_with(extra),
+            &self.packages_included_explicitly_with(history, extra),
         );
 
         snap
@@ -4276,24 +4337,27 @@ impl RefineSession {
     /// repo it is attributed to, or a group it is a member of. Each op
     /// reaches the packages the projection applies it to.
     fn packages_included_explicitly(&self) -> OperatorIncludes {
-        self.packages_included_explicitly_with(&[])
+        self.packages_included_explicitly_with(&self.timeline[..self.cursor], &[])
     }
 
-    /// [`Self::packages_included_explicitly`] with `extra` appended to the
-    /// active op stack, as [`Self::project_ops`] replays it.
-    fn packages_included_explicitly_with(&self, extra: &[RefinementOp]) -> OperatorIncludes {
+    /// [`Self::packages_included_explicitly`] over `history` in place of
+    /// the active op stack, with `extra` appended, as
+    /// [`Self::project_history`] replays them.
+    fn packages_included_explicitly_with(
+        &self,
+        history: &[TimelineEntry],
+        extra: &[RefinementOp],
+    ) -> OperatorIncludes {
         let mut included = HashSet::new();
         let Some(rpm) = self.original.rpm.as_ref() else {
             return OperatorIncludes::default();
         };
         let id_of = |pkg: &PackageEntry| canonical_package_id(&pkg.name, &pkg.arch);
-        let timeline_ops = self.timeline[..self.cursor]
-            .iter()
-            .flat_map(|entry| match entry {
-                TimelineEntry::Op(op) => std::slice::from_ref(op),
-                TimelineEntry::Batch { ops } => ops.as_slice(),
-                TimelineEntry::View(_) => &[],
-            });
+        let timeline_ops = history.iter().flat_map(|entry| match entry {
+            TimelineEntry::Op(op) => std::slice::from_ref(op),
+            TimelineEntry::Batch { ops } => ops.as_slice(),
+            TimelineEntry::View(_) => &[],
+        });
         // Each repo op reaches the packages it reached in the projection's
         // replay: read under the repo index in force when it was made.
         let mut replay_index = ReplayRepoIndex::new(self);

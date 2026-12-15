@@ -1151,6 +1151,280 @@ mod tests {
         assert_eq!(session_exit_check(&session), ExitCheck::Saved);
     }
 
+    const DROP_IN_ROW: &str = "/etc/systemd/system/httpd.service.d/limits.conf";
+    const VENV_ROW: &str = "/opt/app/venv";
+
+    /// A tarball with one included row of each decision family the change
+    /// summary does not list: a drop-in under an included unit, the
+    /// default target, a Flatpak, a language package that can be pinned,
+    /// and a local user whose delivery can be switched.
+    fn write_families_tarball(path: &Path) {
+        use inspectah_core::types::Disposition;
+        use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
+        use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem, NonRpmSoftwareSection};
+        use inspectah_core::types::units::{
+            DefaultTarget, PresetDefault, SystemdDropIn, TargetUnit, UnitFragment, UnitName,
+            UnitSection, UnitState, UnitStateChange, UnitSubject,
+        };
+        use inspectah_core::types::users::UserGroupSection;
+
+        let target_name = UnitName::try_from("graphical.target".to_string()).unwrap();
+        let target = TargetUnit::try_from(
+            UnitSubject::new(
+                target_name.clone(),
+                UnitFragment::Vendor {
+                    file: target_name,
+                    owning_package: None,
+                },
+            )
+            .unwrap(),
+        )
+        .expect("a target");
+        let mut snap = redacted_snapshot();
+        snap.units = Some(UnitSection {
+            state_changes: vec![
+                UnitStateChange::new(
+                    test_carried_unit(
+                        UnitName::try_from(STATE_ROW_UNIT.to_string()).unwrap(),
+                        None,
+                    ),
+                    UnitState::Enabled,
+                    Some(PresetDefault::Disable),
+                )
+                .unwrap(),
+            ],
+            drop_ins: vec![SystemdDropIn {
+                unit: STATE_ROW_UNIT.into(),
+                path: DROP_IN_ROW.into(),
+                content: "[Service]\nLimitNOFILE=65536\n".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            default_target: Some(DefaultTarget {
+                target,
+                disposition: Disposition::included(),
+                aggregate: None,
+                values: None,
+            }),
+            ..Default::default()
+        });
+        snap.containers = Some(ContainerSection {
+            flatpak_apps: vec![FlatpakApp {
+                app_id: "org.example.App".into(),
+                remote: "flathub".into(),
+                branch: "stable".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.non_rpm_software = Some(NonRpmSoftwareSection {
+            items: vec![NonRpmItem {
+                path: VENV_ROW.into(),
+                name: "venv".into(),
+                method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
+                confidence: "high".into(),
+                disposition: Disposition::included(),
+                packages: vec![LanguagePackage {
+                    name: "requests".into(),
+                    version: "2.31.0".into(),
+                    pinned: false,
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.users_groups = Some(UserGroupSection {
+            users: vec![serde_json::json!({
+                "name": "alice",
+                "uid": 1001,
+                "gid": 1001,
+                "include": true,
+                "home": "/home/alice",
+                "shell": "/bin/bash",
+                "source": "custom",
+                "primary_group": "alice",
+            })],
+            ..Default::default()
+        });
+        write_snapshot_tarball(path, &snap);
+    }
+
+    /// One change in each family `write_families_tarball` holds, and the
+    /// change that takes it back to the default.
+    fn family_changes() -> Vec<(
+        &'static str,
+        inspectah_refine::types::RefinementOp,
+        inspectah_refine::types::RefinementOp,
+    )> {
+        use inspectah_core::types::users::LocalUserDelivery;
+        use inspectah_refine::types::{ItemId, RefinementOp};
+
+        let set = |item_id: ItemId, include| RefinementOp::SetInclude {
+            item_id,
+            include,
+            acknowledged: false,
+        };
+        let drop_in = || ItemId::DropIn {
+            path: DROP_IN_ROW.into(),
+        };
+        let flatpak = || ItemId::Flatpak {
+            app_id: "org.example.App".into(),
+            remote: "flathub".into(),
+            branch: "stable".into(),
+        };
+        let pin = |pinned| RefinementOp::SetPackagePin {
+            item_id: ItemId::LanguagePackage {
+                ecosystem: "pip".into(),
+                env_path: VENV_ROW.into(),
+                package: "requests".into(),
+                version: "2.31.0".into(),
+            },
+            pinned,
+        };
+        let delivery = |delivery| RefinementOp::SetLocalUserDelivery { delivery };
+        vec![
+            ("drop-in", set(drop_in(), false), set(drop_in(), true)),
+            ("pin", pin(true), pin(false)),
+            (
+                "user delivery",
+                delivery(LocalUserDelivery::Image),
+                delivery(LocalUserDelivery::Provisioning),
+            ),
+            (
+                "default target",
+                set(ItemId::DefaultTarget, false),
+                set(ItemId::DefaultTarget, true),
+            ),
+            ("flatpak", set(flatpak(), false), set(flatpak(), true)),
+        ]
+    }
+
+    /// A saved change in any family is a decision: the stop line names the
+    /// session file, and an Undo, an inverse change or a Reset back to the
+    /// defaults stops silently.
+    #[test]
+    fn a_saved_change_in_any_family_gives_the_saved_line() {
+        for (family, change, inverse) in family_changes() {
+            let dir = tempfile::tempdir().unwrap();
+            let tarball = dir.path().join("test.tar.gz");
+            write_families_tarball(&tarball);
+            let mut session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
+            session.set_tarball_path(tarball.clone());
+            let sidecar = inspectah_refine::autosave::session_file_path(&tarball);
+            assert_eq!(session_exit_check(&session), ExitCheck::Clean, "{family}");
+
+            session
+                .apply(change)
+                .unwrap_or_else(|e| panic!("{family}: {e:?}"));
+            assert_eq!(
+                session.timeline_len(),
+                1,
+                "{family}: the change is recorded"
+            );
+            assert!(!session.has_unsaved_change(), "{family}");
+            let check = session_exit_check(&session);
+            assert_eq!(check, ExitCheck::Saved, "{family}");
+            assert_eq!(
+                exit_line(&check, &tarball).unwrap(),
+                format!(
+                    "Your changes are saved in {}. Run inspectah refine {} again to resume them.",
+                    sidecar.display(),
+                    tarball.display()
+                ),
+                "{family}"
+            );
+
+            session.undo().unwrap();
+            assert_eq!(
+                session_exit_check(&session),
+                ExitCheck::Clean,
+                "{family}: Undo"
+            );
+            session.redo().unwrap();
+            assert_eq!(
+                session_exit_check(&session),
+                ExitCheck::Saved,
+                "{family}: Redo"
+            );
+
+            session
+                .apply(inverse)
+                .unwrap_or_else(|e| panic!("{family} inverse: {e:?}"));
+            assert_eq!(
+                session.timeline_len(),
+                2,
+                "{family}: the inverse is recorded"
+            );
+            assert_eq!(
+                session_exit_check(&session),
+                ExitCheck::Clean,
+                "{family}: the inverse change"
+            );
+
+            session.undo().unwrap();
+            session.reset().unwrap();
+            assert_eq!(
+                session_exit_check(&session),
+                ExitCheck::Clean,
+                "{family}: Reset"
+            );
+        }
+    }
+
+    /// A resumed session holding a change in any family, with no further
+    /// change, stops with the saved line.
+    #[test]
+    fn a_resumed_change_in_any_family_gives_the_saved_line() {
+        use inspectah_refine::types::TimelineEntry;
+
+        for (family, change, _) in family_changes() {
+            let dir = tempfile::tempdir().unwrap();
+            let tarball = dir.path().join("test.tar.gz");
+            write_families_tarball(&tarball);
+            let state = inspectah_refine::autosave::SessionState {
+                schema_version: 3,
+                tarball_path: tarball.clone(),
+                tarball_hash: inspectah_refine::autosave::compute_tarball_hash(&tarball).unwrap(),
+                timeline: vec![TimelineEntry::Op(change)],
+                cursor: 1,
+                saved_at: "2026-12-14T00:00:00Z".into(),
+            };
+            inspectah_refine::autosave::save_session(&state, &tarball).unwrap();
+            let session = match open_session(&tarball, false, true, &mut std::io::Cursor::new("")) {
+                Ok(ResolveResult::Session(s)) => *s,
+                _ => panic!("{family}: --yes resumes the saved session"),
+            };
+            assert_eq!(
+                *session.autosave_state(),
+                AutosaveState::Saved,
+                "{family}: the resume write succeeds"
+            );
+            assert_eq!(session_exit_check(&session), ExitCheck::Saved, "{family}");
+        }
+    }
+
+    /// A family the summary does not list keeps the unsaved warning's
+    /// precedence: a change whose write fails is unsaved.
+    #[test]
+    fn an_unsaved_change_in_any_family_is_unsaved() {
+        let (family, change, _) = family_changes().swap_remove(0);
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("test.tar.gz");
+        write_families_tarball(&tarball);
+        let mut session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
+        session.set_tarball_path(tarball.clone());
+        let Some(_ro) = ReadOnly::new(dir.path()) else {
+            return;
+        };
+        session.apply(change).unwrap();
+        assert!(session.has_unsaved_change(), "{family}");
+        assert!(
+            matches!(session_exit_check(&session), ExitCheck::Unsaved { .. }),
+            "{family}"
+        );
+    }
+
     #[test]
     fn a_held_lock_gives_the_could_not_be_checked_line() {
         let (_dir, tarball, session) = fresh_config_session();

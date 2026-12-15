@@ -3967,6 +3967,51 @@ mod operator_writes {
         ));
     }
 
+    /// Every write site's change differs from the defaults, and its
+    /// inverse, an Undo or a Reset returns to them, though the inverse
+    /// leaves `edited` set on the rows it reached.
+    #[test]
+    fn every_operator_write_is_a_pending_change_until_taken_back() {
+        for (label, snap, op, _) in cases() {
+            let RefinementOp::SetInclude {
+                ref item_id,
+                include,
+                ..
+            } = op
+            else {
+                unreachable!("{label}: every case is a SetInclude");
+            };
+            let inverse = set(item_id.clone(), !include);
+            let mut session = RefineSession::new(snap);
+            assert!(!session.is_dirty(), "{label}: the defaults");
+
+            session
+                .apply(op)
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert!(session.is_dirty(), "{label}");
+            session.undo().unwrap();
+            assert!(!session.is_dirty(), "{label}: Undo");
+            session.redo().unwrap();
+
+            session
+                .apply(inverse)
+                .unwrap_or_else(|e| panic!("{label} inverse: {e:?}"));
+            assert!(!session.is_dirty(), "{label}: the inverse");
+            assert!(
+                !session.pending_changes().is_dirty,
+                "{label}: the summary agrees"
+            );
+            session.undo().unwrap();
+            assert!(session.is_dirty(), "{label}: Undo of the inverse");
+            assert!(
+                session.pending_changes().is_dirty,
+                "{label}: the summary agrees"
+            );
+            session.reset().unwrap();
+            assert!(!session.is_dirty(), "{label}: Reset");
+        }
+    }
+
     /// A variant selection moves the path's disposition, `edited`
     /// included, to the selected entry, and excludes every other entry at
     /// the path with the same reason and `edited`.
