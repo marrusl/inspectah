@@ -57,27 +57,3 @@ describe("ConfigDetail", () => {
     expect(screen.getByText("/etc/empty.conf")).toBeInTheDocument();
   });
 });
-
-describe("ConfigDetail: attention pill colour", () => {
-  it("colours each attention pill by its reason, as the row's pill is", () => {
-    const config: RefinedConfig = {
-      ...recordedConfig(),
-      entry: { ...recordedConfig().entry, path: "/etc/x.conf", kind: "unowned", category: "other", content: "a=1\n", package: null },
-      attention: [
-        { level: "informational", reason: "config_unowned", detail: null },
-        { level: "needs_review", reason: "config_orphaned", detail: null },
-      ],
-    };
-    render(<ConfigDetail config={config} />);
-    const pill = (text: string) => {
-      const labels = screen
-        .getAllByText(text)
-        .map((el) => el.closest(".pf-v6-c-label"))
-        .filter((el): el is Element => el !== null);
-      expect(labels, `one label holds ${text}`).toHaveLength(1);
-      return labels[0];
-    };
-    expect(pill("Unowned")).toHaveClass("pf-m-purple");
-    expect(pill("Orphaned")).toHaveClass("pf-m-red");
-  });
-});

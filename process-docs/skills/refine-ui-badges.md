@@ -5,10 +5,9 @@ sidebar that are easy to break.
 
 ## Config reason pills are coloured by reason
 
-A config row's reason pill (`DecisionItem.tsx`) and the Attention pills in
-its details (`ConfigDetail.tsx`) take their colour from
-`reasonLabelColor(reason, level)` in `attentionUtils.ts`, not from
-`attentionLabelColor(level)`. With colour by level alone, every
+A config row's reason pill (`DecisionItem.tsx`) takes its colour from
+`reasonLabelColor(triage.primary_reason, level)` in `attentionUtils.ts`,
+not from `attentionLabelColor(level)`. With colour by level alone, every
 informational Unowned, Modified and Orphaned pill was blue, and a demo
 review could not tell them apart.
 
@@ -23,6 +22,10 @@ review could not tell them apart.
   8.8, 8.8. Compact and regular labels share these colours. Re-measure if a
   pill moves to the outline variant or a new colour joins the map.
 - Package, unit, tuned and container pills still colour by level.
+- The Attention pills in `ConfigDetail.tsx` still colour by level. They
+  read the deprecated `attention` field, which the server no longer sends
+  on a config row (`RefinedConfig` has only `triage`), so they do not
+  render. A test that injects `attention` proves nothing about production.
 
 ## A sidebar badge shows a count only where a rule computes one
 
