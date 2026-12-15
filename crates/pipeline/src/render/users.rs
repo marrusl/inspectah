@@ -4,8 +4,11 @@
 use inspectah_core::aggregate::notices::AccountNamespace;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::ownership::AccountTally;
-use inspectah_core::types::users::{AccountChange, AccountField, LocalUserDelivery};
+use inspectah_core::types::users::{
+    AccountChange, AccountField, LocalUserDelivery, UserPasswordChoice,
+};
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -23,6 +26,24 @@ use super::var_dirs::EffectiveBacking;
 /// Extract a string field from a serde_json::Value.
 fn str_field<'a>(v: &'a serde_json::Value, key: &str) -> &'a str {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("")
+}
+
+/// The user's password choice; an absent or unknown value reads as
+/// [`UserPasswordChoice::None`].
+fn password_choice(u: &serde_json::Value) -> UserPasswordChoice {
+    u.get("password_choice")
+        .and_then(|v| UserPasswordChoice::deserialize(v).ok())
+        .unwrap_or_default()
+}
+
+/// The hash the export writes for the user: its `password_hash` when the
+/// choice keeps one (`preserve`) or sets one (`new`), else empty. A hash
+/// beside `none` is never written.
+fn chosen_hash(u: &serde_json::Value) -> &str {
+    match password_choice(u) {
+        UserPasswordChoice::Preserve | UserPasswordChoice::New => str_field(u, "password_hash"),
+        UserPasswordChoice::None => "",
+    }
 }
 
 /// Extract a u32 numeric field from a serde_json::Value (JSON numbers are f64).
@@ -999,7 +1020,7 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
         }
 
         // Password (conditional). A refused hash costs only the password.
-        let pw = str_field(u, "password_hash");
+        let pw = chosen_hash(u);
         let mut pw_fixme = None;
         if !pw.is_empty() {
             match CryptHash::parse(pw) {
@@ -1158,7 +1179,7 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
 
         // Password. A refused hash costs only the password, as in the
         // kickstart.
-        let pw = str_field(u, "password_hash");
+        let pw = chosen_hash(u);
         if !pw.is_empty() {
             match CryptHash::parse(pw) {
                 Ok(hash) => lines.push(format!("password = {}", toml_string(hash.as_str()))),
@@ -1892,7 +1913,7 @@ fn plan_user(
             .then(|| ExportPath::parse(value).ok())
             .flatten()
     };
-    let password = match str_field(u, "password_hash") {
+    let password = match chosen_hash(u) {
         "" => PlannedPassword::None,
         hash => match CryptHash::parse(hash) {
             Ok(hash) => PlannedPassword::Hash(hash),
@@ -1911,7 +1932,7 @@ fn plan_user(
         password,
         ssh_key_count: u.get("ssh_key_count").and_then(|v| v.as_u64()).unwrap_or(0),
         keys_kept: !ssh_keys(u).is_empty(),
-        preserved: str_field(u, "password_choice") == "preserve",
+        preserved: password_choice(u) == UserPasswordChoice::Preserve,
     };
     Ok(user)
 }
@@ -2080,6 +2101,7 @@ mod tests {
             "supplementary_groups": ["wheel", "docker"],
             "primary_group": "alice",
             "group_gids": {"alice": 1001, "wheel": 10, "docker": 1010},
+            "password_choice": "preserve",
             "password_hash": "$6$rounds=65536$salt$hash",
             "ssh_key_count": 1,
             "ssh_keys": ["ssh-rsa AAAA... alice@host"]

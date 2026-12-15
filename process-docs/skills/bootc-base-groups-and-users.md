@@ -171,7 +171,12 @@ empties `system_users` and `system_groups`, and the audit report has one
 Passwords: the collector records only `password_set` for system accounts
 and every group; no hash of either is stored, rendered or reported. Human
 users keep their own policy (kickstart `--iscrypted`, blueprint
-`password`, Image `chpasswd -e`).
+`password`, Image `chpasswd -e`), written only when the user's
+`password_choice` is `preserve` or `new` (`render/users.rs`, `chosen_hash`):
+a hash beside `none` never ships. The scan sets `preserve` on each user whose
+hash `--preserve password-hashes` kept and `none` on the rest, so refine's
+label, the export and the image-layer notice agree. A fleet merge keeps the
+first host's user entry whole, choice and hash together.
 
 ## Subordinate ids and group administrators follow the delivery
 

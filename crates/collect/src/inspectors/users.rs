@@ -6,7 +6,8 @@
 //!   - Valid login shell → `interactive`
 //!   - No valid login shell → `non-interactive`
 //!
-//! Each user gets the default `password_choice: "none"`, and the section
+//! Each user gets the default `password_choice: "none"`, or `"preserve"`
+//! when `--preserve password-hashes` kept its hash, and the section
 //! `local_user_delivery: provisioning`; refine overrides these.
 
 use inspectah_core::traits::executor::Executor;
@@ -406,6 +407,12 @@ fn parse_shadow(
                         map.insert(
                             "password_hash".to_string(),
                             serde_json::Value::String(hash_field.to_string()),
+                        );
+                        // The operator asked to keep the hash, so the
+                        // export keeps it until refine says otherwise.
+                        map.insert(
+                            "password_choice".to_string(),
+                            serde_json::Value::String("preserve".to_string()),
                         );
                     }
                     break;

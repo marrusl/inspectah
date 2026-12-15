@@ -57,6 +57,7 @@ fn test_user() -> serde_json::Value {
         "shell": "/bin/bash",
         "include": true,
         "supplementary_groups": ["wheel", "docker"],
+        "password_choice": "preserve",
         "password_hash": "$6$rounds=65536$salt$hash",
         "ssh_keys": ["ssh-rsa AAAA... alice@host"]
     })
@@ -1340,6 +1341,186 @@ fn t36_hash_notice_follows_the_users_plan() {
                 "{case}, {report}: {audit}"
             );
         }
+    }
+}
+
+/// A hash refine's "Set new password" stores for alice.
+const NEW_HASH: &str = "$6$newsalt$NewHashFromRefine";
+
+/// The spec host's shadow, with a crypt hash for alice and none for carol.
+fn shadow_host() -> MockExecutor {
+    spec_host().with_file(
+        "/etc/shadow",
+        &format!("alice:{ALICE_HASH}:19000:0:99999:7:::\ncarol:!!:19000::::::\n"),
+    )
+}
+
+/// The collected `password_choice` and `password_hash` of user `name`.
+fn choice_and_hash(section: &UserGroupSection, name: &str) -> (String, Option<String>) {
+    let user = section
+        .users
+        .iter()
+        .find(|u| u["name"] == name)
+        .expect("the user is collected");
+    (
+        user["password_choice"].as_str().unwrap_or("").to_string(),
+        user.get("password_hash")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+    )
+}
+
+/// The scan's default password choice matches what it kept: `preserve`
+/// for a user whose hash `--preserve password-hashes` kept, `none` for a
+/// user with no hash and for every user when hashes were not kept.
+#[test]
+fn scan_defaults_the_password_choice_to_what_it_kept() {
+    for (preserve, alice) in [
+        (true, ("preserve", Some(ALICE_HASH))),
+        (false, ("none", None)),
+    ] {
+        let section = collect_users_with(
+            &shadow_host(),
+            UserGroupOptions {
+                preserve_password_hashes: preserve,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            choice_and_hash(&section, "alice"),
+            (alice.0.to_string(), alice.1.map(str::to_string)),
+            "preserve {preserve}"
+        );
+        assert_eq!(
+            choice_and_hash(&section, "carol"),
+            ("none".to_string(), None),
+            "preserve {preserve}"
+        );
+    }
+}
+
+/// A hash ships only when the password choice says so: `none` writes no
+/// password in the kickstart, the blueprint or the Image users block,
+/// even with a kept hash beside it; `preserve` and `new` write the hash
+/// in all three. The image-layer notice follows `preserve` under Image.
+#[test]
+fn password_choice_decides_whether_a_hash_ships() {
+    let collected = collect_users_with(
+        &shadow_host(),
+        UserGroupOptions {
+            preserve_password_hashes: true,
+            ..Default::default()
+        },
+    );
+    for (choice, hash) in [
+        ("none", ALICE_HASH),
+        ("preserve", ALICE_HASH),
+        ("new", NEW_HASH),
+    ] {
+        let mut users = collected.clone();
+        users.users.retain(|u| u["name"] == "alice");
+        users.users[0]["password_choice"] = serde_json::json!(choice);
+        users.users[0]["password_hash"] = serde_json::json!(hash);
+        users.local_user_delivery = LocalUserDelivery::Image;
+        let mut snap = InspectionSnapshot::new();
+        snap.users_groups = Some(users);
+        let ships = choice != "none";
+
+        let ks = users::render_kickstart(&snap);
+        assert_eq!(
+            ks.contains(&format!("--iscrypted --password={hash}")),
+            ships,
+            "{choice}: {ks}"
+        );
+        assert_eq!(ks.contains("--password"), ships, "{choice}: {ks}");
+        let toml = users::render_blueprint_toml(&snap);
+        assert_eq!(toml.contains(hash), ships, "{choice}: {toml}");
+        assert_eq!(toml.contains("password ="), ships, "{choice}: {toml}");
+        let block = section(&snap);
+        assert_eq!(
+            block.contains(&format!("'alice:{hash}'")),
+            ships,
+            "{choice}: {block}"
+        );
+        assert_eq!(block.contains("chpasswd"), ships, "{choice}: {block}");
+        assert_eq!(
+            users::preserved_hash_in_image(&snap),
+            choice == "preserve",
+            "{choice}"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
+            .expect("render");
+        let containerfile =
+            std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
+        assert_eq!(
+            containerfile.contains(hash),
+            ships,
+            "{choice}: {containerfile}"
+        );
+        for report in ["audit-report.md", "audit-report.html"] {
+            let audit = std::fs::read_to_string(dir.path().join(report)).expect("read");
+            assert_eq!(
+                audit.matches(HASH_NOTICE).count(),
+                usize::from(choice == "preserve"),
+                "{choice}, {report}: {audit}"
+            );
+        }
+    }
+}
+
+/// A fleet carries each user's choice with its hash: two hosts scanned
+/// with kept hashes merge to alice at `preserve`, and Image writes the
+/// hash with its notice. An aggregate whose user holds a hash at `none`,
+/// as one built from older scans does, ships no password.
+#[test]
+fn fleet_password_choice_travels_with_the_hash() {
+    use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+
+    let options = || UserGroupOptions {
+        preserve_password_hashes: true,
+        ..Default::default()
+    };
+    let sections = vec![
+        Some(collect_users_with(&shadow_host(), options())),
+        Some(collect_users_with(&shadow_host(), options())),
+    ];
+    let names = vec!["host0".to_string(), "host1".to_string()];
+    let merged = merge_usersgroups_sections(sections, 2, &names, None).expect("merged");
+    assert_eq!(
+        choice_and_hash(&merged, "alice"),
+        ("preserve".to_string(), Some(ALICE_HASH.to_string()))
+    );
+    for (choice, ships) in [("preserve", true), ("none", false)] {
+        let mut users = merged.clone();
+        users.users.retain(|u| u["name"] == "alice");
+        users.users[0]["password_choice"] = serde_json::json!(choice);
+        users.local_user_delivery = LocalUserDelivery::Image;
+        let mut snap = InspectionSnapshot::new();
+        snap.users_groups = Some(users);
+        snap.aggregate_meta = Some(AggregateSnapshotMeta {
+            label: "fleet".into(),
+            host_count: 2,
+            hostnames: names.clone(),
+            merged_at: "2026-12-15T00:00:00Z".into(),
+            baseline_provisional: false,
+            section_host_counts: Default::default(),
+            hosts: Vec::new(),
+        });
+        assert_eq!(
+            users::render_kickstart(&snap).contains(ALICE_HASH),
+            ships,
+            "{choice}"
+        );
+        assert_eq!(
+            users::render_containerfile_users(&snap, &Default::default())
+                .join("\n")
+                .contains(ALICE_HASH),
+            ships,
+            "{choice}"
+        );
+        assert_eq!(users::preserved_hash_in_image(&snap), ships, "{choice}");
     }
 }
 

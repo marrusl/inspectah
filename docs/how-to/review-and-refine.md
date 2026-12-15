@@ -651,8 +651,9 @@ Blueprint TOML artifacts. The section has one switch for all of them:
 Each user card also has:
 
 - **Password**: Choose "No password", "Keep existing password" (offered
-  only when the scan preserved the user's hash), or "Set new password",
-  which you type and confirm in the browser.
+  only when the scan preserved the user's hash, and then selected at
+  first), or "Set new password", which you type and confirm in the
+  browser. The export writes a hash only for the last two.
 
 The Users & Groups view produces Kickstart and Blueprint TOML artifacts for
 the output tarball, and the artifact preview shows how each user will appear

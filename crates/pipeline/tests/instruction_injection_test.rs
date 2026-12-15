@@ -1092,6 +1092,7 @@ fn base_user() -> serde_json::Value {
         "shell": "/bin/bash",
         "include": true,
         "supplementary_groups": ["wheel"],
+        "password_choice": "preserve",
         "password_hash": "$6$salt$hash",
         "ssh_keys": ["ssh-ed25519 AAAAC3Nz alice@host"]
     })
