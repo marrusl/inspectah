@@ -5,7 +5,7 @@ import * as path from "path";
 import { fileURLToPath } from "url";
 import { test, expect, type Page } from "@playwright/test";
 import { applyMockApi, clearMocks, type Preset } from "./helpers/mock-api";
-import { expectNoAxeViolations } from "./helpers/assertions";
+import { expectNoAxeViolations, sidebarLink } from "./helpers/assertions";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -118,6 +118,47 @@ test.describe("Repo filter", () => {
     await toggle(page, BASEOS).click();
     await expect(rows(page)).toHaveCount(before);
   });
+  test("single host: the filter stays when the operator leaves Packages and comes back", async ({
+    page,
+  }) => {
+    await open(page, "single-host");
+    const baseos = countFrom("single-host/view.json", BASEOS, singleHostRows);
+    await toggle(page, BASEOS).click();
+    await expect(rows(page)).toHaveCount(baseos);
+
+    const sidebar = page.locator(".inspectah-layout__sidebar");
+    await sidebarLink(sidebar, "Systemd units").click();
+    await expect(page).toHaveURL(/#units$/);
+    await sidebarLink(sidebar, "Packages").click();
+    await expect(toggle(page, BASEOS)).toHaveAttribute("aria-pressed", "true");
+    await expect(rows(page)).toHaveCount(baseos);
+    await expect(page.getByTestId("repo-filter-marker")).toBeVisible();
+
+    // Back returns to Systemd units and Forward to the filtered list.
+    await page.goBack();
+    await expect(page).toHaveURL(/#units$/);
+    await page.goForward();
+    await expect(page).toHaveURL(/#packages$/);
+    await expect(rows(page)).toHaveCount(baseos);
+  });
+
+  test("fleet: the filter stays when the operator leaves Packages and comes back", async ({
+    page,
+  }) => {
+    await open(page, "aggregate-3");
+    await toggle(page, BASEOS).click();
+    const filtered = await rows(page).count();
+    const sidebar = page.getByTestId("aggregate-sidebar");
+    const link = (name: string) => sidebar.getByRole("link", { name: new RegExp(`^${name}( |$)`) });
+
+    await link("Configuration Files").click();
+    await expect(page).toHaveURL(/#config$/);
+    await link("Packages").click();
+    await expect(toggle(page, BASEOS)).toHaveAttribute("aria-pressed", "true");
+    await expect(rows(page)).toHaveCount(filtered);
+    await expect(page.getByTestId("repo-filter-marker")).toBeVisible();
+  });
+
   test("fleet: the filter combines with the section search", async ({ page }) => {
     await open(page, "aggregate-3");
     await toggle(page, BASEOS).click();

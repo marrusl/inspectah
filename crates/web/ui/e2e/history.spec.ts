@@ -123,6 +123,41 @@ test.describe("Section history: single host", () => {
     await expect(page).toHaveURL(/#packages$/);
     await expect.poll(() => focusedTestId(page)).toMatch(/^(group|package)-row-/);
   });
+
+  test("the configs section is kept in history and on reload", async ({ page }) => {
+    // Global search opens `configs`, which /api/groups does not list.
+    await open(page, "/#configs");
+    await expect(page).toHaveURL(/#configs$/);
+    await expect(heading(page, "Config Files")).toBeVisible();
+
+    await sidebarLink(page.locator(SIDEBAR), "Systemd units").click();
+    await expect(page).toHaveURL(/#units$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/#configs$/);
+    await expect(heading(page, "Config Files")).toBeVisible();
+
+    await page.reload();
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+    await expect(page).toHaveURL(/#configs$/);
+    await expect(heading(page, "Config Files")).toBeVisible();
+  });
+
+  test("the compose section is kept in history and on reload", async ({ page }) => {
+    await open(page, "/#compose");
+    await expect(page).toHaveURL(/#compose$/);
+    await expect(heading(page, "Compose")).toBeVisible();
+
+    await sidebarLink(page.locator(SIDEBAR), "Systemd units").click();
+    await expect(page).toHaveURL(/#units$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/#compose$/);
+    await expect(heading(page, "Compose")).toBeVisible();
+
+    await page.reload();
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+    await expect(page).toHaveURL(/#compose$/);
+    await expect(heading(page, "Compose")).toBeVisible();
+  });
 });
 
 test.describe("Section history: fleet", () => {

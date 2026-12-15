@@ -58,7 +58,7 @@ jsdom keeps one URL per test file, and the apps read their first section
 from it, so `src/test-setup.ts` resets the URL to `/` before every test.
 A test that wants a section on load sets the hash before rendering. The
 hook's own cases are in `hooks/__tests__/useSectionHistory.test.ts`; the
-browser flows (Back, Forward, reload, pasted URL, focus on Packages,
-both views) are in
+browser flows (Back, Forward, reload, pasted URL, the `configs` and
+`compose` aliases, focus on Packages, both views) are in
 `e2e/history.spec.ts`, and Back during an outage in
 `e2e/server-connection.spec.ts`.
