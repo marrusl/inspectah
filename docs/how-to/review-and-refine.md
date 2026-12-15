@@ -785,6 +785,19 @@ inspectah refine --fresh scan-output.tar.gz
 
 ### Autosave
 
-The session state is persisted automatically as you work. You do not need
-to save manually. If you close the browser and reopen the refine server
-on the same tarball, your work is preserved.
+The session is saved automatically after each change, so you do not need to
+save manually. If you close the browser and run refine again on the same
+tarball, your work is still there.
+
+At start, refine checks whether it can write the session file beside the
+tarball. If it cannot, it prints a warning in the terminal that names the
+file and the error, and tells you what to do: changes still apply and Export
+still works, but they are lost when refine stops.
+
+The toolbar shows "Changes saved" after each save. If a save fails, it shows
+"Not saved" and the page shows an alert that names the session file path and
+the error. Export before you stop refine (`Ctrl+Shift+E`), then run refine on
+the exported tarball in a directory you can write to.
+
+RPMs you uploaded stay on disk in `<stem>-uploads/` beside the tarball, but
+they are not restored automatically when you resume. Upload them again.
