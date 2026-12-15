@@ -111,3 +111,6 @@ rows. How to take a time and what each row needs is in
 | 2026-12-14 | `400e2bf67` | release, native macOS | macOS 27.2, arm64, 12 CPU, 36 GB | `refine operation` | 0.18 | RHEL 10.2 scan: `SetPackagePin` of one pip package. Including `dos2unix` took 0.18. |
 | 2026-12-14 | `400e2bf67` | release, native macOS | macOS 27.2, arm64, 12 CPU, 36 GB | `export download` | 0.44 | RHEL 9.8 scan, untouched export. Edited exports 0.42 and 0.44. |
 | 2026-12-14 | `400e2bf67` | release, native macOS | macOS 27.2, arm64, 12 CPU, 36 GB | `export download` | 0.40 | RHEL 10.2 scan, untouched export. Edited exports 0.39 and 0.40. |
+| 2026-12-15 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `base pull` | 16 | Cold pull of `rhel10/rhel-bootc:10.2` as root on a freshly reverted guest, 66 blobs copied, right after the drift run below. |
+| 2026-12-15 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 91 | driftify `kitchen-sink` (driftify `4a215b0`, 180 s), `-y --progress flat`. Base image already in root's storage, dnf cache warm from the drift run. Printed `Inspected in 80s`. |
+| 2026-12-15 | `v0.9.0-beta.8` | release, native macOS | macOS 27.2, arm64, 12 CPU, 36 GB | `refine startup` | 0.42 | The RHEL 10.2 kitchen-sink scan above, a new session, to the first `200` from `/api/view` (50 ms poll). |
