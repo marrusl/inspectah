@@ -624,6 +624,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         containerfile_preview,
         stats,
         generation,
+        autosave: session.autosave_state().clone(),
         repo_groups,
         repo_owned,
         baseline_summary: decisions.baseline_summary.clone(),

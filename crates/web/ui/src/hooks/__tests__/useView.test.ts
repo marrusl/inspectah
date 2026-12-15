@@ -19,6 +19,7 @@ const MOCK_VIEW: ViewResponse = {
     baseline_available: false,
   },
   generation: 1,
+  autosave: { state: "none" },
   repo_groups: [],
   repo_owned: [],
   version_changes: [],

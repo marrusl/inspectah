@@ -1,5 +1,8 @@
 {
   "_status": 200,
+  "autosave": {
+    "state": "none"
+  },
   "baseline_summary": null,
   "config_files": [],
   "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Not checked against a base image: the scan could not read one.\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nCOPY config/etc/ /etc/\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# Carried file ownership: 1 path falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",

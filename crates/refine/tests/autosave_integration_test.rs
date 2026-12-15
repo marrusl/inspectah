@@ -540,3 +540,188 @@ fn test_carried_unit(
     CarriedUnit::try_from(UnitSubject::new(name, fragment).expect("file is the unit"))
         .expect("a test unit is carried")
 }
+
+// --- Save state (autosave spec § 2.3) ---
+
+use inspectah_refine::autosave::{AutosaveState, probe_writable};
+use std::os::unix::fs::PermissionsExt;
+
+/// Makes `dir` read-only until dropped, then writable again so the
+/// temporary directory can be removed.
+struct ReadOnly<'a>(&'a std::path::Path);
+
+impl<'a> ReadOnly<'a> {
+    /// `None` when the process can write into a 0555 directory anyway
+    /// (running with root's access), where the case cannot be tested.
+    fn new(dir: &'a std::path::Path) -> Option<Self> {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let guard = Self(dir);
+        let probe = dir.join(".root-check");
+        if std::fs::write(&probe, b"").is_ok() {
+            let _ = std::fs::remove_file(&probe);
+            eprintln!("skipped: running with root's access, a 0555 directory is writable");
+            return None;
+        }
+        Some(guard)
+    }
+}
+
+impl Drop for ReadOnly<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+fn exclude_unknown() -> RefinementOp {
+    RefinementOp::SetInclude {
+        item_id: ItemId::Package {
+            name: "no-such-package".into(),
+            arch: "x86_64".into(),
+        },
+        include: false,
+        acknowledged: false,
+    }
+}
+
+fn failed(state: &AutosaveState) -> (&str, &str, bool) {
+    match state {
+        AutosaveState::Failed {
+            path,
+            error,
+            retrying,
+        } => (path, error, *retrying),
+        other => panic!("expected a failed save state, got {other:?}"),
+    }
+}
+
+fn dir_listing(dir: &std::path::Path) -> Vec<std::ffi::OsString> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_fresh_session_has_no_save_state() {
+    let (session, _dir) = make_session_with_tarball_path();
+    assert_eq!(*session.autosave_state(), AutosaveState::None);
+    assert!(!session.has_unsaved_change());
+}
+
+#[test]
+fn a_read_only_directory_fails_for_good_and_later_changes_are_skipped() {
+    let (mut session, dir) = make_session_with_tarball_path();
+    let Some(_ro) = ReadOnly::new(dir.path()) else {
+        return;
+    };
+    let sidecar = session_file_path(&dir.path().join("test.tar.gz"));
+
+    session.apply(exclude_httpd()).unwrap();
+    let first = session.autosave_state().clone();
+    let (path, error, retrying) = failed(&first);
+    assert_eq!(path, sidecar.display().to_string());
+    assert!(!error.is_empty());
+    assert!(!retrying, "a permission error is permanent");
+    assert!(session.has_unsaved_change());
+
+    // Degraded: the next change is skipped and leaves the same failure.
+    session.apply(exclude_glibc()).unwrap();
+    assert_eq!(*session.autosave_state(), first);
+    assert!(session.has_unsaved_change());
+    assert!(!sidecar.exists());
+}
+
+#[test]
+fn a_transient_failure_retries_and_the_next_good_write_saves() {
+    let (mut session, dir) = make_session_with_tarball_path();
+    let sidecar = session_file_path(&dir.path().join("test.tar.gz"));
+    // A directory where the sidecar goes: the rename fails, and not with a
+    // permission error.
+    std::fs::create_dir(&sidecar).unwrap();
+
+    session.apply(exclude_httpd()).unwrap();
+    let (path, _, retrying) = failed(session.autosave_state());
+    assert_eq!(path, sidecar.display().to_string());
+    assert!(retrying, "a rename onto a directory is not permanent");
+    assert!(session.has_unsaved_change());
+
+    std::fs::remove_dir(&sidecar).unwrap();
+    session.apply(exclude_glibc()).unwrap();
+    assert_eq!(*session.autosave_state(), AutosaveState::Saved);
+    assert!(!session.has_unsaved_change());
+    assert_eq!(
+        load_session(&dir.path().join("test.tar.gz"))
+            .unwrap()
+            .unwrap()
+            .cursor,
+        2
+    );
+}
+
+#[test]
+fn a_permanent_probe_failure_gives_way_to_the_first_good_write() {
+    let (mut session, _dir) = make_session_with_tarball_path();
+    session.record_probe_failure(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    let (_, _, retrying) = failed(session.autosave_state());
+    assert!(!retrying);
+    assert!(
+        !session.has_unsaved_change(),
+        "the probe never marks a change unsaved"
+    );
+
+    session.apply(exclude_httpd()).unwrap();
+    assert_eq!(*session.autosave_state(), AutosaveState::Saved);
+}
+
+#[test]
+fn a_probe_failure_never_replaces_a_write_outcome() {
+    let (mut session, _dir) = make_session_with_tarball_path();
+    session.apply(exclude_httpd()).unwrap();
+    session.record_probe_failure(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    assert_eq!(*session.autosave_state(), AutosaveState::Saved);
+}
+
+#[test]
+fn refused_and_noop_requests_leave_the_save_state() {
+    let (mut session, dir) = make_session_with_tarball_path();
+    let sidecar = session_file_path(&dir.path().join("test.tar.gz"));
+
+    // After a save.
+    session.apply(exclude_httpd()).unwrap();
+    assert_eq!(*session.autosave_state(), AutosaveState::Saved);
+    assert!(session.apply(exclude_unknown()).is_err(), "refused");
+    session.apply(exclude_httpd()).unwrap(); // no-op
+    assert_eq!(*session.autosave_state(), AutosaveState::Saved);
+    assert!(!session.has_unsaved_change());
+
+    // After a failure.
+    std::fs::remove_file(&sidecar).unwrap();
+    std::fs::create_dir(&sidecar).unwrap();
+    session.apply(exclude_glibc()).unwrap();
+    let after_failure = session.autosave_state().clone();
+    failed(&after_failure);
+    assert!(session.apply(exclude_unknown()).is_err(), "refused");
+    session.apply(exclude_glibc()).unwrap(); // no-op
+    assert_eq!(*session.autosave_state(), after_failure);
+    assert!(session.has_unsaved_change());
+}
+
+#[test]
+fn probe_writable_fails_read_only_passes_writable_and_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("test.tar.gz");
+    std::fs::write(&tarball, b"fake").unwrap();
+    let before = dir_listing(dir.path());
+
+    probe_writable(&tarball).expect("a writable directory passes");
+    assert_eq!(dir_listing(dir.path()), before);
+
+    let Some(_ro) = ReadOnly::new(dir.path()) else {
+        return;
+    };
+    let err = probe_writable(&tarball).expect_err("a read-only directory fails");
+    assert!(inspectah_refine::autosave::is_permanent(&err), "{err}");
+    assert_eq!(dir_listing(dir.path()), before);
+}

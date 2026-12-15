@@ -93,6 +93,13 @@ pub struct RefineSession {
     /// Set to true when auto-save encounters a permanent I/O failure
     /// (EROFS, EACCES). Suppresses further save attempts for this session.
     durability_degraded: bool,
+    /// The outcome of the last save attempt, or of the launch probe while
+    /// no write has run (autosave spec § 2.3).
+    autosave_state: crate::autosave::AutosaveState,
+    /// Set while a change is missing from the session file: a change whose
+    /// write failed or was skipped. A successful write clears it; the
+    /// probe and the resume write never set it.
+    unsaved_change: bool,
 }
 
 fn canonical_package_id(name: &str, arch: &str) -> String {
@@ -986,6 +993,8 @@ impl RefineSession {
             prior_cache: HashMap::new(),
             rescan_warnings: Vec::new(),
             durability_degraded: false,
+            autosave_state: crate::autosave::AutosaveState::None,
+            unsaved_change: false,
         };
         session.recompute_view();
         session
@@ -1000,21 +1009,31 @@ impl RefineSession {
         session
     }
 
-    /// Persist current session state to the sidecar file.
+    /// Persist current session state to the sidecar file, and record the
+    /// outcome in the save state (autosave spec § 2.3).
     ///
-    /// No-op when `tarball_path` is `None` or durability has been degraded
-    /// by a prior permanent I/O error. Transient failures are logged but
-    /// do not degrade durability.
+    /// No-op when `tarball_path` is `None`. Once a permanent I/O error has
+    /// degraded durability, the save is skipped: the recorded failure
+    /// stands and the change is marked unsaved. A transient failure is
+    /// recorded as retrying, and the next change tries again.
     fn try_autosave(&mut self) {
-        let tarball = match &self.tarball_path {
-            Some(p) if !self.durability_degraded => p.clone(),
-            _ => return,
+        let Some(tarball) = self.tarball_path.clone() else {
+            return;
         };
+        if self.durability_degraded {
+            self.unsaved_change = true;
+            return;
+        }
 
         let tarball_hash = match crate::autosave::compute_tarball_hash(&tarball) {
             Ok(h) => h,
             Err(e) => {
                 eprintln!("autosave: failed to hash tarball: {e}");
+                self.record_save_failure(
+                    &tarball,
+                    format!("could not read the tarball {}: {e}", tarball.display()),
+                    true,
+                );
                 return;
             }
         };
@@ -1033,18 +1052,67 @@ impl RefineSession {
             },
         };
 
-        if let Err(e) = crate::autosave::save_session(&state, &tarball) {
-            let is_permanent = matches!(
-                e.kind(),
-                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
-            );
-            if is_permanent {
-                eprintln!("autosave: permanently degraded ({e})");
-                self.durability_degraded = true;
-            } else {
-                eprintln!("autosave: transient failure ({e})");
+        match crate::autosave::save_session(&state, &tarball) {
+            Ok(()) => {
+                self.autosave_state = crate::autosave::AutosaveState::Saved;
+                self.unsaved_change = false;
+            }
+            Err(e) => {
+                let is_permanent = crate::autosave::is_permanent(&e);
+                if is_permanent {
+                    eprintln!("autosave: permanently degraded ({e})");
+                    self.durability_degraded = true;
+                } else {
+                    eprintln!("autosave: transient failure ({e})");
+                }
+                self.record_save_failure(&tarball, e.to_string(), !is_permanent);
             }
         }
+    }
+
+    /// Record a failed write: the save state names the sidecar and the
+    /// error, and the change it was saving is unsaved.
+    fn record_save_failure(&mut self, tarball: &Path, error: String, retrying: bool) {
+        self.autosave_state = crate::autosave::AutosaveState::Failed {
+            path: crate::autosave::session_file_path(tarball)
+                .display()
+                .to_string(),
+            error,
+            retrying,
+        };
+        self.unsaved_change = true;
+    }
+
+    /// The outcome of the last save attempt, or of the launch probe while
+    /// no write has run (autosave spec § 2.3).
+    pub fn autosave_state(&self) -> &crate::autosave::AutosaveState {
+        &self.autosave_state
+    }
+
+    /// Whether a change is missing from the session file: its write failed
+    /// or was skipped, and no write has succeeded since.
+    pub fn has_unsaved_change(&self) -> bool {
+        self.unsaved_change
+    }
+
+    /// Record a failed launch probe (autosave spec § 2.2). Applies only
+    /// while no write has run (`None`), so a probe never overwrites a real
+    /// write's outcome. It does not degrade durability: the first change
+    /// still attempts a real write, and its outcome replaces this one.
+    pub fn record_probe_failure(&mut self, error: &std::io::Error) {
+        if self.autosave_state != crate::autosave::AutosaveState::None {
+            return;
+        }
+        let Some(tarball) = self.tarball_path.as_deref() else {
+            return;
+        };
+        self.autosave_state = crate::autosave::AutosaveState::Failed {
+            path: crate::autosave::session_file_path(tarball)
+                .display()
+                .to_string(),
+            error: error.to_string(),
+            retrying: !crate::autosave::is_permanent(error),
+        };
     }
 
     /// Attempt to resume a previous refine session from the sidecar file
@@ -1111,8 +1179,11 @@ impl RefineSession {
         // The lock check after the replay (spec § 9.1).
         check_locks(&projected).map_err(RefineError::LocksContradicted)?;
 
-        // Single autosave to confirm restored state
+        // Single autosave to confirm restored state. Its outcome is the
+        // save state; a failure here leaves nothing unsaved, because the
+        // file still holds the session just resumed.
         session.try_autosave();
+        session.unsaved_change = false;
 
         Ok(Some(session))
     }

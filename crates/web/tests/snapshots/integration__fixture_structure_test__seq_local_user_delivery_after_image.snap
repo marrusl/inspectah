@@ -3,6 +3,9 @@ source: crates/web/tests/fixture_structure_test.rs
 expression: value
 ---
 {
+  "autosave": {
+    "state": "none"
+  },
   "baseline_summary": {
     "baseline_count": 0,
     "image_digest": "sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",

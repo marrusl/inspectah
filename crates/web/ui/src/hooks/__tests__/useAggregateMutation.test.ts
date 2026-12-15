@@ -6,6 +6,7 @@ import namesDifferJson from "../../__tests__/fixtures/system-tuning/kernel-argum
 
 const MOCK_AGGREGATE_VIEW: AggregateViewResponse = {
   generation: 1,
+  autosave: { state: "none" },
   can_undo: true,
   can_redo: false,
   containerfile_preview: "FROM ubi9\n",

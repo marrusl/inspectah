@@ -811,6 +811,9 @@ pub struct ViewResponse {
     pub containerfile_preview: String,
     pub stats: RefineStats,
     pub generation: u64,
+    /// The outcome of the session's last save, as of this view (autosave
+    /// spec § 2.3).
+    pub autosave: inspectah_refine::autosave::AutosaveState,
     pub repo_groups: Vec<RepoGroupInfo>,
     /// One entry per destination of `rpm.repo_files` and `rpm.gpg_keys`:
     /// who owns it and what the export does with it. A config row with

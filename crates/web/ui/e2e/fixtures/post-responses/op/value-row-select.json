@@ -1,5 +1,8 @@
 {
   "_status": 200,
+  "autosave": {
+    "state": "none"
+  },
   "baseline_summary": null,
   "config_files": [
     {

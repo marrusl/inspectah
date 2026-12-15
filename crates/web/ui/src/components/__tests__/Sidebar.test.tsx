@@ -118,6 +118,7 @@ const MOCK_VIEW_DATA: ViewResponse = {
   containerfile_preview: "",
   stats: MOCK_STATS,
   generation: 1,
+  autosave: { state: "none" },
   repo_groups: [],
   repo_owned: [],
   version_changes: [],

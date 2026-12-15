@@ -14,6 +14,7 @@ export function emptyView(overrides: Partial<ViewResponse> = {}): ViewResponse {
     containerfile_preview: "",
     stats: mockStats({ sections: [] }),
     generation: 1,
+    autosave: { state: "none" },
     repo_groups: [],
     repo_owned: [],
     version_changes: [],

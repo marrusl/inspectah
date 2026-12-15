@@ -3,6 +3,9 @@ source: crates/web/tests/contract_snapshots.rs
 expression: json
 ---
 {
+  "autosave": {
+    "state": "none"
+  },
   "baseline_summary": null,
   "config_files": [
     {

@@ -1291,10 +1291,24 @@ export interface PackageProvenance {
 }
 
 /**
+ * The outcome of the session's last save, as of the view that carries it
+ * (`inspectah_refine::autosave::AutosaveState`, autosave spec § 2.3):
+ * `none` before any write, `saved` after one that succeeded, `failed`
+ * after the launch probe or a write failed. `retrying` is false once no
+ * later save will run, true when the next change tries again.
+ */
+export type AutosaveState =
+  | { state: "none" }
+  | { state: "saved" }
+  | { state: "failed"; path: string; error: string; retrying: boolean };
+
+/**
  * View endpoint response: RefinedView's wire fields, listed by the server
  * with a `withheld` on each config row, and the decision lists beside them.
  */
 export interface ViewResponse extends RefinedView {
+  /** The session file's save state as of this view. */
+  autosave: AutosaveState;
   /**
    * On an `/api/op` response: the `warn` rows a repo cascade or a group
    * switch would have included and left unchanged, since a cascade never
@@ -2126,6 +2140,8 @@ export interface AggregateRepoFile {
 
 export interface AggregateViewResponse {
   generation: number;
+  /** The session file's save state as of this view. */
+  autosave: AutosaveState;
   can_undo: boolean;
   can_redo: boolean;
   containerfile_preview: string;

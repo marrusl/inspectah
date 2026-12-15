@@ -1,4 +1,7 @@
 {
+  "autosave": {
+    "state": "none"
+  },
   "can_redo": true,
   "can_undo": false,
   "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Not checked against a base image: the scan could not read one.\n\n# === Packages (2) ===\nRUN dnf install -y \\\n    bash \\\n    openssl \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Configuration Files ===\n# 2 config file(s) captured\n\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 2 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",

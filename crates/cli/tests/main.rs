@@ -37,6 +37,7 @@ mod machine_state_scan_test;
 mod not_carried_parity_test;
 mod owned_account_and_locale_test;
 mod read_only_directory_open_test;
+mod refine_autosave_test;
 mod refine_e2e_test;
 mod refine_shutdown_test;
 mod repo_ownership_test;

@@ -50,6 +50,9 @@ const FLEET: bool = true;
 #[serde(deny_unknown_fields)]
 pub struct AggregateViewResponse {
     pub generation: u64,
+    /// The outcome of the session's last save, as of this view (autosave
+    /// spec § 2.3).
+    pub autosave: inspectah_refine::autosave::AutosaveState,
     pub can_undo: bool,
     pub can_redo: bool,
     pub containerfile_preview: String,
@@ -864,6 +867,7 @@ fn build_aggregate_view_response(
 
     AggregateViewResponse {
         generation: session.generation(),
+        autosave: session.autosave_state().clone(),
         can_undo: session.can_undo(),
         can_redo: session.can_redo(),
         containerfile_preview: view.containerfile_preview.clone(),

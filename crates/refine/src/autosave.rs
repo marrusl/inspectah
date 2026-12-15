@@ -63,6 +63,48 @@ pub fn save_session(state: &SessionState, tarball: &Path) -> Result<(), std::io:
     Ok(())
 }
 
+/// The outcome of the session's last save attempt, or of the launch probe
+/// while no write has run (autosave spec § 2.3). The view responses carry
+/// it as `autosave`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum AutosaveState {
+    /// No write attempted yet, and the launch probe passed or did not run.
+    None,
+    /// The last write succeeded.
+    Saved,
+    /// The launch probe or the last write failed. `retrying` is false once
+    /// a permanent error stops every later save, true when the next change
+    /// tries again.
+    Failed {
+        path: String,
+        error: String,
+        retrying: bool,
+    },
+}
+
+/// Whether a save error is one no later save can get past: permission
+/// denied or a read-only filesystem.
+pub fn is_permanent(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+    )
+}
+
+/// Check that a session file could be written beside `tarball`, without
+/// writing it: create the temporary file `save_session` creates first, and
+/// drop it, which deletes it. Fails for the reasons a save would fail at
+/// that step (permission denied, a read-only filesystem, a missing
+/// directory), and leaves the directory as it was.
+pub fn probe_writable(tarball: &Path) -> Result<(), std::io::Error> {
+    let dest = session_file_path(tarball);
+    let parent = dest
+        .parent()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent dir"))?;
+    NamedTempFile::new_in(parent).map(drop)
+}
+
 /// Load session state from the sidecar file next to the tarball.
 ///
 /// Supports schema v2 (ops-only) and v3 (full timeline with view directives).

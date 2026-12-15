@@ -65,6 +65,7 @@ function makeView(
     containerfile_preview: "",
     stats: mockStats(),
     generation: 1,
+    autosave: { state: "none" },
     repo_groups: [],
     repo_owned: [],
     version_changes: [],

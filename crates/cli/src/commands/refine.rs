@@ -216,7 +216,7 @@ pub(crate) fn open_session(
 pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
     eprintln!("Loading snapshot...");
 
-    let session = match open_session(
+    let mut session = match open_session(
         &args.tarball,
         args.fresh,
         assume_yes,
@@ -228,6 +228,7 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
             return Ok(());
         }
     };
+    eprintln!("{}", launch_check(&mut session, &args.tarball));
 
     let state = Arc::new(inspectah_web::handlers::AppState {
         session: Arc::new(Mutex::new(session)),
@@ -256,16 +257,8 @@ pub fn run_refine(args: &RefineArgs, assume_yes: bool) -> anyhow::Result<()> {
 
         // Before teardown, so a second Ctrl-C after this line is known to
         // land in teardown.
-        match unexported_changes(&state.session).await {
-            ExitCheck::Clean => {}
-            ExitCheck::Dirty => eprintln!(
-                "Warning: unsaved changes. Use POST /api/tarball to export before stopping."
-            ),
-            ExitCheck::Unknown => eprintln!(
-                "Warning: a request still held the session after {}s, so unsaved changes \
-                 could not be checked.",
-                POST_SERVE_LOCK_WAIT.as_secs()
-            ),
+        if let Some(line) = exit_line(&exit_check(&state.session).await, &args.tarball) {
+            eprintln!("{line}");
         }
         Ok::<(), anyhow::Error>(())
     });
@@ -360,40 +353,123 @@ fn arm_force_quit() -> std::io::Result<()> {
     Ok(())
 }
 
-/// What shutdown could learn about changes not yet exported.
+/// The launch check (autosave spec § 2.2): whether refine can write the
+/// session file, said before the server starts, so an operator on a
+/// read-only copy hears it before making a decision.
+///
+/// A resumed session has already made its resume write, and its save state
+/// records how that went: a probe could pass where the real write failed,
+/// so it is reported as it is. A fresh session has made no write (`None`)
+/// and is probed: a failing probe records the failure, a passing one
+/// records nothing. Returns the line to print: the start line, or the
+/// fresh or resumed warning. Never reads input.
+pub(crate) fn launch_check(session: &mut RefineSession, tarball: &Path) -> String {
+    use inspectah_refine::autosave::{AutosaveState, probe_writable, session_file_path};
+
+    // Only a resume writes before the server starts.
+    let resumed = *session.autosave_state() != AutosaveState::None;
+    if !resumed && let Err(e) = probe_writable(tarball) {
+        session.record_probe_failure(&e);
+    }
+    match session.autosave_state() {
+        AutosaveState::None | AutosaveState::Saved => format!(
+            "Session saved to {} after each change.",
+            session_file_path(tarball).display()
+        ),
+        AutosaveState::Failed { path, error, .. } if resumed => format!(
+            "Warning: refine cannot write the session file {path}: {error}.\n\
+             The session you resumed is still in that file, but until refine can write\n\
+             it, new changes are lost when refine stops. To keep them, export before you\n\
+             stop refine, then run refine on the exported tarball in a directory you can\n\
+             write to."
+        ),
+        AutosaveState::Failed { path, error, .. } => format!(
+            "Warning: refine cannot write the session file {path}: {error}.\n\
+             Your changes will apply and Export will work, but until refine can write\n\
+             this file, your changes are lost when refine stops. To keep your work, stop\n\
+             refine now (Ctrl-C) and run it on a copy of the tarball in a directory you\n\
+             can write to."
+        ),
+    }
+}
+
+/// What shutdown could learn about the session file (autosave spec § 2.7).
+#[derive(Debug, PartialEq, Eq)]
 enum ExitCheck {
-    /// Nothing to export.
+    /// A change is missing from the session file: its write failed or was
+    /// skipped. Outranks the decisions matching the defaults, since the
+    /// file then still holds older decisions the next run would resume.
+    Unsaved { path: String, error: String },
+    /// Every change is saved, and the decisions differ from the defaults.
+    Saved,
+    /// Every change is saved, and the decisions are the defaults.
     Clean,
-    /// Changes the operator has not exported.
-    Dirty,
     /// A request still held the session after [`POST_SERVE_LOCK_WAIT`].
     Unknown,
 }
 
-/// Check the session for unexported changes, waiting at most
-/// [`POST_SERVE_LOCK_WAIT`] for its lock.
+/// What the session says about its file, read under one guard.
+fn session_exit_check(session: &RefineSession) -> ExitCheck {
+    use inspectah_refine::autosave::AutosaveState;
+
+    match session.autosave_state() {
+        // The flag is set only together with a failure, which stays
+        // recorded until a write succeeds and clears both.
+        AutosaveState::Failed { path, error, .. } if session.has_unsaved_change() => {
+            ExitCheck::Unsaved {
+                path: path.clone(),
+                error: error.clone(),
+            }
+        }
+        _ if session.is_dirty() => ExitCheck::Saved,
+        _ => ExitCheck::Clean,
+    }
+}
+
+/// Check the session file's state at shutdown, waiting at most
+/// [`POST_SERVE_LOCK_WAIT`] for the session lock.
 ///
 /// A handler cut off by the drain timeout keeps running and may hold the
 /// lock through a stalled autosave, so an unbounded `lock()` here could
-/// hang shutdown. Giving up costs only the unsaved-changes warning:
-/// autosave already ran for every completed mutation, and the in-flight
-/// one either finishes or is lost with the process either way. A poisoned
-/// lock is read anyway, since a panicked handler should not turn a clean
-/// stop into a panic.
-async fn unexported_changes(session: &Mutex<RefineSession>) -> ExitCheck {
+/// hang shutdown. Giving up costs only the stop line: autosave already ran
+/// for every completed mutation, and the in-flight one either finishes or
+/// is lost with the process either way. A poisoned lock is read anyway,
+/// since a panicked handler should not turn a clean stop into a panic.
+async fn exit_check(session: &Mutex<RefineSession>) -> ExitCheck {
     let deadline = tokio::time::Instant::now() + POST_SERVE_LOCK_WAIT;
     loop {
-        let dirty = match session.try_lock() {
-            Ok(guard) => Some(guard.is_dirty()),
-            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner().is_dirty()),
-            Err(TryLockError::WouldBlock) => None,
-        };
-        match dirty {
-            Some(true) => return ExitCheck::Dirty,
-            Some(false) => return ExitCheck::Clean,
-            None if tokio::time::Instant::now() >= deadline => return ExitCheck::Unknown,
-            None => tokio::time::sleep(LOCK_RETRY_INTERVAL).await,
+        match session.try_lock() {
+            Ok(guard) => return session_exit_check(&guard),
+            Err(TryLockError::Poisoned(poisoned)) => {
+                return session_exit_check(&poisoned.into_inner());
+            }
+            Err(TryLockError::WouldBlock) if tokio::time::Instant::now() >= deadline => {
+                return ExitCheck::Unknown;
+            }
+            Err(TryLockError::WouldBlock) => tokio::time::sleep(LOCK_RETRY_INTERVAL).await,
         }
+    }
+}
+
+/// The line shutdown prints for `check`, if any. None mentions export:
+/// refine does not record whether the operator exported.
+fn exit_line(check: &ExitCheck, tarball: &Path) -> Option<String> {
+    match check {
+        ExitCheck::Unsaved { path, error } => Some(format!(
+            "Warning: your latest changes were not saved to {path} ({error}). Running refine \
+             on this tarball again starts from the last session that was saved, if any."
+        )),
+        ExitCheck::Saved => Some(format!(
+            "Your changes are saved in {}. Run inspectah refine {} again to resume them.",
+            inspectah_refine::autosave::session_file_path(tarball).display(),
+            tarball.display()
+        )),
+        ExitCheck::Clean => None,
+        ExitCheck::Unknown => Some(format!(
+            "Warning: a request still held the session after {}s, so the save state \
+             could not be checked.",
+            POST_SERVE_LOCK_WAIT.as_secs()
+        )),
     }
 }
 
@@ -752,5 +828,254 @@ mod tests {
         let result = open_session(&tarball, true, false, &mut std::io::Cursor::new("")).unwrap();
         assert!(matches!(result, ResolveResult::Session(_)));
         assert!(!session_path.exists(), "--fresh must discard the sidecar");
+    }
+
+    // --- Launch check and stop lines (autosave spec § 2.2, § 2.7) ---
+
+    use inspectah_refine::autosave::AutosaveState;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Makes `dir` read-only until dropped. `None` when the process writes
+    /// into a 0555 directory anyway (root's access), where the case cannot
+    /// be tested.
+    struct ReadOnly(PathBuf);
+
+    impl ReadOnly {
+        fn new(dir: &Path) -> Option<Self> {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let guard = Self(dir.to_path_buf());
+            if std::fs::create_dir(dir.join("root-check")).is_ok() {
+                eprintln!("skipped: running with root's access, a 0555 directory is writable");
+                return None;
+            }
+            Some(guard)
+        }
+    }
+
+    impl Drop for ReadOnly {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    const CONFIG_ROW: &str = "/etc/httpd/conf/httpd.conf";
+
+    /// Excludes `CONFIG_ROW`: a change `is_dirty` counts.
+    fn exclude_config() -> inspectah_refine::types::RefinementOp {
+        use inspectah_refine::types::{ItemId, RefinementOp};
+        RefinementOp::SetInclude {
+            item_id: ItemId::Config {
+                path: CONFIG_ROW.into(),
+            },
+            include: false,
+            acknowledged: false,
+        }
+    }
+
+    /// A fresh autosaving session over a tarball with one included config
+    /// row, in a new directory.
+    fn fresh_config_session() -> (tempfile::TempDir, PathBuf, RefineSession) {
+        use inspectah_core::types::Disposition;
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("test.tar.gz");
+        let mut snap = redacted_snapshot();
+        snap.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![ConfigFileEntry {
+                path: CONFIG_ROW.into(),
+                kind: ConfigFileKind::RpmOwnedModified,
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+        });
+        write_snapshot_tarball(&tarball, &snap);
+        let mut session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
+        session.set_tarball_path(tarball.clone());
+        (dir, tarball, session)
+    }
+
+    const FRESH_WARNING: &str = "To keep your work, stop\nrefine now (Ctrl-C)";
+    const RESUMED_WARNING: &str = "The session you resumed is still in that file";
+
+    #[test]
+    fn launch_check_on_a_writable_fresh_session_prints_the_start_line() {
+        let (_dir, tarball, mut session) = fresh_config_session();
+        let line = launch_check(&mut session, &tarball);
+        let sidecar = inspectah_refine::autosave::session_file_path(&tarball);
+        assert_eq!(
+            line,
+            format!("Session saved to {} after each change.", sidecar.display())
+        );
+        assert_eq!(*session.autosave_state(), AutosaveState::None);
+        assert!(!sidecar.exists(), "the probe never writes the session file");
+    }
+
+    #[test]
+    fn launch_check_on_a_read_only_fresh_session_warns_and_records_it() {
+        let (dir, tarball, mut session) = fresh_config_session();
+        let Some(_ro) = ReadOnly::new(dir.path()) else {
+            return;
+        };
+        let line = launch_check(&mut session, &tarball);
+        let sidecar = inspectah_refine::autosave::session_file_path(&tarball);
+        assert!(
+            line.starts_with(&format!(
+                "Warning: refine cannot write the session file {}: ",
+                sidecar.display()
+            )),
+            "{line}"
+        );
+        assert!(line.contains(FRESH_WARNING), "{line}");
+        assert!(!line.contains("Session saved to"), "{line}");
+        assert!(
+            matches!(
+                session.autosave_state(),
+                AutosaveState::Failed {
+                    retrying: false,
+                    ..
+                }
+            ),
+            "{:?}",
+            session.autosave_state()
+        );
+    }
+
+    /// A resume whose write failed is reported as it is, even once the
+    /// directory is writable: a passing probe never clears a recorded
+    /// failure, so no probe runs.
+    #[test]
+    fn launch_check_reports_a_failed_resume_write_and_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("test.tar.gz");
+        write_units_tarball(&tarball);
+        write_sidecar_excluding_unit(&tarball, "Unit");
+        let mut session = {
+            let Some(_ro) = ReadOnly::new(dir.path()) else {
+                return;
+            };
+            match open_session(&tarball, false, true, &mut std::io::Cursor::new("")) {
+                Ok(ResolveResult::Session(s)) => *s,
+                _ => panic!("--yes resumes the saved session"),
+            }
+        };
+        let failure = session.autosave_state().clone();
+        assert!(
+            matches!(failure, AutosaveState::Failed { .. }),
+            "{failure:?}"
+        );
+
+        let line = launch_check(&mut session, &tarball);
+        assert!(line.contains(RESUMED_WARNING), "{line}");
+        assert!(!line.contains("Session saved to"), "{line}");
+        assert_eq!(*session.autosave_state(), failure);
+        assert!(
+            !session.has_unsaved_change(),
+            "the resume write never marks a change unsaved"
+        );
+        assert!(!matches!(
+            session_exit_check(&session),
+            ExitCheck::Unsaved { .. }
+        ));
+    }
+
+    #[test]
+    fn the_stop_line_follows_the_save_state() {
+        let (dir, tarball, mut session) = fresh_config_session();
+        let sidecar = inspectah_refine::autosave::session_file_path(&tarball);
+
+        // No change: nothing.
+        assert_eq!(session_exit_check(&session), ExitCheck::Clean);
+        assert_eq!(exit_line(&ExitCheck::Clean, &tarball), None);
+
+        // A saved change: the saved line.
+        session.apply(exclude_config()).unwrap();
+        let check = session_exit_check(&session);
+        assert_eq!(check, ExitCheck::Saved);
+        assert_eq!(
+            exit_line(&check, &tarball).unwrap(),
+            format!(
+                "Your changes are saved in {}. Run inspectah refine {} again to resume them.",
+                sidecar.display(),
+                tarball.display()
+            )
+        );
+
+        // An Undo back to the defaults whose write fails: the unsaved
+        // warning, and the file still holds the change.
+        let Some(_ro) = ReadOnly::new(dir.path()) else {
+            return;
+        };
+        session.undo().unwrap();
+        assert!(!session.is_dirty(), "back to the defaults");
+        let check = session_exit_check(&session);
+        let ExitCheck::Unsaved { path, .. } = &check else {
+            panic!("expected the unsaved warning, got {check:?}");
+        };
+        assert_eq!(*path, sidecar.display().to_string());
+        let line = exit_line(&check, &tarball).unwrap();
+        assert!(
+            line.starts_with(&format!(
+                "Warning: your latest changes were not saved to {} (",
+                sidecar.display()
+            )),
+            "{line}"
+        );
+        assert!(line.ends_with("starts from the last session that was saved, if any."));
+        assert!(
+            !line.contains("export") && !line.contains("/api/tarball"),
+            "{line}"
+        );
+        let saved = inspectah_refine::autosave::load_session(&tarball)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (saved.timeline.len(), saved.cursor),
+            (1, 1),
+            "the older timeline"
+        );
+    }
+
+    #[test]
+    fn a_failed_reset_back_to_the_defaults_is_unsaved() {
+        let (dir, tarball, mut session) = fresh_config_session();
+        session.apply(exclude_config()).unwrap();
+        let Some(_ro) = ReadOnly::new(dir.path()) else {
+            return;
+        };
+        session.reset().unwrap();
+        assert!(!session.is_dirty());
+        assert!(matches!(
+            session_exit_check(&session),
+            ExitCheck::Unsaved { .. }
+        ));
+        let saved = inspectah_refine::autosave::load_session(&tarball)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (saved.timeline.len(), saved.cursor),
+            (1, 1),
+            "the older timeline"
+        );
+    }
+
+    #[test]
+    fn a_held_lock_gives_the_could_not_be_checked_line() {
+        let (_dir, tarball, session) = fresh_config_session();
+        let session = Mutex::new(session);
+        let _held = session.lock().unwrap();
+        let check = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(exit_check(&session));
+        assert_eq!(check, ExitCheck::Unknown);
+        assert_eq!(
+            exit_line(&check, &tarball).unwrap(),
+            format!(
+                "Warning: a request still held the session after {}s, so the save state \
+                 could not be checked.",
+                POST_SERVE_LOCK_WAIT.as_secs()
+            )
+        );
     }
 }

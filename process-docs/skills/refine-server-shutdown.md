@@ -44,9 +44,11 @@ no drain, and the next one exits 130 without ever draining.
 When the drain times out, the connection tasks keep running. A mutation
 handler holds the session `Mutex` through its autosave, which hashes the
 tarball and writes the sidecar, so a stalled read can hold the lock for
-good. Post-serve code must not call `lock()` on it: `unexported_changes`
-retries `try_lock` for at most `POST_SERVE_LOCK_WAIT` and otherwise skips
-the unsaved-changes warning, which is all it loses.
+good. Post-serve code must not call `lock()` on it: `exit_check`
+retries `try_lock` for at most `POST_SERVE_LOCK_WAIT` and otherwise prints
+that the save state could not be checked, which is all it loses. It reads
+the unsaved-change flag, the save failure and `is_dirty()` under one guard,
+so the stop line cannot mix two moments of the session.
 
 ## Dropping the runtime waits on blocking tasks
 

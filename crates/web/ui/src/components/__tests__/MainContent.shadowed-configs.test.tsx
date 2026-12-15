@@ -36,6 +36,7 @@ function view(overrides: Partial<ViewResponse> = {}): ViewResponse {
     containerfile_preview: "",
     stats: mockStats(),
     generation: 0,
+    autosave: { state: "none" },
     repo_groups: [],
     repo_owned: [],
     version_changes: [],

@@ -95,6 +95,7 @@ const mockView: ViewResponse = {
     baseline_available: true,
   },
   generation: 1,
+  autosave: { state: "none" },
   repo_groups: [
     {
       section_id: "appstream",

@@ -8424,3 +8424,90 @@ async fn acknowledgement_request_table_upload_and_removal() {
     );
     assert_eq!(ops_len(&api).await, 0, "removal: nothing recorded");
 }
+
+// --- The save state on both views (autosave spec § 2.3) ---
+
+/// An autosaving session over `snap`, with the tarball written into `tmp`.
+fn autosaving_app(
+    tmp: &tempfile::TempDir,
+    snap: InspectionSnapshot,
+) -> (axum::Router, Arc<AppState>) {
+    let tarball = tmp.path().join("scan.tar.gz");
+    write_scan_tarball(&tarball, &snap);
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new_with_tarball(snap, tarball))),
+    });
+    (app(state.clone()), state)
+}
+
+fn record_permanent_probe_failure(state: &AppState) {
+    state
+        .session
+        .lock()
+        .unwrap()
+        .record_probe_failure(&std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+}
+
+/// The single-host view says `none` before any change, carries a probe
+/// failure before any change, and an op's response carries the state its
+/// own write produced.
+#[tokio::test]
+async fn the_single_host_view_carries_the_save_state() {
+    let tmp = tempfile::tempdir().unwrap();
+    let snap = test_state().session.lock().unwrap().snapshot().clone();
+    let (app, state) = autosaving_app(&tmp, snap);
+
+    let (_, view) = get_json(&app, "/api/view").await;
+    assert_eq!(view["autosave"], serde_json::json!({ "state": "none" }));
+
+    record_permanent_probe_failure(&state);
+    let (_, view) = get_json(&app, "/api/view").await;
+    assert_eq!(view["autosave"]["state"], "failed");
+    assert_eq!(view["autosave"]["retrying"], false);
+    assert!(
+        view["autosave"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with(".inspectah-session-scan.json"),
+        "{view}"
+    );
+
+    let (status, op) = post_json(
+        &app,
+        "/api/op",
+        serde_json::json!({
+            "kind": "Op",
+            "op": "SetInclude",
+            "target": {
+                "item_id": { "kind": "Config", "key": { "path": "/etc/httpd/conf/httpd.conf" } },
+                "include": false
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{op}");
+    assert_eq!(op["autosave"], serde_json::json!({ "state": "saved" }));
+    let (_, view) = get_json(&app, "/api/view").await;
+    assert_eq!(view["autosave"], serde_json::json!({ "state": "saved" }));
+}
+
+/// The fleet's aggregate view carries the same state.
+#[tokio::test]
+async fn the_aggregate_view_carries_the_save_state() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, state) = autosaving_app(&tmp, language_variant_snapshot());
+
+    let (status, view) = get_json(&app, "/api/aggregate/view").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["autosave"], serde_json::json!({ "state": "none" }));
+
+    record_permanent_probe_failure(&state);
+    let (_, view) = get_json(&app, "/api/aggregate/view").await;
+    assert_eq!(view["autosave"]["state"], "failed");
+
+    let (status, op) = post_json(&app, "/api/op", webapp_include(true)).await;
+    assert_eq!(status, StatusCode::OK, "{op}");
+    assert_eq!(op["autosave"], serde_json::json!({ "state": "saved" }));
+    let (_, view) = get_json(&app, "/api/aggregate/view").await;
+    assert_eq!(view["autosave"], serde_json::json!({ "state": "saved" }));
+}

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 /// Exit code the second Ctrl-C promises: 128 + SIGINT.
 const FORCE_QUIT_EXIT_CODE: i32 = 130;
 /// Upper bound for the server to load the fixture and print its address.
-const STARTUP_BOUND: Duration = Duration::from_secs(30);
+pub(crate) const STARTUP_BOUND: Duration = Duration::from_secs(30);
 /// Upper bound for the server to report a signal it has received.
 const DIAGNOSTIC_BOUND: Duration = Duration::from_secs(5);
 /// Upper bound for the first Ctrl-C: the server's 5 s drain plus slack.
@@ -46,7 +46,7 @@ const LOCK_NOT_CHECKED: &str = "could not be checked";
 
 /// The server under test: killed and reaped on drop if a test fails
 /// before it exits, with its stderr lines arriving on a channel.
-struct Server {
+pub(crate) struct Server {
     child: Child,
     stderr: Receiver<String>,
 }
@@ -61,12 +61,24 @@ impl Drop for Server {
 impl Server {
     /// Wait up to `bound` for a stderr line containing `needle`.
     fn wait_for_line(&self, needle: &str, bound: Duration) -> String {
+        self.lines_through(needle, bound)
+            .pop()
+            .expect("the matching line")
+    }
+
+    /// Every stderr line up to and including the first one containing
+    /// `needle`, waiting up to `bound` for it.
+    pub(crate) fn lines_through(&self, needle: &str, bound: Duration) -> Vec<String> {
         let deadline = Instant::now() + bound;
+        let mut lines = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.stderr.recv_timeout(left) {
-                Ok(line) if line.contains(needle) => return line,
-                Ok(_) => {}
+                Ok(line) if line.contains(needle) => {
+                    lines.push(line);
+                    return lines;
+                }
+                Ok(line) => lines.push(line),
                 Err(RecvTimeoutError::Timeout) => {
                     panic!("no stderr line containing {needle:?} within {bound:?}")
                 }
@@ -97,16 +109,35 @@ impl Server {
     }
 }
 
-/// Start `inspectah refine` on a copy of the e2e fixture and return the
-/// server, its port read from the startup banner, and the tarball path.
-fn start_server(dir: &Path) -> (Server, u16, PathBuf) {
+/// Copy the e2e fixture into `dir` as `scan.tar.gz` and return its path.
+pub(crate) fn copy_fixture(dir: &Path) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/e2e-fixture.tar.gz");
     let tarball = dir.join("scan.tar.gz");
     std::fs::copy(&fixture, &tarball).expect("copy fixture tarball");
+    tarball
+}
 
+/// Start `inspectah refine` on a copy of the e2e fixture and return the
+/// server, its port read from the startup banner, and the tarball path.
+fn start_server(dir: &Path) -> (Server, u16, PathBuf) {
+    let tarball = copy_fixture(dir);
+    let server = spawn_refine(&tarball, &["--fresh"]);
+    let banner = server.wait_for_line("http://127.0.0.1:", STARTUP_BOUND);
+    let port = banner
+        .split("http://127.0.0.1:")
+        .nth(1)
+        .and_then(|rest| rest.trim().parse::<u16>().ok())
+        .unwrap_or_else(|| panic!("no port in banner {banner:?}"));
+    (server, port, tarball)
+}
+
+/// Spawn `inspectah -y refine` on `tarball` with `extra` arguments, on an
+/// ephemeral port, with no browser and stdin closed.
+pub(crate) fn spawn_refine(tarball: &Path, extra: &[&str]) -> Server {
     let mut child = Command::new(assert_cmd::cargo::cargo_bin("inspectah"))
-        .args(["-y", "refine", "--port", "0", "--open", "false", "--fresh"])
-        .arg(&tarball)
+        .args(["-y", "refine", "--port", "0", "--open", "false"])
+        .args(extra)
+        .arg(tarball)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -128,14 +159,7 @@ fn start_server(dir: &Path) -> (Server, u16, PathBuf) {
             let _ = lines_tx.send(line);
         }
     });
-
-    let banner = server.wait_for_line("http://127.0.0.1:", STARTUP_BOUND);
-    let port = banner
-        .split("http://127.0.0.1:")
-        .nth(1)
-        .and_then(|rest| rest.trim().parse::<u16>().ok())
-        .unwrap_or_else(|| panic!("no port in banner {banner:?}"));
-    (server, port, tarball)
+    server
 }
 
 /// Open a connection holding a request hyper treats as in flight.
