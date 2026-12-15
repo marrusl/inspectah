@@ -337,8 +337,12 @@ describe("System accounts with differing ids", () => {
     expect(link).toHaveAccessibleName("Users & Groups");
     expect(link.querySelector(".pf-v6-c-badge")).toBeNull();
     await userEvent.click(link);
+    // Under the section's own h2 heading, the account list is an h3.
     expect(
-      await screen.findByRole("heading", { name: "System accounts with differing ids" }),
+      await screen.findByRole("heading", {
+        level: 3,
+        name: "System accounts with differing ids",
+      }),
     ).toBeInTheDocument();
     unmount();
 

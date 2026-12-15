@@ -31,7 +31,7 @@ export function FleetAccounts({ accounts }: { accounts: readonly FleetAccount[] 
   if (accounts.length === 0) return null;
   return (
     <section className="aggregate-fleet-accounts" data-testid="fleet-accounts">
-      <h2 className="aggregate-fleet-accounts__heading">{FLEET_ACCOUNTS_HEADING}</h2>
+      <h3 className="aggregate-fleet-accounts__heading">{FLEET_ACCOUNTS_HEADING}</h3>
       <ul className="aggregate-fleet-accounts__list">
         {accounts.map((account) => (
           <li

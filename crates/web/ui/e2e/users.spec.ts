@@ -271,7 +271,7 @@ test.describe("Users & Groups, fleet", () => {
     await sidebar.getByRole("link", { name: /^Users & Groups/ }).click();
     const accounts = page.getByTestId("fleet-accounts");
     await expect(
-      accounts.getByRole("heading", { name: "System accounts with differing ids" }),
+      accounts.getByRole("heading", { level: 3, name: "System accounts with differing ids" }),
     ).toBeVisible();
     const account = accounts.getByTestId("fleet-account");
     await expect(account).toHaveCount(1);
