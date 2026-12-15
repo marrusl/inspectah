@@ -23,6 +23,7 @@ import {
 } from "@patternfly/react-icons";
 import type { RefineStats, SectionStats } from "../api/types";
 import { usePendingGuard } from "../hooks/usePendingGuard";
+import { AutosaveStatus } from "./AutosaveStatus";
 
 function ThemeToggle() {
   const [dark, setDark] = useState(() =>
@@ -226,6 +227,7 @@ export function StatsBar({
             )}
           </ToolbarGroup>
           <ToolbarGroup align={{ default: "alignEnd" }}>
+            <AutosaveStatus />
             <ToolbarItem>
               <Button
                 variant="plain"

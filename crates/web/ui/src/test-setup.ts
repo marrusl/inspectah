@@ -1,11 +1,18 @@
 import "@testing-library/jest-dom";
 import { beforeEach } from "vitest";
+import { resetAutosaveState } from "./api/autosaveState";
 
 // The apps open the section the URL's hash names and record every section
 // change in it. jsdom keeps one URL per test file, so each test starts from
 // a URL with no hash, as a fresh page load would.
 beforeEach(() => {
   window.history.replaceState(null, "", "/");
+});
+
+// The page's save state lives in a module, which a page load starts empty.
+// Each test starts the same way.
+beforeEach(() => {
+  resetAutosaveState();
 });
 
 // Mock window.matchMedia for jsdom (used by ContainerfilePanel auto-collapse)

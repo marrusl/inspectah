@@ -2016,3 +2016,10 @@ body,
   padding-left: 0;
   list-style: none;
 }
+
+/* The save alert's title is its disclosure button (autosave spec § 4):
+   it reads as the alert's title, not as a separate control. */
+.inspectah-autosave-alert__toggle {
+  font: inherit;
+  color: inherit;
+}

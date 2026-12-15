@@ -53,6 +53,7 @@ import {
 import { WarnConfirmDialog } from "./WarnConfirmDialog";
 import { leftUnchangedMessage, leftUnchangedRefusal } from "./MainContent";
 import { OpFailureAlert, useOpFailure } from "./OpFailureAlert";
+import { AutosaveAlert, AutosaveAnnouncer, useAutosaveAlert } from "./AutosaveAlert";
 import { FleetAccounts } from "./aggregate/FleetAccounts";
 import {
   AggregateSidebar,
@@ -357,6 +358,12 @@ export function AggregateApp({
   // loaded, so it cannot carry this.
   const opFailure = useOpFailure();
   const reportOpFailure = opFailure.report;
+  // The session file's save state from each view, and whether the
+  // operator collapsed the failure on screen.
+  const autosaveAlert = useAutosaveAlert();
+  // The main content container: where focus goes when the save alert
+  // leaves while its button has focus.
+  const mainContentRef = useRef<HTMLDivElement>(null);
   // The mutation hook's view refresh, set once the hook below is called:
   // a refused repo op's recovery fetch goes through it, so a failure shows
   // as a failed refresh with Retry, as one after an applied op does.
@@ -1015,7 +1022,13 @@ export function AggregateApp({
                 <div
                   className="inspectah-layout__main aggregate-content"
                   data-testid="aggregate-content"
+                  ref={mainContentRef}
+                  tabIndex={-1}
                 >
+                  <AutosaveAlert
+                    alert={autosaveAlert}
+                    focusTargetRef={mainContentRef}
+                  />
                   {/* The section's name for screen readers, and focus's
                       landing when no row can take it. Visually hidden; the
                       content area shows the focus (aggregate.css). */}
@@ -1223,6 +1236,7 @@ export function AggregateApp({
             );
           }}
         </AppShell>
+        <AutosaveAnnouncer announcement={autosaveAlert.announcement} />
         {toasts.length > 0 && (
           <AlertGroup isToast isLiveRegion data-testid="aggregate-toasts">
             {toasts.map((toast) => (

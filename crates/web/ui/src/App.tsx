@@ -26,6 +26,11 @@ import { initialSectionFromHash, useSectionHistory } from "./hooks/useSectionHis
 import { isModalOpen, useModalFocusFallback } from "./hooks/useModalFocusFallback";
 import { useMutation } from "./hooks/useMutation";
 import { OpFailureAlert, useOpFailure } from "./components/OpFailureAlert";
+import {
+  AutosaveAlert,
+  AutosaveAnnouncer,
+  useAutosaveAlert,
+} from "./components/AutosaveAlert";
 import type { MutationKind } from "./hooks/useMutation";
 import { usePendingGuard } from "./hooks/usePendingGuard";
 import { useRpmUpload } from "./hooks/useRpmUpload";
@@ -387,6 +392,9 @@ function SingleHostApp({
   // reported here.
   const opFailure = useOpFailure();
   const reportOpFailure = opFailure.report;
+  // The session file's save state from each view, and whether the
+  // operator collapsed the failure on screen.
+  const autosaveAlert = useAutosaveAlert();
 
   const onMutationError = useCallback(
     (err: Error) => {
@@ -1003,6 +1011,7 @@ function SingleHostApp({
               ref={mainContentRef}
               tabIndex={-1}
             >
+              <AutosaveAlert alert={autosaveAlert} focusTargetRef={mainContentRef} />
               <OpFailureAlert
                 failure={opFailure.failure}
                 onDismiss={opFailure.dismiss}
@@ -1060,6 +1069,7 @@ function SingleHostApp({
           </>
         )}
       </AppShell>
+      <AutosaveAnnouncer announcement={autosaveAlert.announcement} />
 
       <RpmUploadModal
         isOpen={uploadTarget !== null}

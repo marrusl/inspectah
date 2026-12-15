@@ -13,6 +13,7 @@ import type {
 } from "./types";
 import { ApiError } from "./types";
 import { sendChange } from "./changeGate";
+import { recordView } from "./autosaveState";
 import { parseExportWarnings } from "./exportWarnings";
 import type { ExportWarning } from "./exportWarnings";
 
@@ -42,6 +43,20 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** GET a view, recording its save state (`autosaveState`). */
+async function getView(url: string): Promise<ViewResponse> {
+  const view = await getJson<ViewResponse>(url);
+  recordView(view);
+  return view;
+}
+
+/** POST a change that answers with a view, recording its save state. */
+async function postView(url: string, body: unknown): Promise<ViewResponse> {
+  const view = await postJson<ViewResponse>(url, body);
+  recordView(view);
+  return view;
+}
+
 // --- Read endpoints ---
 
 export function fetchHealth(): Promise<HealthResponse> {
@@ -63,7 +78,7 @@ export function serverAnswers(signal: AbortSignal): Promise<boolean> {
 }
 
 export function fetchView(): Promise<ViewResponse> {
-  return getJson("/api/view");
+  return getView("/api/view");
 }
 
 export function fetchSections(): Promise<ReferenceSection[]> {
@@ -93,7 +108,7 @@ export function batchToggleGroup(
   groupSlug: string,
   include: boolean,
 ): Promise<ViewResponse> {
-  return postJson(`/api/batch-toggle/${groupSlug}`, { include });
+  return postView(`/api/batch-toggle/${groupSlug}`, { include });
 }
 
 // --- Mutation endpoints ---
@@ -101,7 +116,7 @@ export function batchToggleGroup(
 export function applyTimelineEntry(
   entry: TimelineEntry,
 ): Promise<ViewResponse> {
-  return postJson("/api/op", entry);
+  return postView("/api/op", entry);
 }
 
 /** Convenience wrapper: wraps a RefinementOp as a TimelineEntry and sends it. */
@@ -145,15 +160,15 @@ export function includeRepo(sectionId: string): Promise<ViewResponse> {
 }
 
 export function undo(): Promise<ViewResponse> {
-  return postJson("/api/undo", {});
+  return postView("/api/undo", {});
 }
 
 export function redo(): Promise<ViewResponse> {
-  return postJson("/api/redo", {});
+  return postView("/api/redo", {});
 }
 
 export function resetDefaults(): Promise<ViewResponse> {
-  return postJson("/api/reset", {});
+  return postView("/api/reset", {});
 }
 
 export async function markViewed(id: string): Promise<void> {
@@ -286,7 +301,7 @@ export async function exportTarball(
 export function setLocalUserDelivery(
   delivery: LocalUserDelivery,
 ): Promise<ViewResponse> {
-  return postJson("/api/local-user-delivery", { delivery });
+  return postView("/api/local-user-delivery", { delivery });
 }
 
 export function setUserPassword(
@@ -294,7 +309,7 @@ export function setUserPassword(
   choice: "none" | "preserve" | "new",
   hash?: string,
 ): Promise<ViewResponse> {
-  return postJson("/api/user-password", { username, choice, hash });
+  return postView("/api/user-password", { username, choice, hash });
 }
 
 export function fetchUserPreview(reveal = false): Promise<UserPreviewResponse> {
@@ -315,7 +330,7 @@ export function setPackagePin(
   version: string,
   pinned: boolean,
 ): Promise<ViewResponse> {
-  return postJson("/api/set-package-pin", {
+  return postView("/api/set-package-pin", {
     ecosystem,
     env_path: envPath,
     package: pkg,
@@ -329,7 +344,7 @@ export function setBulkPackagePin(
   envPath: string,
   pinned: boolean,
 ): Promise<ViewResponse> {
-  return postJson("/api/set-bulk-package-pin", {
+  return postView("/api/set-bulk-package-pin", {
     ecosystem,
     env_path: envPath,
     pinned,

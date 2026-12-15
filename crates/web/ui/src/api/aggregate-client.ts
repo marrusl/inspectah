@@ -5,6 +5,7 @@ import type {
 } from "./types";
 import { ApiError } from "./types";
 import { sendChange } from "./changeGate";
+import { recordView } from "./autosaveState";
 
 // --- Internal helpers ---
 
@@ -31,8 +32,11 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 // --- Aggregate endpoints ---
 
-export function fetchAggregateView(): Promise<AggregateViewResponse> {
-  return getJson("/api/aggregate/view");
+/** The fleet's view, recording its save state (`autosaveState`). */
+export async function fetchAggregateView(): Promise<AggregateViewResponse> {
+  const view = await getJson<AggregateViewResponse>("/api/aggregate/view");
+  recordView(view);
+  return view;
 }
 
 export function fetchAggregateDiff(
