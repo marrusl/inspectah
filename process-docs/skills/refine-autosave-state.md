@@ -1,0 +1,39 @@
+# Refine's save state
+
+Refine writes the session file after every change that moves the
+timeline. Whether that write worked is `RefineSession::autosave_state`
+(`none`, `saved`, or `failed` with the sidecar path, the error and
+`retrying`), sent as `autosave` on every single-host view and on
+`/api/aggregate/view`. Beside it the session keeps `has_unsaved_change`,
+which only the stop line reads.
+
+## Rules that are easy to break
+
+- **Every exit of `try_autosave` records.** A write sets the state,
+  success or failure; a save skipped because durability is degraded
+  leaves the failure and marks the change unsaved. A refused or no-op
+  request never reaches `try_autosave`, so it leaves both alone. A new
+  mutation that moves the timeline calls `try_autosave` like the others.
+- **The resume write never marks a change unsaved.** `resume_from`
+  clears the flag after its write: the file still holds the session just
+  resumed.
+- **The launch probe runs only while the state is `none`.** A resumed
+  session already made a real write, and a passing probe can hide a
+  failure that write hit (`launch_check` in
+  `crates/cli/src/commands/refine.rs`). The probe never degrades
+  durability, so the first change still tries a real write.
+- **The page records from the client, not from components.** Every
+  function in `crates/web/ui/src/api/client.ts` that returns a view goes
+  through `getView` or `postView`, and `fetchAggregateView` records too,
+  into `api/autosaveState.ts`. A new view-returning endpoint uses those
+  helpers, or the page misses a failure its response reports. The module
+  keeps the highest generation it has seen and ignores a failed request,
+  so a network error never reads as a failed save.
+- **Vitest starts each test with an empty save state** (`test-setup.ts`
+  calls `resetAutosaveState`), as a page load does.
+
+## Related
+
+- `process-docs/specs/implemented/2026-12-14-refine-autosave.md`
+- [refine-server-shutdown](refine-server-shutdown.md): the stop line is
+  read under the bounded lock wait.
