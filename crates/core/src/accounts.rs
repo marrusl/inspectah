@@ -302,6 +302,16 @@ impl<'a> HostAccounts<'a> {
         })
     }
 
+    /// The `/usr/lib/sysusers.d` file that declares user `name`, for an
+    /// account the host's own account files hold. Asks NSS nothing.
+    pub fn local_user_declaration(&self, name: &AccountName) -> Option<String> {
+        declaration(
+            &self.user_declarations,
+            source_of(&self.local_users, name),
+            name,
+        )
+    }
+
     /// What the host holds for group `name`.
     pub fn group(&self, name: &AccountName) -> GroupLookup {
         let Some(entry) = self.entry_for_name(&self.groups, name) else {

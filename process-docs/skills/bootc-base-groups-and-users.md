@@ -132,9 +132,21 @@ export declares it (`Declare`).
 account the base holds, or the plan declares, with `baseline.accounts`
 (`logins` gives the base's shell and home, `members` its supplementary
 groups). Shells and homes are compared after spelling `/bin`, `/sbin`,
-`/lib` and `/lib64` under `/usr`: RHEL 9 and 10 merge them, and on a RHEL 9
-host 15 of 19 shell differences were `/sbin/nologin` against
-`/usr/sbin/nologin` (2026-12-07). A different shell or home, or added
+`/lib` and `/lib64` under `/usr` and dropping a trailing `/`: RHEL 9 and 10
+merge them, and on a RHEL 9 host 15 of 19 shell differences were
+`/sbin/nologin` against `/usr/sbin/nologin` (2026-12-07); a RHEL 10.2 host
+has sssd's home as `/run/sssd/` where the base has `/run/sssd`.
+
+A base account that a package in the image declares in
+`/usr/lib/sysusers.d` is the package's and is not compared, even though the
+base holds it: its values follow the package version, not an
+administrator. On RHEL 10.2, openssh-server gives `sshd` the home
+`/usr/share/empty.sshd` while the base's `/usr/lib/passwd` says
+`/var/empty/sshd`, so comparing it wrote a `usermod` on every export. The
+collector records the declaring file on `SystemUser::declared_by`, since
+`ownership.users` holds only accounts a carried path names; the ownership
+plan lists such an account in `package_accounts`, and the audit report says
+it was not compared. A different shell or home, or added
 supplementary groups, becomes one `RUN usermod -s .. -d .. -a -G ..` per
 user at the end of the Users and Groups section, after the packages.
 

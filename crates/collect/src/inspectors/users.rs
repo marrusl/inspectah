@@ -148,6 +148,11 @@ impl Inspector for UsersGroupsInspector {
                     reason: format!("cannot read /etc/passwd: {e}"),
                 })?;
         parse_passwd(&passwd_text, &mut section, &mut non_system_users);
+        // A system account a package declares is the package's: the
+        // renderer compares none of its values with the base's.
+        for user in &mut section.system_users {
+            user.declared_by = ctx.accounts.local_user_declaration(&user.name);
+        }
 
         // Classify users and set defaults.
         for user in &mut section.users {
@@ -308,6 +313,7 @@ fn parse_passwd(
                     shell: parts[6].to_string(),
                     home: parts[5].to_string(),
                     password_set: false,
+                    declared_by: None,
                 });
             }
             continue;

@@ -541,6 +541,27 @@ pub fn account_creator(
     let Some(file) = declaration else {
         return AccountCreator::Unknown;
     };
+    sysusers_creator(snap, file)
+}
+
+/// What creates base user `name`, which the base holds and the scan may
+/// not have recorded under ownership: [`account_creator`], or the
+/// sysusers.d file the users section says declares it.
+fn base_user_creator(snap: &InspectionSnapshot, name: &AccountName) -> AccountCreator {
+    match account_creator(snap, name, Namespace::User) {
+        AccountCreator::Unknown => snap
+            .users_groups
+            .iter()
+            .flat_map(|ug| &ug.system_users)
+            .find(|u| &u.name == name)
+            .and_then(|u| u.declared_by.as_deref())
+            .map_or(AccountCreator::Unknown, |file| sysusers_creator(snap, file)),
+        known => known,
+    }
+}
+
+/// The package that ships sysusers.d file `file`, by `rpm.file_ownership`.
+fn sysusers_creator(snap: &InspectionSnapshot, file: &str) -> AccountCreator {
     let path = format!("{PACKAGE_SYSUSERS_DIR}/{file}");
     snap.rpm
         .iter()
@@ -2406,6 +2427,19 @@ impl<'a> Resolver<'a> {
             let package = match creator {
                 Some(AccountPlan::PackageCreates { package, .. }) => Some((package, true)),
                 Some(AccountPlan::CreatorNotInImage { package }) => Some((package, false)),
+                // A base user a package in the image declares is that
+                // package's too: a value it differs in is the package
+                // version's, not an administrator's.
+                Some(AccountPlan::InBase) if namespace == Namespace::User => {
+                    match base_user_creator(snap, name) {
+                        AccountCreator::PackageSysusers { package, .. }
+                            if self.reaches_image(&package) =>
+                        {
+                            Some((package, true))
+                        }
+                        _ => None,
+                    }
+                }
                 _ => None,
             };
             if let Some((package, in_image)) = package {

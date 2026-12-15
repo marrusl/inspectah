@@ -728,6 +728,8 @@ fn base_account_edits_copy_the_passwd_entry_and_ignore_the_usr_merge() {
     for (host_bin, edited) in [
         ("bin:x:1:1:bin:/bin:/bin/bash", true),
         ("bin:x:1:1:bin:/usr/bin:/usr/sbin/nologin", false),
+        // A trailing slash names the same directory.
+        ("bin:x:1:1:bin:/bin/:/sbin/nologin", false),
     ] {
         let passwd = PASSWD.replace("bin:x:1:1:bin:/bin:/sbin/nologin", host_bin);
         let exec = host()
@@ -778,4 +780,100 @@ fn fleet_reports_system_accounts_not_compared() {
         1,
         "{audit}"
     );
+}
+
+/// The sysusers.d file `openssh-server` ships on the host, which declares
+/// `sshd` with the home openssh uses on RHEL 10.
+const SYSUSERS_SSHD: &str = "u sshd 74 \"Privilege-separated SSH\" /usr/share/empty.sshd -\n";
+/// The host's `sshd`, as openssh on RHEL 10 creates it.
+const SSHD_LINE: &str =
+    "sshd:x:74:74:Privilege-separated SSH:/usr/share/empty.sshd:/usr/sbin/nologin\n";
+
+/// A base account a package creates is the package's, as an account the
+/// base lacks is: the base holds `sshd` with an older home, the host's
+/// `openssh-server` declares it with another, and no line edits it while
+/// the image has that package. The audit report says it was not
+/// compared. With the package not in the image, the host's home is
+/// carried as any base account's change is. `bin`, which no package
+/// declares, keeps its edit either way.
+#[test]
+fn base_account_a_package_in_the_image_creates_is_not_compared() {
+    let passwd = format!(
+        "{}{SSHD_LINE}",
+        PASSWD.replace(
+            "bin:x:1:1:bin:/bin:/sbin/nologin",
+            "bin:x:1:1:bin:/bin:/bin/bash"
+        )
+    );
+    let group = format!("{GROUP}sshd:x:74:\n");
+    let exec = host()
+        .with_file("/etc/passwd", &passwd)
+        .with_file("/etc/group", &group)
+        .with_command("getent passwd", ok(&passwd))
+        .with_command("getent group", ok(&group))
+        .with_dir("/usr/lib/sysusers.d", vec!["openssh-server.conf"])
+        .with_file("/usr/lib/sysusers.d/openssh-server.conf", SYSUSERS_SSHD);
+    for package_in_base in [true, false] {
+        let mut snap = scan_with(
+            &exec,
+            UserGroupOptions::default(),
+            LocalUserDelivery::Provisioning,
+        );
+        let sshd = snap
+            .users_groups
+            .as_ref()
+            .and_then(|ug| ug.system_users.iter().find(|u| u.name.as_str() == "sshd"))
+            .expect("sshd is a system user");
+        assert_eq!(sshd.declared_by.as_deref(), Some("openssh-server.conf"));
+        snap.rpm = Some(RpmSection {
+            file_ownership: vec![FileOwnershipEntry {
+                package_name: "openssh-server".into(),
+                paths: vec!["/usr/lib/sysusers.d/openssh-server.conf".into()],
+            }],
+            ..Default::default()
+        });
+        let base = snap.baseline.as_mut().expect("base facts");
+        base.accounts.users.insert(name("sshd"), 74);
+        base.accounts.groups.insert(name("sshd"), 74);
+        base.accounts.logins.insert(
+            name("sshd"),
+            BaseLogin {
+                shell: "/usr/sbin/nologin".into(),
+                home: "/var/empty/sshd".into(),
+            },
+        );
+        if package_in_base {
+            base.packages.insert(
+                "openssh-server.x86_64".into(),
+                BaselinePackageEntry {
+                    name: "openssh-server".into(),
+                    epoch: None,
+                    version: "9.9p1".into(),
+                    release: "1.el10".into(),
+                    arch: "x86_64".into(),
+                },
+            );
+        }
+        let cf = containerfile(&snap);
+        assert!(cf.contains("RUN usermod -s '/bin/bash' bin"), "{cf}");
+        let edited = cf.contains("RUN usermod -d '/usr/share/empty.sshd' sshd");
+        assert_eq!(
+            edited, !package_in_base,
+            "package in base {package_in_base}: {cf}"
+        );
+        assert_eq!(
+            cf.contains("getent passwd sshd"),
+            !package_in_base,
+            "package in base {package_in_base}: {cf}"
+        );
+        let audit = render_audit(&snap, &VerifiedUploads::new());
+        assert_eq!(
+            audit.contains(
+                "In the image the package `openssh-server` creates the user `sshd`, so the \
+                 host's id 74 and its other settings are not compared or carried"
+            ),
+            package_in_base,
+            "package in base {package_in_base}: {audit}"
+        );
+    }
 }

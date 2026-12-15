@@ -7,8 +7,9 @@
 //! plan ([`OwnershipPlan::hand_added`]) in `sysusers/`, with the host's
 //! id, home, shell and subordinate ids. An account the base image holds
 //! keeps the base's id; its shell, home and group memberships follow the
-//! host's. An account a package creates is the package's: it is not
-//! compared, and the audit report says so. No system account's password
+//! host's. An account a package in the image creates is the package's,
+//! whether or not the base also holds it: it is not compared, and the
+//! audit report says so. No system account's password
 //! hash is recorded or written anywhere.
 
 use std::borrow::Cow;
@@ -42,9 +43,12 @@ const USR_MERGED: [(&str, &str); 4] = [
     ("/lib64", "/usr/lib64"),
 ];
 
-/// `path` with a merged top-level directory spelled under `/usr`, so
-/// `/sbin/nologin` and `/usr/sbin/nologin` compare equal.
+/// `path` with a merged top-level directory spelled under `/usr` and no
+/// trailing `/`, so `/sbin/nologin` and `/usr/sbin/nologin` compare
+/// equal, as do `/run/sssd/` and `/run/sssd`.
 fn usr_merged(path: &str) -> Cow<'_, str> {
+    let trimmed = path.trim_end_matches('/');
+    let path = if trimmed.is_empty() { path } else { trimmed };
     for (link, target) in USR_MERGED {
         if let Some(rest) = path.strip_prefix(link)
             && (rest.is_empty() || rest.starts_with('/'))
@@ -259,9 +263,12 @@ impl SystemAccountEdits {
         for user in &ug.system_users {
             let is_declared = declared(Namespace::User, &user.name);
             let base_login = base.accounts.logins.get(&user.name);
-            if !is_declared && base_login.is_none() {
-                // A package's account, or one the image does not get:
-                // each is listed above.
+            let packaged = plan
+                .package_accounts()
+                .contains_key(&(Namespace::User, user.name.clone()));
+            if packaged || (!is_declared && base_login.is_none()) {
+                // A package's account, the base's included, or one the
+                // image does not get: each is listed above.
                 continue;
             }
             if let Some(base_uid) = base.accounts.users.get(&user.name)

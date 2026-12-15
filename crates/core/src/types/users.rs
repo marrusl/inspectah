@@ -111,6 +111,11 @@ pub struct SystemUser {
     /// Whether `/etc/shadow` holds a crypt hash for the user. The hash
     /// itself is never recorded for a system account.
     pub password_set: bool,
+    /// The `/usr/lib/sysusers.d` file that declares the user, by file
+    /// name, when one does: the account is then a package's. `None` on
+    /// a snapshot scanned before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_by: Option<String>,
 }
 
 /// A host group outside the local range, as the host's `/etc/group` and
@@ -314,6 +319,7 @@ mod tests {
                 shell: "/bin/zsh".to_string(),
                 home: "/root".to_string(),
                 password_set: true,
+                declared_by: None,
             }],
             system_groups: vec![SystemGroup {
                 name: AccountName::parse("wheel").unwrap(),
