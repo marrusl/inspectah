@@ -785,14 +785,14 @@ inspectah refine --fresh scan-output.tar.gz
 
 ### Autosave
 
-The session is saved automatically after each change, so you do not need to
-save manually. If you close the browser and run refine again on the same
-tarball, your work is still there.
+Refine attempts to save the session after each change, so you do not need to
+save manually. Decisions that were saved successfully are restored when you
+run refine again on the same tarball.
 
 At start, refine checks whether it can write the session file beside the
 tarball. If it cannot, it prints a warning in the terminal that names the
 file and the error, and tells you what to do: changes still apply and Export
-still works, but they are lost when refine stops.
+still works, but changes that remain unsaved are lost when refine stops.
 
 The toolbar shows "Changes saved" after each save. If a save fails, it shows
 "Not saved" and the page shows an alert that names the session file path and
