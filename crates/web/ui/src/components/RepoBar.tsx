@@ -51,6 +51,13 @@ export interface RepoBarProps {
    * owns, which no repo's detail can show.
    */
   unownedDetail?: ReactNode;
+  /** The repo (`section_id`) the package list is narrowed to, if any. */
+  repoFilter?: string | null;
+  /**
+   * Narrows the package list to a repo, or clears it with null. Without it
+   * the repo names are plain text.
+   */
+  onRepoFilterChange?: (sectionId: string | null) => void;
 }
 
 const tierColors: Record<string, string> = {
@@ -173,6 +180,46 @@ function OwnsLine({
   );
 }
 
+/** The repo bar's filter toggle that is pressed, if one is. */
+export const PRESSED_REPO_FILTER_SELECTOR =
+  '.inspectah-repo-bar__filter[aria-pressed="true"]';
+
+/**
+ * A repo's name: a toggle button that narrows the package list to the
+ * repo's packages, pressed while it does. A repo with no packages, or no
+ * name, has nothing to filter to and stays plain text, as does every repo
+ * when no filter handler is given.
+ */
+function RepoName({
+  repo,
+  color,
+  repoFilter,
+  onRepoFilterChange,
+}: {
+  repo: RepoGroupInfo;
+  color: string;
+  repoFilter: string | null;
+  onRepoFilterChange?: (sectionId: string | null) => void;
+}) {
+  const name = <span style={{ color }}>{displayName(repo)}</span>;
+  if (!onRepoFilterChange || repo.package_count === 0 || repo.section_id === "") {
+    return name;
+  }
+  const pressed = repoFilter === repo.section_id;
+  return (
+    <Button
+      variant="link"
+      isInline
+      className="inspectah-repo-bar__filter"
+      aria-pressed={pressed}
+      aria-label={`Show only packages from ${displayName(repo)}`}
+      onClick={() => onRepoFilterChange(pressed ? null : repo.section_id)}
+    >
+      {name}
+    </Button>
+  );
+}
+
 export function RepoBar({
   repos,
   onToggle,
@@ -185,6 +232,8 @@ export function RepoBar({
   onDismissFailure,
   renderRepoDetail,
   unownedDetail,
+  repoFilter = null,
+  onRepoFilterChange,
 }: RepoBarProps) {
   const distroRepos = repos.filter((r) => r.is_distro);
   // Non-distro repos with no switch: nothing the op could move.
@@ -227,6 +276,20 @@ export function RepoBar({
     }
   }, [dismissedCount, announce]);
 
+  // Said on every change of the repo filter, whichever control made it.
+  const prevFilterRef = useRef(repoFilter);
+  useEffect(() => {
+    const prev = prevFilterRef.current;
+    prevFilterRef.current = repoFilter;
+    if (prev === repoFilter) return;
+    const repo = repos.find((r) => r.section_id === repoFilter);
+    announce(
+      repoFilter === null
+        ? "Package list shows every repo"
+        : `Package list shows only ${repo ? displayName(repo) : repoFilter}`,
+    );
+  }, [repoFilter, repos, announce]);
+
   return (
     <div className="inspectah-repo-bar" data-testid="repo-bar">
       <div className="inspectah-repo-bar__label">Repositories</div>
@@ -249,15 +312,16 @@ export function RepoBar({
           >
             <div className="inspectah-repo-bar__row">
               <div className="inspectah-repo-bar__name">
-                <span
-                  style={{
-                    color: hasSwitch
+                <RepoName
+                  repo={repo}
+                  color={
+                    hasSwitch
                       ? (tierColors[repo.tier] ?? tierColors.distro)
-                      : tierColors.distro,
-                  }}
-                >
-                  {displayName(repo)}
-                </span>
+                      : tierColors.distro
+                  }
+                  repoFilter={repoFilter}
+                  onRepoFilterChange={onRepoFilterChange}
+                />
                 {(!hasSwitch || repo.is_distro) && (
                   <span className="inspectah-repo-bar__count">
                     {repo.package_count}

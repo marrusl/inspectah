@@ -301,6 +301,8 @@ export function MainContent({
   onMachineStateRevealed,
 }: MainContentProps) {
   const [filterText, setFilterText] = useState("");
+  /** The repo the package list is narrowed to from the repo bar, if any. */
+  const [repoFilter, setRepoFilter] = useState<string | null>(null);
   const toastIdRef = useRef(0);
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
   const [pendingFocusTarget, setPendingFocusTarget] = useState<string | null>(
@@ -997,9 +999,13 @@ export function MainContent({
           repoOwned={viewData?.repo_owned ?? []}
           failures={repoFailures.failures}
           onDismissFailure={clearRepoFailure}
+          repoFilter={repoFilter}
+          onRepoFilterChange={setRepoFilter}
         />
         <PackageList
           mode="single"
+          repoFilter={repoFilter}
+          onClearRepoFilter={() => setRepoFilter(null)}
           packages={packageListPackages}
           repoGroups={viewData?.repo_groups ?? []}
           packageGroups={viewData?.package_groups}

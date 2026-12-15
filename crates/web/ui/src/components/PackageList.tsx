@@ -22,6 +22,7 @@ import {
   type DispositionControlHandle,
 } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
+import { PRESSED_REPO_FILTER_SELECTOR } from "./RepoBar";
 
 // --- Types ---
 
@@ -82,6 +83,14 @@ export interface PackageListProps {
   onUploadClick?: (packageName: string) => void;
   /** Callback when remove button is clicked on an uploaded row. */
   onRemoveRpmUpload?: (packageName: string) => void;
+  /**
+   * The repo (`section_id`) chosen in the repo bar: only its packages are
+   * listed, and only the groups with a member from it. Combines with the
+   * section search: a package must match both.
+   */
+  repoFilter?: string | null;
+  /** Clears the repo filter, from the control the summary shows with it. */
+  onClearRepoFilter?: () => void;
 }
 
 // --- Tier ordering for sort ---
@@ -146,6 +155,8 @@ export function PackageList({
   rpmRowStates,
   onUploadClick,
   onRemoveRpmUpload,
+  repoFilter = null,
+  onClearRepoFilter,
 }: PackageListProps) {
   // Sort state: defaults differ by mode
   const [activeColumn, setActiveColumn] = useState<"left" | "right">(
@@ -207,6 +218,7 @@ export function PackageList({
     const included: PackageListPackage[] = [];
     const excluded: ExcludedPackage[] = [];
     for (const pkg of packages) {
+      if (repoFilter !== null && pkg.source_repo !== repoFilter) continue;
       if (disabledRepos.has(pkg.source_repo)) {
         excluded.push({
           name: pkg.name,
@@ -221,7 +233,7 @@ export function PackageList({
       }
     }
     return { includedPackages: included, excludedPackages: excluded };
-  }, [packages, disabledRepos]);
+  }, [packages, disabledRepos, repoFilter]);
 
   // Sort logic
   const sortedPackages = useMemo(() => {
@@ -310,11 +322,21 @@ export function PackageList({
     });
   }, []);
 
-  // All non-ungrouped groups are visible: renderable, excluded, and degraded
-  const visibleGroups = useMemo(
-    () => (packageGroups ?? []).filter((g) => g.render_state !== "ungrouped"),
-    [packageGroups],
-  );
+  // All non-ungrouped groups are visible: renderable, excluded, and degraded.
+  // Under a repo filter, only the groups with a member from that repo; a
+  // member carries a bare name, so it is matched to its package by that.
+  const visibleGroups = useMemo(() => {
+    const groups = (packageGroups ?? []).filter(
+      (g) => g.render_state !== "ungrouped",
+    );
+    if (repoFilter === null) return groups;
+    const fromRepo = new Set(
+      packages
+        .filter((p) => p.source_repo === repoFilter)
+        .map((p) => extractBareName(p.name)),
+    );
+    return groups.filter((g) => g.members.some((m) => fromRepo.has(m.name)));
+  }, [packageGroups, packages, repoFilter]);
 
   // Build suppression set: renderable group members should not appear individually
   const renderableMemberSet = useMemo(() => {
@@ -490,6 +512,28 @@ export function PackageList({
             {displayPackages.length === 1 ? "package" : "packages"}
             {hasGroups && optionalSpilloverCount > 0 && (
               <> &middot; {optionalSpilloverCount} optional from groups</>
+            )}
+          </>
+        )}
+        {repoFilter !== null && (
+          <>
+            {" "}from {repoFilter}{" "}
+            {onClearRepoFilter && (
+              <Button
+                variant="link"
+                isInline
+                onClick={() => {
+                  // This button goes with the filter; focus moves to the
+                  // repo toggle that set it, which stays.
+                  const toggle = document.querySelector<HTMLElement>(
+                    PRESSED_REPO_FILTER_SELECTOR,
+                  );
+                  onClearRepoFilter();
+                  toggle?.focus();
+                }}
+              >
+                Show all repos
+              </Button>
             )}
           </>
         )}

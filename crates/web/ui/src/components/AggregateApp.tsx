@@ -264,6 +264,8 @@ export function AggregateApp({
   const [error, setError] = useState<string | null>(null);
   const [expandedItemId, setExpandedItemId] = useState<ItemId | null>(null);
   const [filterText, setFilterText] = useState("");
+  /** The repo the package list is narrowed to from the repo bar, if any. */
+  const [repoFilter, setRepoFilter] = useState<string | null>(null);
   const [pendingNavTarget, setPendingNavTarget] = useState<{
     sectionId: string;
     itemId: ItemId;
@@ -1065,9 +1067,13 @@ export function AggregateApp({
                         conflictCount={aggregateView.repo_conflict_count}
                         dismissedCount={dismissedCount}
                         onRestoreDismissed={handleRestoreDismissed}
+                        repoFilter={repoFilter}
+                        onRepoFilterChange={setRepoFilter}
                       />
                       <PackageList
                         mode="aggregate"
+                        repoFilter={repoFilter}
+                        onClearRepoFilter={() => setRepoFilter(null)}
                         packages={aggregatePackages}
                         repoGroups={aggregateView.repo_groups}
                         onToggle={handleAggregatePackageToggle}
