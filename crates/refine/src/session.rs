@@ -2216,6 +2216,28 @@ impl RefineSession {
             }
         }
 
+        // --- Unit changes ---
+        let mut unit_included = Vec::new();
+        let mut unit_excluded = Vec::new();
+        if let (Some(orig_units), Some(proj_units)) = (&self.original.units, &projected.units) {
+            for (orig, proj) in orig_units
+                .state_changes
+                .iter()
+                .zip(&proj_units.state_changes)
+            {
+                if orig.disposition.is_included() != proj.disposition.is_included() {
+                    let id = ItemId::Unit {
+                        unit: orig.unit().name().clone(),
+                    };
+                    if proj.disposition.is_included() {
+                        unit_included.push(id);
+                    } else {
+                        unit_excluded.push(id);
+                    }
+                }
+            }
+        }
+
         // --- Repo changes ---
         let repos_excluded_set = self.excluded_sections_at(&projected);
         let repo_excluded: Vec<ItemId> = repos_excluded_set
@@ -2239,6 +2261,13 @@ impl RefineSession {
                 kind: SectionKind::Config,
                 included: cfg_included,
                 excluded: cfg_excluded,
+            });
+        }
+        if !unit_included.is_empty() || !unit_excluded.is_empty() {
+            sections.push(SectionChangeSummary {
+                kind: SectionKind::Service,
+                included: unit_included,
+                excluded: unit_excluded,
             });
         }
         if !repo_excluded.is_empty() {

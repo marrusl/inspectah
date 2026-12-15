@@ -1084,6 +1084,73 @@ mod tests {
         );
     }
 
+    /// A `SetInclude` on `STATE_ROW_UNIT`.
+    fn set_unit(include: bool) -> inspectah_refine::types::RefinementOp {
+        use inspectah_core::types::units::UnitName;
+        use inspectah_refine::types::{ItemId, RefinementOp};
+        RefinementOp::SetInclude {
+            item_id: ItemId::Unit {
+                unit: UnitName::try_from(STATE_ROW_UNIT.to_string()).unwrap(),
+            },
+            include,
+            acknowledged: false,
+        }
+    }
+
+    /// A unit-only change is a decision like any other: once saved, the
+    /// stop line names the session file, and a return to the defaults
+    /// stops silently.
+    #[test]
+    fn a_saved_unit_only_change_gives_the_saved_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("test.tar.gz");
+        write_units_tarball(&tarball);
+        let mut session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
+        session.set_tarball_path(tarball.clone());
+        let sidecar = inspectah_refine::autosave::session_file_path(&tarball);
+
+        session.apply(set_unit(false)).unwrap();
+        assert!(!session.has_unsaved_change());
+        let check = session_exit_check(&session);
+        assert_eq!(check, ExitCheck::Saved);
+        assert_eq!(
+            exit_line(&check, &tarball).unwrap(),
+            format!(
+                "Your changes are saved in {}. Run inspectah refine {} again to resume them.",
+                sidecar.display(),
+                tarball.display()
+            )
+        );
+
+        session.undo().unwrap();
+        assert_eq!(session_exit_check(&session), ExitCheck::Clean, "Undo");
+
+        session.redo().unwrap();
+        assert_eq!(session_exit_check(&session), ExitCheck::Saved, "Redo");
+        session.reset().unwrap();
+        assert_eq!(session_exit_check(&session), ExitCheck::Clean, "Reset");
+    }
+
+    /// A resumed unit-only session with no further change still holds
+    /// decisions, so it stops with the saved line.
+    #[test]
+    fn a_resumed_unit_only_session_gives_the_saved_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("test.tar.gz");
+        write_units_tarball(&tarball);
+        write_sidecar_excluding_unit(&tarball, "Unit");
+        let session = match open_session(&tarball, false, true, &mut std::io::Cursor::new("")) {
+            Ok(ResolveResult::Session(s)) => *s,
+            _ => panic!("--yes resumes the saved session"),
+        };
+        assert_eq!(
+            *session.autosave_state(),
+            AutosaveState::Saved,
+            "the resume write succeeds"
+        );
+        assert_eq!(session_exit_check(&session), ExitCheck::Saved);
+    }
+
     #[test]
     fn a_held_lock_gives_the_could_not_be_checked_line() {
         let (_dir, tarball, session) = fresh_config_session();

@@ -2618,6 +2618,38 @@ fn toggling_a_unit_cascades_to_every_drop_in_of_that_unit() {
     );
 }
 
+/// A unit decision is a pending change, listed under the units section,
+/// and a return to the unit's default is not.
+#[test]
+fn a_unit_decision_is_a_pending_change() {
+    use inspectah_core::types::units::UnitName;
+    use inspectah_refine::types::SectionKind;
+
+    let mut session = RefineSession::new(cascade_snapshot());
+    session.apply(unit_op(CASCADE_UNIT, false)).unwrap();
+    assert!(session.is_dirty());
+    let changes = session.pending_changes();
+    let units = changes
+        .section(SectionKind::Service)
+        .expect("a units section");
+    assert_eq!(
+        units.excluded,
+        vec![ItemId::Unit {
+            unit: UnitName::try_from(CASCADE_UNIT.to_string()).unwrap()
+        }]
+    );
+    assert!(units.included.is_empty());
+
+    session.apply(unit_op(CASCADE_UNIT, true)).unwrap();
+    assert!(!session.is_dirty(), "back to the default");
+    assert!(
+        session
+            .pending_changes()
+            .section(SectionKind::Service)
+            .is_none()
+    );
+}
+
 /// The membership check stays: a unit with a drop-in and no state change
 /// has no unit row, so an op naming it is refused with the unit's name.
 #[test]
