@@ -1,4 +1,12 @@
 import "@testing-library/jest-dom";
+import { beforeEach } from "vitest";
+
+// The apps open the section the URL's hash names and record every section
+// change in it. jsdom keeps one URL per test file, so each test starts from
+// a URL with no hash, as a fresh page load would.
+beforeEach(() => {
+  window.history.replaceState(null, "", "/");
+});
 
 // Mock window.matchMedia for jsdom (used by ContainerfilePanel auto-collapse)
 Object.defineProperty(window, "matchMedia", {

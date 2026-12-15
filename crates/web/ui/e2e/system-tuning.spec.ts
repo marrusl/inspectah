@@ -39,8 +39,9 @@ async function activateFromKeyboard(page: Page, entry: ReturnType<Page["getByRol
   await expect(entry).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(entry).toHaveAttribute("aria-current", "page");
-  // The click is handled in place; the hash is never followed.
-  expect(new URL(page.url()).hash).toBe("");
+  // The click is handled in place, and the section is recorded in the
+  // URL's hash for Back, Forward and reload.
+  await expect(page).toHaveURL(/#system_tuning$/);
 }
 
 test.describe("System Tuning", () => {

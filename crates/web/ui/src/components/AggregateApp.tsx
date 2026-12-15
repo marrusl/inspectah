@@ -39,6 +39,7 @@ import { useVariantAck } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
 import { useGroups } from "../hooks/useGroups";
+import { initialSectionFromHash, useSectionHistory } from "../hooks/useSectionHistory";
 import { AppShell } from "./AppShell";
 import {
   MACHINE_STATE_ITEM_PREFIX,
@@ -259,7 +260,7 @@ export function AggregateApp({
       prev !== null && next.generation < prev.generation ? prev : next,
     );
   }, []);
-  const [activeSection, setActiveSection] = useState("packages");
+  const [activeSection, setActiveSection] = useState(initialSectionFromHash);
   const [error, setError] = useState<string | null>(null);
   const [expandedItemId, setExpandedItemId] = useState<ItemId | null>(null);
   const [filterText, setFilterText] = useState("");
@@ -461,6 +462,14 @@ export function AggregateApp({
     setPendingNavTarget(null);
     setActiveSection(sectionId);
   }, []);
+
+  // Back and Forward move between visited sections, handled as a sidebar
+  // click is. The fleet's sections are the ones its view sends.
+  const knownSections = useMemo(
+    () => (view ? view.sections.map((s) => s.id) : null),
+    [view?.sections],
+  );
+  useSectionHistory(activeSection, handleSelectSection, knownSections);
 
   // Track shell's filterClearCounter to reset filterText when
   // GlobalSearch navigation clears the section search.

@@ -16,6 +16,7 @@ import type { AnnotatedTimelineEntry } from "./api/types";
 import { useView } from "./hooks/useView";
 import { useSections } from "./hooks/useSections";
 import { useHealth } from "./hooks/useHealth";
+import { initialSectionFromHash, useSectionHistory } from "./hooks/useSectionHistory";
 import { useMutation } from "./hooks/useMutation";
 import { OpFailureAlert, useOpFailure } from "./components/OpFailureAlert";
 import type { MutationKind } from "./hooks/useMutation";
@@ -122,6 +123,22 @@ function focusMovedIntoTextField(focusedWhenScheduled: Element | null): boolean 
   return focused !== focusedWhenScheduled && isTextInput(focused);
 }
 
+/** Section ids no longer shown; a URL or stale state naming one opens Packages. */
+const RETIRED_SECTIONS = ["version_changes"];
+
+/**
+ * Section ids the single-host view shows that `/api/groups` does not list:
+ * `configs` (global search, number keys) and `compose` both render a
+ * section of their own.
+ */
+const SECTION_ALIASES = ["configs", "compose"];
+
+/** The single-host section to open on load, from the URL's hash. */
+function initialSingleHostSection(): string {
+  const section = initialSectionFromHash();
+  return RETIRED_SECTIONS.includes(section) ? "packages" : section;
+}
+
 /**
  * Single-host refine UI. All single-host hooks (useView, useSections,
  * useMutation) live here and are never instantiated in aggregate mode.
@@ -131,7 +148,7 @@ function SingleHostApp({
 }: {
   healthFromRouter: import("./hooks/useHealth").UseHealthResult;
 }) {
-  const [activeSection, setActiveSection] = useState("packages");
+  const [activeSection, setActiveSection] = useState(initialSingleHostSection);
   const [sidebarOverlayOpen, setSidebarOverlayOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [revealItemId, setRevealItemId] = useState<string | undefined>();
@@ -252,8 +269,7 @@ function SingleHostApp({
 
   // Redirect retired section IDs to first section (handles stale session state).
   useEffect(() => {
-    const RETIRED = ["version_changes"];
-    if (RETIRED.includes(activeSection)) {
+    if (RETIRED_SECTIONS.includes(activeSection)) {
       setActiveSection("packages");
     }
   }, [activeSection]);
@@ -728,6 +744,20 @@ function SingleHostApp({
     },
     [isMobile, closeSidebarOverlay],
   );
+
+  // Back and Forward move between visited sections, handled as a sidebar
+  // click is, so focus lands where a click would put it.
+  const knownSections = useMemo(
+    () =>
+      groups.data
+        ? [
+            ...groups.data.flatMap((g) => g.sections.map((s) => s.id)),
+            ...SECTION_ALIASES,
+          ]
+        : null,
+    [groups.data],
+  );
+  useSectionHistory(activeSection, handleSidebarSelect, knownSections);
 
   // The Export dialog's "Review not-carried packages" link: bring up the
   // packages view and have the Not carried group expand and scroll into view.

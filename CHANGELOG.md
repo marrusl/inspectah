@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Refine edits a single host's kernel arguments**: System Tuning lists each kernel argument on the host's command line, with a switch to leave it out of the kargs.d file and an editor to type a new value, such as `hugepages=8 hugepages=1500`.
 - **Fleet refine decides each kernel argument**: in a fleet, System Tuning lists each kernel argument as a row. Its switch leaves the argument out of the kargs.d file, its values show each one whole with the hosts that hold it, and one can be chosen or a new value typed in refine, such as `hugepages=4096`.
+- **Refine's Back and Forward move between sections**: on a single host and a fleet, the browser's Back and Forward buttons now return to the sections opened before, and focus lands in the section as a sidebar click puts it. Each section has its own address, such as `#units`, so a reload or a pasted link opens that section.
 
 ### Changed
 - **Breaking: snapshot schema 39**: every snapshot now records its kernel arguments as rows, each with a decision and the value it ships, and the order they appear in. A schema 38 snapshot, and a refine session or aggregate made from one, no longer loads. `/api/aggregate/view` no longer sends a `kernel_arguments` list: each fleet argument is a System Tuning item with its values as variants. Re-scan the hosts and aggregate again.
