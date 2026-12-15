@@ -41,6 +41,31 @@ test.describe("Repo surfaces on Packages page", () => {
     await expect(repoText).toContainText("rhel-9-for-x86_64");
   });
 
+  test("sorting by repo puts the repo with no name after the named ones, and first reversed", async ({
+    page,
+  }) => {
+    const zone = page.getByTestId("individual-packages-zone");
+    const shown = async () =>
+      (await zone.locator('[data-testid^="package-row-"]').evaluateAll((rows) =>
+        rows.map((r) => r.getAttribute("data-testid")!.replace("package-row-", "").split(".")[0]),
+      ));
+    const repoSort = page.getByRole("button", { name: /^Sort by Repo/ });
+
+    await repoSort.click();
+    await expect(page.getByRole("columnheader", { name: /Sort by Repo/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+    expect(await shown()).toEqual(["httpd", "bash", "openssl", "custom-agent"]);
+
+    await repoSort.click();
+    await expect(page.getByRole("columnheader", { name: /Sort by Repo/ })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+    expect(await shown()).toEqual(["custom-agent", "bash", "openssl", "httpd"]);
+  });
+
   test("excluded zone renders after excluding items", async ({ page }) => {
     // Set up mock sequence for toggle action
     await mockSequence(

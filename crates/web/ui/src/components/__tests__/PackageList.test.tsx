@@ -230,6 +230,54 @@ describe("PackageList", () => {
     expect(rows[2]).toHaveAttribute("data-testid", "package-row-nginx");
   });
 
+  // --- Sort: the recorded unnamed repo (tier "none") sorts after every named tier ---
+
+  describe("Repo sort with the recorded unnamed repo", () => {
+    const view = singleHostView as unknown as ViewResponse;
+    const recorded = singleHostPackages(structuredClone(view.packages));
+    // The recording: bash and openssl from baseos, httpd from appstream
+    // (both distro), and custom-agent from the repo the scan could not name.
+    const ascending = ["httpd", "bash", "openssl", "custom-agent"];
+    const descending = ["custom-agent", "bash", "openssl", "httpd"];
+
+    function shown(): string[] {
+      return screen
+        .getAllByTestId(/^package-row-/)
+        .map((row) => row.getAttribute("data-testid")!.replace("package-row-", "").split(".")[0]);
+    }
+
+    function renderRecorded(packages: PackageListPackage[]) {
+      render(
+        <PackageList
+          mode="single"
+          packages={packages}
+          repoGroups={view.repo_groups}
+          onToggle={vi.fn()}
+          onRepoToggle={vi.fn()}
+        />,
+      );
+    }
+
+    it.each([
+      ["as recorded", recorded],
+      ["reversed", [...recorded].reverse()],
+    ])("ascending puts it last (%s)", async (_order, packages) => {
+      renderRecorded(packages);
+      await userEvent.click(screen.getByRole("button", { name: /^Sort by Repo/ }));
+      expect(shown()).toEqual(ascending);
+    });
+
+    it.each([
+      ["as recorded", recorded],
+      ["reversed", [...recorded].reverse()],
+    ])("descending puts it first (%s)", async (_order, packages) => {
+      renderRecorded(packages);
+      await userEvent.click(screen.getByRole("button", { name: /^Sort by Repo/ }));
+      await userEvent.click(screen.getByRole("button", { name: /^Sort by Repo/ }));
+      expect(shown()).toEqual(descending);
+    });
+  });
+
   // --- Sort: prevalence ascending (aggregate default) ---
 
   it("sorts by prevalence ascending — rarest first (aggregate default)", () => {

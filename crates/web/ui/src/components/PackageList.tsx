@@ -100,6 +100,8 @@ const TIER_ORDER: Record<RepoTier, number> = {
   distro: 0,
   official_optional: 1,
   third_party: 2,
+  // A repo with no identity sorts after every named repo.
+  none: 3,
 };
 
 // --- Repo text styling per tier ---

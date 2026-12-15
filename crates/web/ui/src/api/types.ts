@@ -660,7 +660,8 @@ export type RepoProvenance =
   | "unknown";
 
 /** Rust: #[serde(rename_all = "snake_case")] */
-export type RepoTier = "distro" | "official_optional" | "third_party";
+/** `none`: an empty or `@commandline` repo id, a repo with no identity. */
+export type RepoTier = "distro" | "official_optional" | "third_party" | "none";
 
 export interface RepoSourceEntry {
   repo: string;
