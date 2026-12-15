@@ -24,6 +24,19 @@ export function repoItemId(sectionId: string): string {
   return `${REPO_ITEM_PREFIX}${sectionId}`;
 }
 
+/** What the UI calls a repo the scan could not name. */
+export const UNKNOWN_REPO_NAME = "Unknown repository";
+
+/**
+ * A repo's name for display: an empty name, a repo the scan could not
+ * name, reads as {@link UNKNOWN_REPO_NAME}. Display only: the empty
+ * `section_id` stays the repo's key, op target and filter value, so the
+ * fallback cannot collide with a real repo of that name.
+ */
+export function repoNameOrUnknown(sectionId: string): string {
+  return sectionId === "" ? UNKNOWN_REPO_NAME : sectionId;
+}
+
 /** A repo row shows a switch exactly when the server gives it a control. */
 export function hasRepoSwitch(repo: RepoGroupInfo): boolean {
   return repo.control !== "none";

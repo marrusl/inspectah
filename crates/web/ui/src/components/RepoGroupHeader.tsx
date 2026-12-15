@@ -7,6 +7,7 @@ import {
   carriageOnlyBadge,
   hasRepoSwitch,
   repoCountText,
+  repoNameOrUnknown,
   repoNoControlText,
   repoSwitchChecked,
 } from "./repoControl";
@@ -67,7 +68,7 @@ export function RepoGroupHeader({
   const displayName =
     provenance === "unknown" && sectionId === "@commandline"
       ? "Local / Manual installs"
-      : sectionId;
+      : repoNameOrUnknown(sectionId);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {

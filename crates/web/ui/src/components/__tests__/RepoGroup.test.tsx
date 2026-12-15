@@ -310,6 +310,24 @@ describe("RepoGroup", () => {
     ).toBeInTheDocument();
   });
 
+  it("names a repo with an empty name in its header", () => {
+    render(
+      <RepoGroup
+        repo={repo({
+          section_id: "",
+          provenance: "unknown",
+          control: "none",
+          effective_member_count: 0,
+          effective_included: 0,
+        })}
+        defaultExpanded={true}
+      >
+        <div>content</div>
+      </RepoGroup>,
+    );
+    expect(screen.getByTestId("repo-group-")).toHaveTextContent("Unknown repository");
+  });
+
   it("renders no switch for unknown provenance, with the commandline title swap", () => {
     render(
       <RepoGroup

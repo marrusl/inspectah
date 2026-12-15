@@ -178,4 +178,33 @@ test.describe("Repo filter", () => {
     await page.getByRole("button", { name: "Show all repos" }).click();
     await expect(rows(page)).toHaveCount(1);
   });
+
+  test("single host: a repo with no name reads Unknown repository and is not a filter", async ({
+    page,
+  }) => {
+    await open(page, "single-host");
+    const row = page.getByTestId("repo-bar-row-");
+    await expect(row).toContainText("Unknown repository");
+    await expect(row.getByRole("button")).toHaveCount(0);
+    await expect(
+      page.getByTestId("individual-packages-zone").getByTestId("repo-text").filter({
+        hasText: "Unknown repository",
+      }),
+    ).toHaveCount(countFrom("single-host/view.json", "", singleHostRows));
+  });
+
+  test("fleet: a repo with no name reads Unknown repository and is not a filter", async ({
+    page,
+  }) => {
+    await applyMockApi(page, "aggregate-3", {
+      "/api/aggregate/view": path.join(FIXTURES, "aggregate", "fleet-rows-aggregate-view.json"),
+    });
+    await page.goto("/");
+    await expect(page.getByTestId("aggregate-app").locator(".inspectah-statsbar")).toBeVisible({
+      timeout: 10_000,
+    });
+    const row = page.getByTestId("repo-bar-row-");
+    await expect(row).toContainText("Unknown repository");
+    await expect(row.getByRole("button")).toHaveCount(0);
+  });
 });

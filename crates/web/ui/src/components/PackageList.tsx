@@ -23,6 +23,7 @@ import {
 } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
 import { PRESSED_REPO_FILTER_SELECTOR } from "./RepoBar";
+import { repoNameOrUnknown } from "./repoControl";
 
 // --- Types ---
 
@@ -525,7 +526,7 @@ export function PackageList({
         )}
         {repoFilter !== null && (
           <>
-            {" "}from {repoFilter}{" "}
+            {" "}from {repoNameOrUnknown(repoFilter)}{" "}
             {onClearRepoFilter && (
               <Button
                 variant="link"
@@ -663,7 +664,7 @@ function PackageRow({
     ? "none"
     : isUploaded
       ? "uploaded"
-      : pkg.source_repo;
+      : repoNameOrUnknown(pkg.source_repo);
 
   // Track previous rowState for transition announcements
   const prevRowStateRef = useRef(rowState);

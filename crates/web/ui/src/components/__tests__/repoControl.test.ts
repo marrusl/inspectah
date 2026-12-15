@@ -15,7 +15,9 @@ import {
   repoFailure,
   repoNoControlText,
   repoOwnedExplanation,
+  repoNameOrUnknown,
   repoSwitchChecked,
+  UNKNOWN_REPO_NAME,
 } from "../repoControl";
 import excluded from "../../__tests__/fixtures/system-tuning/repos-excluded.view.json";
 import scanned from "../../__tests__/fixtures/system-tuning/repos.view.json";
@@ -520,5 +522,17 @@ describe("refusals", () => {
     expect(inventoryRefusalText(new ApiError(422, { error: "other" }))).toBe(
       null,
     );
+  });
+});
+
+describe("repoNameOrUnknown", () => {
+  it("names a repo the scan could not name", () => {
+    expect(UNKNOWN_REPO_NAME).toBe("Unknown repository");
+    expect(repoNameOrUnknown("")).toBe("Unknown repository");
+  });
+
+  it("leaves every other name as given", () => {
+    expect(repoNameOrUnknown("epel")).toBe("epel");
+    expect(repoNameOrUnknown("@commandline")).toBe("@commandline");
   });
 });

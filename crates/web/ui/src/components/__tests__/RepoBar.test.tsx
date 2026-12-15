@@ -543,6 +543,30 @@ describe("RepoBar", () => {
     ).toBeInTheDocument();
   });
 
+  it("names a repo with an empty name, and keeps the empty name as its identity", () => {
+    const onRepoFilterChange = vi.fn();
+    render(
+      <RepoBar
+        repos={[
+          repo({
+            section_id: "",
+            provenance: "unknown",
+            control: "none",
+            package_count: 1,
+            effective_member_count: 0,
+            effective_included: 0,
+          }),
+        ]}
+        onToggle={vi.fn()}
+        onRepoFilterChange={onRepoFilterChange}
+      />,
+    );
+    const row = screen.getByTestId("repo-bar-row-");
+    expect(row).toHaveTextContent(/^Unknown repository/);
+    // Still plain text: an empty name is not a filter value.
+    expect(screen.queryByRole("button", { name: /Unknown repository/ })).toBeNull();
+  });
+
   it("renders no switch for unknown provenance, with the commandline title swap", () => {
     render(
       <RepoBar

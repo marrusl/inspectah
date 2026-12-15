@@ -55,6 +55,16 @@ describe("PackageList repo filter", () => {
     expect(namesShown()).not.toContain(target.name);
   });
 
+  it("names a package's repo when the scan could not", () => {
+    const unnamed = PACKAGES.find((p) => p.source_repo === "");
+    expect(unnamed).toBeDefined();
+    renderList();
+    const row = screen
+      .getAllByTestId(/^package-row-/)
+      .find((r) => r.getAttribute("data-testid")!.startsWith(`package-row-${unnamed!.name}`));
+    expect(within(row!).getByTestId("repo-text")).toHaveTextContent("Unknown repository");
+  });
+
   it("lists every repo's packages with no filter", () => {
     renderList();
     expect(namesShown()).toHaveLength(PACKAGES.length);

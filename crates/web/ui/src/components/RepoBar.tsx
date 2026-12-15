@@ -17,6 +17,7 @@ import {
   ownedStateWord,
   repoCountText,
   repoNoControlText,
+  repoNameOrUnknown,
   repoOwnedExplanation,
   repoSwitchChecked,
   type RepoFailure,
@@ -108,7 +109,7 @@ function logUnsupportedState(state: string): void {
 function displayName(repo: RepoGroupInfo): string {
   return repo.section_id === "@commandline"
     ? "Local / Manual installs"
-    : repo.section_id;
+    : repoNameOrUnknown(repo.section_id);
 }
 
 /**
