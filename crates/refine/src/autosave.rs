@@ -19,7 +19,9 @@ pub struct SessionState {
 ///
 /// Strips `.tar.gz` or `.tgz` from the tarball filename, prefixes with
 /// `.inspectah-session-`, suffixes with `.json`, and places in the same
-/// directory as the tarball.
+/// directory as the tarball. The path is absolute, resolved against the
+/// working directory when the tarball path is relative, so every message
+/// that names the file names it in full.
 pub fn session_file_path(tarball: &Path) -> PathBuf {
     let stem = tarball
         .file_name()
@@ -41,7 +43,32 @@ pub fn session_file_path(tarball: &Path) -> PathBuf {
     };
 
     let session_name = format!(".inspectah-session-{base}.json");
-    tarball.with_file_name(session_name)
+    // `absolute` fails only for an empty path or an unreadable working
+    // directory; the relative path is still the right file then.
+    std::path::absolute(tarball)
+        .unwrap_or_else(|_| tarball.to_path_buf())
+        .with_file_name(session_name)
+}
+
+/// Create the temporary file a save writes first, beside `dest`.
+///
+/// Opens the file itself rather than through `NamedTempFile::new_in`,
+/// whose errors (like those of its `Write` impl) append the random
+/// temporary name. That name changes on every attempt, so one persistent
+/// failure would read as a new error each time; the io error alone names
+/// what failed. Mode 0600, as `NamedTempFile` creates it.
+fn create_temp_beside(dest: &Path) -> Result<NamedTempFile, std::io::Error> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let parent = dest
+        .parent()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent dir"))?;
+    tempfile::Builder::new().make_in(parent, |path| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    })
 }
 
 /// Atomically save session state to a sidecar file next to the tarball.
@@ -50,15 +77,14 @@ pub fn session_file_path(tarball: &Path) -> PathBuf {
 /// final path. This prevents partial writes from corrupting the session file.
 pub fn save_session(state: &SessionState, tarball: &Path) -> Result<(), std::io::Error> {
     let dest = session_file_path(tarball);
-    let parent = dest
-        .parent()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent dir"))?;
-
-    let mut tmp = NamedTempFile::new_in(parent)?;
+    let mut tmp = create_temp_beside(&dest)?;
     let json = serde_json::to_string_pretty(state)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    tmp.write_all(json.as_bytes())?;
-    tmp.flush()?;
+    // Through the `File`: `NamedTempFile`'s own `Write` adds the temporary
+    // name to its errors (see `create_temp_beside`).
+    tmp.as_file_mut().write_all(json.as_bytes())?;
+    tmp.as_file_mut().flush()?;
+    // A persist error converts to the rename's io error, with no path.
     tmp.persist(&dest)?;
     Ok(())
 }
@@ -98,11 +124,7 @@ pub fn is_permanent(error: &std::io::Error) -> bool {
 /// that step (permission denied, a read-only filesystem, a missing
 /// directory), and leaves the directory as it was.
 pub fn probe_writable(tarball: &Path) -> Result<(), std::io::Error> {
-    let dest = session_file_path(tarball);
-    let parent = dest
-        .parent()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent dir"))?;
-    NamedTempFile::new_in(parent).map(drop)
+    create_temp_beside(&session_file_path(tarball)).map(drop)
 }
 
 /// Load session state from the sidecar file next to the tarball.

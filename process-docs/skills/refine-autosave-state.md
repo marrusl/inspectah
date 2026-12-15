@@ -22,6 +22,16 @@ which only the stop line reads.
   failure that write hit (`launch_check` in
   `crates/cli/src/commands/refine.rs`). The probe never degrades
   durability, so the first change still tries a real write.
+- **A failure's error text is the io error alone, and its path is
+  absolute.** The page remembers a collapse per failure by its path,
+  error text and `retrying` (`failureKey`), so the text must not change
+  between attempts at one failure. tempfile appends its random temporary
+  name to the errors of `NamedTempFile::new_in` and of the file's own
+  `Write` impl: `save_session` and `probe_writable` create the file
+  through `create_temp_beside` and write through `as_file_mut()`. A new
+  step in the save keeps to that, or a retrying failure reopens and is
+  announced again on every change. `session_file_path` resolves a
+  relative tarball against the working directory.
 - **The page records from the client, not from components.** Every
   function in `crates/web/ui/src/api/client.ts` that returns a view goes
   through `getView` or `postView`, and `fetchAggregateView` records too,

@@ -725,3 +725,49 @@ fn probe_writable_fails_read_only_passes_writable_and_leaves_nothing() {
     assert!(inspectah_refine::autosave::is_permanent(&err), "{err}");
     assert_eq!(dir_listing(dir.path()), before);
 }
+
+/// The save state's error is the io error alone: no temporary file name,
+/// which changes on every attempt and would make one persistent failure
+/// read as a new one each time.
+#[test]
+fn a_failed_save_reports_the_same_error_without_a_temp_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("test.tar.gz");
+    std::fs::write(&tarball, b"fake").unwrap();
+    let state = inspectah_refine::autosave::SessionState {
+        schema_version: 3,
+        tarball_path: tarball.clone(),
+        tarball_hash: inspectah_refine::types::ContentHash::from_content(b"fake"),
+        timeline: vec![],
+        cursor: 0,
+        saved_at: "0s".into(),
+    };
+    let Some(_ro) = ReadOnly::new(dir.path()) else {
+        return;
+    };
+
+    let first = inspectah_refine::autosave::save_session(&state, &tarball)
+        .expect_err("a read-only directory fails")
+        .to_string();
+    let second = inspectah_refine::autosave::save_session(&state, &tarball)
+        .expect_err("a read-only directory fails")
+        .to_string();
+    assert_eq!(first, second, "one failure, one error text");
+    assert!(!first.contains(".tmp"), "{first}");
+    assert!(first.contains("os error"), "{first}");
+
+    let probe = probe_writable(&tarball)
+        .expect_err("probe fails")
+        .to_string();
+    assert_eq!(probe, first, "the probe reports the error a save would");
+}
+
+#[test]
+fn a_relative_tarball_reports_an_absolute_session_path() {
+    // Never created: the save fails at the tarball read, before any write.
+    let tarball = std::path::PathBuf::from("no-such-dir-for-this-test/test.tar.gz");
+    let mut session = RefineSession::new_with_tarball(test_snapshot(), tarball);
+    session.apply(exclude_httpd()).unwrap();
+    let (path, _, _) = failed(session.autosave_state());
+    assert!(std::path::Path::new(path).is_absolute(), "{path}");
+}

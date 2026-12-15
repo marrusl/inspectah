@@ -65,6 +65,9 @@ export function resetAutosaveState(): void {
 /**
  * A failure's identity: its path, error text and `retrying`. Two failures
  * with the same key are the same condition; `null` for any other state.
+ * The server sends the io error alone, with no temporary file name, so
+ * every attempt at one persistent failure has the same key, and a new
+ * error on the same file has a new one.
  */
 export function failureKey(state: AutosaveState | null): string | null {
   if (state?.state !== "failed") return null;

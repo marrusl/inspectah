@@ -21,6 +21,15 @@ fn session_file_path_strips_tgz() {
 }
 
 #[test]
+fn session_file_path_is_absolute_from_a_relative_tarball() {
+    let p = session_file_path(&PathBuf::from("scans/web.tar.gz"));
+    assert!(p.is_absolute(), "{}", p.display());
+    assert!(p.ends_with("scans/.inspectah-session-web.json"));
+    let bare = session_file_path(&PathBuf::from("web.tar.gz"));
+    assert!(bare.is_absolute(), "{}", bare.display());
+}
+
+#[test]
 fn session_state_serde_roundtrip() {
     let state = SessionState {
         schema_version: 3,

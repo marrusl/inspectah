@@ -186,6 +186,35 @@ describe("page alert", () => {
     receive(RETRYING);
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("keeps a retrying failure collapsed and unannounced while each attempt fails the same way", async () => {
+    // The server reports the io error alone, so every attempt at one
+    // persistent failure carries the same text.
+    const NO_SPACE: AutosaveState = {
+      state: "failed",
+      path: PATH,
+      error: "No space left on device (os error 28)",
+      retrying: true,
+    };
+    const user = userEvent.setup();
+    render(<Page />);
+    receive(NO_SPACE);
+    await user.click(toggle());
+    const region = screen.getByTestId("autosave-announcement");
+    const child = region.firstElementChild;
+
+    // Each later change retries and fails again: a new view, same failure.
+    receive({ ...NO_SPACE });
+    receive({ ...NO_SPACE });
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(region.firstElementChild).toBe(child);
+
+    // A different error on the same file is a new failure.
+    receive({ ...NO_SPACE, error: "Input/output error (os error 5)" });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(announced()).toBe(RETRYING_TITLE);
+    expect(region.firstElementChild).not.toBe(child);
+  });
 });
 
 describe("announcements", () => {
