@@ -45,6 +45,8 @@ let refetchFails: boolean;
 let generation: number;
 /** The save state the server holds, which every view carries. */
 let serverState: AutosaveState;
+/** When set, the first view is answered once this settles. */
+let firstViewHeld: Promise<void> | null;
 
 /** Serve a recorded single-host or fleet session. */
 function serve(
@@ -71,6 +73,7 @@ function serve(
       }
       if (url === viewRoute) {
         viewsServed += 1;
+        if (viewsServed === 1 && firstViewHeld) await firstViewHeld;
         if (viewsServed > 1 && refetchFails) throw new TypeError("Failed to fetch");
         return {
           ok: true,
@@ -93,6 +96,7 @@ beforeEach(() => {
   refetchFails = true;
   generation = 10;
   serverState = { state: "none" };
+  firstViewHeld = null;
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -165,6 +169,25 @@ describe("fleet", () => {
     render(<App />);
     return screen.findByTestId("aggregate-content");
   }
+
+  it("announces a failure the first view carries in the region mounted while loading", async () => {
+    let release!: () => void;
+    firstViewHeld = new Promise((resolve) => {
+      release = resolve;
+    });
+    render(<App />);
+    await screen.findByText("Loading aggregate view...");
+    const region = screen.getByTestId("autosave-announcement");
+    expect(region).toHaveAttribute("role", "status");
+    expect(region).toHaveTextContent(/^$/);
+
+    serverState = FAILED;
+    await act(async () => release());
+    await screen.findByTestId("aggregate-content");
+    await alertButton();
+    await waitFor(() => expect(region).toHaveTextContent(TITLE));
+    expect(screen.getByTestId("autosave-announcement")).toBe(region);
+  });
 
   it("shows a failure an Undo reports, though the aggregate refetch fails", async () => {
     // Configuration Files holds the fixture's variant item, so the banner shows.

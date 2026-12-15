@@ -862,46 +862,61 @@ export function AggregateApp({
     [view, mutate, clearRepoFailure],
   );
 
+  // The status region for save announcements stays the same node through
+  // the loading, error and loaded layouts: each returns it second, after
+  // its own layout. The first view records its save state before the
+  // loaded layout mounts, and a region mounted already holding text is
+  // not reliably announced (autosave spec § 3).
+  const announcer = (
+    <AutosaveAnnouncer announcement={autosaveAlert.announcement} />
+  );
+
   // Loading state
   if (!view && !error) {
     return (
-      <Page className="inspectah-page" data-testid="aggregate-app">
-        <PageSection>
-          <EmptyState titleText="Loading aggregate view..." headingLevel="h2">
-            <Spinner size="xl" />
-          </EmptyState>
-        </PageSection>
-      </Page>
+      <>
+        <Page className="inspectah-page" data-testid="aggregate-app">
+          <PageSection>
+            <EmptyState titleText="Loading aggregate view..." headingLevel="h2">
+              <Spinner size="xl" />
+            </EmptyState>
+          </PageSection>
+        </Page>
+        {announcer}
+      </>
     );
   }
 
   // Error state (no data at all)
   if (error && !view) {
     return (
-      <Page className="inspectah-page" data-testid="aggregate-app">
-        <PageSection>
-          <EmptyState
-            titleText="Failed to load aggregate view"
-            headingLevel="h2"
-          >
-            <EmptyStateBody>
-              {error}
-              <br />
-              <Button
-                variant="link"
-                onClick={() => {
-                  setError(null);
-                  fetchAggregateView()
-                    .then(publishView)
-                    .catch((e) => setError(e.message));
-                }}
-              >
-                Retry
-              </Button>
-            </EmptyStateBody>
-          </EmptyState>
-        </PageSection>
-      </Page>
+      <>
+        <Page className="inspectah-page" data-testid="aggregate-app">
+          <PageSection>
+            <EmptyState
+              titleText="Failed to load aggregate view"
+              headingLevel="h2"
+            >
+              <EmptyStateBody>
+                {error}
+                <br />
+                <Button
+                  variant="link"
+                  onClick={() => {
+                    setError(null);
+                    fetchAggregateView()
+                      .then(publishView)
+                      .catch((e) => setError(e.message));
+                  }}
+                >
+                  Retry
+                </Button>
+              </EmptyStateBody>
+            </EmptyState>
+          </PageSection>
+        </Page>
+        {announcer}
+      </>
     );
   }
 
@@ -945,7 +960,7 @@ export function AggregateApp({
     totalDivergent -
     [...divergentKeySet].filter((key) => confirmedDivergentIds.has(key)).length;
 
-  return (
+  const loaded = (
     <PrevalenceDisplayContext.Provider value={prevalenceDisplay}>
       <div data-testid="aggregate-app">
         <AppShell
@@ -1236,7 +1251,6 @@ export function AggregateApp({
             );
           }}
         </AppShell>
-        <AutosaveAnnouncer announcement={autosaveAlert.announcement} />
         {toasts.length > 0 && (
           <AlertGroup isToast isLiveRegion data-testid="aggregate-toasts">
             {toasts.map((toast) => (
@@ -1257,5 +1271,12 @@ export function AggregateApp({
         )}
       </div>
     </PrevalenceDisplayContext.Provider>
+  );
+
+  return (
+    <>
+      {loaded}
+      {announcer}
+    </>
   );
 }
