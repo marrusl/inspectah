@@ -1,6 +1,6 @@
 ---
 name: refine-section-history
-description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row and waits while a modal is open (`useModalFocusFallback`); and Vitest's setup resets the URL before each test because the apps read their first section from it.
+description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row and waits while a modal is open (`useModalFocusFallback`); a dialog that opens over another needs `useModalStacking` until PatternFly react-core 6.7; and Vitest's setup resets the URL before each test because the apps read their first section from it.
 ---
 
 # Section history lives in the hash
@@ -51,6 +51,19 @@ and PatternFly's focus return found nothing to return to (the element
 that had focus left with its section). Where that element is still in
 the page, PatternFly's return stands. A new section focus path goes
 through the same function, so it gets the deferral and the fallback too.
+
+## Stacked dialogs
+
+The disconnect notice can open over another dialog (Export, Upload
+RPMs). PatternFly react-core 6.5's Modal handles one modal at a time:
+each render of an open modal sets `aria-hidden` on every other child of
+the body, the newer dialog included, and closing one un-hides the whole
+page while the other is still open. `useModalStacking`, called from
+`ServerConnectionNotice`, rewrites the body's children after those
+sweeps so only the newest dialog is reachable and the page stays hidden
+until the last one closes. Any other dialog that can open over a dialog
+needs the same hook. react-core 6.7.0 fixes this upstream
+(patternfly-react#12627); drop the hook when the UI moves to it.
 
 ## Tests
 

@@ -52,6 +52,18 @@ async function focusIsInside(page: Page, selector: string): Promise<boolean> {
   );
 }
 
+const LOST_DIALOG = '[role="dialog"][aria-labelledby="server-connection-title"]';
+const EXPORT_DIALOG = '[role="dialog"][aria-label="Export tarball"]';
+
+/** Whether the element the selector names sits under `aria-hidden="true"`. */
+async function hiddenFromScreenReaders(page: Page, selector: string): Promise<boolean> {
+  return page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (el === null) throw new Error(`nothing matches ${sel}`);
+    return el.closest('[aria-hidden="true"]') !== null;
+  }, selector);
+}
+
 /** Count the requests to `/api/op` the page sends from now on. */
 function countOps(page: Page): () => number {
   let sent = 0;
@@ -261,6 +273,60 @@ test.describe("Server connection", () => {
       .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? ""))
       .toMatch(/^(group|package)-row-/);
   });
+
+  // An outage while another dialog is open: the notice is the one dialog a
+  // screen reader reaches, and dismissing it gives the dialog underneath
+  // back with the page still hidden, until that dialog closes too.
+  for (const [mode, preset, url] of [
+    ["single host", "single-host", "/"],
+    ["fleet", "aggregate-3", "/#config"],
+  ] as const) {
+    for (const how of ["Escape", "Close"] as const) {
+      test(`${mode}: over the Export dialog, ${how} leaves that dialog reachable and the page hidden`, async ({
+        page,
+      }) => {
+        await open(page, preset, url);
+        const exportDialog = page.getByRole("dialog", { name: "Export tarball" });
+        await page.locator(".inspectah-statsbar").getByRole("button", { name: "Export" }).click();
+        await expect(exportDialog).toBeVisible();
+        const close = exportDialog.getByRole("button", { name: /close/i });
+        await close.focus();
+
+        await loseServer(page);
+        const notice = lostDialog(page);
+        await expect(notice).toBeVisible();
+        await expect(notice.getByRole("button", { name: "Check now" })).toBeFocused();
+        expect(await hiddenFromScreenReaders(page, LOST_DIALOG)).toBe(false);
+        expect(await hiddenFromScreenReaders(page, EXPORT_DIALOG)).toBe(true);
+        expect(await hiddenFromScreenReaders(page, "#root")).toBe(true);
+        for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab", "Shift+Tab"]) {
+          await page.keyboard.press(key);
+          expect(await focusIsInside(page, LOST_DIALOG)).toBe(true);
+        }
+
+        if (how === "Escape") {
+          await page.keyboard.press("Escape");
+        } else {
+          await notice.getByRole("button", { name: /close/i }).click();
+        }
+        await expect(notice).toHaveCount(0);
+        await expect(exportDialog).toBeVisible();
+        await expect(close).toBeFocused();
+        expect(await hiddenFromScreenReaders(page, EXPORT_DIALOG)).toBe(false);
+        expect(await hiddenFromScreenReaders(page, "#root")).toBe(true);
+        for (const key of ["Tab", "Shift+Tab", "Shift+Tab"]) {
+          await page.keyboard.press(key);
+          expect(await focusIsInside(page, EXPORT_DIALOG)).toBe(true);
+        }
+
+        // Closing the Export dialog gives the page back.
+        await page.keyboard.press("Escape");
+        await expect(exportDialog).toHaveCount(0);
+        expect(await hiddenFromScreenReaders(page, "#root")).toBe(false);
+        await expect(banner(page)).toBeVisible();
+      });
+    }
+  }
 
   test("fleet: the dialog, the banner and the reload prompt work the same way", async ({ page }) => {
     await open(page, "aggregate-3", "/#config");

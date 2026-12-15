@@ -17,6 +17,7 @@ import {
   ModalHeader,
 } from "@patternfly/react-core";
 import { useLiveAnnouncement } from "../hooks/useLiveAnnouncement";
+import { useModalStacking } from "../hooks/useModalStacking";
 import {
   HEALTH_POLL_INTERVAL_MS,
   type ConnectionStatus,
@@ -79,6 +80,10 @@ export interface ServerConnectionNoticeProps {
  * the operator reloads. The action button keeps its element when Check now
  * becomes Reload, so focus stays on it.
  *
+ * Opened over another dialog, it is the one dialog screen readers reach;
+ * dismissed, it gives that dialog back, focus included, and the page stays
+ * hidden until that dialog closes too (`useModalStacking`).
+ *
  * Each of the dialog and the banner has its own polite status region: while
  * the dialog is open PatternFly hides the rest of the page from screen
  * readers, the banner included. A failed Check now and the restore are
@@ -116,6 +121,10 @@ export function ServerConnectionNotice({
       say(NO_ANSWER_TEXT);
     }
   }, [status, failedManualChecks, say]);
+
+  // This dialog can open over another one, such as Export or Upload RPMs,
+  // which PatternFly's Modal does not handle on its own.
+  useModalStacking();
 
   // Escape while the dialog is open dismisses it and nothing else: taken
   // on the window in the capture phase, before PatternFly's listeners and

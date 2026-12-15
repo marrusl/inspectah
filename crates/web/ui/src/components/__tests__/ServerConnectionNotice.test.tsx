@@ -33,13 +33,17 @@ function Page() {
   );
 }
 
-function setup(initial: ConnectionState, extra?: React.ReactNode) {
+/**
+ * `extra` renders beside the page; given as a function, it renders afresh on
+ * every update, as the app's own dialogs do when the connection changes.
+ */
+function setup(initial: ConnectionState, extra?: React.ReactNode | (() => React.ReactNode)) {
   const checkNow = vi.fn();
   const onReload = vi.fn();
   const ui = (state: ConnectionState) => (
     <ServerConnectionNotice connection={{ ...state, checkNow }} onReload={onReload}>
       <Page />
-      {extra}
+      {typeof extra === "function" ? extra() : extra}
     </ServerConnectionNotice>
   );
   const view = render(ui(initial));
@@ -127,6 +131,67 @@ describe("ServerConnectionNotice", () => {
     expect(lostDialog()).toBeNull();
     expect(screen.getByRole("dialog", { name: "Upload an RPM" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Choose file" })).toHaveFocus();
+  });
+
+  describe("over another dialog", () => {
+    /** The element `el` is hidden from screen readers by, if any. */
+    const hiddenBy = (el: Element) => el.closest('[aria-hidden="true"]');
+    const underDialog = () => screen.getByRole("dialog", { name: "Upload an RPM", hidden: true });
+    const page = () => screen.getByTestId("page");
+
+    function Underneath() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Modal isOpen={open} onClose={() => setOpen(false)} aria-labelledby="under-title">
+          <ModalHeader title="Upload an RPM" labelId="under-title" />
+          <ModalBody>
+            <Button>Choose file</Button>
+            <Button onClick={() => setOpen(false)}>Done</Button>
+          </ModalBody>
+        </Modal>
+      );
+    }
+
+    async function openOverUnderneath() {
+      const { update } = setup(CONNECTED, () => <Underneath />);
+      screen.getByRole("button", { name: "Choose file" }).focus();
+      // The rerender reaches the dialog underneath too, as a status change
+      // reaches the app's dialogs.
+      update(LOST);
+      const notice = screen.getByRole("dialog", {
+        name: /Lost connection to inspectah refine$/,
+        hidden: true,
+      });
+      await waitFor(() => expect(hiddenBy(notice)).toBeNull());
+      expect(hiddenBy(underDialog())).not.toBeNull();
+      expect(hiddenBy(page())).not.toBeNull();
+    }
+
+    it("is the only dialog a screen reader can reach while it is open", async () => {
+      await openOverUnderneath();
+    });
+
+    it.each([
+      ["Escape", async () => userEvent.keyboard("{Escape}")],
+      [
+        "the close button",
+        async () => userEvent.click(within(lostDialog()!).getByRole("button", { name: /close/i })),
+      ],
+    ])("%s gives the dialog underneath back, with the page still hidden until it closes", async (_how, dismiss) => {
+      await openOverUnderneath();
+      await dismiss();
+      expect(lostDialog()).toBeNull();
+
+      await waitFor(() => expect(hiddenBy(underDialog())).toBeNull());
+      expect(hiddenBy(page())).not.toBeNull();
+      expect(screen.getByRole("button", { name: "Choose file" })).toHaveFocus();
+      // The page keeps the scroll lock an open dialog puts on it.
+      expect(document.body).toHaveClass("pf-v6-c-backdrop__open");
+
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(hiddenBy(page())).toBeNull());
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 
   it("shows Checking… while a check the operator asked for is waiting", () => {

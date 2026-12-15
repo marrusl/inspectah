@@ -1,14 +1,15 @@
 import { useEffect, useRef } from "react";
 
 /** PatternFly's modal box sets `aria-modal`. */
-const MODAL_SELECTOR = '[aria-modal="true"]';
+export const MODAL_SELECTOR = '[aria-modal="true"]';
 
 /** Whether a modal dialog is open. */
 export function isModalOpen(): boolean {
   return document.querySelector(MODAL_SELECTOR) !== null;
 }
 
-function containsModal(node: Node): boolean {
+/** Whether `node` is, or holds, a modal dialog. */
+export function containsModal(node: Node): boolean {
   return (
     node instanceof Element &&
     (node.matches(MODAL_SELECTOR) || node.querySelector(MODAL_SELECTOR) !== null)
