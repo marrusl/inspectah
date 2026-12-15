@@ -16,6 +16,8 @@ import type { AnnotatedTimelineEntry } from "./api/types";
 import { useView } from "./hooks/useView";
 import { useSections } from "./hooks/useSections";
 import { useHealth } from "./hooks/useHealth";
+import { useServerConnection } from "./hooks/useServerConnection";
+import { ServerDisconnectedOverlay } from "./components/ServerDisconnectedOverlay";
 import { initialSectionFromHash, useSectionHistory } from "./hooks/useSectionHistory";
 import { useMutation } from "./hooks/useMutation";
 import { OpFailureAlert, useOpFailure } from "./components/OpFailureAlert";
@@ -57,6 +59,8 @@ import "./App.css";
  */
 function App() {
   const health = useHealth();
+  // Once the page has loaded, keep asking whether the server is still there.
+  const connection = useServerConnection(health.data !== null);
 
   // Wait for health to resolve before choosing a path. Without this,
   // aggregate sessions would transiently mount SingleHostApp (and its
@@ -65,13 +69,21 @@ function App() {
     return null;
   }
 
-  if (health.data?.aggregate) {
-    return (
-      <AggregateApp aggregate={health.data.aggregate} health={health.data} />
-    );
-  }
-
-  return <SingleHostApp healthFromRouter={health} />;
+  return (
+    <>
+      {health.data?.aggregate ? (
+        <AggregateApp aggregate={health.data.aggregate} health={health.data} />
+      ) : (
+        <SingleHostApp healthFromRouter={health} />
+      )}
+      {health.data !== null && (
+        <ServerDisconnectedOverlay
+          connected={connection.connected}
+          onCheckNow={connection.checkNow}
+        />
+      )}
+    </>
+  );
 }
 
 /** Row test id prefixes a reveal looks for, in order. */
