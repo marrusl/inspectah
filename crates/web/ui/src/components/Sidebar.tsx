@@ -96,13 +96,20 @@ function batchScope(slug: string, viewData?: ViewResponse | null): string {
     : "all";
 }
 
+/**
+ * A triage section's decision count as badge text, "..." while its data
+ * loads, or `null` for a section this sidebar has no rule to count (Kernel
+ * & Boot, Security & Access Control, Non-RPM Software). An uncounted
+ * section shows the reference badge and is never announced as cleared:
+ * only a computed "0" means no decisions remain.
+ */
 function decisionCount(
   stats: RefineStats | null,
   id: string,
   userDecisionCount?: number,
   viewData?: ViewResponse | null,
   sections?: ReferenceSection[] | null,
-): string | undefined {
+): string | null {
   if (id === "users_groups") {
     return userDecisionCount != null ? String(userDecisionCount) : "...";
   }
@@ -152,14 +159,12 @@ function decisionCount(
     if (!viewData) return "...";
     return String(viewData.unmanaged_files?.length ?? 0);
   }
+  const kind =
+    id === "packages" ? "package" : id === "config" || id === "configs" ? "config" : null;
+  if (kind === null) return null;
   if (!stats) return "...";
-  const section = stats.sections?.find((s: { kind: string }) => {
-    if (id === "packages") return s.kind === "package";
-    if (id === "config" || id === "configs") return s.kind === "config";
-    return false;
-  });
-  if (section) return String(section.total);
-  return "0";
+  const section = stats.sections?.find((s: { kind: string }) => s.kind === kind);
+  return String(section?.total ?? 0);
 }
 
 /**
@@ -482,7 +487,7 @@ export function Sidebar({
 
   /** Decision count for a triage section's badge. */
   const badge = useCallback(
-    (sectionId: string): string | undefined =>
+    (sectionId: string): string | null =>
       decisionCount(stats, sectionId, userDecisionCount, viewData, sections),
     [stats, sections, userDecisionCount, viewData],
   );
@@ -582,7 +587,7 @@ export function Sidebar({
         // element child as its link, so the label stays a separate child.
         const linkExtras = (
           <>
-            {sec.is_triage ? (
+            {sec.is_triage && badgeText != null ? (
               <Badge aria-label={`${badgeText} decisions`}>{badgeText}</Badge>
             ) : (
               <ReferenceBadge sectionId={sec.id} />
@@ -711,7 +716,7 @@ export function Sidebar({
             // element child as its link, so the label stays a separate child.
             const linkExtras = (
               <>
-                {sec.is_triage ? (
+                {sec.is_triage && badgeText != null ? (
                   <Badge aria-label={`${badgeText} decisions`}>{badgeText}</Badge>
                 ) : (
                   <ReferenceBadge sectionId={sec.id} />

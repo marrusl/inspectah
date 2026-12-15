@@ -23,3 +23,19 @@ review could not tell them apart.
   8.8, 8.8. Compact and regular labels share these colours. Re-measure if a
   pill moves to the outline variant or a new colour joins the map.
 - Package, unit, tuned and container pills still colour by level.
+
+## A sidebar badge shows a count only where a rule computes one
+
+`decisionCount()` in `Sidebar.tsx` has a branch per counted triage section.
+A triage section with no branch returns `null`, never `"0"`: it gets the
+grey empty `ReferenceBadge` and is never announced as cleared. Before this,
+Kernel & Boot, Security & Access Control and Non-RPM Software fell through
+to `"0"`, showed 0 with rows on screen, and the live region told screen
+reader users "Kernel & Boot: 0 decisions remaining".
+
+- Only a computed `"0"` drives the "N: 0 decisions remaining" announcement.
+- A section the server marks triage (`section_group.rs`) that should show a
+  count needs its own branch; marking it triage is not enough.
+- The fleet sidebar (`AggregateSidebar.tsx`) reads the server's per-section
+  stats, which `build_stats` builds for every section it sends, and has no
+  live announcement, so it has no such fallthrough.

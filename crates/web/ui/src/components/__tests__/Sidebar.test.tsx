@@ -1038,6 +1038,74 @@ describe("Sidebar", () => {
     });
   });
 
+  describe("triage sections with no count rule", () => {
+    // The server marks these three triage (section_group.rs), but the
+    // sidebar has no rule to count their decisions. They must not show a
+    // "0" or announce that they are cleared.
+    const UNCOUNTED: [string, string][] = [
+      ["kernel_boot", "Kernel & Boot"],
+      ["selinux", "Security & Access Control"],
+      ["non_rpm_software", "Non-RPM Software"],
+    ];
+    const SERVER_GROUPS: SectionGroupMeta[] = MOCK_GROUPS.map((g) => ({
+      ...g,
+      sections: g.sections.map((s) =>
+        UNCOUNTED.some(([id]) => id === s.id) ? { ...s, is_triage: true } : s,
+      ),
+    }));
+    const ZERO_STATS = mockStats({
+      sections: [
+        { kind: "package", total: 0, included: 0, excluded: 0, informational: 0 },
+        { kind: "config", total: 3, included: 3, excluded: 0, informational: 0 },
+      ],
+      needs_review_count: 0,
+      ops_applied: 0,
+      can_undo: false,
+      can_redo: false,
+      baseline_available: false,
+    });
+
+    function renderServerGroups() {
+      render(
+        <Sidebar
+          activeSection="packages"
+          onSelect={vi.fn()}
+          stats={ZERO_STATS}
+          sections={MOCK_SECTIONS}
+          health={MOCK_HEALTH}
+          viewData={MOCK_VIEW_DATA}
+          userDecisionCount={2}
+          groups={SERVER_GROUPS}
+        />,
+      );
+    }
+
+    it.each(UNCOUNTED)("gives %s the grey empty badge, not a count", (id, label) => {
+      renderServerGroups();
+      const badge = screen.getByTestId(`reference-badge-${id}`);
+      expect(badge).toHaveClass("pf-m-read");
+      expect(badge).toHaveTextContent(/^$/);
+      const link = screen
+        .getByRole("navigation", { name: "Sections" })
+        .querySelector(`a[href="#${id}"]`);
+      expect(link?.textContent?.trim()).toBe(label);
+    });
+
+    it.each(UNCOUNTED)("never announces %s as cleared", (_id, label) => {
+      renderServerGroups();
+      expect(screen.queryByText(`${label}: 0 decisions remaining`)).not.toBeInTheDocument();
+    });
+
+    it("still announces a counted section whose real count is 0", () => {
+      renderServerGroups();
+      const link = screen
+        .getByRole("navigation", { name: "Sections" })
+        .querySelector('a[href="#packages"]') as HTMLElement;
+      expect(within(link).getByLabelText("0 decisions")).toHaveTextContent("0");
+      expect(screen.getByText("Packages: 0 decisions remaining")).toBeInTheDocument();
+    });
+  });
+
   describe("badge differentiation", () => {
     it("renders blue badges (default) for triage sections", () => {
       render(
