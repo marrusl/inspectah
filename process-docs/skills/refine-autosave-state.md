@@ -32,6 +32,13 @@ which only the stop line reads.
   step in the save keeps to that, or a retrying failure reopens and is
   announced again on every change. `session_file_path` resolves a
   relative tarball against the working directory.
+- **A write that fails partway is tested in a child process.** A
+  read-only directory fails only at temp-file creation, so it cannot
+  catch the write step adding a temporary name. The mid-write test
+  re-runs itself under `sh -c 'trap "" XFSZ; ulimit -f 1; exec ...'`,
+  so the write past the limit returns `EFBIG`. The limit is per process
+  and the test binary runs other writers in parallel, so never set it
+  in the test process itself.
 - **The page records from the client, not from components.** Every
   function in `crates/web/ui/src/api/client.ts` that returns a view goes
   through `getView` or `postView`, and `fetchAggregateView` records too,

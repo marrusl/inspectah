@@ -640,12 +640,14 @@ fn a_transient_failure_retries_and_the_next_good_write_saves() {
     // A directory where the sidecar goes: the rename fails, and not with a
     // permission error.
     std::fs::create_dir(&sidecar).unwrap();
+    let before = dir_listing(dir.path());
 
     session.apply(exclude_httpd()).unwrap();
     let (path, _, retrying) = failed(session.autosave_state());
     assert_eq!(path, sidecar.display().to_string());
     assert!(retrying, "a rename onto a directory is not permanent");
     assert!(session.has_unsaved_change());
+    assert_eq!(dir_listing(dir.path()), before, "no temporary file is left");
 
     std::fs::remove_dir(&sidecar).unwrap();
     session.apply(exclude_glibc()).unwrap();
@@ -760,6 +762,98 @@ fn a_failed_save_reports_the_same_error_without_a_temp_path() {
         .expect_err("probe fails")
         .to_string();
     assert_eq!(probe, first, "the probe reports the error a save would");
+}
+
+/// Set in the child process `a_save_that_fails_mid_write_...` runs: the
+/// directory it saves into.
+const MID_WRITE_CHILD_DIR: &str = "INSPECTAH_TEST_MID_WRITE_DIR";
+/// The child's file-size limit, in the shell's `ulimit -f` blocks (512 or
+/// 1024 bytes). The saved state is far larger, so the write fails partway.
+const MID_WRITE_FSIZE_BLOCKS: &str = "1";
+const MID_WRITE_STATE_BYTES: usize = 64 * 1024;
+
+/// A save that fails during the write, after the temporary file exists,
+/// reports the same error each time with no temporary name in it, leaves
+/// the existing session file as it was, and leaves no temporary file.
+///
+/// The write fails on a file-size limit (`RLIMIT_FSIZE`), with `SIGXFSZ`
+/// ignored so the write returns `EFBIG` instead of killing the process.
+/// The limit is per process, and this binary runs other tests that write
+/// files on other threads, so the test re-runs itself in a child process
+/// under `sh -c 'trap "" XFSZ; ulimit -f N; exec ...'`. The ignored signal
+/// and the limit carry across exec. The child does the two saves; this
+/// process checks the directory afterwards.
+#[test]
+fn a_save_that_fails_mid_write_reports_the_same_error_and_leaves_no_temp_file() {
+    let tarball_of = |dir: &std::path::Path| dir.join("test.tar.gz");
+    let state_for = |tarball: &std::path::Path| inspectah_refine::autosave::SessionState {
+        schema_version: 3,
+        tarball_path: tarball.to_path_buf(),
+        tarball_hash: inspectah_refine::types::ContentHash::from_content(b"fake"),
+        timeline: vec![],
+        cursor: 0,
+        saved_at: "0".repeat(MID_WRITE_STATE_BYTES),
+    };
+
+    if let Some(dir) = std::env::var_os(MID_WRITE_CHILD_DIR) {
+        let tarball = tarball_of(std::path::Path::new(&dir));
+        let state = state_for(&tarball);
+        let save = || {
+            inspectah_refine::autosave::save_session(&state, &tarball)
+                .expect_err("a write past the file-size limit fails")
+                .to_string()
+        };
+        let first = save();
+        let second = save();
+        assert_eq!(first, second, "one failure, one error text");
+        assert!(!first.contains(".tmp"), "{first}");
+        assert!(first.contains("os error"), "{first}");
+        eprintln!("mid-write save error: {first}");
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = tarball_of(dir.path());
+    std::fs::write(&tarball, b"fake").unwrap();
+    let sidecar = session_file_path(&tarball);
+    let existing = b"{\"an\": \"earlier session\"}";
+    std::fs::write(&sidecar, existing).unwrap();
+    let before = dir_listing(dir.path());
+
+    // The harness names a test by its path below the crate.
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let test_name = format!(
+        "{module}::a_save_that_fails_mid_write_reports_the_same_error_and_leaves_no_temp_file"
+    );
+    let output = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "trap '' XFSZ; ulimit -f {MID_WRITE_FSIZE_BLOCKS}; exec \"$0\" \"$@\""
+        ))
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            test_name.as_str(),
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(MID_WRITE_CHILD_DIR, dir.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let child_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "child failed:\n{child_out}");
+    assert!(
+        child_out.contains("1 passed"),
+        "child ran no test:\n{child_out}"
+    );
+
+    assert_eq!(std::fs::read(&sidecar).unwrap(), existing);
+    assert_eq!(dir_listing(dir.path()), before, "no temporary file is left");
 }
 
 #[test]
