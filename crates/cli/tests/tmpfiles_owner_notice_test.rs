@@ -18,7 +18,7 @@ use inspectah_collect::inspectors::storage::StorageInspector;
 use inspectah_collect::inspectors::users::UsersGroupsInspector;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::LocalUserDelivery;
-use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
+use inspectah_pipeline::render::tmpfiles_accounts::{MissingOwner, remedy_text};
 use inspectah_pipeline::staging::StagingDir;
 use inspectah_refine::types::RefinementOp;
 
@@ -463,22 +463,56 @@ fn a_system_account_the_build_creates_is_not_named_on_either_export_path() {
 }
 
 /// `z` adjusts a path that already exists, so the notice says the line is
-/// skipped, not that a path is never created.
+/// skipped, not that a path is never created. The audit report is read
+/// by its tmpfiles.d subsections, each whole, shared paragraph included:
+/// another section can say an account is not created and mean it.
 #[test]
 fn an_adjust_only_line_gets_operation_neutral_wording_on_both_export_paths() {
     let snap = scan_host("z /var/lib/appone/ghost 0750 ghost - -\n", PASSWD, GROUP);
     assert_named(&snap, &[AUDIT_ROW], &[HTML_ROW]);
     for (label, root) in both_exports(&snap, false) {
-        for file in ["Containerfile", "audit-report.md"] {
-            let text = read(root.path(), file);
-            assert!(
-                text.lines()
-                    .filter(|l| l.contains("ghost"))
-                    .all(|l| !l.contains("not be created")),
-                "{label}:\n{text}"
-            );
+        let containerfile = read(root.path(), "Containerfile");
+        assert!(
+            !containerfile.contains("not be created"),
+            "{label}:\n{containerfile}"
+        );
+        let audit = read(root.path(), "audit-report.md");
+        let sections = tmpfiles_subsections(&audit);
+        assert_eq!(
+            sections.len(),
+            2,
+            "{label}: both tmpfiles.d subsections:\n{audit}"
+        );
+        assert!(
+            sections[0].contains(&remedy_text()),
+            "{label}: the shared paragraph:\n{}",
+            sections[0]
+        );
+        for section in &sections {
+            assert!(!section.contains("not be created"), "{label}:\n{section}");
         }
     }
+}
+
+/// Each audit report subsection whose heading names tmpfiles.d lines,
+/// from its heading to the next heading.
+fn tmpfiles_subsections(audit: &str) -> Vec<String> {
+    let mut sections: Vec<String> = Vec::new();
+    let mut inside = false;
+    for line in audit.lines() {
+        if line.starts_with('#') {
+            inside = line.contains("tmpfiles.d Lines");
+            if inside {
+                sections.push(String::new());
+            }
+        }
+        if inside {
+            let section = sections.last_mut().expect("a heading opened it");
+            section.push_str(line);
+            section.push('\n');
+        }
+    }
+    sections
 }
 
 /// The notice changes what is named, never what is provisioned. A line
