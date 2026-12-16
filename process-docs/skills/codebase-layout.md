@@ -219,7 +219,7 @@ React/TypeScript UI embedded into the Rust binary via `rust-embed`:
   - `useKeyboard.ts`: keyboard shortcuts (number keys 1-8 jump to section groups from `/api/groups`; without groups, 1-9 jump to flat sections)
   - `useView.ts`, `useMutation.ts` — view data and mutation hooks
   - `useUnitsSectionState.ts`: the Systemd units section's state (filter, pins, collapse, reveal steps, tab stop, focus after a toggle); it calls `unitOutcome.ts` for every rule
-- `catalog/`: `en.json` (a byte-equal copy of core's catalog, bundled) and `catalog.ts` (`catalogLabel`, `catalogSentence`, `formatList`, `isCatalogKey`), the one source of display text for reason and advisory wire keys; no component keeps its own label map
+- `catalog/`: `en.json` (a byte-equal copy of core's catalog, bundled) and `catalog.ts` (`catalogLabel`, `catalogSentence`, `formatList`, `isCatalogKey`), the one source of display text for reason and advisory wire keys; no component keeps its own label map. `sectionText.ts` is the React-only text for section and group names the API sends as keys only (`sectionName(id, serverText?)`, `subsectionName(sectionId, subsection)`: the entry here, else the server's text, else the id), with the sentences that go with them (the Mount points intro line, the empty-group line and per-section empty states); nothing in it is rendered by Rust
 - `api/types.ts` — TypeScript types (LanguagePackageEnv, UnmanagedFileItem, ProvenanceSignals, RpmUploadRowState)
 - `utils/` — utility functions
 - `test-utils/` — test fixtures

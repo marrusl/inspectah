@@ -216,6 +216,19 @@ set: the server refuses that include, so the row shows why instead.
 While any record is still included, excluding stays available even when
 one source cron job is excluded.
 
+**Mount row ids are source, identity and occurrence.** The Mount points
+section (`storage`) sends its rows in subsections `fstab`, `mounted`,
+`lvm` and, only when it has rows, `credentials`; the three mount groups
+are sent even when empty, and none when every source is. Each row's id
+is the JSON array `["fstab", mount_point, n]`, `["mount", target, n]`,
+`["lvm", vg, lv, n]` or `["cred", mount_point, credential_path, n]`
+(`MountRowIds` in `adapter.rs`), `n` counting earlier rows of the source
+with equal fields. Paths alone collide: the fstab and live rows for `/`,
+two swap lines with mount point `none`, a repeated fstab line. The `/var`
+rows are their own section, `var_directories`, with the path ids they
+always had. Neither section, nor any of the four groups, sends a
+`display_name`: the UI names them from `catalog/sectionText.ts`.
+
 **Scheduled row ids are kind and source.** `adapter::generic_row_id`
 builds them from `GenericRefItem.scheduled` (`ScheduledSource`, set by
 the reference projection):
@@ -441,7 +454,11 @@ an operator sees them.
   aggregate section takes its id and display name from
   `SectionGroup::member_sections` (`crates/pipeline/src/section_group.rs`),
   the registry `/api/groups` serves: `build_section` looks the label up
-  by id and panics on an id outside it. So the fleet's Configuration
+  by id and panics on an id outside it, or on a registry section with no
+  label. A registry `label` is `None` for a section whose name is a key
+  the UI catalog resolves (`var_directories`, `catalog/sectionText.ts`);
+  `/api/groups` then sends no `label`, and the fleet must never send that
+  section. So the fleet's Configuration
   Files are `config`, Scheduled Tasks `scheduled_tasks` and Non-RPM
   Software `non_rpm_software`, in `sections`, in `stats` and in
   `summary.actionable_variant_items`. The registry has no `compose`: the

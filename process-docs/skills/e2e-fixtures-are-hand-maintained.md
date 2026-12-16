@@ -268,6 +268,16 @@ test seeds its row from the recorded row of the same family and
 overrides only the fields it tests; `decidedRow` and `lockedRow` give the
 decision fields of a recorded included, excluded or locked row when the
 decision is what it varies. Never build a row object by hand.
+
+**The `mounts` session** (`mounts_session` in
+`system_tuning_fixtures_test.rs`) is a host's storage for the Mount
+points tests: fstab `/` and `/boot`, two swap lines with mount point
+`none`, a repeated line, a CIFS mount with `credentials=` and a long
+option string, and a device given by a long `/dev/disk/by-id/` path;
+`/` and `/boot` mounted at scan time; no LVM volumes, so the LVM group
+is sent empty. It is recorded at the same four endpoints as
+`row-families`; `StorageSections.test.tsx` and `e2e/storage.spec.ts`
+serve it whole. The `/var` rows are in `row-families`.
 `fixture_round_trip_test` round-trips every recording too.
 
 The `kernel-arguments` session is recorded after each op its rows send
