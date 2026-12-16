@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-15 |
-| Status | Proposed. No question needs a call before implementation; § 2 lists one scope question that can be answered after. |
+| Status | Implemented on inspectah main: `0fcf354f9` (details open in place), `cf2e175b8` (link counts and dialog scan tests), and the skills correction `6878a694f`. The decision it implements is Mark Russell's (2026-12-15). |
 | Scope | The machine-state notice and the Not carried notice in the Export dialog: their main control expands the details in place, and the expanded details carry the link that leaves the dialog. |
 | Out of scope | The reveal paths the leave-the-dialog links call (`App.tsx` `handleReviewNotCarried` and `handleReviewMachineState`, `AppShell.tsx` `handleReviewMachineState`, the groups' reveal effects): they stay as they are. The notice titles. Wiring the links in a fleet (§ 2). The manual screen reader pass (`inspectah-refine-stacked-dialogs-screen-reader-pass`). |
 | Decision it implements | The machine-state notice's main control opens its details inside the dialog, and the expanded details carry a link that leaves the dialog for the Configuration Files section (Mark Russell, 2026-12-15). The Not carried notice follows the same pattern, per the backlog item. |
