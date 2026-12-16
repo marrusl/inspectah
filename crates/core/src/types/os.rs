@@ -20,7 +20,8 @@ pub struct OsRelease {
 
 impl OsRelease {
     /// Parse an os-release file's `KEY=value` lines. Unknown keys are
-    /// ignored and surrounding double quotes are stripped. The host's
+    /// ignored, and one matching pair of single or double quotes around a
+    /// value is stripped, as os-release(5) allows either. The host's
     /// `/etc/os-release` and the base image's are read with this one
     /// parser.
     pub fn parse(content: &str) -> Self {
@@ -28,7 +29,7 @@ impl OsRelease {
         for line in content.lines() {
             let line = line.trim();
             if let Some((key, val)) = line.split_once('=') {
-                let val = val.trim_matches('"');
+                let val = unquote(val);
                 match key {
                     "NAME" => os.name = val.to_string(),
                     "VERSION_ID" => os.version_id = val.to_string(),
@@ -70,6 +71,20 @@ impl OsRelease {
         };
         format!("{name} {version}").trim().to_string()
     }
+}
+
+/// `val` without one matching pair of surrounding single or double
+/// quotes. An unmatched quote is left in place.
+fn unquote(val: &str) -> &str {
+    for quote in ['"', '\''] {
+        if let Some(inner) = val
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return inner;
+        }
+    }
+    val
 }
 
 /// System type as stored in the snapshot JSON.
@@ -136,6 +151,24 @@ mod tests {
         let os: OsRelease = serde_json::from_str(json).unwrap();
         assert_eq!(os.name, "Fedora");
         assert_eq!(os.version_id, ""); // missing → default empty string
+    }
+
+    #[test]
+    fn parse_strips_one_matching_quote_pair() {
+        let cases = [
+            ("VERSION_ID=\"9.6\"", "9.6"),
+            ("VERSION_ID='9.6'", "9.6"),
+            ("VERSION_ID=9.6", "9.6"),
+            // Only a matching pair is quoting; anything else is kept.
+            ("VERSION_ID='9.6\"", "'9.6\""),
+            ("VERSION_ID='9.6", "'9.6"),
+            ("VERSION_ID=\"", "\""),
+            ("VERSION_ID=''", ""),
+            ("VERSION_ID=\"'9.6'\"", "'9.6'"),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(OsRelease::parse(line).version_id, expected, "{line}");
+        }
     }
 
     #[test]

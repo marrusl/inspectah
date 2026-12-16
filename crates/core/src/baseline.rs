@@ -1144,6 +1144,32 @@ mod tests {
         );
     }
 
+    /// os-release(5) allows single quotes, double quotes or none. Every
+    /// form of a supported release passes both gates once parsed.
+    #[test]
+    fn os_release_quoting_does_not_change_the_gates() {
+        let cases = [
+            "ID=rhel\nNAME=\"Red Hat Enterprise Linux\"\nVERSION_ID=\"9.6\"\n",
+            "ID='rhel'\nNAME='Red Hat Enterprise Linux'\nVERSION_ID='9.6'\n",
+            "ID=rhel\nNAME=\"Red Hat Enterprise Linux\"\nVERSION_ID=9.6\n",
+        ];
+        let host = release("rhel", "Red Hat Enterprise Linux", "9.8");
+        for text in cases {
+            let parsed = OsRelease::parse(text);
+            assert_eq!(check_source_release(&parsed), Ok(()), "{text}");
+            assert_eq!(
+                check_target_release(&host, "quay.io/example/base:latest", &parsed),
+                Ok(()),
+                "{text}"
+            );
+            assert_eq!(
+                check_target_release(&parsed, "quay.io/example/base:latest", &host),
+                Ok(()),
+                "{text}"
+            );
+        }
+    }
+
     #[test]
     fn a_scan_refusal_prints_its_catalog_sentence() {
         let refusal = ScanRefusal::SourceReleaseUnsupported {
