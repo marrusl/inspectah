@@ -4,7 +4,7 @@
   },
   "can_redo": false,
   "can_undo": true,
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Not checked against a base image: the scan could not read one.\n\n# === Configuration Files ===\nCOPY config/usr/ /usr/\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Checked against RHEL 9.4 (digest sha256:000000000000). verify-base.sh, after\n# the packages, stops the build if the base no longer has what this file\n# relies on, and notes a different release.\n\n# === Base Image Check ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Configuration Files ===\nCOPY config/usr/ /usr/\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [],
   "generation": 3,
   "machine_state": [],

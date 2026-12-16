@@ -1050,7 +1050,7 @@ fn write_scan_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
 async fn a_resumed_session_serves_the_surfaces_of_its_replayed_timeline() {
     let dir = tempfile::tempdir().unwrap();
     let tarball = dir.path().join("scan.tar.gz");
-    let mut snap = kernel_and_storage_snapshot();
+    let mut snap = crate::own_base::with_own_base(kernel_and_storage_snapshot());
     // `from_tarball` rejects a snapshot with no provenance.
     snap.redaction_state = Some(RedactionState::FullyRedacted {
         redacted_by: "inspectah-test".into(),

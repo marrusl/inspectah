@@ -13,3 +13,11 @@ pub mod types;
 
 #[cfg(test)]
 mod archive_agreement_tests;
+
+/// Test snapshots compared with a base of their own release, which the
+/// load gate requires.
+#[cfg(test)]
+#[allow(dead_code)]
+mod own_base {
+    include!("../../core/tests/support/own_base.rs");
+}

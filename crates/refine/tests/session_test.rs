@@ -4747,7 +4747,9 @@ mod operator_writes {
     fn write_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
         use flate2::Compression;
         use flate2::write::GzEncoder;
-        let json = snap.to_validated_json().unwrap();
+        let json = crate::own_base::with_own_base(snap.clone())
+            .to_validated_json()
+            .unwrap();
         let gz = GzEncoder::new(std::fs::File::create(path).unwrap(), Compression::default());
         let mut tar = tar::Builder::new(gz);
         let mut header = tar::Header::new_gnu();

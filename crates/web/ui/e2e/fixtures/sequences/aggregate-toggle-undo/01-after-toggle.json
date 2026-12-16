@@ -4,7 +4,7 @@
   },
   "can_redo": false,
   "can_undo": true,
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Not checked against a base image: the scan could not read one.\n\n# === Packages (3) ===\nRUN dnf install -y \\\n    bash \\\n    openssl \\\n    vim-enhanced \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Configuration Files ===\n# 2 config file(s) captured\n\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 2 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n# Checked against RHEL 9.4 (digest sha256:000000000000). verify-base.sh, after\n# the packages, stops the build if the base no longer has what this file\n# relies on, and notes a different release.\n\n# === Packages (3) ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN dnf install -y \\\n    bash \\\n    openssl \\\n    vim-enhanced \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm \\\n    && bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Configuration Files ===\n# 2 config file(s) captured\n\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 2 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [],
   "generation": 1,
   "machine_state": [],
@@ -81,7 +81,7 @@
               "source_repo": "rhel-9-for-x86_64-baseos-rpms",
               "triage": {
                 "bucket": "baseline",
-                "reason": "package_provenance_unavailable",
+                "reason": "package_user_added",
                 "zone": "Consensus"
               }
             },
@@ -112,7 +112,7 @@
               "source_repo": "rhel-9-for-x86_64-baseos-rpms",
               "triage": {
                 "bucket": "baseline",
-                "reason": "package_provenance_unavailable",
+                "reason": "package_user_added",
                 "zone": "Consensus"
               }
             }
@@ -151,7 +151,7 @@
               "source_repo": "rhel-9-for-x86_64-appstream-rpms",
               "triage": {
                 "bucket": "investigate",
-                "reason": "package_provenance_unavailable",
+                "reason": "package_user_added",
                 "zone": "Divergent"
               }
             }
@@ -190,7 +190,7 @@
               "source_repo": "rhel-9-for-x86_64-appstream-rpms",
               "triage": {
                 "bucket": "site",
-                "reason": "package_provenance_unavailable",
+                "reason": "package_user_added",
                 "zone": "NearConsensus"
               }
             }

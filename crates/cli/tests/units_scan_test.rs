@@ -7,6 +7,9 @@
 //! that session's export. A hand-built `UnitSection` would be free to
 //! encode a layout the collectors cannot produce.
 
+#[path = "../../core/tests/support/own_base.rs"]
+#[allow(dead_code)]
+mod own_base;
 #[path = "support/unit_hosts.rs"]
 mod unit_hosts;
 
@@ -155,7 +158,8 @@ fn t10_the_mount_source_is_in_no_snapshot_after_a_refine_export() {
     let export = export_session(&refine);
     let json = std::fs::read_to_string(export.path().join("inspection-snapshot.json"))
         .expect("the export holds the snapshot");
-    let exported = InspectionSnapshot::load(&json).expect("the exported snapshot loads");
+    let exported = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the exported snapshot loads");
     assert_finding_fields(mount_finding(&exported), "refine export");
     assert!(!json.contains(MOUNT_TOKEN));
     assert_eq!(
@@ -216,7 +220,8 @@ fn t10_a_continued_mount_source_is_in_no_snapshot_after_a_refine_export() {
     let export = export_session(&refine);
     let json = std::fs::read_to_string(export.path().join("inspection-snapshot.json"))
         .expect("the export holds the snapshot");
-    let exported = InspectionSnapshot::load(&json).expect("the exported snapshot loads");
+    let exported = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the exported snapshot loads");
     assert_finding_fields(mount_finding(&exported), "refine export");
     assert!(!json.contains(CONTINUED_MOUNT_TOKEN));
     assert_eq!(
@@ -904,19 +909,12 @@ fn the_scan_and_refine_exports_carry_the_same_unit_lines() {
     assert_eq!(scanned, refined);
 }
 
-/// Focus 4 on the common scan, with no baseline: a local unit's lines do
-/// not depend on any package's default, so the scan export and a refine
-/// export with no toggle carry the same unit lines.
+/// Focus 4 on the common scan, against an empty base: a local unit's
+/// lines do not depend on any package's default, so the scan export and a
+/// refine export with no toggle carry the same unit lines.
 #[test]
-fn the_scan_and_refine_exports_carry_the_same_unit_lines_with_no_baseline() {
+fn the_scan_and_refine_exports_carry_the_same_unit_lines_with_an_empty_base() {
     let snap = scan(t15_host());
-    assert!(snap.baseline.is_none(), "the scan has no baseline");
-    assert!(
-        snap.rpm
-            .as_ref()
-            .is_some_and(|rpm| rpm.baseline_package_names.is_none()),
-        "the package section records no baseline"
-    );
     let scanned = unit_lines(&containerfile_in(&render_export(&snap)));
     assert_eq!(
         scanned,
@@ -1611,26 +1609,23 @@ fn a_merged_vendor_row_beside_a_local_or_shadowed_row_in_both_orders() {
             };
             let merged = merged(matrix_host("host-a", first), matrix_host("host-b", second));
             let mut session = session(&merged);
-            // These hosts have no leaf data or baseline, so the fleet
-            // excludes `sockpkg`, and the `/etc` file on one host only is
-            // not on every host, so the export carries neither. The unit
-            // is not in the image (`unit_not_in_image`, spec § 6.4): a
-            // `Vendor` or `Shadowed` row names the package its file comes
-            // from, and a `Local` row, which no package provides, names
-            // none. The operator includes both the package and the row.
-            let not_in_image = |package: Option<&str>| {
-                Disposition::decided(
+            // The base does not ship `sockpkg`, so the fleet carries it,
+            // and with it the unit a `Vendor` or `Shadowed` row says it
+            // provides. A `Local` row, which no package provides, has its
+            // file in `/etc` on one host only, which is not on every host,
+            // so the export does not carry it and the unit is not in the
+            // image (`unit_not_in_image`, spec § 6.4). The operator
+            // includes both the package and the row.
+            let expected = match (vendor_first, &other) {
+                (false, MatrixOther::Local) => Disposition::decided(
                     false,
                     Some(
                         inspectah_core::defaults::reasons::DefaultReason::UnitNotInImage {
-                            package: package.map(Into::into),
+                            package: None,
                         },
                     ),
-                )
-            };
-            let expected = match (vendor_first, &other) {
-                (false, MatrixOther::Local) => not_in_image(None),
-                (true, _) | (false, MatrixOther::Shadowed) => not_in_image(Some("sockpkg")),
+                ),
+                _ => Disposition::decided(true, None),
             };
             assert_eq!(
                 change(&merged, MATRIX_UNIT).disposition,
@@ -13333,7 +13328,8 @@ fn t39_the_member_off_note_fits_a_host_and_a_fleet() {
         ] {
             let json = std::fs::read_to_string(export.path().join("inspection-snapshot.json"))
                 .expect("the export holds the snapshot");
-            let exported = InspectionSnapshot::load(&json).expect("the exported snapshot loads");
+            let exported = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+                .expect("the exported snapshot loads");
             assert_eq!(advisories(&exported, "m.service"), NOTE, "{label} {route}");
         }
     }

@@ -243,7 +243,9 @@ impl InspectionSnapshot {
     /// ownership invariants ([`crate::repo_ownership::check_repo_ownership`]):
     /// a snapshot that breaks them was edited or written by another
     /// version, and is refused rather than repaired, since a repair would
-    /// have to guess the decision a shadow overwrote.
+    /// have to guess the decision a shadow overwrote. Last, it must have
+    /// been compared with a base of the host's own major release
+    /// ([`SnapshotRefusal`]), as every current scan is.
     pub fn load(json: &str) -> Result<Self, SnapshotError> {
         #[derive(Deserialize)]
         struct VersionOnly {
@@ -257,6 +259,8 @@ impl InspectionSnapshot {
         crate::machine_state::validate(&snap)?;
         crate::repo_ownership::check_repo_ownership(&snap)?;
         snap.check_kernel_arguments()?;
+        snap.check_compared_with_base()
+            .map_err(SnapshotError::Release)?;
         Ok(snap)
     }
 
@@ -270,6 +274,28 @@ impl InspectionSnapshot {
         Ok(serde_json::to_string_pretty(self)?)
     }
 
+    /// The load gate on what the snapshot was compared with: a base image
+    /// and its target reference, and a base of the host's own major
+    /// release, the rule the scan holds (`check_target_release`). A fleet's
+    /// `os_release` is its first host's and its `baseline` the one input's
+    /// it was taken from; validation has held every input to one major
+    /// release, so the same check is right for both.
+    fn check_compared_with_base(&self) -> Result<(), SnapshotRefusal> {
+        use SnapshotRefusalKind::*;
+        let refused = |kind| Err(SnapshotRefusal::Refused(kind));
+        let Some(baseline) = &self.baseline else {
+            return refused(SnapshotWithoutBaseline);
+        };
+        let Some(target) = &self.target_image else {
+            return refused(SnapshotWithoutTarget);
+        };
+        let Some(source) = &self.os_release else {
+            return refused(SnapshotWithoutSourceRelease);
+        };
+        crate::baseline::check_target_release(source, &target.image_ref, &baseline.release)
+            .map_err(SnapshotRefusal::Target)
+    }
+
     /// The kernel argument rows' load checks (kernel argument rows spec
     /// § 5.1, [`KernelBootSection::check_arguments`]).
     fn check_kernel_arguments(&self) -> Result<(), SnapshotError> {
@@ -280,6 +306,39 @@ impl InspectionSnapshot {
             .check_arguments(self.aggregate_meta.is_none())
             .map_err(|(name, rule)| SnapshotError::KernelArgument { name, rule })
     }
+}
+
+/// Why a snapshot that parses is refused at load because of what it was
+/// compared with. Serializes as the catalog message it holds, so
+/// [`crate::catalog::sentence`] words either kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum SnapshotRefusal {
+    /// A base or target the snapshot does not record.
+    Refused(SnapshotRefusalKind),
+    /// A base of another major release, or one whose release is
+    /// unreadable: the scan's own refusal.
+    Target(crate::baseline::ScanRefusal),
+}
+
+impl std::fmt::Display for SnapshotRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::catalog::sentence(self))
+    }
+}
+
+/// What a snapshot lacks for the load gate. Tagged `kind` with its wire
+/// name; its sentence is in the catalog. A current scan writes all three,
+/// so only a snapshot from an older version, or edited, is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SnapshotRefusalKind {
+    /// No `baseline`: the scan read no base image.
+    SnapshotWithoutBaseline,
+    /// No `target_image`.
+    SnapshotWithoutTarget,
+    /// No `os_release` for the host.
+    SnapshotWithoutSourceRelease,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -318,6 +377,10 @@ pub enum SnapshotError {
         name: String,
         rule: crate::types::kernelboot::KernelArgumentRule,
     },
+    /// The snapshot was not compared with a base of the host's own major
+    /// release. Never repaired: re-scan.
+    #[error("{0}")]
+    Release(SnapshotRefusal),
 }
 
 #[cfg(test)]
@@ -379,7 +442,7 @@ mod tests {
             r#"{{"schema_version": {}, "meta": {{}}, "system_type": "package-mode", "preflight": {{"status": "ok"}}, "warnings": [], "redactions": []}}"#,
             SCHEMA_VERSION
         );
-        let snap = InspectionSnapshot::load(&json).unwrap();
+        let snap = InspectionSnapshot::load(&compared_json(&json)).unwrap();
         assert_eq!(snap.schema_version, SCHEMA_VERSION);
     }
 
@@ -404,7 +467,7 @@ mod tests {
                                 "argument_tallies": [], "argument_order": []}}
             }}"#
         );
-        let snap = InspectionSnapshot::load(&json).unwrap();
+        let snap = InspectionSnapshot::load(&compared_json(&json)).unwrap();
 
         let network = snap.network.expect("network section present in fixture");
         assert!(network.connections[0].disposition.is_inventory());
@@ -528,7 +591,7 @@ mod tests {
     fn test_snapshot_with_subscription() {
         use crate::types::subscription::{SubscriptionFile, SubscriptionSection};
         let expiry = time::OffsetDateTime::from_unix_timestamp(1_723_680_000).unwrap();
-        let mut snap = InspectionSnapshot::new();
+        let mut snap = compared_with(rhel("9.8"));
         snap.subscription = Some(SubscriptionSection {
             entitlement_certs: vec![SubscriptionFile {
                 path: "/etc/pki/entitlement/123.pem".into(),
@@ -571,5 +634,142 @@ mod tests {
     fn redaction_skipped_defaults_false() {
         let snap = InspectionSnapshot::new();
         assert!(!snap.redaction_skipped);
+    }
+
+    fn release(id: &str, name: &str, version_id: &str) -> OsRelease {
+        OsRelease {
+            id: id.to_string(),
+            name: name.to_string(),
+            version_id: version_id.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// A RHEL 9.8 host compared with `base`, as a scan writes it.
+    fn compared_with(base: OsRelease) -> InspectionSnapshot {
+        let mut snap = InspectionSnapshot::new();
+        snap.os_release = Some(release("rhel", "Red Hat Enterprise Linux", "9.8"));
+        snap.target_image = Some(TargetImageIdentity {
+            image_ref: "registry.redhat.io/rhel9/rhel-bootc:latest".to_string(),
+            strategy: ResolutionStrategy::OsRelease,
+        });
+        snap.baseline = Some(BaselineData {
+            image_digest: "sha256:abc".to_string(),
+            packages: Default::default(),
+            extracted_at: "2026-12-16T00:00:00Z".to_string(),
+            release: base,
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
+            locale: Default::default(),
+            selinux: Default::default(),
+        });
+        snap
+    }
+
+    /// `json`, a snapshot, with the host release, target and base of
+    /// [`compared_with`] a RHEL 9.8 base.
+    fn compared_json(json: &str) -> String {
+        let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
+        let base = serde_json::to_value(compared_with(rhel("9.8"))).unwrap();
+        for key in ["os_release", "target_image", "baseline"] {
+            value[key] = base[key].clone();
+        }
+        value.to_string()
+    }
+
+    fn rhel(version_id: &str) -> OsRelease {
+        release("rhel", "Red Hat Enterprise Linux", version_id)
+    }
+
+    /// The load gate: a snapshot is refused unless it was compared with a
+    /// base of the host's own major release, for one host and a fleet.
+    #[test]
+    fn load_refuses_a_snapshot_not_compared_with_a_same_major_base() {
+        use crate::baseline::ScanRefusal;
+        type Edit = fn(&mut InspectionSnapshot);
+        let mismatch = |target_release: Option<&str>| {
+            Some(SnapshotRefusal::Target(ScanRefusal::TargetMajorMismatch {
+                target_image: "registry.redhat.io/rhel9/rhel-bootc:latest".to_string(),
+                target_release: target_release.map(str::to_string),
+                source_release: "RHEL 9.8".to_string(),
+                source_major: "RHEL 9".to_string(),
+            }))
+        };
+        let cases: Vec<(&str, OsRelease, Edit, Option<SnapshotRefusal>)> = vec![
+            ("same major, lower minor", rhel("9.6"), |_| {}, None),
+            (
+                "cross-distro, same major",
+                release("centos", "CentOS Stream", "9"),
+                |_| {},
+                None,
+            ),
+            (
+                "a fleet takes its release from its first host",
+                rhel("9.8"),
+                |s| {
+                    s.aggregate_meta = Some(crate::types::aggregate::AggregateSnapshotMeta {
+                        label: "web".into(),
+                        host_count: 2,
+                        hostnames: vec!["a".into(), "b".into()],
+                        merged_at: "2026-12-16T00:00:00Z".into(),
+                        baseline_provisional: false,
+                        section_host_counts: Default::default(),
+                        hosts: Vec::new(),
+                    })
+                },
+                None,
+            ),
+            (
+                "no baseline",
+                rhel("9.8"),
+                |s| s.baseline = None,
+                Some(SnapshotRefusal::Refused(
+                    SnapshotRefusalKind::SnapshotWithoutBaseline,
+                )),
+            ),
+            (
+                "no target",
+                rhel("9.8"),
+                |s| s.target_image = None,
+                Some(SnapshotRefusal::Refused(
+                    SnapshotRefusalKind::SnapshotWithoutTarget,
+                )),
+            ),
+            (
+                "no host release",
+                rhel("9.8"),
+                |s| s.os_release = None,
+                Some(SnapshotRefusal::Refused(
+                    SnapshotRefusalKind::SnapshotWithoutSourceRelease,
+                )),
+            ),
+            (
+                "another major",
+                rhel("10.2"),
+                |_| {},
+                mismatch(Some("RHEL 10.2")),
+            ),
+            ("base release unreadable", rhel(""), |_| {}, mismatch(None)),
+        ];
+        for (case, base, edit, expected) in cases {
+            let mut snap = compared_with(base);
+            edit(&mut snap);
+            let json = serde_json::to_string(&snap).unwrap();
+            match (InspectionSnapshot::load(&json), expected) {
+                (Ok(_), None) => {}
+                (Err(SnapshotError::Release(got)), Some(want)) => assert_eq!(got, want, "{case}"),
+                (got, want) => panic!("{case}: got {got:?}, want {want:?}"),
+            }
+        }
+    }
+
+    /// A refusal prints its catalog sentence, not a wire key.
+    #[test]
+    fn a_load_refusal_prints_the_catalog_sentence() {
+        let refusal = SnapshotRefusal::Refused(SnapshotRefusalKind::SnapshotWithoutBaseline);
+        let text = SnapshotError::Release(refusal.clone()).to_string();
+        assert_eq!(text, crate::catalog::sentence(&refusal));
+        assert!(!text.contains("snapshot_without_baseline"), "{text}");
     }
 }

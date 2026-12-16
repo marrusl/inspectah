@@ -8,6 +8,10 @@
 #[path = "../../core/tests/support/test_files_declared.rs"]
 mod test_files_declared;
 
+#[path = "../../core/tests/support/own_base.rs"]
+#[allow(dead_code)]
+mod own_base;
+
 // The collector-driven hosts the scan tests use, shared by the modules
 // below that build sessions from collector output.
 #[path = "../../cli/tests/support/sysctl_hosts.rs"]

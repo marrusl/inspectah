@@ -28,7 +28,7 @@ const RETIRED_SELINUX_KEYS: &[&str] = &["pam_configs", "audit_rules"];
 fn schema_22_is_rejected() {
     let json = r#"{"schema_version": 22, "meta": {}, "system_type": "package-mode",
         "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
-    match InspectionSnapshot::load(json) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(json)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 22),
         other => panic!("expected UnsupportedVersion(22), got {other:?}"),
     }
@@ -43,7 +43,7 @@ fn schema_22_is_rejected() {
 fn schema_23_is_rejected() {
     let json = r#"{"schema_version": 23, "meta": {}, "system_type": "package-mode",
         "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
-    match InspectionSnapshot::load(json) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(json)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 23),
         other => panic!("expected UnsupportedVersion(23), got {other:?}"),
     }
@@ -58,7 +58,7 @@ fn schema_23_is_rejected() {
 fn schema_24_is_rejected() {
     let json = r#"{"schema_version": 24, "meta": {}, "system_type": "package-mode",
         "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
-    match InspectionSnapshot::load(json) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(json)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 24),
         other => panic!("expected UnsupportedVersion(24), got {other:?}"),
     }
@@ -77,7 +77,7 @@ fn schema_25_is_rejected() {
         "config": {"files": [{"path": "/etc/httpd/conf.d/ssl.conf",
             "kind": "rpm_owned_modified", "category": "other", "content": "",
             "disposition": {"kind": "decided", "include": true, "edited": false}}]}}"#;
-    match InspectionSnapshot::load(json) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(json)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 25),
         other => panic!("expected UnsupportedVersion(25), got {other:?}"),
     }
@@ -95,7 +95,7 @@ const SCHEMA_26_SNAPSHOT: &str =
 /// says which. It deserializes, so only the version gate refuses it.
 #[test]
 fn schema_26_snapshot_is_refused() {
-    match InspectionSnapshot::load(SCHEMA_26_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_26_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 26),
         other => panic!("expected UnsupportedVersion(26), got {other:?}"),
     }
@@ -115,14 +115,14 @@ const SCHEMA_29_SNAPSHOT: &str =
 /// fails on the field instead, which shows the order.
 #[test]
 fn schema_29_snapshot_is_refused() {
-    match InspectionSnapshot::load(SCHEMA_29_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_29_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 29),
         other => panic!("expected UnsupportedVersion(29), got {other:?}"),
     }
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_29_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
-    match InspectionSnapshot::load(&current.to_string()) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string())) {
         Err(SnapshotError::Json(err)) => {
             assert!(err.to_string().contains("value"), "{err}")
         }
@@ -143,7 +143,7 @@ const SCHEMA_30_SNAPSHOT: &str =
 /// so the version gate is what refuses it.
 #[test]
 fn schema_30_snapshot_is_refused() {
-    match InspectionSnapshot::load(SCHEMA_30_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_30_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 30),
         other => panic!("expected UnsupportedVersion(30), got {other:?}"),
     }
@@ -153,7 +153,7 @@ fn schema_30_snapshot_is_refused() {
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_30_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
     crate::current_dispositions::current_dispositions(&mut current);
-    match InspectionSnapshot::load(&current.to_string()) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string())) {
         Err(SnapshotError::MachineState { path, .. }) => assert_eq!(path, "/etc/krb5.keytab"),
         other => panic!("expected a machine-state refusal, got {other:?}"),
     }
@@ -173,7 +173,7 @@ const SCHEMA_31_SNAPSHOT: &str =
 /// operator had the Containerfile create. The version gate refuses it.
 #[test]
 fn schema_31_refused() {
-    match InspectionSnapshot::load(SCHEMA_31_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_31_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 31),
         other => panic!("expected UnsupportedVersion(31), got {other:?}"),
     }
@@ -184,7 +184,7 @@ fn schema_31_refused() {
     // The system account lists came later and are required.
     current["users_groups"]["system_users"] = serde_json::json!([]);
     current["users_groups"]["system_groups"] = serde_json::json!([]);
-    let loaded = InspectionSnapshot::load(&current.to_string())
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
         .expect("the same payload loads at the current version");
     assert_eq!(
         loaded.users_groups.expect("users").local_user_delivery,
@@ -206,7 +206,7 @@ const SCHEMA_33_SNAPSHOT: &str =
 /// guesses of the secret against it. The version gate refuses it.
 #[test]
 fn schema_33_refused() {
-    match InspectionSnapshot::load(SCHEMA_33_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_33_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 33),
         other => panic!("expected UnsupportedVersion(33), got {other:?}"),
     }
@@ -214,7 +214,7 @@ fn schema_33_refused() {
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_33_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
     crate::current_dispositions::current_dispositions(&mut current);
-    let loaded = InspectionSnapshot::load(&current.to_string())
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
         .expect("the same payload loads at the current version");
     let items = loaded.unmanaged_files.expect("unmanaged files").items;
     assert_eq!(items.len(), 2);
@@ -238,14 +238,14 @@ const SCHEMA_34_SNAPSHOT: &str =
 /// first, is what names the refusal.
 #[test]
 fn schema_34_refused() {
-    match InspectionSnapshot::load(SCHEMA_34_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_34_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 34),
         other => panic!("expected UnsupportedVersion(34), got {other:?}"),
     }
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_34_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
-    match InspectionSnapshot::load(&current.to_string()) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string())) {
         Err(SnapshotError::Json(e)) => assert!(e.to_string().contains("unknown variant"), "{e}"),
         other => panic!("expected a field error at the current version, got {other:?}"),
     }
@@ -264,14 +264,14 @@ const SCHEMA_35_SNAPSHOT: &str =
 /// on none. The version gate is what refuses it.
 #[test]
 fn schema_35_refused() {
-    match InspectionSnapshot::load(SCHEMA_35_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_35_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 35),
         other => panic!("expected UnsupportedVersion(35), got {other:?}"),
     }
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_35_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
-    let loaded = InspectionSnapshot::load(&current.to_string())
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
         .expect("the same payload loads at the current version");
     let entry = &loaded.config.expect("config").files[0];
     let prevalence = entry.aggregate.as_ref().expect("prevalence");
@@ -295,11 +295,11 @@ const SCHEMA_36_SNAPSHOT: &str =
 /// required whenever `baseline` is present.
 #[test]
 fn schema_36_refused() {
-    match InspectionSnapshot::load(SCHEMA_36_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_36_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 36),
         other => panic!("expected UnsupportedVersion(36), got {other:?}"),
     }
-    let message = InspectionSnapshot::load(SCHEMA_36_SNAPSHOT)
+    let message = InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_36_SNAPSHOT))
         .unwrap_err()
         .to_string();
     assert!(
@@ -309,7 +309,7 @@ fn schema_36_refused() {
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_36_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
-    match InspectionSnapshot::load(&current.to_string()) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string())) {
         Err(SnapshotError::Json(e)) => assert!(e.to_string().contains("missing field"), "{e}"),
         other => panic!("expected a field error at the current version, got {other:?}"),
     }
@@ -327,14 +327,14 @@ const SCHEMA_37_SNAPSHOT: &str =
 /// every setting, by name.
 #[test]
 fn schema_37_refused() {
-    match InspectionSnapshot::load(SCHEMA_37_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_37_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 37),
         other => panic!("expected UnsupportedVersion(37), got {other:?}"),
     }
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_37_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
-    match InspectionSnapshot::load(&current.to_string()) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string())) {
         Err(SnapshotError::Json(e)) => assert!(e.to_string().contains("invalid type"), "{e}"),
         other => panic!("expected a field error at the current version, got {other:?}"),
     }
@@ -342,7 +342,7 @@ fn schema_37_refused() {
     current["kernel_boot"]["locale"] = serde_json::json!({"LANG": "en_GB.UTF-8"});
     current["kernel_boot"]["argument_tallies"] = serde_json::json!([]);
     current["kernel_boot"]["argument_order"] = serde_json::json!([]);
-    let loaded = InspectionSnapshot::load(&current.to_string())
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
         .expect("the locale as settings loads at the current version");
     let locale = loaded.kernel_boot.unwrap().locale.unwrap();
     assert_eq!(
@@ -397,7 +397,8 @@ fn current_baseline() -> serde_json::Value {
 #[test]
 fn baseline_without_selinux_refused() {
     let full = current_baseline();
-    let loaded = InspectionSnapshot::load(&full.to_string()).expect("the full baseline loads");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&full.to_string()))
+        .expect("the full baseline loads");
     let selinux = &loaded.baseline.as_ref().expect("baseline").selinux;
     assert_eq!(selinux.configured, Some(SelinuxMode::Enforcing));
     assert_eq!(selinux.modules["myapp"], BaseModule::Disabled);
@@ -405,7 +406,10 @@ fn baseline_without_selinux_refused() {
         selinux.modules["extra_varrun"],
         BaseModule::Local(_)
     ));
-    let again = InspectionSnapshot::load(&serde_json::to_string(&loaded).unwrap()).unwrap();
+    let again = InspectionSnapshot::load(&crate::own_base::own_base_json(
+        &serde_json::to_string(&loaded).unwrap(),
+    ))
+    .unwrap();
     assert_eq!(again, loaded);
 
     let mut lacking = full;
@@ -413,7 +417,7 @@ fn baseline_without_selinux_refused() {
         .as_object_mut()
         .unwrap()
         .remove("selinux");
-    match InspectionSnapshot::load(&lacking.to_string()) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(&lacking.to_string())) {
         Err(SnapshotError::Json(e)) => {
             assert!(e.to_string().contains("missing field `selinux`"), "{e}")
         }
@@ -427,11 +431,15 @@ fn baseline_without_selinux_refused() {
 #[test]
 fn baseline_without_a_base_fact_refused() {
     let full = current_baseline();
-    let loaded = InspectionSnapshot::load(&full.to_string()).expect("the full baseline loads");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&full.to_string()))
+        .expect("the full baseline loads");
     let baseline = loaded.baseline.as_ref().expect("baseline");
     assert_eq!(baseline.release_label(), "RHEL 10.2");
     assert!(baseline.installs_weak_deps);
-    let again = InspectionSnapshot::load(&serde_json::to_string(&loaded).unwrap()).unwrap();
+    let again = InspectionSnapshot::load(&crate::own_base::own_base_json(
+        &serde_json::to_string(&loaded).unwrap(),
+    ))
+    .unwrap();
     assert_eq!(again, loaded);
 
     for fact in [
@@ -443,7 +451,7 @@ fn baseline_without_a_base_fact_refused() {
     ] {
         let mut lacking = full.clone();
         lacking["baseline"].as_object_mut().unwrap().remove(fact);
-        match InspectionSnapshot::load(&lacking.to_string()) {
+        match InspectionSnapshot::load(&crate::own_base::own_base_json(&lacking.to_string())) {
             Err(SnapshotError::Json(e)) => assert!(
                 e.to_string().contains(&format!("missing field `{fact}`")),
                 "{fact}: {e}"
@@ -473,11 +481,12 @@ fn hostile_module_name_refused_at_load() {
         ..Default::default()
     };
     let valid = serde_json::to_value(&snap).unwrap();
-    InspectionSnapshot::load(&valid.to_string()).expect("the valid name loads");
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&valid.to_string()))
+        .expect("the valid name loads");
     for name in ["my;app", "my app", "my/app", "my\napp", "x; touch /pwned"] {
         let mut hostile = valid.clone();
         hostile["selinux"]["custom_modules"][0]["name"] = name.into();
-        match InspectionSnapshot::load(&hostile.to_string()) {
+        match InspectionSnapshot::load(&crate::own_base::own_base_json(&hostile.to_string())) {
             Err(SnapshotError::Json(e)) => assert!(
                 e.to_string().contains("not a policy module name"),
                 "{name:?}: {e}"
@@ -512,7 +521,8 @@ fn selinux_without_module_inventory_refused() {
             ..Default::default()
         };
         let full = serde_json::to_value(&snap).unwrap();
-        let loaded = InspectionSnapshot::load(&full.to_string()).expect("the full section loads");
+        let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&full.to_string()))
+            .expect("the full section loads");
         assert_eq!(loaded.selinux.expect("selinux").module_inventory, inventory);
 
         let mut lacking = full;
@@ -521,7 +531,7 @@ fn selinux_without_module_inventory_refused() {
             .unwrap()
             .remove("module_inventory")
             .expect("the field is always written");
-        match InspectionSnapshot::load(&lacking.to_string()) {
+        match InspectionSnapshot::load(&crate::own_base::own_base_json(&lacking.to_string())) {
             Err(SnapshotError::Json(e)) => assert!(
                 e.to_string().contains("missing field `module_inventory`"),
                 "{e}"
@@ -537,7 +547,7 @@ fn base_path_mode_is_four_octal_digits() {
     let mut snap = current_baseline();
     snap["baseline"]["paths"]["/etc/sssd"]["mode"] = "750".into();
     assert!(matches!(
-        InspectionSnapshot::load(&snap.to_string()),
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&snap.to_string())),
         Err(SnapshotError::Json(_))
     ));
 }
@@ -558,8 +568,9 @@ fn rpm_ghost_paths_round_trip() {
         json["rpm"]["ghost_paths"],
         serde_json::json!(["/etc/sssd", "/opt/app/state"])
     );
-    let loaded = InspectionSnapshot::load(&json.to_string()).expect("the snapshot loads");
-    assert_eq!(loaded, snap);
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
+        .expect("the snapshot loads");
+    assert_eq!(loaded, crate::own_base::with_own_base(snap));
 }
 
 /// A persistent boolean is `{"name", "value"}` on the wire, `value` a bool.
@@ -581,8 +592,9 @@ fn selinux_boolean_wire_form() {
         json["selinux"]["boolean_overrides"],
         serde_json::json!([{"name": "virt_use_nfs", "value": false}])
     );
-    let loaded = InspectionSnapshot::load(&json.to_string()).expect("the snapshot loads");
-    assert_eq!(loaded, snap);
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
+        .expect("the snapshot loads");
+    assert_eq!(loaded, crate::own_base::with_own_base(snap));
 }
 
 /// A schema-27 snapshot, the last with the `services` section. The other
@@ -636,8 +648,10 @@ fn schema_27_payload_as_current() -> serde_json::Value {
 /// the version gate is what refuses it.
 #[test]
 fn schema_27_snapshot_is_refused() {
-    let current = InspectionSnapshot::load(&schema_27_payload_as_current().to_string())
-        .expect("the same section under `units` loads at the current version");
+    let current = InspectionSnapshot::load(&crate::own_base::own_base_json(
+        &schema_27_payload_as_current().to_string(),
+    ))
+    .expect("the same section under `units` loads at the current version");
     let units = current.units.expect("the `units` section is present");
     assert_eq!(units.state_changes.len(), 1);
     assert_eq!(
@@ -645,7 +659,7 @@ fn schema_27_snapshot_is_refused() {
         "httpd.service"
     );
 
-    match InspectionSnapshot::load(SCHEMA_27_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_27_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 27),
         other => panic!("expected UnsupportedVersion(27), got {other:?}"),
     }
@@ -673,7 +687,7 @@ fn schema_28_snapshot_is_refused() {
     });
     current["schema_version"] = SCHEMA_VERSION.into();
     crate::current_dispositions::current_dispositions(&mut current);
-    let loaded = InspectionSnapshot::load(&current.to_string())
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
         .expect("the same payload with the closures loads at the current version");
     let closures = loaded
         .rpm
@@ -682,7 +696,7 @@ fn schema_28_snapshot_is_refused() {
         .expect("the closures are recorded");
     assert_eq!(closures["firewalld.noarch"], ["python3-firewall.noarch"]);
 
-    match InspectionSnapshot::load(SCHEMA_28_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_28_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 28),
         other => panic!("expected UnsupportedVersion(28), got {other:?}"),
     }
@@ -694,10 +708,11 @@ fn schema_28_snapshot_is_refused() {
 #[test]
 fn state_change_unit_name_is_parsed_on_load() {
     let mut payload = schema_27_payload_as_current();
-    InspectionSnapshot::load(&payload.to_string()).expect("a valid unit name loads");
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&payload.to_string()))
+        .expect("a valid unit name loads");
 
     payload["units"]["state_changes"][0]["unit"]["name"] = "httpd daemon.service".into();
-    let err = InspectionSnapshot::load(&payload.to_string())
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&payload.to_string()))
         .expect_err("a unit name with a space must fail the load")
         .to_string();
     let rule = UnitNameError::InvalidCharacter { ch: ' ' }.to_string();
@@ -723,7 +738,7 @@ fn mount_finding_unit_is_classified_on_load() {
             "nofail": false,
             "aggregate": null
         }]);
-        let snap = InspectionSnapshot::load(&payload.to_string())
+        let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&payload.to_string()))
             .unwrap_or_else(|err| panic!("a local {name} loads: {err}"));
         let findings = &snap.units.expect("units present").mount_findings;
         assert_eq!(findings.len(), 1);
@@ -733,7 +748,7 @@ fn mount_finding_unit_is_classified_on_load() {
             "name": name, "fragment": "vendor", "file": name,
             "owning_package": "systemd"
         });
-        let err = InspectionSnapshot::load(&payload.to_string())
+        let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&payload.to_string()))
             .expect_err("a package-owned storage unit is not a mount finding")
             .to_string();
         assert!(
@@ -777,7 +792,7 @@ fn state_change_storage_unit_is_classified_on_load() {
         "dev-zram0.swap",
     ] {
         let owned = payload_with_state_change(subject(name, "vendor", Some("systemd")), "masked");
-        let snap = InspectionSnapshot::load(&owned)
+        let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&owned))
             .unwrap_or_else(|err| panic!("{name} vendor with an owner loads: {err}"));
         let units = snap.units.expect("units present");
         assert_eq!(units.state_changes[0].unit().name().as_str(), name);
@@ -793,7 +808,7 @@ fn state_change_storage_unit_is_classified_on_load() {
             ("vendor", None),
         ] {
             let json = payload_with_state_change(subject(name, fragment, owner), "masked");
-            let err = InspectionSnapshot::load(&json)
+            let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
                 .expect_err("an administrator's storage unit is not a state change")
                 .to_string();
             assert!(
@@ -823,8 +838,10 @@ fn state_change_vendor_drop_ins_are_file_names_on_load() {
         payload.to_string()
     };
 
-    let snap = InspectionSnapshot::load(&with_lists(serde_json::json!(["10-a.conf"])))
-        .expect("plain file names load");
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_lists(
+        serde_json::json!(["10-a.conf"]),
+    )))
+    .expect("plain file names load");
     let change = &snap.units.expect("units present").state_changes[0];
     assert_eq!(change.vendor_drop_ins, ["10-a.conf"]);
     assert_eq!(
@@ -838,9 +855,11 @@ fn state_change_vendor_drop_ins_are_file_names_on_load() {
         ".conf",
         "../10-a.conf",
     ] {
-        let err = InspectionSnapshot::load(&with_lists(serde_json::json!([refused])))
-            .expect_err("not a drop-in file name")
-            .to_string();
+        let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_lists(
+            serde_json::json!([refused]),
+        )))
+        .expect_err("not a drop-in file name")
+        .to_string();
         assert!(
             err.contains("vendor_drop_ins") && err.contains(refused),
             "{refused}: {err}"
@@ -866,10 +885,10 @@ fn state_change_instance_paths_are_checked_on_load() {
         payload.to_string()
     };
 
-    let snap = InspectionSnapshot::load(&with_lists(
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_lists(
         serde_json::json!(["/etc/wireguard/wg0.conf", "/etc/x/../y/a.conf"]),
         serde_json::json!(["/var/lib/dirsrv/slapd-example"]),
-    ))
+    )))
     .expect("the collector's forms load");
     let change = &snap.units.expect("units present").state_changes[0];
     assert_eq!(
@@ -888,10 +907,10 @@ fn state_change_instance_paths_are_checked_on_load() {
         "/etc/x\n# injected",
         "/var/lib/x",
     ] {
-        let err = InspectionSnapshot::load(&with_lists(
+        let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_lists(
             serde_json::json!([refused]),
             serde_json::json!([]),
-        ))
+        )))
         .expect_err("not an instance configuration path")
         .to_string();
         // The error quotes the value, so a control character prints escaped.
@@ -908,10 +927,10 @@ fn state_change_instance_paths_are_checked_on_load() {
         "/var/lib/../../etc",
         "/etc/x",
     ] {
-        let err = InspectionSnapshot::load(&with_lists(
+        let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_lists(
             serde_json::json!([]),
             serde_json::json!([refused]),
-        ))
+        )))
         .expect_err("not an instance data path")
         .to_string();
         assert!(
@@ -940,12 +959,12 @@ fn also_member_vendor_drop_ins_are_file_names_on_load() {
         payload.to_string()
     };
 
-    let snap =
-        InspectionSnapshot::load(&with_member("10-a.conf")).expect("a plain file name loads");
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_member("10-a.conf")))
+        .expect("a plain file name loads");
     let change = &snap.units.expect("units present").state_changes[0];
     assert_eq!(change.also[0].vendor_drop_ins, ["10-a.conf"]);
 
-    let err = InspectionSnapshot::load(&with_member("../x.conf"))
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_member("../x.conf")))
         .expect_err("a member's drop-in name with a path component does not load")
         .to_string();
     assert!(
@@ -1023,10 +1042,12 @@ fn state_change_other_states_are_checked_on_load() {
         payload["units"]["state_changes"][0]["other_states"] = other;
         payload.to_string()
     };
-    let snap = InspectionSnapshot::load(&with_other(serde_json::json!([
-        {"state": "disabled", "hosts": ["h2"]},
-        {"state": "masked", "hosts": ["h1"]}
-    ])))
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_other(
+        serde_json::json!([
+            {"state": "disabled", "hosts": ["h2"]},
+            {"state": "masked", "hosts": ["h1"]}
+        ]),
+    )))
     .expect("two losing states load");
     let row = &snap.units.expect("units present").state_changes[0];
     assert_eq!(row.other_states().len(), 2);
@@ -1044,9 +1065,10 @@ fn state_change_other_states_are_checked_on_load() {
             UnitState::Disabled,
         ),
     ] {
-        let err = InspectionSnapshot::load(&with_other(bad.clone()))
-            .expect_err("a bad other state is refused")
-            .to_string();
+        let err =
+            InspectionSnapshot::load(&crate::own_base::own_base_json(&with_other(bad.clone())))
+                .expect_err("a bad other state is refused")
+                .to_string();
         let refusal = UnitStateChangeError::OtherState { state }.to_string();
         assert!(err.contains(&refusal), "{bad}: {err}");
     }
@@ -1073,8 +1095,14 @@ fn state_change_other_state_counts_agree_on_load() {
         });
         payload.to_string()
     };
-    InspectionSnapshot::load(&with(serde_json::json!([2, 1]))).expect("agreeing counts load");
-    let err = InspectionSnapshot::load(&with(serde_json::json!([1, 2])))
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&with(serde_json::json!([
+        2, 1
+    ]))))
+    .expect("agreeing counts load");
+    let err =
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&with(serde_json::json!([
+            1, 2
+        ]))))
         .expect_err("disagreeing counts are refused")
         .to_string();
     let refusal = UnitStateChangeError::OtherStateCounts {
@@ -1108,11 +1136,16 @@ fn state_change_template_and_absent_unit_are_masked_only() {
     ];
     for (unit, refusal) in cases {
         let name = unit["name"].as_str().unwrap().to_owned();
-        InspectionSnapshot::load(&payload_with_state_change(unit.clone(), "masked"))
-            .unwrap_or_else(|err| panic!("{name} masked loads: {err}"));
-        let err = InspectionSnapshot::load(&payload_with_state_change(unit, "enabled"))
-            .expect_err("only a mask is allowed")
-            .to_string();
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&payload_with_state_change(
+            unit.clone(),
+            "masked",
+        )))
+        .unwrap_or_else(|err| panic!("{name} masked loads: {err}"));
+        let err = InspectionSnapshot::load(&crate::own_base::own_base_json(
+            &payload_with_state_change(unit, "enabled"),
+        ))
+        .expect_err("only a mask is allowed")
+        .to_string();
         assert!(
             err.contains(&refusal.to_string()),
             "{name}: error must carry `{refusal}`: {err}"
@@ -1130,14 +1163,13 @@ fn state_change_file_must_be_the_unit_or_its_template() {
             "owning_package": "systemd"
         })
     };
-    InspectionSnapshot::load(&payload_with_state_change(
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&payload_with_state_change(
         unit("getty@.service"),
         "enabled",
-    ))
+    )))
     .expect("an instance loads from its template's file");
-    let err = InspectionSnapshot::load(&payload_with_state_change(
-        unit("serial-getty@.service"),
-        "enabled",
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(
+        &payload_with_state_change(unit("serial-getty@.service"), "enabled"),
     ))
     .expect_err("another unit's file fails")
     .to_string();
@@ -1168,7 +1200,8 @@ fn snapshot_with_sysctl_runtime(runtime: &str, redacted_runtime: &str) -> String
 fn sysctl_key_on_the_wire() {
     let canonical = "net.ipv4.conf.enp3s0/200.forwarding";
     let json = snapshot_with_sysctl_runtime(&format!(r#"{{"{canonical}": "1"}}"#), "[]");
-    let snap = InspectionSnapshot::load(&json).expect("canonical key loads");
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("canonical key loads");
     let out: serde_json::Value = serde_json::to_value(&snap).unwrap();
     let runtime = out["kernel_boot"]["sysctl"]["runtime"]
         .as_object()
@@ -1184,7 +1217,7 @@ fn sysctl_key_on_the_wire() {
         "vm..swappiness",
     ] {
         let json = snapshot_with_sysctl_runtime(&format!(r#"{{"{spelling}": "1"}}"#), "[]");
-        let err = InspectionSnapshot::load(&json)
+        let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
             .expect_err("a non-canonical key must fail the load")
             .to_string();
         assert!(
@@ -1194,7 +1227,7 @@ fn sysctl_key_on_the_wire() {
     }
 
     let json = snapshot_with_sysctl_runtime(r#"{"vm.swappiness": "10"}"#, r#"["vm.swappiness"]"#);
-    let err = InspectionSnapshot::load(&json)
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
         .expect_err("a key in both runtime fields must fail the load")
         .to_string();
     assert!(
@@ -1211,7 +1244,9 @@ fn schema_27_round_trips() {
     };
     let json = serde_json::to_string(&snap).unwrap();
     assert_eq!(
-        InspectionSnapshot::load(&json).unwrap().schema_version,
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+            .unwrap()
+            .schema_version,
         SCHEMA_VERSION
     );
 }
@@ -1231,7 +1266,9 @@ fn schema_27_does_not_serialize_the_relocated_section_lists() {
     };
     let json = serde_json::to_string(&snap).unwrap();
     assert_eq!(
-        InspectionSnapshot::load(&json).unwrap().schema_version,
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+            .unwrap()
+            .schema_version,
         SCHEMA_VERSION
     );
 
@@ -1396,8 +1433,10 @@ fn a_default_target_naming_a_socket_fails_to_load() {
         payload.to_string()
     };
 
-    let snap = InspectionSnapshot::load(&with_target("graphical.target"))
-        .expect("a target loads as the default target");
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_target(
+        "graphical.target",
+    )))
+    .expect("a target loads as the default target");
     let target = snap
         .units
         .expect("units present")
@@ -1409,9 +1448,11 @@ fn a_default_target_naming_a_socket_fails_to_load() {
     );
     assert!(target.disposition.is_included());
 
-    let err = InspectionSnapshot::load(&with_target("cockpit.socket"))
-        .expect_err("a socket is not a default target")
-        .to_string();
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&with_target(
+        "cockpit.socket",
+    )))
+    .expect_err("a socket is not a default target")
+    .to_string();
     assert!(err.contains("cockpit.socket"), "{err}");
 }
 
@@ -1428,14 +1469,14 @@ const SCHEMA_38_SNAPSHOT: &str = include_str!(
 /// the rows a scan now writes it loads.
 #[test]
 fn schema_38_is_refused() {
-    match InspectionSnapshot::load(SCHEMA_38_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_38_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 38),
         other => panic!("expected UnsupportedVersion(38), got {other:?}"),
     }
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_38_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
-    match InspectionSnapshot::load(&current.to_string()) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string())) {
         Err(SnapshotError::Json(e)) => assert!(e.to_string().contains("missing field"), "{e}"),
         other => panic!("expected a field error at the current version, got {other:?}"),
     }
@@ -1452,7 +1493,8 @@ fn schema_38_is_refused() {
         "hugepages",
         "nosmt"
     ]);
-    InspectionSnapshot::load(&current.to_string()).expect("the rows load at the current version");
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
+        .expect("the rows load at the current version");
 }
 
 /// One host's tally of `value` on `web01`, observed and selected.
@@ -1616,13 +1658,18 @@ fn kernel_argument_load_checks() {
             }
             other => panic!("{what} via {via}: expected a kernel argument refusal, got {other:?}"),
         };
-        check(InspectionSnapshot::load(&payload).expect_err(what), "load");
+        check(
+            InspectionSnapshot::load(&crate::own_base::own_base_json(&payload)).expect_err(what),
+            "load",
+        );
         let parsed: InspectionSnapshot = serde_json::from_str(&payload).expect(what);
         check(
             parsed.to_validated_json().expect_err(what),
             "to_validated_json",
         );
-        let message = InspectionSnapshot::load(&payload).unwrap_err().to_string();
+        let message = InspectionSnapshot::load(&crate::own_base::own_base_json(&payload))
+            .unwrap_err()
+            .to_string();
         assert!(message.contains(name), "{what}: {message}");
         assert!(message.contains(&rule.to_string()), "{what}: {message}");
     }
@@ -1641,6 +1688,7 @@ fn kernel_argument_load_checks() {
         ),
     ] {
         let payload = kernel_payload(tallies, order, fleet).to_string();
-        InspectionSnapshot::load(&payload).unwrap_or_else(|e| panic!("{payload}: {e}"));
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&payload))
+            .unwrap_or_else(|e| panic!("{payload}: {e}"));
     }
 }

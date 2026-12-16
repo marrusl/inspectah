@@ -133,7 +133,10 @@ fn host_tallies_load() {
         ..Default::default()
     });
     decide_host(&mut snapshot);
-    let json = snapshot.to_validated_json().expect("the host writes");
-    let loaded = InspectionSnapshot::load(&json).expect("the host reads back");
+    let json = crate::own_base::with_own_base(snapshot.clone())
+        .to_validated_json()
+        .expect("the host writes");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the host reads back");
     assert_eq!(loaded.kernel_boot, snapshot.kernel_boot);
 }

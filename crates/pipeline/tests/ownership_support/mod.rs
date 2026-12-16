@@ -688,6 +688,8 @@ pub fn scan(host: &Host) -> InspectionSnapshot {
         .state
         .snapshot;
     snapshot.baseline = Some(baseline);
+    // The target and the base's release, as every scan records them.
+    crate::own_base::give_own_base(&mut snapshot);
     snapshot.preserved_credentials = host.preserve_password_hashes;
     redact(&mut snapshot, &RedactOptions::default());
     snapshot.unmanaged_files = Some(scan_unmanaged_files(

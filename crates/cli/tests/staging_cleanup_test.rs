@@ -235,7 +235,8 @@ fn aggregate_removes_its_staging_trees() {
 /// The scan tarball of [`snapshot`] for `host`, packed in `dir`.
 pub(crate) fn scan_tarball(dir: &Path, host: &str) -> PathBuf {
     let tree = dir.join(host);
-    render::render_all(&snapshot(host), &RenderContext { target: None }, &tree).expect("render");
+    let snap = crate::own_base::with_own_base(snapshot(host));
+    render::render_all(&snap, &RenderContext { target: None }, &tree).expect("render");
     let tarball = dir.join(format!("{host}.tar.gz"));
     create_tarball(
         &tree,

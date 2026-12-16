@@ -155,7 +155,7 @@ mod disposition_through_load_for_refine {
             "disposition": {"kind": "locked", "include": true,
                             "reason": {"kind": "installer_platform"}},
         }));
-        assert!(load_for_refine(&json).is_err());
+        assert!(load_for_refine(&crate::own_base::own_base_json(&json)).is_err());
     }
 
     #[test]
@@ -165,7 +165,7 @@ mod disposition_through_load_for_refine {
             "disposition": {"kind": "decided", "include": true, "edited": false,
                             "advisory": {"advisory_type": "modernization", "rationale": "r"}},
         }));
-        assert!(load_for_refine(&json).is_err());
+        assert!(load_for_refine(&crate::own_base::own_base_json(&json)).is_err());
     }
 
     /// No patch: an absent disposition takes its field's named default.
@@ -180,7 +180,8 @@ mod disposition_through_load_for_refine {
             "kernel_boot": {"tuned_active": "my-profile", "argument_tallies": [], "argument_order": []},
         })
         .to_string();
-        let snap = load_for_refine(&json).expect("the snapshot loads");
+        let snap =
+            load_for_refine(&crate::own_base::own_base_json(&json)).expect("the snapshot loads");
         assert_eq!(
             snap.rpm.as_ref().unwrap().packages_added[0].disposition,
             Disposition::included()
@@ -224,7 +225,8 @@ mod disposition_through_load_for_refine {
             ..Default::default()
         };
         let json = snap.to_validated_json().expect("rule 2 passes at write");
-        let loaded = load_for_refine(&json).expect("rule 2 passes at load");
+        let loaded =
+            load_for_refine(&crate::own_base::own_base_json(&json)).expect("rule 2 passes at load");
         assert_eq!(loaded.config.unwrap().files[0].disposition, disposition);
     }
 
@@ -264,7 +266,8 @@ mod disposition_through_load_for_refine {
             ..Default::default()
         };
         let json = snap.to_validated_json().expect("the writer accepts it");
-        let loaded = load_for_refine(&json).expect("refine loads it");
+        let loaded =
+            load_for_refine(&crate::own_base::own_base_json(&json)).expect("refine loads it");
         assert_eq!(loaded.config.unwrap().files[0].disposition, lock);
         assert_eq!(loaded.rpm.unwrap().repo_files[0].disposition, lock);
     }

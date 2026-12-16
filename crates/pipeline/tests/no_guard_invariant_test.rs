@@ -146,9 +146,10 @@ fn renderable_fixtures() -> Vec<(String, InspectionSnapshot)> {
                 .expect("under the fixture directory")
                 .to_string_lossy()
                 .into_owned();
-            let snap = InspectionSnapshot::load(&json).unwrap_or_else(|e| {
-                panic!("{name} is at the current schema but does not load: {e}")
-            });
+            let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+                .unwrap_or_else(|e| {
+                    panic!("{name} is at the current schema but does not load: {e}")
+                });
             found.push((name, snap));
         }
     }
@@ -450,7 +451,8 @@ fn generated(
         },
         "baseline": baseline,
     });
-    InspectionSnapshot::load(&snapshot.to_string()).expect("a generated snapshot loads")
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&snapshot.to_string()))
+        .expect("a generated snapshot loads")
 }
 
 fn base_kind() -> impl Strategy<Value = BaseKind> {

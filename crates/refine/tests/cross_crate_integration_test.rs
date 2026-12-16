@@ -189,7 +189,7 @@ fn old_schema_version_rejected() {
         "redactions": []
     }"#;
 
-    let result = InspectionSnapshot::load(json);
+    let result = InspectionSnapshot::load(&crate::own_base::own_base_json(json));
     assert!(result.is_err(), "old schema versions must be rejected");
 }
 
@@ -243,7 +243,7 @@ fn service_surface_agreement() {
     inspectah_pipeline::defaults::decide_host(&mut snap);
     let raw_json = serde_json::to_string(&snap).unwrap();
 
-    let normalized = load_for_refine(&raw_json).unwrap();
+    let normalized = load_for_refine(&crate::own_base::own_base_json(&raw_json)).unwrap();
     let services = normalized.units.as_ref().unwrap();
 
     // dnf-makecache.service must have include: false in state_changes

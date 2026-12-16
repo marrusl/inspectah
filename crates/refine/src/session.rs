@@ -11694,7 +11694,7 @@ mod export_links {
                 ..Default::default()
             }),
             ownership: Some(ownership),
-            ..InspectionSnapshot::new()
+            ..crate::own_base::with_own_base(InspectionSnapshot::new())
         };
         let host_root = dir.join("host");
         let mut host = MockExecutor::new();
@@ -12303,7 +12303,7 @@ mod repo_restore_tests {
     fn write_tarball(path: &Path, snap: &InspectionSnapshot) {
         use flate2::Compression;
         use flate2::write::GzEncoder;
-        let json = serde_json::to_string(snap).unwrap();
+        let json = serde_json::to_string(&crate::own_base::with_own_base(snap.clone())).unwrap();
         let gz = GzEncoder::new(std::fs::File::create(path).unwrap(), Compression::default());
         let mut tar = tar::Builder::new(gz);
         let mut header = tar::Header::new_gnu();

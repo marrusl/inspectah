@@ -78,7 +78,8 @@ const SRV_EQUIVALENCE: &str = "semanage fcontext -a -e /srv /var/srv";
 const HTTPD: &str = "httpd_sys_content_t";
 
 fn gate_b() -> InspectionSnapshot {
-    InspectionSnapshot::load(GATE_B).expect("the gate B fixture loads")
+    InspectionSnapshot::load(&crate::own_base::own_base_json(GATE_B))
+        .expect("the gate B fixture loads")
 }
 
 /// The section's body lines, banner excluded; empty when there is no

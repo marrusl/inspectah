@@ -2519,7 +2519,8 @@ fn t7_a_key_one_hosts_repo_owns_is_decided_by_that_repo_in_both_orders() {
 fn t9_load_refuses_each_violation() {
     let snap = scan(base_host());
     let json = serde_json::to_value(&snap).unwrap();
-    InspectionSnapshot::load(&json.to_string()).expect("the unedited snapshot loads");
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
+        .expect("the unedited snapshot loads");
     let files = json["config"]["files"].as_array().unwrap();
     let at = |path: &str| files.iter().position(|f| f["path"] == path).unwrap();
 
@@ -2528,7 +2529,8 @@ fn t9_load_refuses_each_violation() {
     unshadowed["config"]["files"][i]["shadowed_by"] = serde_json::Value::Null;
     unshadowed["config"]["files"][i]["disposition"] =
         serde_json::to_value(Disposition::included()).unwrap();
-    let err = InspectionSnapshot::load(&unshadowed.to_string()).unwrap_err();
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&unshadowed.to_string()))
+        .unwrap_err();
     assert!(err.to_string().contains(CUSTOM_KEY), "{err}");
 
     let mut stray = json.clone();
@@ -2536,7 +2538,8 @@ fn t9_load_refuses_each_violation() {
     stray["config"]["files"][i]["shadowed_by"] = serde_json::json!("repositories");
     stray["config"]["files"][i]["disposition"] =
         serde_json::to_value(Disposition::informational()).unwrap();
-    let err = InspectionSnapshot::load(&stray.to_string()).unwrap_err();
+    let err =
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&stray.to_string())).unwrap_err();
     assert!(err.to_string().contains("no repo records it"), "{err}");
 }
 
@@ -2547,7 +2550,8 @@ fn t9_load_refuses_an_included_key_no_copied_version_names() {
     let (merged, _) = merge_snapshots(correlated_hosts(["h1", "h2", "h3"]), None, None).unwrap();
     let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let json = serde_json::to_value(&merged).unwrap();
-    InspectionSnapshot::load(&json.to_string()).expect("the unedited aggregate loads");
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
+        .expect("the unedited aggregate loads");
     let i = json["rpm"]["gpg_keys"]
         .as_array()
         .unwrap()
@@ -2557,7 +2561,8 @@ fn t9_load_refuses_an_included_key_no_copied_version_names() {
     let mut included = json.clone();
     included["rpm"]["gpg_keys"][i]["disposition"] =
         serde_json::to_value(Disposition::included()).unwrap();
-    let err = InspectionSnapshot::load(&included.to_string()).unwrap_err();
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&included.to_string()))
+        .unwrap_err();
     assert!(
         err.to_string().contains(&format!(
             "{CORR_B}: a repo file or key no repo op can carry is included"
@@ -2576,7 +2581,8 @@ fn t9_load_refuses_a_rejected_key_made_usable_or_given_its_bytes() {
     const PRIV: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-priv";
     let snap = scan(with_parser_inputs(base_host()));
     let json = serde_json::to_value(&snap).unwrap();
-    InspectionSnapshot::load(&json.to_string()).expect("the unedited snapshot loads");
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
+        .expect("the unedited snapshot loads");
     let key_at = |path: &str| {
         json["rpm"]["gpg_keys"]
             .as_array()
@@ -2599,7 +2605,8 @@ fn t9_load_refuses_a_rejected_key_made_usable_or_given_its_bytes() {
         .as_object_mut()
         .unwrap()
         .remove("rejected");
-    let err = InspectionSnapshot::load(&unmarked.to_string()).unwrap_err();
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&unmarked.to_string()))
+        .unwrap_err();
     assert!(
         err.to_string().contains(&format!(
             "{NOTPGP}: a key recorded as usable is not a PGP public key"
@@ -2610,7 +2617,8 @@ fn t9_load_refuses_a_rejected_key_made_usable_or_given_its_bytes() {
     let mut key_bytes = json.clone();
     key_bytes["rpm"]["gpg_keys"][key_at(PRIV)]["content"] =
         serde_json::json!(private_beside_public());
-    let err = InspectionSnapshot::load(&key_bytes.to_string()).unwrap_err();
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&key_bytes.to_string()))
+        .unwrap_err();
     assert!(
         err.to_string()
             .contains(&format!("{PRIV}: a key the scan refused")),
@@ -2620,7 +2628,8 @@ fn t9_load_refuses_a_rejected_key_made_usable_or_given_its_bytes() {
     let mut row_bytes = json.clone();
     row_bytes["config"]["files"][row_at(PRIV)]["content"] =
         serde_json::json!(private_beside_public());
-    let err = InspectionSnapshot::load(&row_bytes.to_string()).unwrap_err();
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&row_bytes.to_string()))
+        .unwrap_err();
     assert!(
         err.to_string()
             .contains(&format!("{PRIV}: a key the scan refused")),
@@ -2741,7 +2750,11 @@ fn t10_a_key_whose_reference_redaction_rewrote_is_left_out_and_named() {
     };
     let piped = run_pipeline(no_base());
     let sequenced = scan_finished(no_base());
-    assert_eq!(piped.rpm, sequenced.rpm);
+    // `run_pipeline` collects with no base and the sequenced scan with
+    // one, so their package rows' defaults differ; the repositories and
+    // keys this test is about do not.
+    assert_eq!(rpm(&piped).repo_files, rpm(&sequenced).repo_files);
+    assert_eq!(rpm(&piped).gpg_keys, rpm(&sequenced).gpg_keys);
     assert_eq!(piped.config, sequenced.config);
     assert_eq!(piped.redactions, sequenced.redactions);
     check_repo_ownership(&piped).expect("run_pipeline settles after redaction");
@@ -2762,7 +2775,7 @@ fn t10_a_key_whose_reference_redaction_rewrote_is_left_out_and_named() {
 
     // Serialization and load.
     let json = serde_json::to_string_pretty(&snap).unwrap();
-    let loaded = InspectionSnapshot::load(&json).expect("loads");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("loads");
     let mut again = loaded.clone();
     settle_repo_ownership(&mut again);
     assert_eq!(again, loaded);

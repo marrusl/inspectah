@@ -97,7 +97,7 @@ fn test_snapshot() -> InspectionSnapshot {
         locale: Default::default(),
         selinux: Default::default(),
     });
-    snap
+    crate::own_base::with_own_base(snap)
 }
 
 /// Read a single file's content from a tarball, returning None if not found.

@@ -10,6 +10,10 @@ mod helpers;
 #[path = "../../core/tests/support/test_files_declared.rs"]
 mod test_files_declared;
 
+#[path = "../../core/tests/support/own_base.rs"]
+#[allow(dead_code)]
+mod own_base;
+
 #[path = "../../core/tests/support/current_dispositions.rs"]
 mod current_dispositions;
 

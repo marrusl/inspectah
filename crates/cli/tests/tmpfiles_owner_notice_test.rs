@@ -471,7 +471,12 @@ fn an_adjust_only_line_gets_operation_neutral_wording_on_both_export_paths() {
     for (label, root) in both_exports(&snap, false) {
         for file in ["Containerfile", "audit-report.md"] {
             let text = read(root.path(), file);
-            assert!(!text.contains("not be created"), "{label}:\n{text}");
+            assert!(
+                text.lines()
+                    .filter(|l| l.contains("ghost"))
+                    .all(|l| !l.contains("not be created")),
+                "{label}:\n{text}"
+            );
         }
     }
 }

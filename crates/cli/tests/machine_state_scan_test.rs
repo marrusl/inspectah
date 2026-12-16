@@ -1248,9 +1248,11 @@ fn a_drop_in_linked_to_a_carriable_member_is_left_out_by_the_units_inspector() {
             .into_iter()
             .filter(|(where_, _)| {
                 // The snapshot and its copy hold the member's own row,
-                // and the reports show the system's name.
+                // and the reports and verify-base.sh show the system's name.
                 let snapshot = where_ == "snapshot" || where_.ends_with("inspection-snapshot.json");
-                let report = where_.ends_with(".html") || where_.ends_with(".md");
+                let report = where_.ends_with(".html")
+                    || where_.ends_with(".md")
+                    || where_.ends_with("verify-base.sh");
                 !snapshot && !(report && member == CarriableMember::Hostname)
             })
             .collect();
@@ -1496,7 +1498,9 @@ fn validation_refuses_edited_snapshots_and_accepts_collected_ones() {
     cases.push(("/etc/krb5.keytab", v));
 
     for (path, value) in cases {
-        match inspectah_core::snapshot::InspectionSnapshot::load(&value.to_string()) {
+        match inspectah_core::snapshot::InspectionSnapshot::load(&crate::own_base::own_base_json(
+            &value.to_string(),
+        )) {
             Err(SnapshotError::MachineState { path: named, .. }) => assert_eq!(
                 inspectah_core::machine_state::normal_path(&named),
                 inspectah_core::machine_state::normal_path(path),
@@ -3011,8 +3015,11 @@ fn fleet_machine_state_variants_survive_validated_write_and_load() {
             &[(HOSTNQN, Some("nqn.b\n")), (SWITCHABLE, Some("minimal\n"))],
         ),
     ]);
-    let json = fleet.to_validated_json().expect("the validated writer");
-    let loaded = InspectionSnapshot::load(&json).expect("the loader");
+    let json = crate::own_base::with_own_base(fleet.clone())
+        .to_validated_json()
+        .expect("the validated writer");
+    let loaded =
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("the loader");
     for row in member_rows(&loaded, HOSTNQN) {
         assert_eq!(
             row.disposition,
@@ -3064,7 +3071,8 @@ fn fleet_machine_state_variants_survive_validated_write_and_load() {
     let tree = export_session(&refine);
     let exported = std::fs::read_to_string(tree.path().join("inspection-snapshot.json"))
         .expect("the export holds the snapshot");
-    let exported = InspectionSnapshot::load(&exported).expect("the export loads");
+    let exported = InspectionSnapshot::load(&crate::own_base::own_base_json(&exported))
+        .expect("the export loads");
     let included: Vec<_> = member_rows(&exported, SWITCHABLE)
         .into_iter()
         .filter(|r| r.disposition.is_included())
@@ -3099,8 +3107,11 @@ fn fleet_machine_state_same_content_survives_validated_write_and_load() {
         member_host("host-b", &[(HOSTNQN, Some(NQN)), (SYSPURPOSE, Some(ROLE))]),
         member_host("host-c", &[(SYSPURPOSE, Some(ROLE))]),
     ]);
-    let json = fleet.to_validated_json().expect("the validated writer");
-    let loaded = InspectionSnapshot::load(&json).expect("the loader");
+    let json = crate::own_base::with_own_base(fleet.clone())
+        .to_validated_json()
+        .expect("the validated writer");
+    let loaded =
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("the loader");
     for (path, member, holders) in [
         (HOSTNQN, CarriableMember::NvmeHostId, 2),
         (SYSPURPOSE, CarriableMember::Syspurpose, 3),
@@ -3148,7 +3159,7 @@ fn fleet_hostname_variant_copied_elsewhere_is_refused() {
     ));
     let unchecked = serde_json::to_string(&fleet).unwrap();
     assert!(matches!(
-        InspectionSnapshot::load(&unchecked),
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&unchecked)),
         Err(SnapshotError::MachineState { .. })
     ));
 }

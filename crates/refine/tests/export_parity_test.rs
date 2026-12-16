@@ -271,6 +271,7 @@ mod manifest_parity {
     ) -> PathBuf {
         let tree = dir.join("scan-tree");
         std::fs::create_dir_all(&tree).expect("the scan tree");
+        crate::own_base::give_own_base(snap);
         render::unmanaged::bundle_unmanaged_files(
             snap,
             &tree,
@@ -896,8 +897,10 @@ mod manifest_parity {
         let Some(Member::File { bytes, .. }) = members(&scan).remove(SNAPSHOT) else {
             panic!("{SNAPSHOT} is in the scan tarball")
         };
-        let snap = InspectionSnapshot::load(std::str::from_utf8(&bytes).expect("UTF-8"))
-            .expect("the scan's snapshot loads");
+        let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(
+            std::str::from_utf8(&bytes).expect("UTF-8"),
+        ))
+        .expect("the scan's snapshot loads");
         (snap, scan)
     }
 
@@ -1572,7 +1575,8 @@ mod manifest_parity {
     #[test]
     fn gate_b_fixture_in_both_exports() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let mut snap = InspectionSnapshot::load(GATE_B).expect("the gate B fixture loads");
+        let mut snap = InspectionSnapshot::load(&crate::own_base::own_base_json(GATE_B))
+            .expect("the gate B fixture loads");
         let host_root = tempfile::tempdir().expect("host root");
         let payloads: Vec<String> = snap
             .unmanaged_files
@@ -2683,7 +2687,7 @@ fn bare_snapshot_session_plans_fragment_accounts() {
 
     let cli = OwnershipPlan::from_snapshot(&snap, &Default::default());
     let text = snap.to_validated_json().expect("serializes");
-    let imported = InspectionSnapshot::load(&text).expect("loads");
+    let imported = InspectionSnapshot::load(&crate::own_base::own_base_json(&text)).expect("loads");
     let session = RefineSession::new(imported);
     assert!(session.source_tarball_path().is_none());
     let refine = OwnershipPlan::from_snapshot(&session.snapshot_projected(), &Default::default());
@@ -2859,13 +2863,15 @@ mod ownership {
         });
         snap.users_groups = Some(UserGroupSection::default());
         snap.ownership = Some(ownership);
-        snap
+        crate::own_base::with_own_base(snap)
     }
 
     /// The snapshot as a refine session imports it: through its JSON.
     fn imported(snap: &InspectionSnapshot) -> RefineSession {
         let text = snap.to_validated_json().expect("serializes");
-        RefineSession::new(InspectionSnapshot::load(&text).expect("loads"))
+        RefineSession::new(
+            InspectionSnapshot::load(&crate::own_base::own_base_json(&text)).expect("loads"),
+        )
     }
 
     /// Every regular member of a tarball, by its path under the single

@@ -108,15 +108,20 @@ fn fleet(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
     let hosts = hosts
         .into_iter()
         .map(|snap| {
-            let json = snap.to_validated_json().expect("the host writes");
-            InspectionSnapshot::load(&json).expect("the host reads back")
+            let json = crate::own_base::with_own_base(snap.clone())
+                .to_validated_json()
+                .expect("the host writes");
+            InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+                .expect("the host reads back")
         })
         .collect();
     let (facts, _) = inspectah_core::aggregate::merge_snapshots(hosts, Some("fleet"), None)
         .expect("the hosts merge");
     let merged = inspectah_pipeline::defaults::decide_fleet(facts);
-    let json = merged.to_validated_json().expect("the fleet writes");
-    InspectionSnapshot::load(&json).expect("the fleet reads back")
+    let json = crate::own_base::with_own_base(merged.clone())
+        .to_validated_json()
+        .expect("the fleet writes");
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("the fleet reads back")
 }
 
 fn two_variant_fleet() -> InspectionSnapshot {
@@ -328,8 +333,12 @@ fn single_host_ownership_unchanged() {
     let dir = tempfile::tempdir().expect("tempdir");
 
     let single = host("a", WINNER, file("root", 0, 0o640));
-    let json = single.to_validated_json().expect("the host writes");
-    let mut session = RefineSession::new(InspectionSnapshot::load(&json).expect("loads"));
+    let json = crate::own_base::with_own_base(single.clone())
+        .to_validated_json()
+        .expect("the host writes");
+    let mut session = RefineSession::new(
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("loads"),
+    );
     let before = export(&session, dir.path());
     assert_eq!(
         session.snapshot_projected().ownership,

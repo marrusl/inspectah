@@ -444,6 +444,8 @@ pub fn scan_exec(exec: &MockExecutor, inspectors: Vec<Box<dyn Inspector>>) -> In
     );
     let validated = validate(collected).expect("the snapshot validates");
     let mut snapshot = validated.state.snapshot;
+    // Every scan records its target and base.
+    crate::own_base::give_own_base(&mut snapshot);
     redact(&mut snapshot, &RedactOptions::default());
     inspectah_pipeline::defaults::decide_host(&mut snapshot);
     snapshot
@@ -468,6 +470,7 @@ pub fn scan_exec_raw(
         .expect("the snapshot validates")
         .state
         .snapshot;
+    crate::own_base::give_own_base(&mut snapshot);
     snapshot.sensitive_snapshot = true;
     snapshot.redaction_state = Some(inspectah_core::types::redaction::RedactionState::Raw);
     inspectah_pipeline::defaults::decide_host(&mut snapshot);
@@ -571,13 +574,16 @@ pub fn scan_with_failed_kernel_boot(host: SysctlHost) -> InspectionSnapshot {
 /// The snapshot as written and loaded again: serialized, then through
 /// `InspectionSnapshot::load`, the path every consumer reads.
 pub fn reload(snap: &InspectionSnapshot) -> InspectionSnapshot {
+    let snap = &crate::own_base::with_own_base(snap.clone());
     let json = serde_json::to_string(snap).expect("the snapshot serializes");
-    InspectionSnapshot::load(&json).expect("the written snapshot loads")
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the written snapshot loads")
 }
 
 /// The scan's export tree, as `render_all` writes it, in a directory of
 /// the same type [`export_session`] returns, so one helper reads both.
 pub fn render_export(snap: &InspectionSnapshot) -> inspectah_pipeline::staging::StagingDir {
+    let snap = &crate::own_base::with_own_base(snap.clone());
     let dir = inspectah_pipeline::staging::StagingDir::new().expect("staging");
     render::render_all(snap, &RenderContext { target: None }, dir.path()).expect("render");
     dir
@@ -591,6 +597,7 @@ pub fn bundled_export(
     exec: &MockExecutor,
     host_root: &Path,
 ) -> tempfile::TempDir {
+    crate::own_base::give_own_base(snap);
     let dir = tempfile::tempdir().expect("tempdir");
     let gate = inspectah_core::machine_state::ScreenedExecutor::new(exec);
     render::unmanaged::bundle_unmanaged_files(snap, dir.path(), host_root, &gate)
@@ -602,6 +609,7 @@ pub fn bundled_export(
 /// A refine session loaded from the scan's tarball: rendered, packed and
 /// opened the way `inspectah refine` opens it.
 pub fn session(snap: &InspectionSnapshot) -> RefineSession {
+    let snap = &crate::own_base::with_own_base(snap.clone());
     let tree = render_export(snap);
     let packed = tempfile::tempdir().expect("tempdir");
     let tarball = packed.path().join("scan.tar.gz");

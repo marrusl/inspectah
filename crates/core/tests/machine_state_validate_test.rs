@@ -74,8 +74,11 @@ fn class_recognizer_matches_serializer_output() {
 #[test]
 fn included_machine_state_row_round_trips_with_member() {
     let snap = included_machine_state_snapshot();
-    let json = snap.to_validated_json().expect("rule 2 passes at write");
-    let loaded = InspectionSnapshot::load(&json).expect("rule 2 passes at load");
+    let json = crate::own_base::with_own_base(snap.clone())
+        .to_validated_json()
+        .expect("rule 2 passes at write");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("rule 2 passes at load");
     let row = &loaded.config.as_ref().unwrap().files[0];
     assert_eq!(
         row.disposition,
@@ -242,7 +245,10 @@ fn check(rule: u8, name: &str, snap: &InspectionSnapshot, want: &Want) {
     let unchecked = serde_json::to_string(snap).unwrap();
     let results = [
         ("write", snap.to_validated_json().map(|_| ())),
-        ("load", InspectionSnapshot::load(&unchecked).map(|_| ())),
+        (
+            "load",
+            InspectionSnapshot::load(&crate::own_base::own_base_json(&unchecked)).map(|_| ()),
+        ),
     ];
     for (through, result) in results {
         let label = format!("rule {rule}, {name}, through {through}");
@@ -636,8 +642,11 @@ fn inspectah_own_repo_survives_validated_write_and_load() {
         Vec::new(),
         vec![repo_row(OWN_REPO, lock.clone())],
     );
-    let json = snap.to_validated_json().expect("the writer accepts it");
-    let loaded = InspectionSnapshot::load(&json).expect("the loader accepts it");
+    let json = crate::own_base::with_own_base(snap.clone())
+        .to_validated_json()
+        .expect("the writer accepts it");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the loader accepts it");
     assert_eq!(loaded.config.as_ref().unwrap().files[0].disposition, lock);
     assert_eq!(loaded.rpm.as_ref().unwrap().repo_files[0].disposition, lock);
 }
@@ -684,7 +693,7 @@ fn other_repo_file_as_config_and_repo_rows_is_refused() {
             vec![repo_row(path, repo)],
         );
         let json = serde_json::to_string(&snap).unwrap();
-        match InspectionSnapshot::load(&json) {
+        match InspectionSnapshot::load(&crate::own_base::own_base_json(&json)) {
             Err(SnapshotError::RepoOwnership(RepoOwnershipViolation::UnshadowedConfig {
                 path: got,
             })) => assert_eq!(got, path, "{name}"),
@@ -707,8 +716,11 @@ fn preserved_subscription_survives_validation() {
             subscription_file("/etc/pki/entitlement/1-key.pem", PRIVATE_KEY),
         ],
     );
-    let json = snap.to_validated_json().expect("the writer accepts it");
-    let loaded = InspectionSnapshot::load(&json).expect("the loader accepts it");
+    let json = crate::own_base::with_own_base(snap.clone())
+        .to_validated_json()
+        .expect("the writer accepts it");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the loader accepts it");
     assert!(loaded.preserved_subscription);
     assert_eq!(loaded.subscription, snap.subscription);
 }

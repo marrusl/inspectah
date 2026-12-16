@@ -19,12 +19,10 @@ fn create_test_tarball(dir: &std::path::Path) -> std::path::PathBuf {
                     "name": "httpd",
                     "arch": "x86_64",
                     "state": "added",
-                    // As the scan writes it: no baseline, so excluded for
-                    // review.
+                    // As the scan writes it: added to the base, so included.
                     "disposition": {
                         "kind": "decided",
-                        "include": false,
-                        "reason": {"kind": "needs_review", "cause": "no_baseline"}
+                        "include": true
                     },
                     "source_repo": "appstream"
                 }
@@ -62,7 +60,11 @@ fn create_test_tarball(dir: &std::path::Path) -> std::path::PathBuf {
     });
 
     let snap_path = dir.join("inspection-snapshot.json");
-    std::fs::write(&snap_path, serde_json::to_string_pretty(&snap).unwrap()).unwrap();
+    std::fs::write(
+        &snap_path,
+        crate::own_base::own_base_json(&snap.to_string()),
+    )
+    .unwrap();
 
     let tarball_path = dir.join("test-scan.tar.gz");
     let f = std::fs::File::create(&tarball_path).unwrap();
@@ -118,8 +120,8 @@ async fn refine_server_lifecycle() {
     assert_eq!(view["generation"], 0);
     assert_eq!(pkg_stat(&view, "total"), 1);
 
-    // 3. Apply an operation (include httpd: the scan excluded it by
-    //    default, so including it is a real state change that bumps
+    // 3. Apply an operation (exclude httpd: the scan included it by
+    //    default, so excluding it is a real state change that bumps
     //    generation)
     let resp = client
         .post(format!("{base}/api/op"))
@@ -128,7 +130,7 @@ async fn refine_server_lifecycle() {
             "op": "SetInclude",
             "target": {
                 "item_id": {"kind": "Package", "key": {"name": "httpd", "arch": "x86_64"}},
-                "include": true
+                "include": false
             }
         }))
         .send()
@@ -137,7 +139,7 @@ async fn refine_server_lifecycle() {
     assert_eq!(resp.status(), 200);
     let view: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(view["generation"], 1);
-    assert_eq!(pkg_stat(&view, "included"), 1);
+    assert_eq!(pkg_stat(&view, "included"), 0);
 
     // 4. Undo (requires JSON body)
     let resp = client
@@ -149,7 +151,7 @@ async fn refine_server_lifecycle() {
     assert_eq!(resp.status(), 200);
     let view: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(view["generation"], 2);
-    assert_eq!(pkg_stat(&view, "included"), 0);
+    assert_eq!(pkg_stat(&view, "included"), 1);
 
     // 5. Redo (requires JSON body)
     let resp = client

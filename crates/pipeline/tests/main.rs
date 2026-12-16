@@ -10,6 +10,10 @@ mod selinux_support;
 #[path = "../../core/tests/support/test_files_declared.rs"]
 mod test_files_declared;
 
+#[path = "../../core/tests/support/own_base.rs"]
+#[allow(dead_code)]
+mod own_base;
+
 mod account_plan_test;
 mod archive_reader_test;
 mod build_subscription_test;

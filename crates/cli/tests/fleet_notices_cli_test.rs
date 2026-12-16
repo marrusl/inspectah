@@ -104,6 +104,7 @@ fn host(hostname: &str, id: u32, extra: &[(&str, &str)]) -> InspectionSnapshot {
 
 /// `snap` rendered and packed as a scan tarball in `dir`.
 fn scan_tarball(snap: &InspectionSnapshot, dir: &Path) -> PathBuf {
+    let snap = &crate::own_base::with_own_base(snap.clone());
     let label = snap.meta["hostname"]
         .as_str()
         .expect("a hostname")

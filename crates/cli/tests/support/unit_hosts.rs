@@ -396,7 +396,8 @@ impl UnitHost {
                 })
                 .collect(),
             extracted_at: "2026-11-14T00:00:00Z".into(),
-            release: base_release(),
+            // A base of the host's own release, as the scan requires.
+            release: self.os_release.clone().unwrap_or_else(base_release),
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
@@ -1016,6 +1017,8 @@ fn scan_collected(host: UnitHost) -> (InspectionSnapshot, MockExecutor) {
         .snapshot;
     // The scan command records the baseline it collected against.
     snapshot.baseline = baseline;
+    // Every scan records its target and base.
+    crate::own_base::give_own_base(&mut snapshot);
     (snapshot, exec)
 }
 
@@ -1079,13 +1082,16 @@ pub fn scan_finished_raw(host: UnitHost) -> InspectionSnapshot {
 /// The snapshot as written and loaded again: serialized, then through
 /// `InspectionSnapshot::load`, the path every consumer reads.
 pub fn reload(snap: &InspectionSnapshot) -> InspectionSnapshot {
+    let snap = &crate::own_base::with_own_base(snap.clone());
     let json = serde_json::to_string(snap).expect("the snapshot serializes");
-    InspectionSnapshot::load(&json).expect("the written snapshot loads")
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the written snapshot loads")
 }
 
 /// The scan's export tree, as `render_all` writes it, in a directory of
 /// the same type [`export_session`] returns, so one helper reads both.
 pub fn render_export(snap: &InspectionSnapshot) -> inspectah_pipeline::staging::StagingDir {
+    let snap = &crate::own_base::with_own_base(snap.clone());
     let dir = inspectah_pipeline::staging::StagingDir::new().expect("staging");
     render::render_all(snap, &RenderContext { target: None }, dir.path()).expect("render");
     dir
@@ -1094,6 +1100,7 @@ pub fn render_export(snap: &InspectionSnapshot) -> inspectah_pipeline::staging::
 /// A refine session loaded from the scan's tarball: rendered, packed and
 /// opened the way `inspectah refine` opens it.
 pub fn session(snap: &InspectionSnapshot) -> RefineSession {
+    let snap = &crate::own_base::with_own_base(snap.clone());
     let tree = render_export(snap);
     let packed = tempfile::tempdir().expect("tempdir");
     let tarball = packed.path().join("scan.tar.gz");

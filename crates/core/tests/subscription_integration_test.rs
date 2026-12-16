@@ -245,7 +245,8 @@ fn subscription_snapshot_roundtrip() {
     with_subscription(&mut snap, "host-a", "777", ts);
 
     let json = serde_json::to_string_pretty(&snap).expect("serialize");
-    let parsed = InspectionSnapshot::load(&json).expect("deserialize");
+    let parsed =
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("deserialize");
 
     assert!(parsed.subscription.is_some());
     assert!(parsed.preserved_subscription);

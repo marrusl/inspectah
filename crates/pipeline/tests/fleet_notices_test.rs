@@ -283,7 +283,13 @@ impl Host {
 
     /// The base this host was checked against: `target`'s image at
     /// `digest`, release `version`, extracted at `extracted_at`.
+    /// Aims the host at `target`, with its base. The host runs the base's
+    /// major release at minor 0, as a scan requires.
     fn base(mut self, target: &str, extracted_at: &str, digest: &str, version: &str) -> Self {
+        let major = version.split('.').next().unwrap_or(version);
+        if let Some(release) = self.0.os_release.as_mut() {
+            release.version_id = format!("{major}.0");
+        }
         self.0.target_image = Some(TargetImageIdentity {
             image_ref: target.into(),
             strategy: ResolutionStrategy::OsRelease,
@@ -325,8 +331,11 @@ fn fleet(hosts: Vec<Host>) -> InspectionSnapshot {
     let hosts = hosts
         .into_iter()
         .map(|Host(snapshot)| {
-            let json = snapshot.to_validated_json().expect("the host writes");
-            InspectionSnapshot::load(&json).expect("the host reads back")
+            let json = crate::own_base::with_own_base(snapshot.clone())
+                .to_validated_json()
+                .expect("the host writes");
+            InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+                .expect("the host reads back")
         })
         .collect();
     let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
@@ -1417,8 +1426,11 @@ fn audit_names_hosts_checked_against_another_base() {
         Host::new("a").base(TARGET, "2026-12-01T10:00:00Z", "sha256:old", "10.2"),
         Host::new("b").base(TARGET, "2026-12-05T10:00:00Z", "sha256:new", "10.3"),
     ]);
-    let json = merged.to_validated_json().expect("the fleet writes");
-    let merged = InspectionSnapshot::load(&json).expect("the fleet reads back");
+    let json = crate::own_base::with_own_base(merged.clone())
+        .to_validated_json()
+        .expect("the fleet writes");
+    let merged = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the fleet reads back");
 
     let audit = audit_of(&merged);
     let rows = audit_section(&audit, OTHER_BASE_SECTION).join("\n");
@@ -1490,8 +1502,11 @@ fn audit_other_base_by_what_differs() {
             Host::new("a").base(TARGET, OLDER, a_digest, a_version),
             Host::new("b").base(TARGET, NEWER, b_digest, b_version),
         ]);
-        let json = merged.to_validated_json().expect("the fleet writes");
-        let merged = InspectionSnapshot::load(&json).expect("the fleet reads back");
+        let json = crate::own_base::with_own_base(merged.clone())
+            .to_validated_json()
+            .expect("the fleet writes");
+        let merged = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+            .expect("the fleet reads back");
         let audit = audit_of(&merged);
         match expected {
             Some(text) => {

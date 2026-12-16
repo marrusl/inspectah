@@ -17,6 +17,7 @@ fn scan_tarball(hostname: &str, dir: &Path) -> PathBuf {
         version_id: "9.4".into(),
         ..Default::default()
     });
+    crate::own_base::give_own_base(&mut snap);
     let tree = dir.join(hostname);
     render::render_all(&snap, &RenderContext { target: None }, &tree).expect("the host renders");
     let tarball = dir.join(format!("{hostname}.tar.gz"));

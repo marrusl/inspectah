@@ -16,6 +16,10 @@ mod unit_hosts;
 #[path = "../../core/tests/support/test_files_declared.rs"]
 mod test_files_declared;
 
+#[path = "../../core/tests/support/own_base.rs"]
+#[allow(dead_code)]
+mod own_base;
+
 mod aggregate_host_labels_test;
 mod aggregate_input_warning_test;
 mod baseline_requirement_test;

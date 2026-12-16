@@ -15,10 +15,10 @@ use inspectah_refine::types::{ContentHash, ItemId, RefinementOp};
 
 /// Build a single-host snapshot (no aggregate_meta) with one config file.
 fn single_host_snapshot() -> InspectionSnapshot {
-    let mut snap = InspectionSnapshot {
+    let mut snap = crate::own_base::with_own_base(InspectionSnapshot {
         schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
         ..Default::default()
-    };
+    });
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "httpd".into(),

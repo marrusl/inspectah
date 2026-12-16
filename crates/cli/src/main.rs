@@ -1,6 +1,14 @@
 mod commands;
 mod progress;
 
+/// Test snapshots compared with a base of their own release, which the
+/// load gate requires.
+#[cfg(test)]
+#[allow(dead_code)]
+mod own_base {
+    include!("../../core/tests/support/own_base.rs");
+}
+
 use clap::{CommandFactory, Parser, Subcommand};
 
 /// inspectah — inspect and prepare RHEL systems for image-mode migration.

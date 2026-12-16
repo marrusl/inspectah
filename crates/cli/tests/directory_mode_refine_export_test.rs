@@ -133,7 +133,7 @@ fn scan_tarball(snap: &InspectionSnapshot, dir: &Path) -> std::path::PathBuf {
         host = host.with_file_bytes(&item.path, b"payload\n");
     }
     let tree = dir.join(SCAN_PREFIX);
-    let mut snap = snap.clone();
+    let mut snap = crate::own_base::with_own_base(snap.clone());
     bundle_unmanaged_files(&mut snap, &tree, &host_root, &ScreenedExecutor::new(&host))
         .expect("bundle");
     render::render_all(&snap, &RenderContext { target: None }, &tree).expect("render");

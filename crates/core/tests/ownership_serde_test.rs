@@ -312,7 +312,7 @@ fn t35_round_trips() {
     let mut snap = InspectionSnapshot::new();
     snap.ownership = Some(section);
     let text = snap.to_validated_json().expect("serializes");
-    let loaded = InspectionSnapshot::load(&text).expect("loads");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&text)).expect("loads");
     assert_eq!(loaded.ownership, snap.ownership);
 }
 
@@ -390,7 +390,8 @@ fn declared_by_round_trips_as_file_name() {
         "acl": {},
         "capabilities": {}
     });
-    let loaded = InspectionSnapshot::load(&json.to_string()).expect("a 37 snapshot loads");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
+        .expect("a 37 snapshot loads");
     let written: serde_json::Value =
         serde_json::from_str(&loaded.to_validated_json().expect("writes")).expect("parses");
     assert_eq!(
@@ -402,7 +403,8 @@ fn declared_by_round_trips_as_file_name() {
         json["ownership"]["groups"]["sssd"]
     );
     assert_eq!(
-        InspectionSnapshot::load(&written.to_string()).expect("reloads"),
+        InspectionSnapshot::load(&crate::own_base::own_base_json(&written.to_string()))
+            .expect("reloads"),
         loaded
     );
 }
@@ -421,7 +423,7 @@ fn spec_example_round_trips() {
 /// `Unknown`. The version gate refuses it.
 #[test]
 fn schema_32_refused() {
-    match InspectionSnapshot::load(SCHEMA_32_SNAPSHOT) {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_32_SNAPSHOT)) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 32),
         other => panic!("expected UnsupportedVersion(32), got {other:?}"),
     }
@@ -429,7 +431,7 @@ fn schema_32_refused() {
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_32_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
     crate::current_dispositions::current_dispositions(&mut current);
-    let loaded = InspectionSnapshot::load(&current.to_string())
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
         .expect("the same payload loads at the current version");
     assert_eq!(loaded.ownership, None);
 }
@@ -648,6 +650,6 @@ fn fleet_tallies_round_trip() {
     let mut snap = InspectionSnapshot::new();
     snap.ownership = Some(section);
     let text = snap.to_validated_json().expect("serializes");
-    let loaded = InspectionSnapshot::load(&text).expect("loads");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&text)).expect("loads");
     assert_eq!(loaded.ownership, snap.ownership);
 }

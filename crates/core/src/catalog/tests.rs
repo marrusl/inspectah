@@ -15,6 +15,7 @@ use crate::baseline::{ScanRefusal, SourceDistro};
 use crate::defaults::reasons::{
     DefaultReason, LockReason, NeedsReviewCause, OwnerHold, RepoOwnershipCause,
 };
+use crate::snapshot::SnapshotRefusalKind;
 use crate::types::account_name::AccountName;
 use crate::types::advisory::{
     CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
@@ -489,6 +490,26 @@ fn scan_refusal_examples() -> Vec<ScanRefusal> {
     out
 }
 
+fn snapshot_refusal_variant(r: &SnapshotRefusalKind) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        SnapshotRefusalKind {
+            SnapshotWithoutBaseline,
+            SnapshotWithoutTarget,
+            SnapshotWithoutSourceRelease
+        }
+    )
+}
+
+/// What a snapshot lacks for the load gate.
+fn snapshot_refusal_examples() -> Vec<SnapshotRefusalKind> {
+    every_unit_variant!(SnapshotRefusalKind {
+        SnapshotWithoutBaseline,
+        SnapshotWithoutTarget,
+        SnapshotWithoutSourceRelease
+    })
+}
+
 fn input_warning_examples() -> Vec<InputWarning> {
     vec![InputWarning::RedactionStateDiffers {
         raw_hosts: hosts(&["db-1", "db-2"]),
@@ -926,6 +947,7 @@ fn every_message() -> Vec<Value> {
     out.extend(carry_advisory_examples().iter().map(json));
     out.extend(input_warning_examples().iter().map(json));
     out.extend(scan_refusal_examples().iter().map(json));
+    out.extend(snapshot_refusal_examples().iter().map(json));
     out.extend(account_change_examples().iter().map(json));
     out.extend(dnf_metadata_warning_examples().iter().map(json));
     out.extend(fleet_notice_examples().iter().map(json));
@@ -1001,6 +1023,11 @@ fn every_wire_name() -> BTreeSet<String> {
     for r in scan_refusal_examples() {
         let (variant, all) = scan_refusal_variant(&r);
         seen.insert(("ScanRefusal", variant, all));
+        names.push(wire_name(&r));
+    }
+    for r in snapshot_refusal_examples() {
+        let (variant, all) = snapshot_refusal_variant(&r);
+        seen.insert(("SnapshotRefusalKind", variant, all));
         names.push(wire_name(&r));
     }
     for c in account_change_examples() {
@@ -1274,6 +1301,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
             || serde_json::from_value::<ScanRefusal>(message.clone()).is_ok()
+            || serde_json::from_value::<SnapshotRefusalKind>(message.clone()).is_ok()
             || serde_json::from_value::<AccountChange>(message.clone()).is_ok()
             || serde_json::from_value::<DnfMetadataWarning>(message.clone()).is_ok()
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()

@@ -8,6 +8,10 @@
 #[path = "support/test_files_declared.rs"]
 mod test_files_declared;
 
+#[path = "support/own_base.rs"]
+#[allow(dead_code)]
+mod own_base;
+
 #[path = "support/current_dispositions.rs"]
 mod current_dispositions;
 

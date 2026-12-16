@@ -642,9 +642,10 @@ fn current_fixtures() -> Vec<(String, InspectionSnapshot)> {
                 .expect("under fixtures")
                 .display()
                 .to_string();
-            let snap = InspectionSnapshot::load(&json).unwrap_or_else(|e| {
-                panic!("{name} is at the current schema but does not load: {e}")
-            });
+            let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+                .unwrap_or_else(|e| {
+                    panic!("{name} is at the current schema but does not load: {e}")
+                });
             found.push((name, snap));
         }
     }
@@ -945,7 +946,8 @@ const GATE_B: &str = include_str!("../../../testdata/fixtures/gate-b/rhel10-sing
 /// The gate B host on its RHEL 10.3 base, its own SELinux settings
 /// cleared, then `edit`ed.
 fn gate_b_with(edit: impl FnOnce(&mut InspectionSnapshot)) -> InspectionSnapshot {
-    let mut snap = InspectionSnapshot::load(GATE_B).expect("the gate B fixture loads");
+    let mut snap = InspectionSnapshot::load(&crate::own_base::own_base_json(GATE_B))
+        .expect("the gate B fixture loads");
     let sel = snap.selinux.as_mut().expect("gate B has SELinux");
     sel.boolean_overrides.clear();
     sel.fcontext_rules.clear();

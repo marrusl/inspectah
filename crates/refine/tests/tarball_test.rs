@@ -6,12 +6,12 @@ use tempfile::tempdir;
 fn make_test_snapshot(redaction: Option<RedactionState>) -> String {
     let mut snap = InspectionSnapshot::new();
     snap.redaction_state = redaction;
-    serde_json::to_string_pretty(&snap).unwrap()
+    serde_json::to_string_pretty(&crate::own_base::with_own_base(snap)).unwrap()
 }
 
 fn write_prefixed_tarball(dir: &std::path::Path, snap_json: &str) -> std::path::PathBuf {
     let snap_path = dir.join("inspection-snapshot.json");
-    std::fs::write(&snap_path, snap_json).unwrap();
+    std::fs::write(&snap_path, crate::own_base::own_base_json(snap_json)).unwrap();
 
     let tarball_path = dir.join("test.tar.gz");
     let f = std::fs::File::create(&tarball_path).unwrap();

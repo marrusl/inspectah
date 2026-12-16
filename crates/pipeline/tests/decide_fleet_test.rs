@@ -69,8 +69,10 @@ fn fleet_of<S>(
 
 /// A snapshot written and read back, as a host tarball carries it.
 fn written_and_read(snapshot: &InspectionSnapshot) -> InspectionSnapshot {
-    let json = snapshot.to_validated_json().expect("the host writes");
-    InspectionSnapshot::load(&json).expect("the host reads back")
+    let json = crate::own_base::with_own_base(snapshot.clone())
+        .to_validated_json()
+        .expect("the host writes");
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("the host reads back")
 }
 
 const APP_CONF: &str = "/etc/app/app.conf";
@@ -4515,8 +4517,10 @@ fn usr_entries_survive_the_merge() {
         ],
         put_unmanaged,
     );
-    let reloaded = InspectionSnapshot::load(&merged.to_validated_json().expect("writes"))
-        .expect("the fleet loads");
+    let reloaded = InspectionSnapshot::load(&crate::own_base::own_base_json(
+        &merged.to_validated_json().expect("writes"),
+    ))
+    .expect("the fleet loads");
     let items = reloaded
         .unmanaged_files
         .expect("the section survives")

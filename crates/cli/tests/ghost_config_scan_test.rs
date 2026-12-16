@@ -646,8 +646,10 @@ fn a_fleet_merges_default_grub_as_a_config_row() {
         .collect();
     let (merged, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
     let fleet = inspectah_pipeline::defaults::decide_fleet(merged);
-    let fleet = InspectionSnapshot::load(&fleet.to_validated_json().expect("the writer"))
-        .expect("the loader");
+    let fleet = InspectionSnapshot::load(&crate::own_base::own_base_json(
+        &fleet.to_validated_json().expect("the writer"),
+    ))
+    .expect("the loader");
 
     let rows: Vec<&ConfigFileEntry> = fleet
         .config
@@ -2420,8 +2422,11 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
             .skip(1)
             .filter(|(where_, _)| !where_.ends_with(SNAPSHOT_FILE))
         {
-            // The hostname is the system's name, which the reports show.
-            let report = where_.ends_with(".html") || where_.ends_with(".md");
+            // The hostname is the system's name, which the reports and
+            // verify-base.sh show.
+            let report = where_.ends_with(".html")
+                || where_.ends_with(".md")
+                || where_.ends_with("verify-base.sh");
             assert!(
                 !text.contains(marker) || (member == CarriableMember::Hostname && report),
                 "{case}: {where_}"

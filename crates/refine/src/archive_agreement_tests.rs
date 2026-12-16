@@ -99,7 +99,7 @@ fn snapshot() -> InspectionSnapshot {
         redacted_by: "inspectah-test".into(),
         config_hash: "abc".into(),
     });
-    snap
+    crate::own_base::with_own_base(snap)
 }
 
 fn snapshot_member() -> Row {
@@ -646,7 +646,7 @@ fn snapshot_with(
         locale: Default::default(),
         selinux: Default::default(),
     });
-    snap
+    crate::own_base::with_own_base(snap)
 }
 
 /// An included unmanaged row: a link to `link`, or a file whose bytes are

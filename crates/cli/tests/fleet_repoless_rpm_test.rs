@@ -140,7 +140,8 @@ fn export_including_probe(aggregate: &Path, dir: &Path) -> PathBuf {
 /// The probe's row in the snapshot at `root`.
 fn probe_row(root: &Path) -> inspectah_core::types::rpm::PackageEntry {
     let json = std::fs::read_to_string(root.join("inspection-snapshot.json")).expect("a snapshot");
-    let snap = InspectionSnapshot::load(&json).expect("the snapshot loads");
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the snapshot loads");
     snap.rpm
         .expect("an rpm section")
         .packages_added

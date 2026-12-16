@@ -223,10 +223,10 @@ fn unmanaged_links_on_both_export_paths() {
                 "{via}: {name} beside the Containerfile"
             );
         }
-        let snap = InspectionSnapshot::load(
+        let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(
             std::str::from_utf8(&member(tarball, "inspection-snapshot.json").unwrap().data)
                 .unwrap(),
-        )
+        ))
         .unwrap();
         let want = carried_entries(&snap);
         assert_eq!(

@@ -596,7 +596,7 @@ mod tests {
         let mut snap = InspectionSnapshot::new();
         snap.meta
             .insert("hostname".into(), serde_json::json!(hostname));
-        let json = serde_json::to_vec(&snap).unwrap();
+        let json = serde_json::to_vec(&crate::own_base::with_own_base(snap)).unwrap();
         let mut builder = tar::Builder::new(Vec::new());
         let members = std::iter::once(("inspection-snapshot.json", json.as_slice()))
             .chain(extra.iter().copied());
@@ -678,7 +678,7 @@ mod tests {
         let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
         let mut builder = tar::Builder::new(gz);
 
-        let json_bytes = serde_json::to_vec(json).unwrap();
+        let json_bytes = crate::own_base::own_base_json(&json.to_string()).into_bytes();
         let mut header = tar::Header::new_gnu();
         header.set_size(json_bytes.len() as u64);
         header.set_mode(0o644);

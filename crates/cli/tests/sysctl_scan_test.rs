@@ -1526,7 +1526,8 @@ fn case_20_key_on_the_wire() {
     );
 
     let text = serde_json::to_string(&written).expect("serializes");
-    let loaded = InspectionSnapshot::load(&text).expect("the canonical key loads");
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&text))
+        .expect("the canonical key loads");
     assert_eq!(
         runtime_keys(&loaded),
         [VLAN_KEY],
@@ -1541,7 +1542,7 @@ fn case_20_key_on_the_wire() {
         let value = runtime.remove(VLAN_KEY).expect("the key is present");
         runtime.insert(renamed.into(), value);
         let text = serde_json::to_string(&copy).expect("serializes");
-        let error = InspectionSnapshot::load(&text)
+        let error = InspectionSnapshot::load(&crate::own_base::own_base_json(&text))
             .expect_err("a non-canonical key does not load")
             .to_string();
         assert!(
@@ -1552,7 +1553,7 @@ fn case_20_key_on_the_wire() {
 
     written["kernel_boot"]["sysctl"]["redacted_runtime"] = serde_json::json!([VLAN_KEY]);
     let text = serde_json::to_string(&written).expect("serializes");
-    let error = InspectionSnapshot::load(&text)
+    let error = InspectionSnapshot::load(&crate::own_base::own_base_json(&text))
         .expect_err("a key in both runtime fields does not load")
         .to_string();
     assert!(error.contains(VLAN_KEY), "the error names the key: {error}");

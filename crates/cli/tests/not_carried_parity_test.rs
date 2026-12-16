@@ -392,6 +392,7 @@ fn collected(exec: &MockExecutor) -> InspectionSnapshot {
 /// The rest of the scan command: its dispositions step, then what it
 /// stages for the tarball.
 pub(crate) fn scan_export(mut snapshot: InspectionSnapshot, out: &Path) -> InspectionSnapshot {
+    crate::own_base::give_own_base(&mut snapshot);
     decide_host(&mut snapshot);
     render::render_all(&snapshot, &RenderContext { target: None }, out).expect("render");
     let warnings =
@@ -1850,7 +1851,8 @@ fn an_uncaptured_config_is_never_staged_on_either_path() {
     // serialization and the schema gate to count.
     let json = std::fs::read_to_string(scan_dir.path().join("inspection-snapshot.json"))
         .expect("the scan writes its snapshot");
-    let reloaded = load_for_refine(&json).expect("the scan's own snapshot loads");
+    let reloaded = load_for_refine(&crate::own_base::own_base_json(&json))
+        .expect("the scan's own snapshot loads");
     assert_eq!(reloaded.schema_version, SCHEMA_VERSION);
     let reloaded_files = &reloaded.config.as_ref().expect("config section").files;
     for path in [
@@ -2024,7 +2026,8 @@ fn aggregate_and_refine(dir: tempfile::TempDir, tarballs: &[PathBuf]) -> FleetRu
     let aggregate_root = unpack(&aggregate, &aggregate_dir);
     let json = std::fs::read_to_string(aggregate_root.join("inspection-snapshot.json"))
         .expect("the aggregate carries its snapshot");
-    let merged = InspectionSnapshot::load(&json).expect("the merged snapshot loads");
+    let merged = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the merged snapshot loads");
 
     let refine_dir = dir.path().join("refine");
     std::fs::create_dir_all(&refine_dir).expect("mkdir");
@@ -2271,7 +2274,8 @@ fn locked_config_scan(dir: &Path, hostname: &str, captured: bool) -> PathBuf {
 fn exported_snapshot(root: &Path) -> InspectionSnapshot {
     let json = std::fs::read_to_string(root.join("inspection-snapshot.json"))
         .expect("the export carries its snapshot");
-    InspectionSnapshot::load(&json).expect("the exported snapshot loads")
+    InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the exported snapshot loads")
 }
 
 /// Every entry for `path` in `snapshot`'s config section.

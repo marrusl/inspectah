@@ -7493,7 +7493,7 @@ fn language_variant_snapshot() -> InspectionSnapshot {
         redacted_by: "inspectah-test".into(),
         config_hash: "abc".into(),
     });
-    snap
+    crate::own_base::with_own_base(snap)
 }
 
 /// The `SelectVariant` hash of the `opt/webapp` variant at `index`.

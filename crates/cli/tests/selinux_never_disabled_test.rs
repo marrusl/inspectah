@@ -131,7 +131,8 @@ enum Base {
     Unread,
 }
 
-/// A RHEL 10.2 bootc base with a targeted policy and `base`'s `SELINUX=`.
+/// A RHEL 9.4 bootc base, the host's own release, with a targeted policy
+/// and `base`'s `SELINUX=`.
 fn baseline(base: Base) -> Option<BaselineData> {
     let configured = match base {
         Base::Configured(mode) => Some(mode),
@@ -146,7 +147,7 @@ fn baseline(base: Base) -> Option<BaselineData> {
         release: OsRelease {
             name: "Red Hat Enterprise Linux".into(),
             id: "rhel".into(),
-            version_id: "10.2".into(),
+            version_id: "9.4".into(),
             ..Default::default()
         },
         accounts: Default::default(),
@@ -337,7 +338,7 @@ fn renderable_fixtures() -> Vec<(String, InspectionSnapshot)> {
                 .expect("under the fixture directory")
                 .to_string_lossy()
                 .into_owned();
-            let snap = InspectionSnapshot::load(&json)
+            let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
                 .unwrap_or_else(|e| panic!("{name} does not load: {e}"));
             found.push((name, snap));
         }

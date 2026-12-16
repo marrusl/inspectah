@@ -517,7 +517,7 @@ fn locked_with_include_is_refused() {
         "disposition": {"kind": "locked", "include": true,
                         "reason": {"kind": "installer_platform"}},
     }));
-    assert!(InspectionSnapshot::load(&json).is_err());
+    assert!(InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).is_err());
 }
 
 /// § 3.2 rule 8 through the loader: a decided row with an advisory is
@@ -529,7 +529,7 @@ fn decided_with_advisory_is_refused() {
         "disposition": {"kind": "decided", "include": true, "edited": false,
                         "advisory": {"advisory_type": "modernization", "rationale": "r"}},
     }));
-    assert!(InspectionSnapshot::load(&json).is_err());
+    assert!(InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).is_err());
 }
 
 /// § 3.2 rule 9: a row whose `disposition` is absent takes its field's
@@ -537,7 +537,8 @@ fn decided_with_advisory_is_refused() {
 #[test]
 fn absent_disposition_takes_field_default() {
     let json = absent_dispositions_snapshot();
-    let snap = InspectionSnapshot::load(&json).expect("the snapshot loads");
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect("the snapshot loads");
     assert_absent_dispositions_defaulted(&snap);
 }
 
@@ -596,6 +597,7 @@ fn grub_defaults_is_gone() {
         "kernel_boot": {"cmdline": "quiet", "grub_defaults": "GRUB_TIMEOUT=5"},
     })
     .to_string();
-    let err = InspectionSnapshot::load(&json).expect_err("the field is refused");
+    let err = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
+        .expect_err("the field is refused");
     assert!(err.to_string().contains("grub_defaults"), "{err}");
 }

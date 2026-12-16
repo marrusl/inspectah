@@ -745,5 +745,17 @@
     "without": {
       "target_release": "inspectah could not read the release of {target_image}, so it cannot confirm that it is {source_major} like this host, which runs {source_release}. Choose a base image whose /etc/os-release has a VERSION_ID."
     }
+  },
+  "snapshot_without_baseline": {
+    "label": "Snapshot has no base image",
+    "sentence": "This snapshot records no base image, so inspectah cannot compare the host with a target. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
+  },
+  "snapshot_without_target": {
+    "label": "Snapshot has no target image",
+    "sentence": "This snapshot records no target image, so inspectah cannot tell which base the host was compared with. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
+  },
+  "snapshot_without_source_release": {
+    "label": "Snapshot has no host release",
+    "sentence": "This snapshot records no /etc/os-release for the host, so inspectah cannot check that its base image is the host's major release. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
   }
 }

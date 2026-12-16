@@ -1648,6 +1648,24 @@
         "source_major": "RHEL 9"
       },
       "sentence": "inspectah could not read the release of quay.io/example/base:latest, so it cannot confirm that it is RHEL 9 like this host, which runs RHEL 9.8. Choose a base image whose /etc/os-release has a VERSION_ID."
+    },
+    {
+      "message": {
+        "kind": "snapshot_without_baseline"
+      },
+      "sentence": "This snapshot records no base image, so inspectah cannot compare the host with a target. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
+    },
+    {
+      "message": {
+        "kind": "snapshot_without_target"
+      },
+      "sentence": "This snapshot records no target image, so inspectah cannot tell which base the host was compared with. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
+    },
+    {
+      "message": {
+        "kind": "snapshot_without_source_release"
+      },
+      "sentence": "This snapshot records no /etc/os-release for the host, so inspectah cannot check that its base image is the host's major release. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
     }
   ],
   "lists": [

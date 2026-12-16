@@ -507,7 +507,7 @@ mod tests {
     }
 
     fn write_snapshot_tarball(path: &Path, snap: &InspectionSnapshot) {
-        let json = serde_json::to_string(snap).unwrap();
+        let json = serde_json::to_string(&crate::own_base::with_own_base(snap.clone())).unwrap();
         let file = std::fs::File::create(path).unwrap();
         let gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
         let mut tar = tar::Builder::new(gz);

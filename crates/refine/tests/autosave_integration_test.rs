@@ -93,7 +93,7 @@ fn write_real_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
-    let json = serde_json::to_string_pretty(snap).unwrap();
+    let json = serde_json::to_string_pretty(&crate::own_base::with_own_base(snap.clone())).unwrap();
     let f = std::fs::File::create(path).unwrap();
     let gz = GzEncoder::new(f, Compression::default());
     let mut tar = tar::Builder::new(gz);

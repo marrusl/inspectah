@@ -120,7 +120,7 @@ pub fn make_snap_with_multi_section_third_party() -> InspectionSnapshot {
 pub fn write_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
     use flate2::Compression;
     use flate2::write::GzEncoder;
-    let json = serde_json::to_string(snap).unwrap();
+    let json = serde_json::to_string(&crate::own_base::with_own_base(snap.clone())).unwrap();
     let gz = GzEncoder::new(std::fs::File::create(path).unwrap(), Compression::default());
     let mut tar = tar::Builder::new(gz);
     let mut header = tar::Header::new_gnu();

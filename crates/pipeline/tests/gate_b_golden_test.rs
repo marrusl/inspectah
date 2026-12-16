@@ -17,7 +17,8 @@ const GATE_B: &str = include_str!("../../../testdata/fixtures/gate-b/rhel10-sing
 
 /// The gate B export, rendered as `inspectah scan` writes it.
 fn export() -> TempDir {
-    let snap = InspectionSnapshot::load(GATE_B).expect("the gate B fixture loads");
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(GATE_B))
+        .expect("the gate B fixture loads");
     let dir = TempDir::new().expect("tempdir");
     render_all(&snap, &RenderContext { target: None }, dir.path()).expect("render");
     dir
@@ -35,7 +36,8 @@ fn read(dir: &TempDir, name: &str) -> String {
 /// that permissive domain to the base.
 #[test]
 fn gate_b_baseline_is_the_10_2_base() {
-    let snap = InspectionSnapshot::load(GATE_B).expect("the gate B fixture loads");
+    let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(GATE_B))
+        .expect("the gate B fixture loads");
     let base = snap.baseline.as_ref().expect("gate B has a baseline");
     assert_eq!(base.release.version_id, "10.2");
     let modules: Vec<&str> = base.selinux.modules.keys().map(|m| m.as_str()).collect();

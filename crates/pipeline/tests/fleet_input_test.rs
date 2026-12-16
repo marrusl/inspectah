@@ -55,7 +55,7 @@ fn snapshot(hostname: &str) -> Vec<u8> {
     let mut snap = InspectionSnapshot::new();
     snap.meta
         .insert("hostname".into(), serde_json::json!(hostname));
-    serde_json::to_vec(&snap).unwrap()
+    serde_json::to_vec(&crate::own_base::with_own_base(snap)).unwrap()
 }
 
 fn violation(path: &Path) -> ArchiveViolation {
