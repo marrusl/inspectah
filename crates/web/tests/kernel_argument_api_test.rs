@@ -21,8 +21,7 @@ fn written_and_read(snapshot: &InspectionSnapshot) -> InspectionSnapshot {
     let json = crate::own_base::with_own_base(snapshot.clone())
         .to_validated_json()
         .expect("the snapshot writes");
-    InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("the snapshot reads back")
+    InspectionSnapshot::load(&json).expect("the snapshot reads back")
 }
 
 /// A host named `name` with `cmdline`, as the scan writes it.

@@ -77,8 +77,7 @@ fn included_machine_state_row_round_trips_with_member() {
     let json = crate::own_base::with_own_base(snap.clone())
         .to_validated_json()
         .expect("rule 2 passes at write");
-    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("rule 2 passes at load");
+    let loaded = InspectionSnapshot::load(&json).expect("rule 2 passes at load");
     let row = &loaded.config.as_ref().unwrap().files[0];
     assert_eq!(
         row.disposition,
@@ -645,8 +644,7 @@ fn inspectah_own_repo_survives_validated_write_and_load() {
     let json = crate::own_base::with_own_base(snap.clone())
         .to_validated_json()
         .expect("the writer accepts it");
-    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("the loader accepts it");
+    let loaded = InspectionSnapshot::load(&json).expect("the loader accepts it");
     assert_eq!(loaded.config.as_ref().unwrap().files[0].disposition, lock);
     assert_eq!(loaded.rpm.as_ref().unwrap().repo_files[0].disposition, lock);
 }
@@ -719,8 +717,7 @@ fn preserved_subscription_survives_validation() {
     let json = crate::own_base::with_own_base(snap.clone())
         .to_validated_json()
         .expect("the writer accepts it");
-    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("the loader accepts it");
+    let loaded = InspectionSnapshot::load(&json).expect("the loader accepts it");
     assert!(loaded.preserved_subscription);
     assert_eq!(loaded.subscription, snap.subscription);
 }

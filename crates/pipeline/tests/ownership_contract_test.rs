@@ -706,9 +706,7 @@ fn t13(m: &Matrix) {
     let e = m.main();
     let json: serde_json::Value =
         serde_json::from_str(&e.snap.to_validated_json().expect("serializes")).expect("parses");
-    let loads = |v: &serde_json::Value| {
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&v.to_string())).is_ok()
-    };
+    let loads = |v: &serde_json::Value| InspectionSnapshot::load(&v.to_string()).is_ok();
     assert!(loads(&json), "the scanned snapshot loads");
     let mut bad = Vec::new();
     for value in ["10644", "644", "0o644"] {
@@ -1388,8 +1386,7 @@ fn t35(m: &Matrix) {
     let mut seen = String::new();
     for (name, e) in &m.exports {
         let text = e.snap.to_validated_json().expect("serializes");
-        let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&text))
-            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        let loaded = InspectionSnapshot::load(&text).unwrap_or_else(|err| panic!("{name}: {err}"));
         // Compared as values: some sections serialize a hash map, whose
         // key order differs between two runs.
         let value = |json: &str| -> serde_json::Value { serde_json::from_str(json).expect("json") };

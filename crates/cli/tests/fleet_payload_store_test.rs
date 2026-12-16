@@ -123,7 +123,7 @@ pub(crate) fn aggregate(dir: &Path, tarballs: &[PathBuf]) -> (String, PathBuf) {
 fn snapshot_of(root: &Path) -> InspectionSnapshot {
     let json = std::fs::read_to_string(root.join("inspection-snapshot.json"))
         .expect("the tree holds a snapshot");
-    InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("the snapshot loads")
+    InspectionSnapshot::load(&json).expect("the snapshot loads")
 }
 
 /// Every unmanaged row at `path`.

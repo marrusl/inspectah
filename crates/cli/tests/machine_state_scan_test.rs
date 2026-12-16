@@ -3016,8 +3016,7 @@ fn fleet_machine_state_variants_survive_validated_write_and_load() {
     let json = crate::own_base::with_own_base(fleet.clone())
         .to_validated_json()
         .expect("the validated writer");
-    let loaded =
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("the loader");
+    let loaded = InspectionSnapshot::load(&json).expect("the loader");
     for row in member_rows(&loaded, HOSTNQN) {
         assert_eq!(
             row.disposition,
@@ -3069,8 +3068,7 @@ fn fleet_machine_state_variants_survive_validated_write_and_load() {
     let tree = export_session(&refine);
     let exported = std::fs::read_to_string(tree.path().join("inspection-snapshot.json"))
         .expect("the export holds the snapshot");
-    let exported = InspectionSnapshot::load(&crate::own_base::own_base_json(&exported))
-        .expect("the export loads");
+    let exported = InspectionSnapshot::load(&exported).expect("the export loads");
     let included: Vec<_> = member_rows(&exported, SWITCHABLE)
         .into_iter()
         .filter(|r| r.disposition.is_included())
@@ -3108,8 +3106,7 @@ fn fleet_machine_state_same_content_survives_validated_write_and_load() {
     let json = crate::own_base::with_own_base(fleet.clone())
         .to_validated_json()
         .expect("the validated writer");
-    let loaded =
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&json)).expect("the loader");
+    let loaded = InspectionSnapshot::load(&json).expect("the loader");
     for (path, member, holders) in [
         (HOSTNQN, CarriableMember::NvmeHostId, 2),
         (SYSPURPOSE, CarriableMember::Syspurpose, 3),

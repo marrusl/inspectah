@@ -241,9 +241,10 @@ fn service_surface_agreement() {
     // keeps the unit's enabled inventory entry (§ 6.5, decision 57);
     // refine loads it as is.
     inspectah_pipeline::defaults::decide_host(&mut snap);
+    crate::own_base::give_own_base(&mut snap);
     let raw_json = serde_json::to_string(&snap).unwrap();
 
-    let normalized = load_for_refine(&crate::own_base::own_base_json(&raw_json)).unwrap();
+    let normalized = load_for_refine(&raw_json).unwrap();
     let services = normalized.units.as_ref().unwrap();
 
     // dnf-makecache.service must have include: false in state_changes

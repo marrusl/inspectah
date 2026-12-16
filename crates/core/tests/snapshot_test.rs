@@ -406,10 +406,7 @@ fn baseline_without_selinux_refused() {
         selinux.modules["extra_varrun"],
         BaseModule::Local(_)
     ));
-    let again = InspectionSnapshot::load(&crate::own_base::own_base_json(
-        &serde_json::to_string(&loaded).unwrap(),
-    ))
-    .unwrap();
+    let again = InspectionSnapshot::load(&serde_json::to_string(&loaded).unwrap()).unwrap();
     assert_eq!(again, loaded);
 
     let mut lacking = full;
@@ -436,10 +433,7 @@ fn baseline_without_a_base_fact_refused() {
     let baseline = loaded.baseline.as_ref().expect("baseline");
     assert_eq!(baseline.release_label(), "RHEL 10.2");
     assert!(baseline.installs_weak_deps);
-    let again = InspectionSnapshot::load(&crate::own_base::own_base_json(
-        &serde_json::to_string(&loaded).unwrap(),
-    ))
-    .unwrap();
+    let again = InspectionSnapshot::load(&serde_json::to_string(&loaded).unwrap()).unwrap();
     assert_eq!(again, loaded);
 
     for fact in [
@@ -555,28 +549,27 @@ fn base_path_mode_is_four_octal_digits() {
 /// `rpm.ghost_paths` round-trips as a sorted list of paths.
 #[test]
 fn rpm_ghost_paths_round_trip() {
-    let snap = InspectionSnapshot {
+    let snap = crate::own_base::with_own_base(InspectionSnapshot {
         schema_version: SCHEMA_VERSION,
         rpm: Some(RpmSection {
             ghost_paths: BTreeSet::from(["/opt/app/state".to_string(), "/etc/sssd".to_string()]),
             ..Default::default()
         }),
         ..Default::default()
-    };
+    });
     let json = serde_json::to_value(&snap).unwrap();
     assert_eq!(
         json["rpm"]["ghost_paths"],
         serde_json::json!(["/etc/sssd", "/opt/app/state"])
     );
-    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
-        .expect("the snapshot loads");
-    assert_eq!(loaded, crate::own_base::with_own_base(snap));
+    let loaded = InspectionSnapshot::load(&json.to_string()).expect("the snapshot loads");
+    assert_eq!(loaded, snap);
 }
 
 /// A persistent boolean is `{"name", "value"}` on the wire, `value` a bool.
 #[test]
 fn selinux_boolean_wire_form() {
-    let snap = InspectionSnapshot {
+    let snap = crate::own_base::with_own_base(InspectionSnapshot {
         schema_version: SCHEMA_VERSION,
         selinux: Some(SelinuxSection {
             boolean_overrides: vec![SelinuxBoolean {
@@ -586,15 +579,14 @@ fn selinux_boolean_wire_form() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    });
     let json = serde_json::to_value(&snap).unwrap();
     assert_eq!(
         json["selinux"]["boolean_overrides"],
         serde_json::json!([{"name": "virt_use_nfs", "value": false}])
     );
-    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json.to_string()))
-        .expect("the snapshot loads");
-    assert_eq!(loaded, crate::own_base::with_own_base(snap));
+    let loaded = InspectionSnapshot::load(&json.to_string()).expect("the snapshot loads");
+    assert_eq!(loaded, snap);
 }
 
 /// A schema-27 snapshot, the last with the `services` section. The other
@@ -1238,15 +1230,13 @@ fn sysctl_key_on_the_wire() {
 
 #[test]
 fn schema_27_round_trips() {
-    let snap = InspectionSnapshot {
+    let snap = crate::own_base::with_own_base(InspectionSnapshot {
         schema_version: SCHEMA_VERSION,
         ..Default::default()
-    };
+    });
     let json = serde_json::to_string(&snap).unwrap();
     assert_eq!(
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-            .unwrap()
-            .schema_version,
+        InspectionSnapshot::load(&json).unwrap().schema_version,
         SCHEMA_VERSION
     );
 }
@@ -1258,17 +1248,15 @@ fn schema_27_round_trips() {
 /// the duplicate back on the wire.
 #[test]
 fn schema_27_does_not_serialize_the_relocated_section_lists() {
-    let snap = InspectionSnapshot {
+    let snap = crate::own_base::with_own_base(InspectionSnapshot {
         schema_version: SCHEMA_VERSION,
         kernel_boot: Some(KernelBootSection::default()),
         selinux: Some(SelinuxSection::default()),
         ..Default::default()
-    };
+    });
     let json = serde_json::to_string(&snap).unwrap();
     assert_eq!(
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-            .unwrap()
-            .schema_version,
+        InspectionSnapshot::load(&json).unwrap().schema_version,
         SCHEMA_VERSION
     );
 

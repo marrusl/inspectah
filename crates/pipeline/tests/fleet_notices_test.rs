@@ -334,8 +334,7 @@ fn fleet(hosts: Vec<Host>) -> InspectionSnapshot {
             let json = crate::own_base::with_own_base(snapshot.clone())
                 .to_validated_json()
                 .expect("the host writes");
-            InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-                .expect("the host reads back")
+            InspectionSnapshot::load(&json).expect("the host reads back")
         })
         .collect();
     let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
@@ -1429,8 +1428,7 @@ fn audit_names_hosts_checked_against_another_base() {
     let json = crate::own_base::with_own_base(merged.clone())
         .to_validated_json()
         .expect("the fleet writes");
-    let merged = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("the fleet reads back");
+    let merged = InspectionSnapshot::load(&json).expect("the fleet reads back");
 
     let audit = audit_of(&merged);
     let rows = audit_section(&audit, OTHER_BASE_SECTION).join("\n");
@@ -1505,8 +1503,7 @@ fn audit_other_base_by_what_differs() {
         let json = crate::own_base::with_own_base(merged.clone())
             .to_validated_json()
             .expect("the fleet writes");
-        let merged = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-            .expect("the fleet reads back");
+        let merged = InspectionSnapshot::load(&json).expect("the fleet reads back");
         let audit = audit_of(&merged);
         match expected {
             Some(text) => {

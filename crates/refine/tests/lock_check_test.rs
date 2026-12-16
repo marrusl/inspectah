@@ -346,7 +346,7 @@ fn check_locks_refuses_each_contradiction() {
     ];
 
     // Positive control: what the scan wrote loads, resumes and exports.
-    let good = locked_snapshot();
+    let good = crate::own_base::with_own_base(locked_snapshot());
     // So does a config row at inspectah's own repo path whose content was
     // not captured: it has nothing to ship, and the rule does not lock it.
     let mut uncaptured = good.clone();
@@ -361,16 +361,14 @@ fn check_locks_refuses_each_contradiction() {
             "permission denied",
         )),
     };
-    load_for_refine(&crate::own_base::own_base_json(
-        &serde_json::to_string(&uncaptured).unwrap(),
-    ))
-    .expect("an uncaptured own-repo row needs no lock");
+    load_for_refine(&serde_json::to_string(&uncaptured).unwrap())
+        .expect("an uncaptured own-repo row needs no lock");
     let session = RefineSession::new(uncaptured);
     session
         .export_plan(session.generation())
         .expect("an uncaptured own-repo row exports");
     let json = serde_json::to_string(&good).unwrap();
-    load_for_refine(&crate::own_base::own_base_json(&json)).expect("the scan's locks load");
+    load_for_refine(&json).expect("the scan's locks load");
     let session = RefineSession::new(good.clone());
     session.export_plan(session.generation()).expect("exports");
     let dir = tempfile::tempdir().unwrap();
@@ -386,7 +384,7 @@ fn check_locks_refuses_each_contradiction() {
         mutate(&mut snap);
 
         let json = serde_json::to_string(&snap).unwrap();
-        match load_for_refine(&crate::own_base::own_base_json(&json)) {
+        match load_for_refine(&json) {
             Err(RefineError::LocksContradicted(v)) => assert_eq!(v, expected, "load: {name}"),
             other => panic!("load: {name}: expected a lock refusal, got {other:?}"),
         }

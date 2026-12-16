@@ -309,10 +309,10 @@ fn t35_round_trips() {
     );
 
     // The whole section also survives on a snapshot.
-    let mut snap = InspectionSnapshot::new();
+    let mut snap = crate::own_base::with_own_base(InspectionSnapshot::new());
     snap.ownership = Some(section);
     let text = snap.to_validated_json().expect("serializes");
-    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&text)).expect("loads");
+    let loaded = InspectionSnapshot::load(&text).expect("loads");
     assert_eq!(loaded.ownership, snap.ownership);
 }
 
@@ -403,8 +403,7 @@ fn declared_by_round_trips_as_file_name() {
         json["ownership"]["groups"]["sssd"]
     );
     assert_eq!(
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&written.to_string()))
-            .expect("reloads"),
+        InspectionSnapshot::load(&written.to_string()).expect("reloads"),
         loaded
     );
 }
@@ -647,9 +646,9 @@ fn fleet_tallies_round_trip() {
         json["fleet"]["users"]["app"].get("pinned").is_none(),
         "an unpinned account leaves `pinned` out"
     );
-    let mut snap = InspectionSnapshot::new();
+    let mut snap = crate::own_base::with_own_base(InspectionSnapshot::new());
     snap.ownership = Some(section);
     let text = snap.to_validated_json().expect("serializes");
-    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&text)).expect("loads");
+    let loaded = InspectionSnapshot::load(&text).expect("loads");
     assert_eq!(loaded.ownership, snap.ownership);
 }

@@ -224,9 +224,10 @@ mod disposition_through_load_for_refine {
             }),
             ..Default::default()
         };
-        let json = snap.to_validated_json().expect("rule 2 passes at write");
-        let loaded =
-            load_for_refine(&crate::own_base::own_base_json(&json)).expect("rule 2 passes at load");
+        let json = crate::own_base::with_own_base(snap)
+            .to_validated_json()
+            .expect("rule 2 passes at write");
+        let loaded = load_for_refine(&json).expect("rule 2 passes at load");
         assert_eq!(loaded.config.unwrap().files[0].disposition, disposition);
     }
 
@@ -265,9 +266,10 @@ mod disposition_through_load_for_refine {
             }),
             ..Default::default()
         };
-        let json = snap.to_validated_json().expect("the writer accepts it");
-        let loaded =
-            load_for_refine(&crate::own_base::own_base_json(&json)).expect("refine loads it");
+        let json = crate::own_base::with_own_base(snap)
+            .to_validated_json()
+            .expect("the writer accepts it");
+        let loaded = load_for_refine(&json).expect("refine loads it");
         assert_eq!(loaded.config.unwrap().files[0].disposition, lock);
         assert_eq!(loaded.rpm.unwrap().repo_files[0].disposition, lock);
     }

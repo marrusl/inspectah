@@ -95,6 +95,11 @@ pub fn with_own_base(mut snap: InspectionSnapshot) -> InspectionSnapshot {
 ///
 /// Text that is not a JSON object is returned as it is, so a test of a
 /// payload that does not parse still sees its own error.
+///
+/// For hand-written input only. Bytes inspectah wrote (a validated
+/// write, an export, a tarball member) load unchanged: give the fixture
+/// its base before writing, so the test proves the written snapshot
+/// loads on its own.
 pub fn own_base_json(json: &str) -> String {
     use serde_json::Value;
     let Ok(mut value) = serde_json::from_str::<Value>(json) else {

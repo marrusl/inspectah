@@ -897,10 +897,8 @@ mod manifest_parity {
         let Some(Member::File { bytes, .. }) = members(&scan).remove(SNAPSHOT) else {
             panic!("{SNAPSHOT} is in the scan tarball")
         };
-        let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(
-            std::str::from_utf8(&bytes).expect("UTF-8"),
-        ))
-        .expect("the scan's snapshot loads");
+        let snap = InspectionSnapshot::load(std::str::from_utf8(&bytes).expect("UTF-8"))
+            .expect("the scan's snapshot loads");
         (snap, scan)
     }
 
@@ -2684,10 +2682,11 @@ fn bare_snapshot_session_plans_fragment_accounts() {
         ..Default::default()
     });
     snap.ownership = Some(ownership);
+    crate::own_base::give_own_base(&mut snap);
 
     let cli = OwnershipPlan::from_snapshot(&snap, &Default::default());
     let text = snap.to_validated_json().expect("serializes");
-    let imported = InspectionSnapshot::load(&crate::own_base::own_base_json(&text)).expect("loads");
+    let imported = InspectionSnapshot::load(&text).expect("loads");
     let session = RefineSession::new(imported);
     assert!(session.source_tarball_path().is_none());
     let refine = OwnershipPlan::from_snapshot(&session.snapshot_projected(), &Default::default());
@@ -2869,9 +2868,7 @@ mod ownership {
     /// The snapshot as a refine session imports it: through its JSON.
     fn imported(snap: &InspectionSnapshot) -> RefineSession {
         let text = snap.to_validated_json().expect("serializes");
-        RefineSession::new(
-            InspectionSnapshot::load(&crate::own_base::own_base_json(&text)).expect("loads"),
-        )
+        RefineSession::new(InspectionSnapshot::load(&text).expect("loads"))
     }
 
     /// Every regular member of a tarball, by its path under the single
@@ -3010,6 +3007,8 @@ mod ownership {
             locale: Default::default(),
             selinux: Default::default(),
         });
+        // The base's release, as the scan records it.
+        crate::own_base::give_own_base(&mut snap);
 
         let dir = tempfile::tempdir().expect("tempdir");
         let cli = members(&cli_tarball(&snap, dir.path()));
@@ -3143,6 +3142,8 @@ mod ownership {
             locale: Default::default(),
             selinux: Default::default(),
         });
+        // The base's release, as the scan records it.
+        crate::own_base::give_own_base(&mut snap);
         let mut session = imported(&snap);
         session
             .apply(RefinementOp::SetInclude {

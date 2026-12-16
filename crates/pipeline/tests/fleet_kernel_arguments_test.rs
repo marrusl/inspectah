@@ -619,8 +619,7 @@ fn argument_tallies_store_facts_not_advisories() {
             "a tally stores facts only: {t}"
         );
     }
-    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("the fleet reads back");
+    let loaded = InspectionSnapshot::load(&json).expect("the fleet reads back");
     let total = loaded.aggregate_meta.as_ref().unwrap().host_count;
     assert!(
         tally(&loaded, "audit")

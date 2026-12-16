@@ -1084,8 +1084,7 @@ pub fn scan_finished_raw(host: UnitHost) -> InspectionSnapshot {
 pub fn reload(snap: &InspectionSnapshot) -> InspectionSnapshot {
     let snap = &crate::own_base::with_own_base(snap.clone());
     let json = serde_json::to_string(snap).expect("the snapshot serializes");
-    InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("the written snapshot loads")
+    InspectionSnapshot::load(&json).expect("the written snapshot loads")
 }
 
 /// The scan's export tree, as `render_all` writes it, in a directory of

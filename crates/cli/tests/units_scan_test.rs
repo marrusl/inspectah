@@ -158,8 +158,7 @@ fn t10_the_mount_source_is_in_no_snapshot_after_a_refine_export() {
     let export = export_session(&refine);
     let json = std::fs::read_to_string(export.path().join("inspection-snapshot.json"))
         .expect("the export holds the snapshot");
-    let exported = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("the exported snapshot loads");
+    let exported = InspectionSnapshot::load(&json).expect("the exported snapshot loads");
     assert_finding_fields(mount_finding(&exported), "refine export");
     assert!(!json.contains(MOUNT_TOKEN));
     assert_eq!(
@@ -220,8 +219,7 @@ fn t10_a_continued_mount_source_is_in_no_snapshot_after_a_refine_export() {
     let export = export_session(&refine);
     let json = std::fs::read_to_string(export.path().join("inspection-snapshot.json"))
         .expect("the export holds the snapshot");
-    let exported = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-        .expect("the exported snapshot loads");
+    let exported = InspectionSnapshot::load(&json).expect("the exported snapshot loads");
     assert_finding_fields(mount_finding(&exported), "refine export");
     assert!(!json.contains(CONTINUED_MOUNT_TOKEN));
     assert_eq!(
@@ -13328,8 +13326,7 @@ fn t39_the_member_off_note_fits_a_host_and_a_fleet() {
         ] {
             let json = std::fs::read_to_string(export.path().join("inspection-snapshot.json"))
                 .expect("the export holds the snapshot");
-            let exported = InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-                .expect("the exported snapshot loads");
+            let exported = InspectionSnapshot::load(&json).expect("the exported snapshot loads");
             assert_eq!(advisories(&exported, "m.service"), NOTE, "{label} {route}");
         }
     }

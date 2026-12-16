@@ -11,7 +11,7 @@ fn make_test_snapshot(redaction: Option<RedactionState>) -> String {
 
 fn write_prefixed_tarball(dir: &std::path::Path, snap_json: &str) -> std::path::PathBuf {
     let snap_path = dir.join("inspection-snapshot.json");
-    std::fs::write(&snap_path, crate::own_base::own_base_json(snap_json)).unwrap();
+    std::fs::write(&snap_path, snap_json).unwrap();
 
     let tarball_path = dir.join("test.tar.gz");
     let f = std::fs::File::create(&tarball_path).unwrap();
@@ -487,7 +487,10 @@ fn schema_27_snapshot_is_refused() {
     );
     crate::current_dispositions::current_dispositions(&mut current);
     let dir = tempdir().unwrap();
-    let tarball = write_prefixed_tarball(dir.path(), &current.to_string());
+    let tarball = write_prefixed_tarball(
+        dir.path(),
+        &crate::own_base::own_base_json(&current.to_string()),
+    );
     let session = inspectah_refine::tarball::from_tarball(&tarball)
         .expect("the same section under `units` opens at the current version");
     let units = session
@@ -530,7 +533,10 @@ fn schema_28_snapshot_is_refused() {
     current["schema_version"] = inspectah_core::snapshot::SCHEMA_VERSION.into();
     crate::current_dispositions::current_dispositions(&mut current);
     let dir = tempdir().unwrap();
-    let tarball = write_prefixed_tarball(dir.path(), &current.to_string());
+    let tarball = write_prefixed_tarball(
+        dir.path(),
+        &crate::own_base::own_base_json(&current.to_string()),
+    );
     let session = inspectah_refine::tarball::from_tarball(&tarball)
         .expect("the same payload with the closures opens at the current version");
     assert!(

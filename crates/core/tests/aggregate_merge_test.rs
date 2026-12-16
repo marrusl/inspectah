@@ -5164,8 +5164,7 @@ mod presence {
         let json = crate::own_base::with_own_base(snapshot.clone())
             .to_validated_json()
             .expect("the host writes");
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-            .expect("the host reads back")
+        InspectionSnapshot::load(&json).expect("the host reads back")
     }
 
     /// A host whose config section holds `row` at [`PATH`] (or nothing).
@@ -5675,8 +5674,7 @@ mod fleet_ownership {
                 let json = crate::own_base::with_own_base(snapshot.clone())
                     .to_validated_json()
                     .expect("the host writes");
-                InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-                    .expect("the host reads back")
+                InspectionSnapshot::load(&json).expect("the host reads back")
             })
             .collect();
         let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
@@ -6506,8 +6504,7 @@ mod machine_state_carve_out {
         let json = crate::own_base::with_own_base(snapshot.clone())
             .to_validated_json()
             .expect("the host writes");
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-            .expect("the host reads back")
+        InspectionSnapshot::load(&json).expect("the host reads back")
     }
 
     fn merge(hosts: Vec<InspectionSnapshot>) -> MergedRows {
@@ -6799,8 +6796,7 @@ mod one_baseline_input {
         let json = crate::own_base::with_own_base(snapshot.clone())
             .to_validated_json()
             .expect("the host writes");
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-            .expect("the host reads back")
+        InspectionSnapshot::load(&json).expect("the host reads back")
     }
 
     /// `a`, first by name, holds the older extraction.
@@ -7077,8 +7073,7 @@ mod kernel_argument_rows {
         let json = crate::own_base::with_own_base(snapshot.clone())
             .to_validated_json()
             .expect("the host writes");
-        InspectionSnapshot::load(&crate::own_base::own_base_json(&json))
-            .expect("the host reads back")
+        InspectionSnapshot::load(&json).expect("the host reads back")
     }
 
     fn merged(hosts: Vec<InspectionSnapshot>) -> KernelBootSection {
