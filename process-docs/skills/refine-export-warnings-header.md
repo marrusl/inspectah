@@ -161,10 +161,12 @@ only those. The shown list is the view's `not_carried_notice` plus its
 `machine_state_notices`, which the server builds with the export's own
 `export_notices`; the dialog shows their substance as the machine-state
 info alert (`machine_state_steps`) and the included-identity warning.
-For a single host the server builds both from `not_carried_notice_for`
-on the same list, so equality is the whole test; never match on a text
-pattern. For a fleet the view's notice is `null` and the header carries
-the fleet notice, so the dialog shows it after download. A header
+For a host and a fleet alike the server builds both from
+`not_carried_notice_for` on the same list, so equality is the whole
+test; never match on a text pattern. A fleet view fills
+`not_carried_notice` as a host's does (`aggregate_handlers.rs`), so the
+fleet notice can appear before download, and the same equality check
+drops the matching header entry after it. A header
 notice that differs (the view and the export drifted) has not been seen
 and stays in the list. If nothing is left, the dialog closes as it does
 for `[]`. The notice compared is the one the dialog showed, taken from
