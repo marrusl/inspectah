@@ -259,7 +259,11 @@ but an aggregate whose `--target-image` matches no input's target has
 none (`select_baseline_input`). Refine refuses Image delivery on any
 snapshot with no baseline (`RefineError::ImageDeliveryNeedsBaseline`,
 refusal key `image_delivery_needs_baseline`), so the users stay with
-provisioning. The renderer does not guard it again: a test that sets
+provisioning. The rule lives in one function, `check_delivery_baseline`
+in `crates/refine/src/session.rs`, which both the live op check and
+`refuse_replay` call: replay skips the op check, so a rule kept only in
+`validate_target` lets a saved session file carry the choice through
+resume, active or in the redo tail. The renderer does not guard it again: a test that sets
 `Image` by hand without `with_base_groups` gets plain `groupadd` lines for
 base groups. Do not use
 `groupadd -o` (two groups sharing permissions) or pick a free gid (it

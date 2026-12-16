@@ -603,6 +603,23 @@ fn decision_target(op: &RefinementOp) -> Option<&ItemId> {
     }
 }
 
+/// Refuses an op that sets Image delivery on a snapshot with no
+/// baseline: without the base's accounts the users block takes every
+/// group for one to create, and a base group's `groupadd` stops the
+/// build. Every other op passes. The live op check and replay both call
+/// it, so a saved session file cannot carry the choice past the refusal.
+fn check_delivery_baseline(
+    snapshot: &InspectionSnapshot,
+    op: &RefinementOp,
+) -> Result<(), RefineError> {
+    match op {
+        RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
+        } if snapshot.baseline.is_none() => Err(RefineError::ImageDeliveryNeedsBaseline),
+        _ => Ok(()),
+    }
+}
+
 /// The row `op` names, when that row is locked in `snapshot`.
 fn locked_target<'a>(snapshot: &InspectionSnapshot, op: &'a RefinementOp) -> Option<&'a ItemId> {
     decision_target(op).filter(|item_id| is_item_locked(snapshot, item_id))
@@ -1211,9 +1228,11 @@ impl RefineSession {
 
     /// Replays the restored timeline, the redo tail's included, and stops
     /// at the first entry the session now refuses (spec § 9.1), counted
-    /// from one: an op on a locked row, an op that needed the `warn`
-    /// acknowledgement it does not carry, or a batch whose op
-    /// [`Self::check_batch_op`] refuses. Each entry is judged against the
+    /// from one: an op on a locked row, an Image delivery choice with no
+    /// baseline ([`check_delivery_baseline`]), an op that needed the
+    /// `warn` acknowledgement it does not carry, or a batch whose op
+    /// [`Self::check_batch_op`] refuses. A batch carries exclusions only,
+    /// so never a delivery choice. Each entry is judged against the
     /// projection of the entries before it.
     fn refuse_replay(&mut self) -> Result<(), RefineError> {
         let cursor = self.cursor;
@@ -1224,7 +1243,8 @@ impl RefineSession {
             let checked = match &self.timeline[i] {
                 TimelineEntry::Op(op) => match locked_target(&self.original, op) {
                     Some(item_id) => Err(RefineError::RowLocked(item_id.clone())),
-                    None => self.check_acknowledgement(op),
+                    None => check_delivery_baseline(&self.original, op)
+                        .and_then(|()| self.check_acknowledgement(op)),
                 },
                 TimelineEntry::Batch { ops } => {
                     ops.iter().try_for_each(|op| self.check_batch_op(op))
@@ -3044,15 +3064,13 @@ impl RefineSession {
                     }
                 }
             }
-            RefinementOp::SetLocalUserDelivery { delivery } => {
+            RefinementOp::SetLocalUserDelivery { .. } => {
                 if self.original.users_groups.is_none() {
                     return Err(RefineError::UnknownTarget(
                         "the snapshot has no users section".into(),
                     ));
                 }
-                if *delivery == LocalUserDelivery::Image && self.original.baseline.is_none() {
-                    return Err(RefineError::ImageDeliveryNeedsBaseline);
-                }
+                check_delivery_baseline(&self.original, op)?;
             }
             RefinementOp::UserPassword(pw_op) => {
                 let uname = match pw_op {

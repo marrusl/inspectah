@@ -376,6 +376,56 @@ fn image_delivery_needs_the_target_baseline() {
     );
 }
 
+/// A saved Image choice on a fleet with no baseline does not resume,
+/// whether active or in the redo tail past the cursor: replay refuses it
+/// as the live request is refused, so the projection never applies it.
+/// Provisioning resumes there, and Image resumes where the baseline is.
+#[test]
+fn replay_refuses_image_delivery_without_a_baseline() {
+    use crate::helpers::{write_session_at, write_tarball};
+    use inspectah_refine::types::TimelineEntry;
+    let delivery = |delivery| TimelineEntry::Op(RefinementOp::SetLocalUserDelivery { delivery });
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("fleet.tar.gz");
+
+    write_tarball(&tarball, &fleet(Some("quay.io/example/other-bootc:1")));
+    for (name, cursor) in [("active", 2), ("beyond the cursor", 1)] {
+        write_session_at(
+            &tarball,
+            vec![
+                delivery(LocalUserDelivery::Provisioning),
+                delivery(LocalUserDelivery::Image),
+            ],
+            cursor,
+        );
+        match RefineSession::resume_from(&tarball) {
+            Err(RefineError::ReplayRefused { entry, cause }) => {
+                assert_eq!(entry, 2, "{name}");
+                assert!(
+                    matches!(*cause, RefineError::ImageDeliveryNeedsBaseline),
+                    "{name}: {cause:?}"
+                );
+            }
+            Err(other) => panic!("{name}: expected ReplayRefused, got {other}"),
+            Ok(_) => panic!("{name}: must not resume"),
+        }
+    }
+    write_session_at(&tarball, vec![delivery(LocalUserDelivery::Provisioning)], 1);
+    RefineSession::resume_from(&tarball)
+        .expect("provisioning needs no baseline")
+        .expect("a session file");
+
+    write_tarball(&tarball, &fleet(None));
+    write_session_at(&tarball, vec![delivery(LocalUserDelivery::Image)], 1);
+    let resumed = RefineSession::resume_from(&tarball)
+        .expect("the fleet's own target has its baseline")
+        .expect("a session file");
+    assert_eq!(
+        resumed.decisions().local_user_delivery,
+        LocalUserDelivery::Image
+    );
+}
+
 /// The preserved-hash disclosure has one source, the users plan: the flag
 /// refine projects for its notice, the notice in the exported Markdown
 /// audit and the one in the HTML audit report of the same projected

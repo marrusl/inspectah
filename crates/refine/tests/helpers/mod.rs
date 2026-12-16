@@ -134,12 +134,19 @@ pub fn write_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
 
 /// Write a session file for `tarball` holding `timeline`, all active.
 pub fn write_session(tarball: &std::path::Path, timeline: Vec<TimelineEntry>) {
+    let cursor = timeline.len();
+    write_session_at(tarball, timeline, cursor);
+}
+
+/// Write a session file for `tarball` holding `timeline` with its cursor
+/// at `cursor`: the entries from `cursor` on are the redo tail.
+pub fn write_session_at(tarball: &std::path::Path, timeline: Vec<TimelineEntry>, cursor: usize) {
     use inspectah_refine::autosave::{SessionState, compute_tarball_hash, session_file_path};
     let state = SessionState {
         schema_version: 3,
         tarball_path: tarball.to_path_buf(),
         tarball_hash: compute_tarball_hash(tarball).unwrap(),
-        cursor: timeline.len(),
+        cursor,
         timeline,
         saved_at: "0s".into(),
     };
