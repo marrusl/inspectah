@@ -82,14 +82,14 @@ Alert (info, inline, component="h2", title=<span id={titleId}>…</span>)
 
 PatternFly's design guidelines describe the expandable alert only as "The expansion reveals additional information" and say nothing about where the toggle sits or whether it may be labelled. They do allow interactive elements in an inline alert's body and a navigation link in the description. The composition above stays inside that: an inline alert, a link-styled button in its body, and an action link in its action slot.
 
-**Why the toggle sits under the title and not in the action slot (strong recommendation).** In the action slot, the toggle would follow the details in the DOM. Expanding would push the "Hide details" control down by the height of the body, away from the pointer and possibly below the dialog's scroll fold, and a screen reader user reading forward from the toggle would never meet the content it just revealed. Under the title, the control stays where it was clicked and the content follows it, which is the WAI-ARIA disclosure pattern and matches the stock expandable alert, whose chevron also leads.
+**Why the toggle sits under the title and not in the action slot (strong recommendation).** In the action slot, the toggle would follow the details in the DOM. Expanding would push the "Hide details" control down by the height of the body, away from the pointer and possibly below the dialog's scroll fold, and a screen reader user reading forward from the toggle would never meet the content it just revealed. Under the title, the control keeps its place above the content and the content follows it, which is the WAI-ARIA disclosure pattern and matches the stock expandable alert, whose chevron also leads.
 
 ## 6. Keyboard, focus and ARIA
 
 **Tab order, collapsed:** the Not carried toggle, then the machine-state toggle (the Not carried notice renders first), then the existing controls. **Expanded:** toggle, then the leave-the-dialog link, then the next notice. The details contain no focusable element.
 
 **Focus:**
-- After toggling: focus stays on the toggle. It does not move, and the toggle does not move on screen.
+- After toggling: focus stays on the toggle, and the details follow it in reading order. The toggle can shift on screen when the details open or close, because the `Modal` is vertically centred and its height changes; nothing pins its position, and nothing needs to.
 - After the leave-the-dialog link: unchanged from today. The `Modal` closes; the group's reveal effect (`MachineStateGroup` and `NotCarriedGroup`, two animation frames after the section change) scrolls the group into view and focuses its own toggle.
 
 **Toggle ARIA contract:**
@@ -124,9 +124,35 @@ PatternFly's design guidelines describe the expandable alert only as "The expans
 
 ## 9. Implementation notes
 
-- Touches `crates/web/ui/src/components/ExportDialog.tsx` only. The item says "plus its tests"; the tests that name today's labels are wider than `ExportDialog.test.tsx`: `AppShell.test.tsx` and `src/__tests__/MachineState.reveal.test.tsx` (the "Review …" buttons), and the Playwright specs `e2e/not-carried.spec.ts` and `e2e/machine-state.spec.ts` (both labels). Each now expands the notice with "Show details", scoped to its notice, before using the link.
-- Tests to add: the toggle's `aria-expanded` and text in both states; the details absent while collapsed and present after; the link absent while collapsed, present when expanded, and absent when no handler is passed; the link's count and singular wording from the data; focus staying on the toggle after activation; both notices toggling independently; a reopened dialog starting collapsed after Cancel and after a successful export.
-- Remove `toggleAriaLabel` from both alerts. Keep `data-testid` values.
+- Touches `crates/web/ui/src/components/ExportDialog.tsx` only, plus its tests. Remove `toggleAriaLabel` from both alerts. Keep `data-testid` values.
+
+### Existing tests to update
+
+Each test below names today's labels or scans today's notice. Each now expands the notice with "Show details", scoped to its notice, before using the link.
+
+| Test | What changes |
+|---|---|
+| `ExportDialog.test.tsx` | The "Review …" buttons and the chevron's `toggleAriaLabel` give way to the toggle and the expanded link. |
+| `AppShell.test.tsx`, `src/__tests__/MachineState.reveal.test.tsx` | The "Review …" buttons: expand first, then use the "See …" link. |
+| `e2e/not-carried.spec.ts`, `e2e/machine-state.spec.ts` | Both labels: expand first, then use the link. |
+| `e2e/a11y.spec.ts`, "the not-carried notice before the download" (near line 388) | Keeps its fleet collapsed scan, and gains the expanded scan below. |
+
+### Acceptance cases
+
+Vitest, in `ExportDialog.test.tsx`, for each notice (machine state and Not carried):
+- Collapsed: the toggle reads "Show details", has `aria-expanded="false"` and no `aria-controls` attribute; no details container and no link are rendered.
+- Expanded by click, by Enter and by Space, each from collapsed: the toggle reads "Hide details", has `aria-expanded="true"`, and its `aria-controls` names an element that exists and is this notice's details container, not the other notice's. A second activation collapses it and removes `aria-controls` again.
+- Focus is on the toggle after each activation.
+- The link is absent while collapsed, present when expanded with a handler, and absent when expanded with no handler. Its text carries the count from the data, with the singular wording at N = 1.
+- With both notices shown, each toggle's accessible description equals its own notice's title text (`toHaveAccessibleDescription`), so the two "Show details" buttons are told apart.
+- Expanding one notice leaves the other as it was.
+- A reopened dialog starts with both notices collapsed, after Cancel and after a successful export.
+
+Playwright with axe (`expectStrict` scoped to the dialog), in `e2e/a11y.spec.ts`:
+- Single host, each notice from the recorded view its own Playwright spec already loads (`e2e/machine-state.spec.ts`, `e2e/not-carried.spec.ts`): the dialog scanned with the notice collapsed, then expanded. The both-notices case is covered in Vitest with built props, so no new recording is needed.
+- Fleet: the existing collapsed scan of the Not carried notice, then the same notice expanded, scanned again. The fleet has no link (§ 7), so the expanded scan covers the details alone.
+
+The machine-state axe test in `e2e/machine-state.spec.ts` scans the destination group, not the dialog; it stays as it is and does not stand in for the dialog scans above.
 
 ## 10. Future improvements (not in this change)
 
