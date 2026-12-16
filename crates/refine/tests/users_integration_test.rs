@@ -14,7 +14,7 @@ use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_refine::session::RefineSession;
-use inspectah_refine::types::{RefineError, RefinementOp, UserPasswordOp};
+use inspectah_refine::types::{RefinementOp, UserPasswordOp};
 
 // ---------------------------------------------------------------------------
 // Helpers
