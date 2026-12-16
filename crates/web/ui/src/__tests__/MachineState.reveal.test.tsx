@@ -93,7 +93,7 @@ describe("the Export dialog's machine-state link", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     await user.click(
-      await within(nav).findByRole("link", { name: /^Configuration Files / }),
+      await within(nav).findByRole("link", { name: /^Configuration Files$/ }),
     );
     await screen.findByRole("heading", { level: 2, name: "Config Files" });
 

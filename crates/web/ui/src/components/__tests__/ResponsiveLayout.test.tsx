@@ -72,7 +72,6 @@ describe("Sidebar overlay mode", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         overlay
@@ -92,7 +91,6 @@ describe("Sidebar overlay mode", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
       />,
@@ -109,7 +107,6 @@ describe("Sidebar overlay mode", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         overlay
@@ -129,7 +126,6 @@ describe("Sidebar overlay mode", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         overlay
@@ -149,7 +145,6 @@ describe("Sidebar overlay mode", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         overlay
@@ -170,7 +165,6 @@ describe("Sidebar overlay mode", () => {
       <Sidebar
         activeSection="packages"
         onSelect={onSelect}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}

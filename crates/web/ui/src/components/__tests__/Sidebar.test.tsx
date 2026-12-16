@@ -1,4 +1,4 @@
-import { decidedRow, recordedDefaultTarget, recordedDropIn, recordedGeneratedTimer, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
+import { decidedRow, recordedDefaultTarget, recordedGeneratedTimer, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   act,
@@ -212,7 +212,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={MOCK_VIEW_DATA}
@@ -249,7 +248,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={onSelect}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={MOCK_VIEW_DATA}
@@ -303,7 +301,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={{ ...MOCK_VIEW_DATA, tuned: [tuned] }}
@@ -319,7 +316,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={{
@@ -337,7 +333,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={MOCK_VIEW_DATA}
@@ -348,20 +343,62 @@ describe("Sidebar", () => {
     expect(screen.queryByText("Version Changes")).not.toBeInTheDocument();
   });
 
-  it("shows package and config counts from stats", () => {
-    render(
-      <Sidebar
-        activeSection="packages"
-        onSelect={vi.fn()}
-        stats={MOCK_STATS}
-        sections={MOCK_SECTIONS}
-        health={MOCK_HEALTH}
-        groups={MOCK_GROUPS}
-      />,
-    );
+  // Packages, Configuration Files and Services are always populated on a
+  // real host and their row totals never move as the operator decides, so
+  // they carry no count: the grey badge, never a cleared announcement.
+  describe("sections whose row total is not a decision count", () => {
+    const ROW_TOTALS: [string, string][] = [
+      ["packages", "Packages"],
+      ["config", "Configuration Files"],
+      ["units", "Services"],
+    ];
+    const EMPTY_STATS = mockStats({
+      sections: [
+        { kind: "package", total: 0, included: 0, excluded: 0, informational: 0 },
+        { kind: "config", total: 0, included: 0, excluded: 0, informational: 0 },
+      ],
+      needs_review_count: 0,
+      ops_applied: 0,
+      can_undo: false,
+      can_redo: false,
+      baseline_available: false,
+    });
 
-    expect(screen.getByText("42")).toBeInTheDocument();
-    expect(screen.getByText("15")).toBeInTheDocument();
+    function renderWith(viewData: ViewResponse) {
+      render(
+        <Sidebar
+          activeSection="network"
+          onSelect={vi.fn()}
+          sections={MOCK_SECTIONS}
+          health={MOCK_HEALTH}
+          viewData={viewData}
+          userDecisionCount={3}
+          groups={MOCK_GROUPS}
+        />,
+      );
+    }
+
+    it.each(ROW_TOTALS)("gives %s the grey empty badge though it has rows", (id, label) => {
+      // MOCK_STATS has 42 packages and 15 config files; the view one unit.
+      renderWith(MOCK_VIEW_DATA);
+      const badge = screen.getByTestId(`reference-badge-${id}`);
+      expect(badge).toHaveClass("pf-m-read");
+      expect(badge).toHaveTextContent(/^$/);
+      expect(badge).toHaveAttribute("aria-hidden", "true");
+      const link = screen
+        .getByRole("navigation", { name: "Sections" })
+        .querySelector(`a[href="#${id}"]`);
+      expect(link?.textContent?.trim()).toBe(label);
+      // Control: a counted section in the same sidebar keeps its number.
+      expect(screen.getByLabelText("3 decisions")).toHaveTextContent("3");
+    });
+
+    it.each(ROW_TOTALS)("never announces an empty %s as cleared", (_id, label) => {
+      renderWith({ ...MOCK_VIEW_DATA, stats: EMPTY_STATS, unit_states: [], unit_dropins: [] });
+      expect(screen.queryByText(`${label}: 0 decisions remaining`)).not.toBeInTheDocument();
+      // Control: an empty counted section is still announced.
+      expect(screen.getByText("Containers: 0 decisions remaining")).toBeInTheDocument();
+    });
   });
 
   it("shows decision and context section item counts", () => {
@@ -369,7 +406,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={MOCK_VIEW_DATA}
@@ -378,169 +414,11 @@ describe("Sidebar", () => {
       />,
     );
 
-    // Services has 1 service_state in viewData
-    expect(screen.getByText("1")).toBeInTheDocument();
     // Users & Groups decision count is 3
     expect(screen.getByText("3")).toBeInTheDocument();
     // Containers count: 0 quadlets + 0 flatpaks = 0
     const zeroBadges = screen.getAllByText("0");
     expect(zeroBadges.length).toBeGreaterThan(0);
-  });
-
-  describe("units section count", () => {
-    const TRIAGE = {
-      triage: { mode: "single_host" as const, baseline: null },
-      primary_reason: "service_baseline_match" as const,
-      annotations: [],
-    };
-
-    function renderUnits(viewData: ViewResponse) {
-      render(
-        <Sidebar
-          activeSection="packages"
-          onSelect={vi.fn()}
-          stats={MOCK_STATS}
-          sections={MOCK_SECTIONS}
-          health={MOCK_HEALTH}
-          viewData={viewData}
-          groups={MOCK_GROUPS}
-        />,
-      );
-      return screen.getByRole("link", { name: /^Services / });
-    }
-
-    it("announces an empty units section as cleared", () => {
-      // Control: the same query finds the announcement when nothing is left.
-      const entry = renderUnits({
-        ...MOCK_VIEW_DATA,
-        unit_states: [],
-        unit_dropins: [],
-      });
-      expect(within(entry).getByLabelText("0 decisions")).toBeInTheDocument();
-      expect(
-        screen.getByText("Services: 0 decisions remaining"),
-      ).toBeInTheDocument();
-    });
-
-    it("counts the default target, the only decision in a target-only view", () => {
-      const entry = renderUnits({
-        ...MOCK_VIEW_DATA,
-        unit_states: [],
-        unit_dropins: [],
-        default_target: {
-          ...recordedDefaultTarget(),
-          target: "graphical.target",
-          ...decidedRow(true),
-          declined: null,
-        },
-      });
-      expect(within(entry).getByLabelText("1 decisions")).toBeInTheDocument();
-      expect(
-        screen.queryByText("Services: 0 decisions remaining"),
-      ).not.toBeInTheDocument();
-    });
-
-    it("counts no target in the same view without one", () => {
-      const entry = renderUnits({
-        ...MOCK_VIEW_DATA,
-        unit_states: [],
-        unit_dropins: [],
-      });
-      expect(within(entry).getByLabelText("0 decisions")).toBeInTheDocument();
-    });
-
-    it("counts a full-shadow drop-in when the unit has no state row", () => {
-      // A unit at its preset whose only change is a full shadow has no
-      // state row: its one decision is the drop-in toggle.
-      const entry = renderUnits({
-        ...MOCK_VIEW_DATA,
-        unit_states: [],
-        unit_dropins: [
-          {
-            ...recordedDropIn(),
-            unit: "sshd.service",
-            path: "/etc/systemd/system/sshd.service",
-            config_paths: ["/etc/systemd/system/sshd.service"],
-            triage: TRIAGE,
-            ...decidedRow(true),
-            shadow_type: "full_shadow",
-          },
-        ],
-      });
-      expect(within(entry).getByLabelText("1 decisions")).toBeInTheDocument();
-      expect(
-        screen.queryByText("Services: 0 decisions remaining"),
-      ).not.toBeInTheDocument();
-    });
-
-    it("counts a state row and its drop-in as two decisions", () => {
-      // Each renders its own toggle, and Exclude all sends an op for each.
-      const entry = renderUnits({
-        ...MOCK_VIEW_DATA,
-        unit_states: [
-          {
-            ...recordedUnit(),
-            unit: "httpd.service",
-            triage: TRIAGE,
-            ...decidedRow(true),
-          },
-        ],
-        unit_dropins: [
-          {
-            ...recordedDropIn(),
-            unit: "httpd.service",
-            path: "/etc/systemd/system/httpd.service.d/override.conf",
-            config_paths: ["/etc/systemd/system/httpd.service.d/override.conf"],
-            triage: TRIAGE,
-            ...decidedRow(true),
-            shadow_type: "drop_in",
-          },
-        ],
-      });
-      expect(within(entry).getByLabelText("2 decisions")).toBeInTheDocument();
-      expect(
-        screen.queryByText("Services: 0 decisions remaining"),
-      ).not.toBeInTheDocument();
-    });
-
-    it.each(["unit_states", "unit_dropins"])(
-      "fails on a view without %s instead of counting it as empty",
-      (field) => {
-        // The tests above show the same view counted when the field is
-        // present. A required field the server stops sending must not read
-        // as an empty section.
-        vi.spyOn(console, "error").mockImplementation(() => {});
-        const view = { ...MOCK_VIEW_DATA } as Record<string, unknown>;
-        delete view[field];
-        expect(() => renderUnits(view as unknown as ViewResponse)).toThrow(
-          TypeError,
-        );
-      },
-    );
-
-    it("does not count a mount finding, which has no toggle", () => {
-      // The count beside it above shows a row with a toggle is counted.
-      const entry = renderUnits({
-        ...MOCK_VIEW_DATA,
-        unit_states: [],
-        unit_dropins: [],
-        mount_findings: [
-          {
-            unit: "srv.mount",
-            kind: "mount",
-            state: "enabled",
-            mount_point: "/srv",
-            fragment: "local",
-            unit_file_path: "/etc/systemd/system/srv.mount",
-            advisories: ["# Advisory: srv.mount is enabled on the source host."],
-          },
-        ],
-      });
-      expect(within(entry).getByLabelText("0 decisions")).toBeInTheDocument();
-      expect(
-        screen.getByText("Services: 0 decisions remaining"),
-      ).toBeInTheDocument();
-    });
   });
 
   describe("Scheduled Tasks count (U29, spec § 9.4)", () => {
@@ -588,7 +466,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={sections}
           health={MOCK_HEALTH}
           viewData={viewData}
@@ -644,7 +521,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={null}
         sections={null}
         health={null}
         groups={null}
@@ -660,7 +536,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -676,7 +551,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -699,7 +573,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={emptyHostHealth}
         groups={MOCK_GROUPS}
@@ -718,7 +591,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={onSelect}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -735,7 +607,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={onSelect}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -751,7 +622,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={MOCK_VIEW_DATA}
@@ -768,7 +638,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={MOCK_VIEW_DATA}
@@ -784,7 +653,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -802,7 +670,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -821,7 +688,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -839,7 +705,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -870,7 +735,6 @@ describe("Sidebar", () => {
       <Sidebar
         activeSection="packages"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         groups={MOCK_GROUPS}
@@ -899,7 +763,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           groups={MOCK_GROUPS}
@@ -917,7 +780,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           groups={MOCK_GROUPS}
@@ -941,7 +803,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           groups={MOCK_GROUPS}
@@ -965,7 +826,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           groups={MOCK_GROUPS}
@@ -982,7 +842,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           groups={MOCK_GROUPS}
@@ -1010,7 +869,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           groups={MOCK_GROUPS}
@@ -1033,7 +891,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           groups={MOCK_GROUPS}
@@ -1060,24 +917,11 @@ describe("Sidebar", () => {
         UNCOUNTED.some(([id]) => id === s.id) ? { ...s, is_triage: true } : s,
       ),
     }));
-    const ZERO_STATS = mockStats({
-      sections: [
-        { kind: "package", total: 0, included: 0, excluded: 0, informational: 0 },
-        { kind: "config", total: 3, included: 3, excluded: 0, informational: 0 },
-      ],
-      needs_review_count: 0,
-      ops_applied: 0,
-      can_undo: false,
-      can_redo: false,
-      baseline_available: false,
-    });
-
     function renderServerGroups() {
       render(
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={ZERO_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1107,9 +951,9 @@ describe("Sidebar", () => {
       renderServerGroups();
       const link = screen
         .getByRole("navigation", { name: "Sections" })
-        .querySelector('a[href="#packages"]') as HTMLElement;
+        .querySelector('a[href="#containers"]') as HTMLElement;
       expect(within(link).getByLabelText("0 decisions")).toHaveTextContent("0");
-      expect(screen.getByText("Packages: 0 decisions remaining")).toBeInTheDocument();
+      expect(screen.getByText("Containers: 0 decisions remaining")).toBeInTheDocument();
     });
   });
 
@@ -1119,7 +963,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1157,22 +1000,24 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
+          userDecisionCount={3}
           groups={MOCK_GROUPS}
         />,
       );
 
       // Triage section badges should NOT have pf-m-read class (blue/unread state)
-      const packageBadge = screen.getByLabelText("42 decisions");
-      expect(packageBadge).toBeInTheDocument();
-      expect(packageBadge).not.toHaveClass("pf-m-read");
+      const usersBadge = screen.getByLabelText("3 decisions");
+      expect(usersBadge).toBeInTheDocument();
+      expect(usersBadge).not.toHaveClass("pf-m-read");
 
-      const configBadge = screen.getByLabelText("15 decisions");
-      expect(configBadge).toBeInTheDocument();
-      expect(configBadge).not.toHaveClass("pf-m-read");
+      const containersBadge = within(
+        screen.getByRole("link", { name: /^Containers / }),
+      ).getByLabelText("0 decisions");
+      expect(containersBadge).toBeInTheDocument();
+      expect(containersBadge).not.toHaveClass("pf-m-read");
     });
 
     it("renders grey badges (isRead) for reference sections", () => {
@@ -1180,7 +1025,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="network"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1213,7 +1057,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={sectionsWithItems}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1236,17 +1079,19 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
+          userDecisionCount={3}
           groups={MOCK_GROUPS}
         />,
       );
 
       // Triage badges: "{count} decisions"
-      expect(screen.getByLabelText("42 decisions")).toHaveTextContent("42");
-      expect(screen.getByLabelText("15 decisions")).toHaveTextContent("15");
+      expect(screen.getByLabelText("3 decisions")).toHaveTextContent("3");
+      expect(
+        within(screen.getByRole("link", { name: /^Containers / })).getByLabelText("0 decisions"),
+      ).toHaveTextContent("0");
     });
 
     it("uses correct aria-labels for reference sections", () => {
@@ -1254,7 +1099,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="network"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1282,6 +1126,7 @@ describe("Sidebar", () => {
 
       const emptyViewData: ViewResponse = {
         ...MOCK_VIEW_DATA,
+        stats: emptyStats,
         unit_states: [],
         quadlets: [],
         flatpaks: [],
@@ -1293,7 +1138,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={emptyStats}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={emptyViewData}
@@ -1311,12 +1155,12 @@ describe("Sidebar", () => {
 
       // Should have aria-live announcement for cleared triage section
       expect(
-        screen.getByText("Packages: 0 decisions remaining"),
+        screen.getByText("Containers: 0 decisions remaining"),
       ).toBeInTheDocument();
 
-      // Should also show for config section
+      // Should also show for Users & Groups
       expect(
-        screen.getByText("Configuration Files: 0 decisions remaining"),
+        screen.getByText("Users & Groups: 0 decisions remaining"),
       ).toBeInTheDocument();
     });
 
@@ -1325,7 +1169,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="network"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1354,38 +1197,28 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
+          userDecisionCount={3}
           groups={MOCK_GROUPS}
         />,
       );
 
       // Triage section with items
-      expect(screen.getByLabelText("42 decisions")).toBeInTheDocument();
+      expect(screen.getByLabelText("3 decisions")).toBeInTheDocument();
 
       // Should NOT have aria-live announcement (only when count is 0)
       expect(
-        screen.queryByText("Packages: 0 decisions remaining"),
+        screen.queryByText("Users & Groups: 0 decisions remaining"),
       ).not.toBeInTheDocument();
     });
 
     it("aria-live announcement has correct screen reader class", () => {
-      const emptyStats = mockStats({
-        sections: [{ kind: "package", total: 0, included: 0, excluded: 0, informational: 0 }],
-        needs_review_count: 0,
-        ops_applied: 0,
-        can_undo: false,
-        can_redo: false,
-        baseline_available: false,
-      });
-
       render(
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={emptyStats}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1393,7 +1226,8 @@ describe("Sidebar", () => {
         />,
       );
 
-      const announcement = screen.getByText("Packages: 0 decisions remaining");
+      // MOCK_VIEW_DATA holds no quadlet or flatpak.
+      const announcement = screen.getByText("Containers: 0 decisions remaining");
       expect(announcement).toHaveClass("pf-v6-screen-reader");
       expect(announcement.closest("span")?.getAttribute("aria-live")).toBe(
         "polite",
@@ -1413,7 +1247,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1438,7 +1271,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="users_groups"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1456,7 +1288,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1480,7 +1311,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1502,7 +1332,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1524,7 +1353,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1544,7 +1372,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1571,7 +1398,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1594,7 +1420,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1620,7 +1445,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1672,7 +1496,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1717,7 +1540,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1778,7 +1600,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="units"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={withTarget}
@@ -1813,7 +1634,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="units"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={withTarget}
@@ -1842,7 +1662,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="units"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1864,7 +1683,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1893,7 +1711,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1927,7 +1744,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1957,7 +1773,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -1985,7 +1800,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="units"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -2009,7 +1823,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="config"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -2036,7 +1849,6 @@ describe("Sidebar", () => {
         <Sidebar
           activeSection="packages"
           onSelect={vi.fn()}
-          stats={MOCK_STATS}
           sections={MOCK_SECTIONS}
           health={MOCK_HEALTH}
           viewData={MOCK_VIEW_DATA}
@@ -2073,7 +1885,6 @@ describe("Sidebar batch toggle pending guard", () => {
       <Sidebar
         activeSection="config"
         onSelect={vi.fn()}
-        stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
         health={MOCK_HEALTH}
         viewData={MOCK_VIEW_DATA}

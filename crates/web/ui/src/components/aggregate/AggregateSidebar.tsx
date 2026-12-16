@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { Nav, NavGroup, NavItem, NavList, Badge } from "@patternfly/react-core";
 import { sectionHref } from "../sectionHref";
+import { ReferenceBadge } from "../Sidebar";
 import type {
   AggregateSection,
   AggregateSectionStats,
@@ -23,6 +24,8 @@ export interface AggregateSidebarProps {
 interface SidebarEntry {
   id: string;
   label: string;
+  /** The registry's triage flag; unknown in the flat list before it loads. */
+  isTriage?: boolean;
 }
 
 interface SidebarGroup {
@@ -50,7 +53,7 @@ function sidebarGroups(
         .filter((s) => sent.has(s.id))
         // Every section the fleet sends has a registry label; a section
         // whose name is a catalog key is never sent here.
-        .map((s) => ({ id: s.id, label: s.label ?? s.id })),
+        .map((s) => ({ id: s.id, label: s.label ?? s.id, isTriage: s.is_triage })),
     }))
     .filter((group) => group.entries.length > 0);
 }
@@ -75,14 +78,30 @@ export function sidebarSectionIds(
 const REFERENCE_LISTINGS: ReadonlySet<string> = new Set(["users_groups"]);
 
 /**
- * Badge text from the server's stats: the total alone for a section that
- * has rows and all of them informational, "N / M" (included of all rows)
- * for any other, an empty one included.
+ * The entry's badge: "N / M" (included of all rows, from the server's
+ * stats) on a section with something to decide, an empty one included,
+ * and the grey empty reference badge on a section with nothing to decide.
+ * That is a reference section, or one whose rows are all informational.
+ * Before the groups load the triage flag is unknown, so only the
+ * informational rule applies.
  */
-function badgeText(stats: AggregateSectionStats | undefined): string {
+function EntryBadge({
+  entry,
+  stats,
+}: {
+  entry: SidebarEntry;
+  stats: AggregateSectionStats | undefined;
+}) {
   const { total = 0, included = 0, informational = 0 } = stats ?? {};
-  if (total > 0 && informational === total) return String(total);
-  return `${included} / ${total}`;
+  const informationalOnly = total > 0 && informational === total;
+  if (entry.isTriage === false || informationalOnly) {
+    return <ReferenceBadge sectionId={entry.id} />;
+  }
+  return (
+    <Badge isRead aria-label={`${included} of ${total} included`}>
+      {`${included} / ${total}`}
+    </Badge>
+  );
 }
 
 export function AggregateSidebar({
@@ -142,7 +161,7 @@ export function AggregateSidebar({
       {!REFERENCE_LISTINGS.has(entry.id) && (
         <>
           {" "}
-          <Badge isRead>{badgeText(stats[entry.id])}</Badge>
+          <EntryBadge entry={entry} stats={stats[entry.id]} />
         </>
       )}
     </NavItem>

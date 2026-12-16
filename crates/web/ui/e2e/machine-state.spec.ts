@@ -62,7 +62,7 @@ test.describe("Machine state", () => {
     await expect(page.locator(".inspectah-statsbar")).toBeVisible();
     await page
       .getByRole("navigation", { name: "Sections" })
-      .getByRole("link", { name: /^Configuration Files / })
+      .getByRole("link", { name: /^Configuration Files$/ })
       .click();
   });
 

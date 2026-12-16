@@ -205,7 +205,7 @@ test.describe("Accessibility: the disposition control", () => {
   }
 
   test("a warn package's reason and its confirmation", async ({ page }) => {
-    await open(page, /^Packages /);
+    await open(page, /^Packages$/);
     const row = page.getByTestId("package-row-localtool.x86_64");
     await expect(row.getByTestId("disposition-reason-label")).toHaveText(
       "Unknown provenance",
@@ -230,7 +230,7 @@ test.describe("Accessibility: the disposition control", () => {
   test("a locked unit's lock and a full shadow's advisory list", async ({
     page,
   }) => {
-    await open(page, /^Systemd units /);
+    await open(page, /^Systemd units$/);
     const kdump = page.getByTestId("service-item-kdump.service");
     await expect(kdump.getByTestId("disposition-lock")).toHaveText(
       "Incompatible service",
@@ -240,7 +240,7 @@ test.describe("Accessibility: the disposition control", () => {
   });
 
   test("an informational config row's advisory list", async ({ page }) => {
-    await open(page, /^Configuration Files /);
+    await open(page, /^Configuration Files$/);
     await expect(
       page.getByRole("list", { name: "Advisories" }).first(),
     ).toBeVisible();
@@ -549,7 +549,7 @@ test.describe("Accessibility: config reason pills", () => {
     await expect(page.locator(".inspectah-statsbar")).toBeVisible();
     await page
       .getByRole("navigation", { name: "Sections" })
-      .getByRole("link", { name: /^Configuration Files / })
+      .getByRole("link", { name: /^Configuration Files$/ })
       .click();
   }
 

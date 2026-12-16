@@ -149,7 +149,7 @@ function sidebarEntry(page: Page, name: RegExp) {
 /** Load the app and open the units section from the sidebar. */
 async function openUnits(page: Page) {
   await page.goto("/");
-  await sidebarEntry(page, /^Systemd units /).click();
+  await sidebarEntry(page, /^Systemd units$/).click();
   const section = page.getByTestId("service-section");
   await expect(section).toBeVisible();
   return section;
@@ -204,8 +204,12 @@ test.describe("Systemd units section", () => {
     await setupUnits(page);
     await page.goto("/");
 
-    const entry = sidebarEntry(page, /^Systemd units /);
-    await expect(entry.locator(".pf-v6-c-badge")).toHaveText("24");
+    // The section's row total is not a decision count: the entry carries
+    // the grey empty badge, and its name is the label alone.
+    const entry = sidebarEntry(page, /^Systemd units$/);
+    const badge = entry.getByTestId("reference-badge-units");
+    await expect(badge).toHaveText("");
+    await expect(badge).toHaveClass(/pf-m-read/);
 
     await openUnits(page);
     await expect(
@@ -268,7 +272,7 @@ test.describe("Systemd units section", () => {
     // Open the section from its sidebar entry with Enter. Entering a section
     // focuses its first row (App's section-entry focus), which sits below
     // the bar, so the bar is reached with Shift+Tab.
-    const entry = sidebarEntry(page, /^Systemd units /);
+    const entry = sidebarEntry(page, /^Systemd units$/);
     await entry.focus();
     await page.keyboard.press("Enter");
     const section = page.getByTestId("service-section");
@@ -340,7 +344,7 @@ test.describe("Systemd units section", () => {
   test("P4: a global search result for a unit lands on its row", async ({ page }) => {
     await setupUnits(page);
     await page.goto("/");
-    await expect(sidebarEntry(page, /^Systemd units /)).toBeVisible();
+    await expect(sidebarEntry(page, /^Systemd units$/)).toBeVisible();
 
     await page.locator('[data-testid="global-search-input"] input').fill("wg0");
     const results = page.getByRole("listbox", { name: "Search results" }).getByRole("option");
@@ -543,7 +547,7 @@ test.describe("Systemd units section", () => {
     await page.setViewportSize(PHONE);
     await page.goto("/");
     await page.getByRole("button", { name: "Open navigation" }).click();
-    await sidebarEntry(page, /^Systemd units /).click();
+    await sidebarEntry(page, /^Systemd units$/).click();
     await expect(page.getByTestId("service-section")).toBeVisible();
 
     await expect.poll(() => pageScrollsSideways(page)).toBe(false);
@@ -573,7 +577,7 @@ test.describe("Systemd units section", () => {
     await page.setViewportSize(PHONE);
     await page.goto("/");
     await page.getByRole("button", { name: "Open navigation" }).click();
-    await sidebarEntry(page, /^Systemd units /).click();
+    await sidebarEntry(page, /^Systemd units$/).click();
     const section = page.getByTestId("service-section");
     await expect(section).toBeVisible();
 

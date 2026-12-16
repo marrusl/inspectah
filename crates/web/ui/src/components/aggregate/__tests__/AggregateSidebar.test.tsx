@@ -38,6 +38,19 @@ function badgeOf(id: string): string | null | undefined {
     ?.querySelector(".pf-v6-c-badge")?.textContent;
 }
 
+/** The grey empty reference badge of section `id`, or null when it has a count. */
+function referenceBadgeOf(id: string): HTMLElement | null {
+  return screen.queryByTestId(`reference-badge-${id}`);
+}
+
+/** The aggregate view with a Network section added, counted as `stats`. */
+function withNetwork(stats: AggregateViewResponse["stats"][string]): AggregateViewResponse {
+  const view = structuredClone(aggregate3View);
+  view.sections.push({ id: "network", display_name: "Network", items: [] });
+  view.stats.network = stats;
+  return view;
+}
+
 /** The group headings and their entries, in the order the sidebar shows them. */
 function shownGroups(): [string, string[]][] {
   const nav = screen.getByRole("navigation", { name: "Aggregate sections" });
@@ -54,7 +67,9 @@ describe("AggregateSidebar", () => {
     const nav = screen.getByRole("navigation", { name: "Aggregate sections" });
     for (const section of variantKindsView.sections) {
       const link = within(nav).getByRole("link", {
-        name: new RegExp(`^${section.display_name} `),
+        // A counted entry's name continues with its count; a grey badge
+        // adds nothing.
+        name: new RegExp(`^${section.display_name}( |$)`),
       });
       link.focus();
       expect(link).toHaveFocus();
@@ -119,15 +134,27 @@ describe("AggregateSidebar", () => {
 
   // Spec § 9.3 item 1: the sidebar badges are the toolbar's figures, from
   // `stats`.
-  it("shows each section's included and total rows as the server counts them", () => {
+  it("shows each triage section's included and total rows as the server counts them", () => {
     renderSidebar(variantKindsView);
     for (const section of variantKindsView.sections) {
       const counts = variantKindsView.stats[section.id];
       expect(counts, section.id).toBeDefined();
-      const informationalOnly = counts.total > 0 && counts.informational === counts.total;
-      const expected = informationalOnly ? String(counts.total) : `${counts.included} / ${counts.total}`;
-      expect(badgeOf(section.id), section.id).toBe(expected);
+      // Every section here has a row to decide, so each keeps its count.
+      expect(counts.informational, section.id).toBeLessThan(counts.total || 1);
+      expect(badgeOf(section.id), section.id).toBe(`${counts.included} / ${counts.total}`);
+      expect(referenceBadgeOf(section.id), section.id).toBeNull();
     }
+  });
+
+  it("names each count for a screen reader as included of total", () => {
+    renderSidebar(aggregate3View);
+    const nav = screen.getByRole("navigation", { name: "Aggregate sections" });
+    const { included, total } = aggregate3View.stats.packages;
+    const link = within(nav).getByRole("link", { name: /^Packages / });
+    expect(within(link).getByLabelText(`${included} of ${total} included`)).toHaveTextContent(
+      `${included} / ${total}`,
+    );
+    expect(link).toHaveAccessibleName(`Packages ${included} of ${total} included`);
   });
 
   it("reads the badges from stats, not from the rows", () => {
@@ -139,15 +166,45 @@ describe("AggregateSidebar", () => {
     view.stats.config = { total: 5, included: 0, excluded: 0, informational: 5 };
     renderSidebar(view);
     expect(badgeOf("packages")).toBe("6 / 9");
-    expect(badgeOf("config")).toBe("5");
+    expect(referenceBadgeOf("config")).not.toBeNull();
   });
 
-  it("shows a section with only informational rows by its total", () => {
+  // A section with nothing to decide is inventory, not a work queue: it
+  // gets the grey empty badge the single-host sidebar gives one.
+  it("gives a section with only informational rows the grey empty badge", () => {
     // The recorded two-host repo fleet: its Configuration rows are the repo
     // file and key, which the repo toggle decides.
     renderSidebar(reposView);
     expect(reposView.stats.config).toMatchObject({ total: 2, informational: 2 });
-    expect(badgeOf("config")).toBe("2");
+    const badge = referenceBadgeOf("config");
+    expect(badge).toHaveClass("pf-m-read");
+    expect(badge).toHaveTextContent(/^$/);
+    expect(badge).toHaveAttribute("aria-hidden", "true");
+    const nav = screen.getByRole("navigation", { name: "Aggregate sections" });
+    expect(within(nav).getByRole("link", { name: "Configuration Files" })).toBeInTheDocument();
+  });
+
+  it("gives a reference section the grey empty badge, whatever its rows", () => {
+    // Network is reference in the registry; a count beside it would read as
+    // work to do.
+    renderSidebar(withNetwork({ total: 4, included: 3, excluded: 1, informational: 0 }));
+    const badge = referenceBadgeOf("network");
+    expect(badge).toHaveClass("pf-m-read");
+    expect(badge).toHaveTextContent(/^$/);
+    expect(badge).toHaveAttribute("aria-hidden", "true");
+    // Control: a triage section in the same sidebar keeps its count.
+    expect(badgeOf("packages")).toBe(
+      `${aggregate3View.stats.packages.included} / ${aggregate3View.stats.packages.total}`,
+    );
+  });
+
+  it("applies only the informational rule before the groups load", () => {
+    // The flat list has no registry to say which sections are reference.
+    const view = withNetwork({ total: 4, included: 3, excluded: 1, informational: 0 });
+    view.stats.config = { total: 2, included: 0, excluded: 0, informational: 2 };
+    renderSidebar(view, { groups: null });
+    expect(badgeOf("network")).toBe("3 / 4");
+    expect(referenceBadgeOf("config")).not.toBeNull();
   });
 
   it("shows an empty section as 0 / 0", () => {

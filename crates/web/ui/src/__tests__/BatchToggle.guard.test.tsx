@@ -98,7 +98,7 @@ function overlay(): HTMLElement {
  *  every package. */
 async function excludeAllPackages() {
   await act(async () => {
-    const entry = within(overlay()).getByRole("link", { name: /^Packages / });
+    const entry = within(overlay()).getByRole("link", { name: /^Packages$/ });
     entry.focus();
     fireEvent.keyDown(entry, { key: "x", ctrlKey: true, shiftKey: true });
   });

@@ -71,7 +71,7 @@ describe("a repo-owned Configuration row's link", () => {
   it("reveals the owning repo and focuses its switch", async () => {
     serve(fixture("repos.view"));
     render(<App />);
-    await openSection(/^Configuration Files /, "Config Files");
+    await openSection(/^Configuration Files$/, "Config Files");
     const row = await screen.findByTestId(
       "decision-item-configs:/etc/yum.repos.d/company.repo",
     );

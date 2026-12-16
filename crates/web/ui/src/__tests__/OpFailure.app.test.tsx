@@ -113,7 +113,7 @@ afterEach(() => {
 async function openSection(label: string) {
   const nav = await screen.findByRole("navigation", { name: "Sections" });
   await userEvent.click(
-    await within(nav).findByRole("link", { name: new RegExp(`^${label} `) }),
+    await within(nav).findByRole("link", { name: new RegExp(`^${label}( |$)`) }),
   );
 }
 

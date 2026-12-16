@@ -19,7 +19,6 @@ import {
   Button,
 } from "@patternfly/react-core";
 import { EllipsisVIcon } from "@patternfly/react-icons";
-import type { RefineStats } from "../api/types";
 import type { PendingGuard } from "../hooks/usePendingGuard";
 import { useLiveAnnouncement } from "../hooks/useLiveAnnouncement";
 import type { ReferenceSection } from "../api/types";
@@ -42,10 +41,9 @@ export interface SidebarProps {
    * open still expands its collapsed group.
    */
   numberKeyJumps?: number;
-  stats: RefineStats | null;
   sections: ReferenceSection[] | null;
   health: HealthResponse | null;
-  /** View data for counting decision items (services). */
+  /** View data for counting decision items (containers, tuning and others). */
   viewData?: ViewResponse | null;
   /** Number of user decisions (for the Users & Groups badge). */
   userDecisionCount?: number;
@@ -80,7 +78,7 @@ export interface SidebarProps {
  * UX convergence spec, badge differentiation). With nothing to read, it is
  * hidden from assistive technology.
  */
-function ReferenceBadge({ sectionId }: { sectionId: string }) {
+export function ReferenceBadge({ sectionId }: { sectionId: string }) {
   return (
     <Badge isRead aria-hidden="true" data-testid={`reference-badge-${sectionId}`} />
   );
@@ -104,13 +102,15 @@ function batchScope(slug: string, viewData?: ViewResponse | null): string {
 
 /**
  * A triage section's decision count as badge text, "..." while its data
- * loads, or `null` for a section this sidebar has no rule to count (Kernel
- * & Boot, Security & Access Control, Non-RPM Software). An uncounted
- * section shows the reference badge and is never announced as cleared:
- * only a computed "0" means no decisions remain.
+ * loads, or `null` for a section this sidebar does not count. That is a
+ * section with no rule to count it (Kernel & Boot, Security & Access
+ * Control, Non-RPM Software), and Packages, Configuration Files and
+ * Services, whose row totals are always large on a real host and never
+ * move as the operator decides. An uncounted section shows the reference
+ * badge and is never announced as cleared: only a computed "0" means no
+ * decisions remain.
  */
 function decisionCount(
-  stats: RefineStats | null,
   id: string,
   userDecisionCount?: number,
   viewData?: ViewResponse | null,
@@ -118,16 +118,6 @@ function decisionCount(
 ): string | null {
   if (id === "users_groups") {
     return userDecisionCount != null ? String(userDecisionCount) : "...";
-  }
-  // Every toggle the section renders: state rows and drop-ins, including
-  // a full shadow whose unit has no state row, and the default target.
-  if (id === "units") {
-    if (!viewData) return "...";
-    // Required fields, read without a fallback: one the server stops
-    // sending fails here instead of counting as an empty section.
-    // `default_target` is the one the server leaves out when there is none.
-    const target = viewData.default_target ? 1 : 0;
-    return String(viewData.unit_states.length + viewData.unit_dropins.length + target);
   }
   // Every generated-timer toggle the section renders (§ 9.4): a row whose
   // generated timer the view holds, less one excluded with its cron job,
@@ -165,12 +155,7 @@ function decisionCount(
     if (!viewData) return "...";
     return String(viewData.unmanaged_files?.length ?? 0);
   }
-  const kind =
-    id === "packages" ? "package" : id === "config" || id === "configs" ? "config" : null;
-  if (kind === null) return null;
-  if (!stats) return "...";
-  const section = stats.sections?.find((s: { kind: string }) => s.kind === kind);
-  return String(section?.total ?? 0);
+  return null;
 }
 
 /**
@@ -240,7 +225,6 @@ export function Sidebar({
   activeSection,
   onSelect,
   numberKeyJumps,
-  stats,
   sections,
   health,
   viewData,
@@ -497,8 +481,8 @@ export function Sidebar({
   /** Decision count for a triage section's badge. */
   const badge = useCallback(
     (sectionId: string): string | null =>
-      decisionCount(stats, sectionId, userDecisionCount, viewData, sections),
-    [stats, sections, userDecisionCount, viewData],
+      decisionCount(sectionId, userDecisionCount, viewData, sections),
+    [sections, userDecisionCount, viewData],
   );
 
   /** Track cleared state (count === "0") for triage sections with aria-live announcements. */
@@ -508,14 +492,14 @@ export function Sidebar({
     groups.forEach((group) => {
       group.sections.forEach((sec) => {
         if (sec.is_triage) {
-          const count = decisionCount(stats, sec.id, userDecisionCount, viewData, sections);
+          const count = decisionCount(sec.id, userDecisionCount, viewData, sections);
           const isCleared = count === "0";
           newClearedState[sec.id] = isCleared;
         }
       });
     });
     setClearedState(newClearedState);
-  }, [groups, stats, userDecisionCount, viewData, sections]);
+  }, [groups, userDecisionCount, viewData, sections]);
 
   const renderNavContent = () => {
     if (!groups) {

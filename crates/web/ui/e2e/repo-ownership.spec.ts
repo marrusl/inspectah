@@ -71,7 +71,7 @@ test.describe("Repositories", () => {
     await expect(page.locator(".inspectah-statsbar")).toBeVisible();
     await page
       .getByRole("navigation", { name: "Sections" })
-      .getByRole("link", { name: /^Packages / })
+      .getByRole("link", { name: /^Packages$/ })
       .click();
   });
 
@@ -135,7 +135,7 @@ test.describe("Repositories", () => {
     await page.reload();
     await page
       .getByRole("navigation", { name: "Sections" })
-      .getByRole("link", { name: /^Packages / })
+      .getByRole("link", { name: /^Packages$/ })
       .click();
     const decoration = (label: string) =>
       page
@@ -246,7 +246,7 @@ test.describe("A Configuration row a repo owns", () => {
     await expect(page.locator(".inspectah-statsbar")).toBeVisible();
     await page
       .getByRole("navigation", { name: "Sections" })
-      .getByRole("link", { name: /^Configuration Files / })
+      .getByRole("link", { name: /^Configuration Files$/ })
       .click();
   });
 

@@ -1030,7 +1030,6 @@ function SingleHostApp({
                   activeSection={activeSection}
                   onSelect={handleSidebarSelect}
                   numberKeyJumps={numberKeyJumps}
-                  stats={view.data?.stats ?? null}
                   sections={sections.data}
                   health={health.data}
                   viewData={view.data}
@@ -1090,7 +1089,6 @@ function SingleHostApp({
                 activeSection={activeSection}
                 onSelect={handleSidebarSelect}
                 numberKeyJumps={numberKeyJumps}
-                stats={view.data?.stats ?? null}
                 sections={sections.data}
                 health={health.data}
                 viewData={view.data}
