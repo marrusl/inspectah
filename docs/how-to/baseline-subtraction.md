@@ -183,6 +183,7 @@ wrong image, re-run with `--base-image` to override.
 
 ## Aggregate baseline
 
-When aggregating scans, you can override the baseline for the entire
-aggregate using the `--target-image` flag on `inspectah aggregate`. See the
-[Aggregation](aggregation.md) guide for details.
+When the hosts of a fleet were scanned against different targets, the
+`--target-image` flag on `inspectah aggregate` picks which of them the
+aggregate takes. It must be a target at least one host was scanned against.
+See the [Aggregation](aggregation.md) guide for details.

@@ -156,43 +156,44 @@ stderr:
 inspectah aggregate --json-only scans/
 ```
 
-### Override the baseline
+### Choose the target
 
-`--target-image` changes the baseline that the aggregate records. It does not
-change what was compared:
+When the hosts were scanned against different targets, the aggregate takes
+the one most of them used and marks the baseline provisional. `--target-image`
+picks the target instead. It must be one that at least one host was scanned
+against, because the aggregate takes its base facts, such as the base's
+packages and accounts, from that host's scan:
 
 ```bash
-# Example with CentOS Stream target image
-inspectah aggregate --target-image quay.io/centos-bootc/centos-bootc:stream9 scans/
-
-# Example with RHEL target image
 inspectah aggregate --target-image registry.redhat.io/rhel9/rhel-bootc:9.6 scans/
 ```
 
 ```
-Aggregate: scans (2 hosts)
-Baseline (unanimous): quay.io/centos-bootc/centos-bootc:stream9
+Aggregate: scans (3 hosts)
+Baseline (chosen by the operator): registry.redhat.io/rhel9/rhel-bootc:9.6
 Merged: 25 packages, 62 config files, 5 services
 Output: aggregate-scans-20261104-234032.tar.gz
 ```
 
+The reference is compared as `inspectah scan --base-image` writes it, so
+`registry.redhat.io/rhel9/rhel-bootc` matches a scan against
+`registry.redhat.io/rhel9/rhel-bootc:latest`. The command pulls no image and
+compares no packages again. A target that no host was scanned against is
+refused:
+
 ```
-Aggregate: scans (2 hosts)
-Baseline (unanimous): registry.redhat.io/rhel9/rhel-bootc:9.6
-Merged: 25 packages, 62 config files, 5 services
-Output: aggregate-scans-20261104-234032.tar.gz
+error: aggregate validation failed:
+  No host in this fleet was scanned against quay.io/centos-bootc/centos-bootc:stream9, so inspectah has no base facts for it. Choose a target the hosts were scanned against (registry.redhat.io/rhel9/rhel-bootc:9.4 and registry.redhat.io/rhel9/rhel-bootc:9.6), or scan a host again with --base-image quay.io/centos-bootc/centos-bootc:stream9 and aggregate again.
 ```
 
-The command pulls no image and compares no packages again. The package,
-config and service counts are the same as in a run without the flag, because
-each scan classified its packages against the image it was scanned with. The
-override replaces the recorded image reference and marks it as a command-line
-override. The baseline package list that a scan carries is kept only when a
-scan was run against the image that ends up selected, so an override that
-none of your scans used leaves the aggregate without that list. To compare the
-hosts against a different image, re-scan each one with `--base-image` (see
-[Baseline Subtraction](baseline-subtraction.md)) and aggregate the new
-tarballs.
+To compare the hosts against a different image, re-scan each one with
+`--base-image` (see [Baseline Subtraction](baseline-subtraction.md)) and
+aggregate the new tarballs.
+
+Every input must record the base image and target it was scanned against.
+A tarball from an earlier version of inspectah that records neither stops
+the run, and the error names the file. Scan that host again and aggregate
+again.
 
 ### Sensitive data acknowledgment
 
