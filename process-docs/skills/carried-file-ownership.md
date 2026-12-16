@@ -427,9 +427,8 @@ it like a single host's (convergence spec § 6.10).
   `creates_group`), and both reports' users tables show
   `delivered_ids` ("not fixed" where none was left), so the creation
   commands, the numeric ownership and the reports agree. An unpinned
-  group in the users block is
-  `getent group <name> >/dev/null || groupadd <name>`, and
-  `guaranteed_gid` is `None` for it.
+  group in the users block is `groupadd <name>`, and `guaranteed_gid`
+  is `None` for it.
 - **Pinned ids are protected for image delivery only** (convergence
   spec § 6.10, decision 58). No placeholder account ever holds an id.
   - In a fleet with `LocalUserDelivery::Image`, the Containerfile creates

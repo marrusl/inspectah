@@ -19,6 +19,7 @@ use inspectah_collect::inspectors::rpm::RpmInspector;
 use inspectah_collect::inspectors::storage::StorageInspector;
 use inspectah_collect::inspectors::users::{UserGroupOptions, UsersGroupsInspector};
 use inspectah_core::aggregate::merge::merge_usersgroups_sections;
+use inspectah_core::baseline::BaselineData;
 use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -28,6 +29,7 @@ use inspectah_core::traits::inspector::{
 };
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::traits::renderer::RenderContext;
+use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::RpmSection;
@@ -307,69 +309,80 @@ fn active(output: &str) -> Vec<&str> {
 /// spec's first example, line for line.
 #[test]
 fn u1_primary_group_the_base_lacks() {
-    let snap = useradd(collect_users(&spec_host(), false), &["alice"]);
+    let snap = with_base_groups(
+        useradd(collect_users(&spec_host(), false), &["alice"]),
+        &BASE_GROUPS,
+    );
     assert_eq!(section(&snap), fixture("alice.containerfile"));
 }
 
 /// U2: all four users, the spec's second example: groups deduplicated in
-/// first-appearance order, `users` in its long form because `dave` names
-/// it in `-G`.
+/// first-appearance order, the base's `users` copied into `/etc/group`
+/// because `dave` names it in `-G`.
 #[test]
 fn u2_all_four_users() {
-    let snap = useradd(
-        collect_users(&spec_host(), false),
-        &["alice", "carol", "dave", "erin"],
+    let snap = with_base_groups(
+        useradd(
+            collect_users(&spec_host(), false),
+            &["alice", "carol", "dave", "erin"],
+        ),
+        &BASE_GROUPS,
     );
     assert_eq!(section(&snap), fixture("four-users.containerfile"));
 }
 
-/// U3: the two group line forms. Rows: (group, gid, named in `-G`).
+/// U3: the group line forms. Rows: (group, its line): a group the base
+/// lacks is created with the host's gid whether `-g` or `-G` names it; a
+/// base group a `-G` names is copied into `/etc/group`; a base group
+/// only a `-g` names gets no line.
 #[test]
 fn u3_group_line_forms() {
     let exec = MockExecutor::new()
         .with_file(
             "/etc/passwd",
             "ann:x:1050:1050::/home/ann:/bin/bash\n\
-             ben:x:1051:1051::/home/ben:/bin/bash\n",
+             ben:x:1051:1051::/home/ben:/bin/bash\n\
+             cy:x:1052:100::/home/cy:/bin/bash\n",
         )
         .with_file(
             "/etc/group",
-            "my.grp:x:1050:\nben:x:1051:\ndev.ops:x:1060:ann,ben\n",
+            "my.grp:x:1050:\nben:x:1051:\nusers:x:100:\ndev.ops:x:1060:ann,ben\nwheel:x:10:ann\n",
         );
-    let out = section(&useradd(collect_users(&exec, false), &["ann", "ben"]));
-    let lines: Vec<&str> = out.lines().collect();
+    let snap = with_base_groups(
+        useradd(collect_users(&exec, false), &["ann", "ben", "cy"]),
+        &BASE_GROUPS,
+    );
+    let out = section(&snap);
+    let lines = active(&out);
     let rows = [
-        ("my.grp", "my\\.grp", 1050, false),
-        ("ben", "ben", 1051, false),
-        ("dev.ops", "dev\\.ops", 1060, true),
+        ("my.grp", Some("RUN groupadd -g 1050 my.grp")),
+        ("ben", Some("RUN groupadd -g 1051 ben")),
+        ("dev.ops", Some("RUN groupadd -g 1060 dev.ops")),
+        (
+            "wheel",
+            Some("RUN grep -q '^wheel:' /etc/group || grep '^wheel:' /usr/lib/group >> /etc/group"),
+        ),
+        ("users", None),
     ];
-    for (group, escaped, gid, supplementary) in rows {
-        let pattern = format!("'^{escaped}:[^:]*:{gid}:'");
-        let expected = if supplementary {
-            format!(
-                "RUN grep -q {pattern} /etc/group || getent group {group} | grep {pattern} >> /etc/group || groupadd -g {gid} {group} || \\"
-            )
-        } else {
-            format!(
-                "RUN getent group {group} | grep -q {pattern} || groupadd -g {gid} {group} || \\"
-            )
-        };
-        let at = lines
+    for (group, expected) in rows {
+        let found: Vec<&&str> = lines
             .iter()
-            .position(|l| *l == expected)
-            .unwrap_or_else(|| panic!("{group}: no line `{expected}` in:\n{out}"));
-        assert_eq!(
-            lines[at + 1],
-            format!(
-                "    {{ echo 'group {group} (gid {gid}): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }}"
-            ),
-            "{group}: the message names the group as is"
-        );
+            .filter(|l| {
+                !l.contains("useradd")
+                    && (l.ends_with(&format!(" {group}"))
+                        || l.contains(&format!("'^{}:'", group.replace('.', "\\."))))
+            })
+            .collect();
+        assert_eq!(found, Vec::from_iter(expected.as_ref()), "{group}:\n{out}");
     }
-    // The escaped form is in the patterns and nowhere else.
-    assert!(!out.contains("groupadd -g 1050 my\\.grp"), "{out}");
     assert!(
-        out.contains("RUN useradd -M -u 1050 -g my.grp -G dev.ops"),
+        lines.contains(
+            &"RUN useradd -M -u 1050 -g my.grp -G dev.ops,wheel -s '/bin/bash' -d '/home/ann' ann"
+        ),
+        "{out}"
+    );
+    assert!(
+        lines.contains(&"RUN useradd -M -u 1052 -g users -s '/bin/bash' -d '/home/cy' cy"),
         "{out}"
     );
 }
@@ -1008,7 +1021,7 @@ fn u8_excluded_custom_group() {
     appgrp["include"] = serde_json::json!(false);
     let out = section(&useradd(users, &["alice"]));
     assert!(
-        out.contains("RUN getent group appgrp | grep -q '^appgrp:[^:]*:1001:' || groupadd -g 1001 appgrp || \\"),
+        active(&out).contains(&"RUN groupadd -g 1001 appgrp"),
         "{out}"
     );
 }
@@ -1041,9 +1054,9 @@ fn u9_unknown_owner_falls_back() {
     );
     let containerfile = std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
     assert!(
-        containerfile.contains(
-            "RUN getent group appgrp | grep -q '^appgrp:[^:]*:1001:' || groupadd -g 1001 appgrp || \\"
-        ),
+        containerfile
+            .lines()
+            .any(|l| l == "RUN groupadd -g 1001 appgrp"),
         "{containerfile}"
     );
 }
@@ -1733,4 +1746,105 @@ fn users_kickstart_ends_with_a_newline() {
         assert!(ks.ends_with('\n'), "{delivery:?}: {ks:?}");
         assert!(!ks.ends_with("\n\n"), "{delivery:?}: {ks:?}");
     }
+}
+
+/// `snap` with a base image that holds `groups`, each `(name, gid)`, as
+/// baseline extraction records them. Every scan has a baseline; the
+/// users block reads it to leave the base's groups to the base.
+pub(crate) fn with_base_groups(
+    mut snap: InspectionSnapshot,
+    groups: &[(&str, u32)],
+) -> InspectionSnapshot {
+    let mut base = BaselineData {
+        image_digest: "sha256:0000".into(),
+        packages: Default::default(),
+        extracted_at: "2026-12-16T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
+        locale: Default::default(),
+        selinux: Default::default(),
+    };
+    for (name, gid) in groups {
+        base.accounts
+            .groups
+            .insert(AccountName::parse(name).expect("a group name"), *gid);
+    }
+    snap.baseline = Some(base);
+    snap
+}
+
+/// The groups a RHEL bootc base holds that the § 4.4 host names.
+pub(crate) const BASE_GROUPS: [(&str, u32); 3] = [("root", 0), ("wheel", 10), ("users", 100)];
+
+/// A typical host: `alice` in `wheel` and `devs`, `bob` in `devs`, each
+/// with a subordinate id range and its own primary group, and `devs`
+/// administered by `alice`.
+fn typical_host() -> MockExecutor {
+    MockExecutor::new()
+        .with_file(
+            "/etc/passwd",
+            "root:x:0:0:root:/root:/bin/bash\n\
+             alice:x:1000:1000::/home/alice:/bin/bash\n\
+             bob:x:1001:1001::/home/bob:/bin/bash\n",
+        )
+        .with_file(
+            "/etc/group",
+            "root:x:0:\nwheel:x:10:alice\nalice:x:1000:\nbob:x:1001:\ndevs:x:1100:alice,bob\n",
+        )
+        .with_file("/etc/gshadow", "devs:!:alice:alice,bob\n")
+        .with_file("/etc/subuid", "alice:100000:65536\nbob:165536:65536\n")
+        .with_file("/etc/subgid", "alice:100000:65536\nbob:165536:65536\n")
+}
+
+/// The users block, the kickstart and the blueprint leave subordinate
+/// ids to `useradd` and write no build-time group guard, under either
+/// delivery: plain `groupadd` lines, `wheel` copied from
+/// `/usr/lib/group`, and the group administrators kept.
+#[test]
+fn no_subordinate_id_lines_or_group_guards() {
+    let collected = collect_users(&typical_host(), false);
+    assert!(
+        !collected.subuid_entries.is_empty(),
+        "the scan keeps the ranges"
+    );
+    let image = with_base_groups(useradd(collected.clone(), &["alice", "bob"]), &BASE_GROUPS);
+    let mut provisioning = image.clone();
+    provisioning
+        .users_groups
+        .as_mut()
+        .expect("users")
+        .local_user_delivery = LocalUserDelivery::Provisioning;
+
+    let block = section(&image);
+    let outputs = [
+        ("Containerfile", block.clone()),
+        ("kickstart", users::render_kickstart(&provisioning)),
+        ("blueprint", users::render_blueprint_toml(&provisioning)),
+        ("kickstart under Image", users::render_kickstart(&image)),
+        (
+            "blueprint under Image",
+            users::render_blueprint_toml(&image),
+        ),
+    ];
+    for (what, text) in &outputs {
+        for word in ["subuid", "subgid", "subordinate", "getent group", "exit 1"] {
+            assert!(!text.contains(word), "{what}: `{word}` in:\n{text}");
+        }
+    }
+
+    let active = active(&block);
+    for line in [
+        "RUN groupadd -g 1000 alice",
+        "RUN grep -q '^wheel:' /etc/group || grep '^wheel:' /usr/lib/group >> /etc/group",
+        "RUN groupadd -g 1100 devs",
+        "RUN groupadd -g 1001 bob",
+        "RUN gpasswd -A alice devs",
+    ] {
+        assert!(active.contains(&line), "no `{line}` in:\n{block}");
+    }
+    assert!(!block.contains("groupadd -g 10 wheel"), "{block}");
+    let ks = users::render_kickstart(&provisioning);
+    assert!(ks.contains("%post\ngpasswd -A alice devs\n%end"), "{ks}");
 }

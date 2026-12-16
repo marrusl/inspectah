@@ -1,8 +1,7 @@
 //! The no-guard invariant (containerfile simplification spec § 11.1): a
 //! rendered Containerfile holds no `[ -L`, no `[ -e`, no `awk`, no
-//! `RUN for `, and no `getent` outside the local-group lines the Users
-//! section keeps (`group_lines`, `render/users.rs`). The checks those
-//! guards made now live in `verify-base.sh`.
+//! `RUN for `, and no `getent`. The checks those guards made now live in
+//! `verify-base.sh`.
 //!
 //! Every snapshot fixture under `testdata/fixtures` at the current schema
 //! is rendered as recorded and with its local users delivered in the
@@ -173,38 +172,6 @@ fn has_word(text: &str, word: &str) -> bool {
         .any(|token| token == word)
 }
 
-/// A line `group_lines` (`render/users.rs`) writes, exactly: one of its
-/// four forms for the group the line names, with nothing added. Any other
-/// line holding `getent`, such as a group line with a second lookup
-/// appended, is not one.
-fn is_group_line(line: &str) -> bool {
-    let first_word = |after: &str| {
-        line.split_once(after)
-            .and_then(|(_, rest)| rest.split_whitespace().next())
-    };
-    let Some(name) = first_word("getent group ") else {
-        return false;
-    };
-    let escaped = name.replace('.', "\\.");
-    let any_gid = format!("'^{escaped}:'");
-    let mut forms = vec![
-        format!(
-            "RUN grep -q {any_gid} /etc/group || getent group {name} >> /etc/group || groupadd {name}"
-        ),
-        format!("RUN getent group {name} >/dev/null || groupadd {name}"),
-    ];
-    if let Some(gid) = first_word("groupadd -g ").filter(|g| g.parse::<u32>().is_ok()) {
-        let fixed = format!("'^{escaped}:[^:]*:{gid}:'");
-        forms.push(format!(
-            "RUN grep -q {fixed} /etc/group || getent group {name} | grep {fixed} >> /etc/group || groupadd -g {gid} {name} || \\"
-        ));
-        forms.push(format!(
-            "RUN getent group {name} | grep -q {fixed} || groupadd -g {gid} {name} || \\"
-        ));
-    }
-    forms.iter().any(|form| form == line)
-}
-
 /// Every guard the invariant forbids, one entry per offending line.
 fn guards(containerfile: &str) -> Vec<String> {
     containerfile
@@ -214,7 +181,7 @@ fn guards(containerfile: &str) -> Vec<String> {
                 || line.contains("[ -e")
                 || line.contains("RUN for ")
                 || has_word(line, "awk")
-                || (line.contains("getent") && !is_group_line(line))
+                || line.contains("getent")
         })
         .map(str::to_string)
         .collect()
@@ -355,13 +322,6 @@ fn no_guard_invariant() {
             for problem in missing(inventory, &text, in_image) {
                 failures.push(format!("{name} ({variant}): {problem}"));
             }
-            if in_image {
-                // The getent exemption must be exercised, or it hides nothing.
-                assert!(
-                    text.lines().any(is_group_line),
-                    "{name} ({variant}): no group line, so the getent exemption is untested"
-                );
-            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -377,18 +337,16 @@ fn guards_are_detected() {
         "RUN for p in /etc /opt; do :; done",
         "RUN awk -F: '{print $1}' /etc/passwd",
         "RUN getent passwd 1001",
-        // A group line with a second lookup appended is not a group line.
-        "RUN getent group appgroup >/dev/null || groupadd appgroup; getent passwd 1001",
+        "RUN getent group appgroup | grep -q '^appgroup:[^:]*:1001:' || groupadd -g 1001 appgroup || \\",
+        "RUN getent group appgroup >/dev/null || groupadd appgroup",
     ];
     for line in caught {
         assert_eq!(guards(line), vec![line.to_string()], "{line}");
     }
     let allowed = [
         "    /var/log/hawkey.log \\",
-        "RUN getent group appgroup | grep -q '^appgroup:[^:]*:1001:' || groupadd -g 1001 appgroup || \\",
-        "RUN grep -q '^app\\.svc:[^:]*:1002:' /etc/group || getent group app.svc | grep '^app\\.svc:[^:]*:1002:' >> /etc/group || groupadd -g 1002 app.svc || \\",
-        "RUN getent group appgroup >/dev/null || groupadd appgroup",
-        "RUN grep -q '^wheel:' /etc/group || getent group wheel >> /etc/group || groupadd wheel",
+        "RUN groupadd -g 1001 appgroup",
+        "RUN grep -q '^app\\.svc:' /etc/group || grep '^app\\.svc:' /usr/lib/group >> /etc/group",
     ];
     for line in allowed {
         assert!(guards(line).is_empty(), "{line}");

@@ -1,6 +1,6 @@
 //! Changes a host made to accounts outside what the users block creates:
-//! system accounts the base or nothing in the image has, local users'
-//! subordinate ids and local groups' administrators.
+//! system accounts the base or nothing in the image has, subordinate ids
+//! and local groups' administrators.
 //!
 //! Each case scans one host with the users collector over a
 //! `MockExecutor`, finishes its ownership section as the scan does and
@@ -43,8 +43,8 @@ use inspectah_pipeline::render::users;
 const ROOT_HASH: &str = "$6$rootsalt$roothashvalue";
 
 /// root's shell changed; `appsvc` added by hand and owning no carried
-/// file, in `wheel`; two local users, `bob` with a range `useradd` would
-/// not give him; `devs` with `alice` as its administrator.
+/// file, in `wheel`; two local users with ranges; `devs` with `alice` as
+/// its administrator.
 const PASSWD: &str = "\
 root:x:0:0:root:/root:/bin/zsh
 bin:x:1:1:bin:/bin:/sbin/nologin
@@ -373,111 +373,75 @@ fn root_password_hash_is_never_written() {
     }
 }
 
+/// What the audit report says before the name of an account whose
+/// subordinate ids are not carried.
+const SUBIDS_NOT_CARRIED_FOR: &str = "**Subordinate ids not carried:** The host gives ";
+
 /// The deletion that drops whatever ranges `useradd` gave an account:
 /// every id a range may hold, whatever the image's `/etc/login.defs`.
 const DROP_EVERY_RANGE: &str = "--del-subuids 0-4294967294 --del-subgids 0-4294967294";
 
-/// Requirement 4 at provisioning: each local user with ranges on the host
-/// gets them back in the kickstart's `%post`; the blueprint says it
-/// cannot.
+/// Local users' subordinate ids are left to `useradd`, under either
+/// delivery: no output drops or adds a range, and the audit report lists
+/// each user's as not carried.
 #[test]
-fn subids_carried_at_provisioning() {
-    let snap = scan(LocalUserDelivery::Provisioning);
-    let ks = users::render_kickstart(&snap);
-    assert!(
-        ks.contains(&format!(
-            "%post\n\
-             usermod {DROP_EVERY_RANGE} alice\n\
-             usermod --add-subuids 100000-165535 --add-subgids 100000-165535 alice\n\
-             usermod {DROP_EVERY_RANGE} bob\n\
-             usermod --add-subuids 300000-365535 --add-subgids 300000-365535 bob\n"
-        )),
-        "{ks}"
-    );
-    let toml = users::render_blueprint_toml(&snap);
-    assert!(
-        toml.contains("# NOTE: a blueprint cannot set the subordinate ids of bob"),
-        "{toml}"
-    );
-    let audit = render_audit(&snap, &VerifiedUploads::new());
-    assert!(
-        audit.contains("The kickstart fragment gives `bob` the host's subordinate"),
-        "{audit}"
-    );
-}
-
-/// Requirement 4 in the image: every created user with ranges on the host
-/// gets them back, `alice` too, whose range is the one a stock RHEL 9
-/// `useradd` would give her first: what it gives depends on the image's
-/// `/etc/login.defs` (RHEL 10 starts at 524288) and on ranges the image
-/// already handed out, neither of which the scan knows.
-#[test]
-fn subids_restored_for_every_image_user_with_ranges() {
-    let snap = scan(LocalUserDelivery::Image);
-    let cf = containerfile(&snap);
-    for (user, range) in [("alice", "100000-165535"), ("bob", "300000-365535")] {
-        assert!(
-            cf.contains(&format!(
-                "RUN usermod {DROP_EVERY_RANGE} {user} && \\\n    \
-                 usermod --add-subuids {range} --add-subgids {range} {user}"
-            )),
-            "{user}: {cf}"
-        );
+fn local_user_subids_are_left_to_useradd() {
+    for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
+        let snap = scan(delivery);
+        let outputs = [
+            users::render_kickstart(&snap),
+            users::render_blueprint_toml(&snap),
+            containerfile(&snap),
+        ];
+        for out in &outputs {
+            for user in ["alice", "bob"] {
+                assert!(
+                    !out.contains(&format!("subgids 0-4294967294 {user}")),
+                    "{delivery:?}: {out}"
+                );
+            }
+            assert!(!out.contains("-subuids 100000"), "{delivery:?}: {out}");
+            assert!(!out.contains("-subuids 300000"), "{delivery:?}: {out}");
+            assert!(
+                !out.contains("a blueprint cannot set the subordinate ids"),
+                "{delivery:?}: {out}"
+            );
+        }
+        let audit = render_audit(&snap, &VerifiedUploads::new());
+        for user in ["alice", "bob"] {
+            assert!(
+                audit.contains(&format!("{SUBIDS_NOT_CARRIED_FOR}`{user}`")),
+                "{delivery:?}, {user}: {audit}"
+            );
+        }
     }
-    assert!(
-        !users::render_kickstart(&snap).contains("%post"),
-        "the image sets them"
-    );
 }
 
-/// Requirement 4: a user with ranges in `/etc/subuid` only gets those
-/// back and keeps whatever `/etc/subgid` gives it: no deletion without
-/// the host's ranges to add.
-#[test]
-fn subids_restored_only_in_the_file_that_lists_them() {
-    let exec = host().with_file("/etc/subgid", "alice:100000:65536\n");
-    let snap = scan_with(
-        &exec,
-        UserGroupOptions::default(),
-        LocalUserDelivery::Provisioning,
-    );
-    let ks = users::render_kickstart(&snap);
-    assert!(
-        ks.contains(
-            "usermod --del-subuids 0-4294967294 bob\n\
-             usermod --add-subuids 300000-365535 bob\n"
-        ),
-        "{ks}"
-    );
-}
-
-/// Requirement 4: a range that is malformed, holds no id or passes the
-/// last id is refused: no line drops or adds the user's ranges, rendering
-/// does not panic, and the audit report says the list is not carried.
-/// The other user's ranges still are.
+/// Requirement 4: a declared account's range that is malformed, holds no
+/// id or passes the last id is refused: no line drops or adds its
+/// ranges, rendering does not panic, and the audit report says the list
+/// is not carried.
 #[test]
 fn malformed_subid_ranges_are_refused() {
     for (what, line) in [
-        ("overflow", "bob:18446744073709551615:2"),
-        ("past the last id", "bob:4294967295:1"),
-        ("zero count", "bob:300000:0"),
-        ("not a number", "bob:abc:65536"),
-        ("missing count", "bob:300000"),
-        ("extra field", "bob:300000:65536:1"),
+        ("overflow", "appsvc:18446744073709551615:2"),
+        ("past the last id", "appsvc:4294967295:1"),
+        ("zero count", "appsvc:300000:0"),
+        ("not a number", "appsvc:abc:65536"),
+        ("missing count", "appsvc:300000"),
+        ("extra field", "appsvc:300000:65536:1"),
     ] {
-        let subids = format!("alice:100000:65536\n{line}\n");
+        let subids = format!("{line}\n");
         let exec = host()
             .with_file("/etc/subuid", &subids)
             .with_file("/etc/subgid", &subids);
         for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
             let snap = scan_with(&exec, UserGroupOptions::default(), delivery);
             let out = [users::render_kickstart(&snap), containerfile(&snap)].join("\n");
-            assert!(!out.contains("subgids 0-4294967294 bob"), "{what}: {out}");
-            assert!(!out.contains("-subuids 300000"), "{what}: {out}");
-            assert!(out.contains("subgids 0-4294967294 alice"), "{what}: {out}");
+            assert!(!out.contains("subuids"), "{what}: {out}");
             let audit = render_audit(&snap, &VerifiedUploads::new());
             assert!(
-                audit.contains("The subordinate id list of `bob` on the host is not a value"),
+                audit.contains("The subordinate id list of `appsvc` on the host is not a value"),
                 "{what}: {audit}"
             );
         }
@@ -523,9 +487,7 @@ fn declared_system_account_subids_are_carried() {
             );
             for name in ["root", "containers"] {
                 assert!(
-                    audit.contains(&format!(
-                        "The host gives `{name}` subordinate user or group ids. The export does not create"
-                    )),
+                    audit.contains(&format!("{SUBIDS_NOT_CARRIED_FOR}`{name}`")),
                     "base known {base_known}, {name}: {audit}"
                 );
             }

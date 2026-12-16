@@ -1229,7 +1229,7 @@ fn image_delivery_creates_fixed_ids_first_in_each_namespace() {
         line_with(&lines, parts).unwrap_or_else(|| panic!("{parts:?} in:\n{containerfile}"))
     };
     let phase = find(&[ACCOUNTS_PHASE]);
-    let group_a = find(&["groupadd -g 2001 a "]);
+    let group_a = find(&["RUN groupadd -g 2001 a"]);
     let group_z = find(&["groupadd z"]);
     let user_z = find(&["RUN useradd -M -u 1001 -g z", " z"]);
     let user_a = find(&["RUN useradd -M -g a", " a"]);

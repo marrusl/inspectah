@@ -33,9 +33,9 @@ The base `/etc/group` holds six groups (`root`, `adm`, `wheel`,
   Reading the base's `/etc/group` alone gives the wrong answer.
 - **`useradd -G <g>` fails (exit 6) when `<g>` is only in
   `/usr/lib/group`**, because supplementary membership is written to
-  `/etc/group`. Copy the entry first,
-  `getent group <g> | grep '^<g>:[^:]*:<gid>:' >> /etc/group`, and only when
-  it is not already in `/etc/group`: a duplicate entry breaks the tools.
+  `/etc/group`. Copy the entry first, `grep -q '^<g>:' /etc/group || grep
+  '^<g>:' /usr/lib/group >> /etc/group`: only when it is not already in
+  `/etc/group`, since a duplicate entry breaks the tools.
   Upstream documents the copy in bootc's `bootc-users-and-groups.7.md`.
 - `useradd -g <g>` works against a `/usr/lib/group` entry; only `-G` needs
   the copy.
@@ -178,27 +178,29 @@ hash `--preserve password-hashes` kept and `none` on the rest, so refine's
 label, the export and the image-layer notice agree. A fleet merge keeps the
 first host's user entry whole, choice and hash together.
 
-## Subordinate ids and group administrators follow the delivery
+## Subordinate ids and group administrators
 
-The collector keeps every `/etc/subuid` and `/etc/subgid` line. What
-`useradd` allocates depends on the image's `/etc/login.defs` (`SUB_UID_MIN`
-is 100000 on RHEL 9 and 524288 on RHEL 10) and on the ranges it already
-gave out, so nothing predicts it. Every account the export creates that has
-ranges on the host gets them back, per file: `usermod --del-subuids
-0-4294967294` drops whatever it has, then `--add-subuids` adds the host's;
-a file with no range for the account is left alone. Dropping `0-4294967294`
-works on shadow-utils 4.9 (RHEL 9) and 4.15 (RHEL 10), checked 2026-12-07.
-A range that is malformed, holds no id or ends past 4294967294 refuses the
-account's whole list (`ValueRefused`, field `subordinate_ids`): no line
-drops a range without adding the host's.
+The collector keeps every `/etc/subuid` and `/etc/subgid` line. A local
+user's ranges are left to `useradd`, in the image and at provisioning, so
+it gets what the image's `/etc/login.defs` assigns (`SUB_UID_MIN` is
+100000 on RHEL 9 and 524288 on RHEL 10), as on any new host (Mark
+Russell, 2026-12-15). Its ranges, and those of a base or package account
+or a name no account has (such as podman's `containers`), are
+`SubidsNotCarried` rows.
 
-Local users get the fix by delivery: in the Containerfile under `Image`,
-in a kickstart `%post` under `Provisioning`. A system account the image
-declares gets it in the Containerfile under either delivery. Every other
-name with ranges, a base or package account or one no account has (such
-as podman's `containers`), is a `SubidsNotCarried` row. Administrators from
-`gshadow_entries` are `gpasswd -A`. A blueprint has no route for either; it
-gets a `# NOTE` naming the kickstart.
+A system account the image declares gets the host's ranges back in the
+Containerfile under either delivery, since `systemd-sysusers` assigns
+none: per file, `usermod --del-subuids 0-4294967294`, then
+`--add-subuids` with the host's; a file with no range for the account is
+left alone. Dropping `0-4294967294` works on shadow-utils 4.9 (RHEL 9)
+and 4.15 (RHEL 10), checked 2026-12-07. A range that is malformed, holds
+no id or ends past 4294967294 refuses the account's whole list
+(`ValueRefused`, field `subordinate_ids`).
+
+Administrators from `gshadow_entries` are `gpasswd -A`: in the
+Containerfile under `Image`, in a kickstart `%post` under
+`Provisioning`. A blueprint has no route for them; it gets a `# NOTE`
+naming the kickstart.
 
 `COPY --chown=<name>` reads only the image's `/etc/passwd` and
 `/etc/group`, so it fails the build ("looking up UID/GID") for any account
@@ -230,24 +232,28 @@ under `/var` at build time reaches a host only at first install.
 `useradd -M` still prints `Creating mailbox file: No such file or
 directory` (no `/var/spool/mail`) and exits 0. That is noise, not a failure.
 
-## Every group keeps the host's gid, or the build stops
+## A group the base lacks keeps the host's gid; a base group is the base's
 
-The export writes some ownership by number (the Ownership section places
-provisioned and directory accounts by number, and `verify-base.sh` checks
-each such id).
-If the image gave a group another gid, membership in it would grant nothing
-on that directory and nothing in the build would say so. So each group line
-succeeds only when the image has the name with the host's gid, or has
-neither the name nor the gid (then `groupadd -g <gid>`). A name with another
-gid, or the gid under another name, stops the build with a message naming
-both. Do not use `groupadd -o` (two groups sharing permissions) or pick a
-free gid (it silently changes numeric ownership elsewhere in the export).
+The users block is a testing aid, so it writes the lines a person would
+and no build-time guard (Mark Russell, 2026-12-15). Which groups the base
+holds is read from the baseline at render time (`base_holds`, as a scan
+records it; `GroupLine` in `render/users.rs`):
 
-The check runs at build time, not scan time, because a package installed
-earlier in the Containerfile can create the group or take the gid, and the
-operator can change `FROM` after the scan. The collector records the names
-and gids the check needs on each user (`primary_group`, `group_gids`), from
-any gid range; never infer a group name from a gid range.
+- **The base lacks it:** `groupadd -g <host gid> <name>` (no `-g` for a
+  fleet group left unpinned). When the image already has the name or the
+  gid (a package installed earlier, or a changed `FROM`), `groupadd`
+  fails and stops the build with its own message. `guaranteed_gid`
+  answers only for these groups.
+- **The base holds it and a `-G` names it:** the copy above, so the group
+  keeps the base's gid even where the host's differs.
+- **The base holds it and only a `-g` names it:** no line.
+
+Without a baseline the block creates every group, so a base group's
+`groupadd` fails the build; a scan always records one. Do not use
+`groupadd -o` (two groups sharing permissions) or pick a free gid (it
+silently changes numeric ownership elsewhere in the export). The collector
+records the names and gids on each user (`primary_group`, `group_gids`),
+from any gid range; never infer a group name from a gid range.
 
 ## A tmpfiles.d line names only accounts the plan gives the image
 

@@ -1,28 +1,16 @@
 # === Users and Groups ===
-# Local user delivery is set to Image: each local user the base image lacks
-# is created here too, unless a package in the image creates it. This is
-# for testing, not recommended for production. The kickstart and blueprint
-# fragments create those users at provisioning either way.
-# Users and groups are written to /etc/passwd and /etc/group at build time.
-# A host that changed either file locally keeps its own copy on update, so
-# a user, group or membership added or changed in a later image does not
-# reach that host.
-# Each group keeps the host's gid, so ownership the export writes by number
-# still matches. A base image entry with the same name and gid is kept, and
-# copied from /usr/lib/group into /etc/group when useradd -G needs it there.
-# A group whose name or gid the image already uses differently stops the
-# build: deliver users at provisioning in refine, or renumber it on the host
-# and re-scan.
-RUN getent group appgrp | grep -q '^appgrp:[^:]*:1001:' || groupadd -g 1001 appgrp || \
-    { echo 'group appgrp (gid 1001): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }
-RUN grep -q '^wheel:[^:]*:10:' /etc/group || getent group wheel | grep '^wheel:[^:]*:10:' >> /etc/group || groupadd -g 10 wheel || \
-    { echo 'group wheel (gid 10): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }
-RUN grep -q '^users:[^:]*:100:' /etc/group || getent group users | grep '^users:[^:]*:100:' >> /etc/group || groupadd -g 100 users || \
-    { echo 'group users (gid 100): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }
-RUN getent group dave | grep -q '^dave:[^:]*:1003:' || groupadd -g 1003 dave || \
-    { echo 'group dave (gid 1003): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }
-RUN getent group erin | grep -q '^erin:[^:]*:1004:' || groupadd -g 1004 erin || \
-    { echo 'group erin (gid 1004): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }
+# Local user delivery is set to Image, which is for testing,
+# not recommended for production. Local users the base and packages lack are
+# created here, and the kickstart and blueprint create them at provisioning.
+# /etc/passwd and /etc/group are machine-local: a host that changed either
+# keeps its own copy on update, so a later image cannot change these users.
+# Each group keeps the host's gid, so files owned by number still match.
+# useradd -G writes only /etc/group, so a base group is copied there first.
+RUN groupadd -g 1001 appgrp
+RUN grep -q '^wheel:' /etc/group || grep '^wheel:' /usr/lib/group >> /etc/group
+RUN grep -q '^users:' /etc/group || grep '^users:' /usr/lib/group >> /etc/group
+RUN groupadd -g 1003 dave
+RUN groupadd -g 1004 erin
 RUN useradd -M -u 1001 -g appgrp -G wheel -s '/bin/bash' -d '/home/alice' alice
 RUN useradd -M -u 1002 -g users -s '/bin/bash' -d '/home/carol' carol
 RUN useradd -M -u 1003 -g dave -G users -s '/bin/bash' -d '/home/dave' dave

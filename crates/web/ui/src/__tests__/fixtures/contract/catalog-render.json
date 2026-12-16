@@ -1434,13 +1434,6 @@
     },
     {
       "message": {
-        "kind": "subids_at_provisioning",
-        "name": "alice"
-      },
-      "sentence": "The kickstart fragment gives alice the host's subordinate user and group ids after the installer creates it. A blueprint cannot set them."
-    },
-    {
-      "message": {
         "kind": "subids_in_image",
         "name": "alice"
       },
@@ -1591,7 +1584,7 @@
         "kind": "subids_not_carried",
         "name": "containers"
       },
-      "sentence": "The host gives containers subordinate user or group ids. The export does not create that account, so they are not carried."
+      "sentence": "The host gives containers subordinate user or group ids, which the export does not carry. A local user it creates gets the ranges useradd assigns."
     },
     {
       "message": {

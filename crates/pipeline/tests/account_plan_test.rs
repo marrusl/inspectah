@@ -1027,8 +1027,7 @@ fn local_account_in_base_is_not_created() {
         // sentence is covered in `render::audit`'s delivery test.)
         assert_eq!(
             e.containerfile.contains(
-                "# Local user delivery is set to Image: each local user the base image lacks\n\
-                 # is created here too, unless a package in the image creates it."
+                "# not recommended for production. Local users the base and packages lack are\n"
             ),
             image,
             "{case}: {}",

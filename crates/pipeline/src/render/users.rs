@@ -405,11 +405,11 @@ fn ranges_of(entries: &[String], user: &str) -> Option<Vec<IdRange>> {
     Some(out)
 }
 
-/// The subordinate id fixes for `accounts`, each of which the export
-/// creates, and the accounts whose host ranges no line may write. Every
-/// account with a range on the host gets its ranges back: what `useradd`
-/// allocates depends on the image's settings and on the ranges already
-/// given out, which the scan does not know. A fleet carries none.
+/// The subordinate id fixes for `accounts`, the system accounts the
+/// export declares, and the accounts whose host ranges no line may
+/// write. `systemd-sysusers` gives a declared account no range, so every
+/// account with a range on the host gets its ranges back. Local users
+/// are left to `useradd`. A fleet carries none.
 pub(crate) fn subid_fixes(
     snap: &InspectionSnapshot,
     accounts: &[AccountName],
@@ -505,39 +505,29 @@ fn admin_fixes(
     (fixes, refused)
 }
 
-/// The subordinate id and administrator changes for the local accounts
-/// the export creates, and the values it refuses.
+/// The administrator changes for the local groups the export creates,
+/// and the groups whose administrators it refuses. Subordinate ids are
+/// left to `useradd`, which assigns them as on any new host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LocalFixes {
-    subids: Vec<SubidFix>,
-    refused_subids: Vec<AccountName>,
     admins: Vec<AdminFix>,
     refused_admins: Vec<AccountName>,
 }
 
 impl LocalFixes {
-    /// The changes for `users` and `groups`, the accounts the export
-    /// creates.
-    fn of(snap: &InspectionSnapshot, users: &[AccountName], groups: &[AccountName]) -> Self {
-        let (subids, refused_subids) = subid_fixes(snap, users);
+    /// The changes for `groups`, the groups the export creates.
+    fn of(snap: &InspectionSnapshot, groups: &[AccountName]) -> Self {
         let (admins, refused_admins) = admin_fixes(snap, groups);
         Self {
-            subids,
-            refused_subids,
             admins,
             refused_admins,
         }
     }
-
-    /// Whether there is no command to run.
-    fn is_empty(&self) -> bool {
-        self.subids.is_empty() && self.admins.is_empty()
-    }
 }
 
-/// The subordinate id and administrator changes provisioning applies:
-/// the kickstart's `%post` runs them after the installer creates the
-/// accounts. Empty under `Image`, where the Containerfile applies them.
+/// The administrator changes provisioning applies: the kickstart's
+/// `%post` runs them after the installer creates the groups. Empty under
+/// `Image`, where the Containerfile applies them.
 fn provisioning_fixes(
     snap: &InspectionSnapshot,
     delivery: &ProvisioningDelivery<'_>,
@@ -545,16 +535,15 @@ fn provisioning_fixes(
     if local_user_delivery(snap) != LocalUserDelivery::Provisioning {
         return LocalFixes::default();
     }
-    let mut users = Vec::new();
-    let mut groups = Vec::new();
-    for item in &delivery.walk {
-        match item {
-            Provisioned::User(u) => users.extend(AccountName::parse(str_field(u, "name")).ok()),
-            Provisioned::Group { name, .. } => groups.push(name.clone()),
-            Provisioned::RefusedGroup { .. } | Provisioned::RefusedUser { .. } => {}
-        }
-    }
-    LocalFixes::of(snap, &users, &groups)
+    let groups: Vec<AccountName> = delivery
+        .walk
+        .iter()
+        .filter_map(|item| match item {
+            Provisioned::Group { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    LocalFixes::of(snap, &groups)
 }
 
 /// The members `/etc/gshadow` lists for `group` in `gshadow_entries`
@@ -575,9 +564,10 @@ fn gshadow_members<'a>(gshadow_entries: &'a [String], group: &str) -> Option<BTr
     })
 }
 
-/// What the export does with the local accounts' subordinate ids,
-/// group administrators, group passwords and `/etc/gshadow` member
-/// lists, for the audit report.
+/// What the export does with the local groups' administrators,
+/// passwords and `/etc/gshadow` member lists, for the audit report. The
+/// local users' subordinate ids are not carried
+/// ([`super::system_accounts::account_changes`] lists them).
 pub(crate) fn local_account_changes(
     snap: &InspectionSnapshot,
     users_block: &ContainerfileUserPlan,
@@ -589,13 +579,6 @@ pub(crate) fn local_account_changes(
     } else {
         provisioning_fixes(snap, &ProvisioningDelivery::from_snapshot(snap))
     };
-    for fix in fixes.subids {
-        changes.push(if image {
-            AccountChange::SubidsInImage { name: fix.name }
-        } else {
-            AccountChange::SubidsAtProvisioning { name: fix.name }
-        });
-    }
     for fix in fixes.admins {
         let administrators = fix
             .administrators
@@ -612,12 +595,6 @@ pub(crate) fn local_account_changes(
                 group: fix.group,
                 administrators,
             }
-        });
-    }
-    for name in fixes.refused_subids {
-        changes.push(AccountChange::ValueRefused {
-            name,
-            field: AccountField::SubordinateIds,
         });
     }
     for group in fixes.refused_admins {
@@ -1053,15 +1030,12 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
         }
     }
 
-    // Subordinate ids and group administrators the installer's own
-    // `useradd` and `groupadd` do not set, after it creates the accounts.
+    // Group administrators the installer's own `groupadd` does not
+    // set, after it creates the groups.
     let fixes = provisioning_fixes(snap, &delivery);
-    if !fixes.is_empty() {
-        lines.push(
-            "# Give these accounts the host's subordinate ids and group administrators.".into(),
-        );
+    if !fixes.admins.is_empty() {
+        lines.push("# Give these groups the host's administrators.".into());
         lines.push("%post".into());
-        lines.extend(fixes.subids.iter().flat_map(SubidFix::commands));
         lines.extend(fixes.admins.iter().map(AdminFix::command));
         lines.push("%end".into());
     }
@@ -1205,12 +1179,6 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
     }
 
     let fixes = provisioning_fixes(snap, &delivery);
-    for fix in &fixes.subids {
-        lines.push(format!(
-            "# NOTE: a blueprint cannot set the subordinate ids of {}; inspectah-users.ks does.",
-            fix.name.as_str()
-        ));
-    }
     for fix in &fixes.admins {
         lines.push(format!(
             "# NOTE: a blueprint cannot set the administrators of group {}; inspectah-users.ks does.",
@@ -1233,23 +1201,20 @@ const USERS_TMPFILES_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-users.conf";
 /// The mode of a created home: the RHEL bootc bases' `HOME_MODE`.
 const HOME_MODE: &str = "0700";
 
-/// The lines above the group lines, emitted once when there is one.
-const GROUP_COMMENT: [&str; 6] = [
-    "# Each group keeps the host's gid, so ownership the export writes by number",
-    "# still matches. A base image entry with the same name and gid is kept, and",
-    "# copied from /usr/lib/group into /etc/group when useradd -G needs it there.",
-    "# A group whose name or gid the image already uses differently stops the",
-    "# build: deliver users at provisioning in refine, or renumber it on the host",
-    "# and re-scan.",
-];
+/// The line above the `groupadd` lines, emitted once when there is one.
+const GROUP_COMMENT: &str =
+    "# Each group keeps the host's gid, so files owned by number still match.";
+
+/// The line above the copy lines, emitted once when there is one.
+const COPY_COMMENT: &str =
+    "# useradd -G writes only /etc/group, so a base group is copied there first.";
 
 /// The block's first lines: why the image creates these users at all. A
 /// local user the base image already holds is left to the base.
-const DELIVERY_COMMENT: [&str; 4] = [
-    "# Local user delivery is set to Image: each local user the base image lacks",
-    "# is created here too, unless a package in the image creates it. This is",
-    "# for testing, not recommended for production. The kickstart and blueprint",
-    "# fragments create those users at provisioning either way.",
+const DELIVERY_COMMENT: [&str; 3] = [
+    "# Local user delivery is set to Image, which is for testing,",
+    "# not recommended for production. Local users the base and packages lack are",
+    "# created here, and the kickstart and blueprint create them at provisioning.",
 ];
 
 /// The audit report's notice when a preserved password hash goes into the
@@ -1272,11 +1237,9 @@ pub fn preserved_hash_in_image(snap: &InspectionSnapshot) -> bool {
 
 /// The next lines of the block: what happens to these accounts on a host
 /// that changed `/etc/passwd` or `/etc/group` locally.
-const UPDATE_COMMENT: [&str; 4] = [
-    "# Users and groups are written to /etc/passwd and /etc/group at build time.",
-    "# A host that changed either file locally keeps its own copy on update, so",
-    "# a user, group or membership added or changed in a later image does not",
-    "# reach that host.",
+const UPDATE_COMMENT: [&str; 2] = [
+    "# /etc/passwd and /etc/group are machine-local: a host that changed either",
+    "# keeps its own copy on update, so a later image cannot change these users.",
 ];
 
 /// The lines above the home file's `printf`.
@@ -1314,8 +1277,8 @@ pub(crate) struct ContainerfileUserPlan {
     /// either delivery: the users block skips them, and the image has
     /// them all the same.
     package_users: HashSet<String>,
-    /// The subordinate ids and administrators the block sets on the
-    /// accounts it creates, after creating every user.
+    /// The administrators the block sets on the groups it creates,
+    /// after creating every user.
     fixes: LocalFixes,
 }
 
@@ -1376,9 +1339,22 @@ struct PlannedGroup {
     /// `0` when a fleet left no gid to pin it to: the line creates it
     /// with no fixed gid.
     gid: u32,
-    /// Named in some accepted user's `-G`: the line also copies the
-    /// entry into `/etc/group`.
-    in_supplementary: bool,
+    line: GroupLine,
+}
+
+/// What the block writes for one group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupLine {
+    /// The base lacks it: `groupadd`, with the host's gid when there is
+    /// one. A name or gid the image already uses fails the build there.
+    Create,
+    /// The base holds it and an accepted user's `-G` names it: copied
+    /// from `/usr/lib/group` into `/etc/group`, the one file `useradd -G`
+    /// writes, unless it is there already.
+    CopyFromBase,
+    /// The base holds it and only a `-g` names it, which reads
+    /// `/usr/lib/group` too: no line.
+    InBase,
 }
 
 /// How an accepted user's home comes to exist on a deployed host.
@@ -1536,19 +1512,25 @@ impl ContainerfileUserPlan {
                 if !before_packages && package_creates(Namespace::Group, group.as_str()) {
                     continue;
                 }
+                let line = if !base_holds(snap, group, Namespace::Group) {
+                    GroupLine::Create
+                } else if named_in_supplementary.contains(group.as_str()) {
+                    GroupLine::CopyFromBase
+                } else {
+                    GroupLine::InBase
+                };
                 groups.push(PlannedGroup {
                     name: group.clone(),
                     gid: *gid,
-                    in_supplementary: named_in_supplementary.contains(group.as_str()),
+                    line,
                 });
             }
         }
         // A group with a fixed gid first, for the same reason.
         groups.sort_by_key(|g| g.gid == 0);
 
-        let created: Vec<AccountName> = accepted.iter().map(|u| u.name.clone()).collect();
         let group_names: Vec<AccountName> = groups.iter().map(|g| g.name.clone()).collect();
-        let fixes = LocalFixes::of(snap, &created, &group_names);
+        let fixes = LocalFixes::of(snap, &group_names);
 
         Self {
             accepted,
@@ -1595,19 +1577,19 @@ impl ContainerfileUserPlan {
             .map(|u| u.uid)
     }
 
-    /// The gid group `name` is guaranteed to have in the image: a group
-    /// line gives the image that name with that gid or stops the build.
-    /// `None` for any other group, which the image may lack, so a
-    /// tmpfiles.d line must not name it.
+    /// The gid group `name` is guaranteed to have in the image: its
+    /// `groupadd -g` gives the image that name with that gid or fails the
+    /// build. `None` for any other group, which the image may lack or
+    /// hold at the base's gid, so a tmpfiles.d line must not name it.
     pub(crate) fn guaranteed_gid(&self, name: &str) -> Option<u32> {
         self.groups
             .iter()
-            .find(|g| g.name.as_str() == name && g.gid > 0)
+            .find(|g| g.name.as_str() == name && g.gid > 0 && g.line == GroupLine::Create)
             .map(|g| g.gid)
     }
 
-    /// Whether a group line creates or keeps group `name`, with a fixed
-    /// gid or without one.
+    /// Whether the block creates group `name` or keeps the base's, with
+    /// a fixed gid or without one.
     pub(crate) fn creates_group(&self, name: &str) -> bool {
         self.groups.iter().any(|g| g.name.as_str() == name)
     }
@@ -1637,7 +1619,7 @@ impl ContainerfileUserPlan {
                 body.extend(self.step_lines(step, listed));
             }
         }
-        body.extend(self.subid_and_admin_lines());
+        body.extend(self.admin_lines());
         body.extend(self.chpasswd_lines());
         body.extend(self.home_lines());
         body.extend(self.keys_lines());
@@ -1645,23 +1627,23 @@ impl ContainerfileUserPlan {
     }
 
     /// The comments ahead of the first group or `useradd` line: why the
-    /// image creates these users, what an update does to them, and, when
-    /// there is a group line, how a group keeps its gid. Empty when the
-    /// plan creates and refuses no user.
+    /// image creates these users, what an update does to them, and one
+    /// line for each kind of group line there is. Empty when the plan
+    /// creates and refuses no user.
     pub(crate) fn intro_lines(&self) -> Vec<String> {
         if self.accepted.is_empty() && self.refused.is_empty() {
             return Vec::new();
         }
-        let groups: &[&str] = if self.groups.is_empty() {
-            &[]
-        } else {
-            &GROUP_COMMENT
-        };
+        let has = |line| self.groups.iter().any(|g| g.line == line);
+        let groups = has(GroupLine::Create).then_some(GROUP_COMMENT);
+        let copies = has(GroupLine::CopyFromBase).then_some(COPY_COMMENT);
         DELIVERY_COMMENT
             .iter()
             .chain(&UPDATE_COMMENT)
+            .copied()
             .chain(groups)
-            .map(|l| l.to_string())
+            .chain(copies)
+            .map(str::to_string)
             .collect()
     }
 
@@ -1722,17 +1704,14 @@ impl ContainerfileUserPlan {
             })
     }
 
-    /// Each user's subordinate ids and each group's administrators, as
-    /// the host has them, once every user exists.
-    fn subid_and_admin_lines(&self) -> Vec<String> {
+    /// Each group's administrators, as the host has them, once every
+    /// user exists.
+    fn admin_lines(&self) -> Vec<String> {
         let mut body = Vec::new();
-        if self.fixes.is_empty() {
+        if self.fixes.admins.is_empty() {
             return body;
         }
-        body.push(
-            "# Give these accounts the host's subordinate ids and group administrators.".into(),
-        );
-        body.extend(subid_run_lines(&self.fixes.subids));
+        body.push("# Give these groups the host's administrators.".into());
         body.extend(
             self.fixes
                 .admins
@@ -1985,39 +1964,22 @@ fn var_fragment_paths(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> H
         .collect()
 }
 
-/// One group's line: kept when the image has the name with the selected
-/// gid, copied into `/etc/group` when a `-G` needs it there, created
-/// otherwise, and a stopped build with a message when the image uses the
-/// name or the gid differently. A group with no fixed gid is kept under
-/// any gid the image gives the name, and created without `-g` otherwise.
+/// One group's line, if it needs one ([`GroupLine`]).
 fn group_lines(group: &PlannedGroup) -> Vec<String> {
     let name = group.name.as_str();
-    let gid = group.gid;
-    if gid == 0 {
-        let pattern = format!("'^{}:'", name.replace('.', "\\."));
-        return vec![if group.in_supplementary {
-            format!(
-                "RUN grep -q {pattern} /etc/group || getent group {name} >> /etc/group || groupadd {name}"
-            )
-        } else {
-            format!("RUN getent group {name} >/dev/null || groupadd {name}")
-        }];
+    match group.line {
+        GroupLine::Create if group.gid > 0 => vec![format!("RUN groupadd -g {} {name}", group.gid)],
+        GroupLine::Create => vec![format!("RUN groupadd {name}")],
+        GroupLine::CopyFromBase => {
+            // `.` is the only regular-expression character `AccountName`
+            // admits.
+            let pattern = format!("'^{}:'", name.replace('.', "\\."));
+            vec![format!(
+                "RUN grep -q {pattern} /etc/group || grep {pattern} /usr/lib/group >> /etc/group"
+            )]
+        }
+        GroupLine::InBase => Vec::new(),
     }
-    // `.` is the only regular-expression character `AccountName` admits.
-    let pattern = format!("'^{}:[^:]*:{gid}:'", name.replace('.', "\\."));
-    let first = if group.in_supplementary {
-        format!(
-            "RUN grep -q {pattern} /etc/group || getent group {name} | grep {pattern} >> /etc/group || groupadd -g {gid} {name} || \\"
-        )
-    } else {
-        format!("RUN getent group {name} | grep -q {pattern} || groupadd -g {gid} {name} || \\")
-    };
-    vec![
-        first,
-        format!(
-            "    {{ echo 'group {name} (gid {gid}): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }}"
-        ),
-    ]
 }
 
 fn useradd_line(user: &PlannedUser) -> String {
@@ -2236,10 +2198,12 @@ mod tests {
         let lines = render_containerfile_users(&snap, &Default::default());
         let output = lines.join("\n");
 
-        // Every group the user names gets a line with the host's gid.
+        // With no baseline the base holds none of the groups the user
+        // names, so each gets a `groupadd` with the host's gid.
         for (group, gid) in [("alice", 1001), ("wheel", 10), ("docker", 1010)] {
+            let line = format!("RUN groupadd -g {gid} {group}");
             assert!(
-                output.contains(&format!("groupadd -g {gid} {group} ||")),
+                output.lines().any(|l| l == line),
                 "{group}: no group line: {output}"
             );
         }
@@ -2362,28 +2326,36 @@ mod tests {
 
     /// Rows: (host home, whether the `/var` fragment has a rule for it,
     /// expected rule).
-    /// A group a fleet left with no gid to pin it to: kept under any gid
-    /// the image gives the name, created with no `-g` otherwise, and
-    /// copied into `/etc/group` first when a `-G` names it.
+    /// One line per kind: `groupadd` with the host's gid, or without one
+    /// where a fleet left none; the base's entry copied into `/etc/group`
+    /// for a `-G`; nothing for a base group only a `-g` names.
     #[test]
-    fn group_lines_without_a_fixed_gid() {
-        let group = |in_supplementary| PlannedGroup {
+    fn group_line_per_kind() {
+        let group = |gid, line| PlannedGroup {
             name: AccountName::parse("app.svc").expect("a name"),
-            gid: 0,
-            in_supplementary,
+            gid,
+            line,
         };
-        assert_eq!(
-            group_lines(&group(false)),
-            vec!["RUN getent group app.svc >/dev/null || groupadd app.svc".to_string()]
-        );
-        assert_eq!(
-            group_lines(&group(true)),
-            vec![
-                "RUN grep -q '^app\\.svc:' /etc/group || getent group app.svc >> /etc/group \
-                 || groupadd app.svc"
-                    .to_string()
-            ]
-        );
+        let cases = [
+            (
+                1050,
+                GroupLine::Create,
+                vec!["RUN groupadd -g 1050 app.svc"],
+            ),
+            (0, GroupLine::Create, vec!["RUN groupadd app.svc"]),
+            (
+                1050,
+                GroupLine::CopyFromBase,
+                vec![
+                    "RUN grep -q '^app\\.svc:' /etc/group \
+                     || grep '^app\\.svc:' /usr/lib/group >> /etc/group",
+                ],
+            ),
+            (1050, GroupLine::InBase, vec![]),
+        ];
+        for (gid, line, expected) in cases {
+            assert_eq!(group_lines(&group(gid, line)), expected, "{gid} {line:?}");
+        }
     }
 
     #[test]
@@ -2459,8 +2431,7 @@ mod tests {
                     || l.contains("RUN id")
                     || l.contains("-g0")
                     || l.contains("-omallory")
-                    // The group lines' own pattern is the only `*`.
-                    || l.replace("[^:]*", "").contains('*')),
+                    || l.contains('*')),
                 "{what}: a hostile field reached a command: {active:#?}"
             );
             assert!(

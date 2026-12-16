@@ -334,7 +334,6 @@ fn account_change_variant(c: &AccountChange) -> (&'static str, &'static [&'stati
             ShellCarried,
             HomeCarried,
             GroupsCarried,
-            SubidsAtProvisioning,
             SubidsInImage,
             AdministratorsAtProvisioning,
             AdministratorsInImage,
@@ -395,9 +394,6 @@ fn account_change_examples() -> Vec<AccountChange> {
         AccountChange::GroupsCarried {
             name: name("apache"),
             groups: hosts(&["wheel", "adm"]),
-        },
-        AccountChange::SubidsAtProvisioning {
-            name: name("alice"),
         },
         AccountChange::SubidsInImage {
             name: name("alice"),

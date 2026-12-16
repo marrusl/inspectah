@@ -159,10 +159,8 @@ pub enum AccountChange {
         name: AccountName,
         groups: Vec<String>,
     },
-    /// The kickstart fragment gives a local user the host's subordinate
-    /// ids after the installer creates it; the blueprint cannot.
-    SubidsAtProvisioning { name: AccountName },
-    /// The Containerfile gives a local user the host's subordinate ids.
+    /// The Containerfile gives an account it declares the host's
+    /// subordinate ids.
     SubidsInImage { name: AccountName },
     /// The kickstart fragment sets a local group's administrators; the
     /// blueprint cannot.
@@ -223,7 +221,8 @@ pub enum AccountChange {
     /// `/etc/group`: only the `/etc/group` list is carried.
     GshadowMembersNotCarried { group: AccountName },
     /// The host gives the account subordinate id ranges, and the export
-    /// does not create it, so they are not carried.
+    /// does not carry them: a local user it creates gets the ranges
+    /// `useradd` assigns.
     SubidsNotCarried { name: String },
     /// The scan read no base image, so nothing says which system accounts
     /// the image already has.

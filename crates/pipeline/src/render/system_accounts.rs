@@ -554,10 +554,10 @@ fn refused_fixme(name: &AccountName, field: LoginField) -> String {
 }
 
 /// Every account change of `snap` the audit report lists, carried or
-/// not: the system accounts' first, then the local users' subordinate
-/// ids and the local groups' administrators and passwords, then each
-/// account with subordinate ids the export does not create. `uploads`
-/// are the uploads the export proved.
+/// not: the system accounts' first, then the local groups'
+/// administrators and passwords, then each account whose subordinate ids
+/// the export does not carry. `uploads` are the uploads the export
+/// proved.
 pub fn account_changes(
     snap: &InspectionSnapshot,
     uploads: &inspectah_core::types::verified_upload::VerifiedUploads,
@@ -573,9 +573,9 @@ pub fn account_changes(
 
 /// A [`AccountChange::SubidsNotCarried`] for each name the host's
 /// `/etc/subuid` or `/etc/subgid` lists that `changes` neither carries
-/// nor refuses: an account the base or a package creates, one the export
-/// does not create, or a name no account has. A fleet's are not
-/// compared.
+/// nor refuses: a local user, which gets what `useradd` assigns, an
+/// account the base or a package creates, one the export does not
+/// create, or a name no account has. A fleet's are not compared.
 fn subids_not_carried(snap: &InspectionSnapshot, changes: &[AccountChange]) -> Vec<AccountChange> {
     let Some(ug) = &snap.users_groups else {
         return Vec::new();
@@ -587,7 +587,6 @@ fn subids_not_carried(snap: &InspectionSnapshot, changes: &[AccountChange]) -> V
         .iter()
         .filter_map(|change| match change {
             AccountChange::SubidsInImage { name }
-            | AccountChange::SubidsAtProvisioning { name }
             | AccountChange::ValueRefused {
                 name,
                 field: AccountField::SubordinateIds,

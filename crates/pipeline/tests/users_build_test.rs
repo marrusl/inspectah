@@ -1,10 +1,10 @@
-//! B1: the users block builds on a real bootc base, and stops where the
-//! base or a package already uses a group differently.
+//! B1: the users block builds on a real bootc base, and fails where a
+//! group it creates has a name or gid the image already uses.
 //!
 //! The unit tests in `users_render_test` prove the text of every line.
-//! Only a real build proves that `getent`, `grep` and `groupadd` behave as
-//! the group lines assume against the base's `/etc/group` and
-//! `/usr/lib/group` and against groups a package creates, that `useradd
+//! Only a real build proves that `grep` and `groupadd` behave as the group
+//! lines assume against the base's `/etc/group` and `/usr/lib/group` and
+//! against groups a package creates, that `useradd
 //! -M` succeeds, that `bootc container lint` passes, and that the
 //! tmpfiles lines resolve. Every case here does that, so every case is
 //! `#[ignore]`d and needs a Linux host with podman.
@@ -37,7 +37,8 @@
 //! - `--test-threads=1` is not required, but keeps the podman logs of
 //!   concurrent builds from interleaving.
 //!
-//! Each case renders a collector-built snapshot with `render_all`, takes
+//! Each case gives its collector-built snapshot the base's groups as its
+//! baseline, as a scan records them, renders it with `render_all`, takes
 //! the Containerfile's users section (and, where the case says so, its
 //! `/var` section), and builds it between `FROM <base>` (plus any earlier
 //! `RUN` the case names) and `RUN bootc container lint`, using the render
@@ -53,7 +54,9 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::users::LocalUserDelivery;
 
-use crate::users_render_test::{collect_storage, collect_users, spec_host, useradd, with_var_lib};
+use crate::users_render_test::{
+    collect_storage, collect_users, spec_host, useradd, with_base_groups, with_var_lib,
+};
 
 /// The environment variable naming the base image every case builds from.
 const BASE_ENV: &str = "INSPECTAH_BUILD_TEST_BASE";
@@ -68,9 +71,6 @@ const INSTALL_HTTPD: &str = "RUN dnf -y install httpd";
 /// The users tmpfiles file and the `/var` fragment, as installed.
 const USERS_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-users.conf";
 const VAR_CONF: &str = "/usr/lib/tmpfiles.d/migrated-var.conf";
-
-/// What a group line prints when it stops the build.
-const STOP_MESSAGE: &str = "the image already uses the name or the gid differently";
 
 /// Offset that turns a gid the image uses into one it does not.
 const GID_OFFSET: u32 = 1000;
@@ -121,6 +121,24 @@ fn gid_in(image: &str, setup: &str, group: &str) -> u32 {
         .nth(2)
         .and_then(|g| g.parse().ok())
         .unwrap_or_else(|| panic!("no gid in `{}`", entry.trim()))
+}
+
+/// Every group the base lists, with its gid, as baseline extraction
+/// reads them.
+fn base_groups() -> Vec<(String, u32)> {
+    let out = podman(&["run", "--rm", &base(), "getent", "group"]);
+    assert!(
+        out.status.success(),
+        "reading the base's groups failed:\n{}",
+        text(&out)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split(':').collect();
+            Some((fields.first()?.to_string(), fields.get(2)?.parse().ok()?))
+        })
+        .collect()
 }
 
 /// The gid the base gives `group`.
@@ -182,8 +200,11 @@ struct Build {
 /// Render `snap` and build its users section (and its `/var` section when
 /// `with_var`) on the base, after the `earlier` lines.
 fn build(case: &str, snap: &InspectionSnapshot, earlier: &[&str], with_var: bool) -> Build {
+    let groups = base_groups();
+    let groups: Vec<(&str, u32)> = groups.iter().map(|(n, g)| (n.as_str(), *g)).collect();
+    let snap = with_base_groups(snap.clone(), &groups);
     let dir = tempfile::tempdir().expect("tempdir");
-    inspectah_pipeline::render::render_all(snap, &RenderContext { target: None }, dir.path())
+    inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
         .expect("render");
     let rendered = std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
 
@@ -230,17 +251,17 @@ fn built(build: Build) -> Image {
     }
 }
 
-/// The build must stop at the line for `group` with `gid`.
+/// The build must stop at the `groupadd` for `group` with `gid`.
 fn stopped_at(build: Build, group: &str, gid: u32) {
     assert!(
         build.image.is_none(),
         "the build succeeded; it must stop at group {group}:\n{}",
         build.log
     );
-    let message = format!("group {group} (gid {gid}): {STOP_MESSAGE}");
+    let step = format!("RUN groupadd -g {gid} {group}");
     assert!(
-        build.log.contains(&message),
-        "the build failed without `{message}`:\n{}",
+        build.log.contains(&step) && build.log.contains("groupadd: "),
+        "the build failed without groupadd's error at `{step}`:\n{}",
         build.log
     );
 }
@@ -391,26 +412,24 @@ fn b1_missing_name_occupied_gid() {
     );
 }
 
-/// A host group the image has by name with another gid: in the base's
-/// `/etc/group` (`kvm`), only in its `/usr/lib/group` (`users`), or
-/// created by a package (`apache`).
+/// A host group the image has by name with another gid. One the base
+/// holds, in its `/etc/group` (`kvm`) or only in its `/usr/lib/group`
+/// (`users`), gets no line: the user joins the base's group at the base's
+/// gid. One a package creates (`apache`) is created and stops the build.
 #[test]
 #[ignore = "needs podman and INSPECTAH_BUILD_TEST_BASE; see the module docs"]
 fn b1_same_name_different_gid() {
-    let kvm = base_gid("kvm") + GID_OFFSET;
-    stopped_at(
-        build("kvm", &host_with_group("kvm", kvm), &[], false),
-        "kvm",
-        kvm,
-    );
-
-    // The spec's case: the host's `users` at 1100, not the base's 100.
-    let users = base_gid("users") + GID_OFFSET;
-    stopped_at(
-        build("users", &host_with_group("users", users), &[], false),
-        "users",
-        users,
-    );
+    for group in ["kvm", "users"] {
+        let base = base_gid(group);
+        let snap = host_with_group(group, base + GID_OFFSET);
+        let image = built(build(group, &snap, &[], false));
+        let gid = image.stdout("id -g hostuser");
+        assert_eq!(
+            gid.trim(),
+            base.to_string(),
+            "{group}: hostuser's primary gid"
+        );
+    }
 
     let apache = apache_gid() + GID_OFFSET;
     stopped_at(

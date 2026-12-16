@@ -630,10 +630,6 @@
     "label": "Group membership carried",
     "sentence": "The Containerfile adds {name} to {groups}, as the host has it."
   },
-  "subids_at_provisioning": {
-    "label": "Subordinate ids carried at provisioning",
-    "sentence": "The kickstart fragment gives {name} the host's subordinate user and group ids after the installer creates it. A blueprint cannot set them."
-  },
   "subids_in_image": {
     "label": "Subordinate ids carried",
     "sentence": "The Containerfile gives {name} the host's subordinate user and group ids."
@@ -722,7 +718,7 @@
   },
   "subids_not_carried": {
     "label": "Subordinate ids not carried",
-    "sentence": "The host gives {name} subordinate user or group ids. The export does not create that account, so they are not carried."
+    "sentence": "The host gives {name} subordinate user or group ids, which the export does not carry. A local user it creates gets the ranges useradd assigns."
   },
   "fleet_accounts_not_compared": {
     "label": "System accounts not compared",
