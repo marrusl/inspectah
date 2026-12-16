@@ -6941,6 +6941,43 @@ mod one_baseline_input {
         }
     }
 
+    /// When the hosts were scanned against different targets, the
+    /// conflict warning names the target the fleet takes: the override
+    /// when one is given, not the most common reference.
+    #[test]
+    fn the_conflict_warning_names_the_override() {
+        use inspectah_core::aggregate::validate::AggregateWarning;
+        let hosts = vec![
+            host(
+                "a",
+                TARGET,
+                Some(("2026-12-01T10:00:00Z", "sha256:a", "10.2")),
+            ),
+            host(
+                "b",
+                TARGET,
+                Some(("2026-12-01T10:00:00Z", "sha256:b", "10.2")),
+            ),
+            host(
+                "c",
+                OTHER_TARGET,
+                Some(("2026-12-05T10:00:00Z", "sha256:c", "10.2")),
+            ),
+        ];
+        for (given, selected) in [(None, TARGET), (Some(OTHER_TARGET), OTHER_TARGET)] {
+            let (_, warnings) =
+                merge_snapshots(hosts.clone(), None, given).expect("the hosts merge");
+            let named: Vec<&str> = warnings
+                .iter()
+                .filter_map(|w| match w {
+                    AggregateWarning::BaselineConflict { selected, .. } => Some(selected.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(named, vec![selected], "{given:?}");
+        }
+    }
+
     #[test]
     fn host_records_keep_each_base() {
         let (facts, _) = merge_snapshots(older_first(), None, None).expect("the hosts merge");

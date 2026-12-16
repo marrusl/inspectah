@@ -3,7 +3,9 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
-use inspectah_core::types::aggregate::{AggregateSnapshotMeta, HostBaseline, VariantSelection};
+use inspectah_core::types::aggregate::{
+    AggregateSnapshotMeta, HostBaseline, TargetAgreement, VariantSelection,
+};
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::config::ConfigFileKind;
 use inspectah_core::types::selinux::{FcontextSource, HostSelinuxMode, SelinuxMode};
@@ -234,11 +236,11 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
         lines.push(format!("- **Host count:** {}", meta.host_count));
         lines.push(format!(
             "- **Aggregate baseline:** {}",
-            if meta.baseline_provisional {
-                "Provisional (multiple target images detected)"
-            } else {
-                "Unanimous (all hosts match)"
-            }
+            TargetAgreement::of(
+                meta.baseline_provisional,
+                snap.target_image.as_ref().map(|t| &t.strategy)
+            )
+            .audit_label()
         ));
 
         if !meta.hostnames.is_empty() {
@@ -2603,6 +2605,54 @@ mod tests {
         assert!(report.contains("| config | 3 |"));
         assert!(report.contains("| rpm | 3 |"));
         assert!(report.contains("| units | 2 |"));
+    }
+
+    /// The aggregate baseline line says how the target was chosen: an
+    /// operator's choice never reads as the hosts agreeing.
+    #[test]
+    fn the_aggregate_baseline_line_says_how_the_target_was_chosen() {
+        use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
+        use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+        let cases = [
+            (
+                false,
+                ResolutionStrategy::OsRelease,
+                "Unanimous (all hosts match)",
+            ),
+            (
+                true,
+                ResolutionStrategy::OsRelease,
+                "Provisional (multiple target images detected)",
+            ),
+            (
+                false,
+                ResolutionStrategy::CliOverride,
+                "Chosen by the operator (--target-image or --base-image)",
+            ),
+        ];
+        for (provisional, strategy, expected) in cases {
+            let snap = InspectionSnapshot {
+                target_image: Some(TargetImageIdentity {
+                    image_ref: "registry.redhat.io/rhel9/rhel-bootc:latest".into(),
+                    strategy: strategy.clone(),
+                }),
+                aggregate_meta: Some(AggregateSnapshotMeta {
+                    label: "fleet".into(),
+                    host_count: 2,
+                    hostnames: vec!["a".into(), "b".into()],
+                    merged_at: "2026-12-16T00:00:00Z".into(),
+                    baseline_provisional: provisional,
+                    section_host_counts: Default::default(),
+                    hosts: Vec::new(),
+                }),
+                ..Default::default()
+            };
+            let report = render_audit(&snap, &Default::default());
+            assert!(
+                report.contains(&format!("- **Aggregate baseline:** {expected}\n")),
+                "{strategy:?}, provisional {provisional}:\n{report}"
+            );
+        }
     }
 
     #[test]

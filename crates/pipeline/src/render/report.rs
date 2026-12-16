@@ -1294,11 +1294,17 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                 .collect()
         })
         .unwrap_or_default();
-    let aggregate_baseline_provisional = snap
+    let aggregate_target_agreement = snap
         .aggregate_meta
         .as_ref()
-        .map(|f| f.baseline_provisional)
-        .unwrap_or(false);
+        .map(|f| {
+            inspectah_core::types::aggregate::TargetAgreement::of(
+                f.baseline_provisional,
+                snap.target_image.as_ref().map(|t| &t.strategy),
+            )
+            .word()
+        })
+        .unwrap_or_default();
     let aggregate_leaf_authority_hosts = snap
         .rpm
         .as_ref()
@@ -1399,7 +1405,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         aggregate_label,
         aggregate_host_count,
         aggregate_hostnames => Value::from(aggregate_hostnames),
-        aggregate_baseline_provisional,
+        aggregate_target_agreement,
         aggregate_leaf_authority_hosts,
         aggregate_leaf_total_hosts,
         aggregate_leaf_partial,
@@ -3657,6 +3663,39 @@ mod tests {
         assert!(
             html.contains("provisional"),
             "must show provisional when baseline_provisional is true"
+        );
+    }
+
+    /// A target the operator chose reads as chosen, not as the hosts
+    /// agreeing.
+    #[test]
+    fn test_report_aggregate_summary_chosen_baseline() {
+        use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
+        use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+        use std::collections::BTreeMap;
+
+        let mut snap = test_snapshot();
+        snap.target_image = Some(TargetImageIdentity {
+            image_ref: "registry.redhat.io/rhel9/rhel-bootc:latest".into(),
+            strategy: ResolutionStrategy::CliOverride,
+        });
+        snap.aggregate_meta = Some(AggregateSnapshotMeta {
+            label: "chosen-aggregate".into(),
+            host_count: 2,
+            hostnames: vec!["a".into(), "b".into()],
+            merged_at: "2026-06-01T12:00:00Z".into(),
+            baseline_provisional: false,
+            section_host_counts: BTreeMap::new(),
+            hosts: Vec::new(),
+        });
+        let html = render_report(&snap, &RenderContext { target: None });
+        assert!(
+            html.contains("<dd>chosen by the operator</dd>"),
+            "must show chosen when the operator chose the target"
+        );
+        assert!(
+            !html.contains("unanimous"),
+            "a chosen target is not unanimous"
         );
     }
 

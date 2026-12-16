@@ -6,7 +6,7 @@
     <dt>Host Count</dt>
     <dd>{{ aggregate_host_count }}</dd>
     <dt>Baseline Status</dt>
-    <dd>{% if aggregate_baseline_provisional %}provisional{% else %}unanimous{% endif %}</dd>
+    <dd>{{ aggregate_target_agreement }}</dd>
     {% if aggregate_leaf_partial %}
     <dt>Leaf Classification</dt>
     <dd>{{ aggregate_leaf_authority_hosts }}/{{ aggregate_leaf_total_hosts }} hosts</dd>

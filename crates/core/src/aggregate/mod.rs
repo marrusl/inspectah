@@ -139,6 +139,15 @@ pub fn merge_snapshots_with(
     if !validation.errors.is_empty() {
         return Err(validation.errors);
     }
+    // Validation names the most common target; the fleet takes the
+    // override when one is given.
+    if let Some(target) = &target_image_override {
+        for warning in &mut validation.warnings {
+            if let AggregateWarning::BaselineConflict { selected, .. } = warning {
+                selected.clone_from(target);
+            }
+        }
+    }
 
     let total = snapshots.len();
 

@@ -314,10 +314,100 @@ pub struct RepoSourceEntry {
     pub host_count: usize,
 }
 
+/// How a fleet's target was chosen, derived from the aggregate snapshot
+/// for display: the snapshot records `baseline_provisional` and the
+/// target's strategy, not this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetAgreement {
+    /// Every host that records a target was scanned against this one.
+    Unanimous,
+    /// The hosts were scanned against several targets, and the fleet took
+    /// the most common.
+    Provisional,
+    /// The operator chose it. `CliOverride` is the strategy both the
+    /// aggregate's `--target-image` and a scan's `--base-image` record, so
+    /// a fleet scanned with `--base-image` reads as chosen too.
+    Chosen,
+}
+
+impl TargetAgreement {
+    /// The agreement of a fleet whose meta records `provisional` and
+    /// whose target was resolved by `strategy`.
+    pub fn of(provisional: bool, strategy: Option<&crate::baseline::ResolutionStrategy>) -> Self {
+        if strategy == Some(&crate::baseline::ResolutionStrategy::CliOverride) {
+            Self::Chosen
+        } else if provisional {
+            Self::Provisional
+        } else {
+            Self::Unanimous
+        }
+    }
+
+    /// The audit report's wording.
+    pub fn audit_label(self) -> &'static str {
+        match self {
+            Self::Unanimous => "Unanimous (all hosts match)",
+            Self::Provisional => "Provisional (multiple target images detected)",
+            Self::Chosen => "Chosen by the operator (--target-image or --base-image)",
+        }
+    }
+
+    /// The short form the HTML report and the aggregate command print.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Unanimous => "unanimous",
+            Self::Provisional => "provisional",
+            Self::Chosen => "chosen by the operator",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    /// How a fleet's target was chosen: the operator's choice first, then
+    /// whether the hosts agreed.
+    #[test]
+    fn target_agreement_table() {
+        use crate::baseline::ResolutionStrategy;
+        let cases = [
+            (
+                false,
+                ResolutionStrategy::OsRelease,
+                TargetAgreement::Unanimous,
+            ),
+            (
+                false,
+                ResolutionStrategy::BootcStatus,
+                TargetAgreement::Unanimous,
+            ),
+            (
+                true,
+                ResolutionStrategy::OsRelease,
+                TargetAgreement::Provisional,
+            ),
+            (
+                false,
+                ResolutionStrategy::CliOverride,
+                TargetAgreement::Chosen,
+            ),
+            (
+                true,
+                ResolutionStrategy::CliOverride,
+                TargetAgreement::Chosen,
+            ),
+        ];
+        for (provisional, strategy, expected) in cases {
+            assert_eq!(
+                TargetAgreement::of(provisional, Some(&strategy)),
+                expected,
+                "{strategy:?}, provisional {provisional}"
+            );
+        }
+        assert_eq!(TargetAgreement::of(false, None), TargetAgreement::Unanimous);
+    }
 
     #[test]
     fn test_aggregate_prevalence_roundtrip() {

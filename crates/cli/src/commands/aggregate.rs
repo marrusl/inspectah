@@ -11,6 +11,7 @@ use inspectah_core::aggregate::validate::{
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
+use inspectah_core::types::aggregate::TargetAgreement;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::archive::{ArchiveError, ArchiveLimits};
@@ -272,14 +273,15 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
 
     // Report baseline provenance
     if let Some(target_image) = &merged.target_image {
-        let provenance = if let Some(meta) = aggregate_meta
-            && meta.baseline_provisional
-        {
-            "provisional"
-        } else {
-            "unanimous"
-        };
-        eprintln!("Baseline ({}): {}", provenance, target_image.image_ref);
+        let provenance = TargetAgreement::of(
+            aggregate_meta.is_some_and(|meta| meta.baseline_provisional),
+            Some(&target_image.strategy),
+        );
+        eprintln!(
+            "Baseline ({}): {}",
+            provenance.word(),
+            target_image.image_ref
+        );
     }
 
     eprintln!("Merged: {pkg_count} packages, {config_count} config files, {svc_count} services");
