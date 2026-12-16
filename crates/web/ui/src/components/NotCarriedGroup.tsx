@@ -29,6 +29,69 @@ export function notCarriedRowKey(row: NotCarriedRow): string {
   return `${row.item_id.key.name}.${row.item_id.key.arch}`;
 }
 
+const ROW_TESTID_PREFIX = "not-carried-row-";
+const REST_TESTID = "not-carried-rest";
+
+/** The row keys of the named list and of the rest, in display order. */
+function listKeys(rows: NotCarriedRow[]): string[][] {
+  return [
+    rows.filter((r) => r.notable).map(notCarriedRowKey),
+    rows.filter((r) => !r.notable).map(notCarriedRowKey),
+  ];
+}
+
+/**
+ * The Include button of each row on the page under `section`, by row key,
+ * matched by test id as a string rather than a selector built from a name.
+ */
+function includeButtons(section: HTMLElement | null): Map<string, HTMLElement> {
+  const buttons = new Map<string, HTMLElement>();
+  if (!section) return buttons;
+  for (const li of section.querySelectorAll<HTMLElement>("li[data-testid]")) {
+    const id = li.getAttribute("data-testid") ?? "";
+    const button = li.querySelector<HTMLElement>("button");
+    if (id.startsWith(ROW_TESTID_PREFIX) && button) {
+      buttons.set(id.slice(ROW_TESTID_PREFIX.length), button);
+    }
+  }
+  return buttons;
+}
+
+/**
+ * Where focus goes when the row `key` has left, its Include button with it:
+ * the next surviving Include in the row's list, else the previous one, else
+ * the rest toggle, else the group toggle, else the section heading when the
+ * group is gone. `lists` are the lists as they were before the row left.
+ */
+function focusAfterRowLeft(
+  key: string,
+  lists: string[][],
+  section: HTMLElement | null,
+  container: HTMLElement | null,
+): void {
+  if (section) {
+    const includes = includeButtons(section);
+    const list = lists.find((l) => l.includes(key)) ?? [];
+    const at = list.indexOf(key);
+    const order = [...list.slice(at + 1), ...list.slice(0, at).reverse()];
+    const neighbour = order.map((k) => includes.get(k)).find(Boolean);
+    const toggle =
+      section.querySelector<HTMLElement>(`[data-testid="${REST_TESTID}"] button`) ??
+      section.querySelector<HTMLElement>("button");
+    const target = neighbour ?? toggle;
+    if (target) {
+      target.focus();
+      return;
+    }
+  }
+  // The group is gone: the section heading, made focusable the way App's
+  // last-resort heading focus does it.
+  const heading = container?.querySelector<HTMLElement>("h2");
+  if (!heading) return;
+  if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+  heading.focus();
+}
+
 /**
  * The count line for the rows that are not notable, in the words of the
  * Containerfile's count line: "other" only when some rows are named above it.
@@ -60,6 +123,54 @@ export function NotCarriedGroup({
   const [expanded, setExpanded] = useState(false);
   const [restExpanded, setRestExpanded] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
+  // The row whose Include was pressed, while its request runs and until the
+  // view after it arrives; the element around the group, which holds the
+  // heading once the group is gone; and whether the request is in flight.
+  const includedRef = useRef<{
+    key: string;
+    container: HTMLElement | null;
+    inFlight: boolean;
+  } | null>(null);
+  const listsRef = useRef<string[][]>([]);
+
+  // The browser drops focus to the body when the pending Include is
+  // disabled. When that request settles, give focus back to the Include:
+  // on failure the row stays and focus is where it was; on success the row
+  // leaves at the refetch and the effect below moves focus on. As in
+  // MachineStateGroup, only if nothing else has taken focus meanwhile.
+  useEffect(() => {
+    const included = includedRef.current;
+    if (!included) return;
+    if (pendingKeys.has(included.key)) {
+      included.inFlight = true;
+      return;
+    }
+    if (!included.inFlight) return;
+    included.inFlight = false;
+    if (document.activeElement !== document.body) return;
+    const button = includeButtons(sectionRef.current).get(included.key);
+    if (button && !button.hasAttribute("disabled")) button.focus();
+  }, [pendingKeys]);
+
+  // An included row leaves the list when the view refetches, taking its
+  // focused Include button with it. Move focus on, but only if it fell to
+  // the body: a user who moved on keeps their place. A row still listed
+  // once its request has settled was not included, so stop tracking it.
+  useEffect(() => {
+    const before = listsRef.current;
+    listsRef.current = listKeys(rows);
+    const included = includedRef.current;
+    if (!included) return;
+    if (rows.some((r) => notCarriedRowKey(r) === included.key)) {
+      if (!pendingKeys.has(included.key)) includedRef.current = null;
+      return;
+    }
+    includedRef.current = null;
+    if (document.activeElement !== document.body) return;
+    focusAfterRowLeft(included.key, before, sectionRef.current, included.container);
+    // `pendingKeys` is read, not watched: only a new list can drop the row.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows]);
 
   useEffect(() => {
     if (!reveal) return;
@@ -139,7 +250,14 @@ export function NotCarriedGroup({
           size="sm"
           aria-label={`Include ${row.display_name}`}
           isDisabled={isPending || pendingKeys.has(key)}
-          onClick={() => onInclude(row)}
+          onClick={() => {
+            includedRef.current = {
+              key,
+              container: sectionRef.current?.parentElement ?? null,
+              inFlight: false,
+            };
+            onInclude(row);
+          }}
         >
           Include
         </Button>
@@ -184,7 +302,7 @@ export function NotCarriedGroup({
         {rest.length > 0 && (
           <ExpandableSection
             className="inspectah-not-carried__rest"
-            data-testid="not-carried-rest"
+            data-testid={REST_TESTID}
             toggleText={restLine(rest.length, notable.length > 0)}
             isExpanded={restExpanded}
             onToggle={(_e, isExpanded) => setRestExpanded(isExpanded)}

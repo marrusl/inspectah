@@ -298,4 +298,131 @@ describe("NotCarriedGroup", () => {
     await waitFor(() => expect(toggle).toHaveFocus());
     expect(scroll).toHaveBeenCalledTimes(1);
   });
+
+  // Including a package takes its row off the list once the view refetches,
+  // so the focused Include button leaves the page; focus must not fall to
+  // the body. The real order: the request is pending, it settles, then the
+  // refetched view drops the row.
+  describe("focus after Include removes its row", () => {
+    const notable = row("firewalld", "noarch", ["firewalld.service"]);
+    const rest = ["python3-firewall", "atop", "zsh"].map((n) =>
+      row(n, "noarch", []),
+    );
+
+    function page(rows: NotCarriedRow[], pending: string[] = []) {
+      return (
+        <div>
+          <h2>Packages</h2>
+          <NotCarriedGroup
+            rows={rows}
+            onInclude={() => {}}
+            pendingKeys={new Set(pending)}
+          />
+        </div>
+      );
+    }
+
+    /**
+     * Presses Include on `name` from the keyboard, then plays the request
+     * out: pending, settled, and the view `after` (unchanged on failure).
+     */
+    async function includeByKeyboard(
+      rows: NotCarriedRow[],
+      name: string,
+      after: NotCarriedRow[],
+    ) {
+      const user = userEvent.setup();
+      const { rerender } = render(page(rows));
+      await user.click(screen.getByRole("button", { name: /not carried/i }));
+      const restToggle = screen.queryByRole("button", { name: REST_LINE });
+      if (restToggle) await user.click(restToggle);
+      const button = screen.getByRole("button", { name: `Include ${name}` });
+      button.focus();
+      await user.keyboard("{Enter}");
+      const key = `${name}.noarch`;
+      // Chromium drops focus to the body when the focused button is
+      // disabled for the pending request; jsdom does not, so do it here
+      // (jsdom's blur() ignores a button already disabled).
+      button.blur();
+      rerender(page(rows, [key]));
+      rerender(page(rows));
+      rerender(page(after));
+      return { rerender };
+    }
+
+    it("moves to the next Include in the list when a middle row leaves", async () => {
+      const rows = [notable, ...rest];
+      await includeByKeyboard(rows, "atop", rows.filter((r) => r !== rest[1]));
+      expect(
+        screen.getByRole("button", { name: "Include zsh" }),
+      ).toHaveFocus();
+    });
+
+    it("moves to the previous Include when the last row of its list leaves", async () => {
+      const rows = [notable, ...rest];
+      await includeByKeyboard(rows, "zsh", rows.filter((r) => r !== rest[2]));
+      expect(
+        screen.getByRole("button", { name: "Include atop" }),
+      ).toHaveFocus();
+    });
+
+    it("moves to the group toggle when the last rest row takes its disclosure", async () => {
+      await includeByKeyboard([notable, rest[1]], "atop", [notable]);
+      expect(screen.queryByRole("button", { name: REST_LINE })).toBeNull();
+      expect(
+        screen.getByRole("button", { name: /not carried/i }),
+      ).toHaveFocus();
+    });
+
+    it("moves to the rest toggle when the last notable row leaves", async () => {
+      await includeByKeyboard([notable, rest[1]], "firewalld", [rest[1]]);
+      expect(
+        screen.getByRole("button", { name: REST_LINE }),
+      ).toHaveFocus();
+    });
+
+    it("moves to the section heading when the last row overall leaves", async () => {
+      await includeByKeyboard([rest[1]], "atop", []);
+      expect(screen.queryByTestId("not-carried-group")).toBeNull();
+      expect(
+        screen.getByRole("heading", { name: "Packages" }),
+      ).toHaveFocus();
+    });
+
+    it("keeps focus on Include when the request fails and the row stays", async () => {
+      const rows = [notable, ...rest];
+      await includeByKeyboard(rows, "atop", rows);
+      const button = screen.getByRole("button", { name: "Include atop" });
+      expect(button).toBeEnabled();
+      expect(button).toHaveFocus();
+    });
+
+    it("leaves a failed row's Include alone when another request settles", async () => {
+      const rows = [notable, ...rest];
+      const { rerender } = await includeByKeyboard(rows, "atop", rows);
+      // Elsewhere in the view, a package switch is disabled for its own
+      // request and drops focus to the body.
+      screen.getByRole("button", { name: "Include atop" }).blur();
+      rerender(page(rows, ["other.x86_64"]));
+      rerender(page(rows));
+      expect(document.body).toHaveFocus();
+    });
+
+    it("does not take focus back from a control the user moved to", async () => {
+      const rows = [notable, ...rest];
+      const user = userEvent.setup();
+      const { rerender } = render(page(rows));
+      await user.click(screen.getByRole("button", { name: /not carried/i }));
+      await user.click(screen.getByRole("button", { name: REST_LINE }));
+      await user.click(screen.getByRole("button", { name: "Include atop" }));
+      const elsewhere = screen.getByRole("button", { name: "Include zsh" });
+      elsewhere.focus();
+      rerender(page(rows.filter((r) => r !== rest[1])));
+      expect(elsewhere).toHaveFocus();
+      // The tracked row is gone, so a later removal moves nothing either.
+      expect(
+        screen.getByRole("button", { name: "Include python3-firewall" }),
+      ).not.toHaveFocus();
+    });
+  });
 });

@@ -184,6 +184,26 @@ test.describe("Not carried", () => {
     ).toBeChecked();
   });
 
+  test("Include from the keyboard keeps focus in the list when its row leaves", async ({
+    page,
+  }) => {
+    const group = page.getByTestId("not-carried-group");
+    const toggle = group.getByRole("button", { name: /not carried \(3\)/i });
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    const include = group.getByRole("button", { name: "Include firewalld" });
+    await include.focus();
+    await page.keyboard.press("Enter");
+
+    await expect(
+      group.getByTestId("not-carried-row-firewalld.noarch"),
+    ).toHaveCount(0);
+    // firewalld was the last named row, so focus goes back to cronie's.
+    await expect(
+      group.getByRole("button", { name: "Include cronie" }),
+    ).toBeFocused();
+  });
+
   async function exportWith(
     page: import("@playwright/test").Page,
     header: unknown[],
