@@ -38,6 +38,27 @@ pub enum AggregateValidationError {
     OsMajorVersionMismatch {
         versions: Vec<String>,
     },
+    /// A refusal of the inputs that has display text in the catalog.
+    Inputs(InputRefusal),
+}
+
+/// A refusal of a fleet's inputs that the catalog words: tagged `kind`
+/// with its wire name, its fields typed. Each stops the merge.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InputRefusal {
+    /// Inputs that record no base image or no target. inspectah compares
+    /// every host with its target, so a fleet holding one has no base
+    /// facts for it. `hosts` are their labels, sorted.
+    InputWithoutBaseline { hosts: Vec<String> },
+    /// The `--target-image` override, normalized, is not a reference any
+    /// input was scanned against, so the fleet has no base facts for it.
+    /// `scanned` is every distinct reference the inputs were scanned
+    /// against, sorted.
+    TargetImageNotScanned {
+        target_image: String,
+        scanned: Vec<String>,
+    },
 }
 
 /// The spread of scan timestamps, in days, above which an aggregate warns
@@ -205,6 +226,24 @@ pub fn validate_snapshots(snapshots: &[InspectionSnapshot]) -> AggregateValidati
         }
     }
 
+    // --- Hard error: inputs not compared with a base ---
+    // Every finding is relative to the target, so a fleet takes no input
+    // that records no base image or no target. Snapshot loading refuses
+    // such a snapshot already; this holds for snapshots built in memory.
+    {
+        let mut hosts: Vec<String> = snapshots
+            .iter()
+            .filter(|s| s.baseline.is_none() || s.target_image.is_none())
+            .map(|s| HostIdentity::of(s).to_string())
+            .collect();
+        if !hosts.is_empty() {
+            hosts.sort();
+            result.errors.push(AggregateValidationError::Inputs(
+                InputRefusal::InputWithoutBaseline { hosts },
+            ));
+        }
+    }
+
     // --- Hard error: empty snapshots ---
     for snap in snapshots {
         if is_empty_snapshot(snap) {
@@ -313,6 +352,31 @@ pub fn validate_snapshots(snapshots: &[InspectionSnapshot]) -> AggregateValidati
     }
 
     result
+}
+
+/// `target_image`, the normalized `--target-image`, refused unless at
+/// least one of `snapshots` was scanned against it: the fleet takes its
+/// base facts from such an input, and has none for any other reference.
+/// Inputs that record no target are refused by [`validate_snapshots`], so
+/// with none scanned against anything there is nothing to name here.
+pub fn validate_target_override(
+    snapshots: &[InspectionSnapshot],
+    target_image: &str,
+) -> Option<AggregateValidationError> {
+    let scanned: std::collections::BTreeSet<&str> = snapshots
+        .iter()
+        .filter_map(|s| s.target_image.as_ref())
+        .map(|t| t.image_ref.as_str())
+        .collect();
+    if scanned.is_empty() || scanned.contains(target_image) {
+        return None;
+    }
+    Some(AggregateValidationError::Inputs(
+        InputRefusal::TargetImageNotScanned {
+            target_image: target_image.to_string(),
+            scanned: scanned.into_iter().map(str::to_string).collect(),
+        },
+    ))
 }
 
 // ---------------------------------------------------------------------------

@@ -128,3 +128,28 @@ fn aggregate_snapshot_rule() {
         "a parse failure"
     );
 }
+
+/// A snapshot that loads but was not compared with a base is refused with
+/// the load's own typed refusal, which the aggregate command stops on.
+#[test]
+fn an_input_not_compared_with_a_base_is_refused() {
+    use inspectah_core::snapshot::{SnapshotRefusal, SnapshotRefusalKind};
+    let dir = tempfile::tempdir().unwrap();
+    let mut snap = InspectionSnapshot::new();
+    snap.meta
+        .insert("hostname".into(), serde_json::json!("bare"));
+    let path = tarball(
+        dir.path(),
+        &[(
+            "T/inspection-snapshot.json",
+            K::File(serde_json::to_vec(&snap).unwrap()),
+        )],
+    );
+    match load_snapshot(&path, &ArchiveLimits::SCAN) {
+        Err(FleetInputError::Refused(refusal)) => assert_eq!(
+            refusal,
+            SnapshotRefusal::Refused(SnapshotRefusalKind::SnapshotWithoutBaseline)
+        ),
+        other => panic!("not refused: {other:?}"),
+    }
+}

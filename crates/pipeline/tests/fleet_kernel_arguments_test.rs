@@ -1,7 +1,7 @@
 //! A fleet's kernel arguments, merged one by one (spec § 6.6), and
 //! `/etc/hosts` as ordinary config with no merged kickstart list (§ 6.7).
 
-use inspectah_core::aggregate::merge_snapshots;
+use crate::own_base::merge_snapshots;
 use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;

@@ -1666,6 +1666,27 @@
         "kind": "snapshot_without_source_release"
       },
       "sentence": "This snapshot records no /etc/os-release for the host, so inspectah cannot check that its base image is the host's major release. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
+    },
+    {
+      "message": {
+        "kind": "input_without_baseline",
+        "hosts": [
+          "db-1",
+          "web-1"
+        ]
+      },
+      "sentence": "These hosts record no base image or no target: db-1 and web-1. inspectah compares every host with its target, so scan each of them again with this version of inspectah, then aggregate again."
+    },
+    {
+      "message": {
+        "kind": "target_image_not_scanned",
+        "target_image": "quay.io/centos-bootc/centos-bootc:stream9",
+        "scanned": [
+          "registry.redhat.io/rhel9/rhel-bootc:9.4",
+          "registry.redhat.io/rhel9/rhel-bootc:9.6"
+        ]
+      },
+      "sentence": "No host in this fleet was scanned against quay.io/centos-bootc/centos-bootc:stream9, so inspectah has no base facts for it. Choose a target the hosts were scanned against (registry.redhat.io/rhel9/rhel-bootc:9.4 and registry.redhat.io/rhel9/rhel-bootc:9.6), or scan a host again with --base-image quay.io/centos-bootc/centos-bootc:stream9 and aggregate again."
     }
   ],
   "lists": [

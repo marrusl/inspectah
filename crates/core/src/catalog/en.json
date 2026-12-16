@@ -757,5 +757,13 @@
   "snapshot_without_source_release": {
     "label": "Snapshot has no host release",
     "sentence": "This snapshot records no /etc/os-release for the host, so inspectah cannot check that its base image is the host's major release. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
+  },
+  "input_without_baseline": {
+    "label": "Hosts with no base image",
+    "sentence": "These hosts record no base image or no target: {hosts}. inspectah compares every host with its target, so scan each of them again with this version of inspectah, then aggregate again."
+  },
+  "target_image_not_scanned": {
+    "label": "Target image not scanned against",
+    "sentence": "No host in this fleet was scanned against {target_image}, so inspectah has no base facts for it. Choose a target the hosts were scanned against ({scanned}), or scan a host again with --base-image {target_image} and aggregate again."
   }
 }

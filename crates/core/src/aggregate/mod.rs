@@ -122,7 +122,20 @@ pub fn merge_snapshots_with(
     target_image_override: Option<&str>,
     pullers: HostPullers<'_>,
 ) -> Result<(MergedFacts, Vec<AggregateWarning>), Vec<AggregateValidationError>> {
-    let validation = validate::validate_snapshots(&snapshots);
+    let mut validation = validate::validate_snapshots(&snapshots);
+    // The override is compared, and used, as the scan normalizes
+    // `--base-image`. One that does not normalize matches no input and
+    // is refused as not scanned against.
+    let target_image_override = target_image_override.map(|raw| {
+        crate::baseline::normalize_image_ref(raw)
+            .map(|r| r.as_str().to_string())
+            .unwrap_or_else(|_| raw.to_string())
+    });
+    if let Some(target) = &target_image_override {
+        validation
+            .errors
+            .extend(validate::validate_target_override(&snapshots, target));
+    }
     if !validation.errors.is_empty() {
         return Err(validation.errors);
     }
@@ -149,7 +162,7 @@ pub fn merge_snapshots_with(
 
     // Snapshot-level field merging
     let (target_image, baseline_provisional) =
-        select_target_image(&sorted_snapshots, target_image_override);
+        select_target_image(&sorted_snapshots, target_image_override.as_deref());
     let baseline_host_idx = target_image
         .as_ref()
         .and_then(|target| select_baseline_input(&sorted_snapshots, &target.image_ref));
@@ -974,8 +987,8 @@ mod tests {
             ..Default::default()
         });
 
-        let (merged, _) =
-            merge_snapshots(vec![degraded, found], None, None).expect("merge should succeed");
+        let (merged, _) = crate::own_base::merge_snapshots(vec![degraded, found], None, None)
+            .expect("merge should succeed");
         let merged = merged.rows().clone();
 
         let section = merged.ownership.expect("ownership section");
@@ -1004,8 +1017,9 @@ mod tests {
     /// No host recorded ownership: the aggregate has none either.
     #[test]
     fn detection_merge_without_ownership_is_none() {
-        let (merged, _) = merge_snapshots(vec![valid_snap("a"), valid_snap("b")], None, None)
-            .expect("merge should succeed");
+        let (merged, _) =
+            crate::own_base::merge_snapshots(vec![valid_snap("a"), valid_snap("b")], None, None)
+                .expect("merge should succeed");
         let merged = merged.rows().clone();
         assert_eq!(merged.ownership, None);
     }
@@ -1028,7 +1042,8 @@ mod tests {
             valid_snap("web-01"),
         ];
 
-        let (merged, _) = merge_snapshots(snapshots, None, None).expect("merge should succeed");
+        let (merged, _) =
+            crate::own_base::merge_snapshots(snapshots, None, None).expect("merge should succeed");
         let merged = merged.rows().clone();
         let meta = merged.aggregate_meta.expect("aggregate meta");
         assert_eq!(
@@ -1089,7 +1104,8 @@ mod tests {
 
         let mut results = Vec::new();
         for inputs in [vec![a(), b()], vec![b(), a()]] {
-            let (merged, _) = merge_snapshots(inputs, None, None).expect("merge should succeed");
+            let (merged, _) =
+                crate::own_base::merge_snapshots(inputs, None, None).expect("merge should succeed");
             let merged = merged.rows().clone();
             let hostnames = merged
                 .aggregate_meta
@@ -1157,7 +1173,7 @@ mod tests {
         for (case, named, unnamed) in cases {
             let hostname = named.meta["hostname"].as_str().unwrap().to_string();
             for inputs in [vec![named.clone(), unnamed.clone()], vec![unnamed, named]] {
-                let errors = merge_snapshots(inputs, None, None)
+                let errors = crate::own_base::merge_snapshots(inputs, None, None)
                     .err()
                     .unwrap_or_else(|| panic!("case: {case}: the merge is refused"));
                 assert_eq!(
@@ -1176,8 +1192,8 @@ mod tests {
         let s1 = valid_snap("host-a");
         let s2 = valid_snap("host-b");
 
-        let (merged, _warnings) =
-            merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let (merged, _warnings) = crate::own_base::merge_snapshots(vec![s1, s2], None, None)
+            .expect("merge should succeed");
         let merged = merged.rows().clone();
         assert_eq!(
             merged.meta.get("aggregate_source"),
@@ -1219,7 +1235,8 @@ mod tests {
             ),
         ];
 
-        let (merged, _) = merge_snapshots(snapshots, None, None).expect("merge should succeed");
+        let (merged, _) =
+            crate::own_base::merge_snapshots(snapshots, None, None).expect("merge should succeed");
         let merged = merged.rows().clone();
         let meta = merged.aggregate_meta.expect("aggregate meta");
 
@@ -1230,7 +1247,10 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), serde_json::json!(v)))
                 .collect(),
-            baseline: None,
+            baseline: Some(HostBaseline {
+                version_id: Some("9.4".into()),
+                image_digest: format!("sha256:{}", "0".repeat(64)),
+            }),
         };
         assert_eq!(
             meta.hosts,
@@ -1285,7 +1305,8 @@ mod tests {
         );
         let snapshots = vec![valid_snap("web-03"), declared, valid_snap("web-01")];
 
-        let (merged, _) = merge_snapshots(snapshots, None, None).expect("merge should succeed");
+        let (merged, _) =
+            crate::own_base::merge_snapshots(snapshots, None, None).expect("merge should succeed");
         let merged = merged.rows().clone();
         let meta = merged.aggregate_meta.expect("aggregate meta");
         let sources: Vec<_> = meta
@@ -1318,7 +1339,8 @@ mod tests {
         let mut s2 = valid_snap("host-b");
         s2.system_type = SystemType::PackageMode;
 
-        let (merged, _) = merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let (merged, _) = crate::own_base::merge_snapshots(vec![s1, s2], None, None)
+            .expect("merge should succeed");
         let merged = merged.rows().clone();
         assert_eq!(merged.system_type, SystemType::PackageMode);
     }
@@ -1357,7 +1379,8 @@ mod tests {
             },
         ];
 
-        let (merged, _) = merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let (merged, _) = crate::own_base::merge_snapshots(vec![s1, s2], None, None)
+            .expect("merge should succeed");
         let merged = merged.rows().clone();
         // 2 from s1 + 1 unique from s2 = 3 (the duplicate is dropped)
         assert_eq!(merged.warnings.len(), 3);
@@ -1408,7 +1431,8 @@ mod tests {
                 .collect()
         };
 
-        let (ab, _) = merge_snapshots(vec![a, b], None, None).expect("merge should succeed");
+        let (ab, _) =
+            crate::own_base::merge_snapshots(vec![a, b], None, None).expect("merge should succeed");
         let ab = ab.rows().clone();
         let selinux = ab.selinux.clone().expect("a section");
         assert!(selinux.custom_modules.is_empty());
@@ -1423,7 +1447,8 @@ mod tests {
         let mut fleet = valid_snap("fleet-ab");
         fleet.selinux = Some(selinux);
         fleet.warnings = ab.warnings.clone();
-        let (abc, _) = merge_snapshots(vec![fleet, c], None, None).expect("merge should succeed");
+        let (abc, _) = crate::own_base::merge_snapshots(vec![fleet, c], None, None)
+            .expect("merge should succeed");
         let messages = coded(&abc.rows().warnings);
         assert_eq!(messages.len(), 1, "{messages:?}");
         assert!(
@@ -1501,7 +1526,8 @@ mod tests {
             },
         ];
 
-        let (merged, _) = merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let (merged, _) = crate::own_base::merge_snapshots(vec![s1, s2], None, None)
+            .expect("merge should succeed");
         let merged = merged.rows().clone();
         // Redactions: 1 from s1 + 1 unique from s2 = 2
         assert_eq!(merged.redactions.len(), 2);
@@ -1558,7 +1584,8 @@ mod tests {
             ..Default::default()
         });
 
-        let (merged, _warnings) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let (merged, _warnings) =
+            crate::own_base::merge_snapshots(vec![snap1, snap2], None, None).unwrap();
         let merged = merged.rows().clone();
         assert!(merged.preserved_subscription);
         assert!(merged.sensitive_snapshot);
@@ -1604,7 +1631,7 @@ mod tests {
             ..Default::default()
         });
 
-        let (merged, _) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let (merged, _) = crate::own_base::merge_snapshots(vec![snap1, snap2], None, None).unwrap();
         let merged = merged.rows().clone();
         let sub = merged.subscription.unwrap();
         // Alphabetical tiebreak — host-alpha wins
@@ -1631,7 +1658,7 @@ mod tests {
             ..Default::default()
         });
 
-        let (merged, _) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let (merged, _) = crate::own_base::merge_snapshots(vec![snap1, snap2], None, None).unwrap();
         let merged = merged.rows().clone();
         assert!(merged.preserved_subscription);
         assert!(merged.subscription.is_some());
@@ -1647,7 +1674,7 @@ mod tests {
 
         let snap2 = valid_snap("host-b");
 
-        let (merged, _) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let (merged, _) = crate::own_base::merge_snapshots(vec![snap1, snap2], None, None).unwrap();
         let merged = merged.rows().clone();
         assert!(merged.redaction_skipped);
         assert!(merged.sensitive_snapshot);
@@ -1660,7 +1687,7 @@ mod tests {
         let snap1 = valid_snap("host-a");
         let snap2 = valid_snap("host-b");
 
-        let (merged, _) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let (merged, _) = crate::own_base::merge_snapshots(vec![snap1, snap2], None, None).unwrap();
         let merged = merged.rows().clone();
         assert!(!merged.redaction_skipped);
     }

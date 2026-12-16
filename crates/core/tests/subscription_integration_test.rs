@@ -3,7 +3,7 @@
 //! Validates typed timestamp comparison, hostname tiebreak, mixed-presence
 //! handling, and the sensitive_snapshot / preserved_subscription flags.
 
-use inspectah_core::aggregate::merge_snapshots;
+use crate::own_base::merge_snapshots;
 use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::subscription::{SubscriptionFile, SubscriptionSection};

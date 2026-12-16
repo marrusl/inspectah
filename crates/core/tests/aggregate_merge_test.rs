@@ -1,10 +1,10 @@
+use crate::own_base::merge_snapshots;
 use inspectah_core::aggregate::merge::{
     AggregateMergeable, dedup_json_values, dedup_strings, merge_config_sections,
     merge_container_sections, merge_items, merge_kernelboot_sections, merge_network_sections,
     merge_nonrpm_sections, merge_rpm_sections, merge_scheduled_sections, merge_selinux_sections,
     merge_service_sections, merge_storage_sections, merge_usersgroups_sections,
 };
-use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::VariantSelection;
@@ -6870,6 +6870,75 @@ mod one_baseline_input {
                 .and_then(|r| r.baseline_package_names.clone()),
             Some(vec!["pkg-sha256:mid".to_string()])
         );
+    }
+
+    /// `--target-image` names the fleet's target only when at least one
+    /// input was scanned against it, compared after the reference is
+    /// normalized as the scan normalizes `--base-image`. Otherwise the
+    /// fleet has no base facts for it, and the merge refuses, naming the
+    /// references the inputs were scanned against.
+    #[test]
+    fn target_override_must_be_one_the_hosts_were_scanned_against() {
+        use inspectah_core::aggregate::validate::{AggregateValidationError, InputRefusal};
+        const UNSCANNED: &str = "quay.io/centos-bootc/centos-bootc:stream10";
+        let hosts = || {
+            vec![
+                host(
+                    "a",
+                    TARGET,
+                    Some(("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
+                ),
+                host(
+                    "b",
+                    OTHER_TARGET,
+                    Some(("2026-12-05T10:00:00Z", "sha256:other", "10.4")),
+                ),
+            ]
+        };
+        let scanned = vec![TARGET.to_string(), OTHER_TARGET.to_string()];
+        /// The target and base digest the fleet takes, or the refused
+        /// reference.
+        type Expected = Result<(&'static str, &'static str), String>;
+        let cases: [(&str, Expected); 4] = [
+            (TARGET, Ok((TARGET, "sha256:old"))),
+            (
+                "registry.redhat.io/rhel9/rhel-bootc",
+                Ok((OTHER_TARGET, "sha256:other")),
+            ),
+            (
+                "docker://registry.redhat.io/rhel10/rhel-bootc:latest",
+                Ok((TARGET, "sha256:old")),
+            ),
+            (UNSCANNED, Err(UNSCANNED.to_string())),
+        ];
+        for (given, expected) in cases {
+            let merged = merge_snapshots(hosts(), None, Some(given));
+            match (merged, expected) {
+                (Ok((facts, _)), Ok((target, digest))) => {
+                    let rows = facts.rows();
+                    let chosen = rows.target_image.as_ref().expect("a target");
+                    assert_eq!(chosen.image_ref, target, "{given}");
+                    assert_eq!(chosen.strategy, ResolutionStrategy::CliOverride, "{given}");
+                    assert_eq!(
+                        rows.baseline.as_ref().map(|b| b.image_digest.as_str()),
+                        Some(digest),
+                        "{given}"
+                    );
+                }
+                (Err(errors), Err(target_image)) => assert_eq!(
+                    errors,
+                    vec![AggregateValidationError::Inputs(
+                        InputRefusal::TargetImageNotScanned {
+                            target_image,
+                            scanned: scanned.clone(),
+                        }
+                    )],
+                    "{given}"
+                ),
+                (Ok(_), Err(_)) => panic!("{given}: an unscanned target merged"),
+                (Err(errors), Ok(_)) => panic!("{given}: refused with {errors:?}"),
+            }
+        }
     }
 
     #[test]

@@ -1469,8 +1469,7 @@ fn a_carryable_backed_verdict_beats_another_hosts_unbacked() {
     });
 
     let (merged, _) =
-        inspectah_core::aggregate::merge_snapshots(vec![backed, unbacked], None, None)
-            .expect("merge");
+        crate::own_base::merge_snapshots(vec![backed, unbacked], None, None).expect("merge");
     let merged = inspectah_pipeline::defaults::decide_fleet(merged);
 
     let outcomes = effective_var_backing(&merged, &Default::default());
@@ -1501,8 +1500,7 @@ fn a_run_fragment_does_not_beat_another_hosts_unbacked() {
     let unbacked = fleet_host("host-a", VarDirBacking::Unbacked, "0700");
 
     let (merged, _) =
-        inspectah_core::aggregate::merge_snapshots(vec![backed, unbacked], None, None)
-            .expect("merge");
+        crate::own_base::merge_snapshots(vec![backed, unbacked], None, None).expect("merge");
     let merged = inspectah_pipeline::defaults::decide_fleet(merged);
 
     let outcomes = effective_var_backing(&merged, &Default::default());

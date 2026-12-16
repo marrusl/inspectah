@@ -2,7 +2,7 @@
 //! own record (spec § 6.11): none of them presents one host's name as
 //! the fleet's, and none of them prints a host record.
 
-use inspectah_core::aggregate::merge_snapshots;
+use crate::own_base::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::network::NetworkSection;

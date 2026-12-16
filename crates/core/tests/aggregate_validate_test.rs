@@ -1,5 +1,5 @@
 use inspectah_core::aggregate::validate::{
-    AggregateValidationError, AggregateWarning, validate_snapshots,
+    AggregateValidationError, AggregateWarning, InputRefusal, validate_snapshots,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -23,7 +23,7 @@ fn make_snap(hostname: &str, version_id: &str) -> InspectionSnapshot {
     });
     // Give it at least one section so it's not "empty"
     snap.rpm = Some(inspectah_core::types::rpm::RpmSection::default());
-    snap
+    crate::own_base::with_own_base(snap)
 }
 
 fn make_snap_with_arch(hostname: &str, arch: &str) -> InspectionSnapshot {
@@ -45,6 +45,67 @@ fn make_snap_with_arch(hostname: &str, arch: &str) -> InspectionSnapshot {
 // ===========================================================================
 // Hard errors
 // ===========================================================================
+
+/// An input with no base image or no target is refused: the fleet is
+/// compared with a target, so every host must have been. The error names
+/// every such host once, in label order.
+#[test]
+fn inputs_without_a_base_or_target_are_refused() {
+    let no_base = |name: &str| {
+        let mut snap = make_snap(name, "9.4");
+        snap.baseline = None;
+        snap
+    };
+    let no_target = |name: &str| {
+        let mut snap = make_snap(name, "9.4");
+        snap.target_image = None;
+        snap
+    };
+    /// The case, its inputs, and the hosts the refusal names, if any.
+    type Case = (
+        &'static str,
+        Vec<InspectionSnapshot>,
+        Option<&'static [&'static str]>,
+    );
+    let cases: [Case; 4] = [
+        (
+            "every host compared",
+            vec![make_snap("a", "9.4"), make_snap("b", "9.4")],
+            None,
+        ),
+        (
+            "a host with no base",
+            vec![make_snap("a", "9.4"), no_base("b")],
+            Some(&["b"]),
+        ),
+        (
+            "a host with no target",
+            vec![no_target("a"), make_snap("b", "9.4")],
+            Some(&["a"]),
+        ),
+        (
+            "one of each",
+            vec![no_base("c"), make_snap("b", "9.4"), no_target("a")],
+            Some(&["a", "c"]),
+        ),
+    ];
+    for (case, snaps, expected) in cases {
+        let refused: Vec<Vec<String>> = validate_snapshots(&snaps)
+            .errors
+            .into_iter()
+            .filter_map(|e| match e {
+                AggregateValidationError::Inputs(InputRefusal::InputWithoutBaseline { hosts }) => {
+                    Some(hosts)
+                }
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<Vec<String>> = expected
+            .map(|hosts| vec![hosts.iter().map(|h| h.to_string()).collect()])
+            .unwrap_or_default();
+        assert_eq!(refused, expected, "{case}");
+    }
+}
 
 #[test]
 fn test_too_few_snapshots_zero() {

@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::snapshot::{InspectionSnapshot, SnapshotError};
 use inspectah_core::types::redaction::RedactionState;
 
 use crate::archive::{ArchiveError, ArchiveLimits, read_snapshot};
@@ -21,6 +21,10 @@ pub enum FleetInputError {
     /// The snapshot does not parse, or its schema is refused.
     #[error("failed to parse snapshot: {0}")]
     Parse(String),
+    /// The snapshot parses but was not compared with a base of the
+    /// host's own major release, so no fleet can be built on it.
+    #[error("{0}")]
+    Refused(inspectah_core::snapshot::SnapshotRefusal),
 }
 
 /// The snapshot in the tarball at `path`, held to `limits`.
@@ -32,8 +36,10 @@ pub fn load_snapshot(
     limits: &ArchiveLimits,
 ) -> Result<InspectionSnapshot, FleetInputError> {
     let json = read_snapshot(path, limits)?;
-    let mut snapshot =
-        InspectionSnapshot::load(&json).map_err(|e| FleetInputError::Parse(e.to_string()))?;
+    let mut snapshot = InspectionSnapshot::load(&json).map_err(|e| match e {
+        SnapshotError::Release(refusal) => FleetInputError::Refused(refusal),
+        other => FleetInputError::Parse(other.to_string()),
+    })?;
     if matches!(snapshot.redaction_state, Some(RedactionState::Raw)) {
         snapshot.sensitive_snapshot = true;
     }

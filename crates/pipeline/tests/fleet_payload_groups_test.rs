@@ -2,8 +2,9 @@
 //! compares between hosts, how it ranks what they hold, and which host's
 //! row it shows.
 
+use crate::own_base::merge_snapshots;
 use inspectah_core::aggregate::validate::{AggregateWarning, InputWarning};
-use inspectah_core::aggregate::{ItemKey, RowKind, merge_snapshots};
+use inspectah_core::aggregate::{ItemKey, RowKind};
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;

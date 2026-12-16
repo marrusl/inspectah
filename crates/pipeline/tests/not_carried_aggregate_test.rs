@@ -11,7 +11,7 @@
 //! file, so a change one host recorded names its package however the
 //! hosts' records differ.
 
-use inspectah_core::aggregate::merge_snapshots;
+use crate::own_base::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};

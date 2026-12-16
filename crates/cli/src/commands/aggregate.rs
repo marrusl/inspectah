@@ -419,6 +419,10 @@ fn load_inputs(
 ) -> Result<(Vec<HostInput>, Vec<UnparseableFile>)> {
     let mut hosts = Vec::new();
     let mut unparseable = Vec::new();
+    // Inputs that load but were not compared with a base of their own
+    // major: a fleet cannot be built on them, so they stop the run, not
+    // skipped as unparseable, each named by its file name alone.
+    let mut refused = Vec::new();
     for path in paths {
         match fleet_input::load_snapshot(path, limits) {
             Ok(snapshot) => hosts.push(HostInput {
@@ -427,11 +431,18 @@ fn load_inputs(
             }),
             // The error names the file already, by its name alone.
             Err(FleetInputError::Archive(e @ ArchiveError::Limit { .. })) => return Err(e.into()),
+            Err(FleetInputError::Refused(refusal)) => refused.push(format!(
+                "{}: {refusal}",
+                path.file_name().unwrap_or(path.as_os_str()).display()
+            )),
             Err(e) => unparseable.push(UnparseableFile {
                 path: path.clone(),
                 reason: inspectah_pipeline::archive::error_text(&e),
             }),
         }
+    }
+    if !refused.is_empty() {
+        bail!("inputs refused:\n  {}", refused.join("\n  "));
     }
     Ok((hosts, unparseable))
 }
@@ -545,6 +556,7 @@ fn format_validation_errors(errors: &[AggregateValidationError]) -> anyhow::Erro
             AggregateValidationError::OsMajorVersionMismatch { versions } => {
                 format!("OS major version mismatch: {}", versions.join(", "))
             }
+            AggregateValidationError::Inputs(refusal) => inspectah_core::catalog::sentence(refusal),
         })
         .collect();
 
@@ -593,10 +605,21 @@ mod tests {
     /// of `extra` as a regular member below the top directory. Returns its
     /// path and its uncompressed length.
     fn host_tarball(dir: &Path, hostname: &str, extra: &[(&str, &[u8])]) -> (PathBuf, u64) {
+        host_tarball_of(dir, hostname, crate::own_base::with_own_base, extra)
+    }
+
+    /// [`host_tarball`], with `finish` applied to the snapshot before it
+    /// is written.
+    fn host_tarball_of(
+        dir: &Path,
+        hostname: &str,
+        finish: fn(InspectionSnapshot) -> InspectionSnapshot,
+        extra: &[(&str, &[u8])],
+    ) -> (PathBuf, u64) {
         let mut snap = InspectionSnapshot::new();
         snap.meta
             .insert("hostname".into(), serde_json::json!(hostname));
-        let json = serde_json::to_vec(&crate::own_base::with_own_base(snap)).unwrap();
+        let json = serde_json::to_vec(&finish(snap)).unwrap();
         let mut builder = tar::Builder::new(Vec::new());
         let members = std::iter::once(("inspection-snapshot.json", json.as_slice()))
             .chain(extra.iter().copied());
@@ -615,6 +638,48 @@ mod tests {
         let path = dir.join(format!("{hostname}.tar.gz"));
         std::fs::write(&path, gz.finish().unwrap()).unwrap();
         (path, tar_bytes.len() as u64)
+    }
+
+    /// A refusal of the inputs prints the catalog's sentence.
+    #[test]
+    fn an_input_refusal_prints_the_catalog_sentence() {
+        use inspectah_core::aggregate::validate::InputRefusal;
+        let refusal = InputRefusal::TargetImageNotScanned {
+            target_image: "quay.io/centos-bootc/centos-bootc:stream9".into(),
+            scanned: vec!["registry.redhat.io/rhel9/rhel-bootc:latest".into()],
+        };
+        let text = format_validation_errors(&[AggregateValidationError::Inputs(refusal.clone())])
+            .to_string();
+        assert_eq!(
+            text,
+            format!(
+                "aggregate validation failed:\n  {}",
+                inspectah_core::catalog::sentence(&refusal)
+            )
+        );
+    }
+
+    /// An input not compared with a base stops the run before anything
+    /// merges, every such input named by its file name alone with the
+    /// catalog's sentence; it is never skipped as an unparseable file.
+    #[test]
+    fn an_input_not_compared_with_a_base_fails_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (good, _) = host_tarball(dir.path(), "host-a", &[]);
+        let (bare_b, _) = host_tarball_of(dir.path(), "host-b", |s| s, &[]);
+        let (bare_c, _) = host_tarball_of(dir.path(), "host-c", |s| s, &[]);
+        let err = match load_inputs(&[good, bare_b, bare_c], &ArchiveLimits::SCAN) {
+            Ok(_) => panic!("inputs with no base loaded"),
+            Err(e) => format!("{e:#}"),
+        };
+        let sentence = inspectah_core::catalog::sentence(
+            &inspectah_core::snapshot::SnapshotRefusalKind::SnapshotWithoutBaseline,
+        );
+        for name in ["host-b.tar.gz", "host-c.tar.gz"] {
+            assert!(err.contains(&format!("{name}: {sentence}")), "{err}");
+        }
+        assert!(!err.contains("host-a"), "{err}");
+        assert!(!err.contains(&dir.path().display().to_string()), "{err}");
     }
 
     /// A read past a limit, of a snapshot or of the payloads, fails the

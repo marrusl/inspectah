@@ -315,54 +315,34 @@ fn fleet_host(name: &str) -> InspectionSnapshot {
     snap
 }
 
-/// The aggregate of two [`fleet_host`]s, with `--target-image` set to
-/// `target_override` when given.
-fn fleet(target_override: Option<&str>) -> InspectionSnapshot {
+/// The aggregate of two [`fleet_host`]s.
+fn fleet() -> InspectionSnapshot {
     let (facts, _) = inspectah_pipeline::defaults::merge_fleet(
         vec![fleet_host("web-01"), fleet_host("web-02")],
         None,
-        target_override,
+        None,
     )
     .expect("the hosts merge");
     inspectah_pipeline::defaults::decide_fleet(facts)
 }
 
-/// A `--target-image` no input was scanned against leaves the fleet with
-/// no baseline, so the users block cannot tell the base's `wheel` from a
-/// group to create and would write `groupadd -g 10 wheel`, which stops
-/// the build. Refine refuses Image delivery there and records nothing;
-/// the same fleet aimed at its own target takes it and copies `wheel`.
+/// A fleet aimed at the target its hosts were scanned against has that
+/// base's accounts, so Image delivery copies the base's `wheel`. A
+/// `--target-image` no input was scanned against is refused when the
+/// hosts merge, so no fleet reaches refine without its target's base.
 #[test]
 fn image_delivery_needs_the_target_baseline() {
-    let unmatched = fleet(Some("quay.io/example/other-bootc:1"));
-    assert!(unmatched.baseline.is_none(), "no input matches the target");
-    let mut session = RefineSession::new(unmatched);
-    let err = session
-        .apply(RefinementOp::SetLocalUserDelivery {
-            delivery: LocalUserDelivery::Image,
-        })
-        .unwrap_err();
     assert!(
-        matches!(err, RefineError::ImageDeliveryNeedsBaseline),
-        "{err:?}"
+        inspectah_pipeline::defaults::merge_fleet(
+            vec![fleet_host("web-01"), fleet_host("web-02")],
+            None,
+            Some("quay.io/example/other-bootc:1"),
+        )
+        .is_err(),
+        "an unscanned target is refused"
     );
-    assert_eq!(
-        session.decisions().local_user_delivery,
-        LocalUserDelivery::Provisioning,
-        "nothing is recorded"
-    );
-    let containerfile = exported_containerfile(&session);
-    assert!(
-        !containerfile.contains("groupadd"),
-        "no users block:\n{containerfile}"
-    );
-    session
-        .apply(RefinementOp::SetLocalUserDelivery {
-            delivery: LocalUserDelivery::Provisioning,
-        })
-        .expect("provisioning needs no baseline");
 
-    let mut session = RefineSession::new(fleet(None));
+    let mut session = RefineSession::new(fleet());
     session
         .apply(RefinementOp::SetLocalUserDelivery {
             delivery: LocalUserDelivery::Image,
@@ -387,7 +367,7 @@ fn replay_resumes_image_delivery_where_the_baseline_is() {
     let dir = tempfile::tempdir().unwrap();
     let tarball = dir.path().join("fleet.tar.gz");
 
-    write_tarball(&tarball, &fleet(None));
+    write_tarball(&tarball, &fleet());
     write_session_at(&tarball, vec![delivery(LocalUserDelivery::Image)], 1);
     let resumed = RefineSession::resume_from(&tarball)
         .expect("the fleet's own target has its baseline")

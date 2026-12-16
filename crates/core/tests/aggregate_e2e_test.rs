@@ -7,7 +7,7 @@
 //! invariants (prevalence totals, variant selection, aggregate_meta, baseline
 //! provisionality, deterministic output, validation errors).
 
-use inspectah_core::aggregate::merge_snapshots;
+use crate::own_base::merge_snapshots;
 use inspectah_core::aggregate::validate::AggregateValidationError;
 use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -728,7 +728,12 @@ fn test_e2e_validation_empty_snapshot_rejected() {
     let mut s2 = make_rich_snap("host-b", "9.4");
     with_rpms(&mut s2, &["httpd"]);
 
-    let result = merge_snapshots(vec![s1, s2], None, None);
+    // Merged as given: the shared test support would give `s1` a release.
+    let result = inspectah_core::aggregate::merge_snapshots(
+        vec![s1, crate::own_base::with_own_base(s2)],
+        None,
+        None,
+    );
     assert!(
         result.is_err(),
         "empty snapshot should cause validation error"

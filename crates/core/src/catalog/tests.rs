@@ -10,7 +10,7 @@ use super::{
     Entry, Sentence, catalog, format_list, label, placeholders, sentence, without_sentence,
 };
 use crate::aggregate::notices::{AccountNamespace, FleetNotice, ReasonCounts};
-use crate::aggregate::validate::InputWarning;
+use crate::aggregate::validate::{InputRefusal, InputWarning};
 use crate::baseline::{ScanRefusal, SourceDistro};
 use crate::defaults::reasons::{
     DefaultReason, LockReason, NeedsReviewCause, OwnerHold, RepoOwnershipCause,
@@ -510,6 +510,39 @@ fn snapshot_refusal_examples() -> Vec<SnapshotRefusalKind> {
     })
 }
 
+fn input_refusal_variant(r: &InputRefusal) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        InputRefusal {
+            InputWithoutBaseline,
+            TargetImageNotScanned
+        }
+    )
+}
+
+/// One host and several, and one reference scanned against and several.
+fn input_refusal_examples() -> Vec<InputRefusal> {
+    vec![
+        InputRefusal::InputWithoutBaseline {
+            hosts: hosts(&["db-1"]),
+        },
+        InputRefusal::InputWithoutBaseline {
+            hosts: hosts(&["db-1", "web-1"]),
+        },
+        InputRefusal::TargetImageNotScanned {
+            target_image: "quay.io/centos-bootc/centos-bootc:stream9".into(),
+            scanned: vec!["registry.redhat.io/rhel9/rhel-bootc:9.6".into()],
+        },
+        InputRefusal::TargetImageNotScanned {
+            target_image: "quay.io/centos-bootc/centos-bootc:stream9".into(),
+            scanned: vec![
+                "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
+                "registry.redhat.io/rhel9/rhel-bootc:9.6".into(),
+            ],
+        },
+    ]
+}
+
 fn input_warning_examples() -> Vec<InputWarning> {
     vec![InputWarning::RedactionStateDiffers {
         raw_hosts: hosts(&["db-1", "db-2"]),
@@ -946,6 +979,7 @@ fn every_message() -> Vec<Value> {
     out.extend(lock_reason_examples().iter().map(json));
     out.extend(carry_advisory_examples().iter().map(json));
     out.extend(input_warning_examples().iter().map(json));
+    out.extend(input_refusal_examples().iter().map(json));
     out.extend(scan_refusal_examples().iter().map(json));
     out.extend(snapshot_refusal_examples().iter().map(json));
     out.extend(account_change_examples().iter().map(json));
@@ -1019,6 +1053,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = input_warning_variant(&w);
         seen.insert(("InputWarning", variant, all));
         names.push(wire_name(&w));
+    }
+    for r in input_refusal_examples() {
+        let (variant, all) = input_refusal_variant(&r);
+        seen.insert(("InputRefusal", variant, all));
+        names.push(wire_name(&r));
     }
     for r in scan_refusal_examples() {
         let (variant, all) = scan_refusal_variant(&r);
@@ -1300,6 +1339,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<LockReason>(message.clone()).is_ok()
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
+            || serde_json::from_value::<InputRefusal>(message.clone()).is_ok()
             || serde_json::from_value::<ScanRefusal>(message.clone()).is_ok()
             || serde_json::from_value::<SnapshotRefusalKind>(message.clone()).is_ok()
             || serde_json::from_value::<AccountChange>(message.clone()).is_ok()

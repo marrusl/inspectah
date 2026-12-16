@@ -135,3 +135,24 @@ pub fn own_base_json(json: &str) -> String {
     }
     value.to_string()
 }
+
+/// [`inspectah_core::aggregate::merge_snapshots`] of `snapshots`, each
+/// given what [`give_own_base`] gives, as aggregation refuses an input
+/// with no base or target.
+pub fn merge_snapshots(
+    snapshots: Vec<InspectionSnapshot>,
+    label: Option<&str>,
+    target_image_override: Option<&str>,
+) -> Result<
+    (
+        inspectah_core::aggregate::MergedFacts,
+        Vec<inspectah_core::aggregate::validate::AggregateWarning>,
+    ),
+    Vec<inspectah_core::aggregate::validate::AggregateValidationError>,
+> {
+    inspectah_core::aggregate::merge_snapshots(
+        snapshots.into_iter().map(with_own_base).collect(),
+        label,
+        target_image_override,
+    )
+}

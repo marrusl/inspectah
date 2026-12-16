@@ -1,4 +1,4 @@
-use inspectah_core::aggregate::merge_snapshots;
+use crate::own_base::merge_snapshots;
 use inspectah_core::aggregate::validate::{AggregateValidationError, AggregateWarning};
 use inspectah_core::baseline::{BaselineData, ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION};
@@ -149,16 +149,12 @@ fn test_merge_target_image_override() {
     let s1 = make_snap_with_target("host-a", "quay.io/rhel:9.3");
     let s2 = make_snap_with_target("host-b", "quay.io/rhel:9.4");
 
-    let (merged, _) = merge_snapshots(
-        vec![s1, s2],
-        None,
-        Some("registry.redhat.io/rhel9/rhel-bootc:9.6"),
-    )
-    .unwrap();
+    // Left alone, the tie goes to the lower reference, 9.3.
+    let (merged, _) = merge_snapshots(vec![s1, s2], None, Some("quay.io/rhel:9.4")).unwrap();
     let merged = merged.rows().clone();
 
     let ti = merged.target_image.unwrap();
-    assert_eq!(ti.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
+    assert_eq!(ti.image_ref, "quay.io/rhel:9.4");
     assert_eq!(ti.strategy, ResolutionStrategy::CliOverride);
     assert!(!merged.aggregate_meta.as_ref().unwrap().baseline_provisional);
 }
@@ -184,7 +180,8 @@ fn test_merge_selects_baseline_from_matching_host() {
     s1.baseline = Some(BaselineData {
         image_digest: "sha256:abc".into(),
         packages: HashMap::new(),
-        extracted_at: "2026-01-01T00:00:00Z".into(),
+        // Newer than the base every other test host is given.
+        extracted_at: "2026-12-31T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
         paths: Default::default(),

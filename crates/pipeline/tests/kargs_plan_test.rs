@@ -2,7 +2,7 @@
 //! count, built from the kernel argument rows (kernel argument rows spec
 //! § 5.2, § 5.3). Rows are set by editing the snapshot's tallies.
 
-use inspectah_core::aggregate::merge_snapshots;
+use crate::own_base::merge_snapshots;
 use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;

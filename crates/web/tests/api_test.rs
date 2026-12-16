@@ -6660,7 +6660,7 @@ async fn export_header_carries_the_fleet_host_changes_line() {
         });
         snap
     };
-    let (facts, _) = inspectah_core::aggregate::merge_snapshots(
+    let (facts, _) = crate::own_base::merge_snapshots(
         vec![
             host("web-1", &[("/etc/only-web-1.conf", "hardened\n")]),
             host("web-2", &[]),

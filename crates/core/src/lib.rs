@@ -27,3 +27,16 @@ pub(crate) fn is_false(v: &bool) -> bool {
 pub fn default_true() -> bool {
     true
 }
+
+// The shared test support names this crate by its name, as the test
+// binaries do.
+#[cfg(test)]
+extern crate self as inspectah_core;
+
+/// Test snapshots compared with a base of their own release, which the
+/// load gate and aggregation require.
+#[cfg(test)]
+#[allow(dead_code)]
+mod own_base {
+    include!("../tests/support/own_base.rs");
+}

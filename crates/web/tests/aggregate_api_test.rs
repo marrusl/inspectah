@@ -880,7 +880,7 @@ fn find_item_in_section<'a>(
 // ---------------------------------------------------------------------------
 
 fn aggregate_state_with_packages() -> Arc<AppState> {
-    use inspectah_core::aggregate::merge_snapshots;
+    use crate::own_base::merge_snapshots;
     use inspectah_core::types::os::OsRelease;
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 

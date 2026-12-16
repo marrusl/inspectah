@@ -1,9 +1,8 @@
 //! `decide_fleet` over the merge's facts: the tallies the merge records,
 //! and the fleet pass's rules in their order (spec § 4.4, § 4.6).
 
-use inspectah_core::aggregate::{
-    Contribution, HostContribution, ItemKey, RowKind, merge_snapshots,
-};
+use crate::own_base::merge_snapshots;
+use inspectah_core::aggregate::{Contribution, HostContribution, ItemKey, RowKind};
 use inspectah_core::defaults::reasons::{DefaultReason, NeedsReviewCause};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::advisory::CarryAdvisory;
