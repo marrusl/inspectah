@@ -21,8 +21,8 @@ root's home" before reading it as a gap in `/var` provisioning.
 
 ## The rule for the renderer
 
-Every command `render/language_packages.rs` emits, active or commented
-out, leaves nothing under `/root`:
+Every pip and npm command `render/language_packages.rs` emits, active or
+commented out, keeps pip's and npm's own download caches out of `/root`:
 
 - **pip**: `pip install --no-cache-dir ...`. The flag sits on the line a
   reader sees. `ENV PIP_NO_CACHE_DIR=1` was rejected because it persists
@@ -38,8 +38,10 @@ out, leaves nothing under `/root`:
   deletes whatever an earlier layer put there.
 
 `every_pip_and_npm_command_leaves_no_cache_in_root_home` in that file
-fails when any pip or npm line the renderer can emit lacks this. A new
-install command, or a new package manager, needs a row there.
+checks the rendered text of a fixed fixture: the nine install forms this
+fixture renders. It is not exhaustive. A new emission path, a new install
+command or a new package manager must be added to the fixture, or the
+guard does not cover it.
 
 ## Not yet covered
 

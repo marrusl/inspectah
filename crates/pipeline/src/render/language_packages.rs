@@ -2406,8 +2406,8 @@ mod tests {
                 );
             }
         }
-        // Five pip shapes (active venv, commented venv with and without a
-        // list, system pip with and without one) and four npm shapes.
+        // Five pip forms (active venv, commented venv with and without a
+        // list, system pip with and without one) and four npm forms.
         assert_eq!(
             (pip_lines, npm_lines),
             (5, 4),
