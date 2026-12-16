@@ -2147,7 +2147,9 @@ fn the_decisions_view_and_the_export_agree_about_an_unproved_upload() {
         let (out, _) = h.export(None);
         let cf = containerfile(&out);
         let omitted = cf.contains(&format!("# Omitted: {DEP_UNIT}"));
-        let exported_listed = cf.lines().any(|l| l == format!("#   {DEP}"));
+        // The dependency is the only not-carried package, and owns no
+        // enabled unit the inventory records, so the block counts it.
+        let exported_listed = cf.lines().any(|l| l.starts_with("# Not carried:"));
 
         assert_eq!(row.declined.is_some(), !proved, "{what}: the view\n{cf}");
         assert_eq!(omitted, !proved, "{what}: the export\n{cf}");

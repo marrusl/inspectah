@@ -31,6 +31,8 @@ const FIREWALLD: NotCarriedRow = {
   source_repo: "baseos",
   enabled_units: ["firewalld.service"],
   owns_enabled_unit: true,
+  changed_files: false,
+  notable: true,
 };
 const PYTHON3_FIREWALL: NotCarriedRow = {
   item_id: {
@@ -41,6 +43,8 @@ const PYTHON3_FIREWALL: NotCarriedRow = {
   source_repo: "baseos",
   enabled_units: [],
   owns_enabled_unit: false,
+  changed_files: false,
+  notable: false,
 };
 
 function packageFor(row: NotCarriedRow, include: boolean): RefinedPackage {

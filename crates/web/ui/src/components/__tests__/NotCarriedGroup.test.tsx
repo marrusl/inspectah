@@ -16,6 +16,8 @@ function row(
     source_repo: "baseos",
     enabled_units: units,
     owns_enabled_unit: units.length > 0,
+    changed_files: false,
+    notable: units.length > 0,
   };
 }
 

@@ -367,6 +367,14 @@ pub struct NotCarriedRow {
     /// packages `not_carried_notice` names, so a client reads this and
     /// never decides it from `enabled_units` or the unit rows.
     pub owns_enabled_unit: bool,
+    /// The scan recorded a changed file of this package on the source
+    /// host, or on any host of a fleet.
+    pub changed_files: bool,
+    /// The `# Not carried` block names this row; it counts the rest in one
+    /// line. True when the package owns an enabled unit or has changed
+    /// files. A client shows these rows and counts the others, and never
+    /// decides it itself.
+    pub notable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

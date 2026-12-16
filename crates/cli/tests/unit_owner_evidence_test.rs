@@ -242,7 +242,7 @@ fn an_enabled_instance_carries_its_templates_owner() {
             surfaces.containerfile
         );
         assert!(
-            !surfaces.not_carried_block_names().contains(&TEMPLATE_OWNER),
+            !surfaces.not_carried_table_names().contains(&TEMPLATE_OWNER),
             "{label}:\n{}",
             surfaces.containerfile
         );
@@ -310,7 +310,8 @@ fn an_instance_file_of_its_own_outranks_the_template() {
             [
                 "# Not carried: not user-installed on the source host, and nothing this image \
                  installs needs it (1)",
-                "#   worker",
+                "#   1 package with no enabled unit and no changed files, listed in \
+                 audit-report.md",
             ],
             "{label}: worker is listed with no unit:\n{}",
             surfaces.containerfile
@@ -1072,7 +1073,7 @@ fn including_an_owner_that_needs_a_disabled_repo_installs_it_as_released() {
         surfaces.containerfile
     );
     assert!(
-        !surfaces.not_carried_block_names().contains(&"agent"),
+        !surfaces.not_carried_table_names().contains(&"agent"),
         "{}",
         surfaces.containerfile
     );
@@ -1110,7 +1111,7 @@ fn a_carried_owners_dependency_keeps_its_disable() {
             surfaces.containerfile
         );
         assert!(
-            !surfaces.not_carried_block_names().contains(&"helper"),
+            !surfaces.not_carried_table_names().contains(&"helper"),
             "{label}:\n{}",
             surfaces.containerfile
         );
@@ -1304,7 +1305,7 @@ fn a_requirement_too_deep_to_read_keeps_its_disable() {
             surfaces.containerfile
         );
         assert!(
-            !surfaces.not_carried_block_names().contains(&"helper"),
+            !surfaces.not_carried_table_names().contains(&"helper"),
             "{label}: helper may be installed:\n{}",
             surfaces.containerfile
         );
@@ -1513,7 +1514,7 @@ fn an_or_operand_the_host_did_not_need_keeps_its_disable() {
             surfaces.containerfile
         );
         assert!(
-            !surfaces.not_carried_block_names().contains(&"helper"),
+            !surfaces.not_carried_table_names().contains(&"helper"),
             "{label}: helper may be installed:\n{}",
             surfaces.containerfile
         );
@@ -1553,7 +1554,7 @@ fn the_branch_the_image_takes_keeps_its_disable() {
             surfaces.containerfile
         );
         assert!(
-            !surfaces.not_carried_block_names().contains(&"helper"),
+            !surfaces.not_carried_table_names().contains(&"helper"),
             "{label}: helper may be installed:\n{}",
             surfaces.containerfile
         );
@@ -1647,7 +1648,7 @@ fn including_an_auto_package_by_hand_carries_its_dependencies() {
             before.containerfile
         );
         assert!(
-            before.not_carried_block_names().contains(&"helper"),
+            before.not_carried_table_names().contains(&"helper"),
             "{ctx}:\n{}",
             before.containerfile
         );
@@ -1665,7 +1666,7 @@ fn including_an_auto_package_by_hand_carries_its_dependencies() {
             after.containerfile
         );
         assert!(
-            !after.not_carried_block_names().contains(&"helper"),
+            !after.not_carried_table_names().contains(&"helper"),
             "{ctx}:\n{}",
             after.containerfile
         );
@@ -1706,7 +1707,7 @@ fn including_an_auto_package_by_hand_routes_as_released() {
         surfaces.containerfile
     );
     assert!(
-        !surfaces.not_carried_block_names().contains(&"helper"),
+        !surfaces.not_carried_table_names().contains(&"helper"),
         "{}",
         surfaces.containerfile
     );
@@ -2261,7 +2262,7 @@ fn including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command() {
                 included.containerfile
             );
             assert!(
-                !included.not_carried_block_names().contains(&"helper"),
+                !included.not_carried_table_names().contains(&"helper"),
                 "{ctx}, {label}:\n{}",
                 included.containerfile
             );

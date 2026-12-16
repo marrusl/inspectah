@@ -16,6 +16,7 @@
   },
   "not_carried_packages": [
     {
+      "changed_files": false,
       "display_name": "rhc",
       "enabled_units": [
         "rhcd.service"
@@ -27,6 +28,7 @@
         },
         "kind": "Package"
       },
+      "notable": true,
       "owns_enabled_unit": true,
       "source_repo": "rhel-9-for-x86_64-baseos-rpms"
     }

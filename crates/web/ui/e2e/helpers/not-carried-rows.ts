@@ -11,6 +11,8 @@ export const FIREWALLD = {
   source_repo: "baseos",
   enabled_units: ["firewalld.service"],
   owns_enabled_unit: true,
+  changed_files: false,
+  notable: true,
 };
 export const CRONIE = {
   item_id: { kind: "Package", key: { name: "cronie", arch: "x86_64" } },
@@ -18,6 +20,8 @@ export const CRONIE = {
   source_repo: "baseos",
   enabled_units: ["crond.service"],
   owns_enabled_unit: true,
+  changed_files: false,
+  notable: true,
 };
 export const PYTHON3_FIREWALL = {
   item_id: {
@@ -28,6 +32,8 @@ export const PYTHON3_FIREWALL = {
   source_repo: "baseos",
   enabled_units: [],
   owns_enabled_unit: false,
+  changed_files: false,
+  notable: false,
 };
 
 export const NOTICE_BOTH = {

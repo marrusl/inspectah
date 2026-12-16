@@ -278,6 +278,8 @@ test.describe("Not carried", () => {
         `${"long-running-agent-".repeat(4)}worker@primary.service`,
       ],
       owns_enabled_unit: true,
+      changed_files: false,
+      notable: true,
     };
     current = { ...current, not_carried_packages: [LONG, PYTHON3_FIREWALL] };
     await page.setViewportSize({ width: 480, height: 900 });

@@ -122,6 +122,8 @@ describe("AppShell", () => {
           source_repo: "baseos",
           enabled_units: ["crond.service"],
           owns_enabled_unit: true,
+          changed_files: false,
+          notable: true,
         },
       ],
       notCarriedNotice: {

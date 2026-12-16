@@ -491,8 +491,13 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
         .skip_while(|l| !l.starts_with("# Not carried:"))
         .take_while(|l| !l.is_empty())
         .collect();
-    assert_eq!(block.len(), 3, "{containerfile}");
-    assert_eq!(block[1..], ["#   httpd-core", "#   rhc"], "{containerfile}");
+    // Neither owns an enabled unit or has changed files, so the block
+    // counts them.
+    assert_eq!(
+        block[1..],
+        ["#   2 packages with no enabled unit and no changed files, listed in audit-report.md"],
+        "{containerfile}"
+    );
 }
 
 // ---------------------------------------------------------------------------

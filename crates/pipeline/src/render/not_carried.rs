@@ -97,8 +97,9 @@ use inspectah_core::defaults::reasons::{DefaultReason, OwnerHold};
 use inspectah_core::defaults::tables::INCOMPATIBLE_SERVICES;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::config::ConfigFileKind;
 use inspectah_core::types::group_render::OperatorIncludes;
-use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::rpm::{PackageEntry, RpmSection, RpmVaEntry};
 use inspectah_core::types::units::{UnitName, UnitState, UnitStateChange};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -262,6 +263,9 @@ pub struct NotCarriedPackage {
     /// Why this unit owner is not carried by default
     /// ([`AutoCarriage::HeldOwner`]); `None` for every other entry.
     pub hold: Option<OwnerHold>,
+    /// The scan recorded a changed file of this package on the source
+    /// host ([`names_with_changed_files`]).
+    pub changed_files: bool,
     /// Another arch of this name is in the same list.
     arch_qualified: bool,
 }
@@ -282,6 +286,14 @@ impl NotCarriedPackage {
     /// [`not_carried_notice`].
     pub fn owns_enabled_unit(&self) -> bool {
         !self.enabled_units.is_empty()
+    }
+
+    /// Whether the Containerfile block and refine name this package
+    /// rather than count it (Mark Russell, 2026-12-15): it owns an enabled
+    /// unit or has changed files. The rest is mostly what `dnf autoremove`
+    /// would remove, and naming it buried the rows that matter.
+    pub fn notable(&self) -> bool {
+        self.owns_enabled_unit() || self.changed_files
     }
 
     /// The reason every surface gives for this entry: [`NOT_CARRIED_REASON`],
@@ -320,8 +332,9 @@ pub(crate) const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
 /// rows, the unit plan and the export's block, table and notice all read
 /// this list.
 ///
-/// Packages owning an enabled unit come first, then the rest; each part
-/// is sorted by name, then arch. Under the [`classify_auto_carriage`]
+/// Packages owning an enabled unit come first, then the other
+/// [`NotCarriedPackage::notable`] ones, then the rest; each part is sorted
+/// by name, then arch. Under the [`classify_auto_carriage`]
 /// fallback, only the excluded unit owners ([`unit_owner_holds`]).
 ///
 /// Which enabled units are a package's is `enabled_units_by_owner`'s
@@ -349,6 +362,7 @@ pub fn not_carried_packages(
         return Vec::new();
     };
     let units_by_owner = enabled_units_by_owner(snap);
+    let changed = names_with_changed_files(snap);
     let may_pull = possibly_pulled_in_by_included(snap, &InstallRepos::of(snap, uploads));
 
     let mut list: Vec<NotCarriedPackage> = rpm
@@ -381,6 +395,7 @@ pub fn not_carried_packages(
                 Some(AutoCarriage::HeldOwner(hold)) => Some(*hold),
                 _ => None,
             },
+            changed_files: changed.contains(pkg.name.as_str()),
             arch_qualified: false,
         })
         .collect();
@@ -397,16 +412,67 @@ pub fn not_carried_packages(
     list
 }
 
-/// Unit owners first, then the rest; each part by name, then arch.
+/// Unit owners first, then the other notable packages, then the rest;
+/// each part by name, then arch.
 fn sort_for_display(list: &mut [NotCarriedPackage]) {
     list.sort_by(|a, b| {
-        // `false < true`, so unit owners sort first.
-        a.enabled_units
-            .is_empty()
-            .cmp(&b.enabled_units.is_empty())
+        // `false < true`, so unit owners sort first, then notable ones.
+        (!a.owns_enabled_unit())
+            .cmp(&!b.owns_enabled_unit())
+            .then_with(|| (!a.notable()).cmp(&!b.notable()))
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.arch.cmp(&b.arch))
     });
+}
+
+/// The names of the packages the scan recorded a changed file for on the
+/// source host, or on any host of a fleet, whose merge keeps every host's
+/// rows. Two records hold one:
+///
+/// - `rpm.rpm_va`: a row whose content changed
+///   ([`RpmVaEntry::content_changed`]), credited to the package
+///   `rpm.file_ownership` says owns the path, or to the row's own
+///   `package` when it names one. The scan writes `package` as `None`, so
+///   file ownership is the usual route; a path several packages own
+///   credits each.
+/// - `config.files`: a changed package config file
+///   ([`ConfigFileKind::RpmOwnedModified`]) with its owning package. This
+///   adds a `%ghost` config the administrator wrote, which `rpm -Va` does
+///   not report. `config.withheld` is not read: it holds machine identity
+///   files (host keys, machine-id), which every host changes.
+///
+/// Names, not `name.arch`, as the ownership records are, so every arch of
+/// a name is credited. Nothing is collected for this: both records are
+/// already in the snapshot.
+fn names_with_changed_files(snap: &InspectionSnapshot) -> HashSet<&str> {
+    let mut names: HashSet<&str> = HashSet::new();
+    if let Some(rpm) = snap.rpm.as_ref() {
+        let changed: Vec<&RpmVaEntry> = rpm
+            .rpm_va
+            .iter()
+            .filter(|va| va.content_changed())
+            .collect();
+        names.extend(changed.iter().filter_map(|va| va.package.as_deref()));
+        let paths: HashSet<&str> = changed.iter().map(|va| va.path.as_str()).collect();
+        if !paths.is_empty() {
+            names.extend(
+                rpm.file_ownership
+                    .iter()
+                    .filter(|entry| entry.paths.iter().any(|p| paths.contains(p.as_str())))
+                    .map(|entry| entry.package_name.as_str()),
+            );
+        }
+    }
+    if let Some(config) = snap.config.as_ref() {
+        names.extend(
+            config
+                .files
+                .iter()
+                .filter(|f| f.kind == ConfigFileKind::RpmOwnedModified)
+                .filter_map(|f| f.package.as_deref()),
+        );
+    }
+    names
 }
 
 /// The `name.arch` ids of the auto packages carried by default because
@@ -1760,6 +1826,216 @@ mod tests {
             .expect("app's closure");
         rpm.dep_alternatives = Some([("app.x86_64".to_string(), firewalld)].into());
         assert_eq!(names(&alternative), ["cronie"]);
+    }
+
+    /// `rpm -Va` flags with the size and digest changed.
+    const CONTENT_CHANGED: &str = "S.5....T.";
+
+    /// `name` with `notable` and `changed_files` as listed, for each entry
+    /// of `list`.
+    fn notability(list: &[NotCarriedPackage]) -> Vec<(String, bool, bool)> {
+        list.iter()
+            .map(|p| (p.display_name(), p.notable(), p.changed_files))
+            .collect()
+    }
+
+    /// A package is notable when it owns an enabled unit or the scan
+    /// recorded a changed file for it, through either record; a plain
+    /// dependency, and a file with only metadata changes, are not.
+    #[test]
+    fn marks_unit_owners_and_packages_with_changed_files_notable() {
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+        use inspectah_core::types::rpm::RpmVaEntry;
+        type Change = fn(&mut InspectionSnapshot);
+        let cases: Vec<(&str, Change, &str, bool, bool)> = vec![
+            ("a unit owner", |_| {}, "firewalld", true, false),
+            ("a plain dependency", |_| {}, "vendor-tools", false, false),
+            (
+                "a changed package config file",
+                |snap| {
+                    snap.config = Some(ConfigSection {
+                        files: vec![ConfigFileEntry {
+                            path: "/etc/cups/client.conf".into(),
+                            kind: ConfigFileKind::RpmOwnedModified,
+                            package: Some("cups-libs".into()),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    });
+                },
+                "cups-libs",
+                true,
+                true,
+            ),
+            (
+                "an unowned config file names no package",
+                |snap| {
+                    snap.config = Some(ConfigSection {
+                        files: vec![ConfigFileEntry {
+                            path: "/etc/cups/client.conf".into(),
+                            kind: ConfigFileKind::Orphaned,
+                            package: Some("cups-libs".into()),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    });
+                },
+                "cups-libs",
+                false,
+                false,
+            ),
+            (
+                "a changed file, found through file ownership",
+                |snap| {
+                    snap.rpm.as_mut().expect("rpm section").file_ownership.push(
+                        FileOwnershipEntry {
+                            package_name: "glibc".into(),
+                            paths: vec!["/usr/lib/libc-extra.so".into()],
+                        },
+                    );
+                    snap.rpm
+                        .as_mut()
+                        .expect("rpm section")
+                        .rpm_va
+                        .push(RpmVaEntry {
+                            path: "/usr/lib/libc-extra.so".into(),
+                            flags: CONTENT_CHANGED.into(),
+                            package: None,
+                        });
+                },
+                "glibc",
+                true,
+                true,
+            ),
+            (
+                "a changed file whose row names its package",
+                |snap| {
+                    snap.rpm
+                        .as_mut()
+                        .expect("rpm section")
+                        .rpm_va
+                        .push(RpmVaEntry {
+                            path: "/opt/vendor/tools.conf".into(),
+                            flags: CONTENT_CHANGED.into(),
+                            package: Some("vendor-tools".into()),
+                        });
+                },
+                "vendor-tools",
+                true,
+                true,
+            ),
+            (
+                "a file with only its mtime changed",
+                |snap| {
+                    snap.rpm.as_mut().expect("rpm section").file_ownership.push(
+                        FileOwnershipEntry {
+                            package_name: "vendor-tools".into(),
+                            paths: vec!["/opt/vendor/tools.conf".into()],
+                        },
+                    );
+                    snap.rpm
+                        .as_mut()
+                        .expect("rpm section")
+                        .rpm_va
+                        .push(RpmVaEntry {
+                            path: "/opt/vendor/tools.conf".into(),
+                            flags: ".......T.".into(),
+                            package: None,
+                        });
+                },
+                "vendor-tools",
+                false,
+                false,
+            ),
+        ];
+        for (why, change, name, notable, changed) in cases {
+            let mut snap = owners_excluded();
+            change(&mut snap);
+            let list = notability(&not_carried_packages(&snap, &Default::default()));
+            let row = list
+                .iter()
+                .find(|(n, _, _)| n == name)
+                .unwrap_or_else(|| panic!("{why}: {name} is listed in {list:?}"));
+            assert_eq!(
+                (row.1, row.2),
+                (notable, changed),
+                "{why}: {name} notable, changed files"
+            );
+        }
+    }
+
+    /// Notable packages come right after the unit owners, so a surface
+    /// that names only notable ones names a prefix of the list.
+    #[test]
+    fn orders_notable_packages_before_the_rest() {
+        let mut snap = owners_excluded();
+        snap.rpm.as_mut().expect("rpm section").rpm_va.push(
+            inspectah_core::types::rpm::RpmVaEntry {
+                path: "/opt/vendor/tools.conf".into(),
+                flags: CONTENT_CHANGED.into(),
+                package: Some("vendor-tools".into()),
+            },
+        );
+        let list = not_carried_packages(&snap, &Default::default());
+        assert_eq!(
+            ids(&list),
+            [
+                "firewalld.noarch",
+                "python3-firewall.noarch",
+                "vendor-tools.x86_64",
+                "cups-libs.x86_64",
+                "glibc.i686",
+            ],
+        );
+    }
+
+    /// A fleet's merge keeps every host's `rpm -Va` rows, so a package
+    /// changed on one host only is notable for the fleet; with no changed
+    /// files and no enabled unit it is counted.
+    #[test]
+    fn a_fleet_package_changed_on_one_host_is_notable() {
+        let mut snap = fleet();
+        let rpm = snap.rpm.as_mut().expect("rpm section");
+        rpm.packages_added.push(pkg("libfoo", "x86_64", false));
+        rpm.auto_packages
+            .as_mut()
+            .expect("auto packages")
+            .push("libfoo.x86_64".into());
+        rpm.dep_closures
+            .as_mut()
+            .expect("closures")
+            .insert("libfoo.x86_64".into(), vec![]);
+        let listed = |snap: &InspectionSnapshot| {
+            notability(&not_carried_packages(snap, &Default::default()))
+        };
+        assert_eq!(
+            listed(&snap),
+            [
+                ("cronie".to_string(), true, false),
+                ("firewalld".to_string(), true, false),
+                ("libfoo".to_string(), false, false),
+            ]
+        );
+
+        // One host of the two recorded the change; the merge keeps its row.
+        let rpm = snap.rpm.as_mut().expect("rpm section");
+        rpm.file_ownership.push(FileOwnershipEntry {
+            package_name: "libfoo".into(),
+            paths: vec!["/etc/libfoo.conf".into()],
+        });
+        rpm.rpm_va.push(inspectah_core::types::rpm::RpmVaEntry {
+            path: "/etc/libfoo.conf".into(),
+            flags: CONTENT_CHANGED.into(),
+            package: None,
+        });
+        assert_eq!(
+            listed(&snap),
+            [
+                ("cronie".to_string(), true, false),
+                ("firewalld".to_string(), true, false),
+                ("libfoo".to_string(), true, true),
+            ]
+        );
     }
 
     /// The not-carried notice: absent with no unit owners, singular for

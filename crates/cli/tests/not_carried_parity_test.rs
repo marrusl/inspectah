@@ -682,10 +682,9 @@ fn the_fixture_is_baseline_backed_and_has_a_not_carried_list() {
         !var_conf.contains("/var/lib/firewalld") && !var_conf.contains("/var/lib/httpd"),
         "both directories' packages are installed and create them:\n{var_conf}"
     );
-    assert_eq!(
-        scan.not_carried_block().len(),
-        EXPECTED_NOT_CARRIED.len() + 1
-    );
+    // The header and the count line: no listed package owns an enabled
+    // unit or has changed files.
+    assert_eq!(scan.not_carried_block().len(), 2);
     assert_eq!(
         scan.not_carried_table().len(),
         EXPECTED_NOT_CARRIED.len() + 4
@@ -1011,12 +1010,14 @@ pub(crate) fn surfaces_of(session: &RefineSession) -> Surfaces {
 }
 
 impl Surfaces {
-    /// The package names in the `# Not carried:` block, in its order.
+    /// The package names the `# Not carried:` block names, in its order:
+    /// the notable ones, without the line that counts the rest.
     pub(crate) fn not_carried_block_names(&self) -> Vec<&str> {
         self.not_carried_block()
             .into_iter()
             .skip(1)
             .filter_map(|l| l.strip_prefix("#   "))
+            .filter(|l| !l.ends_with(NOT_CARRIED_COUNT_TAIL))
             .filter_map(|l| l.split(' ').next())
             .collect()
     }
@@ -1031,6 +1032,22 @@ impl Surfaces {
             .map(|cell| cell.trim().trim_matches('`'))
             .collect()
     }
+}
+
+/// How the `# Not carried:` block's count line ends.
+const NOT_CARRIED_COUNT_TAIL: &str =
+    "with no enabled unit and no changed files, listed in audit-report.md";
+
+/// The display names of the session's notable not-carried rows, the ones
+/// the `# Not carried:` block names, in order.
+pub(crate) fn projected_named(session: &RefineSession) -> Vec<String> {
+    session
+        .decisions()
+        .not_carried
+        .iter()
+        .filter(|row| row.notable)
+        .map(|row| row.display_name.clone())
+        .collect()
 }
 
 /// The display names of the session's not-carried rows, in order.
@@ -1066,7 +1083,7 @@ fn the_projection_lists_the_block_in_its_order() {
     for (label, snapshot) in refine_snapshots() {
         let default = RefineSession::new(snapshot.clone());
         assert_eq!(
-            projected_not_carried(&default),
+            projected_named(&default),
             surfaces_of(&default).not_carried_block_names(),
             "{label}, by default"
         );
@@ -1079,8 +1096,13 @@ fn the_projection_lists_the_block_in_its_order() {
         let session = owners_excluded_session(snapshot);
         let export = surfaces_of(&session);
         assert_eq!(
-            projected_not_carried(&session),
+            projected_named(&session),
             export.not_carried_block_names(),
+            "{label}"
+        );
+        assert_eq!(
+            projected_not_carried(&session),
+            export.not_carried_table_names(),
             "{label}"
         );
         assert_eq!(
@@ -1516,10 +1538,10 @@ fn a_fleet_of_identical_hosts_carries_its_unit_owners() {
     ] {
         let fleet = Surfaces::read(&root);
         assert_eq!(
-            fleet.not_carried_block_names(),
+            fleet.not_carried_table_names(),
             listed,
             "{label}:\n{}",
-            fleet.containerfile
+            fleet.audit
         );
         for (name, _) in UNIT_OWNERS {
             assert!(
@@ -1708,9 +1730,10 @@ fn fleet_not_carried_notice_parity() {
         ("refine export of the aggregate", &refine_root),
     ] {
         let fleet = Surfaces::read(root);
+        // The block names the unit owner and counts the rest.
         assert_eq!(
             fleet.not_carried_block_names(),
-            listed,
+            &listed[..1],
             "{label}:\n{}",
             fleet.containerfile
         );

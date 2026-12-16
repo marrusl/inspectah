@@ -19,9 +19,7 @@ RUN dnf install -y \
 # Not carried: not user-installed on the source host, and nothing this image installs needs it (5)
 #   cronie (crond-backup.timer, crond.service were enabled)
 #   firewalld (firewalld.service was enabled)
-#   dracut-config-rescue
-#   glibc.i686
-#   glibc.x86_64
+#   ...and 3 other packages with no enabled unit and no changed files, listed in audit-report.md
 
 # === Validate bootc compatibility ===
 RUN bootc container lint

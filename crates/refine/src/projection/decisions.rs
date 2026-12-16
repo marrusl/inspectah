@@ -573,6 +573,8 @@ fn not_carried_row(pkg: &NotCarriedPackage) -> NotCarriedRow {
         source_repo: pkg.source_repo.clone(),
         enabled_units: pkg.enabled_units.clone(),
         owns_enabled_unit: pkg.owns_enabled_unit(),
+        changed_files: pkg.changed_files,
+        notable: pkg.notable(),
     }
 }
 

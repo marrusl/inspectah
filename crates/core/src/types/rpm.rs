@@ -310,6 +310,23 @@ pub struct RpmVaEntry {
     pub package: Option<String>,
 }
 
+impl RpmVaEntry {
+    /// Whether this row reports a content change ([`rpm_va_content_changed`]).
+    pub fn content_changed(&self) -> bool {
+        rpm_va_content_changed(&self.flags)
+    }
+}
+
+/// Whether `rpm -Va` flags report the file's content changed: its size
+/// (`S`, the first flag) or its digest (`5`, the third) differs from what
+/// the package shipped. A row with only metadata changes (mtime, mode,
+/// owner) is usually a scriptlet's doing and says nothing an administrator
+/// wrote; a `missing` row has no such flags.
+pub fn rpm_va_content_changed(flags: &str) -> bool {
+    let flags = flags.as_bytes();
+    flags.first() == Some(&b'S') || flags.get(2) == Some(&b'5')
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnverifiablePackage {
     #[serde(default)]

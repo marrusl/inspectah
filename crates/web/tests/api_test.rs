@@ -535,7 +535,9 @@ async fn the_view_carries_the_not_carried_rows_and_notice() {
             "display_name": "firewalld",
             "source_repo": "baseos",
             "enabled_units": ["firewalld.service"],
-            "owns_enabled_unit": true
+            "owns_enabled_unit": true,
+            "changed_files": false,
+            "notable": true
         }])
     );
     let notice = json["not_carried_notice"].clone();

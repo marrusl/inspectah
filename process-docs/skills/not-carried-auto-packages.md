@@ -487,9 +487,15 @@ list names it; one that is possible is plain.
 
 ## Surfaces
 
-- Containerfile: a `# Not carried: <NOT_CARRIED_REASON> (N)` comment block
-  with `#   name (unit was enabled)` lines. One unit reads "was enabled",
-  several read "were enabled". A held owner's line adds its reason:
+- Containerfile: a `# Not carried: <NOT_CARRIED_REASON> (N)` comment block,
+  N counting the whole list, that names only the notable packages
+  (below) as `#   name (unit was enabled)` lines and counts the rest in
+  one line, `#   ...and 181 other packages with no enabled unit and no
+  changed files, listed in audit-report.md` (`#   13 packages with ...`
+  when none is named, no line when all are) (Mark Russell, 2026-12-15).
+  One unit reads "was enabled", several read "were enabled"; a package
+  with changed files adds `has changed files`; a held owner's line adds
+  its reason:
   `#   agent (agent.service was enabled; needs a repo disabled on the host)`.
 - Audit report: `### Not carried (N)`, columns `Package | Source Repo |
   Enabled Units | Reason`. The Enabled Units cell lists the units with no
@@ -525,7 +531,30 @@ list names it; one that is possible is plain.
   [Refine projection contract](#refine-projection-contract).
 
 Order on every surface: packages owning an enabled unit first, then the
-rest; each part by name, then arch.
+other notable ones, then the rest; each part by name, then arch.
+
+**Notable.** `NotCarriedPackage::notable` is `owns_enabled_unit ||
+changed_files`. The rest is mostly what `dnf autoremove` would remove
+and, in a fleet, the prevalence rule's drops; naming them buried the
+rows that matter. Only the Containerfile block and refine's list
+narrow to it: the audit table and the notice are unchanged.
+`changed_files` reads two records already in the snapshot; nothing new
+is collected:
+
+- `rpm.rpm_va` rows with a content change (`RpmVaEntry::content_changed`:
+  `S` first or `5` third, the test the config collector uses to call an
+  `/etc` file modified), joined to packages through `rpm.file_ownership`.
+  **The snapshot's `rpm_va.package` is always `None`**: the collector
+  fills `package` only on `RpmState`'s own copy, after the section is
+  built, so the join through file ownership is the route that works. A
+  row whose `package` is set is credited to it too.
+- `config.files` with kind `RpmOwnedModified` and a `package`, which adds
+  a changed `%ghost` config `rpm -Va` never reports. `config.withheld` is
+  not read: it holds machine identity files every host changes.
+
+Both are recorded by name, so every arch of a name is credited. A fleet's
+merge keeps every host's `rpm_va` rows and config entries, so a package
+changed on any host is notable (`a_fleet_package_changed_on_one_host_is_notable`).
 The display name is `name`, or `name.arch` when the list holds more
 than one arch of that name. All reason wording comes from the constant
 `NOT_CARRIED_REASON` and `OwnerHold::reason`.
@@ -616,7 +645,9 @@ returns a view (`GET /api/view`, `POST /api/op`, `/api/undo`,
     "display_name": "firewalld",
     "source_repo": "baseos",
     "enabled_units": ["firewalld.service"],
-    "owns_enabled_unit": true
+    "owns_enabled_unit": true,
+    "changed_files": false,
+    "notable": true
   }
 ],
 "not_carried_notice": {"kind": "notice", "text": "1 package that owns a unit enabled on the source host is not carried: firewalld. See the Not carried table in audit-report.md and the # Not carried block in the Containerfile."}
@@ -633,6 +664,11 @@ returns a view (`GET /api/view`, `POST /api/op`, `/api/undo`,
   `not_carried_notice` filters on, so the rows with it set are exactly the
   packages the notice counts. A client reads the flag and never decides
   "owns an enabled unit" itself.
+- `changed_files` is `NotCarriedPackage::changed_files` and `notable` is
+  `NotCarriedPackage::notable`: the rows with `notable` set are exactly
+  the ones the `# Not carried` block names, in its order, and the others
+  are the ones its count line counts. Every row stays in the payload, so
+  the list's length is the block header's N.
 - `not_carried_notice` is the `ExportWarning` the next `POST /api/tarball`
   puts first in `x-export-warnings`, byte for byte, or `null`. Both come
   from `not_carried_notice_for` on the same list, so a client can show it

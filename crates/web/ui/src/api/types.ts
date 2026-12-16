@@ -1446,6 +1446,13 @@ export interface NotCarriedRow {
   enabled_units: string[];
   /** The server's "owns an enabled unit". Never derive it on the client. */
   owns_enabled_unit: boolean;
+  /** The scan recorded a changed file of this package on any host. */
+  changed_files: boolean;
+  /**
+   * The `# Not carried` block names this row and counts the rest:
+   * `owns_enabled_unit` or `changed_files`. Never derive it on the client.
+   */
+  notable: boolean;
 }
 
 // --- User decision types (inspectah-core/src/types/users.rs) ---

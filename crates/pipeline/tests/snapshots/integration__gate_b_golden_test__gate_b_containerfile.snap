@@ -73,19 +73,7 @@ RUN dnf install -y \
     && bash /tmp/verify-base.sh && rm /tmp/verify-base.sh
 
 # Not carried: not user-installed on the source host, and nothing this image installs needs it (13)
-#   buildah
-#   dnf-plugins-core
-#   dracut-config-rescue
-#   grubby
-#   initscripts-rename-device
-#   libsysfs
-#   lshw
-#   lsscsi
-#   parted
-#   prefixdevname
-#   rootfiles
-#   samba-core-libs
-#   samba-ndr-libs
+#   13 packages with no enabled unit and no changed files, listed in audit-report.md
 
 # === Service Drop-ins ===
 # 3 unit drop-in(s): override snippets for systemd units

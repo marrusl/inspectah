@@ -1786,11 +1786,15 @@ fn packages_section_lines(
     (lines, installs)
 }
 
-/// The `# Not carried:` block: a header with the reason and count, then
-/// one line per [`not_carried_packages`] entry, in its order, naming any
-/// units the package had enabled and, for a unit owner not carried by
-/// default, why ([`inspectah_core::defaults::reasons::OwnerHold`]). Comments only, so
-/// nothing in it is installed. Empty, with no header, when the list is.
+/// The `# Not carried:` block: a header with the reason and the count of
+/// every [`not_carried_packages`] entry, then one line per notable entry
+/// ([`super::not_carried::NotCarriedPackage::notable`]), in the list's order, naming any units
+/// the package had enabled, whether its files were changed and, for a unit
+/// owner not carried by default, why
+/// ([`inspectah_core::defaults::reasons::OwnerHold`]), then one line that
+/// counts the rest, which the audit report lists (Mark Russell,
+/// 2026-12-15). Comments only, so nothing in it is installed. Empty, with
+/// no header, when the list is.
 ///
 /// The name and the units come from the snapshot, which an imported one
 /// can fill with anything, so each is sanitized: a newline in either
@@ -1806,7 +1810,7 @@ fn not_carried_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Ve
         "# Not carried: {NOT_CARRIED_REASON} ({})",
         list.len()
     )];
-    for pkg in &list {
+    for pkg in list.iter().filter(|pkg| pkg.notable()) {
         let name = language_packages::sanitize_for_comment(&pkg.display_name());
         let units: Vec<String> = pkg
             .enabled_units
@@ -1821,12 +1825,26 @@ fn not_carried_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Ve
         let hold = pkg
             .hold
             .map(|hold| super::not_carried::hold_reason(hold).to_string());
-        let notes: Vec<String> = enabled.into_iter().chain(hold).collect();
+        let changed = pkg.changed_files.then(|| "has changed files".to_string());
+        let notes: Vec<String> = enabled.into_iter().chain(changed).chain(hold).collect();
         lines.push(if notes.is_empty() {
             format!("#   {name}")
         } else {
             format!("#   {name} ({})", notes.join("; "))
         });
+    }
+    let named = list.iter().filter(|pkg| pkg.notable()).count();
+    let rest = list.len() - named;
+    if rest > 0 {
+        let packages = if rest == 1 { "package" } else { "packages" };
+        let lead = if named == 0 {
+            format!("{rest} {packages}")
+        } else {
+            format!("...and {rest} other {packages}")
+        };
+        lines.push(format!(
+            "#   {lead} with no enabled unit and no changed files, listed in audit-report.md"
+        ));
     }
     lines.push(String::new());
     lines
@@ -4338,7 +4356,14 @@ mod tests {
             let what = case.what;
             let unit = format!("{}.service", case.dep);
             let omitted = format!("# Omitted: {unit} (package '{}' is not carried", case.dep);
-            let listed = format!("#   {}", case.dep);
+            // The block counts a dependency that owns no enabled unit
+            // rather than naming it, so the list itself says whether it is
+            // not carried.
+            let listed = |uploads: &VerifiedUploads| {
+                not_carried_packages(&case.snap, uploads)
+                    .iter()
+                    .any(|pkg| pkg.name == case.dep)
+            };
             let copy = format!("COPY repoless-packages/{} /tmp/", case.upload);
 
             // Proved: the leaf installs from its upload.
@@ -4362,10 +4387,7 @@ mod tests {
                 "{what}: proved, the dependency keeps its unit:\n{output}"
             );
             assert!(!output.contains(&omitted), "{what}: proved:\n{output}");
-            assert!(
-                !output.lines().any(|l| l.starts_with(&listed)),
-                "{what}: proved:\n{output}"
-            );
+            assert!(!listed(&proved.verified_uploads), "{what}: proved");
 
             // The flag alone: a FIXME, and nothing installed.
             let output = render_containerfile(&case.snap, None, Some(&RenderContext::default()));
@@ -4382,8 +4404,8 @@ mod tests {
                 "{what}: flag only, the unit is omitted:\n{output}"
             );
             assert!(
-                output.lines().any(|l| l.starts_with(&listed)),
-                "{what}: flag only, the dependency is listed as not carried:\n{output}"
+                listed(&VerifiedUploads::new()),
+                "{what}: flag only, the dependency is listed as not carried"
             );
         }
     }
@@ -9191,9 +9213,7 @@ mod tests {
             not_carried_block(&output),
             [
                 format!("# Not carried: {NOT_CARRIED_REASON} (3)").as_str(),
-                "#   dracut-config-rescue",
-                "#   glibc.i686",
-                "#   glibc.x86_64",
+                "#   3 packages with no enabled unit and no changed files, listed in audit-report.md",
             ],
             "{output}"
         );
@@ -9209,9 +9229,8 @@ mod tests {
                 format!("# Not carried: {NOT_CARRIED_REASON} (5)").as_str(),
                 "#   cronie (crond-backup.timer, crond.service were enabled)",
                 "#   firewalld (firewalld.service was enabled)",
-                "#   dracut-config-rescue",
-                "#   glibc.i686",
-                "#   glibc.x86_64",
+                "#   ...and 3 other packages with no enabled unit and no changed files, \
+                 listed in audit-report.md",
             ],
             "{output}"
         );
@@ -9247,6 +9266,107 @@ mod tests {
             let output = render_containerfile(&snap, None, None);
             assert!(!output.contains("Not carried"), "{why}:\n{output}");
         }
+    }
+
+    /// The block names unit owners and packages with changed files, and
+    /// counts the rest in one line; with nothing to name, the count alone.
+    #[test]
+    fn not_carried_block_names_notable_packages_and_counts_the_rest() {
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+        use inspectah_core::types::rpm::{FileOwnershipEntry, RpmVaEntry};
+        type Change = fn(&mut InspectionSnapshot);
+        let header = |n: usize| format!("# Not carried: {NOT_CARRIED_REASON} ({n})");
+        const TAIL: &str = "with no enabled unit and no changed files, listed in audit-report.md";
+        let cases: Vec<(&str, Change, Vec<String>)> = vec![
+            (
+                "only plain dependencies: the count alone",
+                |_| {},
+                vec![header(3), format!("#   3 packages {TAIL}")],
+            ),
+            (
+                "a changed package config file is named",
+                |snap| {
+                    snap.config = Some(ConfigSection {
+                        files: vec![ConfigFileEntry {
+                            path: "/etc/dracut.conf.d/02-rescue.conf".into(),
+                            kind: ConfigFileKind::RpmOwnedModified,
+                            package: Some("dracut-config-rescue".into()),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    });
+                },
+                vec![
+                    header(3),
+                    "#   dracut-config-rescue (has changed files)".into(),
+                    format!("#   ...and 2 other packages {TAIL}"),
+                ],
+            ),
+            (
+                "a changed file names every arch of its owner",
+                |snap| {
+                    let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
+                    rpm.file_ownership.push(FileOwnershipEntry {
+                        package_name: "glibc".into(),
+                        paths: vec!["/usr/lib64/libc.so.6".into()],
+                    });
+                    rpm.rpm_va.push(RpmVaEntry {
+                        path: "/usr/lib64/libc.so.6".into(),
+                        flags: "S.5....T.".into(),
+                        package: None,
+                    });
+                },
+                vec![
+                    header(3),
+                    "#   glibc.i686 (has changed files)".into(),
+                    "#   glibc.x86_64 (has changed files)".into(),
+                    format!("#   ...and 1 other package {TAIL}"),
+                ],
+            ),
+            (
+                "everything named: no count line",
+                |snap| {
+                    let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
+                    for name in ["dracut-config-rescue", "glibc"] {
+                        rpm.rpm_va.push(RpmVaEntry {
+                            path: format!("/etc/{name}.conf"),
+                            flags: "S.5....T.".into(),
+                            package: Some(name.into()),
+                        });
+                    }
+                },
+                vec![
+                    header(3),
+                    "#   dracut-config-rescue (has changed files)".into(),
+                    "#   glibc.i686 (has changed files)".into(),
+                    "#   glibc.x86_64 (has changed files)".into(),
+                ],
+            ),
+        ];
+        for (why, change, expected) in cases {
+            let mut snap = scanned_not_carried_host();
+            change(&mut snap);
+            let output = render_containerfile(&snap, None, None);
+            assert_eq!(not_carried_block(&output), expected, "{why}:\n{output}");
+        }
+
+        // A unit owner with changed files carries both notes.
+        let mut snap = owners_excluded_host();
+        snap.rpm
+            .as_mut()
+            .expect("fixture has an rpm section")
+            .rpm_va
+            .push(RpmVaEntry {
+                path: "/etc/firewalld/firewalld.conf".into(),
+                flags: "S.5....T.".into(),
+                package: Some("firewalld".into()),
+            });
+        let output = render_containerfile(&snap, None, None);
+        assert!(
+            not_carried_block(&output)
+                .contains(&"#   firewalld (firewalld.service was enabled; has changed files)"),
+            "{output}"
+        );
     }
 
     #[test]
@@ -9307,9 +9427,15 @@ mod tests {
 
         const PAYLOAD: &str = "\nRUN touch /tmp/injected\n#";
 
-        /// Add an auto package nothing needs, so it is in the class.
+        /// Add an auto package nothing needs, so it is in the class, with a
+        /// changed file, so the block names it.
         fn add_unneeded(snap: &mut InspectionSnapshot, name: &str, arch: &str) {
             let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
+            rpm.rpm_va.push(inspectah_core::types::rpm::RpmVaEntry {
+                path: format!("/etc/{name}.conf"),
+                flags: "S.5....T.".into(),
+                package: Some(name.into()),
+            });
             rpm.packages_added.push(PackageEntry {
                 name: name.into(),
                 arch: arch.into(),
@@ -9346,15 +9472,17 @@ mod tests {
 
         for (field, mut snap) in cases {
             super::super::not_carried::exclude_the_auto_class(&mut snap);
-            let listed =
-                super::super::not_carried::not_carried_packages(&snap, &Default::default()).len();
+            let named = super::super::not_carried::not_carried_packages(&snap, &Default::default())
+                .iter()
+                .filter(|pkg| pkg.notable())
+                .count();
             let output = render_containerfile(&snap, None, None);
             let block = not_carried_block(&output);
 
             assert_eq!(
                 block.len(),
-                listed + 1,
-                "{field}: one header and one line per package:\n{output}"
+                named + 2,
+                "{field}: one header, one line per named package and the count:\n{output}"
             );
             assert!(
                 block.iter().all(|l| l.starts_with('#')),

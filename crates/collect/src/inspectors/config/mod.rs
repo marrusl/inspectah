@@ -900,14 +900,7 @@ fn is_selinux_fcontext_store_file(path: &str) -> bool {
 /// intended state — classified as RpmOwnedDefault so the attention system
 /// treats them as Routine instead of NeedsReview.
 fn classify_rpm_va_kind(flags: &str) -> ConfigFileKind {
-    let has_content_change = flags.chars().enumerate().any(|(i, c)| {
-        match i {
-            0 => c == 'S', // Size
-            2 => c == '5', // digest (MD5/SHA)
-            _ => false,
-        }
-    });
-    if has_content_change {
+    if inspectah_core::types::rpm::rpm_va_content_changed(flags) {
         ConfigFileKind::RpmOwnedModified
     } else {
         ConfigFileKind::RpmOwnedDefault
