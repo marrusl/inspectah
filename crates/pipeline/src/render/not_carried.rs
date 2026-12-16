@@ -99,7 +99,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::config::ConfigFileKind;
 use inspectah_core::types::group_render::OperatorIncludes;
-use inspectah_core::types::rpm::{PackageEntry, RpmSection, RpmVaEntry};
+use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::units::{UnitName, UnitState, UnitStateChange};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -426,53 +426,80 @@ fn sort_for_display(list: &mut [NotCarriedPackage]) {
 }
 
 /// The names of the packages the scan recorded a changed file for on the
-/// source host, or on any host of a fleet, whose merge keeps every host's
-/// rows. Two records hold one:
+/// source host, or on any host of a fleet. Two records hold the changed
+/// paths:
 ///
 /// - `rpm.rpm_va`: a row whose content changed
-///   ([`RpmVaEntry::content_changed`]), credited to the package
-///   `rpm.file_ownership` says owns the path, or to the row's own
-///   `package` when it names one. The scan writes `package` as `None`, so
-///   file ownership is the usual route; a path several packages own
-///   credits each.
-/// - `config.files`: a changed package config file
-///   ([`ConfigFileKind::RpmOwnedModified`]) with its owning package. This
-///   adds a `%ghost` config the administrator wrote, which `rpm -Va` does
-///   not report. `config.withheld` is not read: it holds machine identity
-///   files (host keys, machine-id), which every host changes.
+///   ([`content_changed`](inspectah_core::types::rpm::RpmVaEntry::content_changed)).
+///   The scan writes the row's `package` as `None`; a row that names one
+///   credits it too.
+/// - `config.files`: a config file an administrator wrote
+///   ([`is_written_config`]). This adds a `%ghost` config, which
+///   `rpm -Va` does not report. A [`ConfigFileKind::RpmOwnedModified`]
+///   row's own `package` is credited too. `config.withheld` is not read:
+///   it holds machine identity files (host keys, machine-id), which every
+///   host changes.
+///
+/// Every changed path credits each package `rpm.file_ownership` says owns
+/// it, so a path several packages own credits each, although a config
+/// row records only one of them. In a fleet both records keep every
+/// host's changed paths, and the merged ownership holds every path any
+/// host's copy of a package owns, so a change on one host is found
+/// whichever host recorded the owner. A merged config row keeps one
+/// host's `kind` and `package` for equal content, which may be a host
+/// without the package, where the path is unowned; the ownership join
+/// still finds the owner.
 ///
 /// Names, not `name.arch`, as the ownership records are, so every arch of
 /// a name is credited. Nothing is collected for this: both records are
 /// already in the snapshot.
 fn names_with_changed_files(snap: &InspectionSnapshot) -> HashSet<&str> {
     let mut names: HashSet<&str> = HashSet::new();
-    if let Some(rpm) = snap.rpm.as_ref() {
-        let changed: Vec<&RpmVaEntry> = rpm
-            .rpm_va
-            .iter()
-            .filter(|va| va.content_changed())
-            .collect();
-        names.extend(changed.iter().filter_map(|va| va.package.as_deref()));
-        let paths: HashSet<&str> = changed.iter().map(|va| va.path.as_str()).collect();
-        if !paths.is_empty() {
-            names.extend(
-                rpm.file_ownership
-                    .iter()
-                    .filter(|entry| entry.paths.iter().any(|p| paths.contains(p.as_str())))
-                    .map(|entry| entry.package_name.as_str()),
-            );
-        }
+    let mut paths: HashSet<&str> = HashSet::new();
+    for va in snap
+        .rpm
+        .iter()
+        .flat_map(|rpm| &rpm.rpm_va)
+        .filter(|va| va.content_changed())
+    {
+        names.extend(va.package.as_deref());
+        paths.insert(va.path.as_str());
     }
-    if let Some(config) = snap.config.as_ref() {
+    for file in snap
+        .config
+        .iter()
+        .flat_map(|config| &config.files)
+        .filter(|f| is_written_config(&f.kind))
+    {
+        if file.kind == ConfigFileKind::RpmOwnedModified {
+            names.extend(file.package.as_deref());
+        }
+        paths.insert(file.path.as_str());
+    }
+    if !paths.is_empty() {
         names.extend(
-            config
-                .files
+            snap.rpm
                 .iter()
-                .filter(|f| f.kind == ConfigFileKind::RpmOwnedModified)
-                .filter_map(|f| f.package.as_deref()),
+                .flat_map(|rpm| &rpm.file_ownership)
+                .filter(|entry| entry.paths.iter().any(|p| paths.contains(p.as_str())))
+                .map(|entry| entry.package_name.as_str()),
         );
     }
     names
+}
+
+/// Whether a collected config row of `kind` holds content an administrator
+/// wrote: a changed package file, or a file no installed package owns on
+/// the host that recorded it. One host's unowned path has no owner in its
+/// own ownership data, so only a fleet, where another host's copy of a
+/// package owns the path, credits an owner through one.
+fn is_written_config(kind: &ConfigFileKind) -> bool {
+    match kind {
+        ConfigFileKind::RpmOwnedModified | ConfigFileKind::Unowned | ConfigFileKind::Orphaned => {
+            true
+        }
+        ConfigFileKind::RpmOwnedDefault | ConfigFileKind::BaselineMatch => false,
+    }
 }
 
 /// The `name.arch` ids of the auto packages carried by default because
@@ -1862,6 +1889,31 @@ mod tests {
                         }],
                         ..Default::default()
                     });
+                },
+                "cups-libs",
+                true,
+                true,
+            ),
+            (
+                "a changed config file whose row names its carried co-owner",
+                |snap| {
+                    const SHARED: &str = "/etc/shared/client.conf";
+                    snap.config = Some(ConfigSection {
+                        files: vec![ConfigFileEntry {
+                            path: SHARED.into(),
+                            kind: ConfigFileKind::RpmOwnedModified,
+                            package: Some("httpd".into()),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    });
+                    let rpm = snap.rpm.as_mut().expect("rpm section");
+                    for owner in ["httpd", "cups-libs"] {
+                        rpm.file_ownership.push(FileOwnershipEntry {
+                            package_name: owner.into(),
+                            paths: vec![SHARED.into()],
+                        });
+                    }
                 },
                 "cups-libs",
                 true,

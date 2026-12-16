@@ -539,22 +539,48 @@ and, in a fleet, the prevalence rule's drops; naming them buried the
 rows that matter. Only the Containerfile block and refine's list
 narrow to it: the audit table and the notice are unchanged.
 `changed_files` reads two records already in the snapshot; nothing new
-is collected:
+is collected. Each gives changed paths, and every changed path is
+credited to each package `rpm.file_ownership` says owns it:
 
 - `rpm.rpm_va` rows with a content change (`RpmVaEntry::content_changed`:
   `S` first or `5` third, the test the config collector uses to call an
-  `/etc` file modified), joined to packages through `rpm.file_ownership`.
+  `/etc` file modified).
   **The snapshot's `rpm_va.package` is always `None`**: the collector
   fills `package` only on `RpmState`'s own copy, after the section is
   built, so the join through file ownership is the route that works. A
   row whose `package` is set is credited to it too.
-- `config.files` with kind `RpmOwnedModified` and a `package`, which adds
-  a changed `%ghost` config `rpm -Va` never reports. `config.withheld` is
-  not read: it holds machine identity files every host changes.
+- `config.files` of a kind an administrator wrote (`is_written_config`:
+  `RpmOwnedModified`, `Unowned` or `Orphaned`), which adds a changed
+  `%ghost` config `rpm -Va` never reports. An `RpmOwnedModified` row's
+  own `package` is credited too, but the join is what credits every
+  owner: the `%ghost` collector keeps one package per path, so a config
+  two packages own records only one of them. On one host an unowned or
+  orphaned path has no owner in that host's ownership data, so those
+  kinds add nothing there. `config.withheld` is not read: it holds
+  machine identity files every host changes.
 
-Both are recorded by name, so every arch of a name is credited. A fleet's
-merge keeps every host's `rpm_va` rows and config entries, so a package
-changed on any host is notable (`a_fleet_package_changed_on_one_host_is_notable`).
+Both are recorded by name, so every arch of a name is credited.
+
+In a fleet a package changed on any host is notable, by three merge
+facts (`not_carried_aggregate_test.rs` goes through the real merge):
+
+- The merge keeps every host's `rpm_va` rows
+  (`a_fleet_package_changed_on_one_host_is_notable`).
+- Merged `rpm.file_ownership` holds one entry per package name with every
+  path any host's copy owns, so a changed file only a later host's
+  version ships still finds its owner
+  (`a_file_only_a_later_hosts_version_owns_makes_its_package_notable`).
+- Config rows are **not** every host's: a path's content variants each
+  keep one host's row, `kind` and `package` included, so equal bytes
+  unowned on the first host and a modified `%ghost` config on another
+  merge as one unowned row. Joining written config paths of every kind
+  through the merged ownership is what credits the owner
+  (`an_equal_content_config_unowned_on_the_first_host_still_credits_its_owner`).
+  This also credits an owner when its own hosts left the file unchanged
+  and another host, without the package, wrote a file at that path. It
+  is kept: the fleet holds an administrator's file at the package's
+  path, which is reason enough to name the package, and telling the
+  cases apart would need the merge to keep every host's config rows.
 The display name is `name`, or `name.arch` when the list holds more
 than one arch of that name. All reason wording comes from the constant
 `NOT_CARRIED_REASON` and `OwnerHold::reason`.

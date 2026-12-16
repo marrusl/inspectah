@@ -14,6 +14,7 @@
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
 use inspectah_core::types::rpm::{FileOwnershipEntry, PackageEntry, RpmSection, RpmVaEntry};
 use inspectah_pipeline::defaults::decide_host;
 use inspectah_pipeline::render::not_carried::not_carried_packages;
@@ -172,4 +173,49 @@ fn a_file_only_a_later_hosts_version_owns_makes_its_package_notable() {
     assert_eq!(owned, [OLD, NEW], "one entry, every host's paths");
 
     assert_eq!(notability(&fleet, "libfoo"), (true, true));
+}
+
+/// `/etc/vendor.conf` holds the same bytes on both hosts: unowned on the
+/// first, which lacks `vendor-plugin`, and that package's changed
+/// `%ghost` config on the second. The merged row is the first host's
+/// unowned one, and the ownership join still credits the package.
+#[test]
+fn an_equal_content_config_unowned_on_the_first_host_still_credits_its_owner() {
+    const PATH: &str = "/etc/vendor.conf";
+    let config = |kind: ConfigFileKind, package: Option<&str>| ConfigSection {
+        files: vec![ConfigFileEntry {
+            path: PATH.into(),
+            kind,
+            content: "mode = fast\n".into(),
+            package: package.map(str::to_string),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut web1 = host("web1", "mod_ssl");
+    web1.config = Some(config(ConfigFileKind::Unowned, None));
+    let mut web2 = host("web2", "tmux");
+    with_auto(&mut web2, "vendor-plugin", &[PATH]);
+    web2.config = Some(config(
+        ConfigFileKind::RpmOwnedModified,
+        Some("vendor-plugin"),
+    ));
+
+    let fleet = fleet(vec![web1, web2]);
+    let rows: Vec<(&ConfigFileKind, Option<&str>)> = fleet
+        .config
+        .as_ref()
+        .expect("config section")
+        .files
+        .iter()
+        .filter(|f| f.path == PATH)
+        .map(|f| (&f.kind, f.package.as_deref()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(&ConfigFileKind::Unowned, None)],
+        "precondition: one variant, the first host's row"
+    );
+
+    assert_eq!(notability(&fleet, "vendor-plugin"), (true, true));
 }
