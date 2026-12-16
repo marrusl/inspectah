@@ -912,7 +912,7 @@ fn summary_detail(items: &[ContextItem]) -> String {
 
 // -- `empty_reason` on an empty section (§ 3.8) ---------------------------
 //
-// The contract fixture's eight sections all have items or subsections,
+// The contract fixture's nine sections all have items or subsections,
 // so neither branch is reachable from the endpoint snapshots.
 
 /// The `empty_reason` of every section an empty snapshot produces.
@@ -991,7 +991,7 @@ fn a_populated_section_has_no_empty_reason() {
         .collect();
     assert!(
         empty.is_empty(),
-        "the contract fixture populates all eight sections, got {empty:?}"
+        "the contract fixture populates all nine sections, got {empty:?}"
     );
 }
 

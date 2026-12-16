@@ -2506,7 +2506,7 @@ async fn sections_empty_snapshot_returns_empty_items() {
     assert_eq!(status, StatusCode::OK);
 
     let sections = json.as_array().unwrap();
-    // Users & groups moved to ViewResponse, version_changes retired — 9 sections remain.
+    // Users & groups moved to ViewResponse, version_changes retired: 9 sections remain.
     assert_eq!(sections.len(), 9);
     for section in sections {
         let items = section["items"].as_array().unwrap();
@@ -2537,13 +2537,9 @@ async fn viewed_roundtrip() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    // Mark another item
-    let status = post_raw(
-        &app,
-        "/api/viewed",
-        serde_json::json!({"id": "storage:/boot"}),
-    )
-    .await;
+    // A mount row, by the JSON id the Storage section gives it.
+    let mount_id = r#"storage:["fstab","/boot",0]"#;
+    let status = post_raw(&app, "/api/viewed", serde_json::json!({"id": mount_id})).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     // The /var directories section is a valid viewed-id prefix.
@@ -2562,7 +2558,7 @@ async fn viewed_roundtrip() {
     assert_eq!(ids.len(), 3);
     let id_strs: Vec<&str> = ids.iter().filter_map(|v| v.as_str()).collect();
     assert!(id_strs.contains(&"units:httpd.service"));
-    assert!(id_strs.contains(&"storage:/boot"));
+    assert!(id_strs.contains(&mount_id));
     assert!(id_strs.contains(&"var_directories:/var/lib/appone"));
 }
 
@@ -3311,7 +3307,7 @@ fn build_web_sections_section_count_and_ids() {
     let snap = rich_snapshot();
     let session = RefineSession::new(snap);
     let sections = build_web_sections(&session.reference());
-    // Users & groups moved to ViewResponse, version_changes retired — 9 sections remain.
+    // Users & groups moved to ViewResponse, version_changes retired: 9 sections remain.
     assert_eq!(sections.len(), 9, "exactly 9 context sections");
 
     let expected_ids = [

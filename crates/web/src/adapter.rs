@@ -2231,7 +2231,7 @@ pub fn web_generic_section(
 
 /// Build all 9 reference sections in canonical order: units, containers,
 /// network, storage, var_directories, scheduled_tasks, non_rpm_software,
-/// kernel_boot, selinux. `/api/sections` sends them in this order.
+/// kernel_boot, selinux. `/api/snapshot/sections` sends them in this order.
 pub fn build_web_sections(ref_proj: &ReferenceProjection) -> Vec<ReferenceSection> {
     let collected = &ref_proj.collected;
     vec![
