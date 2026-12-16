@@ -322,22 +322,26 @@ pub enum TargetAgreement {
     /// Every host that records a target was scanned against this one.
     Unanimous,
     /// The hosts were scanned against several targets, and the fleet took
-    /// the most common.
+    /// the most common, whatever strategy that host's scan recorded.
     Provisional,
     /// The operator chose it. `CliOverride` is the strategy both the
     /// aggregate's `--target-image` and a scan's `--base-image` record, so
-    /// a fleet scanned with `--base-image` reads as chosen too.
+    /// a fleet whose hosts all agree on a target scanned with
+    /// `--base-image` reads as chosen too.
     Chosen,
 }
 
 impl TargetAgreement {
     /// The agreement of a fleet whose meta records `provisional` and
-    /// whose target was resolved by `strategy`.
+    /// whose target was resolved by `strategy`. `provisional` comes
+    /// first: an aggregate `--target-image` records it false, so a
+    /// provisional fleet picked its target itself, even when the picked
+    /// host's scan recorded `CliOverride`.
     pub fn of(provisional: bool, strategy: Option<&crate::baseline::ResolutionStrategy>) -> Self {
-        if strategy == Some(&crate::baseline::ResolutionStrategy::CliOverride) {
-            Self::Chosen
-        } else if provisional {
+        if provisional {
             Self::Provisional
+        } else if strategy == Some(&crate::baseline::ResolutionStrategy::CliOverride) {
+            Self::Chosen
         } else {
             Self::Unanimous
         }
@@ -367,8 +371,8 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// How a fleet's target was chosen: the operator's choice first, then
-    /// whether the hosts agreed.
+    /// How a fleet's target was chosen: hosts that disagree first, then
+    /// the operator's choice.
     #[test]
     fn target_agreement_table() {
         use crate::baseline::ResolutionStrategy;
@@ -396,7 +400,7 @@ mod tests {
             (
                 true,
                 ResolutionStrategy::CliOverride,
-                TargetAgreement::Chosen,
+                TargetAgreement::Provisional,
             ),
         ];
         for (provisional, strategy, expected) in cases {

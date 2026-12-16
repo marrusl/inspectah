@@ -207,7 +207,9 @@ single host.
 all the snapshot records about how the target was chosen. Surfaces read
 `TargetAgreement::of` (unanimous, provisional, chosen); `CliOverride` is
 written by both `--target-image` and a scan's `--base-image`, so "chosen"
-names both flags.
+names both flags. `baseline_provisional` is checked first: an aggregate
+`--target-image` writes it false, so a provisional fleet picked its target
+itself, even when the picked host's scan recorded `CliOverride`.
 
 Tests that merge hosts built in memory go through
 `crate::own_base::merge_snapshots` (in `crates/core/tests/support/own_base.rs`),

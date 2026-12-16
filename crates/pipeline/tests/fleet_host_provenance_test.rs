@@ -76,3 +76,60 @@ fn single_host_outputs_keep_the_host_name() {
     assert!(readme::render_readme(&single).contains("Hostname: `alpha-01`"));
     assert!(kickstart::render_kickstart(&single).contains("source hostname was 'alpha-01'"));
 }
+
+/// A fleet whose hosts were scanned against different targets reads as
+/// provisional, even when the host the merge picked was scanned with
+/// `--base-image`: the fleet chose among the hosts' targets, and no
+/// aggregate `--target-image` chose for it.
+#[test]
+fn an_auto_picked_target_scanned_with_base_image_reads_provisional() {
+    use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
+    use inspectah_core::types::verified_upload::VerifiedUploads;
+    use inspectah_pipeline::render::audit;
+
+    let scanned = |name: &str, image_ref: &str, strategy: ResolutionStrategy| {
+        let mut snapshot = host(name);
+        snapshot.target_image = Some(TargetImageIdentity {
+            image_ref: image_ref.into(),
+            strategy,
+        });
+        snapshot
+    };
+    let chosen = "registry.example.com/web/rhel-bootc:9.4";
+    let hosts = vec![
+        scanned("alpha-01", chosen, ResolutionStrategy::CliOverride),
+        scanned("beta-02", chosen, ResolutionStrategy::CliOverride),
+        scanned(
+            "gamma-03",
+            "registry.redhat.io/rhel9/rhel-bootc:9.4",
+            ResolutionStrategy::OsRelease,
+        ),
+    ];
+    let (facts, _) = merge_snapshots(hosts, Some("web-tier"), None).expect("the hosts merge");
+    let fleet = decide_fleet(facts);
+    let target = fleet.target_image.as_ref().expect("the fleet's target");
+    assert_eq!(target.image_ref, chosen);
+    assert_eq!(target.strategy, ResolutionStrategy::CliOverride);
+    assert!(
+        fleet
+            .aggregate_meta
+            .as_ref()
+            .expect("a fleet")
+            .baseline_provisional
+    );
+
+    let audit = audit::render_audit(&fleet, &VerifiedUploads::new());
+    assert!(
+        audit.contains("- **Aggregate baseline:** Provisional (multiple target images detected)\n"),
+        "{audit}"
+    );
+    let html = report::render_report(&fleet, &RenderContext { target: None });
+    assert!(
+        html.contains("<dd>provisional</dd>"),
+        "the report says provisional"
+    );
+    assert!(
+        !html.contains("chosen by the operator"),
+        "no operator chose it"
+    );
+}
