@@ -988,9 +988,11 @@ pub enum FirstLayer {
     /// `chown` to both subjects, then a five-digit `chmod`, in the install
     /// `RUN`.
     FixAfterInstall { package: String },
-    /// Nothing in the base or the install set creates it, and it needs
-    /// making: `install -d` at `final_metadata` in the install `RUN`,
-    /// after any parent that needs the same.
+    /// Nothing in the base or the install set certainly creates it, and it
+    /// needs making, or only some hosts' version of an installed package
+    /// ships it and `rpm -V` flags its metadata: `install -d` at
+    /// `final_metadata` in the install `RUN`, after any parent that needs
+    /// the same.
     MakeAfterInstall,
     /// The base holds it, and no line can change its first layer on an
     /// ostree host. `final_metadata` is the base's as the container shows
@@ -2685,11 +2687,23 @@ impl<'a> Resolver<'a> {
         let mut early: Option<EarlyCopies> = None;
 
         for (dest, path, planned) in &dirs {
-            let installed = shippers
-                .get(dest.as_str())
-                .and_then(|packages| packages.iter().find(|pkg| self.installs(pkg)))
-                .map(|pkg| pkg.to_string());
-            let package_differs = installed.clone().filter(|_| metadata_differs(dest));
+            let shipper = |certain: bool| {
+                shippers
+                    .get(dest.as_str())
+                    .and_then(|packages| {
+                        packages.iter().find(|pkg| {
+                            self.installs(pkg) && (!certain || one_copy_on_every_host(snap, pkg))
+                        })
+                    })
+                    .map(|pkg| pkg.to_string())
+            };
+            // A package the build installs whose copy on every host ships
+            // it, and one whose copy on some host does. Only `install -d`
+            // is safe for the second: the version the build installs may
+            // not create the directory, and `chown` on a missing one fails
+            // the build.
+            let installed = shipper(true);
+            let package_differs = shipper(false).filter(|_| metadata_differs(dest));
             // Whether an early `COPY` makes it changes the outcome only for
             // a directory that needs making, or one an installed package
             // ships that the scan could not compare.
@@ -2721,11 +2735,11 @@ impl<'a> Resolver<'a> {
                     (false, Some(package)) => FirstLayer::FixAfterInstall { package },
                     (false, None) => FirstLayer::AlreadyRight,
                 }
-            } else if let Some(package) = package_differs {
+            } else if let Some(package) = package_differs.clone().filter(|_| installed.is_some()) {
                 FirstLayer::FixAfterInstall { package }
             } else if installed.is_some() {
                 FirstLayer::AlreadyRight
-            } else if needs_making(dest) {
+            } else if needs_making(dest) || package_differs.is_some() {
                 FirstLayer::MakeAfterInstall
             } else {
                 FirstLayer::AlreadyRight
@@ -2961,6 +2975,25 @@ enum CommandStage {
     BeforeEarlyCopy,
     /// The install `RUN`, after the packages.
     InInstall,
+}
+
+/// Whether every host that has `package` recorded the same copy of it,
+/// so its `rpm.file_ownership` entry is that one copy's file list. On an
+/// aggregate the entry holds every path any host's copy owns, and hosts
+/// at different versions can each own paths the others do not: such a
+/// path proves only that some version ships it, not the one the build
+/// installs. A single host's snapshot has one copy of everything.
+fn one_copy_on_every_host(snap: &InspectionSnapshot, package: &str) -> bool {
+    snap.rpm.as_ref().is_none_or(|rpm| {
+        rpm.packages_added
+            .iter()
+            .filter(|p| p.name == package)
+            .all(|p| {
+                p.aggregate
+                    .as_ref()
+                    .is_none_or(|a| a.other_payload_counts.is_empty())
+            })
+    })
 }
 
 /// The packages `rpm.file_ownership` lists for each of `asked`, leaving

@@ -2171,6 +2171,82 @@ fn unheld_0700_dir_made_after_install() {
     }
 }
 
+/// `/opt/app` as two hosts run `app` at different versions, only the
+/// second's shipping the directory: each host recorded it `root:root` at
+/// `mode`, and the second's `rpm -V` flags `flags` on it, when given. The
+/// merged ownership lists the path for `app`.
+fn version_shipped_dir_export(mode: u32, flags: Option<&str>) -> Export {
+    use inspectah_core::aggregate::merge_snapshots;
+    use inspectah_core::types::Disposition;
+
+    let host = |name: &str, nvra: &str, paths: &[&str]| {
+        dir_host(name)
+            .package(nvra, paths)
+            .dir(VERSION_DIR, mode, ROOT, ROOT)
+            .unmanaged("/opt/app/f", 0o644, ROOT, ROOT)
+    };
+    let old = host("app-old", "app-1.0-1.el9.x86_64", &["/usr/bin/app"]);
+    let mut new = host(
+        "app-new",
+        "app-2.0-1.el9.x86_64",
+        &["/usr/bin/app", VERSION_DIR],
+    );
+    if let Some(flags) = flags {
+        new = new.directory_differs(VERSION_DIR, flags);
+    }
+    let (merged, _) = merge_snapshots(vec![scan_bundled(&old), scan_bundled(&new)], None, None)
+        .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
+    let mut fleet = inspectah_pipeline::defaults::decide_fleet(merged);
+    for item in &mut fleet
+        .unmanaged_files
+        .as_mut()
+        .expect("an unmanaged section")
+        .items
+    {
+        item.disposition = Disposition::included();
+    }
+    assert!(
+        fleet
+            .rpm
+            .as_ref()
+            .expect("an rpm section")
+            .file_ownership
+            .iter()
+            .any(|o| o.package_name == "app" && o.paths.iter().any(|p| p == VERSION_DIR)),
+        "precondition: the merged ownership lists {VERSION_DIR} for app"
+    );
+    export(&Built {
+        name: "version-shipped-dir",
+        snapshot: fleet,
+        host: None,
+    })
+}
+
+/// The directory [`version_shipped_dir_export`] builds.
+const VERSION_DIR: &str = "/opt/app";
+
+/// A directory only one host's version of an installed package ships is
+/// no proof the build's version creates it, so the install `RUN` makes
+/// it: unflagged at `0700`, and flagged by `rpm -V` at `0755`, where a
+/// `chown` on a directory the build's version left out would fail.
+#[test]
+fn dir_only_one_hosts_package_version_ships_is_made_after_install() {
+    for (mode, flags) in [(0o700, None), (0o755, Some(".M......."))] {
+        let e = version_shipped_dir_export(mode, flags);
+        let run = e.install_run();
+        assert!(
+            run.contains(&format!(
+                "install -d -o root -g root -m {mode:05o} {VERSION_DIR}"
+            )),
+            "{mode:o}: {run}"
+        );
+        assert!(
+            !run.contains(&format!("chown root:root {VERSION_DIR}")),
+            "{mode:o}: {run}"
+        );
+    }
+}
+
 /// A directory no build instruction can name gets no directory command;
 /// its refused-path row is the only record of it.
 #[test]

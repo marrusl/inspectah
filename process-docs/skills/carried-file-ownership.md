@@ -201,7 +201,13 @@ build order (`FirstWriter` is what the audit names): the base (`InBase`,
 from `baseline.paths`), a `COPY` before the packages (`EarlyCopies`,
 `early_copy_makes`), a package the build installs (from
 `rpm.file_ownership` and `rpm.ghost_paths`; a `%ghost` entry does not
-create it), or an instruction inspectah writes. A directory "needs
+create it), or an instruction inspectah writes. On an aggregate the
+ownership entry holds every host's paths, so a package proves it creates
+the directory only when every host recorded the same copy of it
+(`one_copy_on_every_host`: no `other_payload_counts` on its merged row).
+A path only some hosts' version ships is made with `install -d` in the
+install `RUN` when it needs making or `rpm -V` flags it, never fixed
+with `chown`, which fails on a directory the built version left out. A directory "needs
 making" when its final metadata is not `root:root 0755` or an ancestor's
 final mode has setgid. What each writes:
 

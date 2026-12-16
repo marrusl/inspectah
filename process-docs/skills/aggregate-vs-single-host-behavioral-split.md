@@ -94,7 +94,10 @@ section afterwards. Three properties combine to break the invariant:
   not-carried changed-files join, reads it there rather than from a
   merged config row's `package`. A reader that needs what the image's
   version ships cannot get it from either: the merge knows no image
-  version.
+  version. The directory first-layer pass therefore trusts the union
+  only for a package every host recorded at one payload (its merged
+  row's `other_payload_counts` is empty), and makes the directory
+  otherwise (`carried-file-ownership.md`).
 
 Worked example: System Tuning, a section that exists in both modes with
 mode-specific content. The sysctl explanation (effective values, runtime
