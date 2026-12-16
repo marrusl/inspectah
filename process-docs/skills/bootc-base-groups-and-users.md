@@ -248,8 +248,20 @@ records it; `GroupLine` in `render/users.rs`):
   keeps the base's gid even where the host's differs.
 - **The base holds it and only a `-g` names it:** no line.
 
-Without a baseline the block creates every group, so a base group's
-`groupadd` fails the build; a scan always records one. Do not use
+A user whose primary group the base holds gets the base's gid, not the
+host's, so the `Image` blueprint's comment and the HTML report's gid
+column read it from `ContainerfileUserPlan::base_primary_gid`, never from
+the user's recorded `gid`.
+
+Without a baseline the block would create every group, so a base group's
+`groupadd` would fail the build. A single-host scan always records one,
+but an aggregate whose `--target-image` matches no input's target has
+none (`select_baseline_input`). Refine refuses Image delivery on any
+snapshot with no baseline (`RefineError::ImageDeliveryNeedsBaseline`,
+refusal key `image_delivery_needs_baseline`), so the users stay with
+provisioning. The renderer does not guard it again: a test that sets
+`Image` by hand without `with_base_groups` gets plain `groupadd` lines for
+base groups. Do not use
 `groupadd -o` (two groups sharing permissions) or pick a free gid (it
 silently changes numeric ownership elsewhere in the export). The collector
 records the names and gids on each user (`primary_group`, `group_gids`),

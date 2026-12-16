@@ -3124,7 +3124,19 @@ mod ownership {
     /// § 6.10, decision 59), which a single host never has.
     #[test]
     fn refine_never_writes_ownership() {
-        let snap = scanned();
+        let mut snap = scanned();
+        // The delivery switch takes Image only with a baseline.
+        snap.baseline = Some(BaselineData {
+            image_digest: "sha256:test".into(),
+            packages: HashMap::new(),
+            extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
+            locale: Default::default(),
+            selinux: Default::default(),
+        });
         let mut session = imported(&snap);
         session
             .apply(RefinementOp::SetInclude {

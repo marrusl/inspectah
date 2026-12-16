@@ -1247,6 +1247,18 @@ mod tests {
             })],
             ..Default::default()
         });
+        // Image delivery is refused without a baseline.
+        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+            image_digest: "sha256:test".into(),
+            packages: Default::default(),
+            extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
+            locale: Default::default(),
+            selinux: Default::default(),
+        });
         write_snapshot_tarball(path, &snap);
     }
 

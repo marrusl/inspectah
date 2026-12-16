@@ -18,6 +18,9 @@ pub const WARN_ROWS_LEFT_UNCHANGED: &str = "warn_rows_left_unchanged";
 pub const BATCH_NOT_ACCEPTED: &str = "batch_not_accepted";
 /// The refusal key of a batch toggle asking to include.
 pub const BULK_INCLUDE_NOT_ACCEPTED: &str = "bulk_include_not_accepted";
+/// The refusal key of local user delivery set to Image on a snapshot
+/// with no baseline.
+pub const IMAGE_DELIVERY_NEEDS_BASELINE: &str = "image_delivery_needs_baseline";
 /// The refusal keys of an op a kernel argument row cannot take, one per
 /// `inspectah_refine::types::KernelArgumentRefusal` case.
 pub const KERNEL_ARGUMENT_CONTROL_CHARACTER: &str = "kernel_argument_control_character";
@@ -36,6 +39,7 @@ pub const REFUSAL_KEYS: &[&str] = &[
     WARN_ROWS_LEFT_UNCHANGED,
     BATCH_NOT_ACCEPTED,
     BULK_INCLUDE_NOT_ACCEPTED,
+    IMAGE_DELIVERY_NEEDS_BASELINE,
     KERNEL_ARGUMENT_CONTROL_CHARACTER,
     KERNEL_ARGUMENT_UNCLOSED_QUOTE,
     KERNEL_ARGUMENT_NAMES_DIFFER,
@@ -106,6 +110,15 @@ impl IntoResponse for AppError {
                 return (
                     StatusCode::BAD_REQUEST,
                     Json(json!({ "error": BULK_INCLUDE_NOT_ACCEPTED })),
+                )
+                    .into_response();
+            }
+            // Image delivery with no baseline to tell which groups the
+            // base has: a well-formed request the session refuses.
+            RefineError::ImageDeliveryNeedsBaseline => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({ "error": IMAGE_DELIVERY_NEEDS_BASELINE })),
                 )
                     .into_response();
             }
@@ -281,6 +294,11 @@ mod tests {
                 RefineError::BulkIncludeNotAccepted,
                 StatusCode::BAD_REQUEST,
                 r#"{"error":"bulk_include_not_accepted"}"#,
+            ),
+            (
+                RefineError::ImageDeliveryNeedsBaseline,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                r#"{"error":"image_delivery_needs_baseline"}"#,
             ),
         ];
         for (err, want_status, want_body) in cases {

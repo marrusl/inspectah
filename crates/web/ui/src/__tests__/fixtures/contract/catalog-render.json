@@ -741,6 +741,12 @@
     },
     {
       "message": {
+        "kind": "image_delivery_needs_baseline"
+      },
+      "sentence": "Local users can be created in the image only when the scan read the target image's accounts, and this one did not. They stay with provisioning: the kickstart and blueprint create them."
+    },
+    {
+      "message": {
         "kind": "kernel_argument_control_character"
       },
       "sentence": "Separate occurrences with plain spaces. Tabs, line breaks and other control characters cannot be written."

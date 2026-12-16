@@ -137,9 +137,32 @@ fn with_image_delivery(mut snap: InspectionSnapshot) -> InspectionSnapshot {
     snap
 }
 
+/// `snap` with a base image whose accounts hold no name the host uses,
+/// which refine needs before it delivers users to the image.
+fn with_baseline(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        image_digest: "sha256:test".into(),
+        packages: Default::default(),
+        extracted_at: "2026-01-01T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
+        locale: Default::default(),
+        selinux: Default::default(),
+    });
+    snap
+}
+
 /// The scan export and the refine export of `snap`, each with local users
-/// delivered to the image on that path when `image` is set.
+/// delivered to the image on that path when `image` is set, then on a
+/// base that holds none of the host's accounts.
 fn both_exports(snap: &InspectionSnapshot, image: bool) -> [(&'static str, StagingDir); 2] {
+    let snap = &if image {
+        with_baseline(snap.clone())
+    } else {
+        snap.clone()
+    };
     let scan_snap = if image {
         with_image_delivery(snap.clone())
     } else {

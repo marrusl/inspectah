@@ -9,6 +9,7 @@ use inspectah_core::types::aggregate::PrevalenceZone;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::repo::{RepoId, SectionId};
+use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::archive::{
     ArchiveLimits, Member, confined_rel, create_confined_dir, is_single_normal_component,
     read_archive,
@@ -3043,11 +3044,14 @@ impl RefineSession {
                     }
                 }
             }
-            RefinementOp::SetLocalUserDelivery { .. } => {
+            RefinementOp::SetLocalUserDelivery { delivery } => {
                 if self.original.users_groups.is_none() {
                     return Err(RefineError::UnknownTarget(
                         "the snapshot has no users section".into(),
                     ));
+                }
+                if *delivery == LocalUserDelivery::Image && self.original.baseline.is_none() {
+                    return Err(RefineError::ImageDeliveryNeedsBaseline);
                 }
             }
             RefinementOp::UserPassword(pw_op) => {
@@ -6670,9 +6674,18 @@ mod tests {
 
     #[test]
     fn set_local_user_delivery_op_projects_the_section_switch() {
-        use inspectah_core::types::users::LocalUserDelivery;
-
-        let snap = test_snapshot_with_user();
+        let mut snap = test_snapshot_with_user();
+        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+            image_digest: "sha256:test".into(),
+            packages: std::collections::HashMap::new(),
+            extracted_at: "2026-01-01T00:00:00Z".into(),
+            release: Default::default(),
+            accounts: Default::default(),
+            paths: Default::default(),
+            installs_weak_deps: true,
+            locale: Default::default(),
+            selinux: Default::default(),
+        });
         let mut session = RefineSession::new(snap);
         let delivery = |session: &RefineSession| {
             session
@@ -6705,10 +6718,35 @@ mod tests {
         let mut session = RefineSession::new(snap);
         let err = session
             .apply(RefinementOp::SetLocalUserDelivery {
-                delivery: inspectah_core::types::users::LocalUserDelivery::Image,
+                delivery: LocalUserDelivery::Image,
             })
             .unwrap_err();
         assert!(matches!(err, RefineError::UnknownTarget(_)), "{err:?}");
+    }
+
+    /// With no baseline the users block cannot tell the base's groups from
+    /// the ones to create, so Image is refused and nothing is recorded;
+    /// Provisioning needs no baseline.
+    #[test]
+    fn image_delivery_without_a_baseline_is_refused() {
+        let snap = test_snapshot_with_user();
+        assert!(snap.baseline.is_none());
+        let mut session = RefineSession::new(snap);
+        let err = session
+            .apply(RefinementOp::SetLocalUserDelivery {
+                delivery: LocalUserDelivery::Image,
+            })
+            .unwrap_err();
+        assert!(
+            matches!(err, RefineError::ImageDeliveryNeedsBaseline),
+            "{err:?}"
+        );
+        assert!(!session.can_undo(), "nothing is recorded");
+        session
+            .apply(RefinementOp::SetLocalUserDelivery {
+                delivery: LocalUserDelivery::Provisioning,
+            })
+            .expect("provisioning needs no baseline");
     }
 
     #[test]

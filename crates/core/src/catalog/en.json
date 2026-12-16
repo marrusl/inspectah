@@ -334,6 +334,10 @@
     "label": "Include all removed",
     "sentence": "Refine has no Include all. Include rows one by one, or turn on their repo or group."
   },
+  "image_delivery_needs_baseline": {
+    "label": "Image delivery needs the base image",
+    "sentence": "Local users can be created in the image only when the scan read the target image's accounts, and this one did not. They stay with provisioning: the kickstart and blueprint create them."
+  },
   "kernel_argument_control_character": {
     "label": "Kernel argument has a control character",
     "sentence": "Separate occurrences with plain spaces. Tabs, line breaks and other control characters cannot be written."

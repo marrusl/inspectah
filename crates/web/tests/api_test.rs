@@ -6953,9 +6953,27 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
     );
 }
 
+/// A base image record with no package, account or path, for a session
+/// that needs a baseline to take Image delivery.
+fn empty_baseline() -> inspectah_core::baseline::BaselineData {
+    inspectah_core::baseline::BaselineData {
+        image_digest: "sha256:test".into(),
+        packages: std::collections::HashMap::new(),
+        extracted_at: "2026-05-17T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
+        locale: Default::default(),
+        selinux: Default::default(),
+    }
+}
+
 /// The users section's delivery switch: the view carries it, the route
 /// sets it and undo restores it; a value other than `provisioning` or
-/// `image` is a bad request. The view's preserved-hash flag follows it.
+/// `image` is a bad request, and `image` on a snapshot with no baseline
+/// is refused with a key and records nothing. The view's preserved-hash
+/// flag follows it.
 #[tokio::test]
 async fn local_user_delivery_route_sets_the_section_switch() {
     let mut snap = InspectionSnapshot::new();
@@ -6970,6 +6988,25 @@ async fn local_user_delivery_route_sets_the_section_switch() {
         })],
         ..Default::default()
     });
+
+    let no_baseline = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap.clone()))),
+    }));
+    let (status, body) = post_json(
+        &no_baseline,
+        "/api/local-user-delivery",
+        serde_json::json!({"delivery": "image"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"error": "image_delivery_needs_baseline"})
+    );
+    let (_, view) = get_json(&no_baseline, "/api/view").await;
+    assert_eq!(view["local_user_delivery"], "provisioning");
+
+    snap.baseline = Some(empty_baseline());
     let app = app(Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),
     }));
@@ -8055,8 +8092,10 @@ async fn acknowledgement_request_table() {
     assert!(!ack_included(&state, ACK_WARN_PKG));
 
     // Requests that change no `warn` row's include or content apply with
-    // no acknowledgement.
-    let state = ack_state(ack_snapshot());
+    // no acknowledgement. Image delivery needs a baseline.
+    let mut snap = ack_snapshot();
+    snap.baseline = Some(empty_baseline());
+    let state = ack_state(snap);
     let api = app(state.clone());
     for (path, body) in [
         (

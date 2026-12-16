@@ -7,12 +7,14 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use inspectah_core::baseline::{BaselineData, ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
+use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_refine::session::RefineSession;
-use inspectah_refine::types::{RefinementOp, UserPasswordOp};
+use inspectah_refine::types::{RefineError, RefinementOp, UserPasswordOp};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -50,6 +52,37 @@ fn read_tarball_file(tarball_path: &Path, filename: &str) -> String {
         }
     }
     panic!("file '{filename}' not found in tarball");
+}
+
+/// The target image every snapshot here was scanned against.
+const TARGET: &str = "registry.redhat.io/rhel9/rhel-bootc:9.4";
+
+/// `snap` scanned against [`TARGET`], whose base holds `root`, `wheel`
+/// and `users`, as baseline extraction records them. Image delivery
+/// needs it to tell the base's groups from the ones to create.
+fn aimed_at_target(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    snap.target_image = Some(TargetImageIdentity {
+        image_ref: TARGET.into(),
+        strategy: ResolutionStrategy::OsRelease,
+    });
+    let mut base = BaselineData {
+        image_digest: "sha256:0000".into(),
+        packages: Default::default(),
+        extracted_at: "2026-12-16T00:00:00Z".into(),
+        release: Default::default(),
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
+        locale: Default::default(),
+        selinux: Default::default(),
+    };
+    for (name, gid) in [("root", 0), ("wheel", 10), ("users", 100)] {
+        base.accounts
+            .groups
+            .insert(AccountName::parse(name).expect("a group name"), gid);
+    }
+    snap.baseline = Some(base);
+    snap
 }
 
 /// Build a snapshot with alice (user), docker (group), SSH key, password hash,
@@ -90,7 +123,7 @@ fn snapshot_with_alice() -> InspectionSnapshot {
         redacted_by: "inspectah 0.8.0".into(),
         config_hash: "abc123".into(),
     });
-    snap
+    aimed_at_target(snap)
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +284,95 @@ fn set_local_user_delivery_round_trips() {
     assert!(
         !containerfile.contains("# === Users and Groups ==="),
         "after undo: no users block, got:\n{containerfile}"
+    );
+}
+
+/// A fleet host named `name`: `alice` in `wheel`, scanned against
+/// [`TARGET`].
+fn fleet_host(name: &str) -> InspectionSnapshot {
+    let mut snap = aimed_at_target(InspectionSnapshot::new());
+    snap.meta.insert("hostname".into(), serde_json::json!(name));
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![serde_json::json!({
+            "name": "alice",
+            "uid": 1001,
+            "gid": 1001,
+            "home": "/home/alice",
+            "shell": "/bin/bash",
+            "source": "custom",
+            "primary_group": "alice",
+            "supplementary_groups": ["wheel"],
+            "group_gids": {"alice": 1001, "wheel": 10},
+        })],
+        groups: vec![serde_json::json!({
+            "name": "wheel",
+            "gid": 10,
+            "source": "custom",
+            "members": ["alice"],
+        })],
+        ..Default::default()
+    });
+    snap
+}
+
+/// The aggregate of two [`fleet_host`]s, with `--target-image` set to
+/// `target_override` when given.
+fn fleet(target_override: Option<&str>) -> InspectionSnapshot {
+    let (facts, _) = inspectah_pipeline::defaults::merge_fleet(
+        vec![fleet_host("web-01"), fleet_host("web-02")],
+        None,
+        target_override,
+    )
+    .expect("the hosts merge");
+    inspectah_pipeline::defaults::decide_fleet(facts)
+}
+
+/// A `--target-image` no input was scanned against leaves the fleet with
+/// no baseline, so the users block cannot tell the base's `wheel` from a
+/// group to create and would write `groupadd -g 10 wheel`, which stops
+/// the build. Refine refuses Image delivery there and records nothing;
+/// the same fleet aimed at its own target takes it and copies `wheel`.
+#[test]
+fn image_delivery_needs_the_target_baseline() {
+    let unmatched = fleet(Some("quay.io/example/other-bootc:1"));
+    assert!(unmatched.baseline.is_none(), "no input matches the target");
+    let mut session = RefineSession::new(unmatched);
+    let err = session
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
+        })
+        .unwrap_err();
+    assert!(
+        matches!(err, RefineError::ImageDeliveryNeedsBaseline),
+        "{err:?}"
+    );
+    assert_eq!(
+        session.decisions().local_user_delivery,
+        LocalUserDelivery::Provisioning,
+        "nothing is recorded"
+    );
+    let containerfile = exported_containerfile(&session);
+    assert!(
+        !containerfile.contains("groupadd"),
+        "no users block:\n{containerfile}"
+    );
+    session
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Provisioning,
+        })
+        .expect("provisioning needs no baseline");
+
+    let mut session = RefineSession::new(fleet(None));
+    session
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
+        })
+        .expect("the fleet's own target has its baseline");
+    let containerfile = exported_containerfile(&session);
+    assert!(
+        containerfile.contains("grep '^wheel:' /usr/lib/group >> /etc/group")
+            && !containerfile.contains("groupadd -g 10 wheel"),
+        "the base's wheel is copied, not created:\n{containerfile}"
     );
 }
 
