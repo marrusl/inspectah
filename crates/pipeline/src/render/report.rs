@@ -36,7 +36,7 @@ use super::sysctl_report::{
     VENDOR_CARRIED_LINE, VENDOR_LABEL, VENDOR_NO_CONFIG_ENTRY_LINE, VENDOR_NOT_CARRIED_LINE,
     VENDOR_VERB_DISABLES, VENDOR_VERB_REPLACES, line_link_target, sysctl_report,
 };
-use super::users::{PRESERVED_HASH_NOTICE, preserved_hash_in_image};
+use super::users::{ContainerfileUserPlan, PRESERVED_HASH_NOTICE, preserved_hash_in_image};
 
 const PF_CSS: &str = include_str!("../../assets/patternfly.min.css");
 const REPORT_CSS: &str = include_str!("../../assets/report.css");
@@ -1153,8 +1153,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     // context. password_hash and ssh_keys content are EXCLUDED.
     let has_users = snap.users_groups.is_some();
     // The uid and gid shown are the ones the creation lines write: a
-    // fleet's selected ids (convergence spec § 6.10).
+    // fleet's selected ids (convergence spec § 6.10). A user the image
+    // creates in a primary group the base holds has the base's gid.
     let delivery = super::users::DirectoryNames::of(snap);
+    // Only the scan writes the HTML report, and a scan proves no upload.
+    let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
     let users_list: Vec<Value> = snap
         .users_groups
         .as_ref()
@@ -1168,6 +1171,10 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                 })
                 .filter(|(u, _)| u.disposition.is_included())
                 .map(|(u, (uid, gid))| {
+                    let gid = in_image
+                        .base_primary_gid(snap, &u.name)
+                        .map(u64::from)
+                        .or(gid);
                     Value::from_serialize(serde_json::json!({
                         "name": u.name,
                         "uid": super::users::id_text(uid),

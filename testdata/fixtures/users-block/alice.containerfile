@@ -4,7 +4,7 @@
 # created here, and the kickstart and blueprint create them at provisioning.
 # /etc/passwd and /etc/group are machine-local: a host that changed either
 # keeps its own copy on update, so a later image cannot change these users.
-# Each group keeps the host's gid, so files owned by number still match.
+# New groups use the host's gid when one is fixed, so files owned by number still match.
 # useradd -G writes only /etc/group, so a base group is copied there first.
 RUN groupadd -g 1001 appgrp
 RUN grep -q '^wheel:' /etc/group || grep '^wheel:' /usr/lib/group >> /etc/group

@@ -1124,8 +1124,9 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
         if gid > 0 {
             lines.push(match in_image.image_user(name) {
                 Some(ImageUser::UsersBlock) => format!(
-                    "# No gid: the image already has {name} with gid {gid}, \
-                     and bootc-image-builder cannot set a gid on a user that exists."
+                    "# No gid: the image already has {name} with gid {}, \
+                     and bootc-image-builder cannot set a gid on a user that exists.",
+                    in_image.base_primary_gid(snap, name).unwrap_or(gid)
                 ),
                 Some(ImageUser::Package) => format!(
                     "# No gid: a package in the image creates {name}, \
@@ -1203,7 +1204,7 @@ const HOME_MODE: &str = "0700";
 
 /// The line above the `groupadd` lines, emitted once when there is one.
 const GROUP_COMMENT: &str =
-    "# Each group keeps the host's gid, so files owned by number still match.";
+    "# New groups use the host's gid when one is fixed, so files owned by number still match.";
 
 /// The line above the copy lines, emitted once when there is one.
 const COPY_COMMENT: &str =
@@ -1575,6 +1576,24 @@ impl ContainerfileUserPlan {
             .iter()
             .find(|u| u.name.as_str() == name && u.uid > 0)
             .map(|u| u.uid)
+    }
+
+    /// The gid user `name` has in the image when the block creates it
+    /// and the base holds its primary group: the base's gid, whatever the
+    /// host's was, since the block leaves that group to the base. `None`
+    /// for any other user.
+    pub(crate) fn base_primary_gid(&self, snap: &InspectionSnapshot, name: &str) -> Option<u32> {
+        let user = self.accepted.iter().find(|u| u.name.as_str() == name)?;
+        let group = self.groups.iter().find(|g| g.name == user.primary_group)?;
+        if group.line == GroupLine::Create {
+            return None;
+        }
+        snap.baseline
+            .as_ref()?
+            .accounts
+            .groups
+            .get(&group.name)
+            .copied()
     }
 
     /// The gid group `name` is guaranteed to have in the image: its

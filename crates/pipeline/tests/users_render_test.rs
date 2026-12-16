@@ -1848,3 +1848,53 @@ fn no_subordinate_id_lines_or_group_guards() {
     let ks = users::render_kickstart(&provisioning);
     assert!(ks.contains("%post\ngpasswd -A alice devs\n%end"), "{ks}");
 }
+
+/// A host whose `users` is at 1100 against the base's 100, with
+/// `hostuser` in it, as the build test's same-name case: the block
+/// leaves `users` to the base, so the image gives `hostuser` gid 100,
+/// and the `Image` blueprint's comment and the HTML report say 100 too.
+#[test]
+fn a_base_primary_group_reports_the_base_gid() {
+    let exec = MockExecutor::new()
+        .with_file(
+            "/etc/passwd",
+            "hostuser:x:1101:1100::/home/hostuser:/bin/bash\n",
+        )
+        .with_file("/etc/group", "users:x:1100:\n");
+    let snap = with_base_groups(
+        useradd(collect_users(&exec, false), &["hostuser"]),
+        &BASE_GROUPS,
+    );
+
+    let block = section(&snap);
+    let lines = active(&block);
+    assert!(!block.contains("groupadd"), "{block}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("RUN useradd -M -u 1101 -g users ")),
+        "{block}"
+    );
+
+    let toml = users::render_blueprint_toml(&snap);
+    let user_block = toml_block(&toml, "customizations.user", "hostuser");
+    assert!(
+        user_block.lines().any(|l| l.trim()
+            == "# No gid: the image already has hostuser with gid 100, \
+                and bootc-image-builder cannot set a gid on a user that exists."),
+        "{toml}"
+    );
+
+    let html =
+        inspectah_pipeline::render::report::render_report(&snap, &RenderContext { target: None });
+    let row: Vec<&str> = html
+        .split("<td>hostuser</td>")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no hostuser row: {html}"))
+        .split("<td>")
+        .skip(1)
+        .take(2)
+        .map(|cell| cell.split("</td>").next().unwrap_or(cell))
+        .collect();
+    assert_eq!(row, ["1101", "100"], "hostuser's uid and gid in the report");
+}
