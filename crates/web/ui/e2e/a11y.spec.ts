@@ -465,7 +465,7 @@ test.describe("Accessibility: the fleet flows", () => {
     await page.getByRole("button", { name: /^export$/i }).click();
     const notice = page.getByTestId("not-carried-notice");
     await expect(notice).toContainText("1 package that owns an enabled unit will not be carried");
-    await expectStrict(page, ['[data-testid="not-carried-notice"]']);
+    await expectStrict(page, ['[role="dialog"]']);
 
     // Expanded: the details in place. A fleet passes no review handler, so
     // there is no link to leave the dialog.
@@ -475,7 +475,7 @@ test.describe("Accessibility: the fleet flows", () => {
       "true",
     );
     await expect(notice.getByRole("button", { name: /^See / })).toHaveCount(0);
-    await expectStrict(page, ['[data-testid="not-carried-notice"]']);
+    await expectStrict(page, ['[role="dialog"]']);
   });
 
   test("the notification of packages a repo switch left unchanged", async ({ page }) => {

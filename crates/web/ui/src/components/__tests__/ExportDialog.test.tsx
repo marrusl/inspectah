@@ -1217,11 +1217,24 @@ describe("ExportDialog", () => {
       expect(onReviewMachineState).toHaveBeenCalledTimes(1);
     });
 
-    it("warns when a file that names the machine is included, naming each", () => {
+    it("warns when a file that names the machine is included, naming each", async () => {
+      const user = userEvent.setup();
       renderMachineState(OVERRIDDEN);
-      expect(screen.getByTestId("machine-state-notice")).toHaveTextContent(
+      const notice = screen.getByTestId("machine-state-notice");
+      expect(notice).toHaveTextContent(
         "4 machine-state files left out · 2 provisioning steps",
       );
+      // The title counts the files left out; the link counts every row,
+      // the number the Configuration Files group shows on arrival.
+      await user.click(
+        within(notice).getByRole("button", { name: "Show details" }),
+      );
+      expect(
+        within(notice).getByRole("button", {
+          name: "See all 6 machine-state files in Configuration Files",
+        }),
+      ).toBeInTheDocument();
+      expect(notice).toHaveTextContent("4 machine-state files left out");
       const warning = screen.getByTestId("machine-state-included-warning");
       expect(warning).toHaveClass("pf-m-warning");
       expect(warning).toHaveTextContent(
@@ -1493,6 +1506,29 @@ describe("ExportDialog", () => {
       expect(
         screen.getByRole("button", {
           name: "See the machine-state file in Configuration Files",
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("counts two rows in the plural link wording", async () => {
+      const user = userEvent.setup();
+      renderBoth({
+        notCarriedPackages: [
+          notCarried("cronie", ["crond.service"]),
+          notCarried("python3-firewall", []),
+        ],
+        machineStateRows: LEFT_OUT.machine_state.slice(0, 2),
+      });
+      await user.click(toggleIn("not-carried-notice"));
+      await user.click(toggleIn("machine-state-notice"));
+      expect(
+        screen.getByRole("button", {
+          name: "See all 2 not-carried packages in Packages",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", {
+          name: "See all 2 machine-state files in Configuration Files",
         }),
       ).toBeInTheDocument();
     });
