@@ -96,12 +96,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use inspectah_core::defaults::reasons::{DefaultReason, OwnerHold};
 use inspectah_core::defaults::tables::INCOMPATIBLE_SERVICES;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::Disposition;
-use inspectah_core::types::config::ConfigFileKind;
+use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
 use inspectah_core::types::group_render::OperatorIncludes;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::units::{UnitName, UnitState, UnitStateChange};
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_core::types::{AdvisoryType, Disposition};
 
 use super::repo_enabling::{RepoEnablingExport, repo_enabling_export};
 use super::repoless::{InstallRepos, PackageRoute, route_for};
@@ -469,7 +469,7 @@ fn names_with_changed_files(snap: &InspectionSnapshot) -> HashSet<&str> {
         .config
         .iter()
         .flat_map(|config| &config.files)
-        .filter(|f| is_written_config(&f.kind))
+        .filter(|f| is_written_config(f))
     {
         if file.kind == ConfigFileKind::RpmOwnedModified {
             names.extend(file.package.as_deref());
@@ -488,15 +488,26 @@ fn names_with_changed_files(snap: &InspectionSnapshot) -> HashSet<&str> {
     names
 }
 
-/// Whether a collected config row of `kind` holds content an administrator
-/// wrote: a changed package file, or a file no installed package owns on
-/// the host that recorded it. One host's unowned path has no owner in its
-/// own ownership data, so only a fleet, where another host's copy of a
-/// package owns the path, credits an owner through one.
-fn is_written_config(kind: &ConfigFileKind) -> bool {
-    match kind {
+/// Whether a collected config row holds content an administrator wrote: a
+/// changed package file, or a file the scan found no installed package
+/// owns on the host that recorded it. One host's unowned path has no
+/// owner in its own ownership data, so only a fleet, where another host's
+/// copy of a package owns the path, credits an owner through one.
+///
+/// A modernization advisory row with no content is not one. The collector
+/// adds it as `Unowned` for a path its `/etc` walk did not collect,
+/// without asking the package database, so an owned, unchanged file such
+/// as an `/etc/xinetd.d` entry gets one. A walked file the same pattern
+/// matches keeps its content and its kind.
+fn is_written_config(file: &ConfigFileEntry) -> bool {
+    let advisory_only = file.content.is_empty()
+        && file
+            .disposition
+            .advisory()
+            .is_some_and(|a| a.advisory_type == AdvisoryType::Modernization);
+    match file.kind {
         ConfigFileKind::RpmOwnedModified | ConfigFileKind::Unowned | ConfigFileKind::Orphaned => {
-            true
+            !advisory_only
         }
         ConfigFileKind::RpmOwnedDefault | ConfigFileKind::BaselineMatch => false,
     }
@@ -1933,6 +1944,38 @@ mod tests {
                     });
                 },
                 "cups-libs",
+                false,
+                false,
+            ),
+            (
+                "an owned, unchanged file a modernization advisory names",
+                |snap| {
+                    use inspectah_core::types::{AdvisoryType, ReportAdvisory};
+                    const XINETD: &str = "/etc/xinetd.d/vendor";
+                    // The row the config collector adds for a path its
+                    // walk skipped as owned and unmodified.
+                    snap.config = Some(ConfigSection {
+                        files: vec![ConfigFileEntry {
+                            path: XINETD.into(),
+                            kind: ConfigFileKind::Unowned,
+                            disposition: Disposition::Informational {
+                                advisory: Some(ReportAdvisory::new(
+                                    AdvisoryType::Modernization,
+                                    "xinetd is deprecated",
+                                )),
+                            },
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    });
+                    snap.rpm.as_mut().expect("rpm section").file_ownership.push(
+                        FileOwnershipEntry {
+                            package_name: "vendor-tools".into(),
+                            paths: vec![XINETD.into()],
+                        },
+                    );
+                },
+                "vendor-tools",
                 false,
                 false,
             ),

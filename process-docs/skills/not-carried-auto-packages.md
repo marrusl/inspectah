@@ -554,10 +554,16 @@ credited to each package `rpm.file_ownership` says owns it:
   `%ghost` config `rpm -Va` never reports. An `RpmOwnedModified` row's
   own `package` is credited too, but the join is what credits every
   owner: the `%ghost` collector keeps one package per path, so a config
-  two packages own records only one of them. On one host an unowned or
-  orphaned path has no owner in that host's ownership data, so those
-  kinds add nothing there. `config.withheld` is not read: it holds
-  machine identity files every host changes.
+  two packages own records only one of them. `Unowned` and `Orphaned`
+  rows from the `/etc` walk and the orphan pass are paths the host's
+  package database does not own, so on one host they add nothing. A
+  modernization advisory row is the exception: the collector adds it as
+  `Unowned` with empty content for a path the walk did not collect,
+  without asking the package database, so an owned, unchanged
+  `/etc/xinetd.d` entry gets one. Such a row (empty `content`, a
+  `Modernization` advisory) is no evidence and is skipped; a walked file
+  the pattern matches keeps its content and counts. `config.withheld` is
+  not read: it holds machine identity files every host changes.
 
 Both are recorded by name, so every arch of a name is credited.
 
