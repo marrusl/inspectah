@@ -152,8 +152,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Expands the group and the count line of the rows that are not notable. */
 async function expandGroup(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /not carried/i }));
+  const rest = screen.queryByRole("button", {
+    name: /no enabled unit and no changed files/,
+  });
+  if (rest) await user.click(rest);
 }
 
 describe("MainContent: the Not carried group", () => {

@@ -31,11 +31,22 @@ const ROWS: NotCarriedRow[] = [
   row("atop", "x86_64", []),
 ];
 
+const REST_LINE = /no enabled unit and no changed files/;
+
+/** Expands the group and, when there is one, the count line of the rest. */
 async function renderExpanded(rows: NotCarriedRow[], onInclude = vi.fn()) {
   const user = userEvent.setup();
   render(<NotCarriedGroup rows={rows} onInclude={onInclude} />);
   await user.click(screen.getByRole("button", { name: /not carried/i }));
+  const rest = screen.queryByRole("button", { name: REST_LINE });
+  if (rest) await user.click(rest);
   return { user, onInclude };
+}
+
+function notableRowsShown(): string[] {
+  return screen
+    .getAllByTestId(/^not-carried-row-/)
+    .map((el) => el.getAttribute("data-testid") ?? "");
 }
 
 describe("NotCarriedGroup", () => {
@@ -75,15 +86,113 @@ describe("NotCarriedGroup", () => {
 
   it("renders the rows in array order without re-sorting", async () => {
     await renderExpanded(ROWS);
-    const rendered = screen
-      .getAllByTestId(/^not-carried-row-/)
-      .map((el) => el.getAttribute("data-testid"));
-    expect(rendered).toEqual([
+    expect(notableRowsShown()).toEqual([
       "not-carried-row-firewalld.noarch",
       "not-carried-row-rhc.x86_64",
       "not-carried-row-python3-firewall.noarch",
       "not-carried-row-atop.x86_64",
     ]);
+  });
+
+  it("names the notable rows and counts the rest in one collapsed line", async () => {
+    const user = userEvent.setup();
+    render(<NotCarriedGroup rows={ROWS} onInclude={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /not carried/i }));
+
+    expect(notableRowsShown()).toEqual([
+      "not-carried-row-firewalld.noarch",
+      "not-carried-row-rhc.x86_64",
+    ]);
+    const rest = screen.getByRole("button", { name: REST_LINE });
+    expect(rest).toHaveTextContent(
+      "2 other packages with no enabled unit and no changed files",
+    );
+    expect(rest).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("button", { name: "Include atop" }),
+    ).toBeNull();
+  });
+
+  it("reveals the rest, each with Include, from the count line", async () => {
+    const user = userEvent.setup();
+    const onInclude = vi.fn();
+    render(<NotCarriedGroup rows={ROWS} onInclude={onInclude} />);
+    await user.click(screen.getByRole("button", { name: /not carried/i }));
+    const rest = screen.getByRole("button", { name: REST_LINE });
+    await user.click(rest);
+
+    expect(rest).toHaveAttribute("aria-expanded", "true");
+    expect(notableRowsShown()).toEqual([
+      "not-carried-row-firewalld.noarch",
+      "not-carried-row-rhc.x86_64",
+      "not-carried-row-python3-firewall.noarch",
+      "not-carried-row-atop.x86_64",
+    ]);
+    await user.click(screen.getByRole("button", { name: "Include atop" }));
+    expect(onInclude).toHaveBeenCalledWith(ROWS[3]);
+  });
+
+  it("says package for a rest of one", async () => {
+    const user = userEvent.setup();
+    render(<NotCarriedGroup rows={ROWS.slice(0, 3)} onInclude={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /not carried/i }));
+    expect(screen.getByRole("button", { name: REST_LINE })).toHaveTextContent(
+      "1 other package with no enabled unit and no changed files",
+    );
+  });
+
+  it("shows only the count line when no row is notable", async () => {
+    const user = userEvent.setup();
+    render(<NotCarriedGroup rows={ROWS.slice(2)} onInclude={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /not carried/i }));
+    expect(screen.queryAllByTestId(/^not-carried-row-/)).toHaveLength(0);
+    // Nothing is named, so the line does not say "other".
+    expect(screen.getByRole("button", { name: REST_LINE })).toHaveTextContent(
+      "2 packages with no enabled unit and no changed files",
+    );
+  });
+
+  it("shows no count line when every row is notable", async () => {
+    await renderExpanded(ROWS.slice(0, 2));
+    expect(notableRowsShown()).toHaveLength(2);
+    expect(screen.queryByText(REST_LINE)).toBeNull();
+  });
+
+  it("reads notability from the flag, not from the units", async () => {
+    // A row with changed files and no unit is notable; the server decides.
+    const changed: NotCarriedRow = {
+      ...row("chrony", "x86_64", []),
+      changed_files: true,
+      notable: true,
+    };
+    const user = userEvent.setup();
+    render(
+      <NotCarriedGroup rows={[changed, ROWS[3]]} onInclude={vi.fn()} />,
+    );
+    await user.click(screen.getByRole("button", { name: /not carried/i }));
+    expect(notableRowsShown()).toEqual(["not-carried-row-chrony.x86_64"]);
+  });
+
+  it("marks a row with changed files, and only such rows", async () => {
+    const changed: NotCarriedRow = {
+      ...row("chrony", "x86_64", ["chronyd.service"]),
+      changed_files: true,
+    };
+    await renderExpanded([changed, ROWS[0], ROWS[3]]);
+    const chrony = screen.getByTestId("not-carried-row-chrony.x86_64");
+    expect(
+      within(chrony).getByTestId("not-carried-changed-label"),
+    ).toHaveTextContent("Has changed files");
+    expect(
+      within(
+        screen.getByTestId("not-carried-row-firewalld.noarch"),
+      ).queryByTestId("not-carried-changed-label"),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId("not-carried-row-atop.x86_64")).queryByTestId(
+        "not-carried-changed-label",
+      ),
+    ).toBeNull();
   });
 
   it("shows the display name and source repo on every row", async () => {
@@ -175,6 +284,13 @@ describe("NotCarriedGroup", () => {
       screen.getByRole("button", { name: /not carried/i }),
     ).toHaveAttribute("aria-expanded", "true");
     expect(onRevealed).toHaveBeenCalledTimes(1);
+    // The review link promises all of them, so the rest opens too.
+    expect(
+      screen.getByRole("button", { name: REST_LINE }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByRole("button", { name: "Include atop" }),
+    ).toBeVisible();
 
     // The reveal scrolls the group into view and focuses its toggle two
     // frames later; wait for it so it runs while mounted, not after teardown.

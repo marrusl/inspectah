@@ -706,11 +706,23 @@ the `helper` it needs leaves the rows too.
 
 **The UI.** `NotCarriedGroup.tsx` renders the rows in the packages view,
 below the package list, in array order, with the owners marked by the
-flag; its Include sends the op above from `MainContent.tsx`. It renders
-nothing for `[]`, since the payload cannot say why the list is empty.
-Its `not-carried-known-limit` paragraph still states the limit above
-closed (an included package's dependencies staying listed) and has to
-go. The Export dialog's pre-download
+flag and a "Has changed files" label from `changed_files`; its Include
+sends the op above from `MainContent.tsx`. It renders nothing for `[]`,
+since the payload cannot say why the list is empty. It follows the
+Containerfile block: the `notable` rows are named, and the rest sit
+behind one nested `ExpandableSection` whose toggle is the count line
+("N other packages with no enabled unit and no changed files", without
+"other" when no row is named, no line when every row is notable). The
+rest is a disclosure, not a plain count, because each of its rows keeps
+its Include; it is collapsed by default and renders its rows only while
+open, since a fleet-sized rest runs to hundreds. The component reads
+`notable` and never decides it. A `reveal` (the Export dialog's "See all
+N not-carried packages" link) opens the rest too, so "all" holds.
+
+Only the single-host view renders the group. `AggregateApp.tsx` passes
+the fleet's rows through `AppShell` to `ExportDialog` alone (the notice's
+details, with no review link); a fleet's list in refine is the
+Containerfile preview's block. The Export dialog's pre-download
 notice and its dedupe are in `refine-export-warnings-header.md`.
 
 ## Rule for new code

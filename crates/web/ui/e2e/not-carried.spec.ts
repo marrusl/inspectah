@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
 import { recordedPackage } from "./helpers/recorded-rows";
 import {
+  CHRONY_CHANGED,
   CRONIE,
   FIREWALLD,
   NOTICE_BOTH,
@@ -131,6 +132,15 @@ test.describe("Not carried", () => {
     const group = page.getByTestId("not-carried-group");
     await group.getByRole("button", { name: /not carried \(3\)/i }).click();
 
+    // The notable rows are named; the rest is one collapsed count line.
+    await expect(group.getByTestId(/^not-carried-row-/)).toHaveCount(2);
+    const rest = group.getByRole("button", {
+      name: "1 other package with no enabled unit and no changed files",
+    });
+    await expect(rest).toHaveAttribute("aria-expanded", "false");
+    await rest.click();
+    await expect(rest).toHaveAttribute("aria-expanded", "true");
+
     await expect(group.getByTestId(/^not-carried-row-/)).toHaveCount(3);
     const ids = await group
       .getByTestId(/^not-carried-row-/)
@@ -243,6 +253,41 @@ test.describe("Not carried", () => {
     await expect(
       group.getByRole("button", { name: "Include firewalld" }),
     ).toBeVisible();
+    // "See all": the rest opens with the group.
+    await expect(
+      group.getByRole("button", {
+        name: "1 other package with no enabled unit and no changed files",
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(
+      group.getByRole("button", { name: "Include python3-firewall" }),
+    ).toBeVisible();
+  });
+
+  test("a row notable for its changed files is named and says so", async ({
+    page,
+  }) => {
+    current = {
+      ...current,
+      not_carried_packages: [CRONIE, FIREWALLD, CHRONY_CHANGED, PYTHON3_FIREWALL],
+    };
+    await page.reload();
+    const group = page.getByTestId("not-carried-group");
+    await group.getByRole("button", { name: /not carried \(4\)/i }).click();
+
+    const chrony = group.getByTestId("not-carried-row-chrony.x86_64");
+    await expect(chrony).toBeVisible();
+    await expect(chrony.getByTestId("not-carried-changed-label")).toHaveText(
+      "Has changed files",
+    );
+    await expect(
+      group
+        .getByTestId("not-carried-row-firewalld.noarch")
+        .getByTestId("not-carried-changed-label"),
+    ).toHaveCount(0);
+    await expect(
+      group.getByTestId("not-carried-row-python3-firewall.noarch"),
+    ).toHaveCount(0);
   });
 
   test("after download, the notice already shown is not repeated", async ({

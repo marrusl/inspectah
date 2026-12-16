@@ -35,6 +35,16 @@ export const PYTHON3_FIREWALL = {
   changed_files: false,
   notable: false,
 };
+/** Notable for its changed files alone: no enabled unit. */
+export const CHRONY_CHANGED = {
+  item_id: { kind: "Package", key: { name: "chrony", arch: "x86_64" } },
+  display_name: "chrony",
+  source_repo: "baseos",
+  enabled_units: [],
+  owns_enabled_unit: false,
+  changed_files: true,
+  notable: true,
+};
 
 export const NOTICE_BOTH = {
   kind: "notice",

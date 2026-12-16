@@ -6,6 +6,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
 import { expectNoAxeViolations } from "./helpers/assertions";
 import {
+  CHRONY_CHANGED,
   CRONIE,
   FIREWALLD,
   NOTICE_BOTH,
@@ -332,6 +333,50 @@ test.describe("Accessibility: the Export dialog notices", () => {
       "not-carried-notice",
       "See all 3 not-carried packages in Packages",
     );
+  });
+});
+
+test.describe("Accessibility: the Not carried group", () => {
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  test("its named rows and the count line, collapsed then expanded", async ({
+    page,
+  }) => {
+    await applyMockApi(page, "single-host", {
+      "/api/health": path.join(RECORDED, "files-no-tuned.health.json"),
+    });
+    const view = {
+      ...JSON.parse(recorded("files-no-tuned.view")),
+      not_carried_packages: [CRONIE, FIREWALLD, CHRONY_CHANGED, PYTHON3_FIREWALL],
+      not_carried_notice: NOTICE_BOTH,
+    };
+    for (const [route, body] of [
+      ["**/api/groups", recorded("files-no-tuned.groups")],
+      ["**/api/view", JSON.stringify(view)],
+    ]) {
+      await page.route(route, (r) =>
+        r.fulfill({ status: 200, contentType: "application/json", body }),
+      );
+    }
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+
+    const group = page.getByTestId("not-carried-group");
+    await group.getByRole("button", { name: /not carried \(4\)/i }).click();
+    const rest = group.getByRole("button", {
+      name: "1 other package with no enabled unit and no changed files",
+    });
+    await expect(rest).toHaveAttribute("aria-expanded", "false");
+    await expectStrict(page, ['[data-testid="not-carried-group"]']);
+
+    await rest.click();
+    await expect(rest).toHaveAttribute("aria-expanded", "true");
+    await expect(
+      group.getByRole("button", { name: "Include python3-firewall" }),
+    ).toBeVisible();
+    await expectStrict(page, ['[data-testid="not-carried-group"]']);
   });
 });
 
