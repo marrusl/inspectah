@@ -2982,17 +2982,21 @@ enum CommandStage {
 /// aggregate the entry holds every path any host's copy owns, and hosts
 /// at different versions can each own paths the others do not: such a
 /// path proves only that some version ships it, not the one the build
-/// installs. A single host's snapshot has one copy of everything.
+/// installs. The entry is keyed by bare name, so a package recorded for
+/// more than one architecture is not one copy either, on a single host
+/// as on a fleet: a path only one architecture ships proves nothing about
+/// the one the build installs.
 fn one_copy_on_every_host(snap: &InspectionSnapshot, package: &str) -> bool {
     snap.rpm.as_ref().is_none_or(|rpm| {
-        rpm.packages_added
-            .iter()
-            .filter(|p| p.name == package)
-            .all(|p| {
-                p.aggregate
-                    .as_ref()
-                    .is_none_or(|a| a.other_payload_counts.is_empty())
-            })
+        let mut rows = rpm.packages_added.iter().filter(|p| p.name == package);
+        match (rows.next(), rows.next()) {
+            (None, _) => true,
+            (Some(row), None) => row
+                .aggregate
+                .as_ref()
+                .is_none_or(|a| a.other_payload_counts.is_empty()),
+            (Some(_), Some(_)) => false,
+        }
     })
 }
 

@@ -2247,6 +2247,81 @@ fn dir_only_one_hosts_package_version_ships_is_made_after_install() {
     }
 }
 
+/// `/opt/app` as two hosts run the same `app.x86_64`, the second also
+/// `app.i686`, which alone ships the directory, recorded `root:root` at
+/// `0700`. The export includes `app.x86_64` and excludes `app.i686`.
+fn other_arch_shipped_dir_export() -> Export {
+    use inspectah_core::aggregate::merge_snapshots;
+    use inspectah_core::types::Disposition;
+
+    let host = |name: &str| {
+        dir_host(name)
+            .package("app-1.0-1.el9.x86_64", &["/usr/bin/app"])
+            .dir(VERSION_DIR, 0o700, ROOT, ROOT)
+            .unmanaged("/opt/app/f", 0o644, ROOT, ROOT)
+    };
+    // A second x86_64 package keeps x86_64 the host's architecture.
+    let both = host("app-x86-64")
+        .package("app-1.0-1.el9.i686", &[VERSION_DIR])
+        .package("tool-1.0-1.el9.x86_64", &["/usr/bin/tool"]);
+    let (merged, _) = merge_snapshots(
+        vec![scan_bundled(&host("app-one")), scan_bundled(&both)],
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
+    let mut fleet = inspectah_pipeline::defaults::decide_fleet(merged);
+    for item in &mut fleet
+        .unmanaged_files
+        .as_mut()
+        .expect("an unmanaged section")
+        .items
+    {
+        item.disposition = Disposition::included();
+    }
+    let rpm = fleet.rpm.as_mut().expect("an rpm section");
+    let mut arches = Vec::new();
+    for pkg in rpm.packages_added.iter_mut().filter(|p| p.name == "app") {
+        assert!(
+            pkg.aggregate
+                .as_ref()
+                .is_none_or(|a| a.other_payload_counts.is_empty()),
+            "precondition: one copy of app.{} on every host",
+            pkg.arch
+        );
+        pkg.disposition = if pkg.arch == "x86_64" {
+            Disposition::included()
+        } else {
+            Disposition::excluded()
+        };
+        arches.push(pkg.arch.clone());
+    }
+    arches.sort();
+    assert_eq!(arches, ["i686", "x86_64"], "precondition: two app rows");
+    export(&Built {
+        name: "other-arch-shipped-dir",
+        snapshot: fleet,
+        host: None,
+    })
+}
+
+/// A directory only an architecture the build leaves out ships is no
+/// proof the installed one creates it: the install `RUN` makes it.
+#[test]
+fn dir_only_another_arch_ships_is_made_after_install() {
+    let run = other_arch_shipped_dir_export().install_run();
+    assert!(
+        run.contains(&format!(
+            "install -d -o root -g root -m 00700 {VERSION_DIR}"
+        )),
+        "{run}"
+    );
+    assert!(
+        !run.contains(&format!("chown root:root {VERSION_DIR}")),
+        "{run}"
+    );
+}
+
 /// A directory no build instruction can name gets no directory command;
 /// its refused-path row is the only record of it.
 #[test]
