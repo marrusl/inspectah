@@ -4,8 +4,8 @@ expression: "read(&export(), VERIFY_BASE)"
 ---
 #!/bin/bash
 # verify-base.sh: checks that the base image in FROM still has what this
-# Containerfile relies on. inspectah wrote the Containerfile from a scan of
-# example-host and checked it against this base:
+# Containerfile relies on. inspectah wrote the Containerfile from a scan
+# checked against this base:
 #
 #   image    registry.redhat.io/rhel10/rhel-bootc:latest
 #   release  Red Hat Enterprise Linux 10.2

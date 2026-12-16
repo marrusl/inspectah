@@ -227,8 +227,6 @@ pub struct VerifyBase {
     pub checked_release: String,
     /// The base image digest the scan read.
     pub digest: String,
-    /// The host, or the fleet, the Containerfile was written from.
-    pub scanned_host: String,
     /// Every directory a `COPY` after the install writes into, a link-only
     /// directory's `mkdir -p` makes, or an install `RUN` or Ownership `RUN`
     /// directory command names, and every directory an Ownership `RUN`
@@ -257,7 +255,6 @@ impl VerifyBase {
             checked_distribution: release.id.clone(),
             checked_release: release.version_id.clone(),
             digest: baseline.image_digest.clone(),
-            scanned_host: scanned_host(snap),
             written_directories: written_directories(snap)
                 .into_iter()
                 .chain(install_operands(&plan))
@@ -267,16 +264,15 @@ impl VerifyBase {
         })
     }
 
-    /// The script text.
+    /// The script text. It names no host or fleet: the Containerfile
+    /// `COPY`s it into an image layer, and the later `rm` does not take
+    /// those bytes out of the image.
     pub fn script(&self) -> String {
         let mut lines: Vec<String> = vec![
             "#!/bin/bash".into(),
             "# verify-base.sh: checks that the base image in FROM still has what this".into(),
-            "# Containerfile relies on. inspectah wrote the Containerfile from a scan of".into(),
-            format!(
-                "# {} and checked it against this base:",
-                escape_comment_text(&self.scanned_host)
-            ),
+            "# Containerfile relies on. inspectah wrote the Containerfile from a scan".into(),
+            "# checked against this base:".into(),
             "#".into(),
             format!(
                 "#   image    {}",
@@ -481,19 +477,6 @@ pub fn write_verify_base(
 /// Whether the render writes and runs `verify-base.sh` for `snap`.
 pub(crate) fn renders_verify_base(snap: &InspectionSnapshot) -> bool {
     snap.baseline.is_some()
-}
-
-/// The host the scan read, or for a fleet its label and size.
-fn scanned_host(snap: &InspectionSnapshot) -> String {
-    if let Some(fleet) = &snap.aggregate_meta {
-        return format!("the fleet {} ({} hosts)", fleet.label, fleet.host_count);
-    }
-    snap.meta
-        .get("hostname")
-        .and_then(|value| value.as_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("an unnamed host")
-        .to_owned()
 }
 
 /// Every directory a `COPY` after the install writes into, with the

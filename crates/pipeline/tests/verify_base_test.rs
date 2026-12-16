@@ -15,6 +15,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::account_name::AccountName;
+use inspectah_core::types::aggregate::AggregateSnapshotMeta;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
 use inspectah_core::types::destination::Destination;
@@ -566,11 +567,10 @@ fn script_header_names_the_checked_base() {
     assert_eq!(verify.release_name, "Red Hat Enterprise Linux 10.2");
     assert_eq!(verify.checked_distribution, "rhel");
     assert_eq!(verify.checked_release, "10.2");
-    assert_eq!(verify.scanned_host, "gateb-a");
     let script = verify.script();
     for line in [
         "#!/bin/bash",
-        "# gateb-a and checked it against this base:",
+        "# checked against this base:",
         "#   release  Red Hat Enterprise Linux 10.2",
         "#   digest   sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870",
         "set -euo pipefail",
@@ -582,6 +582,37 @@ fn script_header_names_the_checked_base() {
         "echo \"verify-base.sh: this base has what the Containerfile relies on.\"",
     ] {
         assert!(script.lines().any(|l| l == line), "{line:?} in:\n{script}");
+    }
+}
+
+/// The script names neither the scanned host nor the fleet: the build
+/// copies it into an image layer, and removing it in a later layer does
+/// not take its bytes out of the image. The reports keep that provenance.
+#[test]
+fn script_names_no_host_or_fleet() {
+    let mut snap = host(&["/etc/myapp/app.conf"], &[]);
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "web-fleet".into(),
+        host_count: 1,
+        hostnames: vec!["gateb-a".into()],
+        merged_at: "2026-12-16T00:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
+    });
+    for (case, snap) in [
+        ("host", host(&["/etc/myapp/app.conf"], &[])),
+        ("fleet", snap),
+    ] {
+        let script = VerifyBase::from_snapshot(&snap, &VerifiedUploads::new())
+            .expect("a baseline")
+            .script();
+        for identity in ["gateb-a", "web-fleet"] {
+            assert!(
+                !script.contains(identity),
+                "{case}: {identity} in:\n{script}"
+            );
+        }
     }
 }
 

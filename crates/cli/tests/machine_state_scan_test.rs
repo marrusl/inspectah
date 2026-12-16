@@ -1248,11 +1248,9 @@ fn a_drop_in_linked_to_a_carriable_member_is_left_out_by_the_units_inspector() {
             .into_iter()
             .filter(|(where_, _)| {
                 // The snapshot and its copy hold the member's own row,
-                // and the reports and verify-base.sh show the system's name.
+                // and the reports show the system's name.
                 let snapshot = where_ == "snapshot" || where_.ends_with("inspection-snapshot.json");
-                let report = where_.ends_with(".html")
-                    || where_.ends_with(".md")
-                    || where_.ends_with("verify-base.sh");
+                let report = where_.ends_with(".html") || where_.ends_with(".md");
                 !snapshot && !(report && member == CarriableMember::Hostname)
             })
             .collect();

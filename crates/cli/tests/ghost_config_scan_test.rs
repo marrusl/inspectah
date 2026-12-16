@@ -2422,11 +2422,8 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
             .skip(1)
             .filter(|(where_, _)| !where_.ends_with(SNAPSHOT_FILE))
         {
-            // The hostname is the system's name, which the reports and
-            // verify-base.sh show.
-            let report = where_.ends_with(".html")
-                || where_.ends_with(".md")
-                || where_.ends_with("verify-base.sh");
+            // The hostname is the system's name, which the reports show.
+            let report = where_.ends_with(".html") || where_.ends_with(".md");
             assert!(
                 !text.contains(marker) || (member == CarriableMember::Hostname && report),
                 "{case}: {where_}"

@@ -145,7 +145,6 @@ fn verify(dirs: &[String]) -> VerifyBase {
         checked_distribution: "rhel".into(),
         checked_release: "10.2".into(),
         digest: "sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870".into(),
-        scanned_host: "gateb-a".into(),
         written_directories: dirs.iter().cloned().collect::<BTreeSet<_>>(),
         account_checks: AccountChecks::default(),
     }

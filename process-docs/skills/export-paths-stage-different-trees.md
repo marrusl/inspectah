@@ -142,6 +142,16 @@ account; the System Accounts section copies it to `/usr/lib/sysusers.d/`).
 Both are in refine's `allowed_top_level`, beside `base-links/`, which no
 `COPY` reads.
 
+**Nothing a `COPY` reads names the host or the fleet.** A file the
+Containerfile copies in is an image layer, and an `rm` in a later layer
+does not take its bytes out of the image. `verify-base.sh` once named the
+scanned hostname, or the fleet's label and host count, in its header; it
+names the base only now. Host and fleet identity belong in the reports,
+the README and the kickstart, which no `COPY` reads. The hostname checks
+in `machine_state_scan_test.rs` and `ghost_config_scan_test.rs` scan every
+artifact and exempt only the reports; do not exempt a copied file to make
+them pass.
+
 If you add a top-level name to the refine export, add it to
 `allowed_top_level` in the same change. Every name in that list is one
 the renderer can `COPY`; omitting one does not produce a smaller
