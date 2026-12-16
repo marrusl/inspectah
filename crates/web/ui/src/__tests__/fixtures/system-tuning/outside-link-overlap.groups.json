@@ -92,6 +92,10 @@
         "id": "storage",
         "is_triage": false,
         "label": "Storage"
+      },
+      {
+        "id": "var_directories",
+        "is_triage": false
       }
     ],
     "slug": "storage-group"

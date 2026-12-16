@@ -37,7 +37,7 @@ import { useRpmUpload } from "./hooks/useRpmUpload";
 import { useGroups } from "./hooks/useGroups";
 import { isTextInput } from "./hooks/useKeyboard";
 import { Sidebar } from "./components/Sidebar";
-import { MainContent } from "./components/MainContent";
+import { HEADING_FOCUS_SECTIONS, MainContent } from "./components/MainContent";
 import { PACKAGE_ROW_SELECTOR } from "./components/PackageList";
 import { changedUsers } from "./components/userHistory";
 import type { HistoryChange } from "./components/userHistory";
@@ -101,6 +101,32 @@ function App() {
 /** Reload the page; the URL's hash keeps the section on screen. */
 function reloadPage() {
   window.location.reload();
+}
+
+/**
+ * How many animation frames a number-key jump waits for its sidebar link
+ * to show. A link in a collapsed group stays inside the group's `hidden`
+ * subnav until the Sidebar's auto-expand effect has rendered, and a
+ * hidden element cannot take focus.
+ */
+const NAV_FOCUS_FRAMES = 5;
+
+/**
+ * Focus the active section's sidebar link, where a number-key jump leaves
+ * focus, once it is no longer inside a collapsed group: try again on each
+ * of the next `framesLeft` frames.
+ */
+function focusActiveNavItem(framesLeft: number) {
+  const link = document.querySelector<HTMLElement>(
+    'nav[aria-label="Section navigation"] [aria-current="page"]',
+  );
+  if (link && !link.closest("[hidden]")) {
+    link.focus();
+    return;
+  }
+  if (framesLeft > 0) {
+    requestAnimationFrame(() => focusActiveNavItem(framesLeft - 1));
+  }
 }
 
 /** Row test id prefixes a reveal looks for, in order. */
@@ -253,6 +279,17 @@ function SingleHostApp({
       }
     }
 
+    // Mount points and /var directories: the section heading, so a screen
+    // reader hears the name and reads on into the intro line (storage
+    // mounts spec § 7). MainContent gives it tabIndex -1.
+    if (HEADING_FOCUS_SECTIONS.has(section)) {
+      const heading = container.querySelector<HTMLElement>("h2");
+      if (heading) {
+        heading.focus();
+        return;
+      }
+    }
+
     // Only a row that can take focus: one with no tabindex cannot, and
     // focusing it would leave focus on the body.
     const firstRow = container.querySelector(
@@ -304,10 +341,7 @@ function SingleHostApp({
       // focus the sidebar nav control instead of main content.
       if (keyboardNavRef.current) {
         keyboardNavRef.current = false;
-        const activeNavItem = document.querySelector(
-          'nav[aria-label="Section navigation"] [aria-current="page"]',
-        ) as HTMLElement | null;
-        activeNavItem?.focus();
+        focusActiveNavItem(NAV_FOCUS_FRAMES);
         return;
       }
 

@@ -20,6 +20,7 @@ import type {
 import { ApiError } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
 import { recordedView } from "../../__tests__/fixtures/recorded";
+import { sectionName } from "../../catalog/sectionText";
 
 const MOCK_STATS = mockStats({
   sections: [
@@ -88,7 +89,11 @@ const MOCK_GROUPS: SectionGroupMeta[] = [
   {
     slug: "storage-group",
     label: "Storage",
-    sections: [{ id: "storage", label: "Storage", is_triage: false }],
+    sections: [
+      { id: "storage", label: "Storage", is_triage: false },
+      // The registry sends no label: the name is a catalog key.
+      { id: "var_directories", is_triage: false },
+    ],
     has_actionable_sections: false,
   },
   {
@@ -257,7 +262,9 @@ describe("Sidebar", () => {
       const link = within(nav).getByRole("link", {
         // A triage entry's name continues with its count; a reference
         // entry's badge has none.
-        name: new RegExp(`^${sec.label.replace(/[&]/g, "\\$&")}( |$)`),
+        name: new RegExp(
+          `^${sectionName(sec.id, sec.label).replace(/[&]/g, "\\$&")}( |$)`,
+        ),
       });
       link.focus();
       expect(link).toHaveFocus();
@@ -1103,6 +1110,44 @@ describe("Sidebar", () => {
         .querySelector('a[href="#packages"]') as HTMLElement;
       expect(within(link).getByLabelText("0 decisions")).toHaveTextContent("0");
       expect(screen.getByText("Packages: 0 decisions remaining")).toBeInTheDocument();
+    });
+  });
+
+  describe("Storage group (storage mounts spec § 3.1)", () => {
+    it("expands to Mount points and /var directories, each with the grey badge", () => {
+      render(
+        <Sidebar
+          activeSection="packages"
+          onSelect={vi.fn()}
+          stats={MOCK_STATS}
+          sections={MOCK_SECTIONS}
+          health={MOCK_HEALTH}
+          viewData={MOCK_VIEW_DATA}
+          groups={MOCK_GROUPS}
+        />,
+      );
+      const nav = screen.getByRole("navigation", { name: "Sections" });
+      const toggle = within(nav).getByRole("button", { name: "Storage" });
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const group = toggle.closest("li") as HTMLElement;
+      const links = within(group).getAllByRole("link");
+      expect(links.map((l) => l.textContent?.trim())).toEqual([
+        "Mount points",
+        "/var directories",
+      ]);
+      for (const id of ["storage", "var_directories"]) {
+        const badge = screen.getByTestId(`reference-badge-${id}`);
+        expect(badge).toHaveClass("pf-m-read");
+        expect(badge).toHaveTextContent(/^$/);
+        expect(badge).toHaveAttribute("aria-hidden", "true");
+      }
+      expect(within(group).getByRole("link", { name: "Mount points" })).toHaveAttribute(
+        "href",
+        "#storage",
+      );
+      expect(
+        within(group).getByRole("link", { name: "/var directories" }),
+      ).toHaveAttribute("href", "#var_directories");
     });
   });
 

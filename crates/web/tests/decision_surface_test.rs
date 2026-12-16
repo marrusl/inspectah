@@ -324,19 +324,19 @@ fn kernel_boot_include(sections: &Value, item_id: &str) -> bool {
         .unwrap_or_else(|| panic!("row {item_id} carries a decision"))
 }
 
-fn storage_row<'a>(sections: &'a Value, item_id: &str) -> &'a Value {
-    section(sections, "storage")["items"]
+fn var_row<'a>(sections: &'a Value, item_id: &str) -> &'a Value {
+    section(sections, "var_directories")["items"]
         .as_array()
-        .expect("storage items")
+        .expect("var_directories items")
         .iter()
         .find(|i| i["id"] == item_id)
-        .unwrap_or_else(|| panic!("storage row {item_id} is present"))
+        .unwrap_or_else(|| panic!("var_directories row {item_id} is present"))
 }
 
 /// A `/var` row's advisory, present exactly when the export cannot
 /// report the directory as backed.
 fn var_dir_has_advisory(sections: &Value, path: &str) -> bool {
-    storage_row(sections, path).get("advisory").is_some()
+    var_row(sections, path).get("advisory").is_some()
 }
 
 fn package_included(view: &Value, name: &str, arch: &str) -> bool {
@@ -665,12 +665,12 @@ fn cases() -> Vec<Case> {
             before: false,
             pin_before: |s, e| {
                 assert_eq!(
-                    storage_row(s, "var_directories")["subtitle"],
+                    var_row(s, "var_directories")["subtitle"],
                     json!(ALL_BACKED_STATE),
                     "the carried directory is summarized as backed"
                 );
                 assert_eq!(
-                    storage_row(s, APPONE_VAR_DIR)["detail"],
+                    var_row(s, APPONE_VAR_DIR)["detail"],
                     json!("0750 root:root"),
                     "a carried directory departing from the default mode \
                      still earns an inventory row, so the advisory check \
@@ -686,7 +686,7 @@ fn cases() -> Vec<Case> {
                 );
             },
             pin_after: |s, e| {
-                let row = storage_row(s, APPONE_VAR_DIR);
+                let row = var_row(s, APPONE_VAR_DIR);
                 assert_eq!(row["advisory"]["advisory_type"], json!("unbacked_var_dir"));
                 assert_eq!(
                     row["advisory"]["rationale"],
@@ -694,7 +694,7 @@ fn cases() -> Vec<Case> {
                     "the rationale names the fragment the export dropped"
                 );
                 assert_eq!(
-                    storage_row(s, "var_directories")["subtitle"],
+                    var_row(s, "var_directories")["subtitle"],
                     json!(ONE_UNBACKED_STATE),
                     "the summary counts it"
                 );

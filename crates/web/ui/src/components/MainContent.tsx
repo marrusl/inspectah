@@ -65,6 +65,11 @@ import { buildShadowOwners } from "./shadowOwner";
 import { repoFailure, type RepoFailure } from "./repoControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
 import { Content } from "@patternfly/react-core";
+import {
+  SECTION_EMPTY_STATES,
+  STORAGE_INTRO,
+  sectionName,
+} from "../catalog/sectionText";
 
 /** Maps section IDs to human-readable heading text (mirrors Sidebar labels). */
 const SECTION_LABELS: Record<string, string> = {
@@ -75,7 +80,6 @@ const SECTION_LABELS: Record<string, string> = {
   containers: "Containers",
   compose: "Compose",
   network: "Network",
-  storage: "Storage",
   scheduled_tasks: "Scheduled Tasks",
   non_rpm_software: "Non-RPM Software",
   kernel_boot: "Kernel & Boot",
@@ -84,6 +88,16 @@ const SECTION_LABELS: Record<string, string> = {
   language_packages: "Language Packages",
   unmanaged_files: "Unmanaged Files",
 };
+
+/**
+ * Sections whose heading takes focus when they open, so a screen reader
+ * hears the section name and reads on into what follows it (storage
+ * mounts spec § 7). `App`'s `focusSectionContent` focuses it.
+ */
+export const HEADING_FOCUS_SECTIONS: ReadonlySet<string> = new Set([
+  "storage",
+  "var_directories",
+]);
 
 /**
  * The declined generated unit a Scheduled Tasks row shows: the one whose
@@ -1416,12 +1430,13 @@ export function MainContent({
     );
   }
 
-  // Context sections: compose, network, storage,
+  // Context sections: compose, network, storage, var_directories,
   // scheduled_tasks, non_rpm_software, kernel_boot, selinux
   const contextSectionIds = [
     "compose",
     "network",
     "storage",
+    "var_directories",
     "scheduled_tasks",
     "non_rpm_software",
     "kernel_boot",
@@ -1436,12 +1451,28 @@ export function MainContent({
       return <p>Section data not available.</p>;
     }
 
-    const heading = SECTION_LABELS[activeSection] ?? activeSection;
+    const heading = sectionName(activeSection, SECTION_LABELS[activeSection]);
+    const hasRows =
+      section.items.length > 0 ||
+      (section.subsections ?? []).some((sub) => sub.items.length > 0);
     return (
       <>
         <Content>
-          <h2>{heading}</h2>
+          <h2
+            tabIndex={HEADING_FOCUS_SECTIONS.has(activeSection) ? -1 : undefined}
+          >
+            {heading}
+          </h2>
         </Content>
+        {activeSection === "storage" && hasRows && (
+          <Content
+            component="p"
+            data-testid="storage-intro"
+            style={{ color: "var(--pf-t--global--text--color--subtle)" }}
+          >
+            {STORAGE_INTRO}
+          </Content>
+        )}
         {section.has_ifcfg && section.ifcfg_note && (
           <Alert
             variant="info"
@@ -1455,6 +1486,7 @@ export function MainContent({
         <ContextList
           key={lookupId}
           section={section}
+          emptyStates={SECTION_EMPTY_STATES[lookupId]}
           onNavigateToUnit={
             onNavigateToItem &&
             ((unit) => onNavigateToItem("units", unit))

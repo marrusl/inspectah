@@ -2444,20 +2444,22 @@ fn rich_state() -> Arc<AppState> {
 }
 
 #[tokio::test]
-async fn sections_returns_eight_sections() {
+async fn sections_returns_nine_sections() {
     let app = app(rich_state());
     let (status, json) = get_json(&app, "/api/snapshot/sections").await;
     assert_eq!(status, StatusCode::OK);
 
     let sections = json.as_array().expect("sections is an array");
-    // Users & groups moved to ViewResponse, version_changes retired — 8 sections remain.
-    assert_eq!(sections.len(), 8, "exactly 8 context sections");
+    // Users & groups moved to ViewResponse, version_changes retired, and
+    // the /var rows have a section of their own: 9 sections.
+    assert_eq!(sections.len(), 9, "exactly 9 context sections");
 
     let ids: Vec<&str> = sections.iter().filter_map(|s| s["id"].as_str()).collect();
     assert!(ids.contains(&"units"));
     assert!(ids.contains(&"containers"));
     assert!(ids.contains(&"network"));
     assert!(ids.contains(&"storage"));
+    assert!(ids.contains(&"var_directories"));
     assert!(ids.contains(&"scheduled_tasks"));
     assert!(ids.contains(&"non_rpm_software"));
     assert!(ids.contains(&"kernel_boot"));
@@ -2472,9 +2474,12 @@ async fn sections_items_have_required_fields() {
     let sections = json.as_array().unwrap();
     for section in sections {
         assert!(section.get("id").is_some(), "section must have id");
-        assert!(
+        // A section whose name is a UI catalog key sends no display_name.
+        assert_eq!(
             section.get("display_name").is_some(),
-            "section must have display_name"
+            section["id"] != "var_directories",
+            "section {} display_name presence",
+            section["id"]
         );
         let items = section["items"].as_array().expect("items must be array");
         for item in items {
@@ -2501,8 +2506,8 @@ async fn sections_empty_snapshot_returns_empty_items() {
     assert_eq!(status, StatusCode::OK);
 
     let sections = json.as_array().unwrap();
-    // Users & groups moved to ViewResponse, version_changes retired — 8 sections remain.
-    assert_eq!(sections.len(), 8);
+    // Users & groups moved to ViewResponse, version_changes retired — 9 sections remain.
+    assert_eq!(sections.len(), 9);
     for section in sections {
         let items = section["items"].as_array().unwrap();
         assert!(
@@ -2541,14 +2546,24 @@ async fn viewed_roundtrip() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    // Verify both are returned
+    // The /var directories section is a valid viewed-id prefix.
+    let status = post_raw(
+        &app,
+        "/api/viewed",
+        serde_json::json!({"id": "var_directories:/var/lib/appone"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Verify all three are returned
     let (status, json) = get_json(&app, "/api/viewed").await;
     assert_eq!(status, StatusCode::OK);
     let ids = json["ids"].as_array().unwrap();
-    assert_eq!(ids.len(), 2);
+    assert_eq!(ids.len(), 3);
     let id_strs: Vec<&str> = ids.iter().filter_map(|v| v.as_str()).collect();
     assert!(id_strs.contains(&"units:httpd.service"));
     assert!(id_strs.contains(&"storage:/boot"));
+    assert!(id_strs.contains(&"var_directories:/var/lib/appone"));
 }
 
 #[tokio::test]
@@ -3127,7 +3142,12 @@ fn normalize_storage_maps_fstab() {
     let sections = build_web_sections(&session.reference());
     let stor = sections.iter().find(|s| s.id == "storage").unwrap();
 
-    let boot = stor.items.iter().find(|i| i.id == "/boot").unwrap();
+    let fstab = stor
+        .subsections
+        .iter()
+        .find(|s| s.id == "fstab")
+        .expect("the fstab subsection");
+    let boot = fstab.items.iter().find(|i| i.title == "/boot").unwrap();
     assert!(boot.subtitle.as_ref().unwrap().contains("xfs"));
     assert_eq!(boot.detail.as_deref(), Some("defaults"));
 }
@@ -3291,14 +3311,15 @@ fn build_web_sections_section_count_and_ids() {
     let snap = rich_snapshot();
     let session = RefineSession::new(snap);
     let sections = build_web_sections(&session.reference());
-    // Users & groups moved to ViewResponse, version_changes retired — 8 sections remain.
-    assert_eq!(sections.len(), 8, "exactly 8 context sections");
+    // Users & groups moved to ViewResponse, version_changes retired — 9 sections remain.
+    assert_eq!(sections.len(), 9, "exactly 9 context sections");
 
     let expected_ids = [
         "units",
         "containers",
         "network",
         "storage",
+        "var_directories",
         "scheduled_tasks",
         "non_rpm_software",
         "kernel_boot",
@@ -5418,6 +5439,41 @@ async fn groups_list_system_tuning_in_system_config_after_kernel_boot() {
     let tuning = &system_config["sections"][kernel + 1];
     assert_eq!(tuning["label"], "System Tuning");
     assert_eq!(tuning["is_triage"], true);
+}
+
+/// The Storage group holds Mount points and /var directories. The new
+/// section's name is a UI catalog key, so its entry has no `label`;
+/// every other entry keeps its label.
+#[tokio::test]
+async fn groups_send_var_directories_without_a_label() {
+    let app = app(test_state());
+    let (status, groups) = get_json(&app, "/api/groups").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let groups = groups.as_array().expect("groups array");
+    let storage = groups
+        .iter()
+        .find(|g| g["slug"] == "storage-group")
+        .expect("the Storage group");
+    let ids: Vec<&str> = storage["sections"]
+        .as_array()
+        .expect("sections array")
+        .iter()
+        .map(|s| s["id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(ids, ["storage", "var_directories"]);
+    for section in groups
+        .iter()
+        .flat_map(|g| g["sections"].as_array().expect("sections array"))
+    {
+        let has_label = section.get("label").is_some();
+        assert_eq!(
+            has_label,
+            section["id"] != "var_directories",
+            "label presence on {}",
+            section["id"]
+        );
+    }
 }
 
 const TUNED_PROFILE: &str = "site-throughput";

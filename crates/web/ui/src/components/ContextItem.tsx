@@ -82,7 +82,7 @@ export function ContextItem({
           id={`context-item-${item.id}`}
           className="inspectah-context-row__name"
         >
-          <span>{item.title}</span>
+          <span className="inspectah-context-row__title">{item.title}</span>
           {item.subtitle && (
             <span className="inspectah-context-row__subtitle">
               {item.subtitle}

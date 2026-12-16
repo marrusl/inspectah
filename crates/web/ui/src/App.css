@@ -1052,8 +1052,23 @@ body,
   flex: 1;
   min-width: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--pf-t--global--spacer--sm);
+}
+
+/* A long mount path, device id or option string wraps inside its row
+   instead of pushing the row wider than the list (storage mounts spec § 9). */
+.inspectah-context-row__title,
+.inspectah-context-row__subtitle {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* The name column gives way, not the detail button. Decision rows share
+   the button class and are left alone. */
+.inspectah-context-row__main > .inspectah-decision-row__expand-btn {
+  flex: none;
 }
 
 .inspectah-context-row__subtitle {
@@ -1069,6 +1084,7 @@ body,
 
 .inspectah-context-row__detail {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-family: var(--pf-t--global--font--family--mono);
   font-size: var(--pf-t--global--font--size--body--sm);
   color: var(--pf-t--global--text--color--subtle);
@@ -1091,6 +1107,11 @@ body,
   color: var(--pf-t--global--text--color--subtle);
   padding: var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--md);
   border-bottom: 1px solid var(--pf-t--global--border--color--default);
+}
+
+/* A group the server sent with no rows: its heading, then this line. */
+.inspectah-context-subsection__empty {
+  padding: var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--md);
 }
 
 /* ─── Containerfile change highlights ────────────────────────────────────── */

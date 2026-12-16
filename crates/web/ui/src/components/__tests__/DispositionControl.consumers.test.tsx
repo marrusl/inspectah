@@ -270,7 +270,7 @@ describe("MachineStateGroup renders the shared control", () => {
 
 describe("ContextItem renders its advisory in the shared control's list", () => {
   it("lists the recorded /var row's advisory under Advisories", () => {
-    const row = recordedContextItem("storage", "/var/lib/appone");
+    const row = recordedContextItem("var_directories", "/var/lib/appone");
     render(<ContextItem item={row} />);
     const wrapper = screen.getByTestId("context-item-advisory-/var/lib/appone");
     const list = within(wrapper).getByRole("list", { name: "Advisories" });

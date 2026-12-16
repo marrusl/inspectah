@@ -594,6 +594,72 @@ async fn row_families_host() {
     record("row-families", row_families_session(), ROW_FAMILY_ENDPOINTS).await;
 }
 
+/// A host's mounts for the Mount points tests: fstab `/` and `/boot`, two
+/// swap lines with mount point `none`, one byte-identical repeated line,
+/// a `noauto` CIFS mount with `credentials=` and a long option string, and
+/// a device given by a long `/dev/disk/by-id/` path; `/` and `/boot`
+/// mounted at scan time; no LVM volumes, so the LVM group is sent empty.
+fn mounts_session() -> RefineSession {
+    use inspectah_core::types::storage::{CredentialRef, FstabEntry, MountPoint, StorageSection};
+
+    const CIFS_OPTIONS: &str = "noauto,x-systemd.automount,x-systemd.idle-timeout=600,\
+        credentials=/etc/myapp/cifs.creds,uid=appone,gid=appone,file_mode=0640,dir_mode=0750,\
+        vers=3.1.1,sec=ntlmssp,cache=strict,actimeo=30,_netdev";
+    const BY_ID_DEVICE: &str = "/dev/disk/by-id/\
+        dm-uuid-LVM-Yc3kX9pQ2vT7mN4bR8sL1wE6hJ0aZ5dF2gK9uV3xC7qB1nM8tP4yW6rS0eH5jLd";
+    let fstab = |device: &str, mount_point: &str, fstype: &str, options: &str| FstabEntry {
+        device: device.into(),
+        mount_point: mount_point.into(),
+        fstype: fstype.into(),
+        options: options.into(),
+        ..Default::default()
+    };
+    let mounted = |target: &str, source: &str| MountPoint {
+        target: target.into(),
+        source: source.into(),
+        fstype: "xfs".into(),
+        options: "rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota".into(),
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.storage = Some(StorageSection {
+        fstab_entries: vec![
+            fstab("/dev/mapper/rhel-root", "/", "xfs", "defaults"),
+            fstab(
+                "UUID=4f2a6c1e-8d3b-4e7a-9c5f-0b1d2e3f4a5b",
+                "/boot",
+                "xfs",
+                "defaults",
+            ),
+            fstab("/dev/mapper/rhel-swap", "none", "swap", "defaults"),
+            fstab("/dev/vdb1", "none", "swap", "defaults"),
+            fstab(BY_ID_DEVICE, "/srv/data", "xfs", "defaults,nofail"),
+            fstab(BY_ID_DEVICE, "/srv/data", "xfs", "defaults,nofail"),
+            fstab(
+                "//nas.example.com/share",
+                "/mnt/share",
+                "cifs",
+                CIFS_OPTIONS,
+            ),
+        ],
+        mount_points: vec![
+            mounted("/", "/dev/mapper/rhel-root"),
+            mounted("/boot", "/dev/vda1"),
+        ],
+        credential_refs: vec![CredentialRef {
+            mount_point: "/mnt/share".into(),
+            credential_path: "/etc/myapp/cifs.creds".into(),
+            source: "fstab".into(),
+        }],
+        ..Default::default()
+    });
+    RefineSession::new(snap)
+}
+
+#[tokio::test]
+async fn mounts_host() {
+    record("mounts", mounts_session(), ROW_FAMILY_ENDPOINTS).await;
+}
+
 /// The `/api/op` answer to excluding the cron job the generated timer
 /// comes from: the timer row excluded with its `cron_job_excluded` reason.
 #[tokio::test]

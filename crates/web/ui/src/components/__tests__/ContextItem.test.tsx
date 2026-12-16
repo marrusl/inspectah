@@ -26,13 +26,15 @@ describe("ContextItem", () => {
     searchable_text: "sshd ssh server",
   };
 
-  // The Storage row of a /var directory nothing on the host declares, as
-  // the real router sends it (`row-families`, recorded by
+  // The /var directories row of a directory nothing on the host declares,
+  // as the real router sends it (`row-families`, recorded by
   // `system_tuning_fixtures_test.rs`): it shows its catalog label and its
   // stored rationale.
   it("renders its advisory", () => {
-    const storage = recordedSections("row-families").find((s) => s.id === "storage")!;
-    const varRow = storage.items.find((i) => i.id === "/var/lib/appone")!;
+    const varSection = recordedSections("row-families").find(
+      (s) => s.id === "var_directories",
+    )!;
+    const varRow = varSection.items.find((i) => i.id === "/var/lib/appone")!;
     expect(varRow.advisory?.advisory_type).toBe("unbacked_var_dir");
     render(<ContextItem item={varRow} />);
     const advisory = screen.getByTestId("context-item-advisory-/var/lib/appone");

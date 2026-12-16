@@ -6,10 +6,14 @@
 
 /// A single section within a group, with its canonical ID, display label,
 /// and whether it carries triage decisions (include/exclude toggles).
+///
+/// `label` is `None` for a section whose name is a key the UI resolves
+/// from its own text catalog (`crates/web/ui/src/catalog/sectionText.ts`),
+/// keyed by `id`: new names travel as keys, not as text.
 #[derive(Debug, Clone, Copy)]
 pub struct SectionMeta {
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: Option<&'static str>,
     pub is_triage: bool,
 }
 
@@ -60,7 +64,7 @@ impl SectionGroup {
             "units" | "scheduled_tasks" | "containers" | "compose" => Self::Services,
             "users_groups" => Self::Identity,
             "network" => Self::Network,
-            "storage" => Self::Storage,
+            "storage" | "var_directories" => Self::Storage,
             "non_rpm_software" | "unmanaged_files" | "language_packages" => Self::Software,
             "secrets" | "subscription" => Self::Secrets,
             _ => Self::SystemConfig, // truly unknown IDs (not retired — retired IDs are caught by is_retired() before reaching this)
@@ -119,89 +123,96 @@ impl SectionGroup {
         match self {
             Self::Packages => &[SectionMeta {
                 id: "packages",
-                label: "Packages",
+                label: Some("Packages"),
                 is_triage: true,
             }],
             Self::SystemConfig => &[
                 SectionMeta {
                     id: "config",
-                    label: "Configuration Files",
+                    label: Some("Configuration Files"),
                     is_triage: true,
                 },
                 SectionMeta {
                     id: "kernel_boot",
-                    label: "Kernel & Boot",
+                    label: Some("Kernel & Boot"),
                     is_triage: true,
                 },
                 SectionMeta {
                     id: "system_tuning",
-                    label: "System Tuning",
+                    label: Some("System Tuning"),
                     is_triage: true,
                 },
                 SectionMeta {
                     id: "selinux",
-                    label: "Security & Access Control",
+                    label: Some("Security & Access Control"),
                     is_triage: true,
                 },
             ],
             Self::Services => &[
                 SectionMeta {
                     id: "units",
-                    label: "Systemd units",
+                    label: Some("Systemd units"),
                     is_triage: true,
                 },
                 SectionMeta {
                     id: "scheduled_tasks",
-                    label: "Scheduled Tasks",
+                    label: Some("Scheduled Tasks"),
                     is_triage: true,
                 },
                 SectionMeta {
                     id: "containers",
-                    label: "Containers",
+                    label: Some("Containers"),
                     is_triage: true,
                 },
             ],
             Self::Identity => &[SectionMeta {
                 id: "users_groups",
-                label: "Users & Groups",
+                label: Some("Users & Groups"),
                 is_triage: true,
             }],
             Self::Network => &[SectionMeta {
                 id: "network",
-                label: "Network",
+                label: Some("Network"),
                 is_triage: false,
             }],
-            Self::Storage => &[SectionMeta {
-                id: "storage",
-                label: "Storage",
-                is_triage: false,
-            }],
+            Self::Storage => &[
+                SectionMeta {
+                    id: "storage",
+                    label: Some("Storage"),
+                    is_triage: false,
+                },
+                SectionMeta {
+                    id: "var_directories",
+                    label: None,
+                    is_triage: false,
+                },
+            ],
             Self::Software => &[
                 SectionMeta {
                     id: "non_rpm_software",
-                    label: "Non-RPM Software",
+                    label: Some("Non-RPM Software"),
                     is_triage: true,
                 },
                 SectionMeta {
                     id: "language_packages",
-                    label: "Language Packages",
+                    label: Some("Language Packages"),
                     is_triage: true,
                 },
                 SectionMeta {
                     id: "unmanaged_files",
-                    label: "Unmanaged Files",
+                    label: Some("Unmanaged Files"),
                     is_triage: true,
                 },
             ],
             Self::Secrets => &[
                 SectionMeta {
                     id: "secrets",
-                    label: "Secrets",
+                    label: Some("Secrets"),
                     is_triage: false,
                 },
                 SectionMeta {
                     id: "subscription",
-                    label: "Subscription",
+                    label: Some("Subscription"),
                     is_triage: false,
                 },
             ],
@@ -229,7 +240,7 @@ mod tests {
             .flat_map(|g| g.member_sections().iter().map(move |s| (g, s)))
             .find(|(_, s)| s.id == "units")
             .expect("a `units` section exists in some group");
-        assert_eq!(meta.label, "Systemd units");
+        assert_eq!(meta.label, Some("Systemd units"));
         assert_eq!(group.slug(), "services-scheduling");
     }
 
@@ -317,6 +328,7 @@ mod tests {
             "users_groups",
             "network",
             "storage",
+            "var_directories",
             "non_rpm_software",
             "unmanaged_files",
             "language_packages",
@@ -372,7 +384,7 @@ mod tests {
             .expect("kernel_boot is a member");
         let tuning = &members[kernel + 1];
         assert_eq!(tuning.id, "system_tuning");
-        assert_eq!(tuning.label, "System Tuning");
+        assert_eq!(tuning.label, Some("System Tuning"));
         assert!(tuning.is_triage, "the tuned rows are decisions");
     }
 
@@ -391,6 +403,7 @@ mod tests {
             "users_groups",
             "network",
             "storage",
+            "var_directories",
             "non_rpm_software",
             "unmanaged_files",
             "language_packages",
@@ -400,6 +413,25 @@ mod tests {
         for id in live_ids {
             assert!(!SectionGroup::is_retired(id), "{id} should not be retired");
         }
+    }
+
+    /// The `/var` rows have a section of their own in the Storage group,
+    /// after the mount points, and both are reference sections.
+    #[test]
+    fn var_directories_is_the_second_storage_section() {
+        assert_eq!(
+            SectionGroup::for_section("var_directories"),
+            SectionGroup::Storage
+        );
+        let members = SectionGroup::Storage.member_sections();
+        let ids: Vec<&str> = members.iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["storage", "var_directories"]);
+        assert!(members.iter().all(|s| !s.is_triage));
+        assert_eq!(members[0].label, Some("Storage"));
+        assert_eq!(
+            members[1].label, None,
+            "the new name is a key the UI catalog resolves"
+        );
     }
 
     #[test]

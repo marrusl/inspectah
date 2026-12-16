@@ -20,6 +20,7 @@ const SINGLE_HOST_SECTION_IDS = [
   "compose",
   "network",
   "storage",
+  "var_directories",
   "scheduled_tasks",
   "non_rpm_software",
   "kernel_boot",

@@ -24,7 +24,7 @@ const REVIEW_SECTIONS = [
   "Unmanaged Files",
 ];
 
-const REFERENCE_SECTIONS = ["Network", "Storage"];
+const REFERENCE_SECTIONS = ["Network", "Mount points", "/var directories"];
 
 // Sent by `/api/groups` but left out by the UI until they render anything.
 const HIDDEN_SECTIONS = ["Secrets", "Subscription"];

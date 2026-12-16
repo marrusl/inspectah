@@ -635,13 +635,21 @@ export interface ContextItem {
 
 export interface ContextSubsection {
   id: string;
-  display_name: string;
+  /**
+   * Absent when the group's name is a key the UI catalog resolves from
+   * `<section id>.<id>` (`catalog/sectionText.ts`).
+   */
+  display_name?: string;
   items: ContextItem[];
 }
 
 export interface ReferenceSection {
   id: string;
-  display_name: string;
+  /**
+   * Absent when the section's name is a key the UI catalog resolves from
+   * `id` (`catalog/sectionText.ts`).
+   */
+  display_name?: string;
   items: ContextItem[];
   subsections?: ContextSubsection[];
   empty_reason?: string;
@@ -2229,7 +2237,11 @@ export interface AggregateDiffResponse {
 /** Metadata for a single section within a group. */
 export interface SectionMetaDto {
   id: string;
-  label: string;
+  /**
+   * Absent when the section's name is a key the UI catalog resolves from
+   * `id` (`catalog/sectionText.ts`).
+   */
+  label?: string;
   is_triage: boolean;
 }
 

@@ -1053,7 +1053,7 @@ pub fn web_services_section(data: &RefServices) -> ReferenceSection {
             .collect();
         subsections.push(ContextSubsection {
             id: "omitted_services".to_string(),
-            display_name: "Omitted Services".to_string(),
+            display_name: Some("Omitted Services".to_string()),
             items: omission_items,
         });
     }
@@ -1093,7 +1093,7 @@ pub fn web_services_section(data: &RefServices) -> ReferenceSection {
             .collect();
         subsections.push(ContextSubsection {
             id: "service_advisories".to_string(),
-            display_name: "Service Advisories".to_string(),
+            display_name: Some("Service Advisories".to_string()),
             items: advisory_items,
         });
     }
@@ -1114,14 +1114,14 @@ pub fn web_services_section(data: &RefServices) -> ReferenceSection {
             .collect();
         subsections.push(ContextSubsection {
             id: "service_warnings".to_string(),
-            display_name: "Service Warnings".to_string(),
+            display_name: Some("Service Warnings".to_string()),
             items: warning_items,
         });
     }
 
     ReferenceSection {
         id: "units".to_string(),
-        display_name: "Services".to_string(),
+        display_name: Some("Services".to_string()),
         items,
         subsections,
         empty_reason: None,
@@ -1174,7 +1174,7 @@ pub fn web_version_changes_section(data: &RefVersionChanges) -> ReferenceSection
         });
         return ReferenceSection {
             id: "version_changes".to_string(),
-            display_name: "Version Changes".to_string(),
+            display_name: Some("Version Changes".to_string()),
             items: Vec::new(),
             subsections: Vec::new(),
             empty_reason: reason,
@@ -1215,7 +1215,7 @@ pub fn web_version_changes_section(data: &RefVersionChanges) -> ReferenceSection
 
     ReferenceSection {
         id: "version_changes".to_string(),
-        display_name: "Version Changes".to_string(),
+        display_name: Some("Version Changes".to_string()),
         items,
         subsections: Vec::new(),
         empty_reason: None,
@@ -1471,7 +1471,7 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
     if !custom_items.is_empty() {
         subsections.push(ContextSubsection {
             id: "customizations".to_string(),
-            display_name: "Customizations".to_string(),
+            display_name: Some("Customizations".to_string()),
             items: custom_items,
         });
     }
@@ -1531,14 +1531,14 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
     if !default_items.is_empty() {
         subsections.push(ContextSubsection {
             id: "defaults_context".to_string(),
-            display_name: "Defaults / Context".to_string(),
+            display_name: Some("Defaults / Context".to_string()),
             items: default_items,
         });
     }
 
     ReferenceSection {
         id: "kernel_boot".to_string(),
-        display_name: "Kernel & Boot".to_string(),
+        display_name: Some("Kernel & Boot".to_string()),
         items: Vec::new(),
         subsections,
         empty_reason: None,
@@ -1570,7 +1570,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
     if !connections_items.is_empty() {
         subsections.push(ContextSubsection {
             id: "connections".to_string(),
-            display_name: "Connections".to_string(),
+            display_name: Some("Connections".to_string()),
             items: connections_items,
         });
     }
@@ -1623,7 +1623,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
     if !firewall_items.is_empty() {
         subsections.push(ContextSubsection {
             id: "firewall".to_string(),
-            display_name: "Firewall".to_string(),
+            display_name: Some("Firewall".to_string()),
             items: firewall_items,
         });
     }
@@ -1663,7 +1663,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
     if !routes_rules_items.is_empty() {
         subsections.push(ContextSubsection {
             id: "routes_rules".to_string(),
-            display_name: "Routes & Rules".to_string(),
+            display_name: Some("Routes & Rules".to_string()),
             items: routes_rules_items,
         });
     }
@@ -1693,7 +1693,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
     if !dns_hosts_items.is_empty() {
         subsections.push(ContextSubsection {
             id: "dns_hosts".to_string(),
-            display_name: "DNS & Hosts".to_string(),
+            display_name: Some("DNS & Hosts".to_string()),
             items: dns_hosts_items,
         });
     }
@@ -1714,7 +1714,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
     if !proxy_items.is_empty() {
         subsections.push(ContextSubsection {
             id: "proxy".to_string(),
-            display_name: "Proxy".to_string(),
+            display_name: Some("Proxy".to_string()),
             items: proxy_items,
         });
     }
@@ -1727,7 +1727,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
 
     ReferenceSection {
         id: "network".to_string(),
-        display_name: "Network".to_string(),
+        display_name: Some("Network".to_string()),
         items: Vec::new(),
         subsections,
         empty_reason: None,
@@ -1738,69 +1738,146 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
 
 // -- Storage ---------------------------------------------------------------
 
+/// The Mount points section (`storage`): one subsection per source, in
+/// a fixed order, `fstab`, `mounted`, `lvm`, then `credentials` only when
+/// it has rows. The three mount groups are sent even when one is empty,
+/// so the UI can say so under its heading; when every source is empty no
+/// subsection is sent and `with_empty_reason` says which emptiness it
+/// is. The subsections carry no `display_name`: their names are keys the
+/// UI catalog resolves (`<section id>.<subsection id>`). The `/var` rows
+/// are a section of their own, `web_var_section`.
 pub fn web_storage_section(data: &RefStorage) -> ReferenceSection {
-    let mut items = Vec::new();
+    let mut ids = MountRowIds::default();
 
-    // FstabEntry
-    for entry in &data.fstab_entries {
-        let detail = if let Some(reason) = &entry.attention_reason {
-            format!("{} [{}]", entry.options, reason)
-        } else {
-            entry.options.clone()
-        };
-        items.push(ContextItem {
-            id: entry.mount_point.clone(),
-            title: entry.mount_point.clone(),
-            subtitle: Some(format!("{} ({})", entry.device, entry.fstype)),
-            detail: Some(detail),
-            searchable_text: format!(
-                "{} {} {} {}",
-                entry.device, entry.mount_point, entry.fstype, entry.options
-            ),
-            ..Default::default()
-        });
-    }
+    let fstab: Vec<ContextItem> = data
+        .fstab_entries
+        .iter()
+        .map(|entry| {
+            let detail = if let Some(reason) = &entry.attention_reason {
+                format!("{} [{}]", entry.options, reason)
+            } else {
+                entry.options.clone()
+            };
+            ContextItem {
+                id: ids.next("fstab", &[&entry.mount_point]),
+                title: entry.mount_point.clone(),
+                subtitle: Some(format!("{} ({})", entry.device, entry.fstype)),
+                detail: Some(detail),
+                searchable_text: format!(
+                    "{} {} {} {}",
+                    entry.device, entry.mount_point, entry.fstype, entry.options
+                ),
+                ..Default::default()
+            }
+        })
+        .collect();
 
-    // MountPoint
-    for mp in &data.mount_points {
-        items.push(ContextItem {
-            id: mp.target.clone(),
+    let mounted: Vec<ContextItem> = data
+        .mount_points
+        .iter()
+        .map(|mp| ContextItem {
+            id: ids.next("mount", &[&mp.target]),
             title: mp.target.clone(),
             subtitle: Some(format!("{} ({})", mp.source, mp.fstype)),
             detail: Some(mp.options.clone()),
             searchable_text: format!("{} {} {}", mp.target, mp.source, mp.fstype),
             ..Default::default()
-        });
-    }
+        })
+        .collect();
 
-    // LvmVolume
-    for lv in &data.lvm_volumes {
-        let id = format!("{}/{}", lv.vg_name, lv.lv_name);
-        items.push(ContextItem {
-            id,
+    let lvm: Vec<ContextItem> = data
+        .lvm_volumes
+        .iter()
+        .map(|lv| ContextItem {
+            id: ids.next("lvm", &[&lv.vg_name, &lv.lv_name]),
             title: lv.lv_name.clone(),
             subtitle: Some(format!("VG: {}, size: {}", lv.vg_name, lv.lv_size)),
             detail: None,
             searchable_text: format!("{} {} {}", lv.lv_name, lv.vg_name, lv.lv_size),
             ..Default::default()
-        });
-    }
+        })
+        .collect();
 
-    items.extend(var_directory_rows(&data.var_directories));
-
-    // CredentialRef
-    for cr in &data.credential_refs {
-        items.push(ContextItem {
-            id: cr.credential_path.clone(),
+    let credentials: Vec<ContextItem> = data
+        .credential_refs
+        .iter()
+        .map(|cr| ContextItem {
+            id: ids.next("cred", &[&cr.mount_point, &cr.credential_path]),
             title: cr.credential_path.clone(),
             subtitle: Some(format!("mount: {}", cr.mount_point)),
             detail: Some(cr.source.clone()),
             searchable_text: format!("{} {} {}", cr.credential_path, cr.mount_point, cr.source),
             ..Default::default()
-        });
+        })
+        .collect();
+
+    let group = |id: &str, items: Vec<ContextItem>| ContextSubsection {
+        id: id.to_string(),
+        display_name: None,
+        items,
+    };
+    let mut subsections = Vec::new();
+    let any_rows =
+        !(fstab.is_empty() && mounted.is_empty() && lvm.is_empty() && credentials.is_empty());
+    if any_rows {
+        subsections.push(group("fstab", fstab));
+        subsections.push(group("mounted", mounted));
+        subsections.push(group("lvm", lvm));
+        if !credentials.is_empty() {
+            subsections.push(group("credentials", credentials));
+        }
     }
 
-    crate::web_types::reference_section("storage", "Storage", items)
+    ReferenceSection {
+        subsections,
+        ..crate::web_types::reference_section("storage", "Storage", Vec::new())
+    }
+}
+
+/// The `/var` directories section: the rows `var_directory_rows` builds,
+/// as top-level items. It carries no `display_name`: its name is the key
+/// `var_directories`, which the UI catalog resolves.
+pub fn web_var_section(data: &RefStorage) -> ReferenceSection {
+    ReferenceSection {
+        display_name: None,
+        ..crate::web_types::reference_section(
+            VAR_DIRECTORIES_SECTION_ID,
+            "",
+            var_directory_rows(&data.var_directories),
+        )
+    }
+}
+
+/// Section id of the `/var` directories section.
+const VAR_DIRECTORIES_SECTION_ID: &str = "var_directories";
+
+/// Ids of the mount rows (storage mounts spec § 11.3): the JSON encoding
+/// of `[source, identity fields..., n]`, where `n` counts the earlier
+/// rows of the same source with equal identity fields. JSON keeps the
+/// field boundaries unambiguous where a separator would not, and `n` is
+/// always present, so two swap lines with mount point `none`, or two
+/// byte-identical fstab lines, get ids of their own, and no id changes
+/// when a duplicate appears elsewhere in the list. The ids depend only on
+/// the snapshot's order, so every build of a session gives the same ones.
+#[derive(Default)]
+struct MountRowIds {
+    seen: HashMap<Vec<String>, usize>,
+}
+
+impl MountRowIds {
+    fn next(&mut self, source: &str, fields: &[&str]) -> String {
+        let key: Vec<String> = std::iter::once(source)
+            .chain(fields.iter().copied())
+            .map(str::to_string)
+            .collect();
+        let count = self.seen.entry(key.clone()).or_insert(0);
+        let n = *count;
+        *count += 1;
+        let mut parts: Vec<serde_json::Value> =
+            key.into_iter().map(serde_json::Value::String).collect();
+        parts.push(n.into());
+        serde_json::Value::Array(parts).to_string()
+    }
 }
 
 /// Id of the collapsed `/var` summary row (§ 6.6).
@@ -2152,11 +2229,9 @@ pub fn web_generic_section(
 
 // -- Orchestrator ----------------------------------------------------------
 
-/// Build all 8 reference sections in canonical order.
-///
-/// Order MUST match `normalize_for_reference` in handlers.rs:
-/// services, containers, network, storage,
-/// scheduled_tasks, non_rpm_software, kernel_boot, selinux.
+/// Build all 9 reference sections in canonical order: units, containers,
+/// network, storage, var_directories, scheduled_tasks, non_rpm_software,
+/// kernel_boot, selinux. `/api/sections` sends them in this order.
 pub fn build_web_sections(ref_proj: &ReferenceProjection) -> Vec<ReferenceSection> {
     let collected = &ref_proj.collected;
     vec![
@@ -2167,6 +2242,7 @@ pub fn build_web_sections(ref_proj: &ReferenceProjection) -> Vec<ReferenceSectio
         ),
         with_empty_reason(web_network_section(&ref_proj.network), collected.network),
         with_empty_reason(web_storage_section(&ref_proj.storage), collected.storage),
+        with_empty_reason(web_var_section(&ref_proj.storage), collected.storage),
         with_empty_reason(
             web_generic_section(
                 "scheduled_tasks",
@@ -2271,7 +2347,7 @@ mod tests {
         /// subtitle read `~` and the detail read ` (0755 root:root)`.
         #[test]
         fn a_non_default_directory_shows_only_ownership() {
-            let section = web_storage_section(&storage_with(vec![carried(
+            let section = web_var_section(&storage_with(vec![carried(
                 "/var/lib/appone/cache",
                 Some((0o750, "appone", 1001)),
             )]));
@@ -2293,7 +2369,7 @@ mod tests {
         /// (§ 6.6). The row that used to exist for it is gone.
         #[test]
         fn a_default_directory_collapses_into_the_summary() {
-            let section = web_storage_section(&storage_with(vec![
+            let section = web_var_section(&storage_with(vec![
                 carried("/var/lib/missing", None),
                 carried("/var/log/plain", Some((0o755, "root", 0))),
             ]));
@@ -2384,7 +2460,7 @@ mod tests {
                 ..Default::default()
             });
 
-            let section = web_storage_section(&inspectah_refine::projection::project_ref_storage(
+            let section = web_var_section(&inspectah_refine::projection::project_ref_storage(
                 &snap,
                 &Default::default(),
             ));
@@ -2396,6 +2472,305 @@ mod tests {
                     panic!("the directory should keep its row: {:?}", section.items)
                 });
             assert_eq!(item.detail.as_deref(), Some("0755 UNKNOWN:UNKNOWN"));
+        }
+    }
+
+    /// Storage split into mount points and `/var` directories (storage
+    /// mounts spec § 3, § 5 and § 11.3).
+    mod storage_sections {
+        use super::*;
+        use inspectah_core::types::ownership::Ownership as CoreOwnership;
+        use inspectah_core::types::storage::{
+            CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, VarDirectory,
+        };
+        use inspectah_refine::projection::project_reference;
+
+        fn fstab(device: &str, mount_point: &str, fstype: &str) -> FstabEntry {
+            FstabEntry {
+                device: device.into(),
+                mount_point: mount_point.into(),
+                fstype: fstype.into(),
+                options: "defaults".into(),
+                ..Default::default()
+            }
+        }
+
+        fn mounted(target: &str) -> MountPoint {
+            MountPoint {
+                target: target.into(),
+                source: "/dev/vda1".into(),
+                fstype: "xfs".into(),
+                options: "rw".into(),
+            }
+        }
+
+        fn var_dir(path: &str) -> VarDirectory {
+            VarDirectory {
+                path: path.into(),
+                backing: None,
+                ownership: CoreOwnership::Unknown {
+                    reason: "not read".into(),
+                },
+            }
+        }
+
+        fn credential(mount_point: &str, path: &str) -> CredentialRef {
+            CredentialRef {
+                mount_point: mount_point.into(),
+                credential_path: path.into(),
+                source: "fstab".into(),
+            }
+        }
+
+        /// The Storage and `/var` sections `build_web_sections` sends for
+        /// a snapshot whose storage section is `storage`.
+        fn sections_for(storage: Option<StorageSection>) -> (ReferenceSection, ReferenceSection) {
+            let mut snap = InspectionSnapshot::new();
+            snap.storage = storage;
+            let sections = build_web_sections(&project_reference(&snap, &Default::default()));
+            let find = |id: &str| {
+                sections
+                    .iter()
+                    .find(|s| s.id == id)
+                    .unwrap_or_else(|| panic!("section {id} is sent"))
+                    .clone()
+            };
+            (find("storage"), find("var_directories"))
+        }
+
+        fn subsection_ids(section: &ReferenceSection) -> Vec<&str> {
+            section.subsections.iter().map(|s| s.id.as_str()).collect()
+        }
+
+        fn subsection<'a>(section: &'a ReferenceSection, id: &str) -> &'a ContextSubsection {
+            section
+                .subsections
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("subsection {id} is sent"))
+        }
+
+        fn all_ids(section: &ReferenceSection) -> Vec<String> {
+            section
+                .items
+                .iter()
+                .chain(section.subsections.iter().flat_map(|s| s.items.iter()))
+                .map(|i| i.id.clone())
+                .collect()
+        }
+
+        #[test]
+        fn mounts_are_grouped_by_source_and_var_rows_have_their_own_section() {
+            let (storage, var) = sections_for(Some(StorageSection {
+                fstab_entries: vec![fstab("/dev/vda1", "/", "xfs")],
+                mount_points: vec![mounted("/")],
+                lvm_info: vec![LvmVolume {
+                    lv_name: "root".into(),
+                    vg_name: "rhel".into(),
+                    lv_size: "70.00g".into(),
+                }],
+                var_directories: vec![var_dir("/var/lib/appone")],
+                credential_refs: vec![credential("/mnt/share", "/etc/myapp/cifs.creds")],
+                ..Default::default()
+            }));
+            assert_eq!(
+                subsection_ids(&storage),
+                ["fstab", "mounted", "lvm", "credentials"]
+            );
+            assert!(storage.items.is_empty(), "no top-level mount rows");
+            assert!(
+                storage.subsections.iter().all(|s| s.display_name.is_none()),
+                "group names are catalog keys"
+            );
+            assert_eq!(storage.display_name.as_deref(), Some("Storage"));
+            assert_eq!(storage.empty_reason, None);
+
+            assert_eq!(var.display_name, None, "the name is a catalog key");
+            assert!(var.subsections.is_empty());
+            assert_eq!(var.empty_reason, None);
+            assert!(
+                var.items.iter().any(|i| i.id == VAR_SUMMARY_ID),
+                "the /var summary row moves with the /var rows"
+            );
+            assert!(
+                !all_ids(&storage).iter().any(|id| id == VAR_SUMMARY_ID),
+                "no /var row stays in Storage"
+            );
+        }
+
+        #[test]
+        fn credentials_group_is_sent_only_when_it_has_rows() {
+            let (storage, _) = sections_for(Some(StorageSection {
+                fstab_entries: vec![fstab("/dev/vda1", "/", "xfs")],
+                ..Default::default()
+            }));
+            assert_eq!(subsection_ids(&storage), ["fstab", "mounted", "lvm"]);
+            assert!(subsection(&storage, "mounted").items.is_empty());
+            assert!(subsection(&storage, "lvm").items.is_empty());
+        }
+
+        #[test]
+        fn storage_absent_leaves_both_sections_without_data() {
+            let (storage, var) = sections_for(None);
+            assert!(storage.subsections.is_empty());
+            assert_eq!(
+                storage.empty_reason.as_deref(),
+                Some(EMPTY_DATA_UNAVAILABLE)
+            );
+            assert_eq!(var.empty_reason.as_deref(), Some(EMPTY_DATA_UNAVAILABLE));
+        }
+
+        #[test]
+        fn storage_present_and_empty_is_zero_drift_in_both() {
+            let (storage, var) = sections_for(Some(StorageSection::default()));
+            assert!(storage.subsections.is_empty());
+            assert_eq!(storage.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
+            assert_eq!(var.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
+        }
+
+        #[test]
+        fn var_only_leaves_mount_points_zero_drift() {
+            let (storage, var) = sections_for(Some(StorageSection {
+                var_directories: vec![var_dir("/var/lib/appone")],
+                ..Default::default()
+            }));
+            assert_eq!(storage.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
+            assert!(storage.subsections.is_empty());
+            assert_eq!(var.empty_reason, None);
+            assert!(!var.items.is_empty());
+        }
+
+        #[test]
+        fn credentials_only_sends_the_empty_mount_groups_and_the_credentials() {
+            let (storage, var) = sections_for(Some(StorageSection {
+                credential_refs: vec![credential("/mnt/share", "/etc/myapp/cifs.creds")],
+                ..Default::default()
+            }));
+            assert_eq!(
+                subsection_ids(&storage),
+                ["fstab", "mounted", "lvm", "credentials"]
+            );
+            assert!(storage.subsections[..3].iter().all(|s| s.items.is_empty()));
+            assert_eq!(storage.empty_reason, None);
+            assert_eq!(var.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
+        }
+
+        /// When `findmnt` fails the collector keeps the fstab rows and the
+        /// later probes never run: the live and LVM groups are sent empty,
+        /// and `/var` is collected-empty.
+        #[test]
+        fn findmnt_failure_keeps_fstab_and_sends_the_rest_empty() {
+            let (storage, var) = sections_for(Some(StorageSection {
+                fstab_entries: vec![fstab("/dev/vda1", "/", "xfs")],
+                ..Default::default()
+            }));
+            assert_eq!(subsection(&storage, "fstab").items.len(), 1);
+            assert!(subsection(&storage, "mounted").items.is_empty());
+            assert!(subsection(&storage, "lvm").items.is_empty());
+            assert_eq!(var.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
+        }
+
+        #[test]
+        fn mount_row_ids_are_unique_within_and_across_sources() {
+            let snapshot = StorageSection {
+                fstab_entries: vec![
+                    fstab("/dev/vda1", "/", "xfs"),
+                    fstab("/dev/vda2", "none", "swap"),
+                    fstab("/dev/vda3", "none", "swap"),
+                    fstab("//nas/share", "/mnt/share", "cifs"),
+                    fstab("//nas/share", "/mnt/share", "cifs"),
+                ],
+                mount_points: vec![mounted("/")],
+                credential_refs: vec![credential("/a", "/b:/c"), credential("/a:/b", "/c")],
+                ..Default::default()
+            };
+            let (storage, _) = sections_for(Some(snapshot.clone()));
+            let ids = all_ids(&storage);
+            let mut unique = ids.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(
+                unique.len(),
+                ids.len(),
+                "every mount row id is unique: {ids:?}"
+            );
+
+            let fstab_ids: Vec<&str> = subsection(&storage, "fstab")
+                .items
+                .iter()
+                .map(|i| i.id.as_str())
+                .collect();
+            assert_eq!(
+                fstab_ids,
+                [
+                    r#"["fstab","/",0]"#,
+                    r#"["fstab","none",0]"#,
+                    r#"["fstab","none",1]"#,
+                    r#"["fstab","/mnt/share",0]"#,
+                    r#"["fstab","/mnt/share",1]"#,
+                ]
+            );
+            assert_eq!(
+                subsection(&storage, "mounted").items[0].id,
+                r#"["mount","/",0]"#
+            );
+            let cred_ids: Vec<&str> = subsection(&storage, "credentials")
+                .items
+                .iter()
+                .map(|i| i.id.as_str())
+                .collect();
+            assert_eq!(
+                cred_ids,
+                [r#"["cred","/a","/b:/c",0]"#, r#"["cred","/a:/b","/c",0]"#]
+            );
+
+            let (again, _) = sections_for(Some(snapshot));
+            assert_eq!(all_ids(&again), ids, "ids are stable across builds");
+        }
+
+        #[test]
+        fn lvm_row_ids_carry_volume_group_and_name() {
+            let lv = |vg: &str, name: &str| LvmVolume {
+                lv_name: name.into(),
+                vg_name: vg.into(),
+                lv_size: "1g".into(),
+            };
+            let (storage, _) = sections_for(Some(StorageSection {
+                lvm_info: vec![lv("rhel", "root"), lv("rhel", "root"), lv("data", "root")],
+                ..Default::default()
+            }));
+            let ids: Vec<&str> = subsection(&storage, "lvm")
+                .items
+                .iter()
+                .map(|i| i.id.as_str())
+                .collect();
+            assert_eq!(
+                ids,
+                [
+                    r#"["lvm","rhel","root",0]"#,
+                    r#"["lvm","rhel","root",1]"#,
+                    r#"["lvm","data","root",0]"#,
+                ]
+            );
+        }
+
+        /// Row content is what the flat list built for each source: only
+        /// the grouping and the ids change.
+        #[test]
+        fn row_content_is_unchanged() {
+            let (storage, _) = sections_for(Some(StorageSection {
+                fstab_entries: vec![fstab("UUID=abc", "/boot", "xfs")],
+                credential_refs: vec![credential("/mnt/share", "/etc/myapp/cifs.creds")],
+                ..Default::default()
+            }));
+            let boot = &subsection(&storage, "fstab").items[0];
+            assert_eq!(boot.title, "/boot");
+            assert_eq!(boot.subtitle.as_deref(), Some("UUID=abc (xfs)"));
+            assert_eq!(boot.detail.as_deref(), Some("defaults"));
+            assert_eq!(boot.searchable_text, "UUID=abc /boot xfs defaults");
+            let cred = &subsection(&storage, "credentials").items[0];
+            assert_eq!(cred.title, "/etc/myapp/cifs.creds");
+            assert_eq!(cred.subtitle.as_deref(), Some("mount: /mnt/share"));
         }
     }
 
@@ -2589,23 +2964,24 @@ mod tests {
         assert_eq!(vc[0]["direction"], "upgrade");
     }
 
-    /// Verify `build_web_sections` returns 8 sections with correct ids in
-    /// canonical order (matching `normalize_for_reference`).
+    /// Verify `build_web_sections` returns 9 sections with correct ids in
+    /// canonical order, `var_directories` right after `storage`.
     #[test]
-    fn build_web_sections_returns_8_sections_in_order() {
+    fn build_web_sections_returns_9_sections_in_order() {
         use inspectah_refine::projection::project_reference;
 
         let snap = InspectionSnapshot::new();
         let ref_proj = project_reference(&snap, &Default::default());
         let sections = build_web_sections(&ref_proj);
 
-        assert_eq!(sections.len(), 8, "must return exactly 8 sections");
+        assert_eq!(sections.len(), 9, "must return exactly 9 sections");
 
         let expected_ids = [
             "units",
             "containers",
             "network",
             "storage",
+            "var_directories",
             "scheduled_tasks",
             "non_rpm_software",
             "kernel_boot",
@@ -2628,16 +3004,18 @@ mod tests {
         let sections = build_web_sections(&ref_proj);
 
         let expected_names = [
-            "Services",
-            "Containers",
-            "Network",
-            "Storage",
-            "Scheduled Tasks",
-            "Non-RPM Software",
-            "Kernel & Boot",
-            "Security & Access Control",
+            Some("Services"),
+            Some("Containers"),
+            Some("Network"),
+            Some("Storage"),
+            None,
+            Some("Scheduled Tasks"),
+            Some("Non-RPM Software"),
+            Some("Kernel & Boot"),
+            Some("Security & Access Control"),
         ];
-        let actual_names: Vec<&str> = sections.iter().map(|s| s.display_name.as_str()).collect();
+        let actual_names: Vec<Option<&str>> =
+            sections.iter().map(|s| s.display_name.as_deref()).collect();
         assert_eq!(actual_names, expected_names);
     }
 
@@ -3074,7 +3452,10 @@ mod tests {
         assert_eq!(section.subsections.len(), 5);
 
         assert_eq!(section.subsections[0].id, "connections");
-        assert_eq!(section.subsections[0].display_name, "Connections");
+        assert_eq!(
+            section.subsections[0].display_name.as_deref(),
+            Some("Connections")
+        );
         assert_eq!(section.subsections[0].items.len(), 1);
         assert_eq!(section.subsections[0].items[0].title, "eth0");
         assert!(
@@ -3097,7 +3478,10 @@ mod tests {
         assert_eq!(rule.get("ownership"), None);
 
         assert_eq!(section.subsections[2].id, "routes_rules");
-        assert_eq!(section.subsections[2].display_name, "Routes & Rules");
+        assert_eq!(
+            section.subsections[2].display_name.as_deref(),
+            Some("Routes & Rules")
+        );
         assert_eq!(section.subsections[2].items.len(), 3);
         assert!(
             section.subsections[2]
@@ -3310,7 +3694,10 @@ mod tests {
         assert!(section.items.is_empty(), "top-level items must be empty");
         assert_eq!(section.subsections.len(), 2);
         assert_eq!(section.subsections[0].id, "customizations");
-        assert_eq!(section.subsections[0].display_name, "Customizations");
+        assert_eq!(
+            section.subsections[0].display_name.as_deref(),
+            Some("Customizations")
+        );
         assert!(
             section.subsections[0]
                 .items
@@ -3319,7 +3706,10 @@ mod tests {
         );
 
         assert_eq!(section.subsections[1].id, "defaults_context");
-        assert_eq!(section.subsections[1].display_name, "Defaults / Context");
+        assert_eq!(
+            section.subsections[1].display_name.as_deref(),
+            Some("Defaults / Context")
+        );
         assert!(
             section.subsections[1]
                 .items

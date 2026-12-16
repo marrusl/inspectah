@@ -286,6 +286,13 @@ fn contract_snapshot() -> InspectionSnapshot {
             options: "defaults".into(),
             ..Default::default()
         }],
+        // A `/var` directory, so the /var directories section is
+        // populated too.
+        var_directories: vec![VarDirectory {
+            path: "/var/lib/appone".into(),
+            ownership: stat_ownership(0o755, 0, "root"),
+            backing: None,
+        }],
         ..Default::default()
     });
 
@@ -525,16 +532,17 @@ fn a_locked_excluded_config_pointer_row_decides_as_config() {
 // the fields. The same transition over the live endpoint, through the
 // session and the export, is `decision_surface_test.rs` (§ 3.9).
 
-/// The Storage section's items for a snapshot's reference projection.
-fn storage_items(snap: &InspectionSnapshot) -> Vec<ContextItem> {
+/// The /var directories section's items for a snapshot's reference
+/// projection.
+fn var_directory_items(snap: &InspectionSnapshot) -> Vec<ContextItem> {
     build_web_sections(&project_reference(snap, &Default::default()))
         .into_iter()
-        .find(|s| s.id == "storage")
-        .expect("storage section")
+        .find(|s| s.id == "var_directories")
+        .expect("var_directories section")
         .items
 }
 
-/// § 3.4 View, deferred from Task 19. The Storage rows follow the
+/// § 3.4 View, deferred from Task 19. The /var rows follow the
 /// export, not the snapshot verdict: a directory whose `/etc` fragment
 /// the export drops becomes an advisory row naming the lost creator,
 /// and carrying the fragment again returns it to the `Carried` summary.
@@ -567,7 +575,7 @@ fn excluding_the_tmpfiles_fragment_turns_a_carried_var_dir_into_an_advisory_row(
         snap
     };
 
-    let excluded = storage_items(&var_dir_snapshot(false));
+    let excluded = var_directory_items(&var_dir_snapshot(false));
     let advisory_row = excluded
         .iter()
         .find(|i| i.id == "/var/lib/appone/cache")
@@ -601,7 +609,7 @@ fn excluding_the_tmpfiles_fragment_turns_a_carried_var_dir_into_an_advisory_row(
     // keeps a row only because 0750 appone:appone departs from the
     // default the image would otherwise reproduce (§ 6.6), and that row
     // is inventory: nothing to decide and nothing to warn about.
-    let included = storage_items(&var_dir_snapshot(true));
+    let included = var_directory_items(&var_dir_snapshot(true));
     let carried_row = included
         .iter()
         .find(|i| i.id == "/var/lib/appone/cache")
@@ -651,7 +659,7 @@ fn an_unresolved_var_dir_is_counted_as_unconfirmed_not_unbacked() {
         ..Default::default()
     });
 
-    let items = storage_items(&snap);
+    let items = var_directory_items(&snap);
     let row = items
         .iter()
         .find(|i| i.id == "/var/lib/vendor")
@@ -698,7 +706,7 @@ fn a_var_dir_with_no_recorded_ownership_says_so_rather_than_printing_a_dash() {
         ..Default::default()
     });
 
-    let items = storage_items(&snap);
+    let items = var_directory_items(&snap);
     let row = items
         .iter()
         .find(|i| i.id == "/var/lib/pgsql")
@@ -749,7 +757,7 @@ fn an_absent_var_backing_verdict_reads_as_unbacked() {
             }],
             ..Default::default()
         });
-        storage_items(&snap)
+        var_directory_items(&snap)
     };
 
     let absent = rows(None);
@@ -811,7 +819,7 @@ fn the_summary_counts_provisioned_and_unconfirmed_apart() {
     });
 
     assert_eq!(
-        summary_state(&storage_items(&snap)),
+        summary_state(&var_directory_items(&snap)),
         "1 unbacked, 1 unconfirmed"
     );
 }
@@ -852,7 +860,7 @@ fn a_cache_directory_is_not_provisioned_beside_a_retained_one() {
         ..Default::default()
     });
 
-    let items = storage_items(&snap);
+    let items = var_directory_items(&snap);
     assert_eq!(summary_state(&items), "1 unbacked, 2 not provisioned");
     assert_eq!(
         summary_detail(&items),
@@ -931,6 +939,10 @@ fn an_uncollected_section_is_data_unavailable() {
             ("network".to_string(), Some("data_unavailable".to_string())),
             ("storage".to_string(), Some("data_unavailable".to_string())),
             (
+                "var_directories".to_string(),
+                Some("data_unavailable".to_string())
+            ),
+            (
                 "scheduled_tasks".to_string(),
                 Some("data_unavailable".to_string())
             ),
@@ -957,6 +969,7 @@ fn a_collected_but_empty_section_is_zero_drift() {
 
     let reasons: HashMap<String, Option<String>> = empty_reasons(&snap).into_iter().collect();
     assert_eq!(reasons["storage"].as_deref(), Some("zero_drift"));
+    assert_eq!(reasons["var_directories"].as_deref(), Some("zero_drift"));
     assert_eq!(reasons["containers"].as_deref(), Some("zero_drift"));
     // Untouched sections keep the other answer, so the test cannot pass
     // by the adapter stamping one token on everything.

@@ -28,6 +28,7 @@ import type { ViewResponse } from "../api/types";
 import type { SectionGroupMeta } from "../api/types";
 import { ApiError } from "../api/types";
 import { NOTHING_TO_CHANGE_PREFIX } from "./repoControl";
+import { sectionName } from "../catalog/sectionText";
 import { sectionHref } from "./sectionHref";
 
 /** localStorage key for persisting group expand/collapse state. */
@@ -519,7 +520,17 @@ export function Sidebar({
       );
     }
 
-    const items = groups.map((group) => {
+    // Each section's name resolved once: the UI catalog's, else the
+    // server's label, else the id (storage mounts spec § 11.4).
+    const namedGroups = groups.map((group) => ({
+      ...group,
+      sections: group.sections.map((sec) => ({
+        ...sec,
+        label: sectionName(sec.id, sec.label),
+      })),
+    }));
+
+    const items = namedGroups.map((group) => {
       // Identity batch-toggle deferred — handler only covers groups, not individual users
       const hasKebab = group.has_actionable_sections && !!onBatchToggle && group.slug !== "identity";
       const isPending = batchPending.has(group.slug);

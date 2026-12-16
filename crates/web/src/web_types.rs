@@ -126,7 +126,10 @@ where
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ReferenceSection {
     pub id: String,
-    pub display_name: String,
+    /// Absent when the section's name is a key the UI catalog resolves
+    /// from `id` (`catalog/sectionText.ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub items: Vec<ContextItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subsections: Vec<ContextSubsection>,
@@ -144,7 +147,10 @@ pub struct ReferenceSection {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ContextSubsection {
     pub id: String,
-    pub display_name: String,
+    /// Absent when the group's name is a key the UI catalog resolves
+    /// from `<section id>.<id>` (`catalog/sectionText.ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub items: Vec<ContextItem>,
 }
 
@@ -223,7 +229,7 @@ pub fn reference_section(
 ) -> ReferenceSection {
     ReferenceSection {
         id: id.to_string(),
-        display_name: display_name.to_string(),
+        display_name: Some(display_name.to_string()),
         items,
         subsections: Vec::new(),
         empty_reason: None,
@@ -1050,7 +1056,10 @@ pub struct GroupMetaDto {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SectionMetaDto {
     pub id: String,
-    pub label: String,
+    /// Absent when the section's name is a key the UI catalog resolves
+    /// from `id` (`catalog/sectionText.ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub is_triage: bool,
 }
 

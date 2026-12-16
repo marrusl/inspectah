@@ -1652,14 +1652,16 @@ fn build_aggregate_sections_with(
 /// The label the groups endpoint gives the registry section `id`
 /// (`SectionGroup::member_sections`). Every aggregate section takes its id
 /// from the registry, so the fleet sidebar joins the two by id (spec § 9.3
-/// item 3); an id outside it is a programming error.
+/// item 3); an id outside it, or a registry section with no label (its
+/// name is a UI catalog key), is a programming error.
 fn registry_label(id: &str) -> &'static str {
     inspectah_pipeline::section_group::SectionGroup::all_in_order()
         .iter()
         .flat_map(|g| g.member_sections())
         .find(|s| s.id == id)
-        .map(|s| s.label)
         .unwrap_or_else(|| panic!("aggregate section {id:?} is not a registry section"))
+        .label
+        .unwrap_or_else(|| panic!("aggregate section {id:?} has no registry label"))
 }
 
 /// Build a `AggregateSection` from items, zone-grouping when `zones_active`.

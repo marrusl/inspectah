@@ -1160,7 +1160,7 @@ pub async fn get_groups() -> impl IntoResponse {
                 .iter()
                 .map(|s| crate::web_types::SectionMetaDto {
                     id: s.id.to_string(),
-                    label: s.label.to_string(),
+                    label: s.label.map(str::to_string),
                     is_triage: s.is_triage,
                 })
                 .collect();
@@ -2117,10 +2117,14 @@ mod tests {
                 "group {} must have sections",
                 group["slug"]
             );
-            // Each section has id, label, is_triage
+            // Each section has id and is_triage, and a label unless its
+            // name is a UI catalog key (`var_directories`)
             for section in sections {
                 assert!(section.get("id").is_some());
-                assert!(section.get("label").is_some());
+                assert_eq!(
+                    section.get("label").is_some(),
+                    section["id"] != "var_directories"
+                );
                 assert!(section.get("is_triage").is_some());
             }
         }

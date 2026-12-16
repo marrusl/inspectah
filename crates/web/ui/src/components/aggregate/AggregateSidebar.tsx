@@ -48,7 +48,9 @@ function sidebarGroups(
       label: group.label,
       entries: group.sections
         .filter((s) => sent.has(s.id))
-        .map((s) => ({ id: s.id, label: s.label })),
+        // Every section the fleet sends has a registry label; a section
+        // whose name is a catalog key is never sent here.
+        .map((s) => ({ id: s.id, label: s.label ?? s.id })),
     }))
     .filter((group) => group.entries.length > 0);
 }

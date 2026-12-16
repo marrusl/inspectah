@@ -69,7 +69,12 @@
   },
   {
     "display_name": "Storage",
+    "empty_reason": "zero_drift",
     "id": "storage",
+    "items": []
+  },
+  {
+    "id": "var_directories",
     "items": [
       {
         "detail": "/var/lib/appone  0755 root:root  nothing declares it  unbacked: provisioned by this export",

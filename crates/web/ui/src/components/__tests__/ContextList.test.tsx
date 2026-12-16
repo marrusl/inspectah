@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ContextList } from "../ContextList";
 import type { ReferenceSection } from "../../api/types";
+import { recordedSections } from "../../__tests__/fixtures/recorded";
+import { SECTION_EMPTY_STATES } from "../../catalog/sectionText";
 
 describe("ContextList", () => {
   const mockSection: ReferenceSection = {
@@ -153,7 +155,7 @@ describe("ContextList", () => {
     expect(screen.getByText("linked.service")).toBeInTheDocument();
   });
 
-  it("renders subsection labels as h4 inside a section with aria-labelledby", () => {
+  it("renders subsection labels as h3 inside a section with aria-labelledby", () => {
     const section: ReferenceSection = {
       id: "network",
       display_name: "Network",
@@ -176,7 +178,7 @@ describe("ContextList", () => {
     };
     render(<ContextList section={section} />);
     const heading = screen.getByRole("heading", {
-      level: 4,
+      level: 3,
       name: "Connections",
     });
     expect(heading).toBeInTheDocument();
@@ -214,5 +216,79 @@ describe("ContextList", () => {
       name: "Connections context items",
     });
     expect(region).toBeInTheDocument();
+  });
+  // The Mount points section as the real router sends it (`mounts`,
+  // recorded by `system_tuning_fixtures_test.rs`): four groups, LVM empty.
+  const mounts = () => recordedSections("mounts").find((s) => s.id === "storage")!;
+
+  it("renders a sent empty group as its heading and a line, with no list", () => {
+    render(<ContextList section={mounts()} />);
+    const lvm = screen.getByRole("heading", { level: 3, name: "LVM volumes" });
+    const region = lvm.closest("section")!;
+    expect(region).toHaveTextContent("No entries recorded in this snapshot.");
+    expect(region.querySelector('[role="list"]')).toBeNull();
+  });
+
+  it("takes group names from the catalog, in the server's order", () => {
+    render(<ContextList section={mounts()} />);
+    expect(
+      screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent),
+    ).toEqual([
+      "fstab entries",
+      "Mounted at scan time",
+      "LVM volumes",
+      "Mount credentials",
+    ]);
+    expect(
+      screen.getByRole("list", { name: "fstab entries context items" }),
+    ).toBeInTheDocument();
+  });
+
+  it("counts rows, not groups, to decide whether the section is empty", () => {
+    const section: ReferenceSection = {
+      id: "storage",
+      display_name: "Storage",
+      items: [],
+      subsections: [
+        { id: "fstab", items: [] },
+        { id: "mounted", items: [] },
+        { id: "lvm", items: [] },
+      ],
+      empty_reason: "zero_drift",
+    };
+    render(
+      <ContextList section={section} emptyStates={SECTION_EMPTY_STATES.storage} />,
+    );
+    expect(screen.getByText("No mounts recorded")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "fstab entries" })).toBeNull();
+  });
+
+  it("shows the section's own empty text for each empty reason", () => {
+    for (const [reason, text] of [
+      ["zero_drift", SECTION_EMPTY_STATES.storage.zero_drift!],
+      ["data_unavailable", SECTION_EMPTY_STATES.storage.data_unavailable!],
+    ] as const) {
+      const { unmount } = render(
+        <ContextList
+          section={{ id: "storage", display_name: "Storage", items: [], empty_reason: reason }}
+          emptyStates={SECTION_EMPTY_STATES.storage}
+        />,
+      );
+      expect(screen.getByText(text.title)).toBeInTheDocument();
+      expect(screen.getByText(text.body)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("falls back to the generic empty text under the resolved name", () => {
+    render(
+      <ContextList
+        section={{ id: "var_directories", items: [], empty_reason: "other" }}
+        emptyStates={SECTION_EMPTY_STATES.var_directories}
+      />,
+    );
+    expect(
+      screen.getByText("No /var directories data in this snapshot"),
+    ).toBeInTheDocument();
   });
 });

@@ -79,13 +79,50 @@ expression: json
   {
     "display_name": "Storage",
     "id": "storage",
+    "items": [],
+    "subsections": [
+      {
+        "id": "fstab",
+        "items": [
+          {
+            "detail": "defaults",
+            "id": "[\"fstab\",\"/\",0]",
+            "searchable_text": "/dev/mapper/rhel-root / xfs defaults",
+            "subtitle": "/dev/mapper/rhel-root (xfs)",
+            "title": "/"
+          }
+        ]
+      },
+      {
+        "id": "mounted",
+        "items": []
+      },
+      {
+        "id": "lvm",
+        "items": []
+      }
+    ]
+  },
+  {
+    "id": "var_directories",
     "items": [
       {
-        "detail": "defaults",
-        "id": "/",
-        "searchable_text": "/dev/mapper/rhel-root / xfs defaults",
-        "subtitle": "/dev/mapper/rhel-root (xfs)",
-        "title": "/"
+        "detail": "/var/lib/appone  0755 root:root  nothing declares it  unbacked: provisioned by this export",
+        "id": "var_directories",
+        "searchable_text": "/var directories /var/lib/appone  0755 root:root  nothing declares it  unbacked: provisioned by this export",
+        "subtitle": "1 unbacked",
+        "title": "1 /var directories"
+      },
+      {
+        "advisory": {
+          "advisory_type": "unbacked_var_dir",
+          "rationale": "nothing on the host declares this directory: no tmpfiles.d entry, unit directive, or package owns it. This export provisions it."
+        },
+        "detail": "0755 root:root",
+        "id": "/var/lib/appone",
+        "searchable_text": "/var/lib/appone nothing on the host declares this directory: no tmpfiles.d entry, unit directive, or package owns it. This export provisions it.",
+        "subtitle": null,
+        "title": "/var/lib/appone"
       }
     ]
   },
