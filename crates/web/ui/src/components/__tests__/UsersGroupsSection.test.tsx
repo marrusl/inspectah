@@ -17,6 +17,7 @@ import type {
   UserDecision,
   ViewResponse,
 } from "../../api/types";
+import { ApiError } from "../../api/types";
 import * as client from "../../api/client";
 import { emptyView } from "../../test-utils/emptyView";
 
@@ -43,6 +44,8 @@ const BOB: UserDecision = { ...ALICE, name: "bob", uid: 1001, gid: 1001 };
 
 const PRODUCTION_WARNING = /not recommended for production/i;
 const HASH_NOTICE = /written into an image layer/i;
+const DELIVERY_FAILURE =
+  "Failed to change local user delivery. Please try again.";
 
 function view(
   delivery: LocalUserDelivery,
@@ -117,6 +120,45 @@ describe("UsersGroupsSection local user delivery", () => {
     expect(
       screen.getByText(PRODUCTION_WARNING, { selector: "h4, h4 *" }),
     ).toBeInTheDocument();
+  });
+
+  // A snapshot with no baseline cannot take Image delivery, and retrying
+  // will not change that, so the switch says the server's reason.
+  it("a refused Image choice shows the refusal and stays on Provisioning", async () => {
+    vi.mocked(client.setLocalUserDelivery).mockRejectedValue(
+      new ApiError(422, { error: "image_delivery_needs_baseline" }),
+    );
+    const base = props(view("provisioning"));
+    render(<MainContent {...base} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /^Image/ }));
+    });
+    expect(screen.getByTestId("local-user-delivery-failure")).toHaveTextContent(
+      "Local users can be created in the image only when the scan read the target image's accounts, and this one did not. They stay with provisioning: the kickstart and blueprint create them.",
+    );
+    expect(screen.queryByText(DELIVERY_FAILURE)).toBeNull();
+    expect(base.onViewUpdate).not.toHaveBeenCalled();
+    expect(screen.getByRole("radio", { name: /^Provisioning/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Image/ })).not.toBeChecked();
+  });
+
+  // Rows: (case, the rejection). A failure that is not a refusal from the
+  // catalog may pass on a retry, so it keeps the generic message.
+  it.each([
+    ["a network failure", new TypeError("Failed to fetch")],
+    ["a server error with no refusal key", new ApiError(500, { error: "internal error" })],
+  ])("%s keeps the generic message", async (_case, err) => {
+    vi.mocked(client.setLocalUserDelivery).mockRejectedValue(err);
+    render(<MainContent {...props(view("provisioning"))} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /^Image/ }));
+    });
+    expect(screen.getByTestId("local-user-delivery-failure")).toHaveTextContent(
+      DELIVERY_FAILURE,
+    );
+    expect(screen.getByRole("radio", { name: /^Provisioning/ })).toBeChecked();
   });
 
   // Rows: (case, delivery, alice's and bob's password choices, the view's

@@ -16,6 +16,8 @@ import type {
   UserDecision,
   ViewResponse,
 } from "../api/types";
+import { ApiError } from "../api/types";
+import { isCatalogKey } from "../catalog/catalog";
 import { setLocalUserDelivery, setUserPassword } from "../api/client";
 import type { PendingGuard } from "../hooks/usePendingGuard";
 import type { ItemFailures } from "../hooks/useItemFailures";
@@ -60,6 +62,18 @@ const DELIVERY_KEY = "local-user-delivery";
 
 const DELIVERY_FAILURE =
   "Failed to change local user delivery. Please try again.";
+
+/**
+ * What the switch says about a failed change. A refusal from the catalog,
+ * such as `image_delivery_needs_baseline`, will not pass on a retry, so it
+ * shows the server's reason; anything else, a network failure included,
+ * shows the generic message.
+ */
+function deliveryFailureText(err: unknown): string {
+  return err instanceof ApiError && isCatalogKey(err.body.error)
+    ? err.message
+    : DELIVERY_FAILURE;
+}
 const PASSWORD_OPTION_FAILURE: UserFailure = {
   action: "password-option",
   message: "Failed to change the password option. Please try again.",
@@ -94,8 +108,8 @@ export function UsersGroupsSection({
         const recordFailure = beginDeliveryAttempt(DELIVERY_KEY);
         return setLocalUserDelivery(delivery)
           .then(onViewUpdate)
-          .catch(() => {
-            recordFailure(DELIVERY_FAILURE);
+          .catch((err: unknown) => {
+            recordFailure(deliveryFailureText(err));
           });
       });
     },
