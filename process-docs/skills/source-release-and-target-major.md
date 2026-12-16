@@ -1,6 +1,6 @@
 ---
 name: source-release-and-target-major
-description: The scan takes RHEL and CentOS Stream 9 and later and Fedora 41 and later as sources, and only a base image of the host's major release; three checks in core's baseline.rs run at fixed points in run_scan, and default resolution no longer maps or clamps a release.
+description: The scan takes RHEL and CentOS Stream 9 and later and Fedora 41 and later as sources, and only a base image of the host's major release; three checks in core's baseline.rs run at fixed points in run_scan, the snapshot load runs the target check again, and default resolution no longer maps or clamps a release.
 ---
 
 # Supported Source Releases and the Same-Major Target
@@ -30,6 +30,33 @@ The ref check exists only to save a pull for the official names. The read
 check is the authority: a ref does not reliably give its release
 (`:latest`, a custom or derived image), so it is never extended into a
 general ref parser.
+
+## The same rule at load
+
+`InspectionSnapshot::load` (`crates/core/src/snapshot.rs`) runs the rule
+again on every snapshot, last among its checks, so refine, the aggregate
+command and every archive reader refuse a snapshot that skipped the scan's
+checks. It refuses, in order, no `baseline`
+(`snapshot_without_baseline`), no `target_image`
+(`snapshot_without_target`), no `os_release`
+(`snapshot_without_source_release`), then calls `check_target_release`
+with the base's recorded release, so a cross-major or unreadable base gets
+the scan's own `target_major_mismatch` sentence. The error is
+`SnapshotError::Release(SnapshotRefusal)`; its text is the catalog
+sentence. Refine prints it inside `RefineError::SnapshotLoad`, the
+aggregate command as `error: inputs refused:` with one `<file>: <sentence>`
+line per input.
+
+An aggregate passes because its `os_release` is the first host's and its
+`baseline` is the selected input's, both of the fleet's one major (see
+[aggregate-vs-single-host-behavioral-split](aggregate-vs-single-host-behavioral-split.md) § 6).
+
+Every test that loads a snapshot gives it a target and an empty base of its
+own release through `crates/core/tests/support/own_base.rs`
+(`with_own_base`, `give_own_base`, `own_base_json`), included by path in
+each crate's test binaries and, for unit tests, from `lib.rs` or
+`main.rs`. A test whose subject is the base builds its own; one with a
+base of empty `VERSION_ID` is given the host's release.
 
 ## Resolution no longer maps a release
 

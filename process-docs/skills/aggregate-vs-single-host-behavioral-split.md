@@ -185,6 +185,34 @@ changed by a later one. What it reads, and what is easy to get wrong:
   must write what `decide_fleet` would: one disposition per path, on the
   selected variant, every other variant excluded.
 
+### 6. A fleet has one target, and an input it was scanned against
+
+Every input records a base image and a target: `InspectionSnapshot::load`
+refuses one that does not, and `validate_snapshots` refuses an in-memory
+one with `InputRefusal::InputWithoutBaseline`, naming the hosts. The
+aggregate command stops on an input whose load is refused
+(`FleetInputError::Refused`), naming each file; it never skips one as
+unparseable.
+
+`--target-image` is normalized as the scan normalizes `--base-image`, then
+`validate_target_override` refuses it unless at least one input recorded
+that exact reference (`InputRefusal::TargetImageNotScanned`, naming the
+references the inputs were scanned against). So the merged `baseline` is
+always some input's, and its release is the host's major: the merged
+`os_release` is the first host's, and validation has refused a fleet of
+mixed majors. That is why the load gate holds for an aggregate as for a
+single host.
+
+`AggregateSnapshotMeta.baseline_provisional` and the target's strategy are
+all the snapshot records about how the target was chosen. Surfaces read
+`TargetAgreement::of` (unanimous, provisional, chosen); `CliOverride` is
+written by both `--target-image` and a scan's `--base-image`, so "chosen"
+names both flags.
+
+Tests that merge hosts built in memory go through
+`crate::own_base::merge_snapshots` (in `crates/core/tests/support/own_base.rs`),
+which gives each host a target and an empty base of its own release.
+
 ## Why This Matters
 
 The most common mistake is writing code that works for single-host
