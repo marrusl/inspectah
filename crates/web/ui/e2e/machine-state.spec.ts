@@ -163,10 +163,15 @@ test.describe("Machine state", () => {
     await expect(notice).toContainText(
       "6 machine-state files left out · 2 provisioning steps",
     );
-    await notice.getByRole("button", { name: "Show machine-state details" }).click();
+    await expect(notice.getByTestId("machine-state-step")).toHaveCount(0);
+    await notice.getByRole("button", { name: "Show details" }).click();
     await expect(notice.getByTestId("machine-state-step")).toHaveCount(2);
 
-    await dialog.getByRole("button", { name: "Review machine state" }).click();
+    await notice
+      .getByRole("button", {
+        name: "See all 6 machine-state files in Configuration Files",
+      })
+      .click();
     await expect(dialog).toBeHidden();
     await expect(
       page.getByTestId("machine-state-group").getByRole("button", {

@@ -5,6 +5,12 @@ import { fileURLToPath } from "url";
 import AxeBuilder from "@axe-core/playwright";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
 import { expectNoAxeViolations } from "./helpers/assertions";
+import {
+  CRONIE,
+  FIREWALLD,
+  NOTICE_BOTH,
+  PYTHON3_FIREWALL,
+} from "./helpers/not-carried-rows";
 
 // Server recordings (crates/web/tests/system_tuning_fixtures_test.rs).
 const RECORDED = path.join(
@@ -18,6 +24,33 @@ const RECORDED = path.join(
 
 function recorded(name: string): string {
   return fs.readFileSync(path.join(RECORDED, `${name}.json`), "utf-8");
+}
+
+/** No violation of any impact, under any rule, inside `selectors`. */
+async function expectStrict(page: Page, selectors: string[]) {
+  // Let transitions settle: a fading section reads as low contrast.
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+  );
+  let builder = new AxeBuilder({ page }).withTags([
+    "wcag2a",
+    "wcag2aa",
+    "wcag21a",
+    "wcag21aa",
+    "wcag22aa",
+    "best-practice",
+  ]);
+  for (const selector of selectors) {
+    // An include that matches nothing passes vacuously.
+    expect(await page.locator(selector).count(), selector).toBeGreaterThan(0);
+    builder = builder.include(selector);
+  }
+  const results = await builder.analyze();
+  expect(
+    results.violations.map(
+      (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`,
+    ),
+  ).toEqual([]);
 }
 
 test.describe("Accessibility", () => {
@@ -233,6 +266,75 @@ test.describe("Accessibility: the disposition control", () => {
  * `role="row"` outside any grid, which predates these controls) is that
  * row's test's to report.
  */
+/**
+ * The Export dialog's notices on a single host, each from the recording its
+ * own flow spec loads (machine-state.spec.ts, not-carried.spec.ts), scanned
+ * collapsed and then expanded with the details and the leave-the-dialog link.
+ */
+test.describe("Accessibility: the Export dialog notices", () => {
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  async function serve(page: Page, routes: [string, string][]) {
+    for (const [route, body] of routes) {
+      await page.route(route, (r) =>
+        r.fulfill({ status: 200, contentType: "application/json", body }),
+      );
+    }
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+  }
+
+  async function scanCollapsedThenExpanded(page: Page, testId: string, link: string) {
+    await page.getByRole("button", { name: /^export$/i }).click();
+    const dialog = page.getByRole("dialog");
+    const notice = dialog.getByTestId(testId);
+    const toggle = notice.getByRole("button", { name: /^(Show|Hide) details$/ });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expectStrict(page, ['[role="dialog"]']);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(notice.getByRole("button", { name: link })).toBeVisible();
+    await expectStrict(page, ['[role="dialog"]']);
+  }
+
+  test("the machine-state notice", async ({ page }) => {
+    await applyMockApi(page, "single-host", {});
+    await serve(page, [
+      ["**/api/groups", recorded("machine-state.groups")],
+      ["**/api/health", recorded("machine-state.health")],
+      ["**/api/view", recorded("machine-state.view")],
+    ]);
+    await scanCollapsedThenExpanded(
+      page,
+      "machine-state-notice",
+      "See all 6 machine-state files in Configuration Files",
+    );
+  });
+
+  test("the not-carried notice", async ({ page }) => {
+    await applyMockApi(page, "single-host", {
+      "/api/health": path.join(RECORDED, "files-no-tuned.health.json"),
+    });
+    const view = {
+      ...JSON.parse(recorded("files-no-tuned.view")),
+      not_carried_packages: [CRONIE, FIREWALLD, PYTHON3_FIREWALL],
+      not_carried_notice: NOTICE_BOTH,
+    };
+    await serve(page, [
+      ["**/api/groups", recorded("files-no-tuned.groups")],
+      ["**/api/view", JSON.stringify(view)],
+    ]);
+    await scanCollapsedThenExpanded(
+      page,
+      "not-carried-notice",
+      "See all 3 not-carried packages in Packages",
+    );
+  });
+});
+
 test.describe("Accessibility: the fleet flows", () => {
   const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
   const CONTROLS = '[data-testid="disposition-control"]';
@@ -258,33 +360,6 @@ test.describe("Accessibility: the fleet flows", () => {
 
   async function section(page: Page, name: RegExp) {
     await page.getByTestId("aggregate-sidebar").getByRole("link", { name }).click();
-  }
-
-  /** No violation of any impact, under any rule, inside `selectors`. */
-  async function expectStrict(page: Page, selectors: string[]) {
-    // Let transitions settle: a fading section reads as low contrast.
-    await page.evaluate(() =>
-      Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
-    );
-    let builder = new AxeBuilder({ page }).withTags([
-      "wcag2a",
-      "wcag2aa",
-      "wcag21a",
-      "wcag21aa",
-      "wcag22aa",
-      "best-practice",
-    ]);
-    for (const selector of selectors) {
-      // An include that matches nothing passes vacuously.
-      expect(await page.locator(selector).count(), selector).toBeGreaterThan(0);
-      builder = builder.include(selector);
-    }
-    const results = await builder.analyze();
-    expect(
-      results.violations.map(
-        (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`,
-      ),
-    ).toEqual([]);
   }
 
   test("the package rows' controls and the warn confirmation", async ({ page }) => {
@@ -390,6 +465,16 @@ test.describe("Accessibility: the fleet flows", () => {
     await page.getByRole("button", { name: /^export$/i }).click();
     const notice = page.getByTestId("not-carried-notice");
     await expect(notice).toContainText("1 package that owns an enabled unit will not be carried");
+    await expectStrict(page, ['[data-testid="not-carried-notice"]']);
+
+    // Expanded: the details in place. A fleet passes no review handler, so
+    // there is no link to leave the dialog.
+    await notice.getByRole("button", { name: "Show details" }).click();
+    await expect(notice.getByRole("button", { name: "Hide details" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(notice.getByRole("button", { name: /^See / })).toHaveCount(0);
     await expectStrict(page, ['[data-testid="not-carried-notice"]']);
   });
 

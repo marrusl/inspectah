@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The Export dialog's notices open their details in place**: the machine-state and not-carried notices now have a "Show details" button that lists the provisioning steps or the packages and their units inside the dialog. A link in the expanded details, such as "See all 6 machine-state files in Configuration Files", still closes the dialog and goes to the group.
+
 ## [0.9.1-beta.2] - 2026-12-15
 
 ### Added

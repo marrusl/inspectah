@@ -4,6 +4,12 @@ import * as path from "path";
 import { fileURLToPath } from "url";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
 import { recordedPackage } from "./helpers/recorded-rows";
+import {
+  CRONIE,
+  FIREWALLD,
+  NOTICE_BOTH,
+  PYTHON3_FIREWALL,
+} from "./helpers/not-carried-rows";
 
 // Server recordings (crates/web/tests/system_tuning_fixtures_test.rs), not
 // the hand-kept preset, whose package rows predate the disposition field.
@@ -26,31 +32,6 @@ function recorded(name: string): string {
 // process-docs/skills/not-carried-auto-packages.md (Refine projection
 // contract).
 
-const FIREWALLD = {
-  item_id: { kind: "Package", key: { name: "firewalld", arch: "noarch" } },
-  display_name: "firewalld",
-  source_repo: "baseos",
-  enabled_units: ["firewalld.service"],
-  owns_enabled_unit: true,
-};
-const CRONIE = {
-  item_id: { kind: "Package", key: { name: "cronie", arch: "x86_64" } },
-  display_name: "cronie",
-  source_repo: "baseos",
-  enabled_units: ["crond.service"],
-  owns_enabled_unit: true,
-};
-const PYTHON3_FIREWALL = {
-  item_id: {
-    kind: "Package",
-    key: { name: "python3-firewall", arch: "noarch" },
-  },
-  display_name: "python3-firewall",
-  source_repo: "baseos",
-  enabled_units: [],
-  owns_enabled_unit: false,
-};
-
 /** firewalld as the package list shows it once included. */
 const FIREWALLD_INCLUDED = {
   ...recordedPackage(),
@@ -69,10 +50,6 @@ const FIREWALLD_INCLUDED = {
   },
 };
 
-const NOTICE_BOTH = {
-  kind: "notice",
-  text: "2 packages that own a unit enabled on the source host are not carried: cronie, firewalld. See the Not carried table in audit-report.md and the # Not carried block in the Containerfile.",
-};
 const NOTICE_CRONIE = {
   kind: "notice",
   text: "1 package that owns a unit enabled on the source host is not carried: cronie. See the Not carried table in audit-report.md and the # Not carried block in the Containerfile.",
@@ -231,9 +208,7 @@ test.describe("Not carried", () => {
     );
     await expect(notice.getByText("crond.service")).toHaveCount(0);
 
-    await notice
-      .getByRole("button", { name: "Show not-carried details" })
-      .click();
+    await notice.getByRole("button", { name: "Show details" }).click();
     await expect(notice.getByText("crond.service")).toBeVisible();
   });
 
@@ -253,8 +228,10 @@ test.describe("Not carried", () => {
 
     await page.getByRole("button", { name: /export/i }).click();
     const dialog = page.getByRole("dialog");
-    await dialog
-      .getByRole("button", { name: "Review not-carried packages" })
+    const notice = dialog.getByTestId("not-carried-notice");
+    await notice.getByRole("button", { name: "Show details" }).click();
+    await notice
+      .getByRole("button", { name: "See all 3 not-carried packages in Packages" })
       .click();
 
     await expect(dialog).toBeHidden();

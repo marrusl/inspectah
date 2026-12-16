@@ -105,8 +105,10 @@ describe("the Export dialog's machine-state link", () => {
 
     await user.click(screen.getByRole("button", { name: "Export" }));
     const dialog = await screen.findByRole("dialog");
+    const notice = within(dialog).getByTestId("machine-state-notice");
+    await user.click(within(notice).getByRole("button", { name: "Show details" }));
     await user.click(
-      within(dialog).getByRole("button", { name: "Review machine state" }),
+      within(notice).getByRole("button", { name: /^See .* in Configuration Files$/ }),
     );
 
     // Configuration was already the active section; the query is cleared

@@ -827,8 +827,9 @@ function SingleHostApp({
   );
   useSectionHistory(activeSection, handleSidebarSelect, knownSections);
 
-  // The Export dialog's "Review not-carried packages" link: bring up the
-  // packages view and have the Not carried group expand and scroll into view.
+  // The Export dialog's not-carried link ("See all N not-carried packages in
+  // Packages"): bring up the packages view and have the Not carried group
+  // expand and scroll into view.
   const [revealNotCarried, setRevealNotCarried] = useState(false);
   const handleReviewNotCarried = useCallback(() => {
     setActiveSection("packages");
@@ -838,8 +839,9 @@ function SingleHostApp({
     setRevealNotCarried(false);
   }, []);
 
-  // The Export dialog's "Review machine state" link: bring up
-  // Configuration and have the machine-state block expand into view.
+  // The Export dialog's machine-state link ("See all N machine-state files in
+  // Configuration Files"): bring up Configuration and have the machine-state
+  // block expand into view.
   const [revealMachineState, setRevealMachineState] = useState(false);
   const handleReviewMachineState = useCallback(() => {
     setActiveSection("config");

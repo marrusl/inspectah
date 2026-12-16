@@ -146,12 +146,14 @@ warnings list" (axe's scrollable-region rule).
 Before download, the dialog shows the view payload's
 `not_carried_notice` when it is non-null, as an `info` alert collapsed to
 a count. The count is the `not_carried_packages` rows with
-`owns_enabled_unit` set (never re-derived from `enabled_units`); expanding
-lists those rows and their units. Its "Review not-carried packages" link
-closes the dialog and has `App.tsx` switch to the packages view and
+`owns_enabled_unit` set (never re-derived from `enabled_units`). Its "Show
+details" button lists those rows and their units in place, and only the
+expanded details carry the link ("See all N not-carried packages in
+Packages", N being every `not_carried_packages` row), which closes the dialog and has `App.tsx` switch to the packages view and
 reveal the Not carried group (`NotCarriedGroup.tsx`: expand, scroll,
-focus the toggle). Without a handler (aggregate mode, which has no
-notice anyway) the alert has no link, never a dead one.
+focus the toggle). Without a handler (aggregate mode) the expanded
+details have no link, never a dead one. How the disclosure is built:
+[patternfly-alert-details-disclosure](patternfly-alert-details-disclosure.md).
 
 After download, `withoutShownNotice` (`exportWarnings.ts`) drops header
 entries whose `kind` and `text` equal a notice the dialog showed, and

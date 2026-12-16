@@ -137,8 +137,12 @@ describe("AppShell", () => {
       "1 package that owns an enabled unit will not be carried",
     );
 
+    const notice = within(dialog).getByTestId("not-carried-notice");
+    await user.click(within(notice).getByRole("button", { name: "Show details" }));
     await user.click(
-      within(dialog).getByRole("button", { name: "Review not-carried packages" }),
+      within(notice).getByRole("button", {
+        name: "See the not-carried package in Packages",
+      }),
     );
 
     expect(onReviewNotCarried).toHaveBeenCalledTimes(1);

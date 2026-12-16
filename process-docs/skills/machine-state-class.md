@@ -723,7 +723,9 @@ the `<li>` when it has none: `App.tsx` on a single host,
 `revealMachineStateRow` from `AggregateApp` on a fleet, which clears its
 reveal once the row has focus so the same pick works again, and keeps
 the section-change focus off the first ordinary row meanwhile. The
-Export dialog's "Review machine state" link clears the section query
+Export dialog's machine-state link ("See all N machine-state files in
+Configuration Files", shown once the notice's details are expanded)
+clears the section query
 first (`AppShell` bumps `filterClearCounter`), since Configuration may
 already be the active section. A 422 `not carried:` or `nothing to
 change:` is shown on the row as an `info` statement; `nothing to

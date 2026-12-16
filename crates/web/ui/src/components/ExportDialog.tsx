@@ -1,5 +1,5 @@
 import { rowBucket, rowIncluded } from "./MachineStateGroup";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useId } from "react";
 import {
   Modal,
   ModalVariant,
@@ -30,6 +30,38 @@ const NO_STEPS: ProvisioningStepDto[] = [];
 const NO_NOTICES: ExportWarning[] = [];
 /** The download name when the response carries no `Content-Disposition`. */
 const FALLBACK_DOWNLOAD_NAME = "inspectah-refine-output.tar.gz";
+/** Space between a notice's details toggle and the details it opens. */
+const DETAILS_STYLE = { marginTop: "var(--pf-t--global--spacer--sm)" };
+
+/**
+ * A notice's labelled details toggle. PatternFly 6.5.1's expandable Alert
+ * keeps its expanded state internally and has no controlled API, so the
+ * notices are plain inline alerts and this button is the disclosure.
+ */
+function DetailsToggle({
+  expanded,
+  onToggle,
+  detailsId,
+  titleId,
+}: {
+  expanded: boolean;
+  onToggle: () => void;
+  detailsId: string;
+  titleId: string;
+}) {
+  return (
+    <Button
+      variant="link"
+      isInline
+      onClick={onToggle}
+      aria-expanded={expanded}
+      aria-controls={expanded ? detailsId : undefined}
+      aria-describedby={titleId}
+    >
+      {expanded ? "Hide details" : "Show details"}
+    </Button>
+  );
+}
 
 export interface ExportDialogProps {
   isOpen: boolean;
@@ -91,6 +123,14 @@ export function ExportDialog({
   const [downloadWarnings, setDownloadWarnings] = useState<
     ExportWarning[] | null
   >(null);
+  // Each notice's details. The Modal unmounts its children on close but
+  // this component stays mounted, so every close resets them.
+  const [notCarriedExpanded, setNotCarriedExpanded] = useState(false);
+  const [machineStateExpanded, setMachineStateExpanded] = useState(false);
+  const notCarriedTitleId = useId();
+  const notCarriedDetailsId = useId();
+  const machineStateTitleId = useId();
+  const machineStateDetailsId = useId();
 
   const excludedPackages =
     stats?.sections.find((s) => s.kind === "package")?.excluded ?? 0;
@@ -141,6 +181,8 @@ export function ExportDialog({
       if (unseen.length > 0) {
         setDownloadWarnings(unseen);
       } else {
+        setNotCarriedExpanded(false);
+        setMachineStateExpanded(false);
         onClose();
       }
     } catch (err) {
@@ -183,6 +225,8 @@ export function ExportDialog({
     setSensitiveAck(false);
     setUnmatchedAck(false);
     setDownloadWarnings(null);
+    setNotCarriedExpanded(false);
+    setMachineStateExpanded(false);
     onClose();
   }, [onClose]);
 
@@ -216,6 +260,16 @@ export function ExportDialog({
         ]
       : []),
   ].join(" · ");
+  // The counts the target groups show in their own toggles, so the link's
+  // number is the one the operator sees on arrival.
+  const machineStateLink =
+    machineStateRows.length === 1
+      ? "See the machine-state file in Configuration Files"
+      : `See all ${machineStateRows.length} machine-state files in Configuration Files`;
+  const notCarriedLink =
+    notCarriedPackages.length === 1
+      ? "See the not-carried package in Packages"
+      : `See all ${notCarriedPackages.length} not-carried packages in Packages`;
 
   if (downloadWarnings !== null) {
     return (
@@ -287,93 +341,113 @@ export function ExportDialog({
           <Alert
             variant="info"
             isInline
-            isExpandable
-            toggleAriaLabel="Show not-carried details"
             data-testid="not-carried-notice"
             // The dialog's title is the h1, so the notice's heading is the
             // next level, not PatternFly's default h4.
             component="h2"
             title={
-              unitOwners.length === 0
-                ? notCarriedNotice.text
-                : unitOwners.length === 1
-                  ? "1 package that owns an enabled unit will not be carried"
-                  : `${unitOwners.length} packages that own enabled units will not be carried`
+              <span id={notCarriedTitleId}>
+                {unitOwners.length === 0
+                  ? notCarriedNotice.text
+                  : unitOwners.length === 1
+                    ? "1 package that owns an enabled unit will not be carried"
+                    : `${unitOwners.length} packages that own enabled units will not be carried`}
+              </span>
             }
             actionLinks={
-              onReviewNotCarried ? (
+              notCarriedExpanded && onReviewNotCarried ? (
                 <AlertActionLink onClick={handleReviewNotCarried}>
-                  Review not-carried packages
+                  {notCarriedLink}
                 </AlertActionLink>
               ) : undefined
             }
             style={{ marginBottom: "var(--pf-t--global--spacer--sm)" }}
           >
-            <Content>
-              <p>
-                These units are enabled on the source host, but their packages
-                are left out of the image:
-              </p>
-              <ul>
-                {unitOwners.map((r) => (
-                  <li key={`${r.item_id.key.name}.${r.item_id.key.arch}`}>
-                    <strong>{r.display_name}</strong>{" "}
-                    {r.enabled_units.map((u) => (
-                      <code key={u} style={{ marginRight: "0.5em" }}>
-                        {u}
-                      </code>
-                    ))}
-                  </li>
-                ))}
-              </ul>
-              <p>
-                The export lists them in the audit report's Not carried table
-                and the Containerfile's <code># Not carried</code> block.
-              </p>
-            </Content>
+            <DetailsToggle
+              expanded={notCarriedExpanded}
+              onToggle={() => setNotCarriedExpanded((e) => !e)}
+              detailsId={notCarriedDetailsId}
+              titleId={notCarriedTitleId}
+            />
+            {notCarriedExpanded && (
+              <Content id={notCarriedDetailsId} style={DETAILS_STYLE}>
+                <p>
+                  These units are enabled on the source host, but their packages
+                  are left out of the image:
+                </p>
+                <ul>
+                  {unitOwners.map((r) => (
+                    <li key={`${r.item_id.key.name}.${r.item_id.key.arch}`}>
+                      <strong>{r.display_name}</strong>{" "}
+                      {r.enabled_units.map((u) => (
+                        <code key={u} style={{ marginRight: "0.5em" }}>
+                          {u}
+                        </code>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+                <p>
+                  The export lists them in the audit report's Not carried table
+                  and the Containerfile's <code># Not carried</code> block.
+                </p>
+              </Content>
+            )}
           </Alert>
         )}
 
         {machineStateRows.length > 0 && (
           // Built as the not-carried notice is: info, collapsed, with a
-          // link to the block. The steps are the server's, in its order.
+          // link to the block once expanded. The steps are the server's, in
+          // its order.
           <Alert
             variant="info"
             isInline
-            isExpandable
-            toggleAriaLabel="Show machine-state details"
             data-testid="machine-state-notice"
-            title={machineStateTitle}
+            component="h2"
+            title={<span id={machineStateTitleId}>{machineStateTitle}</span>}
             actionLinks={
-              onReviewMachineState ? (
+              machineStateExpanded && onReviewMachineState ? (
                 <AlertActionLink onClick={handleReviewMachineState}>
-                  Review machine state
+                  {machineStateLink}
                 </AlertActionLink>
               ) : undefined
             }
             style={{ marginBottom: "var(--pf-t--global--spacer--sm)" }}
           >
-            <Content>
-              {machineStateSteps.length > 0 && (
-                <>
-                  <p>At provisioning:</p>
-                  <ul>
-                    {machineStateSteps.map((s) => (
-                      <li key={s.step} data-testid="machine-state-step">
-                        <span>{s.command}</span>
-                        <br />
-                        {s.paths.map((p) => (
-                          <code key={p} style={{ marginRight: "0.5em" }}>
-                            {p}
-                          </code>
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              <p>The other files are recreated without any step.</p>
-            </Content>
+            <DetailsToggle
+              expanded={machineStateExpanded}
+              onToggle={() => setMachineStateExpanded((e) => !e)}
+              detailsId={machineStateDetailsId}
+              titleId={machineStateTitleId}
+            />
+            {machineStateExpanded && (
+              <Content id={machineStateDetailsId} style={DETAILS_STYLE}>
+                {machineStateSteps.length > 0 && (
+                  <>
+                    <p>At provisioning:</p>
+                    <ul>
+                      {machineStateSteps.map((s) => (
+                        <li key={s.step} data-testid="machine-state-step">
+                          <span>{s.command}</span>
+                          <br />
+                          {s.paths.map((p) => (
+                            <code key={p} style={{ marginRight: "0.5em" }}>
+                              {p}
+                            </code>
+                          ))}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <p>
+                  {machineStateSteps.length > 0
+                    ? "The other files are recreated without any step."
+                    : "These files are recreated without any step."}
+                </p>
+              </Content>
+            )}
           </Alert>
         )}
 
@@ -401,7 +475,13 @@ export function ExportDialog({
           </Alert>
         )}
 
-        <Alert variant="info" isInline isPlain title="Reference sections">
+        <Alert
+          variant="info"
+          isInline
+          isPlain
+          component="h2"
+          title="Reference sections"
+        >
           Reference sections (network, storage, scheduled tasks, etc.) are
           included in the export as-is and cannot be toggled.
         </Alert>

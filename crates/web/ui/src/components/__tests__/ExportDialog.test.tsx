@@ -741,9 +741,7 @@ describe("ExportDialog", () => {
           "1 package that owns an enabled unit will not be carried",
         );
         await user.click(
-          within(notice).getByRole("button", {
-            name: "Show not-carried details",
-          }),
+          within(notice).getByRole("button", { name: "Show details" }),
         );
         expect(within(notice).getByText("rhcd.service")).toBeInTheDocument();
         expect(within(notice).queryByText("firewalld.service")).toBeNull();
@@ -1104,7 +1102,7 @@ describe("ExportDialog", () => {
       expect(within(alert).queryByText("rhc")).toBeNull();
 
       await user.click(
-        within(alert).getByRole("button", { name: "Show not-carried details" }),
+        within(alert).getByRole("button", { name: "Show details" }),
       );
 
       expect(within(alert).getByText("firewalld")).toBeInTheDocument();
@@ -1116,19 +1114,27 @@ describe("ExportDialog", () => {
     it("links to the group, closing the dialog", async () => {
       const user = userEvent.setup();
       const { onClose, onReviewNotCarried } = renderNotice();
+      const notice = screen.getByTestId("not-carried-notice");
 
       await user.click(
-        screen.getByRole("button", { name: "Review not-carried packages" }),
+        within(notice).getByRole("button", { name: "Show details" }),
+      );
+      await user.click(
+        within(notice).getByRole("button", {
+          name: "See all 3 not-carried packages in Packages",
+        }),
       );
 
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onReviewNotCarried).toHaveBeenCalledTimes(1);
     });
 
-    it("offers no link when nothing can show the group", () => {
+    it("offers no link when nothing can show the group", async () => {
+      const user = userEvent.setup();
       renderNotice({ onReviewNotCarried: undefined });
+      await user.click(screen.getByRole("button", { name: "Show details" }));
       expect(
-        screen.queryByRole("button", { name: "Review not-carried packages" }),
+        screen.queryByRole("button", { name: /^See / }),
       ).toBeNull();
       expect(screen.getByTestId("not-carried-notice")).toBeInTheDocument();
     });
@@ -1181,9 +1187,7 @@ describe("ExportDialog", () => {
       renderMachineState(LEFT_OUT);
       const alert = screen.getByTestId("machine-state-notice");
       await user.click(
-        within(alert).getByRole("button", {
-          name: "Show machine-state details",
-        }),
+        within(alert).getByRole("button", { name: "Show details" }),
       );
       const steps = within(alert).getAllByTestId("machine-state-step");
       expect(steps.map((li) => li.firstChild?.textContent)).toEqual(
@@ -1200,8 +1204,14 @@ describe("ExportDialog", () => {
     it("links to the block, closing the dialog", async () => {
       const user = userEvent.setup();
       const { onClose, onReviewMachineState } = renderMachineState(LEFT_OUT);
+      const notice = screen.getByTestId("machine-state-notice");
       await user.click(
-        screen.getByRole("button", { name: "Review machine state" }),
+        within(notice).getByRole("button", { name: "Show details" }),
+      );
+      await user.click(
+        within(notice).getByRole("button", {
+          name: "See all 6 machine-state files in Configuration Files",
+        }),
       );
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onReviewMachineState).toHaveBeenCalledTimes(1);
@@ -1284,6 +1294,276 @@ describe("ExportDialog", () => {
       );
       expect(screen.getByTestId("export-warning-1")).toHaveTextContent(FAILURE);
       expect(screen.queryByTestId("export-warning-2")).toBeNull();
+    });
+  });
+
+  describe("notice details in place", () => {
+    const LEFT_OUT = recordedView("machine-state");
+
+    function renderBoth(
+      props: Partial<React.ComponentProps<typeof ExportDialog>> = {},
+    ) {
+      const handlers = {
+        onClose: vi.fn(),
+        onReviewNotCarried: vi.fn(),
+        onReviewMachineState: vi.fn(),
+      };
+      const all = {
+        isOpen: true,
+        stats: MOCK_STATS,
+        generation: 7,
+        sessionIsSensitive: false,
+        onViewUpdate: vi.fn(),
+        notCarriedPackages: NOT_CARRIED_ROWS,
+        notCarriedNotice: VIEW_NOTICE,
+        machineStateRows: LEFT_OUT.machine_state,
+        machineStateSteps: LEFT_OUT.machine_state_steps,
+        machineStateNotices: LEFT_OUT.machine_state_notices,
+        ...handlers,
+        ...props,
+      };
+      const result = render(<ExportDialog {...all} />);
+      return { ...handlers, ...result, all };
+    }
+
+    const NOTICES = [
+      {
+        name: "Not carried",
+        testId: "not-carried-notice",
+        other: "machine-state-notice",
+        detail: "rhcd.service",
+        link: "See all 3 not-carried packages in Packages",
+        handler: "onReviewNotCarried",
+      },
+      {
+        name: "machine state",
+        testId: "machine-state-notice",
+        other: "not-carried-notice",
+        detail: "At provisioning:",
+        link: "See all 6 machine-state files in Configuration Files",
+        handler: "onReviewMachineState",
+      },
+    ] as const;
+
+    const toggleIn = (testId: string) =>
+      within(screen.getByTestId(testId)).getByRole("button", {
+        name: /^(Show|Hide) details$/,
+      });
+
+    for (const n of NOTICES) {
+      describe(n.name, () => {
+        it("starts collapsed: no details, no link, no aria-controls", () => {
+          renderBoth();
+          const toggle = toggleIn(n.testId);
+          expect(toggle).toHaveTextContent("Show details");
+          expect(toggle).toHaveAttribute("aria-expanded", "false");
+          expect(toggle).not.toHaveAttribute("aria-controls");
+          const notice = screen.getByTestId(n.testId);
+          expect(within(notice).queryByText(n.detail)).toBeNull();
+          expect(
+            within(notice).queryByRole("button", { name: n.link }),
+          ).toBeNull();
+        });
+
+        for (const how of ["click", "Enter", "Space"] as const) {
+          it(`expands and collapses by ${how}, keeping focus on the toggle`, async () => {
+            const user = userEvent.setup();
+            renderBoth();
+            const toggle = toggleIn(n.testId);
+            const activate = async () => {
+              if (how === "click") {
+                await user.click(toggle);
+              } else {
+                toggle.focus();
+                await user.keyboard(how === "Enter" ? "{Enter}" : " ");
+              }
+            };
+
+            await activate();
+            expect(toggle).toHaveTextContent("Hide details");
+            expect(toggle).toHaveAttribute("aria-expanded", "true");
+            const controlsId = toggle.getAttribute("aria-controls");
+            expect(controlsId).toBeTruthy();
+            const details = document.getElementById(controlsId!);
+            expect(details).not.toBeNull();
+            expect(screen.getByTestId(n.testId)).toContainElement(details);
+            expect(screen.getByTestId(n.other)).not.toContainElement(details);
+            expect(details).toHaveTextContent(n.detail);
+            expect(toggle).toHaveFocus();
+
+            await activate();
+            expect(toggle).toHaveTextContent("Show details");
+            expect(toggle).toHaveAttribute("aria-expanded", "false");
+            expect(toggle).not.toHaveAttribute("aria-controls");
+            expect(document.getElementById(controlsId!)).toBeNull();
+            expect(toggle).toHaveFocus();
+          });
+        }
+
+        it("shows the link only when expanded, and it leaves the dialog", async () => {
+          const user = userEvent.setup();
+          const handlers = renderBoth();
+          const notice = screen.getByTestId(n.testId);
+          await user.click(toggleIn(n.testId));
+          const link = within(notice).getByRole("button", { name: n.link });
+          // The link follows the details it summarises.
+          const details = document.getElementById(
+            toggleIn(n.testId).getAttribute("aria-controls")!,
+          )!;
+          expect(
+            details.compareDocumentPosition(link) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+          ).toBeTruthy();
+          await user.click(link);
+          expect(handlers.onClose).toHaveBeenCalledTimes(1);
+          expect(handlers[n.handler]).toHaveBeenCalledTimes(1);
+        });
+
+        it("has no link when expanded without a handler", async () => {
+          const user = userEvent.setup();
+          renderBoth({ [n.handler]: undefined });
+          await user.click(toggleIn(n.testId));
+          const notice = screen.getByTestId(n.testId);
+          expect(within(notice).getByText(n.detail)).toBeInTheDocument();
+          expect(
+            within(notice).queryByRole("button", { name: /^See / }),
+          ).toBeNull();
+        });
+
+        it("leaves the other notice as it was", async () => {
+          const user = userEvent.setup();
+          renderBoth();
+          await user.click(toggleIn(n.testId));
+          expect(toggleIn(n.other)).toHaveAttribute("aria-expanded", "false");
+        });
+      });
+    }
+
+    it("puts every always-shown notice heading at h2, under the dialog's h1", () => {
+      renderBoth();
+      for (const name of [
+        /2 packages that own enabled units will not be carried/,
+        /6 machine-state files left out/,
+        /Reference sections/,
+      ]) {
+        expect(screen.getByRole("heading", { name })).toHaveProperty(
+          "tagName",
+          "H2",
+        );
+      }
+    });
+
+    it("describes each toggle by its own notice's title", () => {
+      renderBoth();
+      expect(toggleIn("not-carried-notice")).toHaveAccessibleDescription(
+        "2 packages that own enabled units will not be carried",
+      );
+      expect(toggleIn("machine-state-notice")).toHaveAccessibleDescription(
+        "6 machine-state files left out · 2 provisioning steps",
+      );
+    });
+
+    it("tab order runs toggle, link, next notice", async () => {
+      const user = userEvent.setup();
+      renderBoth();
+      await user.click(toggleIn("not-carried-notice"));
+      await user.tab();
+      expect(
+        screen.getByRole("button", {
+          name: "See all 3 not-carried packages in Packages",
+        }),
+      ).toHaveFocus();
+      await user.tab();
+      expect(toggleIn("machine-state-notice")).toHaveFocus();
+    });
+
+    it("uses the singular link wording for one row", async () => {
+      const user = userEvent.setup();
+      renderBoth({
+        notCarriedPackages: [notCarried("cronie", ["crond.service"])],
+        machineStateRows: LEFT_OUT.machine_state.slice(0, 1),
+      });
+      await user.click(toggleIn("not-carried-notice"));
+      await user.click(toggleIn("machine-state-notice"));
+      expect(
+        screen.getByRole("button", {
+          name: "See the not-carried package in Packages",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", {
+          name: "See the machine-state file in Configuration Files",
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("says the files are recreated without a step when there are none", async () => {
+      const user = userEvent.setup();
+      renderBoth({ machineStateSteps: [] });
+      await user.click(toggleIn("machine-state-notice"));
+      const notice = screen.getByTestId("machine-state-notice");
+      expect(notice).toHaveTextContent(
+        "These files are recreated without any step.",
+      );
+      expect(notice).not.toHaveTextContent("The other files");
+    });
+
+    it("reopens collapsed after Cancel", async () => {
+      const user = userEvent.setup();
+      const { rerender, all } = renderBoth();
+      await user.click(toggleIn("not-carried-notice"));
+      await user.click(toggleIn("machine-state-notice"));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      rerender(<ExportDialog {...all} isOpen={false} />);
+      rerender(<ExportDialog {...all} isOpen={true} />);
+      expect(toggleIn("not-carried-notice")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(toggleIn("machine-state-notice")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+    });
+
+    it("reopens collapsed after a successful export", async () => {
+      vi.stubGlobal("URL", {
+        ...URL,
+        createObjectURL: vi.fn(() => "blob:http://localhost/fake-url"),
+        revokeObjectURL: vi.fn(),
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        () => {},
+      );
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        headers: new Headers({
+          "x-export-warnings": JSON.stringify([
+            VIEW_NOTICE,
+            ...LEFT_OUT.machine_state_notices,
+          ]),
+        }),
+        blob: () => Promise.resolve(new Blob(["fake tarball"])),
+      });
+      const user = userEvent.setup();
+      const { rerender, all, onClose } = renderBoth();
+      await user.click(toggleIn("not-carried-notice"));
+      await user.click(toggleIn("machine-state-notice"));
+      await user.click(screen.getByRole("button", { name: "Export" }));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(
+        screen.queryByText("Downloaded, with warnings"),
+      ).not.toBeInTheDocument();
+      rerender(<ExportDialog {...all} isOpen={false} />);
+      rerender(<ExportDialog {...all} isOpen={true} />);
+      expect(toggleIn("not-carried-notice")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(toggleIn("machine-state-notice")).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
     });
   });
 });
