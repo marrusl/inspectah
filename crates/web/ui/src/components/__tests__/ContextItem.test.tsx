@@ -64,14 +64,16 @@ describe("ContextItem", () => {
 
   it("shows expand control when detail is present", () => {
     render(<ContextItem item={mockItem} />);
-    const expandButton = screen.getByRole("button", { name: /expand detail/i });
+    const expandButton = screen.getByRole("button", {
+      name: "Expand detail for httpd.service",
+    });
     expect(expandButton).toBeInTheDocument();
   });
 
   it("does not show expand control when detail is null", () => {
     render(<ContextItem item={mockItemNoDetail} />);
     const expandButton = screen.queryByRole("button", {
-      name: /expand detail/i,
+      name: "Expand detail for sshd.service",
     });
     expect(expandButton).not.toBeInTheDocument();
   });
@@ -83,7 +85,9 @@ describe("ContextItem", () => {
     // Detail should not be visible initially
     expect(screen.queryByText(/Loaded: loaded/)).not.toBeInTheDocument();
 
-    const expandButton = screen.getByRole("button", { name: /expand detail/i });
+    const expandButton = screen.getByRole("button", {
+      name: "Expand detail for httpd.service",
+    });
     await user.click(expandButton);
 
     // Detail should be visible after click
@@ -95,12 +99,14 @@ describe("ContextItem", () => {
     const user = userEvent.setup();
     render(<ContextItem item={mockItem} />);
 
-    const expandButton = screen.getByRole("button", { name: /expand detail/i });
+    const expandButton = screen.getByRole("button", {
+      name: "Expand detail for httpd.service",
+    });
     await user.click(expandButton);
     expect(screen.getByText(/Loaded: loaded/)).toBeInTheDocument();
 
     const collapseButton = screen.getByRole("button", {
-      name: /collapse detail/i,
+      name: "Collapse detail for httpd.service",
     });
     await user.click(collapseButton);
     expect(screen.queryByText(/Loaded: loaded/)).not.toBeInTheDocument();
@@ -118,6 +124,23 @@ describe("ContextItem", () => {
 
     await user.click(expandButton);
     expect(expandButton).toHaveAttribute("aria-expanded", "false");
+  });
+
+  // The button is icon-only, so its name says which row it opens: the
+  // title, and the group when the row is in one (storage mounts spec § 8).
+  it("names its detail button by the row's title and group", async () => {
+    const user = userEvent.setup();
+    const boot = recordedSections("mounts")
+      .find((s) => s.id === "storage")!
+      .subsections!.find((sub) => sub.id === "fstab")!
+      .items.find((i) => i.title === "/boot")!;
+    render(<ContextItem item={boot} groupName="fstab entries" />);
+    await user.click(
+      screen.getByRole("button", { name: "Expand detail for /boot, fstab entries" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Collapse detail for /boot, fstab entries" }),
+    ).toHaveAttribute("aria-expanded", "true");
   });
 
   it("has data-testid and tabIndex for focus targeting", () => {

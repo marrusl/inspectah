@@ -190,7 +190,8 @@ describe("U25: every units row is a result under its row key (§ 6.12)", () => {
     await openUnits(planted);
     const results = await globalSearch("refonly-zebra");
     expect(titles(results)).toEqual([OTHER_REFERENCE]);
-    expect(results[0].label).toBe("Storage");
+    // The single-host view names the storage section from the UI catalog.
+    expect(results[0].label).toBe("Mount points");
   });
 
   it("finds a locked unit by the words of its lock, from the recorded row-families view", async () => {

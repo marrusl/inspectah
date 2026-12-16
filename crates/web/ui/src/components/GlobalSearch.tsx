@@ -24,6 +24,7 @@ import type {
   UserDecision,
 } from "../api/types";
 import { unitSearchEntries } from "./unitOutcome";
+import { sectionName, subsectionName } from "../catalog/sectionText";
 import {
   machineStateItemId,
   machineStateSearchText,
@@ -55,6 +56,8 @@ const SECTION_LABELS: Record<string, string> = {
   compose: "Compose",
   users_groups: "Users & Groups",
   network: "Network",
+  // The fleet's name for its fstab-only section; the single-host view
+  // names `storage` from the UI catalog ("Mount points").
   storage: "Storage",
   scheduled_tasks: "Scheduled Tasks",
   non_rpm_software: "Non-RPM Software",
@@ -229,7 +232,12 @@ export const GlobalSearch = forwardRef<GlobalSearchHandle, GlobalSearchProps>(
         for (const section of contextSections) {
           // Single-host mode indexes the units rows themselves, below.
           if (!isAggregateMode && section.id === UNITS_SECTION_ID) continue;
-          const label = SECTION_LABELS[section.id] ?? section.display_name;
+          // Single-host names come from the UI catalog first; the fleet
+          // keeps its own (storage mounts spec § 11.5, § 11.6).
+          const serverLabel = SECTION_LABELS[section.id] ?? section.display_name;
+          const label = isAggregateMode
+            ? (serverLabel ?? section.id)
+            : sectionName(section.id, serverLabel);
           for (const ci of section.items) {
             results.push({
               sectionId: section.id,
@@ -238,13 +246,15 @@ export const GlobalSearch = forwardRef<GlobalSearchHandle, GlobalSearchProps>(
               itemId: ci.id,
             });
           }
-          // Index subsection items so they are searchable too.
+          // Index subsection items so they are searchable too, labelled
+          // with their group so two rows with one title read apart.
           if (section.subsections) {
             for (const sub of section.subsections) {
+              const groupLabel = `${label} · ${subsectionName(section.id, sub)}`;
               for (const ci of sub.items) {
                 results.push({
                   sectionId: section.id,
-                  sectionLabel: label,
+                  sectionLabel: groupLabel,
                   title: ci.title,
                   itemId: ci.id,
                 });

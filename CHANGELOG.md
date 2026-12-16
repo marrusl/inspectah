@@ -8,7 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Refine's Storage lists mount points only**: Storage now opens "Mount points", a read-only list grouped as fstab entries, mounted at scan time, LVM volumes and, when a mount names a credentials file, mount credentials. The `/var` directory rows moved unchanged to a "/var directories" section in the Storage group. Long device paths and mount options wrap inside their rows.
 - **The Export dialog's notices open their details in place**: the machine-state and not-carried notices now have a "Show details" button that lists the provisioning steps or the packages and their units inside the dialog. A link in the expanded details, such as "See all 6 machine-state files in Configuration Files", still closes the dialog and goes to the group.
+
+### Fixed
+- **A number key keeps focus on the sidebar in a collapsed group**: in refine, pressing a group's number key while that group was collapsed opened the section but left focus where it was. Focus now moves to the section's sidebar link once the group expands, as it does for an expanded group.
 
 ## [0.9.1-beta.2] - 2026-12-15
 

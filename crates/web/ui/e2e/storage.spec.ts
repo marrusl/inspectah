@@ -141,6 +141,25 @@ test.describe("Storage: Mount points and /var directories", () => {
     await expectMainClean(page);
   });
 
+  test("search reveals the fstab / and the mounted / as rows of their own", async ({ page }) => {
+    await open(page);
+    const search = page.getByLabel("Search all sections");
+    for (const [label, id] of [
+      ["Mount points · fstab entries", rowId("fstab", "/", 0)],
+      ["Mount points · Mounted at scan time", rowId("mount", "/", 0)],
+    ] as const) {
+      await search.fill("rhel-root");
+      const result = page
+        .getByTestId("global-search-results")
+        .getByRole("option")
+        .filter({ hasText: label })
+        .filter({ hasText: /\/$/ });
+      await expect(result).toHaveCount(1);
+      await result.click();
+      await expect(page.getByTestId(`context-item-${id}`)).toBeFocused();
+    }
+  });
+
   test("key 6 with the Storage group collapsed opens Mount points, focus on its link", async ({
     page,
   }) => {

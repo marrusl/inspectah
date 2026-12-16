@@ -37,6 +37,13 @@ export interface ContextItemProps {
   declined?: DeclinedView;
   /** The row's include control, on a row that is a decision. */
   control?: ContextRowControl;
+  /**
+   * The name of the group the row is listed under, when it is in one. The
+   * detail button's name carries it, so two rows with one title in two
+   * groups (fstab `/` and mounted `/`) have buttons a screen reader tells
+   * apart.
+   */
+  groupName?: string;
 }
 
 export function ContextItem({
@@ -44,6 +51,7 @@ export function ContextItem({
   onNavigateToUnit,
   declined,
   control,
+  groupName,
 }: ContextItemProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const hasDetail = item.detail != null && item.detail.trim().length > 0;
@@ -114,7 +122,9 @@ export function ContextItem({
               e.stopPropagation();
               handleToggle();
             }}
-            aria-label={isExpanded ? "Collapse detail" : "Expand detail"}
+            aria-label={`${isExpanded ? "Collapse" : "Expand"} detail for ${item.title}${
+              groupName !== undefined ? `, ${groupName}` : ""
+            }`}
             aria-expanded={isExpanded}
             className="inspectah-decision-row__expand-btn"
           >

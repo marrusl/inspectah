@@ -10,7 +10,7 @@
  * thing replaced.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 
@@ -124,5 +124,85 @@ describe("Storage sections in the app", () => {
         /^context-item-/,
       ),
     );
+  });
+});
+
+/** One search result: its option, section label and title. */
+interface Result {
+  option: HTMLElement;
+  label: string;
+  title: string;
+}
+
+async function globalSearch(query: string): Promise<Result[]> {
+  const input = screen.getByLabelText("Search all sections");
+  await userEvent.clear(input);
+  await userEvent.type(input, query);
+  const list = screen.getByTestId("global-search-results");
+  return within(list)
+    .queryAllByRole("option")
+    .map((option) => {
+      const [label, title] = Array.from(option.querySelectorAll("span")).map(
+        (s) => s.textContent ?? "",
+      );
+      return { option, label, title };
+    });
+}
+
+/** Wait for the app's first section to settle, so focus does not move later. */
+async function settle() {
+  await screen.findByRole("heading", { level: 2 });
+  await act(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+
+/** The row id the server gives a mount row (spec § 11.3). */
+const rowId = (...parts: (string | number)[]) => JSON.stringify(parts);
+
+/** Pick `result` and wait for the row `id` to hold focus. */
+async function pickAndExpectFocus(result: Result, id: string) {
+  await userEvent.click(result.option);
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(`context-item-${id}`),
+  );
+}
+
+describe("Storage rows in global search", () => {
+  it("labels mount results by section and group, and each pick focuses its own row", async () => {
+    serveSession("mounts");
+    render(<App />);
+    await settle();
+
+    const roots = (await globalSearch("rhel-root")).filter((r) => r.title === "/");
+    expect(roots.map((r) => r.label)).toEqual([
+      "Mount points · fstab entries",
+      "Mount points · Mounted at scan time",
+    ]);
+    await pickAndExpectFocus(roots[0], rowId("fstab", "/", 0));
+
+    const mounted = (await globalSearch("rhel-root")).filter((r) => r.title === "/")[1];
+    await pickAndExpectFocus(mounted, rowId("mount", "/", 0));
+  });
+
+  it("reaches the two swap rows independently", async () => {
+    serveSession("mounts");
+    render(<App />);
+    await settle();
+
+    const swaps = (await globalSearch("swap")).filter((r) => r.title === "none");
+    expect(swaps).toHaveLength(2);
+    await pickAndExpectFocus(swaps[0], rowId("fstab", "none", 0));
+    const second = (await globalSearch("swap")).filter((r) => r.title === "none")[1];
+    await pickAndExpectFocus(second, rowId("fstab", "none", 1));
+  });
+
+  it("labels a /var row by its own section", async () => {
+    serveSession("row-families");
+    render(<App />);
+    await settle();
+
+    const results = (await globalSearch("/var/lib/appone")).filter(
+      (r) => r.title === "/var/lib/appone",
+    );
+    expect(results.map((r) => r.label)).toEqual(["/var directories"]);
   });
 });

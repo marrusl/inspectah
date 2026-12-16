@@ -109,6 +109,7 @@ export function ContextList({
                   <ContextItem
                     key={item.id}
                     item={item}
+                    groupName={groupName}
                     onNavigateToUnit={onNavigateToUnit}
                     declined={declinedFor?.(item)}
                     control={controlFor?.(item)}
