@@ -1758,7 +1758,7 @@ use crate::types::kernelboot::{
 };
 use crate::types::network::NetworkSection;
 use crate::types::nonrpm::NonRpmSoftwareSection;
-use crate::types::rpm::RpmSection;
+use crate::types::rpm::{FileOwnershipEntry, RpmSection};
 use crate::types::scheduled::ScheduledTaskSection;
 use crate::types::selinux::{
     CilDigest, DisabledModule, FcontextRule, FcontextSource, LocalModule, ModuleInventory,
@@ -2059,19 +2059,28 @@ pub fn merge_rpm_sections(
             // No baseline selected — use defaults
             (None, None, None, None)
         };
-    // file_ownership: dedup by package_name
+    // file_ownership: one entry per package name, holding every path any
+    // host's copy of the package owns, in host order. Versions differ
+    // between hosts, so one host's list can lack a path another host's
+    // version ships, and a reader joining a changed path or a unit file to
+    // its owner must find it whichever host recorded it.
     let file_ownership = {
-        let mut seen = HashSet::new();
-        let mut result = Vec::new();
-        for s in sections.iter().flatten() {
-            for entry in &s.file_ownership {
-                if seen.insert(entry.package_name.clone()) {
-                    result.push(entry.clone());
+        let mut by_name: BTreeMap<&str, (Vec<String>, HashSet<&str>)> = BTreeMap::new();
+        for entry in sections.iter().flatten().flat_map(|s| &s.file_ownership) {
+            let (paths, seen) = by_name.entry(entry.package_name.as_str()).or_default();
+            for path in &entry.paths {
+                if seen.insert(path.as_str()) {
+                    paths.push(path.clone());
                 }
             }
         }
-        result.sort_by(|a, b| a.package_name.cmp(&b.package_name));
-        result
+        by_name
+            .into_iter()
+            .map(|(name, (paths, _))| FileOwnershipEntry {
+                package_name: name.to_owned(),
+                paths,
+            })
+            .collect::<Vec<_>>()
     };
 
     // ghost_paths: a path any host's packages list as `%ghost`.

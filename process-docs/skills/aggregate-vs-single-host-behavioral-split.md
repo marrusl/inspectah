@@ -82,8 +82,19 @@ section afterwards. Three properties combine to break the invariant:
   replaces a decided or locked row's disposition with the fleet's (§ 5
   below) and keeps an informational one, so whether a merged row offers a
   decision is whichever kind the first host happened to contribute.
+  Its `kind` and `package` are the first host's too: a path unowned on
+  the first host and a modified `%ghost` config on another, with equal
+  bytes, merges as one unowned row with no package.
 - The other host's section entry survives in full alongside it, including
   fields the renderer keys off.
+- Merged `rpm.file_ownership` is the **union**: one entry per package
+  name, holding every path any host's copy owns, in host order. Versions
+  differ between hosts, so one host's list can lack a path another's
+  ships. A reader that needs a path's owner on any host, such as the
+  not-carried changed-files join, reads it there rather than from a
+  merged config row's `package`. A reader that needs what the image's
+  version ships cannot get it from either: the merge knows no image
+  version.
 
 Worked example: System Tuning, a section that exists in both modes with
 mode-specific content. The sysctl explanation (effective values, runtime

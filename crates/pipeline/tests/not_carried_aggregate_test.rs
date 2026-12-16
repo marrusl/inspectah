@@ -6,12 +6,17 @@
 //! runs the context rules again on the merged data. So a fleet merged
 //! from hosts with the defaults applied must match one merged from the
 //! same hosts without them.
+//!
+//! The fleet's not-carried list reads the merged evidence of a changed
+//! file, so a change one host recorded names its package however the
+//! hosts' records differ.
 
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
-use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::rpm::{FileOwnershipEntry, PackageEntry, RpmSection, RpmVaEntry};
 use inspectah_pipeline::defaults::decide_host;
+use inspectah_pipeline::render::not_carried::not_carried_packages;
 
 fn pkg(name: &str, arch: &str) -> PackageEntry {
     PackageEntry {
@@ -101,4 +106,70 @@ fn aggregate_merge_is_the_same_with_or_without_scan_defaults() {
         !dispositions(&from_raw).is_empty(),
         "the merge keeps every package"
     );
+}
+
+/// The hosts merged and decided as the aggregate command does.
+fn fleet(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
+    let (merged, _) = merge_snapshots(hosts, Some("fleet"), None).expect("hosts merge");
+    inspectah_pipeline::defaults::decide_fleet(merged)
+}
+
+/// The fleet's not-carried row for `name`, as `(notable, changed_files)`.
+fn notability(fleet: &InspectionSnapshot, name: &str) -> (bool, bool) {
+    let list = not_carried_packages(fleet, &Default::default());
+    let row = list
+        .iter()
+        .find(|p| p.name == name)
+        .unwrap_or_else(|| panic!("{name} is not carried in the fleet"));
+    (row.notable(), row.changed_files)
+}
+
+/// Adds an auto package nothing pulls in that owns `paths`.
+fn with_auto(snap: &mut InspectionSnapshot, name: &str, paths: &[&str]) {
+    let rpm = snap.rpm.as_mut().expect("rpm section");
+    rpm.packages_added.push(pkg(name, "x86_64"));
+    rpm.auto_packages
+        .as_mut()
+        .expect("auto packages")
+        .push(format!("{name}.x86_64"));
+    rpm.file_ownership.push(FileOwnershipEntry {
+        package_name: name.into(),
+        paths: paths.iter().map(|p| (*p).to_string()).collect(),
+    });
+}
+
+/// `rpm -Va` flags with the size and digest changed.
+const CONTENT_CHANGED: &str = "S.5....T.";
+
+/// The second host's newer `libfoo` ships a file the first host's does
+/// not, and that file is the one changed. The merge keeps every path any
+/// host's copy owns, so the change finds its owner and the fleet names
+/// `libfoo`, although the `rpm -Va` row names no package.
+#[test]
+fn a_file_only_a_later_hosts_version_owns_makes_its_package_notable() {
+    const OLD: &str = "/usr/lib64/libfoo.so.1";
+    const NEW: &str = "/usr/lib64/libfoo-new.so";
+    let mut web1 = host("web1", "mod_ssl");
+    with_auto(&mut web1, "libfoo", &[OLD]);
+    let mut web2 = host("web2", "tmux");
+    with_auto(&mut web2, "libfoo", &[OLD, NEW]);
+    web2.rpm.as_mut().expect("rpm section").rpm_va = vec![RpmVaEntry {
+        path: NEW.into(),
+        flags: CONTENT_CHANGED.into(),
+        package: None,
+    }];
+
+    let fleet = fleet(vec![web1, web2]);
+    let owned: Vec<&str> = fleet
+        .rpm
+        .as_ref()
+        .expect("rpm section")
+        .file_ownership
+        .iter()
+        .filter(|e| e.package_name == "libfoo")
+        .flat_map(|e| e.paths.iter().map(String::as_str))
+        .collect();
+    assert_eq!(owned, [OLD, NEW], "one entry, every host's paths");
+
+    assert_eq!(notability(&fleet, "libfoo"), (true, true));
 }
