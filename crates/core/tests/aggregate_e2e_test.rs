@@ -303,7 +303,7 @@ fn test_e2e_validation_os_major_mismatch() {
     with_rpms(&mut s1, &["httpd"]);
     with_services(&mut s1, &["httpd.service"]);
 
-    let mut s2 = make_rich_snap("host-b", "8.9");
+    let mut s2 = make_rich_snap("host-b", "10.2");
     with_rpms(&mut s2, &["httpd"]);
     with_services(&mut s2, &["httpd.service"]);
 

@@ -319,13 +319,13 @@ mod tests {
         };
         assert_eq!(os_major_version(&source), Some(9));
 
-        let source_el8 = SourceSystem::PackageBased {
+        let source_el10 = SourceSystem::PackageBased {
             os_release: OsRelease {
-                version_id: "8.9".into(),
+                version_id: "10.2".into(),
                 ..Default::default()
             },
         };
-        assert_eq!(os_major_version(&source_el8), Some(8));
+        assert_eq!(os_major_version(&source_el10), Some(10));
     }
 
     #[test]
@@ -344,11 +344,11 @@ mod tests {
         // Create a pattern that only fires on EL9+
         let exec = MockExecutor::new().with_dir("/etc/xinetd.d", vec!["telnet"]);
 
-        // On EL8, the pattern fires (min_os_major is None for all current patterns)
-        let advisories = check_modernization_patterns(&exec, 8);
+        // On EL9, the pattern fires (min_os_major is None for all current patterns)
+        let advisories = check_modernization_patterns(&exec, 9);
         assert!(
             advisories.iter().any(|(p, _)| p.contains("telnet")),
-            "xinetd should fire on EL8 (min_os_major is None)"
+            "xinetd should fire on EL9 (min_os_major is None)"
         );
     }
 

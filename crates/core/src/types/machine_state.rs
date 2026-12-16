@@ -308,7 +308,7 @@ impl<'de> Deserialize<'de> for MachineStateMember {
 /// member's notice depends on it. Only the NVMe host id differs today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BaseRelease {
-    /// A RHEL 9 base, which a RHEL 8 or 9 host resolves to by default.
+    /// A RHEL 9 base, which a RHEL 9 host resolves to by default.
     /// `nvme-cli`'s install scriptlet writes `/etc/nvme/hostnqn` and
     /// `hostid` when the base is composed, and nothing on a deployed
     /// machine rewrites them, so every machine built from it shares one
@@ -705,15 +705,10 @@ mod tests {
     }
 
     /// The default target for a RHEL host maps to the release its
-    /// Containerfile builds on: RHEL 8 has no bootc base and resolves to
-    /// the RHEL 9 one.
+    /// Containerfile builds on.
     #[test]
     fn a_default_target_maps_to_the_release_it_resolves_to() {
-        let cases = [
-            ("8.10", BaseRelease::El9),
-            ("9.8", BaseRelease::El9),
-            ("10.2", BaseRelease::El10),
-        ];
+        let cases = [("9.8", BaseRelease::El9), ("10.2", BaseRelease::El10)];
         for (version, expected) in cases {
             let target =
                 crate::baseline::resolve_base_image(&os("rhel", version), None, None, None)

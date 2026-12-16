@@ -167,12 +167,12 @@ fn test_architecture_match_ok() {
 #[test]
 fn test_os_major_version_mismatch() {
     let a = make_snap("host-1", "9.4");
-    let b = make_snap("host-2", "8.9");
+    let b = make_snap("host-2", "10.2");
     let result = validate_snapshots(&[a, b]);
     assert!(result.errors.iter().any(|e| matches!(
         e,
         AggregateValidationError::OsMajorVersionMismatch { versions }
-        if *versions == vec!["8".to_string(), "9".to_string()]
+        if *versions == vec!["10".to_string(), "9".to_string()]
     )));
 }
 
@@ -532,7 +532,7 @@ fn test_multiple_errors_reported() {
     use inspectah_core::types::rpm::{PackageEntry, RpmSection};
     // Schema mismatch + duplicate hostname + architecture mismatch
     let mut a = make_snap("web-01", "9.4");
-    let mut b = make_snap("web-01", "8.9");
+    let mut b = make_snap("web-01", "10.2");
     a.schema_version = 14;
     b.schema_version = 15;
     // Architecture is inferred from RPM package arch fields

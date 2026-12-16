@@ -43,6 +43,33 @@ impl OsRelease {
         }
         os
     }
+
+    /// The release as inspectah names it: `"RHEL 10.2"` when `ID` is
+    /// `rhel`, otherwise `"<NAME> <VERSION_ID>"`.
+    pub fn release_label(&self) -> String {
+        self.label_with(&self.version_id)
+    }
+
+    /// The major release, named as [`Self::release_label`] names the
+    /// release: `"RHEL 10"` for RHEL 10.2.
+    pub fn release_major_label(&self) -> String {
+        self.label_with(self.version_id.split('.').next().unwrap_or_default())
+    }
+
+    /// The major release `VERSION_ID` starts with, or `None` when it
+    /// names none.
+    pub fn major(&self) -> Option<u32> {
+        self.version_id.split('.').next()?.parse().ok()
+    }
+
+    fn label_with(&self, version: &str) -> String {
+        let name = if self.id == "rhel" {
+            "RHEL"
+        } else {
+            &self.name
+        };
+        format!("{name} {version}").trim().to_string()
+    }
 }
 
 /// System type as stored in the snapshot JSON.

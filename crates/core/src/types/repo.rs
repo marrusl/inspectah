@@ -386,11 +386,10 @@ impl BuildDnf {
     /// The dnf of the base image the export builds on, from the source
     /// host's distro: the evidence base-image resolution maps from
     /// (`resolve_from_os_release`). A RHEL or CentOS host gets that
-    /// distro's bootc image, whose dnf is dnf 4 (an EL8 host maps to EL9);
-    /// a Fedora host gets `fedora-bootc` at
-    /// [`crate::baseline::FEDORA_BOOTC_MIN`] (41) or later, and Fedora's
-    /// dnf is dnf 5 from 41 on. Any other distro, or none recorded, is
-    /// [`BuildDnf::Unknown`].
+    /// distro's bootc image, whose dnf is dnf 4; a Fedora host is
+    /// [`crate::baseline::FEDORA_BOOTC_MIN`] (41) or later, since the scan
+    /// refuses older ones, and Fedora's dnf is dnf 5 from 41 on. Any other
+    /// distro, or none recorded, is [`BuildDnf::Unknown`].
     pub fn for_host(os: Option<&crate::types::os::OsRelease>) -> BuildDnf {
         match os.map(|os| os.id.as_str()) {
             Some("rhel" | "centos") => BuildDnf::Dnf4,

@@ -729,9 +729,29 @@ pub fn format_resolution_error(cause: &str) -> String {
     )
 }
 
+/// A scan refusal for stderr: the catalog's sentence, as the refine UI
+/// would show the same key.
+pub fn format_scan_refusal(refusal: &inspectah_core::baseline::ScanRefusal) -> String {
+    format!("Error: {refusal}\n")
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_scan_refusal_prints_the_catalog_sentence() {
+        use inspectah_core::baseline::{ScanRefusal, SourceDistro};
+        let refusal = ScanRefusal::SourceReleaseUnsupported {
+            source_release: "CentOS Stream 8".to_string(),
+            distro: SourceDistro::Centos,
+        };
+        assert_eq!(
+            format_scan_refusal(&refusal),
+            format!("Error: {}\n", inspectah_core::catalog::sentence(&refusal))
+        );
+        assert!(!format_scan_refusal(&refusal).contains("Leapp"));
+    }
     use inspectah_collect::baseline::{ContainerStep, ImageSource};
 
     // ── Classifier tests ──────────────────────────────────────────

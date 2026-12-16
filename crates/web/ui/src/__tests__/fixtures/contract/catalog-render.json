@@ -1605,6 +1605,49 @@
         "field": "subordinate_ids"
       },
       "sentence": "The subordinate id list of root on the host is not a value inspectah writes into a build line, so it is not carried."
+    },
+    {
+      "message": {
+        "kind": "source_release_unsupported",
+        "source_release": "RHEL 8.10",
+        "distro": "rhel"
+      },
+      "sentence": "inspectah does not scan RHEL 8.10. RHEL before 9 has no bootc base image. Upgrade the host to RHEL 9.6 or later with Leapp, then scan it."
+    },
+    {
+      "message": {
+        "kind": "source_release_unsupported",
+        "source_release": "CentOS Stream 8",
+        "distro": "centos"
+      },
+      "sentence": "inspectah does not scan CentOS Stream 8. CentOS Stream before 9 has no bootc base image. Move the host to CentOS Stream 9 or 10, then scan it."
+    },
+    {
+      "message": {
+        "kind": "source_release_unsupported",
+        "source_release": "Fedora Linux 40",
+        "distro": "fedora"
+      },
+      "sentence": "inspectah does not scan Fedora Linux 40. inspectah takes Fedora 41 and later. Upgrade the host to a current Fedora release, then scan it."
+    },
+    {
+      "message": {
+        "kind": "target_major_mismatch",
+        "target_image": "registry.redhat.io/rhel10/rhel-bootc:latest",
+        "target_release": "RHEL 10",
+        "source_release": "RHEL 9.8",
+        "source_major": "RHEL 9"
+      },
+      "sentence": "registry.redhat.io/rhel10/rhel-bootc:latest is RHEL 10, and this host runs RHEL 9.8. inspectah compares a host only with a base image of its own major release. Choose a base image of RHEL 9, or bring the host to the target's major release first and scan it again."
+    },
+    {
+      "message": {
+        "kind": "target_major_mismatch",
+        "target_image": "quay.io/example/base:latest",
+        "source_release": "RHEL 9.8",
+        "source_major": "RHEL 9"
+      },
+      "sentence": "inspectah could not read the release of quay.io/example/base:latest, so it cannot confirm that it is RHEL 9 like this host, which runs RHEL 9.8. Choose a base image whose /etc/os-release has a VERSION_ID."
     }
   ],
   "lists": [

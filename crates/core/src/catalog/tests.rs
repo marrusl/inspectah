@@ -11,6 +11,7 @@ use super::{
 };
 use crate::aggregate::notices::{AccountNamespace, FleetNotice, ReasonCounts};
 use crate::aggregate::validate::InputWarning;
+use crate::baseline::{ScanRefusal, SourceDistro};
 use crate::defaults::reasons::{
     DefaultReason, LockReason, NeedsReviewCause, OwnerHold, RepoOwnershipCause,
 };
@@ -440,6 +441,49 @@ fn account_change_examples() -> Vec<AccountChange> {
         out.push(AccountChange::ValueRefused {
             name: name("root"),
             field,
+        });
+    }
+    out
+}
+
+fn scan_refusal_variant(r: &ScanRefusal) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        ScanRefusal {
+            SourceReleaseUnsupported,
+            TargetMajorMismatch
+        }
+    )
+}
+
+/// Each distro the source refusal advises on, and the mismatch with and
+/// without the target's release.
+fn scan_refusal_examples() -> Vec<ScanRefusal> {
+    let distros = every_unit_variant!(SourceDistro {
+        Rhel,
+        Centos,
+        Fedora
+    });
+    let mut out: Vec<ScanRefusal> = distros
+        .into_iter()
+        .zip(["RHEL 8.10", "CentOS Stream 8", "Fedora Linux 40"])
+        .map(|(distro, release)| ScanRefusal::SourceReleaseUnsupported {
+            source_release: release.to_string(),
+            distro,
+        })
+        .collect();
+    for (image, target_release) in [
+        (
+            "registry.redhat.io/rhel10/rhel-bootc:latest",
+            Some("RHEL 10".to_string()),
+        ),
+        ("quay.io/example/base:latest", None),
+    ] {
+        out.push(ScanRefusal::TargetMajorMismatch {
+            target_image: image.to_string(),
+            target_release,
+            source_release: "RHEL 9.8".to_string(),
+            source_major: "RHEL 9".to_string(),
         });
     }
     out
@@ -881,6 +925,7 @@ fn every_message() -> Vec<Value> {
     out.extend(lock_reason_examples().iter().map(json));
     out.extend(carry_advisory_examples().iter().map(json));
     out.extend(input_warning_examples().iter().map(json));
+    out.extend(scan_refusal_examples().iter().map(json));
     out.extend(account_change_examples().iter().map(json));
     out.extend(dnf_metadata_warning_examples().iter().map(json));
     out.extend(fleet_notice_examples().iter().map(json));
@@ -952,6 +997,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = input_warning_variant(&w);
         seen.insert(("InputWarning", variant, all));
         names.push(wire_name(&w));
+    }
+    for r in scan_refusal_examples() {
+        let (variant, all) = scan_refusal_variant(&r);
+        seen.insert(("ScanRefusal", variant, all));
+        names.push(wire_name(&r));
     }
     for c in account_change_examples() {
         let (variant, all) = account_change_variant(&c);
@@ -1223,6 +1273,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<LockReason>(message.clone()).is_ok()
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
+            || serde_json::from_value::<ScanRefusal>(message.clone()).is_ok()
             || serde_json::from_value::<AccountChange>(message.clone()).is_ok()
             || serde_json::from_value::<DnfMetadataWarning>(message.clone()).is_ok()
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()

@@ -8,6 +8,7 @@
 //! [`ReportAdvisoryType`](crate::types::advisory::ReportAdvisoryType) and
 //! [`CarryAdvisory`](crate::types::advisory::CarryAdvisory),
 //! [`InputWarning`](crate::aggregate::validate::InputWarning),
+//! [`ScanRefusal`](crate::baseline::ScanRefusal),
 //! [`DnfMetadataWarning`](crate::types::rpm::DnfMetadataWarning),
 //! [`FleetNotice`](crate::aggregate::notices::FleetNotice),
 //! [`FleetCounts`](crate::types::aggregate::FleetCounts) and

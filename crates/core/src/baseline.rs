@@ -4,7 +4,8 @@
 //! - Resolution strategies for discovering the base image reference
 //! - Baseline package data extracted from the base image
 //! - Target image identity (canonical ref + strategy)
-//! - Version floor constants for RHEL and Fedora bootc support
+//! - The supported source releases and the same-major target rule
+//!   ([`ScanRefusal`])
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -119,24 +120,13 @@ impl BaselineData {
     /// The base's release for the `FROM` comment: `"RHEL 10.2"` when `ID`
     /// is `rhel`, otherwise `"<NAME> <VERSION_ID>"`.
     pub fn release_label(&self) -> String {
-        let release = &self.release;
-        if release.id == "rhel" {
-            format!("RHEL {}", release.version_id)
-        } else {
-            format!("{} {}", release.name, release.version_id)
-        }
+        self.release.release_label()
     }
 
     /// The base's major release, named as [`Self::release_label`] names
     /// the release: `"RHEL 10"` for RHEL 10.2.
     pub fn release_major_label(&self) -> String {
-        let release = &self.release;
-        let major = release.version_id.split('.').next().unwrap_or_default();
-        if release.id == "rhel" {
-            format!("RHEL {major}")
-        } else {
-            format!("{} {major}", release.name)
-        }
+        self.release.release_major_label()
     }
 }
 
@@ -315,9 +305,8 @@ pub fn target_needs_unit(unit: &str, action: UnitAction) -> bool {
 /// The tag a RHEL host's default base image uses (spec decision 5).
 pub const RHEL_BOOTC_TAG: &str = "latest";
 
-/// Minimum Fedora bootc version.
-///
-/// Fedora 41+ supports bootc.
+/// The first Fedora release inspectah takes as a source: Fedora 41 and
+/// later have a bootc base.
 pub const FEDORA_BOOTC_MIN: u32 = 41;
 
 /// Errors during base image resolution.
@@ -341,6 +330,154 @@ impl fmt::Display for ResolutionError {
 }
 
 impl std::error::Error for ResolutionError {}
+
+// ---------------------------------------------------------------------------
+// Supported source releases and same-major targets
+// ---------------------------------------------------------------------------
+
+/// The distro of a source release the scan refuses, which picks the
+/// advice in the refusal's sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceDistro {
+    /// RHEL before 9: the way forward is a Leapp upgrade.
+    Rhel,
+    /// CentOS Stream before 9.
+    Centos,
+    /// Fedora before [`FEDORA_BOOTC_MIN`].
+    Fedora,
+}
+
+/// Why the scan stops before collecting anything: tagged `kind` with its
+/// wire name, its fields typed, its sentence in the catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScanRefusal {
+    /// The host runs a release inspectah does not take as a source: RHEL
+    /// or CentOS Stream before 9, or Fedora before [`FEDORA_BOOTC_MIN`].
+    SourceReleaseUnsupported {
+        /// The host's release, for example `"RHEL 8.10"`.
+        source_release: String,
+        distro: SourceDistro,
+    },
+    /// The target base image is not the host's major release. inspectah
+    /// compares a host only with a base of its own major release.
+    TargetMajorMismatch {
+        /// The normalized target image reference.
+        target_image: String,
+        /// The target's release, for example `"RHEL 10.2"`; absent when
+        /// the base's `VERSION_ID` names no major release.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_release: Option<String>,
+        /// The host's release, for example `"RHEL 9.8"`.
+        source_release: String,
+        /// The host's major release, for example `"RHEL 9"`.
+        source_major: String,
+    },
+}
+
+impl fmt::Display for ScanRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&crate::catalog::sentence(self))
+    }
+}
+
+impl std::error::Error for ScanRefusal {}
+
+/// Refuse a host whose release inspectah does not take as a source. Runs
+/// before the target is resolved, so nothing is pulled, and a
+/// `--base-image` does not bypass it.
+pub fn check_source_release(source: &OsRelease) -> Result<(), ScanRefusal> {
+    let (distro, floor) = match source.id.as_str() {
+        "rhel" => (SourceDistro::Rhel, EL_SOURCE_MIN),
+        "centos" => (SourceDistro::Centos, EL_SOURCE_MIN),
+        "fedora" => (SourceDistro::Fedora, FEDORA_BOOTC_MIN),
+        _ => return Ok(()),
+    };
+    if source.major().is_some_and(|major| major >= floor) {
+        return Ok(());
+    }
+    Err(ScanRefusal::SourceReleaseUnsupported {
+        source_release: source.release_label(),
+        distro,
+    })
+}
+
+/// Refuse a target whose reference names a major release other than the
+/// host's, before it is pulled. Only the bootc base images' own naming is
+/// read (`rhel<N>/rhel-bootc`, `centos-bootc:stream<N>`,
+/// `fedora-bootc:<N>`); any other reference passes here and is checked by
+/// [`check_target_release`] once the base is read.
+pub fn check_target_ref(source: &OsRelease, image_ref: &str) -> Result<(), ScanRefusal> {
+    let Some((target_major, target_release)) = major_named_by_ref(image_ref) else {
+        return Ok(());
+    };
+    match source.major() {
+        Some(major) if major != target_major => {
+            Err(mismatch(source, image_ref, Some(target_release)))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Refuse a base whose `/etc/os-release` is not the host's major release,
+/// or names none.
+pub fn check_target_release(
+    source: &OsRelease,
+    image_ref: &str,
+    base: &OsRelease,
+) -> Result<(), ScanRefusal> {
+    match (source.major(), base.major()) {
+        (Some(host), Some(target)) if host == target => Ok(()),
+        (_, Some(_)) => Err(mismatch(source, image_ref, Some(base.release_label()))),
+        (_, None) => Err(mismatch(source, image_ref, None)),
+    }
+}
+
+/// The first major release of RHEL and CentOS Stream with a bootc base.
+const EL_SOURCE_MIN: u32 = 9;
+
+fn mismatch(source: &OsRelease, image_ref: &str, target_release: Option<String>) -> ScanRefusal {
+    ScanRefusal::TargetMajorMismatch {
+        target_image: image_ref.to_string(),
+        target_release,
+        source_release: source.release_label(),
+        source_major: source.release_major_label(),
+    }
+}
+
+/// The major release a bootc base image's own reference names, with its
+/// label: `rhel10/rhel-bootc` is RHEL 10, `centos-bootc:stream10` CentOS
+/// Stream 10, `fedora-bootc:42` Fedora 42. `None` for any other name, or
+/// a tag that is not a release (`fedora-bootc:latest`).
+fn major_named_by_ref(image_ref: &str) -> Option<(u32, String)> {
+    let without_digest = image_ref.split('@').next().unwrap_or(image_ref);
+    let (repo, tag) = match without_digest.rfind(':') {
+        Some(colon) if !without_digest[colon..].contains('/') => {
+            (&without_digest[..colon], Some(&without_digest[colon + 1..]))
+        }
+        _ => (without_digest, None),
+    };
+    let mut segments = repo.rsplit('/');
+    let image = segments.next()?;
+    let namespace = segments.next().unwrap_or_default();
+    let major = |digits: &str| digits.parse::<u32>().ok();
+    match image {
+        "rhel-bootc" => {
+            let n = major(namespace.strip_prefix("rhel")?)?;
+            Some((n, format!("RHEL {n}")))
+        }
+        "centos-bootc" => {
+            let n = major(tag?.strip_prefix("stream")?)?;
+            Some((n, format!("CentOS Stream {n}")))
+        }
+        "fedora-bootc" => {
+            let n = major(tag?)?;
+            Some((n, format!("Fedora {n}")))
+        }
+        _ => None,
+    }
+}
 
 /// Errors during image reference normalization.
 #[derive(Debug, Clone, PartialEq)]
@@ -387,52 +524,6 @@ const FEDORA_ATOMIC_DESKTOP_VARIANTS: &[&str] = &[
 
 /// UBlue metadata path.
 pub const UBLUE_METADATA_PATH: &str = "/usr/share/ublue-os/image-info.json";
-
-// ---------------------------------------------------------------------------
-// Version clamping
-// ---------------------------------------------------------------------------
-
-/// Compare dot-separated integer version strings, return max(version, minimum).
-///
-/// If either string is unparseable, returns `minimum` (fail safe).
-pub fn clamp_version(version: &str, minimum: &str) -> String {
-    let v_parts = match parse_version_parts(version) {
-        Some(p) => p,
-        None => return minimum.to_string(),
-    };
-    let m_parts = match parse_version_parts(minimum) {
-        Some(p) => p,
-        None => return minimum.to_string(),
-    };
-
-    let max_len = v_parts.len().max(m_parts.len());
-    for i in 0..max_len {
-        let v = v_parts.get(i).copied().unwrap_or(0);
-        let m = m_parts.get(i).copied().unwrap_or(0);
-        if v < m {
-            return minimum.to_string();
-        }
-        if v > m {
-            return version.to_string();
-        }
-    }
-    version.to_string()
-}
-
-/// Split a version string like "9.6" into [9, 6].
-fn parse_version_parts(version: &str) -> Option<Vec<u32>> {
-    if version.is_empty() {
-        return None;
-    }
-    let mut parts = Vec::new();
-    for p in version.split('.') {
-        match p.parse::<u32>() {
-            Ok(n) => parts.push(n),
-            Err(_) => return None,
-        }
-    }
-    Some(parts)
-}
 
 // ---------------------------------------------------------------------------
 // Base image resolution
@@ -566,38 +657,29 @@ fn resolve_ublue(ub: &UblueMetadata) -> Result<BaseImageResolution, ResolutionEr
 /// Map os-release fields to a base image. RHEL gets the `:latest` tag of
 /// the host's major release, so the image follows each new minor release;
 /// the `FROM` comment records the minor and digest the scan checked
-/// against. Fedora keeps its release tag, clamped to the first with bootc.
+/// against. CentOS Stream and Fedora keep their release. A release with no
+/// bootc base never gets here: [`check_source_release`] refuses it first.
 fn resolve_from_os_release(os_release: &OsRelease) -> Result<BaseImageResolution, ResolutionError> {
     let id = os_release.id.as_str();
     let version_id = os_release.version_id.as_str();
     let major = version_id.split('.').next().unwrap_or("");
 
-    // EL8 hosts have no bootc image: map up to the closest available
-    // bootc base (EL9).
-    let effective_major = if major == "8" { "9" } else { major };
-
     match id {
         "rhel" => Ok(BaseImageResolution {
             image_ref: format!(
                 "registry.redhat.io/rhel{}/rhel-bootc:{}",
-                effective_major, RHEL_BOOTC_TAG
+                major, RHEL_BOOTC_TAG
             ),
             strategy: ResolutionStrategy::OsRelease,
         }),
         "centos" => Ok(BaseImageResolution {
-            image_ref: format!(
-                "quay.io/centos-bootc/centos-bootc:stream{}",
-                effective_major
-            ),
+            image_ref: format!("quay.io/centos-bootc/centos-bootc:stream{}", major),
             strategy: ResolutionStrategy::OsRelease,
         }),
-        "fedora" => {
-            let effective = clamp_version(major, &FEDORA_BOOTC_MIN.to_string());
-            Ok(BaseImageResolution {
-                image_ref: format!("quay.io/fedora/fedora-bootc:{}", effective),
-                strategy: ResolutionStrategy::OsRelease,
-            })
-        }
+        "fedora" => Ok(BaseImageResolution {
+            image_ref: format!("quay.io/fedora/fedora-bootc:{}", major),
+            strategy: ResolutionStrategy::OsRelease,
+        }),
         _ => Err(ResolutionError::UnknownDistro { id: id.to_string() }),
     }
 }
@@ -860,46 +942,6 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // clamp_version tests
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn clamp_version_below_minimum() {
-        assert_eq!(clamp_version("9.4", "9.6"), "9.6");
-    }
-
-    #[test]
-    fn clamp_version_at_minimum() {
-        assert_eq!(clamp_version("9.6", "9.6"), "9.6");
-    }
-
-    #[test]
-    fn clamp_version_above_minimum() {
-        assert_eq!(clamp_version("9.8", "9.6"), "9.8");
-    }
-
-    #[test]
-    fn clamp_version_different_major() {
-        assert_eq!(clamp_version("10.0", "10.0"), "10.0");
-    }
-
-    #[test]
-    fn clamp_version_unparseable_returns_minimum() {
-        assert_eq!(clamp_version("abc", "9.6"), "9.6");
-    }
-
-    #[test]
-    fn clamp_version_empty_returns_minimum() {
-        assert_eq!(clamp_version("", "9.6"), "9.6");
-    }
-
-    #[test]
-    fn clamp_version_single_component() {
-        assert_eq!(clamp_version("40", "41"), "41");
-        assert_eq!(clamp_version("42", "41"), "42");
-    }
-
-    // -----------------------------------------------------------------------
     // resolve_base_image tests
     // -----------------------------------------------------------------------
 
@@ -910,6 +952,206 @@ mod tests {
             variant_id: variant_id.to_string(),
             ..Default::default()
         }
+    }
+
+    /// An os-release as the host or a base reads it, with its `NAME`.
+    fn release(id: &str, name: &str, version_id: &str) -> OsRelease {
+        OsRelease {
+            id: id.to_string(),
+            name: name.to_string(),
+            version_id: version_id.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn unsupported_source_releases_are_refused() {
+        let cases = [
+            (
+                "rhel",
+                "Red Hat Enterprise Linux",
+                "8.10",
+                "RHEL 8.10",
+                SourceDistro::Rhel,
+            ),
+            (
+                "rhel",
+                "Red Hat Enterprise Linux",
+                "7.9",
+                "RHEL 7.9",
+                SourceDistro::Rhel,
+            ),
+            (
+                "centos",
+                "CentOS Stream",
+                "8",
+                "CentOS Stream 8",
+                SourceDistro::Centos,
+            ),
+            (
+                "fedora",
+                "Fedora Linux",
+                "40",
+                "Fedora Linux 40",
+                SourceDistro::Fedora,
+            ),
+            (
+                "fedora",
+                "Fedora Linux",
+                "",
+                "Fedora Linux",
+                SourceDistro::Fedora,
+            ),
+        ];
+        for (id, name, version, label, distro) in cases {
+            assert_eq!(
+                check_source_release(&release(id, name, version)),
+                Err(ScanRefusal::SourceReleaseUnsupported {
+                    source_release: label.to_string(),
+                    distro,
+                }),
+                "{id} {version}"
+            );
+        }
+    }
+
+    #[test]
+    fn supported_source_releases_pass() {
+        let cases = [
+            ("rhel", "Red Hat Enterprise Linux", "9.0"),
+            ("rhel", "Red Hat Enterprise Linux", "9.8"),
+            ("rhel", "Red Hat Enterprise Linux", "10.2"),
+            ("centos", "CentOS Stream", "9"),
+            ("centos", "CentOS Stream", "10"),
+            ("fedora", "Fedora Linux", "41"),
+            ("fedora", "Fedora Linux", "44"),
+            // Other distros are left to resolution and the same-major check.
+            ("almalinux", "AlmaLinux", "9.6"),
+        ];
+        for (id, name, version) in cases {
+            assert_eq!(
+                check_source_release(&release(id, name, version)),
+                Ok(()),
+                "{id} {version}"
+            );
+        }
+    }
+
+    /// A RHEL 9 host and a RHEL 10 base, named by the reference: refused
+    /// before the pull, whatever the registry.
+    #[test]
+    fn a_cross_major_reference_is_refused_before_the_pull() {
+        let rhel9 = release("rhel", "Red Hat Enterprise Linux", "9.8");
+        let cases = [
+            ("registry.redhat.io/rhel10/rhel-bootc:latest", "RHEL 10"),
+            ("registry.redhat.io/rhel10/rhel-bootc:10.2", "RHEL 10"),
+            ("mirror.example.com:5000/rhel10/rhel-bootc", "RHEL 10"),
+            (
+                "quay.io/centos-bootc/centos-bootc:stream10",
+                "CentOS Stream 10",
+            ),
+            ("quay.io/fedora/fedora-bootc:42", "Fedora 42"),
+        ];
+        for (image, target) in cases {
+            assert_eq!(
+                check_target_ref(&rhel9, image),
+                Err(ScanRefusal::TargetMajorMismatch {
+                    target_image: image.to_string(),
+                    target_release: Some(target.to_string()),
+                    source_release: "RHEL 9.8".to_string(),
+                    source_major: "RHEL 9".to_string(),
+                }),
+                "{image}"
+            );
+        }
+    }
+
+    /// Same major (any minor, either distro), or a reference that does not
+    /// name its release: nothing to refuse before the pull.
+    #[test]
+    fn a_same_major_or_unnamed_reference_passes_before_the_pull() {
+        let rhel9 = release("rhel", "Red Hat Enterprise Linux", "9.8");
+        let centos9 = release("centos", "CentOS Stream", "9");
+        let rhel10 = release("rhel", "Red Hat Enterprise Linux", "10.2");
+        let cases = [
+            (&rhel9, "registry.redhat.io/rhel9/rhel-bootc:latest"),
+            (&rhel9, "registry.redhat.io/rhel9/rhel-bootc:9.6"),
+            (&rhel9, "quay.io/centos-bootc/centos-bootc:stream9"),
+            (&rhel9, "quay.io/example/custom-bootc:latest"),
+            (&rhel9, "quay.io/example/rhel10-bootc:latest"),
+            (&centos9, "registry.redhat.io/rhel9/rhel-bootc:latest"),
+            (&rhel10, "registry.redhat.io/rhel10/rhel-bootc:latest"),
+            (&rhel10, "quay.io/centos-bootc/centos-bootc:stream10"),
+        ];
+        for (host, image) in cases {
+            assert_eq!(check_target_ref(host, image), Ok(()), "{image}");
+        }
+    }
+
+    #[test]
+    fn a_same_major_base_passes_after_the_read() {
+        let rhel9 = release("rhel", "Red Hat Enterprise Linux", "9.8");
+        let centos9 = release("centos", "CentOS Stream", "9");
+        let rhel10 = release("rhel", "Red Hat Enterprise Linux", "10.2");
+        let cases = [
+            // A base whose minor is below the host's stays allowed.
+            (&rhel9, release("rhel", "Red Hat Enterprise Linux", "9.6")),
+            (&rhel9, release("rhel", "Red Hat Enterprise Linux", "9.8")),
+            // Cross-distro within a major stays allowed.
+            (&rhel9, release("centos", "CentOS Stream", "9")),
+            (&centos9, release("rhel", "Red Hat Enterprise Linux", "9.8")),
+            (&rhel10, release("rhel", "Red Hat Enterprise Linux", "10.0")),
+        ];
+        for (host, base) in cases {
+            assert_eq!(
+                check_target_release(host, "quay.io/example/base:latest", &base),
+                Ok(()),
+                "{host:?} on {base:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cross_major_base_is_refused_after_the_read() {
+        let rhel9 = release("rhel", "Red Hat Enterprise Linux", "9.8");
+        let image = "quay.io/example/base:latest";
+        assert_eq!(
+            check_target_release(
+                &rhel9,
+                image,
+                &release("rhel", "Red Hat Enterprise Linux", "10.2")
+            ),
+            Err(ScanRefusal::TargetMajorMismatch {
+                target_image: image.to_string(),
+                target_release: Some("RHEL 10.2".to_string()),
+                source_release: "RHEL 9.8".to_string(),
+                source_major: "RHEL 9".to_string(),
+            })
+        );
+        // A base with no readable VERSION_ID cannot be confirmed.
+        assert_eq!(
+            check_target_release(
+                &rhel9,
+                image,
+                &release("rhel", "Red Hat Enterprise Linux", "")
+            ),
+            Err(ScanRefusal::TargetMajorMismatch {
+                target_image: image.to_string(),
+                target_release: None,
+                source_release: "RHEL 9.8".to_string(),
+                source_major: "RHEL 9".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_scan_refusal_prints_its_catalog_sentence() {
+        let refusal = ScanRefusal::SourceReleaseUnsupported {
+            source_release: "RHEL 8.10".to_string(),
+            distro: SourceDistro::Rhel,
+        };
+        assert_eq!(refusal.to_string(), crate::catalog::sentence(&refusal));
+        assert!(refusal.to_string().contains("Leapp"));
     }
 
     #[test]
@@ -1039,22 +1281,19 @@ mod tests {
         assert_eq!(result.strategy, ResolutionStrategy::OsRelease);
     }
 
-    /// § 7.1: RHEL resolves to `:latest` for the host's major release, RHEL
-    /// 8 to the RHEL 9 one; CentOS Stream and Fedora keep their tags.
+    /// § 7.1: RHEL resolves to `:latest` for the host's major release;
+    /// CentOS Stream and Fedora keep their tags.
     #[test]
     fn resolve_from_os_release_tags() {
         let rhel9 = "registry.redhat.io/rhel9/rhel-bootc:latest";
         let rhel10 = "registry.redhat.io/rhel10/rhel-bootc:latest";
         let cases = [
-            ("rhel", "8.10", rhel9),
             ("rhel", "9.4", rhel9),
             ("rhel", "9.8", rhel9),
             ("rhel", "10.0", rhel10),
             ("rhel", "10.2", rhel10),
-            ("centos", "8", "quay.io/centos-bootc/centos-bootc:stream9"),
             ("centos", "9", "quay.io/centos-bootc/centos-bootc:stream9"),
             ("centos", "10", "quay.io/centos-bootc/centos-bootc:stream10"),
-            ("fedora", "40", "quay.io/fedora/fedora-bootc:41"),
             ("fedora", "44", "quay.io/fedora/fedora-bootc:44"),
         ];
         for (id, version, expected) in cases {
@@ -1063,22 +1302,6 @@ mod tests {
             assert_eq!(result.image_ref, expected, "{id} {version}");
             assert_eq!(result.strategy, ResolutionStrategy::OsRelease);
         }
-    }
-
-    #[test]
-    fn resolution_fedora_version_floor_clamped() {
-        // Fedora 40 → clamped to 41
-        let os = make_os_release("fedora", "40", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(result.image_ref, "quay.io/fedora/fedora-bootc:41");
-    }
-
-    #[test]
-    fn resolution_fedora_version_floor_above() {
-        // Fedora 42 → above floor, no clamping
-        let os = make_os_release("fedora", "42", "");
-        let result = resolve_base_image(&os, None, None, None).unwrap();
-        assert_eq!(result.image_ref, "quay.io/fedora/fedora-bootc:42");
     }
 
     #[test]

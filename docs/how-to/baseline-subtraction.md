@@ -19,7 +19,7 @@ using this chain (first match wins):
 2. **Universal Blue metadata**: Detected from UBlue-specific files on the host
 3. **bootc status**: The image reference reported by `bootc status`
 4. **Fedora Atomic Desktop**: Matched from os-release variant ID
-5. **os-release mapping**: Derived from `/etc/os-release` with version clamping
+5. **os-release mapping**: Derived from `/etc/os-release`
 
 The os-release mapping reads the distribution ID and version and picks the
 matching bootc base:
@@ -31,10 +31,15 @@ matching bootc base:
   tag. To compare against one minor release, pass it with `--base-image`.
 - **CentOS Stream** resolves to `quay.io/centos-bootc/centos-bootc:stream9`
   (or `stream10`).
-- **RHEL 8 and CentOS Stream 8** have no bootc image, so they resolve to the
-  EL9 base by default: `registry.redhat.io/rhel9/rhel-bootc:latest` and
-  `quay.io/centos-bootc/centos-bootc:stream9`. Pass `--base-image` if you want
-  a different target.
+- **Fedora** resolves to `quay.io/fedora/fedora-bootc` at the host's release.
+
+inspectah scans RHEL 9 and 10, CentOS Stream 9 and 10, and Fedora 41 and
+later. It refuses an older host before pulling anything: upgrade a RHEL 8
+host to RHEL 9.6 or later with Leapp, then scan it.
+
+The base image must be the host's major release, so a `--base-image` such as
+a RHEL 10 image for a RHEL 9 host is refused. Another distro or an earlier
+minor release of the same major release is accepted.
 
 Once resolved, inspectah uses the container image from local podman storage,
 or pulls it from the registry when it is not stored, and extracts its package

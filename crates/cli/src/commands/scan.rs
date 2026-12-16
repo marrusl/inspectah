@@ -425,6 +425,13 @@ fn open_gate(
     Ok(gate)
 }
 
+/// Print a release refusal's catalog sentence and exit 1, as a target that
+/// cannot be resolved does.
+fn refuse_scan(refusal: &inspectah_core::baseline::ScanRefusal) -> ! {
+    eprint!("{}", super::pull_failure::format_scan_refusal(refusal));
+    std::process::exit(1);
+}
+
 pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     // Require root: scanning reads system state that needs elevated privileges.
     // SAFETY: geteuid() is a simple syscall with no preconditions or invariants.
@@ -463,6 +470,11 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     if !pretty.is_empty() {
         eprintln!("  {pretty}");
     }
+    // Before the target is resolved, so a release with no bootc base
+    // pulls nothing, and a --base-image does not get around it.
+    if let Err(refusal) = inspectah_core::baseline::check_source_release(source.os_release()) {
+        refuse_scan(&refusal);
+    }
 
     // Step 2: Resolve target image
     eprintln!("Resolving target image...");
@@ -482,6 +494,13 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             let norm = inspectah_core::baseline::normalize_image_ref(&res.image_ref)
                 .context("image ref normalization failed")?;
             eprintln!("  {} ({:?})", norm.as_str(), res.strategy);
+            // A reference that names its release is checked before the pull;
+            // any other waits for the base's own os-release below.
+            if let Err(refusal) =
+                inspectah_core::baseline::check_target_ref(source.os_release(), norm.as_str())
+            {
+                refuse_scan(&refusal);
+            }
             let ti = TargetImageIdentity {
                 image_ref: norm.as_str().to_string(),
                 strategy: res.strategy,
@@ -621,6 +640,14 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
                     blob_count,
                 )
             );
+
+            if let Err(refusal) = inspectah_core::baseline::check_target_release(
+                source.os_release(),
+                norm.as_str(),
+                &data.release,
+            ) {
+                refuse_scan(&refusal);
+            }
 
             // Provenance block
             eprintln!("  Baseline extracted: {} packages", data.packages.len());

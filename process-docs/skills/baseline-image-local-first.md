@@ -23,7 +23,7 @@ It is one command instead of two, but the release that added `--policy` to
 `podman pull` was not confirmed against the documented floor (podman 4.4,
 `README.md`). `podman image exists` predates that floor, so the two-command
 form carries no version risk. Revisit only with the floor
-verified on a real EL8 host.
+verified on a real host of the oldest supported release.
 
 ## Pull-first was reconsidered and not adopted
 

@@ -727,5 +727,23 @@
   "fleet_accounts_not_compared": {
     "label": "System accounts not compared",
     "sentence": "This is a fleet, so system accounts, subordinate ids and group administrators were not compared across hosts and no change to them is carried. Scan a host on its own to carry them."
+  },
+  "source_release_unsupported": {
+    "label": "Source release not supported",
+    "sentence": "inspectah does not scan {source_release}. {distro}",
+    "variants": {
+      "distro": {
+        "rhel": "RHEL before 9 has no bootc base image. Upgrade the host to RHEL 9.6 or later with Leapp, then scan it.",
+        "centos": "CentOS Stream before 9 has no bootc base image. Move the host to CentOS Stream 9 or 10, then scan it.",
+        "fedora": "inspectah takes Fedora 41 and later. Upgrade the host to a current Fedora release, then scan it."
+      }
+    }
+  },
+  "target_major_mismatch": {
+    "label": "Target is another major release",
+    "sentence": "{target_image} is {target_release}, and this host runs {source_release}. inspectah compares a host only with a base image of its own major release. Choose a base image of {source_major}, or bring the host to the target's major release first and scan it again.",
+    "without": {
+      "target_release": "inspectah could not read the release of {target_image}, so it cannot confirm that it is {source_major} like this host, which runs {source_release}. Choose a base image whose /etc/os-release has a VERSION_ID."
+    }
   }
 }
