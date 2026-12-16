@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Breaking: Storage rows moved in `/api/snapshot/sections`**: the `storage` section's mount rows left its top-level `items` for one subsection per group, with new ids, and its `/var` directory rows moved to a new `var_directories` section. A script that reads these rows or ids must be updated.
 - **Refine's Storage lists mount points only**: Storage now opens "Mount points", a read-only list grouped as fstab entries, mounted at scan time, LVM volumes and, when a mount names a credentials file, mount credentials. The `/var` directory rows moved unchanged to a "/var directories" section in the Storage group. Long device paths and mount options wrap inside their rows.
+- **Refine names each detail button and grouped search result**: in refine's context sections, such as Network or Kernel & Boot, every row's detail button was named "Expand detail". It now names the row and, in a group, the group, such as "Expand detail for /boot, fstab entries". A global search result from a group names it too, such as "Mount points · fstab entries".
 - **The Export dialog's notices open their details in place**: the machine-state and not-carried notices now have a "Show details" button that lists the provisioning steps or the packages and their units inside the dialog. A link in the expanded details, such as "See all 6 machine-state files in Configuration Files", still closes the dialog and goes to the group.
 
 ### Fixed

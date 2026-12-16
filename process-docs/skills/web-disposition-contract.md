@@ -226,8 +226,10 @@ is the JSON array `["fstab", mount_point, n]`, `["mount", target, n]`,
 with equal fields. Paths alone collide: the fstab and live rows for `/`,
 two swap lines with mount point `none`, a repeated fstab line. The `/var`
 rows are their own section, `var_directories`, with the path ids they
-always had. Neither section, nor any of the four groups, sends a
-`display_name`: the UI names them from `catalog/sectionText.ts`.
+always had. `var_directories` and the four groups send no
+`display_name`: the UI names them from `catalog/sectionText.ts`. Storage
+keeps its wire text, "Storage", which the fleet shows; the single-host
+catalog overrides it with "Mount points".
 
 **Scheduled row ids are kind and source.** `adapter::generic_row_id`
 builds them from `GenericRefItem.scheduled` (`ScheduledSource`, set by
