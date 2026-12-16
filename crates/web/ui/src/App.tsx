@@ -37,6 +37,7 @@ import { useRpmUpload } from "./hooks/useRpmUpload";
 import { useGroups } from "./hooks/useGroups";
 import { isTextInput } from "./hooks/useKeyboard";
 import { Sidebar } from "./components/Sidebar";
+import { NAV_FOCUS_FRAMES, focusActiveNavItem } from "./components/navFocus";
 import { HEADING_FOCUS_SECTIONS, MainContent } from "./components/MainContent";
 import { PACKAGE_ROW_SELECTOR } from "./components/PackageList";
 import { changedUsers } from "./components/userHistory";
@@ -101,32 +102,6 @@ function App() {
 /** Reload the page; the URL's hash keeps the section on screen. */
 function reloadPage() {
   window.location.reload();
-}
-
-/**
- * How many animation frames a number-key jump waits for its sidebar link
- * to show. A link in a collapsed group stays inside the group's `hidden`
- * subnav until the Sidebar's auto-expand effect has rendered, and a
- * hidden element cannot take focus.
- */
-const NAV_FOCUS_FRAMES = 5;
-
-/**
- * Focus the active section's sidebar link, where a number-key jump leaves
- * focus, once it is no longer inside a collapsed group: try again on each
- * of the next `framesLeft` frames.
- */
-function focusActiveNavItem(framesLeft: number) {
-  const link = document.querySelector<HTMLElement>(
-    'nav[aria-label="Section navigation"] [aria-current="page"]',
-  );
-  if (link && !link.closest("[hidden]")) {
-    link.focus();
-    return;
-  }
-  if (framesLeft > 0) {
-    requestAnimationFrame(() => focusActiveNavItem(framesLeft - 1));
-  }
 }
 
 /** Row test id prefixes a reveal looks for, in order. */
@@ -214,8 +189,12 @@ function SingleHostApp({
   /** Tracks whether the current section change came from a keyboard number
    *  key press. When true, the focus effect targets the sidebar nav control
    *  instead of main content, so the user's keyboard position stays in the
-   *  sidebar after pressing 1-8. */
+   *  sidebar after pressing 1-8. The focus effect clears it as it runs. */
   const keyboardNavRef = useRef<boolean>(false);
+  /** Counts number-key jumps. A jump to the section already open changes
+   *  no section, so this is what reruns the focus effect and the Sidebar's
+   *  auto-expand for it. */
+  const [numberKeyJumps, setNumberKeyJumps] = useState(0);
 
   // The active section, for focus moves that run after the render that
   // changed it (a frame later, or when a dialog closes).
@@ -321,33 +300,39 @@ function SingleHostApp({
   }, []);
 
   useEffect(() => {
+    // Read the number-key intent now, so it belongs to this navigation
+    // and never carries over to the next one.
+    const fromNumberKey = keyboardNavRef.current;
+    keyboardNavRef.current = false;
     const focusedWhenScheduled = document.activeElement;
+    let superseded = false;
+    let stopNavFocusRetry: (() => void) | null = null;
     requestAnimationFrame(() => {
+      if (superseded) return;
       if (pendingFocusItemRef.current) return;
 
       // Focus belongs to an open dialog; when it closes, the section
       // takes focus if it has nowhere to return to (below).
-      if (isModalOpen()) {
-        keyboardNavRef.current = false;
-        return;
-      }
+      if (isModalOpen()) return;
 
-      if (focusMovedIntoTextField(focusedWhenScheduled)) {
-        keyboardNavRef.current = false;
-        return;
-      }
+      if (focusMovedIntoTextField(focusedWhenScheduled)) return;
 
       // When navigation came from a keyboard number key press,
       // focus the sidebar nav control instead of main content.
-      if (keyboardNavRef.current) {
-        keyboardNavRef.current = false;
-        focusActiveNavItem(NAV_FOCUS_FRAMES);
+      if (fromNumberKey) {
+        stopNavFocusRetry = focusActiveNavItem(NAV_FOCUS_FRAMES);
         return;
       }
 
       focusSectionContent();
     });
-  }, [activeSection, focusSectionContent]);
+    // A newer navigation takes over focus: this one's frame and any
+    // number-key retry it started stop.
+    return () => {
+      superseded = true;
+      stopNavFocusRetry?.();
+    };
+  }, [activeSection, numberKeyJumps, focusSectionContent]);
   useModalFocusFallback(focusSectionContent);
 
   useEffect(() => {
@@ -833,10 +818,13 @@ function SingleHostApp({
   }, [activeSection, view.data, searchNavCounter]);
 
   /** Section change from keyboard number key (1-8). Sets the ref so the
-   *  focus effect targets the sidebar nav control instead of main content. */
+   *  focus effect targets the sidebar nav control instead of main content,
+   *  and counts the jump so it expands its group and moves focus even when
+   *  the section is already open. */
   const handleKeyboardNav = useCallback((sectionId: string) => {
     keyboardNavRef.current = true;
     setActiveSection(sectionId);
+    setNumberKeyJumps((n) => n + 1);
   }, []);
 
   const handleSidebarSelect = useCallback(
@@ -1041,6 +1029,7 @@ function SingleHostApp({
                 <Sidebar
                   activeSection={activeSection}
                   onSelect={handleSidebarSelect}
+                  numberKeyJumps={numberKeyJumps}
                   stats={view.data?.stats ?? null}
                   sections={sections.data}
                   health={health.data}
@@ -1100,6 +1089,7 @@ function SingleHostApp({
               <Sidebar
                 activeSection={activeSection}
                 onSelect={handleSidebarSelect}
+                numberKeyJumps={numberKeyJumps}
                 stats={view.data?.stats ?? null}
                 sections={sections.data}
                 health={health.data}

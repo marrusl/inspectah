@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Export dialog's notices open their details in place**: the machine-state and not-carried notices now have a "Show details" button that lists the provisioning steps or the packages and their units inside the dialog. A link in the expanded details, such as "See all 6 machine-state files in Configuration Files", still closes the dialog and goes to the group.
 
 ### Fixed
-- **A number key keeps focus on the sidebar in a collapsed group**: in refine, pressing a group's number key while that group was collapsed opened the section but left focus where it was. Focus now moves to the section's sidebar link once the group expands, as it does for an expanded group.
+- **A number key keeps focus on the sidebar in a collapsed group**: in refine, pressing a group's number key while that group was collapsed opened the section but left focus where it was. The key now expands the group, also when its section is already open, and moves focus to the section's sidebar link, as it does for an expanded group.
 
 ## [0.9.1-beta.2] - 2026-12-15
 

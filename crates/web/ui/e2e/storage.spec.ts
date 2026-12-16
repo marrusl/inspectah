@@ -176,6 +176,26 @@ test.describe("Storage: Mount points and /var directories", () => {
     await expect(link).toBeFocused();
   });
 
+  test("key 6 on Mount points with Storage collapsed expands it, and the next click focuses its heading", async ({
+    page,
+  }) => {
+    await open(page, "/#storage");
+    await expect(heading(page, "Mount points")).toBeVisible();
+    const toggle = nav(page).getByRole("button", { name: "Storage" });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await page.locator(MAIN).click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("6");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const link = nav(page).getByRole("link", { name: "Mount points" });
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await expect(link).toBeFocused();
+
+    await nav(page).getByRole("link", { name: "/var directories" }).click();
+    await expect(page).toHaveURL(/#var_directories$/);
+    await expect(heading(page, "/var directories")).toBeFocused();
+  });
+
   test("#var_directories survives Back, Forward and reload, focus on the heading", async ({
     page,
   }) => {

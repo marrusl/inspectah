@@ -37,6 +37,11 @@ const EXPANDED_STORAGE_KEY = "inspectah-sidebar-expanded";
 export interface SidebarProps {
   activeSection: string;
   onSelect: (sectionId: string) => void;
+  /**
+   * Changes on each number-key jump, so a jump to the section already
+   * open still expands its collapsed group.
+   */
+  numberKeyJumps?: number;
   stats: RefineStats | null;
   sections: ReferenceSection[] | null;
   health: HealthResponse | null;
@@ -234,6 +239,7 @@ function getInitialExpanded(): Record<string, boolean> {
 export function Sidebar({
   activeSection,
   onSelect,
+  numberKeyJumps,
   stats,
   sections,
   health,
@@ -262,7 +268,9 @@ export function Sidebar({
 
   // Auto-expand the group containing the active section when navigating.
   // This ensures keyboard (1-8) and search navigation reveal the target
-  // section even if the user previously collapsed its parent group.
+  // section even if the user previously collapsed its parent group. A
+  // number key for the section already open changes only
+  // `numberKeyJumps`, which is why it is a dependency.
   useEffect(() => {
     if (!groups) return;
     const parentGroup = groups.find(
@@ -283,7 +291,7 @@ export function Sidebar({
       }
       return next;
     });
-  }, [activeSection, groups]);
+  }, [activeSection, groups, numberKeyJumps]);
 
   // Focus trap and Escape handler for overlay mode
   useEffect(() => {

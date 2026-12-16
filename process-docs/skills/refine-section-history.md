@@ -1,6 +1,6 @@
 ---
 name: refine-section-history
-description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row that shows, else a heading naming the section (Mount points and /var directories take their heading first), a number key into a collapsed group retries focusing its link until the group shows it, and focus waits while a modal is open (`useModalFocusFallback`); a dialog that opens over another needs `useModalStacking` until PatternFly react-core 6.7; and Vitest's setup resets the URL before each test because the apps read their first section from it.
+description: The refine UI records every section change in the URL's hash through `useSectionHistory`, with no router; a section id `/api/groups` does not list (`configs`, `compose`) must be in App's `SECTION_ALIASES` or Back and pasted URLs send it to Packages; section focus targets a focusable row that shows, else a heading naming the section (Mount points and /var directories take their heading first), each number key is a request of its own (counted, so a key for the section already open still expands its group) and retries focusing its link until the group shows it, giving way to newer focus, and focus waits while a modal is open (`useModalFocusFallback`); a dialog that opens over another needs `useModalStacking` until PatternFly react-core 6.7; and Vitest's setup resets the URL before each test because the apps read their first section from it.
 ---
 
 # Section history lives in the hash
@@ -41,11 +41,24 @@ focus their `h2` first (`HEADING_FOCUS_SECTIONS` in `MainContent.tsx`,
 which gives those headings `tabIndex={-1}`), so a screen reader hears
 the name and the intro line before the rows. A number key leaves focus
 on the section's sidebar link instead (`focusActiveNavItem` in
-`App.tsx`). In a collapsed group that link sits in PatternFly's
-`hidden` and `inert` subnav until the Sidebar's auto-expand effect has
-rendered, and `.focus()` on it does nothing, so the focus retries for a
-few frames until the link is out of `[hidden]`; jsdom focuses hidden
-elements, so only `e2e/storage.spec.ts` catches a regression. The rest:
+`components/navFocus.ts`). Each number key is a request of its own: App
+counts them (`numberKeyJumps`), and the count is a dependency of the
+focus effect and of the Sidebar's auto-expand effect, so a key for the
+section already open still expands its collapsed group and focuses its
+link. The focus effect reads and clears the number-key flag
+(`keyboardNavRef`) as it runs, so the intent never carries over to the
+next navigation. In a collapsed group the link sits in PatternFly's
+`hidden` and `inert` subnav until the auto-expand effect has rendered,
+and `.focus()` on it does nothing, so the focus retries for a few frames
+until the link is out of `[hidden]`. The retry gives way to anything
+newer: a try stops when a modal is open or focus has moved off the
+element it was on when the retry began (focus that fell to the body does
+not count), and when a newer navigation reruns the focus effect, its
+cleanup stops the retry and the effect's own pending frame. jsdom
+focuses hidden elements and renders the expansion before the first
+frame, so the retry's own cases are unit tests with held frames
+(`components/__tests__/navFocus.test.ts`), and in the app only
+`e2e/storage.spec.ts` catches a regression. The rest:
 `focusSectionContent` in `App.tsx`,
 `focusFleetSectionContent` in `AggregateApp.tsx`. On a fleet the row
 must show and take focus: a collapsed zone keeps its rows in the page

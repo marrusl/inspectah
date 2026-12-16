@@ -113,6 +113,31 @@ describe("Storage sections in the app", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("on Mount points with Storage collapsed, key 6 expands the group and the next click focuses its heading", async () => {
+    window.history.replaceState(null, "", "/#storage");
+    serveSession("mounts");
+    render(<App />);
+    const nav = await sidebar();
+    const heading = await screen.findByRole("heading", { level: 2, name: "Mount points" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    const toggle = await within(nav).findByRole("button", { name: "Storage" });
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    await userEvent.keyboard("6");
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "true"));
+    const link = await within(nav).findByRole("link", { name: "Mount points" });
+    await waitFor(() => expect(link).toHaveFocus());
+
+    await userEvent.click(within(nav).getByRole("link", { name: "/var directories" }));
+    const varHeading = await screen.findByRole("heading", {
+      level: 2,
+      name: "/var directories",
+    });
+    await waitFor(() => expect(varHeading).toHaveFocus());
+  });
+
   it("still focuses the first row of another context section", async () => {
     serveSession("row-families");
     render(<App />);
