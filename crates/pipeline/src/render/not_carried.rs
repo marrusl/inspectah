@@ -494,20 +494,22 @@ fn names_with_changed_files(snap: &InspectionSnapshot) -> HashSet<&str> {
 /// owner in its own ownership data, so only a fleet, where another host's
 /// copy of a package owns the path, credits an owner through one.
 ///
-/// A modernization advisory row with no content is not one. The collector
-/// adds it as `Unowned` for a path its `/etc` walk did not collect,
+/// An `Unowned` modernization advisory row with no content is not one.
+/// The collector adds it for a path its `/etc` walk did not collect,
 /// without asking the package database, so an owned, unchanged file such
-/// as an `/etc/xinetd.d` entry gets one. A walked file the same pattern
-/// matches keeps its content and its kind.
+/// as an `/etc/xinetd.d` entry gets one. It only ever adds `Unowned`
+/// rows, so a changed package file or an orphan with the same advisory
+/// and no content, such as an empty captured `%ghost` config, still
+/// counts, and so does a walked file the same pattern matches.
 fn is_written_config(file: &ConfigFileEntry) -> bool {
-    let advisory_only = file.content.is_empty()
-        && file
-            .disposition
-            .advisory()
-            .is_some_and(|a| a.advisory_type == AdvisoryType::Modernization);
     match file.kind {
-        ConfigFileKind::RpmOwnedModified | ConfigFileKind::Unowned | ConfigFileKind::Orphaned => {
-            !advisory_only
+        ConfigFileKind::RpmOwnedModified | ConfigFileKind::Orphaned => true,
+        ConfigFileKind::Unowned => {
+            !file.content.is_empty()
+                || !file
+                    .disposition
+                    .advisory()
+                    .is_some_and(|a| a.advisory_type == AdvisoryType::Modernization)
         }
         ConfigFileKind::RpmOwnedDefault | ConfigFileKind::BaselineMatch => false,
     }
@@ -1978,6 +1980,30 @@ mod tests {
                 "vendor-tools",
                 false,
                 false,
+            ),
+            (
+                "an empty captured %ghost config a modernization advisory names",
+                |snap| {
+                    use inspectah_core::types::{AdvisoryType, ReportAdvisory};
+                    snap.config = Some(ConfigSection {
+                        files: vec![ConfigFileEntry {
+                            path: "/etc/xinetd.d/vendor".into(),
+                            kind: ConfigFileKind::RpmOwnedModified,
+                            package: Some("vendor-tools".into()),
+                            disposition: Disposition::Informational {
+                                advisory: Some(ReportAdvisory::new(
+                                    AdvisoryType::Modernization,
+                                    "xinetd is deprecated",
+                                )),
+                            },
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    });
+                },
+                "vendor-tools",
+                true,
+                true,
             ),
             (
                 "a changed file, found through file ownership",

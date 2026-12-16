@@ -560,10 +560,15 @@ credited to each package `rpm.file_ownership` says owns it:
   modernization advisory row is the exception: the collector adds it as
   `Unowned` with empty content for a path the walk did not collect,
   without asking the package database, so an owned, unchanged
-  `/etc/xinetd.d` entry gets one. Such a row (empty `content`, a
-  `Modernization` advisory) is no evidence and is skipped; a walked file
-  the pattern matches keeps its content and counts. `config.withheld` is
-  not read: it holds machine identity files every host changes.
+  `/etc/xinetd.d` entry gets one. Such a row (`Unowned`, empty
+  `content`, a `Modernization` advisory) is no evidence and is skipped.
+  The skip applies to `Unowned` only: an empty captured `%ghost` config
+  (`RpmOwnedModified`) or an orphan with the same advisory counts, and so
+  does a walked file the pattern matches, which keeps its content. An
+  empty walked `Unowned` file in a modernization directory, owned only on
+  another host of a fleet, is skipped too and is left so on purpose, to
+  keep the predicate simple for a rare case. `config.withheld` is not
+  read: it holds machine identity files every host changes.
 
 Both are recorded by name, so every arch of a name is credited.
 
@@ -587,6 +592,8 @@ facts (`not_carried_aggregate_test.rs` goes through the real merge):
   is kept: the fleet holds an administrator's file at the package's
   path, which is reason enough to name the package, and telling the
   cases apart would need the merge to keep every host's config rows.
+  It was accepted because naming a package does not change its host
+  count (Mark Russell, 2026-12-16).
 The display name is `name`, or `name.arch` when the list holds more
 than one arch of that name. All reason wording comes from the constant
 `NOT_CARRIED_REASON` and `OwnerHold::reason`.
