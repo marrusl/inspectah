@@ -1,4 +1,4 @@
-//! `inspectah aggregate` reports each input it cannot load once.
+//! `inspectah aggregate` stops on an input it cannot load, naming it once.
 
 use std::path::{Path, PathBuf};
 
@@ -31,10 +31,11 @@ fn scan_tarball(hostname: &str, dir: &Path) -> PathBuf {
     tarball
 }
 
-/// One unloadable input among good ones gets one warning line, and
-/// `--strict` still counts it.
+/// One unloadable input among good ones stops the run, `--strict` or
+/// not: the error names it once, by its file name alone, and nothing is
+/// written.
 #[test]
-fn an_unloadable_input_is_warned_about_once() {
+fn an_unloadable_input_fails_the_run() {
     let dir = tempfile::tempdir().expect("tempdir");
     let bad = dir.path().join("broken.tar.gz");
     std::fs::write(&bad, b"not a tarball").expect("write the bad input");
@@ -43,13 +44,14 @@ fn an_unloadable_input_is_warned_about_once() {
         scan_tarball("web-2", dir.path()),
         bad.clone(),
     ];
-    let run = |strict: bool| {
+    let out = dir.path().join("fleet.json");
+    for strict in [false, true] {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_inspectah"));
         cmd.arg("aggregate")
             .args(&inputs)
             .arg("--json-only")
             .arg("--output-file")
-            .arg(dir.path().join("fleet.json"));
+            .arg(&out);
         if strict {
             cmd.arg("--strict");
         }
@@ -57,23 +59,22 @@ fn an_unloadable_input_is_warned_about_once() {
             .stdin(std::process::Stdio::null())
             .output()
             .expect("inspectah aggregate runs");
-        (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
-    };
-
-    let (ok, stderr) = run(false);
-    assert!(ok, "{stderr}");
-    let mentions = stderr
-        .lines()
-        .filter(|l| l.contains(&*bad.to_string_lossy()))
-        .count();
-    assert_eq!(mentions, 1, "one warning for the bad input:\n{stderr}");
-
-    let (ok, stderr) = run(true);
-    assert!(!ok, "--strict refuses a skipped input:\n{stderr}");
-    assert!(stderr.contains("aborting due to --strict"), "{stderr}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "the bad input stops the run:\n{stderr}"
+        );
+        assert_eq!(
+            stderr.matches("broken.tar.gz").count(),
+            1,
+            "named once:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains(&*dir.path().to_string_lossy()),
+            "by its file name alone:\n{stderr}"
+        );
+        assert!(!out.exists(), "nothing is written");
+    }
 }
 
 /// A tarball at `path` holding `snapshot` as its top directory's
@@ -116,8 +117,8 @@ fn snapshot_json(tarball: &Path) -> Vec<u8> {
 }
 
 /// An input past a read limit fails the run, naming the limit and the
-/// member, and writes no tarball, `--strict` or not; an input the reader
-/// refuses another way is skipped with a warning naming the member.
+/// member, and writes no tarball, `--strict` or not; so does an input the
+/// reader refuses another way, naming the member.
 #[test]
 fn aggregate_limit_fails_the_run() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -158,17 +159,18 @@ fn aggregate_limit_fails_the_run() {
     );
     assert!(!out.exists(), "no tarball is written");
 
-    // A repeated member is refused, not a limit: the input is skipped.
+    // A repeated member is refused, not a limit: the run stops too.
     let dup = dir.path().join("dup.tar.gz");
     tarball_with(&dup, "dup", &snapshot, &["misc/a".into(), "misc/a".into()]);
     let out = dir.path().join("fleet-dup.tar.gz");
     let mut inputs = good.clone();
-    inputs.push(dup.clone());
+    inputs.push(dup);
     let (ok, stderr) = run(&inputs, &out);
-    assert!(ok, "{stderr}");
-    let warning = stderr
+    assert!(!ok, "a refused input fails the run:\n{stderr}");
+    let line = stderr
         .lines()
-        .find(|l| l.contains(&*dup.to_string_lossy()))
-        .unwrap_or_else(|| panic!("a warning names the input:\n{stderr}"));
-    assert!(warning.contains("misc/a"), "{warning}");
+        .find(|l| l.contains("dup.tar.gz"))
+        .unwrap_or_else(|| panic!("the error names the input:\n{stderr}"));
+    assert!(line.contains("misc/a"), "{line}");
+    assert!(!out.exists(), "no tarball is written");
 }

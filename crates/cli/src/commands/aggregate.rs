@@ -72,12 +72,6 @@ struct HostInput {
     snapshot: InspectionSnapshot,
 }
 
-/// A file that could not be parsed as a valid snapshot tarball.
-struct UnparseableFile {
-    path: PathBuf,
-    reason: String,
-}
-
 fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     // --- Flag validation ---
     if args.output_file.is_some() && args.output_dir.is_some() {
@@ -92,20 +86,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     }
 
     // --- Step 2: Load snapshots from tarballs ---
-    let (mut hosts, unparseable) = load_inputs(&tarball_paths, &ArchiveLimits::SCAN)?;
-
-    // Report unparseable files as warnings, once, here: before any later
-    // bail. `--strict` counts them below.
-    for uf in &unparseable {
-        eprintln!("warning: skipping {}: {}", uf.path.display(), uf.reason);
-    }
-
-    if hosts.is_empty() {
-        bail!(
-            "no valid snapshots found ({} file(s) could not be parsed)",
-            unparseable.len()
-        );
-    }
+    let mut hosts = load_inputs(&tarball_paths, &ArchiveLimits::SCAN)?;
 
     // --- Step 3: Check for sensitive data in input snapshots ---
     let has_sensitive = hosts.iter().any(|h| h.snapshot.sensitive_snapshot);
@@ -175,8 +156,8 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         eprintln!("warning: {w}");
     }
 
-    // --strict: promote warnings to errors, the skipped inputs included.
-    let warning_count = all_warnings.len() + unparseable.len();
+    // --strict: promote warnings to errors.
+    let warning_count = all_warnings.len();
     if args.strict && warning_count > 0 {
         bail!("aborting due to --strict: {warning_count} warning(s)");
     }
@@ -415,17 +396,14 @@ fn list_tarballs_in_dir(dir: &Path) -> Result<Vec<PathBuf>> {
 /// be loaded. An input past a limit fails the run: a tarball no reader
 /// accepts is not one to merge around. Any other failure
 /// skips the input with a warning, which `--strict` counts.
-fn load_inputs(
-    paths: &[PathBuf],
-    limits: &ArchiveLimits,
-) -> Result<(Vec<HostInput>, Vec<UnparseableFile>)> {
+fn load_inputs(paths: &[PathBuf], limits: &ArchiveLimits) -> Result<Vec<HostInput>> {
     let mut hosts = Vec::new();
-    let mut unparseable = Vec::new();
-    // Inputs that load but were not compared with a base of their own
-    // major: a fleet cannot be built on them, so they stop the run, not
-    // skipped as unparseable, each named by its file name alone.
+    // Inputs that do not parse, or that load but were not compared with a
+    // base of their own major: a fleet cannot be built without them, so
+    // they stop the run, every one named by its file name alone.
     let mut refused = Vec::new();
     for path in paths {
+        let name = path.file_name().unwrap_or(path.as_os_str()).display();
         match fleet_input::load_snapshot(path, limits) {
             Ok(snapshot) => hosts.push(HostInput {
                 path: path.clone(),
@@ -433,20 +411,18 @@ fn load_inputs(
             }),
             // The error names the file already, by its name alone.
             Err(FleetInputError::Archive(e @ ArchiveError::Limit { .. })) => return Err(e.into()),
-            Err(FleetInputError::Refused(refusal)) => refused.push(format!(
-                "{}: {refusal}",
-                path.file_name().unwrap_or(path.as_os_str()).display()
-            )),
-            Err(e) => unparseable.push(UnparseableFile {
-                path: path.clone(),
-                reason: inspectah_pipeline::archive::error_text(&e),
-            }),
+            // As is the reader's every other refusal.
+            Err(FleetInputError::Archive(e)) => {
+                refused.push(inspectah_pipeline::archive::error_text(&e))
+            }
+            Err(FleetInputError::Refused(refusal)) => refused.push(format!("{name}: {refusal}")),
+            Err(e @ FleetInputError::Parse(_)) => refused.push(format!("{name}: {e}")),
         }
     }
     if !refused.is_empty() {
         bail!("inputs refused:\n  {}", refused.join("\n  "));
     }
-    Ok((hosts, unparseable))
+    Ok(hosts)
 }
 
 /// Read every host's unmanaged payloads and cached RPMs into `store`, in
@@ -680,6 +656,36 @@ mod tests {
         for name in ["host-b.tar.gz", "host-c.tar.gz"] {
             assert!(err.contains(&format!("{name}: {sentence}")), "{err}");
         }
+        assert!(!err.contains("host-a"), "{err}");
+        assert!(!err.contains(&dir.path().display().to_string()), "{err}");
+    }
+
+    /// An input that does not parse stops the run like a refused one:
+    /// every input that failed is listed with its file name alone and
+    /// its error, before anything merges. It is never skipped.
+    #[test]
+    fn an_input_that_does_not_parse_fails_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (good, _) = host_tarball(dir.path(), "host-a", &[]);
+        let broken = dir.path().join("broken.tar.gz");
+        std::fs::write(&broken, b"not a tarball").unwrap();
+        let (bare, _) = host_tarball_of(dir.path(), "host-b", |s| s, &[]);
+        let err = match load_inputs(&[good, broken, bare], &ArchiveLimits::SCAN) {
+            Ok(_) => panic!("an input that does not parse was skipped"),
+            Err(e) => format!("{e:#}"),
+        };
+        let line = err
+            .lines()
+            .find(|l| l.contains("broken.tar.gz"))
+            .unwrap_or_else(|| panic!("the input is named:\n{err}"));
+        assert!(
+            line.len() > "  broken.tar.gz: ".len(),
+            "with its error: {err}"
+        );
+        assert!(
+            err.contains("host-b.tar.gz"),
+            "the refusal is listed too: {err}"
+        );
         assert!(!err.contains("host-a"), "{err}");
         assert!(!err.contains(&dir.path().display().to_string()), "{err}");
     }

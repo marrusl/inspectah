@@ -59,8 +59,8 @@ are checked against them as they are written:
 A tarball that breaks a rule fails with the file name and the problem,
 naming the member or the place in the stream when it can. A tarball
 with no snapshot names no member, and a limit crossed in the tar headers
-is reported before or after a member. `aggregate` skips an invalid input
-with a warning, but stops when an input crosses a limit. For an unmanaged
+is reported before or after a member. `aggregate` stops on an invalid
+input, as it does when an input crosses a limit. For an unmanaged
 file over 256 MiB, re-scan with `--exclude-path` to leave it out of the
 export, and deploy that file another way.
 

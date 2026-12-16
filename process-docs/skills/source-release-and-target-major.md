@@ -45,7 +45,7 @@ the scan's own `target_major_mismatch` sentence. The error is
 `SnapshotError::Release(SnapshotRefusal)`; its text is the catalog
 sentence. Refine prints it inside `RefineError::SnapshotLoad`, the
 aggregate command as `error: inputs refused:` with one `<file>: <sentence>`
-line per input.
+line per input, among the inputs that did not parse.
 
 An aggregate passes because its `os_release` is the first host's and its
 `baseline` is the selected input's, both of the fleet's one major (see

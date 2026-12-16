@@ -191,8 +191,10 @@ Every input records a base image and a target: `InspectionSnapshot::load`
 refuses one that does not, and `validate_snapshots` refuses an in-memory
 one with `InputRefusal::InputWithoutBaseline`, naming the hosts. The
 aggregate command stops on an input whose load is refused
-(`FleetInputError::Refused`), naming each file; it never skips one as
-unparseable.
+(`FleetInputError::Refused`) and on one that does not parse
+(`FleetInputError::Parse` or an archive refusal), listing each under
+`inputs refused:` by its file name alone; it never skips an input. A
+read past a limit stops it at once.
 
 `--target-image` is normalized as the scan normalizes `--base-image`, then
 `validate_target_override` refuses it unless at least one input recorded
