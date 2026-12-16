@@ -152,7 +152,7 @@ const ROWS: &[Row] = &[
             vec![
                 format!("RUN python3 -m venv '/opt/my app{v}' \\"),
                 format!(
-                    "    && '/opt/my app{v}'/bin/pip install -r '/tmp/my app{v}-requirements.txt' \\"
+                    "    && '/opt/my app{v}'/bin/pip install --no-cache-dir -r '/tmp/my app{v}-requirements.txt' \\"
                 ),
                 format!("    && rm '/tmp/my app{v}-requirements.txt'"),
             ]

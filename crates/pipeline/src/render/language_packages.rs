@@ -38,6 +38,14 @@ const GEM_VERSION_SEPARATOR: &str = ":";
 /// pinned like any other package.
 const VENV_SEED_PACKAGES: [&str; 1] = ["pip"];
 
+/// In a bootc image `/root` is `/var/roothome`, so a download cache a build
+/// step leaves in root's home ships as image `/var` content, which bootc
+/// applies only at install. Every pip command takes this flag, and every npm
+/// command points its cache (which also holds its logs and update-notifier
+/// file) at [`NPM_BUILD_CACHE`] and removes it in the same `RUN`.
+const PIP_NO_CACHE: &str = "--no-cache-dir";
+const NPM_BUILD_CACHE: &str = "/tmp/npm-cache";
+
 /// Runtime RPM package names checked for each ecosystem.
 const RUNTIME_PYTHON: &str = "python3";
 const RUNTIME_NODEJS: &str = "nodejs";
@@ -332,7 +340,7 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         };
         lines.push(format!("RUN python3 -m venv {venv_flags}{venv} \\"));
         lines.push(format!(
-            "    && {venv}/bin/pip install -r {requirements} \\"
+            "    && {venv}/bin/pip install {PIP_NO_CACHE} -r {requirements} \\"
         ));
         lines.push(format!("    && rm {requirements}"));
     } else if is_venv {
@@ -359,9 +367,13 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         let venv = shell_word(&abs_path);
         lines.push(format!("# RUN python3 -m venv {venv_flags}{venv} \\"));
         if pkgs.is_empty() {
-            lines.push(format!("#     && {venv}/bin/pip install <packages>"));
+            lines.push(format!(
+                "#     && {venv}/bin/pip install {PIP_NO_CACHE} <packages>"
+            ));
         } else {
-            lines.push(format!("#     && {venv}/bin/pip install {pkgs}"));
+            lines.push(format!(
+                "#     && {venv}/bin/pip install {PIP_NO_CACHE} {pkgs}"
+            ));
         }
     } else {
         // System-level pip (always medium confidence): commented out.
@@ -374,9 +386,9 @@ fn render_pip_item(item: &NonRpmItem) -> Vec<String> {
         lines.push(format!("# pip packages: system ({fidelity})"));
         lines.push("# Uncomment after verifying package list is complete:".into());
         if pkgs.is_empty() {
-            lines.push("# RUN pip install <packages>".into());
+            lines.push(format!("# RUN pip install {PIP_NO_CACHE} <packages>"));
         } else {
-            lines.push(format!("# RUN pip install {pkgs}"));
+            lines.push(format!("# RUN pip install {PIP_NO_CACHE} {pkgs}"));
         }
     }
 
@@ -462,7 +474,7 @@ fn render_npm_item(item: &NonRpmItem) -> Vec<String> {
             shell_word(&project_path)
         ));
         lines.push(format!(
-            "RUN cd {} && npm ci --production",
+            "RUN cd {} && npm ci --production --cache {NPM_BUILD_CACHE} && rm -rf {NPM_BUILD_CACHE}",
             shell_word(&project_path)
         ));
     } else {
@@ -490,7 +502,7 @@ fn render_npm_item(item: &NonRpmItem) -> Vec<String> {
             "# package-lock.json in '{project_path}' in the image, then uncomment:"
         ));
         lines.push(format!(
-            "# RUN cd {} && npm ci --production",
+            "# RUN cd {} && npm ci --production --cache {NPM_BUILD_CACHE} && rm -rf {NPM_BUILD_CACHE}",
             shell_word(&project_path)
         ));
     }
@@ -577,10 +589,14 @@ fn render_npm_global_item(item: &NonRpmItem) -> Vec<String> {
                     .into(),
             );
         }
-        lines.push(format!("RUN npm install -g -- {pkg_list}"));
+        lines.push(format!(
+            "RUN npm install -g --cache {NPM_BUILD_CACHE} -- {pkg_list} && rm -rf {NPM_BUILD_CACHE}"
+        ));
     } else {
         lines.push(format!("# npm global packages: {prefix} ({method_label})"));
-        lines.push(format!("# RUN npm install -g -- {pkg_list}"));
+        lines.push(format!(
+            "# RUN npm install -g --cache {NPM_BUILD_CACHE} -- {pkg_list} && rm -rf {NPM_BUILD_CACHE}"
+        ));
     }
 
     lines
@@ -1503,7 +1519,7 @@ mod tests {
             "must create venv with quoted path: {output}"
         );
         assert!(
-            output.contains("pip install -r"),
+            output.contains("pip install --no-cache-dir -r"),
             "must pip install from requirements: {output}"
         );
         // Must not be commented out.
@@ -1561,12 +1577,12 @@ mod tests {
         let cases = [
             (
                 SEEDED_VENV_PACKAGES.to_vec(),
-                "#     && /opt/myapp/venv/bin/pip install humanize==4.13.0 \
+                "#     && /opt/myapp/venv/bin/pip install --no-cache-dir humanize==4.13.0 \
                  setuptools==53.0.0 tabulate==0.9.0 wheel==0.37.1",
             ),
             (
                 vec![("pip", "21.3.1")],
-                "#     && /opt/myapp/venv/bin/pip install <packages>",
+                "#     && /opt/myapp/venv/bin/pip install --no-cache-dir <packages>",
             ),
         ];
         for (packages, want) in cases {
@@ -1610,7 +1626,7 @@ mod tests {
             ..Default::default()
         };
         let lines = language_package_lines(&test_snap(vec![system], &["python3"]));
-        let want = format!("# RUN pip install {ALL_PINS}");
+        let want = format!("# RUN pip install --no-cache-dir {ALL_PINS}");
         assert!(lines.contains(&want), "{want}\n{lines:#?}");
 
         let venv = pip_venv_item(
@@ -1622,7 +1638,7 @@ mod tests {
         let manifest = venv.manifest_files["requirements.txt"].clone();
         let snap = test_snap(vec![venv], &["python3"]);
         let lines = language_package_lines(&snap);
-        let want = "    && /opt/myapp/venv/bin/pip install -r /tmp/venv-requirements.txt \\";
+        let want = "    && /opt/myapp/venv/bin/pip install --no-cache-dir -r /tmp/venv-requirements.txt \\";
         assert!(lines.iter().any(|l| l == want), "{want}\n{lines:#?}");
         assert!(
             !lines.iter().any(|l| l.contains("install humanize")),
@@ -2022,7 +2038,9 @@ mod tests {
         assert!(!output.contains("COPY"), "{output}");
         assert!(!output.contains("Not captured"), "both are held:\n{output}");
         assert!(
-            output.contains("# RUN cd /opt/webapp && npm ci --production"),
+            output.contains(
+                "# RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache"
+            ),
             "{output}"
         );
     }
@@ -2314,6 +2332,89 @@ mod tests {
         }
     }
 
+    /// In a bootc image `/root` is `/var/roothome`, so a download cache a
+    /// build step leaves in root's home is image `/var` content: dead weight
+    /// that `bootc container lint` flags under `var-tmpfiles`. Every pip and
+    /// npm command this renderer emits, active or commented, must leave none.
+    #[test]
+    fn every_pip_and_npm_command_leaves_no_cache_in_root_home() {
+        let system_pip = |packages: Vec<LanguagePackage>| NonRpmItem {
+            path: "/usr/lib/python3.9/site-packages".into(),
+            name: "system-pip".into(),
+            method: METHOD_PIP_DIST_INFO.into(),
+            confidence: MEDIUM_CONFIDENCE.into(),
+            disposition: Disposition::excluded(),
+            packages,
+            ..Default::default()
+        };
+        let mut npm_medium = npm_item("/opt/other", MEDIUM_CONFIDENCE);
+        npm_medium.disposition = Disposition::excluded();
+        let snap = test_snap(
+            vec![
+                pip_venv_item(
+                    "/opt/myapp/venv",
+                    HIGH_CONFIDENCE,
+                    true,
+                    vec![("flask", "2.3.3")],
+                ),
+                pip_venv_item(
+                    "/opt/med/venv",
+                    MEDIUM_CONFIDENCE,
+                    false,
+                    vec![("flask", "2.3.3")],
+                ),
+                pip_venv_item("/opt/empty/venv", MEDIUM_CONFIDENCE, false, vec![]),
+                system_pip(vec![LanguagePackage {
+                    name: "requests".into(),
+                    version: "2.31.0".into(),
+                    pinned: false,
+                }]),
+                system_pip(vec![]),
+                npm_item("/opt/webapp", HIGH_CONFIDENCE),
+                npm_medium,
+                npm_global_item(
+                    "/usr/local/lib/node_modules",
+                    HIGH_CONFIDENCE,
+                    vec![("pm2", "5.3.0", false)],
+                ),
+                npm_global_item(
+                    "/usr/lib/node_modules",
+                    MEDIUM_CONFIDENCE,
+                    vec![("typescript", "5.4.2", false)],
+                ),
+            ],
+            &["python3", "nodejs"],
+        );
+        let output = language_package_lines(&snap).join("\n");
+
+        let (mut pip_lines, mut npm_lines) = (0, 0);
+        for line in output.lines() {
+            let command = line.trim_start_matches('#').trim_start();
+            if command.contains("pip install") {
+                pip_lines += 1;
+                assert!(
+                    command.contains("pip install --no-cache-dir "),
+                    "pip line keeps a cache in /root/.cache/pip: {line:?}\n{output}"
+                );
+            }
+            if command.contains("npm ci") || command.contains("npm install") {
+                npm_lines += 1;
+                assert!(
+                    command.contains(" --cache /tmp/npm-cache ")
+                        && command.ends_with(" && rm -rf /tmp/npm-cache"),
+                    "npm line keeps a cache in /root/.npm: {line:?}\n{output}"
+                );
+            }
+        }
+        // Five pip shapes (active venv, commented venv with and without a
+        // list, system pip with and without one) and four npm shapes.
+        assert_eq!(
+            (pip_lines, npm_lines),
+            (5, 4),
+            "the fixture must reach every pip and npm line: {output}"
+        );
+    }
+
     #[test]
     fn npm_global_rendered_unpinned_by_default() {
         let snap = test_snap(
@@ -2328,7 +2429,7 @@ mod tests {
         let output = lines.join("\n");
 
         assert!(
-            output.contains("RUN npm install -g -- pm2 typescript"),
+            output.contains("RUN npm install -g --cache /tmp/npm-cache -- pm2 typescript"),
             "unpinned packages must not include version: {output}"
         );
         assert!(
@@ -2351,7 +2452,9 @@ mod tests {
         let output = lines.join("\n");
 
         assert!(
-            output.contains("RUN npm install -g -- pm2@5.3.0 typescript@5.4.2"),
+            output.contains(
+                "RUN npm install -g --cache /tmp/npm-cache -- pm2@5.3.0 typescript@5.4.2"
+            ),
             "pinned packages must include version: {output}"
         );
     }
@@ -2378,7 +2481,7 @@ mod tests {
             "unpinned package must not include version: {output}"
         );
         assert!(
-            output.contains("RUN npm install -g -- pm2@5.3.0 typescript"),
+            output.contains("RUN npm install -g --cache /tmp/npm-cache -- pm2@5.3.0 typescript"),
             "mixed pin state must be respected: {output}"
         );
     }
@@ -2397,7 +2500,7 @@ mod tests {
         let output = lines.join("\n");
 
         assert!(
-            output.contains("RUN npm install -g -- @angular/cli"),
+            output.contains("RUN npm install -g --cache /tmp/npm-cache -- @angular/cli"),
             "scoped packages must be rendered correctly: {output}"
         );
     }
@@ -2595,7 +2698,7 @@ mod tests {
             "must warn about rejected packages: {output}"
         );
         assert!(
-            output.contains("RUN npm install -g -- pm2"),
+            output.contains("RUN npm install -g --cache /tmp/npm-cache -- pm2"),
             "safe package must still render: {output}"
         );
         assert!(
@@ -2639,7 +2742,9 @@ mod tests {
                 &["nodejs"],
             );
             let output = language_package_lines(&snap).join("\n");
-            let expected = format!("RUN npm install -g -- pm2@5.3.0 '{evil}@1.0.0'");
+            let expected = format!(
+                "RUN npm install -g --cache /tmp/npm-cache -- pm2@5.3.0 '{evil}@1.0.0' && rm -rf /tmp/npm-cache"
+            );
             assert_eq!(
                 active_lines(&output),
                 vec![expected.as_str()],
@@ -2665,7 +2770,7 @@ mod tests {
             );
             assert_eq!(
                 active_lines(&output),
-                vec!["RUN npm install -g -- pm2"],
+                vec!["RUN npm install -g --cache /tmp/npm-cache -- pm2 && rm -rf /tmp/npm-cache"],
                 "{evil:?}: {output}"
             );
             assert!(!output.contains("evil"), "{evil:?}: {output}");
@@ -2690,7 +2795,9 @@ mod tests {
                 &["nodejs"],
             );
             let output = language_package_lines(&snap).join("\n");
-            let expected = format!("RUN npm install -g -- {name}");
+            let expected = format!(
+                "RUN npm install -g --cache /tmp/npm-cache -- {name} && rm -rf /tmp/npm-cache"
+            );
             assert_eq!(active_lines(&output), vec![expected.as_str()], "{output}");
         }
     }
@@ -2765,8 +2872,14 @@ mod tests {
     #[test]
     fn npm_global_option_like_tokens_render_after_the_separator() {
         for (confidence, expected) in [
-            (HIGH_CONFIDENCE, "RUN npm install -g -- pm2 --prefix=/x"),
-            (MEDIUM_CONFIDENCE, "# RUN npm install -g -- pm2 --prefix=/x"),
+            (
+                HIGH_CONFIDENCE,
+                "RUN npm install -g --cache /tmp/npm-cache -- pm2 --prefix=/x && rm -rf /tmp/npm-cache",
+            ),
+            (
+                MEDIUM_CONFIDENCE,
+                "# RUN npm install -g --cache /tmp/npm-cache -- pm2 --prefix=/x && rm -rf /tmp/npm-cache",
+            ),
         ] {
             let mut item = npm_global_item(
                 "/usr/local/lib/node_modules",
@@ -3004,7 +3117,7 @@ mod tests {
 
             for site in [
                 format!("requirements.txt '/tmp/{name}-requirements.txt'"),
-                format!("pip install -r '/tmp/{name}-requirements.txt'"),
+                format!("pip install --no-cache-dir -r '/tmp/{name}-requirements.txt'"),
                 format!("rm '/tmp/{name}-requirements.txt'"),
             ] {
                 assert!(

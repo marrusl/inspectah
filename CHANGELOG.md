@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Refine's sidebar counts only sections with decisions**: on a single host, Packages, Configuration Files and Systemd units no longer show a row total, which never changed as you decided; they show the grey empty badge, as reference sections do. In a fleet, reference sections and sections with only informational rows show it too, and a screen reader reads each remaining count as "2 of 4 included".
 
 ### Fixed
+- **The image no longer carries npm and pip caches**: the generated Containerfile's `pip install`, `npm ci` and `npm install -g` lines left their download caches in `/root`, which is `/var/roothome` in a bootc image, so they shipped as image `/var` content and made up most of `bootc container lint`'s `var-tmpfiles` list. Each line now leaves no cache.
 - **A number key keeps focus on the sidebar in a collapsed group**: in refine, pressing a group's number key while that group was collapsed opened the section but left focus where it was. The key now expands the group, also when its section is already open, and moves focus to the section's sidebar link, as it does for an expanded group.
 
 ## [0.9.1-beta.2] - 2026-12-15

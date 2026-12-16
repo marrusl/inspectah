@@ -82,22 +82,22 @@ would interpret, such as a space or `$`.
 # pip packages: /opt/myapp/venv (from requirements.txt, RPM-filtered)
 COPY language-packages/pip/77fce1b75e7a/requirements.txt /tmp/venv-requirements.txt
 RUN python3 -m venv /opt/myapp/venv \
-    && /opt/myapp/venv/bin/pip install -r /tmp/venv-requirements.txt \
+    && /opt/myapp/venv/bin/pip install --no-cache-dir -r /tmp/venv-requirements.txt \
     && rm /tmp/venv-requirements.txt
 
 # pip packages: /opt/legacy-app/venv (from requirements.txt, RPM-filtered)
 COPY language-packages/pip/3ee13faaf2c5/requirements.txt /tmp/venv-requirements.txt
 RUN python3 -m venv --system-site-packages /opt/legacy-app/venv \
-    && /opt/legacy-app/venv/bin/pip install -r /tmp/venv-requirements.txt \
+    && /opt/legacy-app/venv/bin/pip install --no-cache-dir -r /tmp/venv-requirements.txt \
     && rm /tmp/venv-requirements.txt
 
 # npm packages: /opt/webapp (from package-lock.json)
 COPY language-packages/npm/23f9725da273/package.json /opt/webapp/package.json
 COPY language-packages/npm/23f9725da273/package-lock.json /opt/webapp/package-lock.json
-RUN cd /opt/webapp && npm ci --production
+RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache
 
 # npm global packages: /usr/local/lib/node_modules (detected via npm list -g)
-RUN npm install -g -- @angular/cli @types/node pm2 typescript
+RUN npm install -g --cache /tmp/npm-cache -- @angular/cli @types/node pm2 typescript && rm -rf /tmp/npm-cache
 ```
 
 *Sample output from a RHEL 9.8 test host. Command: `sudo inspectah scan`.
@@ -107,6 +107,12 @@ The first pip environment is a plain virtual environment. The second was
 created with `--system-site-packages`, so its `venv` command carries that
 flag. The `# WARNING` line above the first environment appears when the
 environment contains packages with C extensions.
+
+Every pip and npm line keeps its download cache out of the image: pip
+runs with `--no-cache-dir`, and npm puts its cache in `/tmp/npm-cache`
+and removes it in the same `RUN`. In a bootc image `/root` is a link to
+`/var/roothome`, so a cache left in root's home would ship as `/var`
+content that `bootc container lint` flags and no deployment uses.
 
 For a medium-confidence pip virtual environment (detected from
 `dist-info`, with no `requirements.txt`), the directives are commented
@@ -123,8 +129,9 @@ out:
 --scan-path /apps/reporting`. Lines 105 to 108 of the Containerfile.*
 
 This sample was captured before inspectah left the environment's own
-`pip` off the line, so it still shows `pip==21.3.1`. A scan today omits
-it, since every new virtual environment brings its own pip. `setuptools`
+`pip` off the line and added `--no-cache-dir`, so it still shows
+`pip==21.3.1` and lacks the flag. A scan today adds the flag and omits
+`pip`, since every new virtual environment brings its own pip. `setuptools`
 and `wheel` stay on the line, pinned like any other package: a virtual
 environment on Python 3.12 or later, as on RHEL 10, does not install
 them, and the application may need them. Check the package list before

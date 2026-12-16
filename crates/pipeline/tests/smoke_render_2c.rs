@@ -354,7 +354,7 @@ fn smoke_containerfile_nonrpm() {
         "must contain Language Packages header"
     );
     assert!(
-        output.contains("pip install flask"),
+        output.contains("pip install --no-cache-dir flask"),
         "must reference pip install for system pip packages"
     );
 }
