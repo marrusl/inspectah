@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::progress::receipt::{ScanEndState, ScanFinalize, VersionChangeSummary};
 use crate::progress::{TerminalProgress, detect_mode, use_color};
 use inspectah_collect::accounts::index_host_accounts;
+use inspectah_collect::baseline::ExtractedBaseline;
 use inspectah_collect::executor::real::RealExecutor;
 use inspectah_collect::executor::rpmdb_guard::RpmDbGuard;
 use inspectah_collect::inspectors::config::ConfigInspector;
@@ -34,7 +35,11 @@ use inspectah_collect::inspectors::units::UnitsInspector;
 use inspectah_collect::inspectors::users::{
     NON_SYSTEM_UID_MAX, NON_SYSTEM_UID_MIN, UserGroupOptions, UsersGroupsInspector,
 };
-use inspectah_core::baseline::{TargetImageIdentity, UblueMetadata};
+use inspectah_core::baseline::{
+    BaselineData, NormalizedImageRef, ResolutionError, ScanRefusal, TargetImageIdentity,
+    UblueMetadata, check_source_release, check_target_ref, check_target_release,
+    normalize_image_ref, resolve_base_image,
+};
 use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::Inspector;
@@ -432,6 +437,89 @@ fn refuse_scan(refusal: &inspectah_core::baseline::ScanRefusal) -> ! {
     std::process::exit(1);
 }
 
+/// What steps 1 to 3 of a scan hand to collection.
+struct PreparedBaseline {
+    source: SourceSystem,
+    target_image: TargetImageIdentity,
+    baseline: BaselineData,
+    warnings: Vec<inspectah_core::types::warnings::Warning>,
+}
+
+/// Why a scan stops before collection.
+#[derive(Debug)]
+enum BaselineStop {
+    /// A release check refused the host or its target.
+    Refused(ScanRefusal),
+    /// No base image could be named for the host.
+    Unresolved(ResolutionError),
+    /// Reading the host or naming the image failed.
+    Failed(anyhow::Error),
+}
+
+impl From<anyhow::Error> for BaselineStop {
+    fn from(e: anyhow::Error) -> Self {
+        Self::Failed(e)
+    }
+}
+
+/// Steps 1 to 3 of a scan: detect the source, resolve the target image
+/// and extract its baseline through `pull`. Each release check runs before
+/// the step it protects: the source's before anything is resolved, so a
+/// release with no bootc base pulls nothing and a `--base-image` does not
+/// get around it; a reference's before the pull; the base's own
+/// os-release before collection.
+fn prepare_baseline(
+    executor: &dyn Executor,
+    base_image: Option<&str>,
+    pull: &mut dyn FnMut(&NormalizedImageRef) -> ExtractedBaseline,
+) -> std::result::Result<PreparedBaseline, BaselineStop> {
+    eprintln!("Detecting source system...");
+    let source = detect_source_system(executor).context("source system detection failed")?;
+    let pretty = &source.os_release().pretty_name;
+    if !pretty.is_empty() {
+        eprintln!("  {pretty}");
+    }
+    check_source_release(source.os_release()).map_err(BaselineStop::Refused)?;
+
+    eprintln!("Resolving target image...");
+    let ublue_metadata = read_ublue_metadata(executor)?;
+    let bootc_ref = read_bootc_status_ref(executor);
+    let resolution = resolve_base_image(
+        source.os_release(),
+        ublue_metadata.as_ref(),
+        bootc_ref.as_deref(),
+        base_image,
+    )
+    .map_err(BaselineStop::Unresolved)?;
+    let norm =
+        normalize_image_ref(&resolution.image_ref).context("image ref normalization failed")?;
+    eprintln!("  {} ({:?})", norm.as_str(), resolution.strategy);
+    // A reference that names its release is checked before the pull; any
+    // other waits for the base's own os-release.
+    check_target_ref(source.os_release(), norm.as_str()).map_err(BaselineStop::Refused)?;
+
+    let extracted = pull(&norm);
+    check_target_release(source.os_release(), norm.as_str(), &extracted.data.release)
+        .map_err(BaselineStop::Refused)?;
+    eprintln!(
+        "  Baseline extracted: {} packages",
+        extracted.data.packages.len()
+    );
+    eprintln!(
+        "  Resolved via: {}",
+        baseline_fmt::strategy_label(&resolution.strategy)
+    );
+    Ok(PreparedBaseline {
+        source,
+        target_image: TargetImageIdentity {
+            image_ref: norm.as_str().to_string(),
+            strategy: resolution.strategy,
+        },
+        baseline: extracted.data,
+        warnings: extracted.warnings,
+    })
+}
+
 pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     // Require root: scanning reads system state that needs elevated privileges.
     // SAFETY: geteuid() is a simple syscall with no preconditions or invariants.
@@ -463,148 +551,65 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     let (effective_roots, home_users, extra_paths) =
         build_scan_roots(args, &executor).context("scan root construction failed")?;
 
-    // Step 1: Detect source system
-    eprintln!("Detecting source system...");
-    let source = detect_source_system(&executor).context("source system detection failed")?;
-    let pretty = &source.os_release().pretty_name;
-    if !pretty.is_empty() {
-        eprintln!("  {pretty}");
-    }
-    // Before the target is resolved, so a release with no bootc base
-    // pulls nothing, and a --base-image does not get around it.
-    if let Err(refusal) = inspectah_core::baseline::check_source_release(source.os_release()) {
-        refuse_scan(&refusal);
-    }
-
-    // Step 2: Resolve target image
-    eprintln!("Resolving target image...");
-
-    let ublue_metadata = read_ublue_metadata(&executor)?;
-    let bootc_ref = read_bootc_status_ref(&executor);
-
-    let resolution_result = inspectah_core::baseline::resolve_base_image(
-        source.os_release(),
-        ublue_metadata.as_ref(),
-        bootc_ref.as_deref(),
-        args.base_image.as_deref(),
-    );
-
-    let (target_image, normalized_ref) = match resolution_result {
-        Ok(res) => {
-            let norm = inspectah_core::baseline::normalize_image_ref(&res.image_ref)
-                .context("image ref normalization failed")?;
-            eprintln!("  {} ({:?})", norm.as_str(), res.strategy);
-            // A reference that names its release is checked before the pull;
-            // any other waits for the base's own os-release below.
-            if let Err(refusal) =
-                inspectah_core::baseline::check_target_ref(source.os_release(), norm.as_str())
-            {
-                refuse_scan(&refusal);
-            }
-            let ti = TargetImageIdentity {
-                image_ref: norm.as_str().to_string(),
-                strategy: res.strategy,
-            };
-            (Some(ti), Some(norm))
-        }
-        Err(e) => {
-            let msg = super::pull_failure::format_resolution_error(&e.to_string());
-            eprint!("{msg}");
-            std::process::exit(1);
-        }
-    };
-
     // Resolve rendering mode early — governs both pull viewport and scan progress.
     // Priority: CLI flag > INSPECTAH_PROGRESS env > TTY auto-detect.
     let mode = detect_mode(args.progress.as_ref());
 
-    // Step 3: Extract baseline
-    let mut baseline_warnings = Vec::new();
-    let baseline_data = match &normalized_ref {
-        Some(norm) => {
-            eprintln!("Preparing baseline image {}...", norm.as_str());
+    // Steps 1 to 3: detect the source, resolve the target image and
+    // extract its baseline. The pull shows its progress here.
+    let mut pull = |norm: &NormalizedImageRef| -> ExtractedBaseline {
+        eprintln!("Preparing baseline image {}...", norm.as_str());
 
-            let use_viewport = mode == crate::progress::Mode::Pretty;
-            let mut collected_lines: Vec<String> = Vec::new();
+        let use_viewport = mode == crate::progress::Mode::Pretty;
+        let mut collected_lines: Vec<String> = Vec::new();
 
-            let extracted = if use_viewport {
-                // TTY: viewport rendering
-                let (term_width, term_height) = terminal_size::terminal_size()
-                    .map(|(w, h)| (w.0 as usize, h.0 as usize))
-                    .unwrap_or((80, 24));
+        let extracted = if use_viewport {
+            // TTY: viewport rendering
+            let (term_width, term_height) = terminal_size::terminal_size()
+                .map(|(w, h)| (w.0 as usize, h.0 as usize))
+                .unwrap_or((80, 24));
 
-                if term_width >= pull_progress::MIN_VIEWPORT_WIDTH {
-                    let content_width = pull_progress::viewport_content_width(term_width);
-                    let viewport_lines = pull_progress::viewport_height(term_height);
-                    let mut ring: Vec<String> =
-                        (0..viewport_lines).map(|_| String::new()).collect();
-                    let mut ring_pos: usize = 0;
+            if term_width >= pull_progress::MIN_VIEWPORT_WIDTH {
+                let content_width = pull_progress::viewport_content_width(term_width);
+                let viewport_lines = pull_progress::viewport_height(term_height);
+                let mut ring: Vec<String> = (0..viewport_lines).map(|_| String::new()).collect();
+                let mut ring_pos: usize = 0;
 
-                    let result = {
-                        let mut stderr_out = std::io::stderr().lock();
-                        let mut callback = pull_progress::tty_viewport_callback(
-                            &mut collected_lines,
-                            &mut ring,
-                            &mut ring_pos,
-                            content_width,
-                            &mut stderr_out,
-                        );
-                        inspectah_collect::baseline::extract_baseline(
-                            &executor,
-                            norm,
-                            &mut callback,
-                        )
-                    };
-                    match result {
-                        Ok(extracted) => {
-                            // Only clear viewport if lines were actually rendered.
-                            if ring_pos > 0 {
-                                pull_progress::viewport_cleanup(viewport_lines);
-                            }
-                            extracted
+                let result = {
+                    let mut stderr_out = std::io::stderr().lock();
+                    let mut callback = pull_progress::tty_viewport_callback(
+                        &mut collected_lines,
+                        &mut ring,
+                        &mut ring_pos,
+                        content_width,
+                        &mut stderr_out,
+                    );
+                    inspectah_collect::baseline::extract_baseline(&executor, norm, &mut callback)
+                };
+                match result {
+                    Ok(extracted) => {
+                        // Only clear viewport if lines were actually rendered.
+                        if ring_pos > 0 {
+                            pull_progress::viewport_cleanup(viewport_lines);
                         }
-                        Err(e) => {
-                            if ring_pos > 0 {
-                                pull_progress::viewport_cleanup(viewport_lines);
-                            }
-                            let stderr_combined = collected_lines.join("\n");
-                            let msg = super::pull_failure::format_baseline_error(
-                                &e,
-                                norm.as_str(),
-                                &stderr_combined,
-                            );
-                            eprint!("{msg}");
-                            std::process::exit(3);
-                        }
+                        extracted
                     }
-                } else {
-                    // Narrow terminal — fall back to non-TTY
-                    let result = {
-                        let mut stderr_out = std::io::stderr().lock();
-                        let mut callback =
-                            pull_progress::non_tty_callback(&mut collected_lines, &mut stderr_out);
-                        inspectah_collect::baseline::extract_baseline(
-                            &executor,
-                            norm,
-                            &mut callback,
-                        )
-                    };
-                    match result {
-                        Ok(extracted) => extracted,
-                        Err(e) => {
-                            let stderr_combined = collected_lines.join("\n");
-                            let msg = super::pull_failure::format_baseline_error(
-                                &e,
-                                norm.as_str(),
-                                &stderr_combined,
-                            );
-                            eprint!("{msg}");
-                            std::process::exit(3);
+                    Err(e) => {
+                        if ring_pos > 0 {
+                            pull_progress::viewport_cleanup(viewport_lines);
                         }
+                        let stderr_combined = collected_lines.join("\n");
+                        let msg = super::pull_failure::format_baseline_error(
+                            &e,
+                            norm.as_str(),
+                            &stderr_combined,
+                        );
+                        eprint!("{msg}");
+                        std::process::exit(3);
                     }
                 }
             } else {
-                // Non-TTY: prefixed passthrough
+                // Narrow terminal — fall back to non-TTY
                 let result = {
                     let mut stderr_out = std::io::stderr().lock();
                     let mut callback =
@@ -624,44 +629,58 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
                         std::process::exit(3);
                     }
                 }
+            }
+        } else {
+            // Non-TTY: prefixed passthrough
+            let result = {
+                let mut stderr_out = std::io::stderr().lock();
+                let mut callback =
+                    pull_progress::non_tty_callback(&mut collected_lines, &mut stderr_out);
+                inspectah_collect::baseline::extract_baseline(&executor, norm, &mut callback)
             };
+            match result {
+                Ok(extracted) => extracted,
+                Err(e) => {
+                    let stderr_combined = collected_lines.join("\n");
+                    let msg = super::pull_failure::format_baseline_error(
+                        &e,
+                        norm.as_str(),
+                        &stderr_combined,
+                    );
+                    eprint!("{msg}");
+                    std::process::exit(3);
+                }
+            }
+        };
 
-            // Summary line: says whether the image was pulled or used from
-            // local storage, so a stored copy is not reported as a pull.
-            let data = extracted.data;
-            baseline_warnings = extracted.warnings;
-            let blob_count = pull_progress::count_completed_blobs(&collected_lines);
-            eprintln!(
-                "{}",
-                pull_progress::baseline_summary_line(
-                    norm.as_str(),
-                    &data.image_digest,
-                    extracted.source,
-                    blob_count,
-                )
-            );
-
-            if let Err(refusal) = inspectah_core::baseline::check_target_release(
-                source.os_release(),
+        // Summary line: says whether the image was pulled or used from
+        // local storage, so a stored copy is not reported as a pull.
+        let blob_count = pull_progress::count_completed_blobs(&collected_lines);
+        eprintln!(
+            "{}",
+            pull_progress::baseline_summary_line(
                 norm.as_str(),
-                &data.release,
-            ) {
-                refuse_scan(&refusal);
-            }
-
-            // Provenance block
-            eprintln!("  Baseline extracted: {} packages", data.packages.len());
-            if let Some(ti) = &target_image {
-                eprintln!(
-                    "  Resolved via: {}",
-                    baseline_fmt::strategy_label(&ti.strategy)
-                );
-            }
-
-            Some(data)
-        }
-        None => None,
+                &extracted.data.image_digest,
+                extracted.source,
+                blob_count,
+            )
+        );
+        extracted
     };
+    let prepared = match prepare_baseline(&executor, args.base_image.as_deref(), &mut pull) {
+        Ok(prepared) => prepared,
+        Err(BaselineStop::Refused(refusal)) => refuse_scan(&refusal),
+        Err(BaselineStop::Unresolved(e)) => {
+            let msg = super::pull_failure::format_resolution_error(&e.to_string());
+            eprint!("{msg}");
+            std::process::exit(1);
+        }
+        Err(BaselineStop::Failed(e)) => return Err(e),
+    };
+    let source = prepared.source;
+    let target_image = Some(prepared.target_image);
+    let baseline_data = Some(prepared.baseline);
+    let baseline_warnings = prepared.warnings;
 
     // Step 4: Collect — run all inspectors
     let hostname = get_hostname(&executor);
@@ -2689,6 +2708,205 @@ VARIANT_ID="workstation"
             print_export_notices(&snap, &mut err);
             let err = String::from_utf8(err).unwrap();
             assert_eq!(err.lines().collect::<Vec<_>>(), expected, "{name}");
+        }
+    }
+
+    /// The release checks guard the steps they protect through the scan's
+    /// own sequence: an unsupported source resolves and pulls nothing, a
+    /// reference naming another major release is never pulled, any other
+    /// reference reaches the base read, and a refused base never reaches
+    /// collection.
+    #[test]
+    fn release_checks_stop_the_scan_before_the_step_they_protect() {
+        use inspectah_collect::baseline::ImageSource;
+        use inspectah_collect::executor::mock::MockExecutor;
+        use inspectah_core::traits::executor::ExecResult;
+
+        #[derive(Debug, PartialEq)]
+        enum Ends {
+            Collects,
+            RefusesSource,
+            RefusesTarget,
+        }
+        const RHEL8: &str = "ID=rhel\nNAME=\"Red Hat Enterprise Linux\"\nVERSION_ID=\"8.10\"\n";
+        const RHEL9: &str = "ID=rhel\nNAME=\"Red Hat Enterprise Linux\"\nVERSION_ID='9.8'\n";
+        const RHEL96: &str = "ID=rhel\nNAME=\"Red Hat Enterprise Linux\"\nVERSION_ID=\"9.6\"\n";
+        const RHEL10: &str = "ID=rhel\nNAME=\"Red Hat Enterprise Linux\"\nVERSION_ID=\"10.2\"\n";
+        const FEDORA41: &str = "ID=fedora\nNAME=\"Fedora Linux\"\nVERSION_ID=41\n";
+        const UBLUE: &str = r#"{"image-ref": "ghcr.io/ublue-os/bluefin:41"}"#;
+        let digest = format!("quay.io/example/base@sha256:{}", "a".repeat(64));
+
+        struct Case<'a> {
+            name: &'a str,
+            host: &'a str,
+            ublue: Option<&'a str>,
+            bootc: Option<&'a str>,
+            base_image: Option<&'a str>,
+            base: &'a str,
+            pulled: bool,
+            ends: Ends,
+        }
+        let cases = [
+            Case {
+                name: "rhel8 default",
+                host: RHEL8,
+                ublue: None,
+                bootc: None,
+                base_image: None,
+                base: RHEL96,
+                pulled: false,
+                ends: Ends::RefusesSource,
+            },
+            Case {
+                name: "rhel8 --base-image",
+                host: RHEL8,
+                ublue: None,
+                bootc: None,
+                base_image: Some("registry.redhat.io/rhel9/rhel-bootc:9.6"),
+                base: RHEL96,
+                pulled: false,
+                ends: Ends::RefusesSource,
+            },
+            Case {
+                name: "rhel9 default",
+                host: RHEL9,
+                ublue: None,
+                bootc: None,
+                base_image: None,
+                base: RHEL96,
+                pulled: true,
+                ends: Ends::Collects,
+            },
+            Case {
+                name: "rhel9 --base-image rhel10",
+                host: RHEL9,
+                ublue: None,
+                bootc: None,
+                base_image: Some("registry.redhat.io/rhel10/rhel-bootc:latest"),
+                base: RHEL10,
+                pulled: false,
+                ends: Ends::RefusesTarget,
+            },
+            Case {
+                name: "rhel9 bootc status stream10",
+                host: RHEL9,
+                ublue: None,
+                bootc: Some("quay.io/centos-bootc/centos-bootc:stream10"),
+                base_image: None,
+                base: RHEL10,
+                pulled: false,
+                ends: Ends::RefusesTarget,
+            },
+            Case {
+                name: "rhel9 unnamed base of 10",
+                host: RHEL9,
+                ublue: None,
+                bootc: None,
+                base_image: Some("quay.io/example/base:latest"),
+                base: RHEL10,
+                pulled: true,
+                ends: Ends::RefusesTarget,
+            },
+            Case {
+                name: "rhel9 unnamed base of 9",
+                host: RHEL9,
+                ublue: None,
+                bootc: None,
+                base_image: Some("quay.io/example/base:latest"),
+                base: RHEL96,
+                pulled: true,
+                ends: Ends::Collects,
+            },
+            Case {
+                name: "rhel9 digest",
+                host: RHEL9,
+                ublue: None,
+                bootc: None,
+                base_image: Some(digest.as_str()),
+                base: RHEL96,
+                pulled: true,
+                ends: Ends::Collects,
+            },
+            Case {
+                name: "fedora41 universal blue",
+                host: FEDORA41,
+                ublue: Some(UBLUE),
+                bootc: None,
+                base_image: None,
+                base: FEDORA41,
+                pulled: true,
+                ends: Ends::Collects,
+            },
+        ];
+
+        for Case {
+            name,
+            host,
+            ublue,
+            bootc,
+            base_image,
+            base,
+            pulled,
+            ends,
+        } in cases
+        {
+            let mut exec = MockExecutor::new().with_file("/etc/os-release", host);
+            if let Some(json) = ublue {
+                exec = exec.with_file("/usr/share/ublue-os/image-info.json", json);
+            }
+            if let Some(image) = bootc {
+                let status = format!(
+                    r#"{{"status":{{"booted":{{"image":{{"image":{{"image":"{image}"}}}}}}}}}}"#
+                );
+                exec = exec.with_command(
+                    "bootc status --json",
+                    ExecResult {
+                        stdout: status,
+                        ..Default::default()
+                    },
+                );
+            }
+            let mut pulls = Vec::new();
+            let mut pull = |norm: &NormalizedImageRef| {
+                pulls.push(norm.as_str().to_string());
+                ExtractedBaseline {
+                    data: BaselineData {
+                        image_digest: "sha256:0".into(),
+                        packages: Default::default(),
+                        extracted_at: String::new(),
+                        release: OsRelease::parse(base),
+                        accounts: Default::default(),
+                        paths: Default::default(),
+                        installs_weak_deps: true,
+                        selinux: Default::default(),
+                        locale: Default::default(),
+                    },
+                    source: ImageSource::Local,
+                    warnings: Vec::new(),
+                }
+            };
+
+            let result = prepare_baseline(&exec, base_image, &mut pull);
+            let got = match result {
+                Ok(_) => Ends::Collects,
+                Err(BaselineStop::Refused(ScanRefusal::SourceReleaseUnsupported { .. })) => {
+                    Ends::RefusesSource
+                }
+                Err(BaselineStop::Refused(ScanRefusal::TargetMajorMismatch { .. })) => {
+                    Ends::RefusesTarget
+                }
+                Err(other) => panic!("{name}: {other:?}"),
+            };
+            assert_eq!(got, ends, "{name}");
+            assert_eq!(!pulls.is_empty(), pulled, "{name}: pulled {pulls:?}");
+            if ends == Ends::RefusesSource {
+                // Nothing past the host's os-release was read or run.
+                assert_eq!(
+                    exec.event_log(),
+                    vec!["read_file: /etc/os-release".to_string()],
+                    "{name}"
+                );
+            }
         }
     }
 }
