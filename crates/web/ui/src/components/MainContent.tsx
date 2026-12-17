@@ -96,7 +96,6 @@ const SECTION_LABELS: Record<string, string> = {
  */
 export const HEADING_FOCUS_SECTIONS: ReadonlySet<string> = new Set([
   "storage",
-  "var_directories",
 ]);
 
 /**
@@ -1430,13 +1429,12 @@ export function MainContent({
     );
   }
 
-  // Context sections: compose, network, storage, var_directories,
+  // Context sections: compose, network, storage,
   // scheduled_tasks, non_rpm_software, kernel_boot, selinux
   const contextSectionIds = [
     "compose",
     "network",
     "storage",
-    "var_directories",
     "scheduled_tasks",
     "non_rpm_software",
     "kernel_boot",

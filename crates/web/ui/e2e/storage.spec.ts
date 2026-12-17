@@ -1,4 +1,4 @@
-// Mount points and /var directories (storage mounts spec § 12), on the
+// Mount points (storage mounts spec § 12), on the
 // `mounts` recording: fstab `/` and `/boot`, two swap lines, a repeated
 // line, a CIFS mount with credentials and a long option string, a device
 // given by a long `/dev/disk/by-id/` path, `/` and `/boot` mounted at scan
@@ -89,7 +89,7 @@ async function tabTo(page: Page, target: ReturnType<Page["locator"]>, limit = 40
   await expect(target).toBeFocused();
 }
 
-test.describe("Storage: Mount points and /var directories", () => {
+test.describe("Storage: Mount points", () => {
   test.beforeEach(async ({ page }) => {
     await serveMounts(page);
   });
@@ -133,14 +133,6 @@ test.describe("Storage: Mount points and /var directories", () => {
     await expectMainClean(page);
   });
 
-  test("/var directories shows its empty state and is axe clean", async ({ page }) => {
-    await open(page);
-    await nav(page).getByRole("link", { name: "/var directories" }).click();
-    await expect(heading(page, "/var directories")).toBeFocused();
-    await expect(page.locator(MAIN)).toContainText("No /var directories recorded");
-    await expectMainClean(page);
-  });
-
   test("search reveals the fstab / and the mounted / as rows of their own", async ({ page }) => {
     await open(page);
     const search = page.getByLabel("Search all sections");
@@ -160,67 +152,39 @@ test.describe("Storage: Mount points and /var directories", () => {
     }
   });
 
-  test("key 6 with the Storage group collapsed opens Mount points, focus on its link", async ({
-    page,
-  }) => {
+  test("key 6 opens Mount points, focus on its link", async ({ page }) => {
     await open(page);
-    const toggle = nav(page).getByRole("button", { name: "Storage" });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await page.locator(MAIN).click({ position: { x: 5, y: 5 } });
     await page.keyboard.press("6");
     await expect(heading(page, "Mount points")).toBeVisible();
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
     const link = nav(page).getByRole("link", { name: "Mount points" });
     await expect(link).toHaveAttribute("aria-current", "page");
     await expect(link).toBeFocused();
   });
 
-  test("key 6 on Mount points with Storage collapsed expands it, and the next click focuses its heading", async ({
+  test("#storage survives Back, Forward and reload, focus on the heading", async ({
     page,
   }) => {
     await open(page, "/#storage");
     await expect(heading(page, "Mount points")).toBeVisible();
-    const toggle = nav(page).getByRole("button", { name: "Storage" });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await page.locator(MAIN).click({ position: { x: 5, y: 5 } });
-    await page.keyboard.press("6");
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    const link = nav(page).getByRole("link", { name: "Mount points" });
-    await expect(link).toHaveAttribute("aria-current", "page");
-    await expect(link).toBeFocused();
 
-    await nav(page).getByRole("link", { name: "/var directories" }).click();
-    await expect(page).toHaveURL(/#var_directories$/);
-    await expect(heading(page, "/var directories")).toBeFocused();
-  });
-
-  test("#var_directories survives Back, Forward and reload, focus on the heading", async ({
-    page,
-  }) => {
-    await open(page, "/#var_directories");
-    await expect(heading(page, "/var directories")).toBeVisible();
-
-    await nav(page).getByRole("link", { name: "Mount points" }).click();
-    await expect(page).toHaveURL(/#storage$/);
-    await expect(heading(page, "Mount points")).toBeFocused();
+    await nav(page).getByRole("link", { name: "Network" }).click();
+    await expect(page).toHaveURL(/#network$/);
 
     await page.goBack();
-    await expect(page).toHaveURL(/#var_directories$/);
-    await expect(heading(page, "/var directories")).toBeFocused();
+    await expect(page).toHaveURL(/#storage$/);
+    await expect(heading(page, "Mount points")).toBeFocused();
     await expect(
-      nav(page).getByRole("link", { name: "/var directories" }),
+      nav(page).getByRole("link", { name: "Mount points" }),
     ).toHaveAttribute("aria-current", "page");
 
     await page.goForward();
-    await expect(page).toHaveURL(/#storage$/);
-    await expect(heading(page, "Mount points")).toBeFocused();
+    await expect(page).toHaveURL(/#network$/);
 
     await page.goBack();
     await page.reload();
-    await expect(page).toHaveURL(/#var_directories$/);
-    await expect(heading(page, "/var directories")).toBeVisible();
+    await expect(page).toHaveURL(/#storage$/);
+    await expect(heading(page, "Mount points")).toBeVisible();
   });
 
   for (const { width, height, panelOpen } of [

@@ -91,8 +91,6 @@ const MOCK_GROUPS: SectionGroupMeta[] = [
     label: "Storage",
     sections: [
       { id: "storage", label: "Storage", is_triage: false },
-      // The registry sends no label: the name is a catalog key.
-      { id: "var_directories", is_triage: false },
     ],
     has_actionable_sections: false,
   },
@@ -958,7 +956,7 @@ describe("Sidebar", () => {
   });
 
   describe("Storage group (storage mounts spec § 3.1)", () => {
-    it("expands to Mount points and /var directories, each with the grey badge", () => {
+    it("shows Mount points as a plain link with the grey badge", () => {
       render(
         <Sidebar
           activeSection="packages"
@@ -970,27 +968,16 @@ describe("Sidebar", () => {
         />,
       );
       const nav = screen.getByRole("navigation", { name: "Sections" });
-      const toggle = within(nav).getByRole("button", { name: "Storage" });
-      expect(toggle).toHaveAttribute("aria-expanded", "true");
-      const group = toggle.closest("li") as HTMLElement;
-      const links = within(group).getAllByRole("link");
-      expect(links.map((l) => l.textContent?.trim())).toEqual([
-        "Mount points",
-        "/var directories",
-      ]);
-      for (const id of ["storage", "var_directories"]) {
-        const badge = screen.getByTestId(`reference-badge-${id}`);
-        expect(badge).toHaveClass("pf-m-read");
-        expect(badge).toHaveTextContent(/^$/);
-        expect(badge).toHaveAttribute("aria-hidden", "true");
-      }
-      expect(within(group).getByRole("link", { name: "Mount points" })).toHaveAttribute(
+      // A group of one section renders no expandable toggle.
+      expect(within(nav).queryByRole("button", { name: "Storage" })).not.toBeInTheDocument();
+      const badge = screen.getByTestId("reference-badge-storage");
+      expect(badge).toHaveClass("pf-m-read");
+      expect(badge).toHaveTextContent(/^$/);
+      expect(badge).toHaveAttribute("aria-hidden", "true");
+      expect(within(nav).getByRole("link", { name: "Mount points" })).toHaveAttribute(
         "href",
         "#storage",
       );
-      expect(
-        within(group).getByRole("link", { name: "/var directories" }),
-      ).toHaveAttribute("href", "#var_directories");
     });
   });
 

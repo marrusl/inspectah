@@ -26,11 +26,6 @@ describe("ContextItem", () => {
     searchable_text: "sshd ssh server",
   };
 
-  it("renders no advisory on a row without one", () => {
-    render(<ContextItem item={mockItem} />);
-    expect(screen.queryByTestId("context-item-advisory-svc-1")).not.toBeInTheDocument();
-  });
-
   it("renders title and subtitle", () => {
     render(<ContextItem item={mockItem} />);
     expect(screen.getByText("httpd.service")).toBeInTheDocument();

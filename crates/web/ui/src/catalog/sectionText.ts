@@ -1,7 +1,7 @@
 // Section and group names, and the sentences that go with them, that the
 // refine API sends as keys only (storage mounts spec § 11.4).
 //
-// A section's key is its id (`storage`, `var_directories`); a group's key
+// A section's key is its id (`storage`); a group's key
 // is `<section id>.<subsection id>` (`storage.fstab`). The server leaves
 // the text field out for these, and this module turns the key into text.
 // It is React-side only: unlike `en.json`, nothing here is rendered by
@@ -15,7 +15,6 @@ import type { ContextSubsection } from "../api/types";
 /** Section names, by section id. */
 const SECTION_NAMES: Record<string, string> = {
   storage: "Mount points",
-  var_directories: "/var directories",
 };
 
 /** Group names, by `<section id>.<subsection id>`. */
@@ -42,7 +41,7 @@ export interface EmptyStateText {
 /** A section's empty states, by the server's `empty_reason`. */
 export type SectionEmptyStates = Partial<Record<string, EmptyStateText>>;
 
-/** No storage section in the snapshot: the same text in both sections. */
+/** No storage section in the snapshot. */
 const STORAGE_DATA_UNAVAILABLE: EmptyStateText = {
   title: "Storage data unavailable",
   body: "This snapshot has no storage data.",
@@ -58,13 +57,6 @@ export const SECTION_EMPTY_STATES: Record<string, SectionEmptyStates> = {
     zero_drift: {
       title: "No mounts recorded",
       body: "This snapshot records no fstab entries, mounted filesystems or LVM volumes.",
-    },
-    data_unavailable: STORAGE_DATA_UNAVAILABLE,
-  },
-  var_directories: {
-    zero_drift: {
-      title: "No /var directories recorded",
-      body: "No /var directory records in this snapshot.",
     },
     data_unavailable: STORAGE_DATA_UNAVAILABLE,
   },

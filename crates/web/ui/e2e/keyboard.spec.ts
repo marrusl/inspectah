@@ -57,6 +57,44 @@ test.describe("Keyboard navigation", () => {
     await page.keyboard.press("Escape");
     await expect(overlay).not.toBeVisible({ timeout: 2000 });
   });
+
+  // A number key into a collapsed group expands it and focuses the link,
+  // which sits in PatternFly's hidden subnav until the group renders open
+  // (`focusActiveNavItem` retries until it can). Key 2 is the System
+  // Configuration group, which opens Configuration Files.
+  test("key 2 with System Configuration collapsed opens Configuration Files, focus on its link", async ({
+    page,
+  }) => {
+    const sidebar = page.locator(".inspectah-layout__sidebar");
+    const toggle = sidebar.getByRole("button", { name: "System Configuration" });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await page.locator(".inspectah-layout__main").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("2");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const link = sidebarLink(sidebar, "Configuration Files");
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await expect(link).toBeFocused();
+  });
+
+  // Each number key is a request of its own, so a key for the section
+  // already open still expands its collapsed group.
+  test("key 2 on Configuration Files with its group collapsed expands it, focus on its link", async ({
+    page,
+  }) => {
+    const sidebar = page.locator(".inspectah-layout__sidebar");
+    const link = sidebarLink(sidebar, "Configuration Files");
+    await link.click();
+    await expect(link).toHaveAttribute("aria-current", "page");
+    const toggle = sidebar.getByRole("button", { name: "System Configuration" });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await page.locator(".inspectah-layout__main").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("2");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await expect(link).toBeFocused();
+  });
 });
 
 // "Include all" and its Ctrl or Cmd, Shift and A shortcut are removed;

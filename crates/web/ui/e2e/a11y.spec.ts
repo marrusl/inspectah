@@ -247,13 +247,6 @@ test.describe("Accessibility: the disposition control", () => {
     ).toBeVisible();
     await expectNoAxeViolations(page, undefined, AXE_EXCLUDE_RULES);
   });
-
-  test("a reference row's advisory list", async ({ page }) => {
-    await open(page, /^\/var directories$/);
-    const row = page.getByTestId("context-item-advisory-/var/lib/appone");
-    await expect(row.getByRole("list", { name: "Advisories" })).toBeVisible();
-    await expectNoAxeViolations(page, undefined, AXE_EXCLUDE_RULES);
-  });
 });
 
 /**

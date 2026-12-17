@@ -9,7 +9,6 @@ import { catalogSentence, isCatalogKey } from "../catalog/catalog";
 
 /** Rust: AdvisoryType — #[serde(rename_all = "snake_case")] */
 export type AdvisoryType =
-  | "unbacked_var_dir"
   | "cross_tree_symlink"
   | "modernization"
   | "content_not_captured";
@@ -595,15 +594,6 @@ export interface ContextDecision {
   level: OverrideLevel;
 }
 
-/**
- * A finding a reference row states, which the export reports and no one
- * decides (Rust: `ContextAdvisory`). `rationale` is stored text.
- */
-export interface ContextAdvisory {
-  advisory_type: AdvisoryType;
-  rationale: string;
-}
-
 export interface ContextItem {
   id: string;
   title: string;
@@ -612,8 +602,6 @@ export interface ContextItem {
   searchable_text: string;
   /** Present when the row is the place its decision is made. */
   decision?: ContextDecision;
-  /** Present when the row states something nobody decides. */
-  advisory?: ContextAdvisory;
   /**
    * On a scheduled timer row only: the unit the timer is (`<name>.timer`).
    * The row has no include flag; the timer's state is its unit row's.

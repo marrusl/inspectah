@@ -6,10 +6,6 @@ import type {
   DeclinedView,
 } from "../api/types";
 import { HostOwnership } from "./HostOwnership";
-import { DispositionControl } from "./DispositionControl";
-
-/** The control is never changed on an advisory row, which offers no decision. */
-const NO_CHANGE = () => {};
 
 /** The include control a row offers, when it is a decision. */
 export interface ContextRowControl {
@@ -143,24 +139,6 @@ export function ContextItem({
             <HelperTextItem variant="error">{control.failure}</HelperTextItem>
           )}
         </HelperText>
-      )}
-      {/* A finding the row states and nobody decides, in the shared
-          control's advisory list: an advisory row is informational, and
-          the server sends it no decision (`adapter::context_decision`). */}
-      {item.advisory && (
-        <div
-          data-testid={`context-item-advisory-${item.id}`}
-          className="inspectah-decision-row__helper-text inspectah-unit-note"
-        >
-          <DispositionControl
-            disposition={{ kind: "informational", advisory: item.advisory }}
-            level="locked"
-            advisories={[]}
-            label={item.title}
-            pending={false}
-            onChange={NO_CHANGE}
-          />
-        </div>
       )}
       {/* A firewall zone row's host ownership; `undefined` on other rows. */}
       {item.ownership !== undefined && (

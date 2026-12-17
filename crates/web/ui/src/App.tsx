@@ -258,9 +258,8 @@ function SingleHostApp({
       }
     }
 
-    // Mount points and /var directories: the section heading, so a screen
-    // reader hears the name and reads on into the intro line (storage
-    // mounts spec § 7). MainContent gives it tabIndex -1.
+    // Mount points: the section heading, so a screen reader hears the
+    // name and reads on into the intro line (storage mounts spec § 7). MainContent gives it tabIndex -1.
     if (HEADING_FOCUS_SECTIONS.has(section)) {
       const heading = container.querySelector<HTMLElement>("h2");
       if (heading) {

@@ -15,7 +15,6 @@ const RECORDED_GROUPS = import.meta.glob<{ default: SectionGroupMeta[] }>(
 describe("sectionText", () => {
   it("resolves every new section and group name", () => {
     expect(sectionName("storage")).toBe("Mount points");
-    expect(sectionName("var_directories")).toBe("/var directories");
     expect(subsectionName("storage", { id: "fstab" })).toBe("fstab entries");
     expect(subsectionName("storage", { id: "mounted" })).toBe("Mounted at scan time");
     expect(subsectionName("storage", { id: "lvm" })).toBe("LVM volumes");
@@ -40,16 +39,6 @@ describe("sectionText", () => {
       zero_drift: {
         title: "No mounts recorded",
         body: "This snapshot records no fstab entries, mounted filesystems or LVM volumes.",
-      },
-      data_unavailable: {
-        title: "Storage data unavailable",
-        body: "This snapshot has no storage data.",
-      },
-    });
-    expect(SECTION_EMPTY_STATES.var_directories).toEqual({
-      zero_drift: {
-        title: "No /var directories recorded",
-        body: "No /var directory records in this snapshot.",
       },
       data_unavailable: {
         title: "Storage data unavailable",

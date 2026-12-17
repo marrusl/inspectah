@@ -283,12 +283,12 @@ describe("ContextList", () => {
   it("falls back to the generic empty text under the resolved name", () => {
     render(
       <ContextList
-        section={{ id: "var_directories", items: [], empty_reason: "other" }}
-        emptyStates={SECTION_EMPTY_STATES.var_directories}
+        section={{ id: "storage", items: [], empty_reason: "other" }}
+        emptyStates={SECTION_EMPTY_STATES.storage}
       />,
     );
     expect(
-      screen.getByText("No /var directories data in this snapshot"),
+      screen.getByText("No Mount points data in this snapshot"),
     ).toBeInTheDocument();
   });
 });
