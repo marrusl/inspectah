@@ -2536,6 +2536,31 @@ What a later run needs to know:
   printed `/usr/share/zoneinfo/Europe/Berlin` and `CET`, and
   `/usr/share/zoneinfo/Asia/Tokyo` and `JST`.
 
+### Measured, 2026-12-17: the beta.3 release check
+
+At `f2c711c67` on RHEL 9.8 and 10.2 guests, standard drift plus the
+repo-less `dos2unix` plant. What a later run needs to know:
+
+- **Check the cross-major refusal before the main scan.** On a freshly
+  reverted guest root's podman storage is empty, so `sudo podman images`
+  before and after `scan --base-image` of the other major shows whether
+  anything was pulled. The refusal took under a second.
+- **To build an image with local users in it**, post
+  `{"kind":"Op","op":"SetLocalUserDelivery","target":{"delivery":"image"}}`
+  to `/api/op` before the export. The guest's own login account (uid
+  1000, in `wheel`) is a local user too, so the image creates it beside
+  driftify's `appuser` and `dbuser` and copies `wheel` into `/etc/group`.
+  That image adds a `sysusers` lint warning naming each created user and
+  group, which on RHEL 10 is otherwise absent.
+- **Read the full lint lists in a container of the built image**:
+  `sudo podman run --rm --network=none <image> bootc container lint
+  --no-truncate`. The build's own lint shows five entries per warning.
+- **`/tmp/node-compile-cache` on RHEL 10.** Node 22 writes a module
+  compile cache there during the build's `npm` steps: 2.6 MB, 557 of the
+  571 `nonempty-run-tmp` entries. It is not an npm download cache, and
+  the beta.3 cache fix does not remove it. RHEL 9.8 ships Node 16 and
+  has no such directory.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
