@@ -627,8 +627,9 @@ depends on counts once the operator excludes it. The not-carried class
 alone asks the narrower `pulled_in_by_default_roots` (leaves and carried
 owners, alternatives counted), since it is decided while every auto
 package is still included. `pulled_in_by_included` (the certain closure
-of every included root, named or not) is now read only by the `/var`
-evidence in `var_dirs.rs`.
+of every included root, named or not) is read by
+`ownership::export_install_set`, the install set the ownership plan's
+directory check and the users block read.
 
 With no leaf data both sets hold only the baseline and the included
 entries, so an excluded package is omitted although dnf may install it:
@@ -642,9 +643,9 @@ An auto package that no included package may pull in is excluded by
 default (`not_needed`, written by `decide_host`), so tier 3 omits its
 unit. `classify_auto_carriage`
 in `not_carried.rs` decides the class from `pulled_in_by_default_roots`;
-see `not-carried-auto-packages.md`. The `/var` evidence in `var_dirs.rs`
+see `not-carried-auto-packages.md`. `ownership::export_install_set`
 asks `pulled_in_by_included`, so a package a leaf the export installs
-pulls in counts as carried there whatever its disposition, subject to the
-repo-enabling demotion filter. Its own install set uses
+pulls in counts as installed there whatever its disposition, subject to
+the repo-enabling demotion filter. It uses
 `installs_on_its_own_route` too, so the two cannot disagree about which
 leaves are installed.

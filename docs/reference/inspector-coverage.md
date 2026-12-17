@@ -268,37 +268,10 @@ A full shadow that has no state change gets no unit row, in the scan or in `refi
 | `findmnt --json` | Active mount points (the section degrades without it) |
 | `lvs --reportformat json` | LVM volume configuration (optional) |
 | Mount options | Credential reference detection (`credentials=`, inline `password=`) |
-| `find /var/lib /var/log /var/cache` | Non-empty directories to depth 2 (see below) |
-| `stat -c '%04a %u %g %U %G'` | Mode and ownership of each discovered directory |
-| `/etc/tmpfiles.d/`, `/run/tmpfiles.d/`, `/usr/lib/tmpfiles.d/` | Directory-creating tmpfiles entries |
-| `*.service`, `*.socket`, `*.mount`, `*.swap` under `/usr/lib/systemd/system/` and `/etc/systemd/system/` | `StateDirectory=`, `CacheDirectory=`, `LogsDirectory=` |
-| RPM-owned path set, `rpm --query --file` | Package ownership of a directory |
 
-#### `/var` directory backing
+#### Data under `/var`
 
-On a package-mode host, `/var` directories exist because something created them. On an image-based host, they exist only if the image or the first boot creates them. The Storage inspector finds the `/var` directories that matter and records what creates each one, so the export knows which to provision.
-
-**Discovery.** It lists directories under `/var/lib`, `/var/log` and `/var/cache` to depth 2 (`-mindepth 1 -maxdepth 2`), skipping empty ones. When a directory and one of its children are both found, only the deepest one is kept, so `/var/lib/pgsql/data` is recorded and `/var/lib/pgsql` is not.
-
-**Backing rules.** For each directory, the first rule that matches decides the backing:
-
-1. **tmpfiles.d.** An entry whose type creates a directory (`d`, `D`, `v`, `q`, `Q`) at exactly this path. Fragments are read in systemd precedence order (`/etc`, then `/run`, then `/usr/lib`; a basename in an earlier directory masks the same basename in a later one) and only `.conf` files count. A parent's entry does not back its children, and entries with a `%` specifier match nothing.
-2. **Unit directive.** A unit file that declares the path with `StateDirectory=` (under `/var/lib`), `CacheDirectory=` (under `/var/cache`) or `LogsDirectory=` (under `/var/log`). Every declaring file is recorded.
-3. **RPM ownership.** A package owns the directory.
-4. **Unbacked.** None of the above. These are grouped into one Unbacked `/var` directory advisory.
-
-**Outcome at export.** The scan records what created each directory on the source host. The export then asks whether that creator reaches the image, and the `/var` summary in `refine` reports one of four outcomes per directory:
-
-| Outcome | Meaning |
-|:--------|:--------|
-| `backed: creator carried by this export` | The creator (a package, a unit, or a tmpfiles.d fragment the export carries) will make the directory on the image. The export adds nothing. |
-| `unbacked: provisioned by this export` | Nothing the image carries creates the directory, so the export does. This includes a directory whose source-host creator the export drops, such as a fragment under `/run`. |
-| `backing unconfirmed` | The export can neither place the creator nor rule it out, for example when no baseline is known or no package owns the declaring fragment or unit. The export writes a FIXME and a commented line instead of guessing. |
-| `not provisioned: this export writes no rule for caches, dnf state, or paths the build deletes` | The directory is under `/var/cache` or `/var/lib/dnf`, or is a path the install `RUN` removes (`/var/log/dnf*`, `/var/log/hawkey.log`, `/var/log/rhsm`). The build and the services that use these fill them on their own, so the export writes no `d` line for them, whatever created them on the source host. A directory in these places whose creator the export carries stays `backed`; only a directory that would otherwise be provisioned or unresolved reads `not provisioned`. |
-
-The summary row reads `all backed by tmpfiles.d, unit directives, or package ownership` when every directory is backed, and otherwise counts `unbacked`, `unconfirmed` and `not provisioned` directories separately.
-
-**Provisioning.** The export writes `config/usr/lib/tmpfiles.d/migrated-var.conf` with one `d` entry (path, mode, owner, group) per unbacked directory, except those under `/var/cache` or `/var/lib/dnf` and the paths the install `RUN` removes, and the Containerfile copies it to `/usr/lib/tmpfiles.d/`. A directory whose owner and mode the scan could not read gets a create-only line in the same file instead (`d <path> :0700 :root :root -`, where the `:` prefix applies each field only when the line creates the directory), with a row in the ownership notice. The owner and group fields name the account when the image creates it, and carry the number only for a directory-service account. A backing-unconfirmed directory gets a FIXME comment and a commented-out `d` line in both places.
+The Storage inspector does not walk `/var`. inspectah does not plan or carry data under `/var`: a new deployment starts with a `/var` that holds nothing from the source host, and image updates do not change `/var` after that. Move application data under `/var`, such as databases and service state, separately.
 
 ---
 

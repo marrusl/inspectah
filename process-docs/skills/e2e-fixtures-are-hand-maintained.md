@@ -251,9 +251,9 @@ lists: an included and a locked unit, an ordinary and a full-shadow
 drop-in, a `warn` package, a decided, a shadowed and an advisory config
 row, a quadlet, a flatpak, the tuned profile, the default target, a
 language environment, an unmanaged file, a cron job, a collected and a
-generated timer, an account and an unbacked `/var` directory. It is recorded at `health`, `groups`,
+generated timer and an account. It is recorded at `health`, `groups`,
 `view` and `sections` (`/api/snapshot/sections`, the reference rows with
-their `decision` and `advisory`), and once after an op:
+their `decision`), and once after an op:
 `row-families-cron-excluded.op.json` is the `/api/op` answer
 (`OpResponse`, the view plus `left_unchanged`) to excluding the cron job,
 which excludes the generated timer with its `cron_job_excluded` reason.

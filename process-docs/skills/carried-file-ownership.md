@@ -2,10 +2,9 @@
 
 `crates/pipeline/src/render/ownership.rs` builds one `OwnershipPlan` per
 render (`OwnershipPlan::from_snapshot`). Every ownership line, account
-line, tmpfiles `d` line owner, notice and report row comes from it.
-Nothing else reads the snapshot's `ownership` section or
-`VarDirectory.ownership` to decide output: a new surface that needs an
-owner, group or mode asks the plan.
+line, notice and report row comes from it. Nothing else reads the
+snapshot's `ownership` section to decide output: a new surface that
+needs an owner, group or mode asks the plan.
 
 ## The include set
 
@@ -43,9 +42,7 @@ The plan covers exactly what the render carries:
   Recorded lines are a content source, never the discovery source: the
   scan records nothing for a fragment whose lines name no account, so
   discovering from them misses a fragment an edit gave its first
-  account;
-- the `/var` directories whose effective backing is `Provision`, as
-  `var_lines`.
+  account.
 
 Generated content (cron units, the flatpak service, the kargs file) gets
 no entry and keeps `0644 root:root`. A symlink is never planned: the plan
@@ -278,42 +275,6 @@ final mode has setgid. What each writes:
   deployed).
 - A refused directory path is a `# FIXME:` and is not made.
 
-## `/var` lines
-
-`/var` ownership reaches a host only as `d` lines in
-`/usr/lib/tmpfiles.d/migrated-var.conf`, never as image content: bootc
-unpacks `/var` content at install only, while a `d` line sets owner and
-mode on every boot. `var_conf` (`render/containerfile.rs`) writes one line
-per provisioned or unresolved directory from the plan's `var_lines`, and
-nothing else. `var_lines` leaves out everything under `/var/cache` and
-`/var/lib/dnf` and every path the install `RUN` deletes
-(`BUILD_REMOVED_VAR_PATHS`, the one list both read): the build's own
-state. The base's `/var` and its tmpfiles entries are not read, because a
-carried `/etc/tmpfiles.d` file overrides a base file of the same name
-whole, so a path the base declares is no proof the image creates it:
-
-- **Sorted by path**, so a kept parent precedes its leaf
-  (`/var/lib/pgsql` before `/var/lib/pgsql/data`). The plan keeps scan
-  order; the renderer sorts.
-- **Fields from the subjects** (`Subject::tmpfiles_field`): names for
-  `Root`, `ByName` and `ByNumber { via: Provisioning }`, since
-  provisioning creates local accounts before first boot; the number for
-  `ByNumber { via: Directory }`, which tmpfiles may not resolve before the
-  directory service answers; `root` for a fallback. There is no numeric
-  fallback.
-- **Create-only for `Unknown`.** A directory whose `stat` failed gets
-  `d <path> :0700 :root :root -`: the `:` prefix (systemd `v252`) applies
-  each field only when the line creates the directory, so a fresh install
-  gets `0700 root:root` and an existing directory keeps its owner. It is
-  never a `RUN mkdir`, and its fallback is a `VarFallback` row.
-- **`Unresolved` lines are advisory.** The export cannot tell whether the
-  base creates such a directory, so its line is a commented `#d` the
-  operator may uncomment. It is still a plan line (`VarLineKind::Advisory`)
-  resolved by the same subject and mode code, but the resolver rolls back
-  everything resolving it added: no account to declare, no id to check, no
-  row. Nothing in the build acts on it, so nothing may be
-  planned for it. There is no second resolver.
-
 ## A fleet's ownership
 
 `merge_ownership_sections` (`aggregate/merge.rs`) and
@@ -373,9 +334,6 @@ it like a single host's (convergence spec § 6.10).
   and `verify-base.sh` checks nothing for it, and a directory account
   falls back. After pinning, every named owner, group and
   primary group in the section moves to its account's pinned id.
-- **`/var` directories**: `settle_var_directories` applies the same rule
-  across the hosts that have each directory; the storage merge still
-  picks the row by backing.
 - **Tallies are facts, not advisories**: `OwnershipSection::fleet` holds
   an `OwnershipTally` or `AccountTally` only where the hosts disagreed,
   and `fleet.variants` only for a path with more than one variant, so a
@@ -388,7 +346,7 @@ it like a single host's (convergence spec § 6.10).
   under Advisories with its catalog label (`fleet_advisories`): each
   item's `tied_winner`, `minority_winner`, `payload_differs` and
   `content_not_read` (`aggregate::advisories::fleet_item_advisories`),
-  each path's and `/var` directory's ownership advisories, and each
+  each path's ownership advisories, and each
   account's `account_id_varies` or `account_not_pinned` and
   `account_source_differs`. The audit report's section is Fleet
   Advisories and Accounts; the HTML report's list is in the Aggregate
@@ -396,8 +354,8 @@ it like a single host's (convergence spec § 6.10).
   or that no id was left to pin, under Accounts Whose Ids Differ
   (`aggregate::notices::account_ids_differ`: the pinned id, the other ids
   with their hosts, and the directories recorded as the account's, from
-  `ownership.paths` directory records and `/var` directories whose merged
-  owner or group names it). A directory account (the merged section's
+  `ownership.paths` directory records whose merged owner or group names
+  it). A directory account (the merged section's
   `source`) is `directory_account_ids_differ`, whose sentence says the
   image does not create it and owns its files by the pinned number, or
   by root when it is not pinned. The same sentence is a comment beside
@@ -509,15 +467,14 @@ world-writable carried, dropped bits, numeric warning). Account-level
 facts are `rows` (provisioned users with their primary group and gid,
 provisioned groups, directory accounts, not delivered,
 uncreatable, tmpfiles fallbacks, refused
-tmpfiles names and directory accounts, `/var` fallbacks, refused paths,
+tmpfiles names and directory accounts, refused paths,
 directories a deployed host does not get at the image's owner and mode).
 The `AccountPlan` entries are their own list, and the plan carries the section's ACL and capability `Detection`s whole (not
 filtered to carried paths) and whether `Image` puts local users in the
 image; the notice (`render/ownership_notice.rs`) reads all of them and
 nothing else. The host owner, group and mode a row quotes travel in the
-plan too (`PlannedPath::host`, `NoticeRow::RefusedPath::host`,
-`VarLine::host`), so never reach for `snapshot.ownership` or
-`VarDirectory.ownership` from a notice. A numeric setuid or setgid file
+plan too (`PlannedPath::host`, `NoticeRow::RefusedPath::host`), so
+never reach for `snapshot.ownership` from a notice. A numeric setuid or setgid file
 is listed with the host's full `uid:gid` and the names the scan
 recorded. A detection gap whose tool is not installed
 (`DetectionGap::is_not_installed`, the reason the collector writes
@@ -724,9 +681,6 @@ from root's containers-storage.
   `cp -a /usr/etc/chrony.conf /etc/chrony.conf` drops it from
   `config-diff` and the next upgrade follows. A directory with an
   edited file inside keeps the host's mode in both directions.
-- **`/var` lines** revert a host `chown` on parent and leaf at the next
-  boot, and a create-only line (`:0700 :root :root`) leaves an
-  existing directory alone and creates a missing one `700 root:root`.
 - **An account renumbered in the image** keeps the host's old number:
   `/etc/passwd` was modified on the host, so the image's new id stayed
   in `/usr/etc/passwd`.

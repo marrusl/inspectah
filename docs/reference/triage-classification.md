@@ -244,7 +244,7 @@ but "can the user decide it, and if not, why not".
 |---|---|---|---|
 | **Decided** | `"kind": "decided"` with `include`, an optional `reason` and `edited` | The row has an include control. `reason` is why the default is what it is, when a rule set it. `edited` is set once an operator changed the row. | Included findings reach the Containerfile and the config tree. Excluded ones do not. |
 | **Locked** | `"kind": "locked"` with a `reason` | The row shows a lock badge with the reason. No control. The stats bar counts it as excluded. | The item is on the host and never ships. |
-| **Informational** | `"kind": "informational"` with an optional `advisory` | The row shows an "Informational" badge, or a badge naming the row that owns the decision, and its advisory when it has one. No control. The stats bar counts it as "N informational", omitted at zero. | Shown for reference only. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `migrated-var.conf`, or a create-only line when the owner and mode were not recorded, except caches, dnf state and paths the build deletes. Listed under "Advisories" in the audit report. |
+| **Informational** | `"kind": "informational"` with an optional `advisory` | The row shows an "Informational" badge, or a badge naming the row that owns the decision, and its advisory when it has one. No control. The stats bar counts it as "N informational", omitted at zero. | Shown for reference only. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. Listed under "Advisories" in the audit report. |
 
 The field is named `disposition` on every item type, and `tuned_disposition` on
 the kernel and boot section. No type carries a bare `include` flag, a `locked`
@@ -274,12 +274,11 @@ An advisory is a message about a finding. An informational row stores one in
 its `advisory`, with a `rationale`, when the user cannot act on the finding
 through include and exclude. A row that has a decision can also list advisories
 that the refine UI computes from the row's own facts, such as "Full shadow";
-these are not stored in the snapshot and do not change the decision. Four
+these are not stored in the snapshot and do not change the decision. Three
 stored advisory types exist, in the `advisory_type` field:
 
 | Type | What triggers it |
 |---|---|
-| `unbacked_var_dir` | One advisory for the storage section, listing the `/var` directories that no tmpfiles.d entry, `StateDirectory=`, `CacheDirectory=`, `LogsDirectory=`, or package declares. |
 | `cross_tree_symlink` | An unowned symlink under `/etc` that is broken, or that resolves under `/var` or `/usr`, unless it is a known system link (for example `/etc/localtime`, `/etc/alternatives/`, the crypto policy back-ends, `/etc/resolv.conf`). Appears as a Configuration Files row. |
 | `modernization` | A legacy artifact with a modern replacement: a SysVinit script in `/etc/init.d` with no systemd unit of the same name, or any file in `/etc/xinetd.d`. Appears as a Configuration Files row. |
 | `content_not_captured` | A config file the scan found but could not read: over 256 KiB, permission denied, or not text. The entry has no content, so neither the scan nor refine copies it into the image, and the rationale says why. A file that also matches a `modernization` pattern stays `content_not_captured`, and its rationale gives both reasons. In an aggregate, a host that could not read the file is its own entry and does not count toward any other host's copy. Add the file by hand if the image needs it. Appears as a Configuration Files row. |
@@ -441,9 +440,7 @@ The Containerfile action depends on the item type:
 | Scheduled task: an `@reboot` service converted from cron | `COPY config/etc/systemd/system/ /etc/systemd/system/` and `RUN systemctl enable -- <name>.service` in the Scheduled Tasks section, unless a unit collected from the host has its name (a `# FIXME:` instead) |
 | Scheduled task: an existing timer | No instruction of its own: a description. Its file is a config file or a unit drop-in row, and its state a unit row in the `Systemd Unit State` section |
 
-Locked and Informational findings produce no Containerfile line, apart from
-the unbacked `/var` directories the export provisions, apart from caches, dnf state
-and paths the build deletes. That includes
+Locked and Informational findings produce no Containerfile line. That includes
 firewall zones, NetworkManager connections, and loaded kernel modules: the
 Containerfile never runs `firewall-offline-cmd`.
 

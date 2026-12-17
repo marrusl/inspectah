@@ -76,7 +76,7 @@ push runs nothing.
 A real-host run is required for a change to: an inspector or any
 non-test file under `crates/collect/`; the lines the Containerfile
 renderer emits; either export path (the CLI scan tarball or the refine
-web download); redaction; `/var` backing; SELinux replay; and any claim
+web download); redaction; SELinux replay; and any claim
 that a generated build succeeds. It is not required for presentation-only
 web UI changes with no DTO change, for docs, or for test-only changes.
 
@@ -85,10 +85,9 @@ Where each area lives in the tree:
 | Area | Files |
 |---|---|
 | Inspectors and collection | Every non-test file under `crates/collect/src/`: the inspectors, `executor/real.rs`, `baseline.rs` |
-| Containerfile renderer lines | `crates/pipeline/src/render/containerfile.rs` and the modules it calls for lines, all under `crates/pipeline/src/render/`: `users.rs`, `unmanaged.rs`, `repoless.rs`, `repo_enabling.rs`, `selinux.rs`, `var_dirs.rs`, `unit_plan.rs`, `language_packages.rs`, `safety.rs`. The report, advisory, audit, readme, and kickstart renderers in the same directory are not Containerfile lines |
+| Containerfile renderer lines | `crates/pipeline/src/render/containerfile.rs` and the modules it calls for lines, all under `crates/pipeline/src/render/`: `users.rs`, `unmanaged.rs`, `repoless.rs`, `repo_enabling.rs`, `selinux.rs`, `unit_plan.rs`, `language_packages.rs`, `safety.rs`. The report, advisory, audit, readme, and kickstart renderers in the same directory are not Containerfile lines |
 | Export paths | The CLI scan tarball: `crates/cli/src/commands/scan.rs`, `crates/pipeline/src/render/mod.rs`, `crates/pipeline/src/render/configtree.rs`, `crates/pipeline/src/render/tarball.rs`. The refine web download: `crates/web/src/handlers.rs` (the tarball export) and `crates/refine/src/session.rs` (export and render). The two paths stage different trees, so a check of one does not cover the other |
 | Redaction | `crates/pipeline/src/redaction/`, `crates/core/src/redaction.rs`, `crates/core/src/types/redaction.rs`, and the export-time scrubbers in `crates/pipeline/src/render/language_packages.rs` and `crates/refine/src/session.rs` |
-| `/var` backing | `crates/collect/src/inspectors/storage.rs`, `crates/pipeline/src/render/var_dirs.rs`, the tmpfiles and `/var` sections of `crates/pipeline/src/render/containerfile.rs`, `crates/refine/src/projection/reference.rs` |
 | SELinux replay | `crates/collect/src/inspectors/selinux.rs`, `crates/pipeline/src/render/selinux.rs`, the SELinux section of `crates/pipeline/src/render/containerfile.rs` (booleans and port labels included), and `crates/core/src/aggregate/merge.rs` (fcontext merge) |
 
 **Test-only** means every changed line is inside test code: a `tests/`

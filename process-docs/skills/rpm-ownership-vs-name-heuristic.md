@@ -107,9 +107,7 @@ and passes it down; the pip and gem probes share that one set. Its rules:
   or gem, and warn only when they found something to classify (a
   site-packages directory with dist-info entries, a non-empty
   `gem list`). Marking the packages "ownership unknown" instead would
-  still put every RPM-installed package in the non-RPM inventory. The storage inspector keeps
-  going with an empty set, since "unbacked" is the safe verdict for one
-  host's `/var` directories, and warns that RPM ownership was not checked.
+  still put every RPM-installed package in the non-RPM inventory.
 
 Ownership is per file: a file an RPM's scriptlet generated inside an
 RPM-owned directory is not owned and is still reported.

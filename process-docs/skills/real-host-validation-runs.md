@@ -101,22 +101,14 @@ migration must carry — is discarded for having no `/` left after the
 prefix. Measured: `/etc/systemd/system/sshd.service` (regular file,
 unowned) absent from `config.files`; `httpd.service.d/*.conf` present.
 
-This matters beyond the walk, because that match set is the **exact
-complement** of `unit_filename`'s `/etc`-side accept set in
-`crates/pipeline/src/render/var_dirs.rs`. Both mean "a bare filename
-directly under `/etc/systemd/system`". One excludes from `config.files`
-exactly what the other looks for there, so `Evidence::from_snapshot`
-builds an empty `/etc` half of `config_units` **by construction** and the
-`/etc`-versus-vendor precedence rule cannot fire on an admin-written
-shadow. Three review rounds argued over that predicate without anyone
-noticing, because the fixtures put unit files in `config.files` where the
-real collector routes them to `services.drop_ins` as
-`shadow_type: full_shadow`.
+Three review rounds argued over a rule that read `config.files` for such
+units without anyone noticing, because the fixtures put unit files in
+`config.files` where the real collector routes them to
+`services.drop_ins` as `shadow_type: full_shadow`.
 
 **Correction, 2026-11-01.** An earlier revision of this file said one
 route survives and called the rule "near-dead rather than dead", citing
-`a_packaged_etc_override_does_not_mask_its_own_vendor_unit` in
-`crates/pipeline/tests/var_backing_export_test.rs` as the test that
+a pipeline test (since removed with the `/var` walk) as the one that
 encodes it. **That citation was wrong and the status is `unproven`, not
 `near-dead`.** The test's `config_file()` helper hardcodes
 `kind: ConfigFileKind::Unowned`, so the entry feeding `config_units` is
@@ -146,74 +138,22 @@ a correction that is otherwise right.
 whether a real scan would ever put one there — and check the helper that
 builds the entry, not just the path string.**
 
-## Three things that hide a `/var` backing defect from a real host
+## Two things that hide a defect from a real-host refine run
 
-All three cost time on 2026-11-01 while measuring the `crond.service`
-full-shadow case below. Each one makes the host answer look right.
-
-**The `/var` walk skips empty directories.** `discover_var_directories`
-runs `find <base> -mindepth 1 -maxdepth 2 -type d ! -empty`. A
-`StateDirectory=` systemd has just created has nothing in it, so it
-reaches no snapshot at all and the export says nothing about it. Plant a
-file inside the directory before scanning or the case does not exist.
-Worth knowing beyond the test setup: a state directory that is empty on
-the source host is invisible to the migration.
+Both cost time on 2026-11-01. Each one makes the host answer look right.
 
 **Excluding a full shadow in refine also excludes the owning package.**
 Unchecking `/etc/systemd/system/crond.service` left `cronie` excluded in
-the exported snapshot. That masks a backing defect precisely, because
-the thing being tested is whether a *carried* vendor package is wrongly
-read as proof: with the package gone, the wrong rule and the right rule
-agree. Re-include the package in the same session
-(`SetInclude` on `ItemId::Package`) before downloading the export.
+the exported snapshot. A case that tests what happens while the vendor
+package is carried then tests nothing: with the package gone, a wrong
+rule and the right rule agree. Re-include the package in the same
+session (`SetInclude` on `ItemId::Package`) before downloading the
+export.
 
 **`inspectah refine --fresh` prompts.** With saved operations on disk it
 asks `Discard 1 saved operations? [y/N]` and quits on EOF, so a script
 that backgrounds it with no stdin dies with curl exit 7 and an empty
 log. Pipe `y` into it.
-
-### Measured, 2026-11-01: the renderer never reads the field the walk routes to
-
-Measured on `rhel9` with a planted `/etc/systemd/system/crond.service`
-adding `StateDirectory=crondstate` over the stock `cronie` unit, which
-declares no directory of its own. The scan returned `/var/lib/crondstate`
-as `state_directory` naming `crond.service`, the shadow in
-`services.drop_ins` as `full_shadow`, nothing in `config.files`, and
-`cronie` as an included package owning
-`/usr/lib/systemd/system/crond.service`.
-
-Exclude the shadow and the export still calls the directory `Carried`,
-and `migrated-var.conf` comes out **empty** — the export neither makes
-the directory nor flags it. `Evidence::from_snapshot` builds
-`config_units` from `config.files` alone, so an operator decision taken
-on a `services.drop_ins` entry is invisible to `/var` classification, and
-a package shipping a same-named vendor unit is read as proof the
-directory gets created. The two halves fit: the walk sends `/etc` unit
-files to `services.drop_ins`, and the evidence builder does not look
-there.
-
-Pinned by `an_excluded_full_shadow_is_invisible_to_var_backing_evidence`
-in `crates/pipeline/tests/var_backing_export_test.rs`. That test is also
-the worked example of building a pipeline fixture from collector output
-rather than from a guess at it.
-
-**Fixed on 2026-11-01 and the test is live again.** The backing records
-the full path of every unit file carrying the directive instead of one
-filename, so "a unit of that name is carried" stopped standing in for "a
-unit that declares this directory is carried". Re-measured on the same
-host with the same planted shadow, with `cronie` put back in the install
-set so the package cascade above could not decide it:
-
-| | before | after |
-|---|---|---|
-| snapshot backing | `{"unit": "crond.service"}` | `{"declared_by": ["/etc/systemd/system/crond.service"]}` |
-| verdict with the shadow excluded | `Carried` | `Provision` |
-| `migrated-var.conf` | no mention | comment naming the lost creator, then `d /var/lib/crondstate 0755 root root -` |
-| audit report | no row | `created on host by crond.service \| not carried, provisioned` |
-
-The control still holds: include the shadow and the directory is
-`Carried` with nothing written, so the verdict follows the operator's
-decision in both directions.
 
 ### Measured, 2026-11-01: the walk fix, and what it did not move
 
@@ -233,24 +173,15 @@ full shadow plus four admin-written units driftify plants
 (`driftify-backup.service`/`.timer`, `myapp-report.service`/`.timer`).
 Nothing was removed and nothing outside `/etc/systemd/system` moved.
 
-**Two things the before-picture would have led you to expect, that did
-not happen.** Both were measured rather than reasoned, and both matter
-more than the row that flipped.
+**One thing the before-picture would have led you to expect, that did
+not happen.** It was measured rather than reasoned, and it matters more
+than the row that flipped.
 
 - **The export tree did not change at all.** Byte-identical file sets
   between the two binaries; the only Containerfile difference is the
   captured-file count. `configtree::service_owned_paths` subtracts every
   `services.drop_ins` path from the generic config tree, so a full
   shadow is still written from `drop-ins/` alone and is not duplicated.
-- **The `/var` verdict did not move either.** `an_excluded_full_shadow_is_invisible_to_var_backing_evidence`
-  fails identically before and after, on the same assertion, and adding
-  the new `config.files` entry to that fixture at either polarity leaves
-  it `Carried`. The walk fix makes the `/etc`-versus-vendor precedence
-  rule **reachable** — the `/etc` half of `config_units` is no longer
-  empty by construction — but `classify`'s excluded-entry arm then falls
-  through to `unit_owners` and reads a same-named vendor unit's
-  installation as proof the directory is created, without checking
-  whether that unit declares it. Reachable is not fixed.
 
 **Note the mask links.** `bluetooth.service` and `kdump.service` are
 symlinks to `/dev/null`, which is masking, not aliasing. A predicate
@@ -749,9 +680,6 @@ RHEL 9.
 **What moved from the `e55a45f7` scan tarball.** The Containerfile gains
 only the block. The install lines were already leaf names only, so they
 did not change, and neither did the export's file tree.
-`migrated-var.conf` gains `/var/lib/rsyslog` on both hosts and
-`/var/log/insights-client` on RHEL 9, each with a comment naming the
-creator the export does not carry.
 
 **Scan tarball against an unchanged refine export.** These are the
 permitted differences seen:
@@ -760,7 +688,6 @@ permitted differences seen:
   RHEL 9 refine export. On RHEL 10 it has no repo source, so both paths
   render it as a manual step.
 - `sshd.service` is enabled in the refine export on both hosts.
-- `migrated-var.conf` is identical on both paths.
 
 **One difference is outside the permitted list, on both hosts.**
 Refine's list has one more entry, `dnf-plugins-core.noarch` (39 and 25).
@@ -1002,9 +929,7 @@ ship `50-coredump.conf` and `50-pid-max.conf` in `/usr/lib/sysctl.d`, and
 - An ancestor link: with `/usr/local/lib/sysctl.d` a link to a directory
   under `/var`, its file is recorded as `outside_link` with the `/var`
   target and its content is not read. Values and drift become unknown, and
-  the file is listed as not carried (`usr_local_lib`). The planted
-  directory also shows up as an unbacked `/var` directory, which is the
-  plant, not a defect.
+  the file is listed as not carried (`usr_local_lib`).
 
 **For the next run.**
 
@@ -2654,17 +2579,6 @@ and embeds the existing assets. Otherwise wait for the other build.
 `/usr/bin/time` is **not installed** on a minimal RHEL 9. Use
 `start=$(date +%s)` / `$((end-start))` for timings on the guest. An
 agent cannot time its own run; time the command.
-
-## An unprivileged scan over-reports `/var` directories
-
-The `/var` directory population differs by privilege in both directions.
-On RHEL 9.8 aarch64 (measured 2026-10-31), unprivileged
-`find /var/{lib,log,cache} -mindepth 1 -maxdepth 2 -type d ! -empty`
-reported 43 non-empty directories where root reported 32. Root sees three
-the unprivileged user cannot confirm. The unprivileged run reports eight
-or more that root does not: `find` cannot read them, so `-empty` is false
-and they survive `! -empty`. Run the control scan as root, or the count is
-not comparable.
 
 ## A cold dnf metadata cache takes a minute on RHEL 9
 

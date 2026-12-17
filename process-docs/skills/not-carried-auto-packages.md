@@ -130,8 +130,8 @@ resolve it.
 
 A root's closure is `unit_plan::closure_of`, at a `Reach`: `Certain`
 reads the `dep_closures` entry, `Possible` both. `export_installs` reads
-only `Possible`; the `/var` evidence (`pulled_in_by_included`) is what
-still reads `Reach::Certain`.
+only `Possible`; `ownership::export_install_set` (through
+`pulled_in_by_included`) is what still reads `Reach::Certain`.
 `leaf_dep_tree`
 is what the leaf pulled in on the host (`RpmDepGraph::held`: each `or`
 by its first operand present, each conditional evaluated there), auto
@@ -255,8 +255,7 @@ with the `uploaded` flag, but only on a route an upload displaces
 installs it and an unproved one renders the FIXME and installs nothing.
 On `ByName` or `DisabledRepo` the flag changes nothing the export renders.
 Sparing such an owner on a stale flag left it included but unnamed by the
-install line, while the install predicate counted it installed and its
-`/var` directories read as carried
+install line, while the install predicate counted it installed
 (`a_stale_upload_flag_does_not_spare_an_owner_installed_by_name`).
 
 The scan's defaults exclude a held owner as `unit_owner_held { hold }`
@@ -505,8 +504,6 @@ list names it; one that is possible is plain.
   its owner absent; the reason is `NotCarried` when every entry of the
   owner's name is in the list, else `PackageExcluded`. On a fleet, an
   owner no host added is proved absent as above (`FleetDrops`).
-- `/var`: the evidence counts pulled-in packages as carried, so their
-  directories are not provisioned.
 - Refine export warnings: one `notice` entry in `x-export-warnings` when
   the export list holds packages that own an enabled unit (by default
   only for a held owner, an owner a fleet's hosts do not all have, or once
@@ -729,8 +726,7 @@ and the package appears in `packages` as a changed decision, since the
 view's leaf filter keeps a package whose disposition differs from the
 session's original. The export then installs it (the `original_includes`
 bypass of the Containerfile's leaf filter), drops it from the `# Not
-carried` block and the audit table, emits its units again, and stops
-provisioning its `/var` directories, which the package now creates.
+carried` block and the audit table, and emits its units again.
 `include: false` on the same `item_id` (or `/api/undo`) restores all of
 it. `including_a_listed_package_carries_it_and_excluding_it_restores_the_list`
 in `crates/cli/tests/not_carried_parity_test.rs` pins every surface;

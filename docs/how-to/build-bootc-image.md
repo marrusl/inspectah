@@ -91,9 +91,7 @@ the Containerfile:
   not appear here.
 - **`var-tmpfiles`** and **`nonempty-run-tmp`**, naming content that
   packages leave under `/var`, `/run` or `/tmp` during the build, such as
-  `/var/lib/dnf` or `/run/rhsm`. The `/var` directories inspectah carries
-  are `d` lines in `/usr/lib/tmpfiles.d/migrated-var.conf` and are not
-  listed.
+  `/var/lib/dnf` or `/run/rhsm`.
 - **`nonempty-boot`** on RHEL 10.2, naming `efi` and `grub2` under
   `/boot`. The export writes nothing there.
 
@@ -317,32 +315,11 @@ SELinux Local fcontext Equivalence
 /var/srv = /srv
 ```
 
-**`/var` directories.** The scan records directories under `/var/lib`,
-`/var/log` and `/var/cache` and checks whether something in the image will
-create each one: a package, a `StateDirectory=`, `CacheDirectory=` or
-`LogsDirectory=` unit directive, or a tmpfiles.d fragment the export carries.
-A directory is `backed: creator carried by this export` when one does, and the
-export adds nothing for it. An `unbacked: provisioned by this export`
-directory has no creator, so the export provisions it: a `d` line in
-`config/usr/lib/tmpfiles.d/migrated-var.conf`, which the Containerfile copies
-to `/usr/lib/tmpfiles.d/`, or, when the scan could not read the directory's
-owner and mode, a create-only line in that file (`d <path> :0700 :root :root -`),
-never a `RUN mkdir`. The file leaves out everything under `/var/cache` and
-`/var/lib/dnf`, and the paths the install `RUN` deletes, because the build
-does not keep them. When the scan can neither place the creator nor
-rule it out, the directory is `backing unconfirmed`, and the Containerfile
-carries a `FIXME` with the `d` line commented out for you to decide:
-
-```
-# === /var directory provisioning ===
-# /var directories with known ownership/mode provisioned via tmpfiles.d
-COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf
-# FIXME: confirm the base image creates /var/lib/myapp; on the host myapp.service created it and no package owns that unit; if the base does not, uncomment the next line
-#d /var/lib/myapp 0755 root root -
-```
-
-The refine Storage view shows the same outcome for each directory before you
-export. See [Review and Refine Findings](review-and-refine.md).
+**Data under `/var`.** inspectah does not plan or carry data under `/var`.
+A new deployment starts with a `/var` that holds nothing from the source host,
+and image updates do not change `/var` after that. Move application data under
+`/var`, such as databases and service state, separately. The generated README
+says so under "Build and deploy".
 
 ### Check the base image
 
@@ -389,8 +366,8 @@ on its own line and needs no check.
   or `/usr/local`.
 - **Each account an id depends on has that id, and the id belongs to it.**
   This covers every account the export declares in `sysusers/` (the script
-  reads their ids from those files), every account a numeric `chown` names,
-  and every directory-service account `migrated-var.conf` writes by number.
+  reads their ids from those files), and every account a numeric `chown`
+  names.
   It runs only when the export has such an account. An account that is
   absent passes: provisioning or the directory service creates it later.
 
@@ -477,11 +454,6 @@ heading. A section appears only when it has something to do.
    When the source host had other metadata for it, a comment says so, such
    as `/etc/ssh/sshd_config.d is 0700 on the source host and 0755 in the
    base.`
-5. **`/var` directory provisioning**: `d` lines naming each directory's
-   owner and group in `migrated-var.conf`, because bootc applies `/var`
-   content from an image only at install, while a `d` line sets owner and
-   mode at every boot. A directory the scan could not read gets a
-   create-only line.
 
 **Packages that create accounts.** When a package creates an account, the
 export does not declare it: dnf allocates its id, and the export names the

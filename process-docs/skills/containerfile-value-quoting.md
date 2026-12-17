@@ -299,7 +299,7 @@ something else.
 
 **Fix the parse as well as the emission when the parse is why the value
 is unbounded.** The strongest vector on that line needed no crafted
-tarball. `discover_var_directories` split `stat -c "%04a %u %g %U %G"`
+tarball. The `/var` directory walk, since removed, split `stat -c "%04a %u %g %U %G"`
 with `splitn(5, ' ')`, so the last field took the whole remainder of the
 output, newlines included, straight into `group_name`. A renderer
 allowlist stops it reaching the build; requiring exactly five

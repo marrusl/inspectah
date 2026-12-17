@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 39;
+pub const SCHEMA_VERSION: u32 = 40;
 
 // ...
 
-const MIN_SCHEMA: u32 = 39;
+const MIN_SCHEMA: u32 = 40;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 39). Only `schema_version == 39` loads; any other value is
+(both 40). Only `schema_version == 40` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -33,7 +33,7 @@ Bumping `SCHEMA_VERSION` alone widens the window: 30 with `MIN_SCHEMA`
 still 29 accepts both. Ask what the prior version *is* before leaving it
 accepted, and derive the answer rather than reusing the last one.
 
-Fourteen bumps, two different arguments, all landing on "reject":
+Seventeen bumps, two different arguments, all landing on "reject":
 
 - 23 -> 24 added a cross-inspector annotation written once, at collect
   time, so a schema-23 snapshot is by definition one collected before
@@ -286,6 +286,13 @@ Fourteen bumps, two different arguments, all landing on "reject":
   `supply_java_keystore` ride the same unreleased bump: a schema-39
   snapshot from before them withheld a Java keystore as
   `private_key_file`.
+- 39 -> 40 dropped the `/var` directory walk: the storage section's
+  directory list and its advisory, the fleet ownership record's
+  per-directory tallies, and the advisory type are gone. A schema-39
+  payload still deserializes, since serde ignores the keys it no longer
+  knows, but it was collected and rendered under a feature that no
+  longer exists. **Semantic staleness**, and the rule that a type change
+  is a new schema. Re-scan.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

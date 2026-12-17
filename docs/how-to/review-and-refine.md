@@ -51,7 +51,7 @@ expandable, and its sections are listed beneath it.
 | Services & Scheduling | Systemd units, Scheduled Tasks, Containers | systemd units and drop-ins, cron, at, and timer jobs, Quadlet units, and Flatpaks |
 | Users & Identity | Users & Groups | Local non-system user accounts |
 | Network | Network | Reference only |
-| Storage | Storage | Reference only, including the `/var` directory summary |
+| Storage | Storage | Reference only |
 | Software & Files | Non-RPM Software, Language Packages, Unmanaged Files | Software outside the package manager, pip, npm, and gem environments, and files from `/opt`, `/srv`, and `/usr/local` |
 
 Every section refine shows is always in the sidebar. The Secrets and
@@ -131,7 +131,7 @@ model.
 | "Informational", or a badge naming the row that owns the decision | The row is shown for reference. There is no checkbox. |
 
 A row can also list "Advisories": warnings about the row, each with its
-label, such as "Full shadow", "Modernization" or "Unbacked /var directory",
+label, such as "Full shadow" or "Modernization",
 and a sentence. An advisory on a row with a checkbox does not change the
 decision. An informational row's advisory is listed in the audit report, and
 its file is not copied into the image.
@@ -589,33 +589,6 @@ each of these environments has a "Pin all" button, even when it holds a
 single package. With a package row focused, `Enter` or `Space` toggles its
 pin. A section search that matches a package expands its environment and
 moves focus to the first match.
-
-## Review /var directories
-
-The Storage view lists the `/var` directories the scan found as one
-collapsed summary row, titled with the directory count. The row's state text
-counts the directories this export does not back with a creator: "N
-unbacked", "M unconfirmed", "K not provisioned", or any of them together ("N
-unbacked, M unconfirmed"), or "all backed by tmpfiles.d, unit directives, or
-package ownership" when there are none. Expand the row to see one line per
-directory. Each line gives, in order:
-
-- The path
-- The mode and owner, or "ownership not recorded"
-- What created it on the host: "tmpfiles.d" with the fragment path in
-  parentheses, "StateDirectory=", "CacheDirectory=" or "LogsDirectory="
-  with the declaring unit in parentheses, "package-owned" with the package
-  in parentheses, or "nothing declares it"
-- What the export does about it: "backed: creator carried by this export",
-  "unbacked: provisioned by this export", "backing unconfirmed", or "not
-  provisioned: this export writes no rule for caches, dnf state, or paths
-  the build deletes"
-
-Directories that need attention are listed first. Each unbacked or
-unconfirmed directory also gets its own row under the summary, showing its
-path and, where it applies, a state such as `backing unconfirmed`. A carried
-directory whose mode or owner differs from the default gets an informational
-row.
 
 ## Check a carried file's ownership
 

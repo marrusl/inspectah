@@ -224,10 +224,9 @@ is the JSON array `["fstab", mount_point, n]`, `["mount", target, n]`,
 `["lvm", vg, lv, n]` or `["cred", mount_point, credential_path, n]`
 (`MountRowIds` in `adapter.rs`), `n` counting earlier rows of the source
 with equal fields. Paths alone collide: the fstab and live rows for `/`,
-two swap lines with mount point `none`, a repeated fstab line. The `/var`
-rows are their own section, `var_directories`, with the path ids they
-always had. `var_directories` and the four groups send no
-`display_name`: the UI names them from `catalog/sectionText.ts`. Storage
+two swap lines with mount point `none`, a repeated fstab line. The four
+groups send no `display_name`: the UI names them from
+`catalog/sectionText.ts`. Storage
 keeps its wire text, "Storage", which the fleet shows; the single-host
 catalog overrides it with "Mount points".
 
@@ -457,10 +456,10 @@ an operator sees them.
   `SectionGroup::member_sections` (`crates/pipeline/src/section_group.rs`),
   the registry `/api/groups` serves: `build_section` looks the label up
   by id and panics on an id outside it, or on a registry section with no
-  label. A registry `label` is `None` for a section whose name is a key
-  the UI catalog resolves (`var_directories`, `catalog/sectionText.ts`);
-  `/api/groups` then sends no `label`, and the fleet must never send that
-  section. So the fleet's Configuration
+  label. Every registry section has a `label` today; a `None` label
+  would mean a section the UI catalog names (`catalog/sectionText.ts`),
+  `/api/groups` would send no `label`, and the fleet must never send
+  that section. So the fleet's Configuration
   Files are `config`, Scheduled Tasks `scheduled_tasks` and Non-RPM
   Software `non_rpm_software`, in `sections`, in `stats` and in
   `summary.actionable_variant_items`. The registry has no `compose`: the

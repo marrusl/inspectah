@@ -148,8 +148,7 @@ they differ) stays as the backstop for a snapshot built in memory.
 
 **What the decision covers.** Under `config/`, `drop-ins/` and
 `flatpak/`, `write_config_tree` writes `writes` and nothing else except
-the flatpak manifest, and the export's only other file there is the
-tmpfiles fragment (both below). The decision covers config entries, repo
+the flatpak manifest (below). The decision covers config entries, repo
 files, GPG keys, firewall zones, drop-in rows (a local timer's file is
 one of these two, never a scheduled-section offer), the units the
 scheduled section generates from cron, the flatpak provisioning
@@ -157,12 +156,8 @@ service, and the kernel arguments file (`KargsFile`, at
 `KARGS_PATH`), which is decided like a collected offer, not like a
 generated unit. Still written outside the decision: the flatpak manifest
 (`flatpak/flatpak-install.json`), quadlets (`quadlet/`), env files
-(`env-files/`), subscription files (`subscription/`), and the `/var`
-tmpfiles fragment, which `write_tmpfiles_conf` writes after the stager
-with a plain write at `config/usr/lib/tmpfiles.d/migrated-var.conf`.
-That last one is under `config/` and no offer is checked against its
-path. A new writer under those three directories goes through
-`offers` and `staged_writes`, or the Containerfile and the export can
+(`env-files/`) and subscription files (`subscription/`). A new writer
+under those three directories goes through `offers` and `staged_writes`, or the Containerfile and the export can
 disagree again.
 
 **`Destination::new` refuses a path too long for a filesystem.** A raw

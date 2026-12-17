@@ -19,9 +19,9 @@ dies at that step naming a path, with nothing earlier in the log
 pointing at the export, and `x-export-warnings` empty. Four instances
 to date, all found by hand on a real host rather than by the suite:
 
-1. `config/usr/lib/tmpfiles.d/migrated-var.conf` — written by
-   `render_all` only. Fixed by extracting `write_tmpfiles_conf`, which
-   now carries the warning comment that is the short form of this file.
+1. The generated `/var` tmpfiles fragment under `config/usr/lib/`
+   (since removed with the `/var` walk), written by `render_all` only.
+   Fixed by extracting one writer both paths called.
 2. `quadlet/` — written by `write_config_tree` on **both** paths, then
    deleted on the web path by the step-`2h` allowlist. The comment
    justifying the deletion claimed the Containerfile reached quadlets
@@ -235,9 +235,7 @@ then carried, never re-derived:
    owner read bit is read under a temporary `u+r` and its mode put back
    (`read_member`), so a packer not running as root can pack it.
    Everything else packs 0644. **A writer that puts a file under `config/`, `drop-ins/` or
-   `quadlet/` sets its mode**, or the operator's umask reaches the image:
-   `write_tmpfiles_conf` sets 0644 on the `/var` fragment for this
-   reason.
+   `quadlet/` sets its mode**, or the operator's umask reaches the image.
 3. **Re-staged** by refine's `extract_payload_dirs_with_limits`
    (`session.rs`), which sets an extracted payload to its own plan's mode
    (`PayloadModes` over the projected snapshot), not the scan tarball
