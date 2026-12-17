@@ -1,3 +1,4 @@
+import { recordedBaselineSummary } from "./recordedRows";
 import type { ViewResponse } from "../api/types";
 import { mockStats } from "./mockStats";
 
@@ -12,6 +13,7 @@ export function emptyView(overrides: Partial<ViewResponse> = {}): ViewResponse {
     packages: [],
     config_files: [],
     containerfile_preview: "",
+    baseline_summary: recordedBaselineSummary(),
     stats: mockStats({ sections: [] }),
     generation: 1,
     autosave: { state: "none" },

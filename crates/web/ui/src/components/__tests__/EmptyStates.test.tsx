@@ -1,4 +1,4 @@
-import { recordedPackage } from "../../test-utils/recordedRows";
+import { recordedPackage, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { DecisionList } from "../DecisionList";
@@ -53,6 +53,7 @@ const MOCK_VIEW: ViewResponse = {
   packages: [],
   config_files: [],
   containerfile_preview: "",
+  baseline_summary: recordedBaselineSummary(),
   stats: MOCK_STATS,
   generation: 1,
   autosave: { state: "none" },
@@ -319,6 +320,7 @@ describe("Packages section renders unified components", () => {
       packages: [makePkg({ name: "httpd" }, [ROUTINE_TAG])],
       config_files: [],
       containerfile_preview: "",
+      baseline_summary: recordedBaselineSummary(),
       stats: mockStats({
         sections: [
           { kind: "package", total: 1, included: 1, excluded: 0, informational: 0 },

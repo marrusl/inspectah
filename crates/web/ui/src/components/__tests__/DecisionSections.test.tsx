@@ -4,6 +4,7 @@ import {
   recordedConfig,
   recordedPackage,
   type RowDecisionFields,
+  recordedBaselineSummary,
 } from "../../test-utils/recordedRows";
 import { recordedView } from "../../__tests__/fixtures/recorded";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -113,6 +114,7 @@ const MOCK_VIEW: ViewResponse = {
   packages: [],
   config_files: [],
   containerfile_preview: "",
+  baseline_summary: recordedBaselineSummary(),
   stats: MOCK_STATS,
   generation: 1,
   autosave: { state: "none" },
@@ -199,6 +201,7 @@ function makeViewResponse(
     packages: overrides.packages ?? [],
     config_files: overrides.config_files ?? [],
     containerfile_preview: "",
+    baseline_summary: overrides.baseline_summary ?? recordedBaselineSummary(),
     stats: { ...MOCK_STATS, ...overrides.stats },
     generation: 1,
     autosave: { state: "none" },
@@ -227,9 +230,6 @@ function makeViewResponse(
     machine_state: [],
     machine_state_steps: [],
     machine_state_notices: [],
-    ...(overrides.baseline_summary
-      ? { baseline_summary: overrides.baseline_summary }
-      : {}),
   };
 }
 
@@ -1617,7 +1617,7 @@ describe("Unified package view in MainContent", () => {
     expect(screen.getByText("appstream")).toBeInTheDocument();
   });
 
-  it("shows baseline info banner when baseline_summary is present", () => {
+  it("shows the baseline info banner from the view's baseline summary", () => {
     const view = makeViewResponse({
       baseline_summary: {
         image_ref: "registry.example.com/rhel:9.4",

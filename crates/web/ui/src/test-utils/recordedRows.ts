@@ -24,6 +24,7 @@ import type {
   TunedDecisionDto,
   UnmanagedFileItem,
   UserDecision,
+  BaselineSummary,
   ViewResponse,
 } from "../api/types";
 import type { DecisionItemKind } from "../components/DecisionItem";
@@ -35,6 +36,11 @@ const SECTIONS = recordedSections("row-families");
 function found<T>(row: T | undefined | null, what: string): T {
   if (row === undefined || row === null) throw new Error(`row-families has no ${what}`);
   return structuredClone(row);
+}
+
+/** The recorded view's baseline summary, which every single-host view sends. */
+export function recordedBaselineSummary(): BaselineSummary {
+  return structuredClone(VIEW.baseline_summary);
 }
 
 /** The decision fields every single-host row DTO sends. */

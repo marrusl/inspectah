@@ -289,7 +289,6 @@ export type AttentionReason =
   | "package_baseline_match"
   | "package_user_added"
   | "package_version_changed"
-  | "package_provenance_unavailable"
   | "package_local_install"
   | "package_no_repo_source"
   | "package_source_repo_unknown"
@@ -353,7 +352,6 @@ export type TriageReason =
   | "package_baseline_match"
   | "package_user_added"
   | "package_version_changed"
-  | "package_provenance_unavailable"
   | "package_local_install"
   | "package_no_repo_source"
   | "package_source_repo_unknown"
@@ -480,7 +478,6 @@ export interface RefineStats {
   ops_applied: number;
   can_undo: boolean;
   can_redo: boolean;
-  baseline_available: boolean;
 }
 
 export interface RefinedView {
@@ -489,7 +486,7 @@ export interface RefinedView {
   containerfile_preview: string;
   stats: RefineStats;
   generation: number;
-  baseline_summary?: BaselineSummary;
+  baseline_summary: BaselineSummary;
 }
 
 /**

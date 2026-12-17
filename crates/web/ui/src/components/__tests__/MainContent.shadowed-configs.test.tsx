@@ -1,4 +1,4 @@
-import { decidedRow, recordedConfig, recordedDropIn } from "../../test-utils/recordedRows";
+import { decidedRow, recordedConfig, recordedDropIn, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -34,6 +34,7 @@ function view(overrides: Partial<ViewResponse> = {}): ViewResponse {
     packages: [],
     config_files: [],
     containerfile_preview: "",
+    baseline_summary: recordedBaselineSummary(),
     stats: mockStats(),
     generation: 0,
     autosave: { state: "none" },

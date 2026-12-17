@@ -7,7 +7,7 @@
  * contract): an include removes the row and adds the package to `packages`
  * as an included decision; a re-exclude puts the row back.
  */
-import { recordedPackage } from "../../test-utils/recordedRows";
+import { recordedPackage, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -67,6 +67,7 @@ function makeView(
     packages,
     config_files: [],
     containerfile_preview: "",
+    baseline_summary: recordedBaselineSummary(),
     stats: mockStats(),
     generation: 1,
     autosave: { state: "none" },

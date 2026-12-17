@@ -1,4 +1,4 @@
-import { recordedConfig, recordedContextItem, recordedPackage } from "../../test-utils/recordedRows";
+import { recordedBaselineSummary, recordedConfig, recordedContextItem, recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type {
   ViewResponse,
@@ -83,6 +83,7 @@ const mockView: ViewResponse = {
   ],
   containerfile_preview:
     "FROM registry.redhat.io/rhel9:latest\nRUN dnf install -y httpd",
+  baseline_summary: recordedBaselineSummary(),
   stats: {
     sections: [
       { kind: "package", total: 10, included: 8, excluded: 2, informational: 0 },
@@ -92,7 +93,6 @@ const mockView: ViewResponse = {
     ops_applied: 1,
     can_undo: true,
     can_redo: false,
-    baseline_available: true,
   },
   generation: 1,
   autosave: { state: "none" },

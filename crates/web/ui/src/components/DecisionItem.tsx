@@ -236,8 +236,6 @@ export function DecisionItem({
   const badgeText = (() => {
     if (triageTag) {
       const reason = triageTag.primary_reason;
-      if (reason === "package_provenance_unavailable")
-        return "Baseline Unavailable";
       if (reason === "package_user_added" && item.type === "package") {
         return (item.data as RefinedPackage).entry.source_repo || "Unknown";
       }
@@ -246,8 +244,6 @@ export function DecisionItem({
     }
     // Legacy path
     if (effectiveLevel === "informational") {
-      if (topReason?.reason === "package_provenance_unavailable")
-        return "Baseline Unavailable";
       if (
         topReason?.reason === "package_user_added" &&
         item.type === "package"

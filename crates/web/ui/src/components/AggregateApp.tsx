@@ -943,7 +943,6 @@ export function AggregateApp({
     })),
     needs_review_count: ack.unackedCount,
     ops_applied: 0,
-    baseline_available: false,
     can_undo: aggregateView.can_undo,
     can_redo: aggregateView.can_redo,
   };

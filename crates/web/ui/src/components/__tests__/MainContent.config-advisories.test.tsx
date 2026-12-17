@@ -1,4 +1,4 @@
-import { recordedConfig } from "../../test-utils/recordedRows";
+import { recordedConfig, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MainContent } from "../MainContent";
@@ -40,6 +40,7 @@ function view(config_files: RefinedConfig[]): ViewResponse {
     packages: [],
     config_files,
     containerfile_preview: "",
+    baseline_summary: recordedBaselineSummary(),
     stats: mockStats(),
     generation: 0,
     autosave: { state: "none" },

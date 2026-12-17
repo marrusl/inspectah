@@ -1,3 +1,4 @@
+import { recordedBaselineSummary } from "../../test-utils/recordedRows";
 /// <reference types="vite/client" />
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Mock } from "vitest";
@@ -44,13 +45,13 @@ const MOCK_STATS = mockStats({
   ops_applied: 1,
   can_undo: true,
   can_redo: false,
-  baseline_available: true,
 });
 
 const MOCK_VIEW: ViewResponse = {
   packages: [],
   config_files: [],
   containerfile_preview: "",
+  baseline_summary: recordedBaselineSummary(),
   stats: MOCK_STATS,
   generation: 7,
   autosave: { state: "none" },
@@ -967,7 +968,6 @@ describe("ExportDialog", () => {
       ops_applied: 1,
       can_undo: true,
       can_redo: false,
-      baseline_available: true,
     });
 
     render(

@@ -64,7 +64,7 @@ pub struct DecisionProjection {
     /// into an image layer, from the users plan the audit reports read.
     pub preserved_hash_in_image: bool,
     pub is_sensitive: bool,
-    pub baseline_summary: Option<BaselineSummary>,
+    pub baseline_summary: BaselineSummary,
     /// The packages the export leaves out as not carried, as its
     /// `# Not carried` block lists them and in that order.
     pub not_carried: Vec<NotCarriedRow>,

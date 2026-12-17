@@ -304,7 +304,6 @@ expression: value
   "repo_owned": [],
   "session_is_sensitive": false,
   "stats": {
-    "baseline_available": false,
     "can_redo": false,
     "can_undo": true,
     "needs_review_count": 1,

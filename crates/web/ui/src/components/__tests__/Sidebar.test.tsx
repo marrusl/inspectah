@@ -1,4 +1,4 @@
-import { decidedRow, recordedDefaultTarget, recordedGeneratedTimer, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
+import { decidedRow, recordedDefaultTarget, recordedGeneratedTimer, recordedTuned, recordedUnit, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   act,
@@ -31,7 +31,6 @@ const MOCK_STATS = mockStats({
   ops_applied: 2,
   can_undo: true,
   can_redo: false,
-  baseline_available: true,
 });
 
 const MOCK_SECTIONS: ReferenceSection[] = [
@@ -119,6 +118,7 @@ const MOCK_VIEW_DATA: ViewResponse = {
   packages: [],
   config_files: [],
   containerfile_preview: "",
+  baseline_summary: recordedBaselineSummary(),
   stats: MOCK_STATS,
   generation: 1,
   autosave: { state: "none" },
@@ -359,7 +359,6 @@ describe("Sidebar", () => {
       ops_applied: 0,
       can_undo: false,
       can_redo: false,
-      baseline_available: false,
     });
 
     function renderWith(viewData: ViewResponse) {
@@ -1108,7 +1107,6 @@ describe("Sidebar", () => {
         ops_applied: 0,
         can_undo: false,
         can_redo: false,
-        baseline_available: false,
       });
 
       const emptyViewData: ViewResponse = {

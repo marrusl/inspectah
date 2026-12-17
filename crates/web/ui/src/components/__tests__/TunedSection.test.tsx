@@ -1,4 +1,4 @@
-import { decidedRow, recordedTuned } from "../../test-utils/recordedRows";
+import { decidedRow, recordedTuned, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -59,6 +59,7 @@ const MOCK_VIEW: ViewResponse = {
   packages: [],
   config_files: [],
   containerfile_preview: "",
+  baseline_summary: recordedBaselineSummary(),
   stats: MOCK_STATS,
   generation: 1,
   autosave: { state: "none" },

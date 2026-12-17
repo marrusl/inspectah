@@ -19,6 +19,7 @@ import type {
 } from "../../api/types";
 import { ApiError } from "../../api/types";
 import * as client from "../../api/client";
+import { catalogSentence } from "../../catalog/catalog";
 import { emptyView } from "../../test-utils/emptyView";
 
 vi.mock("../../api/client", () => ({
@@ -120,6 +121,30 @@ describe("UsersGroupsSection local user delivery", () => {
     expect(
       screen.getByText(PRODUCTION_WARNING, { selector: "h4, h4 *" }),
     ).toBeInTheDocument();
+  });
+
+  // A refusal from the catalog will not pass on a retry, so the switch
+  // shows the catalog's sentence. The endpoint sends no catalog refusal
+  // today; the check is on any catalog key, so a live one stands in.
+  it("a catalog refusal shows its sentence and stays on Provisioning", async () => {
+    vi.mocked(client.setLocalUserDelivery).mockRejectedValue(
+      new ApiError(422, { error: "batch_not_accepted" }),
+    );
+    const base = props(view("provisioning"));
+    render(<MainContent {...base} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /^Image/ }));
+    });
+    const sentence = catalogSentence({ kind: "batch_not_accepted" });
+    expect(sentence).not.toBe("Reason");
+    expect(screen.getByTestId("local-user-delivery-failure")).toHaveTextContent(
+      sentence,
+    );
+    expect(screen.queryByText(DELIVERY_FAILURE)).toBeNull();
+    expect(base.onViewUpdate).not.toHaveBeenCalled();
+    expect(screen.getByRole("radio", { name: /^Provisioning/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Image/ })).not.toBeChecked();
   });
 
   // Rows: (case, the rejection). A failure that is not a refusal from the

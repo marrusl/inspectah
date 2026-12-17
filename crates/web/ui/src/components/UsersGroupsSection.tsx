@@ -64,10 +64,9 @@ const DELIVERY_FAILURE =
   "Failed to change local user delivery. Please try again.";
 
 /**
- * What the switch says about a failed change. A refusal from the catalog,
- * such as `image_delivery_needs_baseline`, will not pass on a retry, so it
- * shows the server's reason; anything else, a network failure included,
- * shows the generic message.
+ * What the switch says about a failed change. A refusal whose key is in
+ * the catalog will not pass on a retry, so it shows the server's reason;
+ * anything else, a network failure included, shows the generic message.
  */
 function deliveryFailureText(err: unknown): string {
   return err instanceof ApiError && isCatalogKey(err.body.error)

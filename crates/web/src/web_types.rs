@@ -814,7 +814,7 @@ pub struct ViewResponse {
     /// `shadowed_by: "repositories"` joins the entry whose
     /// `recorded_paths` holds its `path`.
     pub repo_owned: Vec<RepoOwnedEntry>,
-    pub baseline_summary: Option<BaselineSummary>,
+    pub baseline_summary: BaselineSummary,
     pub version_changes: Vec<VersionChangeEntry>,
     pub unit_states: Vec<ServiceDecisionDto>,
     pub unit_dropins: Vec<DropInDecisionDto>,

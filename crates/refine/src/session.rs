@@ -58,7 +58,6 @@ pub struct RefineSession {
     /// The repo index of the original snapshot, with no selection: where
     /// a replay starts before it applies the timeline's selections.
     base_repo_index: RepoIndex,
-    baseline_available: bool,
     refine_mode: RefineMode,
     timeline: Vec<TimelineEntry>,
     cursor: usize,
@@ -860,11 +859,6 @@ impl RefineSession {
     pub fn new(snapshot: InspectionSnapshot) -> Self {
         let repo_index = RepoIndex::build(&snapshot);
         let base_repo_index = RepoIndex::build(&snapshot);
-        let baseline_available = snapshot
-            .rpm
-            .as_ref()
-            .and_then(|r| r.baseline_package_names.as_ref())
-            .is_some();
 
         // Refine decides no default on any snapshot (spec § 4.2): the
         // scan's and the aggregate command's default passes wrote every
@@ -995,7 +989,6 @@ impl RefineSession {
             repo_index,
             repo_index_selections: BTreeMap::new(),
             base_repo_index,
-            baseline_available,
             refine_mode,
             timeline: Vec::new(),
             cursor: 0,
@@ -5168,7 +5161,6 @@ impl RefineSession {
             ops_applied: self.cursor,
             can_undo: self.can_undo(),
             can_redo: self.can_redo(),
-            baseline_available: self.baseline_available,
         };
 
         self.cached_view = Some(RefinedView {

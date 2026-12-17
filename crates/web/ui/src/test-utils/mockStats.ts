@@ -11,7 +11,6 @@ export function mockStats(overrides?: Partial<RefineStats>): RefineStats {
     ops_applied: 0,
     can_undo: false,
     can_redo: false,
-    baseline_available: false,
     ...overrides,
   };
 }

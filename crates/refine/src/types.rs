@@ -436,7 +436,6 @@ pub struct RefineStats {
     pub ops_applied: usize,
     pub can_undo: bool,
     pub can_redo: bool,
-    pub baseline_available: bool,
 }
 
 /// A repo section's effective member counts (§ 3.2): the projected

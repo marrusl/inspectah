@@ -171,7 +171,6 @@
   "repo_owned": [],
   "session_is_sensitive": false,
   "stats": {
-    "baseline_available": true,
     "can_redo": true,
     "can_undo": true,
     "needs_review_count": 1,

@@ -131,7 +131,6 @@
   ],
   "session_is_sensitive": false,
   "stats": {
-    "baseline_available": false,
     "can_redo": true,
     "can_undo": true,
     "needs_review_count": 0,

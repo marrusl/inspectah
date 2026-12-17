@@ -123,7 +123,6 @@ describe("App router", () => {
         ops_applied: 0,
         can_undo: false,
         can_redo: false,
-        baseline_available: false,
       },
       generation: 0,
       repo_groups: [],

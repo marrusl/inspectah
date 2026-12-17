@@ -1,3 +1,4 @@
+import { recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { useView } from "../useView";
@@ -7,6 +8,7 @@ const MOCK_VIEW: ViewResponse = {
   packages: [],
   config_files: [],
   containerfile_preview: "FROM ubi9\n",
+  baseline_summary: recordedBaselineSummary(),
   stats: {
     sections: [
       { kind: "package", total: 10, included: 8, excluded: 2, informational: 0 },
@@ -16,7 +18,6 @@ const MOCK_VIEW: ViewResponse = {
     ops_applied: 1,
     can_undo: true,
     can_redo: false,
-    baseline_available: false,
   },
   generation: 1,
   autosave: { state: "none" },

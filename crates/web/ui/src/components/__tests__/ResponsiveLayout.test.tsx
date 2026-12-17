@@ -19,7 +19,6 @@ const MOCK_STATS = mockStats({
   ops_applied: 1,
   can_undo: true,
   can_redo: false,
-  baseline_available: true,
 });
 
 const MOCK_HEALTH: HealthResponse = {

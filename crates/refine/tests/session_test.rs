@@ -921,21 +921,6 @@ fn test_session_preview_export_parity() {
 }
 
 #[test]
-fn test_session_baseline_available_in_stats() {
-    let mut snap = InspectionSnapshot::new();
-    snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["glibc".into()]),
-        ..Default::default()
-    });
-    let session = RefineSession::new(snap);
-    assert!(session.view().stats.baseline_available);
-
-    let snap_no_baseline = InspectionSnapshot::new();
-    let session2 = RefineSession::new(snap_no_baseline);
-    assert!(!session2.view().stats.baseline_available);
-}
-
-#[test]
 fn test_tier1_configs_not_in_containerfile() {
     let mut snap = InspectionSnapshot::new();
     snap.config = Some(ConfigSection {

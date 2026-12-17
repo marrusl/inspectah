@@ -19,7 +19,6 @@ const MOCK_STATS = mockStats({
   ops_applied: 3,
   can_undo: true,
   can_redo: false,
-  baseline_available: false,
 });
 
 function renderAppShell(overrides: Partial<AppShellProps> = {}) {

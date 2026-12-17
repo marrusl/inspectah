@@ -64,7 +64,6 @@ const MOCK_VIEW = {
     ops_applied: 0,
     can_undo: false,
     can_redo: false,
-    baseline_available: false,
   },
   generation: 1,
   repo_groups: [],

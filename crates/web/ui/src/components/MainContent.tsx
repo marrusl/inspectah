@@ -977,15 +977,13 @@ export function MainContent({
   }
 
   if (activeSection === "packages") {
+    // Every view carries the base image its packages were compared against.
     const baselineSummary = viewData?.baseline_summary;
-
-    // Render verification banner (baseline is always present in schema v19)
-    const digestPrefix = baselineSummary?.image_digest.substring(0, 12) ?? "";
     const banner = baselineSummary ? (
       <Alert
         variant="info"
         isInline
-        title={`Baseline compared against ${baselineSummary.image_ref} (${digestPrefix}…): ${baselineSummary.baseline_count} in base image, ${baselineSummary.user_added_count} user-installed, ${baselineSummary.review_count} require review`}
+        title={`Baseline compared against ${baselineSummary.image_ref} (${baselineSummary.image_digest.substring(0, 12)}…): ${baselineSummary.baseline_count} in base image, ${baselineSummary.user_added_count} user-installed, ${baselineSummary.review_count} require review`}
         style={{ marginBottom: "var(--pf-t--global--spacer--md)" }}
       />
     ) : null;
