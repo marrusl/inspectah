@@ -36,10 +36,22 @@ commented out, keeps pip's and npm's own download caches out of `/root`:
   rejected because it leaves `_logs` and the update-notifier file;
   `rm -rf /root/.npm` was rejected because it depends on `HOME` and
   deletes whatever an earlier layer put there.
+- **Node compile cache**: the same `rm -rf` also names
+  `/tmp/node-compile-cache`. On RHEL 10 (Node 22) an npm step leaves
+  Node's module compile cache there, the default directory under the
+  temp directory. It is image `/tmp`, not `/var`, so it shows under
+  `nonempty-run-tmp`, not `var-tmpfiles`: on the 0.9.1-beta.3 release
+  check (2026-12-17) it was 557 of the 571 entries, about 2.6 MB. RHEL 9
+  (Node 16) has no compile cache. `NODE_DISABLE_COMPILE_CACHE=1` on the
+  line was the alternative; it does not depend on the temp directory,
+  but an inline environment prefix reads less like a hand-written line.
+  The path holds because a build's temp directory is `/tmp`: if the
+  Containerfile ever sets `TMPDIR`, revisit it.
 
 `every_pip_and_npm_command_leaves_no_cache_in_root_home` in that file
 checks the rendered text of a fixed fixture: the nine install forms this
-fixture renders. It is not exhaustive. A new emission path, a new install
+fixture renders, for pip's and npm's download caches and the Node
+compile cache. It is not exhaustive. A new emission path, a new install
 command or a new package manager must be added to the fixture, or the
 guard does not cover it.
 
