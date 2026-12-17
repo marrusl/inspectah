@@ -7142,7 +7142,7 @@ async fn language_view_lists_exactly_the_environments_the_export_installs() {
     assert!(
         preview
             .lines()
-            .any(|l| l == "RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache"),
+            .any(|l| l == "RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache /tmp/node-compile-cache"),
         "{preview}"
     );
 }
@@ -7161,7 +7161,7 @@ async fn language_env_toggle_changes_the_downloaded_containerfile() {
         (
             "npm",
             "opt/webapp",
-            "RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache",
+            "RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache /tmp/node-compile-cache",
         ),
     ];
     for (ecosystem, path, active_line) in cases {
@@ -7242,7 +7242,7 @@ async fn software_batch_toggle_excludes_language_environments_from_the_export() 
         String::from_utf8(tarball_member(&body, "Containerfile").expect("Containerfile")).unwrap();
     for active_line in [
         "RUN python3 -m venv /opt/app/venv \\",
-        "RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache",
+        "RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache /tmp/node-compile-cache",
     ] {
         assert!(
             !containerfile.lines().any(|l| l == active_line),
@@ -7409,8 +7409,7 @@ async fn exclude_all_on_a_section_leaves_its_sibling_sections_alone() {
 
 // ── Language environment variants on a fleet aggregate ─────────────
 
-const WEBAPP_INSTALL: &str =
-    "RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache";
+const WEBAPP_INSTALL: &str = "RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache /tmp/node-compile-cache";
 
 /// A fleet aggregate whose hosts disagree on the npm project at
 /// `opt/webapp`: two variants of one environment, each on some hosts, so

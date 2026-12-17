@@ -46,6 +46,13 @@ const VENV_SEED_PACKAGES: [&str; 1] = ["pip"];
 const PIP_NO_CACHE: &str = "--no-cache-dir";
 const NPM_BUILD_CACHE: &str = "/tmp/npm-cache";
 
+/// On Node 22 (RHEL 10) an npm step leaves Node's module compile cache,
+/// whose default directory is `node-compile-cache` under the temp directory,
+/// `/tmp` in a build. Left there it ships in the image's `/tmp`, which
+/// `bootc container lint` flags under `nonempty-run-tmp`, so every npm
+/// command removes it in the same `RUN` as [`NPM_BUILD_CACHE`].
+const NODE_COMPILE_CACHE: &str = "/tmp/node-compile-cache";
+
 /// Runtime RPM package names checked for each ecosystem.
 const RUNTIME_PYTHON: &str = "python3";
 const RUNTIME_NODEJS: &str = "nodejs";
@@ -474,7 +481,7 @@ fn render_npm_item(item: &NonRpmItem) -> Vec<String> {
             shell_word(&project_path)
         ));
         lines.push(format!(
-            "RUN cd {} && npm ci --production --cache {NPM_BUILD_CACHE} && rm -rf {NPM_BUILD_CACHE}",
+            "RUN cd {} && npm ci --production --cache {NPM_BUILD_CACHE} && rm -rf {NPM_BUILD_CACHE} {NODE_COMPILE_CACHE}",
             shell_word(&project_path)
         ));
     } else {
@@ -502,7 +509,7 @@ fn render_npm_item(item: &NonRpmItem) -> Vec<String> {
             "# package-lock.json in '{project_path}' in the image, then uncomment:"
         ));
         lines.push(format!(
-            "# RUN cd {} && npm ci --production --cache {NPM_BUILD_CACHE} && rm -rf {NPM_BUILD_CACHE}",
+            "# RUN cd {} && npm ci --production --cache {NPM_BUILD_CACHE} && rm -rf {NPM_BUILD_CACHE} {NODE_COMPILE_CACHE}",
             shell_word(&project_path)
         ));
     }
@@ -590,12 +597,12 @@ fn render_npm_global_item(item: &NonRpmItem) -> Vec<String> {
             );
         }
         lines.push(format!(
-            "RUN npm install -g --cache {NPM_BUILD_CACHE} -- {pkg_list} && rm -rf {NPM_BUILD_CACHE}"
+            "RUN npm install -g --cache {NPM_BUILD_CACHE} -- {pkg_list} && rm -rf {NPM_BUILD_CACHE} {NODE_COMPILE_CACHE}"
         ));
     } else {
         lines.push(format!("# npm global packages: {prefix} ({method_label})"));
         lines.push(format!(
-            "# RUN npm install -g --cache {NPM_BUILD_CACHE} -- {pkg_list} && rm -rf {NPM_BUILD_CACHE}"
+            "# RUN npm install -g --cache {NPM_BUILD_CACHE} -- {pkg_list} && rm -rf {NPM_BUILD_CACHE} {NODE_COMPILE_CACHE}"
         ));
     }
 
@@ -2036,7 +2043,7 @@ mod tests {
         assert!(!output.contains("Not captured"), "both are held:\n{output}");
         assert!(
             output.contains(
-                "# RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache"
+                "# RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache /tmp/node-compile-cache"
             ),
             "{output}"
         );
@@ -2333,6 +2340,8 @@ mod tests {
     /// build step leaves in root's home is image `/var` content: dead weight
     /// that `bootc container lint` flags under `var-tmpfiles`. Every pip and
     /// npm command this renderer emits, active or commented, must leave none.
+    /// Every npm command must also remove the Node compile cache Node 22
+    /// leaves in `/tmp`, which the lint flags under `nonempty-run-tmp`.
     #[test]
     fn every_pip_and_npm_command_leaves_no_cache_in_root_home() {
         let system_pip = |packages: Vec<LanguagePackage>| NonRpmItem {
@@ -2396,10 +2405,18 @@ mod tests {
             }
             if command.contains("npm ci") || command.contains("npm install") {
                 npm_lines += 1;
+                let cleanup = command
+                    .rsplit_once(" && rm -rf ")
+                    .map(|(_, paths)| paths.split(' ').collect::<Vec<_>>())
+                    .unwrap_or_default();
                 assert!(
                     command.contains(" --cache /tmp/npm-cache ")
-                        && command.ends_with(" && rm -rf /tmp/npm-cache"),
+                        && cleanup.contains(&"/tmp/npm-cache"),
                     "npm line keeps a cache in /root/.npm: {line:?}\n{output}"
+                );
+                assert!(
+                    cleanup.contains(&"/tmp/node-compile-cache"),
+                    "npm line keeps Node's compile cache in /tmp: {line:?}\n{output}"
                 );
             }
         }
@@ -2740,7 +2757,7 @@ mod tests {
             );
             let output = language_package_lines(&snap).join("\n");
             let expected = format!(
-                "RUN npm install -g --cache /tmp/npm-cache -- pm2@5.3.0 '{evil}@1.0.0' && rm -rf /tmp/npm-cache"
+                "RUN npm install -g --cache /tmp/npm-cache -- pm2@5.3.0 '{evil}@1.0.0' && rm -rf /tmp/npm-cache /tmp/node-compile-cache"
             );
             assert_eq!(
                 active_lines(&output),
@@ -2767,7 +2784,9 @@ mod tests {
             );
             assert_eq!(
                 active_lines(&output),
-                vec!["RUN npm install -g --cache /tmp/npm-cache -- pm2 && rm -rf /tmp/npm-cache"],
+                vec![
+                    "RUN npm install -g --cache /tmp/npm-cache -- pm2 && rm -rf /tmp/npm-cache /tmp/node-compile-cache"
+                ],
                 "{evil:?}: {output}"
             );
             assert!(!output.contains("evil"), "{evil:?}: {output}");
@@ -2793,7 +2812,7 @@ mod tests {
             );
             let output = language_package_lines(&snap).join("\n");
             let expected = format!(
-                "RUN npm install -g --cache /tmp/npm-cache -- {name} && rm -rf /tmp/npm-cache"
+                "RUN npm install -g --cache /tmp/npm-cache -- {name} && rm -rf /tmp/npm-cache /tmp/node-compile-cache"
             );
             assert_eq!(active_lines(&output), vec![expected.as_str()], "{output}");
         }
@@ -2871,11 +2890,11 @@ mod tests {
         for (confidence, expected) in [
             (
                 HIGH_CONFIDENCE,
-                "RUN npm install -g --cache /tmp/npm-cache -- pm2 --prefix=/x && rm -rf /tmp/npm-cache",
+                "RUN npm install -g --cache /tmp/npm-cache -- pm2 --prefix=/x && rm -rf /tmp/npm-cache /tmp/node-compile-cache",
             ),
             (
                 MEDIUM_CONFIDENCE,
-                "# RUN npm install -g --cache /tmp/npm-cache -- pm2 --prefix=/x && rm -rf /tmp/npm-cache",
+                "# RUN npm install -g --cache /tmp/npm-cache -- pm2 --prefix=/x && rm -rf /tmp/npm-cache /tmp/node-compile-cache",
             ),
         ] {
             let mut item = npm_global_item(

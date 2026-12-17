@@ -146,10 +146,10 @@ RUN python3 -m venv --system-site-packages /opt/legacy-app/venv \
 # npm packages: /opt/webapp (from package-lock.json)
 COPY language-packages/npm/23f9725da273/package.json /opt/webapp/package.json
 COPY language-packages/npm/23f9725da273/package-lock.json /opt/webapp/package-lock.json
-RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache
+RUN cd /opt/webapp && npm ci --production --cache /tmp/npm-cache && rm -rf /tmp/npm-cache /tmp/node-compile-cache
 
 # npm global packages: /usr/local/lib/node_modules (detected via npm list -g)
-RUN npm install -g --cache /tmp/npm-cache -- @angular/cli @types/node pm2 typescript && rm -rf /tmp/npm-cache
+RUN npm install -g --cache /tmp/npm-cache -- @angular/cli @types/node pm2 typescript && rm -rf /tmp/npm-cache /tmp/node-compile-cache
 
 
 # === Unmanaged files (no package manager provenance) ===
