@@ -256,7 +256,7 @@ rather than the screen alone. Stop the server with Ctrl-C.
 - **The real-server smoke spec proves the server starts and responds,
   not that any output is right.** It runs against
   `testdata/e2e-fixture.tar.gz`, a minimal hand-built snapshot: four
-  packages, three config entries, no host scan, no baseline. It is written
+  packages, three config entries, no host scan. It is written
   to show that the server starts on a current-schema snapshot, that `/api/health`,
   `/api/view`, `/api/ops`, `/api/viewed` and `/api/tarball` answer, and
   that one toggle and its undo round-trip through the UI. It exercises no

@@ -449,9 +449,11 @@ mod tests {
         let inspector = FirewallInspector::new();
         let ctx = InspectionContext {
             source_system: &source,
-            executor: &exec,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -461,6 +463,11 @@ mod tests {
 ```
 
 Key testing patterns:
+
+- **`baseline_data` is required.** Every scan reads the target's base image
+  before any inspector runs, so a context always carries one. Tests use
+  `inspectah_core::test_support::test_base()`; the collect crate enables
+  core's `test-support` feature as a dev-dependency, so no setup is needed.
 
 - **`MockExecutor::with_command(key, result)`**: stub a shell command.
   The key is the full command line, the command and its arguments joined
