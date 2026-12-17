@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 40;
+pub const SCHEMA_VERSION: u32 = 41;
 
 // ...
 
-const MIN_SCHEMA: u32 = 40;
+const MIN_SCHEMA: u32 = 41;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 40). Only `schema_version == 40` loads; any other value is
+(both 41). Only `schema_version == 41` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -293,6 +293,10 @@ Seventeen bumps, two different arguments, all landing on "reject":
   knows, but it was collected and rendered under a feature that no
   longer exists. **Semantic staleness**, and the rule that a type change
   is a new schema. Re-scan.
+- 40 -> 41 dropped `rpm.baseline_package_names` and `rpm.base_image`,
+  the RPM section's copies of the snapshot's `baseline` and
+  `target_image`; readers take those. A schema-40 payload still
+  deserializes, but the rule that a type change is a new schema holds.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

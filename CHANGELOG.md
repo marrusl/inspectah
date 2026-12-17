@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - **Breaking: inspectah no longer plans directories under `/var`**: the export no longer writes `migrated-var.conf` or the Containerfile's `/var` directory provisioning block, and refine, the HTML report and the audit report no longer list `/var` directories. The README and both reports now say that application data under `/var` must be moved separately. Snapshots move to schema 40; re-scan the host.
+- **Breaking: the RPM section no longer copies the base image**: a snapshot's `rpm` section no longer carries `baseline_package_names` or `base_image`; the snapshot's own `baseline` and `target_image` already record them. Snapshots move to schema 41; re-scan the host.
 - **Breaking: the refine API no longer sends `stats.baseline_available`**: the field was always true, since every snapshot now records a base image. The view response's `baseline_summary` is now a required field rather than one that may be null.
 
 ### Fixed

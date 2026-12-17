@@ -42,7 +42,7 @@ It is never in the class, and keeps its existing handling, when it is:
 - a leaf package;
 - locked;
 - `source_repo == "anaconda"` (refine's anaconda classifier decides it);
-- named in `baseline_package_names` (matched by name);
+- shipped by the base (`snapshot.baseline.packages`, matched by name);
 - routed `PackageRoute::Upload`: an upload the export proved (the
   `uploaded` flag alone does not exempt it);
 - routed `PackageRoute::Repoless` by `render::repoless::route_for`.
@@ -198,7 +198,7 @@ Every closure entry found in `packages_added` counts, whatever its name:
 the collector subtracts the base image by `name.arch`, so an added
 `libvendor.i686` beside the base image's `libvendor.x86_64` is another
 architecture the base image does not provide. Skipping an entry because
-its bare name is in `baseline_package_names` named an owner whose
+the base ships its bare name named an owner whose
 dependency the build cannot fetch
 (`another_arch_of_a_base_image_package_holds_its_owner`). The repo each
 entry is checked by is its own architecture's (`source_repos`, keyed by
