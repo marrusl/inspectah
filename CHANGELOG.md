@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1-beta.3] - 2026-12-17
+
 ### Changed
 - **Breaking: the scan refuses unsupported source releases and cross-major base images**: inspectah now scans RHEL 9 and 10, CentOS Stream 9 and 10, and Fedora 41 and later. A RHEL 8 or CentOS Stream 8 host, or Fedora before 41, is refused before anything is pulled, where it used to be compared with a RHEL 9, CentOS Stream 9 or Fedora 41 base. Upgrade a RHEL 8 host to RHEL 9.6 or later with Leapp, then scan it. A base image of another major release than the host's, such as `--base-image registry.redhat.io/rhel10/rhel-bootc` on a RHEL 9 host, is refused too, before the pull when the image name gives its release and otherwise once its `/etc/os-release` is read; another distro or an earlier minor release of the same major release is still accepted. Both refusals exit 1. Re-scan on a supported release with a base image of its own major release.
 - **Breaking: snapshots and fleet inputs must record a same-major base image**: `inspectah refine`, `inspectah aggregate` and every reader of a scan or aggregate tarball now refuse a snapshot that records no base image, no target image or no host release, or whose base image is of another major release than the host's or has a release that cannot be read. `inspectah aggregate` stops on such an input and names the file, where it used to accept it, and stops the same way on an input that does not parse, where it used to skip it with a warning. An aggregate's `--target-image` must now be a target at least one input was scanned against, compared as `inspectah scan --base-image` writes the reference; another image is refused with the targets the hosts were scanned against, where it used to leave the fleet with no base facts. Re-scan the hosts with this version of inspectah and aggregate again.
@@ -891,7 +893,8 @@ Final release of the Go implementation before the Rust rewrite.
 
 ---
 
-[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.2...HEAD
+[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.3...HEAD
+[0.9.1-beta.3]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.2...v0.9.1-beta.3
 [0.9.1-beta.2]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.1...v0.9.1-beta.2
 [0.9.1-beta.1]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.8...v0.9.1-beta.1
 [0.9.0-beta.8]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.7...v0.9.0-beta.8
