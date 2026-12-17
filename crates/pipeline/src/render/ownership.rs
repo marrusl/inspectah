@@ -297,8 +297,7 @@ pub enum AccountPlan {
     /// number, and verify-base.sh checks each id a chown uses.
     Provisioned { id: u32 },
     /// A directory-service account, never created. Files are chowned by
-    /// number, generated tmpfiles lines name it by number, and
-    /// verify-base.sh checks the id wherever either uses it.
+    /// number, and verify-base.sh checks each id a chown uses.
     DirectoryService { id: u32 },
     /// A subject that falls back to `root` ([`FallbackCause`]). Files
     /// stay root:root with the notice row.
