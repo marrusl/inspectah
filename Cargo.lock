@@ -1044,6 +1044,7 @@ name = "inspectah-core"
 version = "0.9.1-beta.2"
 dependencies = [
  "hex",
+ "inspectah-core",
  "insta",
  "proptest",
  "serde",

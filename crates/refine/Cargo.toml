@@ -22,6 +22,10 @@ walkdir = "2"
 rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
+# A test snapshot's default base and target (`InspectionSnapshot`'s
+# test-only `Default`). A dev-dependency feature, so release builds never
+# see it.
+inspectah-core = { path = "../core", features = ["test-support"] }
 # The ownership parity test scans mock hosts with the real inspectors.
 inspectah-collect = { path = "../collect" }
 insta.workspace = true

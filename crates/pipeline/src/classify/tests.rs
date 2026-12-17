@@ -341,18 +341,19 @@ mod package_classification {
     }
 
     fn snap_with_baseline(
-        baseline_names: Option<Vec<String>>,
+        baseline_names: Vec<String>,
         packages: Vec<PackageEntry>,
     ) -> InspectionSnapshot {
         snap_with_baseline_and_vc(baseline_names, packages, vec![])
     }
 
     fn snap_with_baseline_and_vc(
-        baseline_names: Option<Vec<String>>,
+        baseline_names: Vec<String>,
         packages: Vec<PackageEntry>,
         version_changes: Vec<VersionChange>,
     ) -> InspectionSnapshot {
-        let baseline = baseline_names.map(|names| {
+        let baseline = {
+            let names = baseline_names;
             let pkgs = names
                 .into_iter()
                 .map(|n| {
@@ -378,7 +379,7 @@ mod package_classification {
                 locale: Default::default(),
                 selinux: Default::default(),
             }
-        });
+        };
         InspectionSnapshot {
             schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
             rpm: Some(RpmSection {
@@ -401,7 +402,7 @@ mod package_classification {
     #[test]
     fn verified_added_in_baseline_is_baseline() {
         let snap = snap_with_baseline(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![pkg("glibc", PackageState::Added, "rhel-9-baseos")],
         );
         let result = package_rows(&snap);
@@ -416,7 +417,7 @@ mod package_classification {
     #[test]
     fn verified_added_not_in_baseline_recognized_repo_is_site() {
         let snap = snap_with_baseline(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![pkg("httpd", PackageState::Added, "rhel-9-appstream")],
         );
         let result = package_rows(&snap);
@@ -431,7 +432,7 @@ mod package_classification {
     #[test]
     fn verified_added_no_repo_is_investigate() {
         let snap = snap_with_baseline(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![pkg("mystery", PackageState::Added, "")],
         );
         let result = package_rows(&snap);
@@ -446,7 +447,7 @@ mod package_classification {
     #[test]
     fn verified_modified_upgrade_is_site() {
         let snap = snap_with_baseline_and_vc(
-            Some(vec!["kernel".into()]),
+            vec!["kernel".into()],
             vec![pkg("kernel", PackageState::Modified, "rhel-9-baseos")],
             vec![vc("kernel", VersionChangeDirection::Upgrade)],
         );
@@ -462,7 +463,7 @@ mod package_classification {
     #[test]
     fn verified_modified_downgrade_is_investigate() {
         let snap = snap_with_baseline_and_vc(
-            Some(vec!["kernel".into()]),
+            vec!["kernel".into()],
             vec![pkg("kernel", PackageState::Modified, "rhel-9-baseos")],
             vec![vc("kernel", VersionChangeDirection::Downgrade)],
         );
@@ -478,7 +479,7 @@ mod package_classification {
     #[test]
     fn verified_modified_no_version_change_entry_defaults_to_site() {
         let snap = snap_with_baseline(
-            Some(vec!["kernel".into()]),
+            vec!["kernel".into()],
             vec![pkg("kernel", PackageState::Modified, "rhel-9-baseos")],
         );
         let result = package_rows(&snap);
@@ -493,7 +494,7 @@ mod package_classification {
     #[test]
     fn verified_modified_not_in_baseline_upgrade_is_site() {
         let snap = snap_with_baseline_and_vc(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![pkg("kernel", PackageState::Modified, "rhel-9-baseos")],
             vec![vc("kernel", VersionChangeDirection::Upgrade)],
         );
@@ -509,7 +510,7 @@ mod package_classification {
     #[test]
     fn verified_modified_no_repo_is_investigate() {
         let snap = snap_with_baseline(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![pkg("kernel", PackageState::Modified, "")],
         );
         let result = package_rows(&snap);
@@ -524,7 +525,7 @@ mod package_classification {
     #[test]
     fn verified_local_install_is_investigate() {
         let snap = snap_with_baseline(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![pkg("custom-tool", PackageState::LocalInstall, "")],
         );
         let result = package_rows(&snap);
@@ -539,7 +540,7 @@ mod package_classification {
     #[test]
     fn verified_no_repo_state_is_investigate() {
         let snap = snap_with_baseline(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![pkg("orphan-pkg", PackageState::NoRepo, "some-repo")],
         );
         let result = package_rows(&snap);
@@ -571,7 +572,7 @@ mod package_classification {
                 packages_added: vec![pkg("glibc", PackageState::Added, "rhel-9-baseos")],
                 ..Default::default()
             }),
-            baseline: Some(BaselineData {
+            baseline: BaselineData {
                 image_digest: "sha256:abc".to_string(),
                 packages: pkgs,
                 extracted_at: "2026-01-01T00:00:00Z".to_string(),
@@ -581,7 +582,7 @@ mod package_classification {
                 installs_weak_deps: true,
                 locale: Default::default(),
                 selinux: Default::default(),
-            }),
+            },
             ..Default::default()
         };
         let result = package_rows(&snap);
@@ -594,24 +595,9 @@ mod package_classification {
     }
 
     #[test]
-    fn degraded_added_is_investigate_provenance_unavailable() {
+    fn local_install_on_an_empty_base_is_investigate() {
         let snap = snap_with_baseline(
-            None,
-            vec![pkg("httpd", PackageState::Added, "rhel-9-appstream")],
-        );
-        let result = package_rows(&snap);
-        assert_eq!(result.len(), 1);
-        assert_bucket(&result[0].triage, TriageBucket::Investigate);
-        assert_eq!(
-            result[0].triage.primary_reason,
-            TriageReason::PackageProvenanceUnavailable
-        );
-    }
-
-    #[test]
-    fn degraded_local_install_still_investigate() {
-        let snap = snap_with_baseline(
-            None,
+            vec![],
             vec![pkg("custom-tool", PackageState::LocalInstall, "")],
         );
         let result = package_rows(&snap);
@@ -624,8 +610,11 @@ mod package_classification {
     }
 
     #[test]
-    fn degraded_no_repo_state_still_investigate() {
-        let snap = snap_with_baseline(None, vec![pkg("orphan", PackageState::NoRepo, "some-repo")]);
+    fn no_repo_state_on_an_empty_base_is_investigate() {
+        let snap = snap_with_baseline(
+            vec![],
+            vec![pkg("orphan", PackageState::NoRepo, "some-repo")],
+        );
         let result = package_rows(&snap);
         assert_eq!(result.len(), 1);
         assert_bucket(&result[0].triage, TriageBucket::Investigate);
@@ -638,7 +627,7 @@ mod package_classification {
     #[test]
     fn commandline_source_repo_is_investigate() {
         let snap = snap_with_baseline(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![pkg(
                 "rpmfusion-free-release",
                 PackageState::Added,
@@ -739,9 +728,9 @@ mod package_classification {
     }
 
     #[test]
-    fn commandline_source_repo_degraded_is_investigate() {
+    fn commandline_source_repo_on_an_empty_base_is_investigate() {
         let snap = snap_with_baseline(
-            None,
+            vec![],
             vec![pkg("custom-tool", PackageState::Added, "@commandline")],
         );
         let result = package_rows(&snap);
@@ -754,8 +743,8 @@ mod package_classification {
     }
 
     #[test]
-    fn degraded_empty_source_repo_is_investigate() {
-        let snap = snap_with_baseline(None, vec![pkg("mystery", PackageState::Added, "")]);
+    fn empty_source_repo_on_an_empty_base_is_investigate() {
+        let snap = snap_with_baseline(vec![], vec![pkg("mystery", PackageState::Added, "")]);
         let result = package_rows(&snap);
         assert_eq!(result.len(), 1);
         assert_bucket(&result[0].triage, TriageBucket::Investigate);
@@ -768,7 +757,7 @@ mod package_classification {
     #[test]
     fn verified_mixed_packages_classification() {
         let snap = snap_with_baseline(
-            Some(vec!["glibc".into(), "bash".into()]),
+            vec!["glibc".into(), "bash".into()],
             vec![
                 pkg("glibc", PackageState::Added, "rhel-9-baseos"),
                 pkg("httpd", PackageState::Added, "rhel-9-appstream"),
@@ -807,7 +796,7 @@ mod package_classification {
     #[test]
     fn multiarch_downgrade_only_affects_matching_arch() {
         let snap = snap_with_baseline_and_vc(
-            Some(vec!["openssl".into()]),
+            vec!["openssl".into()],
             vec![
                 pkg_arch("openssl", "x86_64", PackageState::Modified, "rhel-9-baseos"),
                 pkg_arch("openssl", "i686", PackageState::Modified, "rhel-9-baseos"),
@@ -1061,7 +1050,7 @@ mod package_classification {
                 baseline_suppressed: Some(Vec::new()),
                 ..Default::default()
             }),
-            baseline: Some(BaselineData {
+            baseline: BaselineData {
                 image_digest: "sha256:test".into(),
                 packages: std::collections::HashMap::new(),
                 extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -1071,7 +1060,7 @@ mod package_classification {
                 installs_weak_deps: true,
                 locale: Default::default(),
                 selinux: Default::default(),
-            }),
+            },
             ..Default::default()
         };
 
@@ -1152,13 +1141,14 @@ mod anaconda_classification {
     }
 
     fn snap_with_anaconda(
-        baseline_names: Option<Vec<String>>,
+        baseline_names: Vec<String>,
         packages: Vec<PackageEntry>,
         services: Option<UnitSection>,
         config: Option<ConfigSection>,
         file_ownership: Vec<FileOwnershipEntry>,
     ) -> InspectionSnapshot {
-        let baseline = baseline_names.map(|names| {
+        let baseline = {
+            let names = baseline_names;
             let pkgs = names
                 .into_iter()
                 .map(|n| {
@@ -1184,7 +1174,7 @@ mod anaconda_classification {
                 locale: Default::default(),
                 selinux: Default::default(),
             }
-        });
+        };
         InspectionSnapshot {
             schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
             rpm: Some(RpmSection {
@@ -1200,7 +1190,7 @@ mod anaconda_classification {
     }
 
     fn snap_with_anaconda_and_vc(
-        baseline_names: Option<Vec<String>>,
+        baseline_names: Vec<String>,
         packages: Vec<PackageEntry>,
         version_changes: Vec<VersionChange>,
         services: Option<UnitSection>,
@@ -1244,7 +1234,7 @@ mod anaconda_classification {
     #[test]
     fn anaconda_tier1_platform_plumbing_hard_excluded() {
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![anaconda_pkg("grub2-efi-aa64-cdboot"), anaconda_pkg("httpd")],
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1272,7 +1262,7 @@ mod anaconda_classification {
         let mut grub = anaconda_pkg("grub2-tools-extra");
         grub.state = PackageState::Modified;
         let snap = snap_with_anaconda_and_vc(
-            Some(vec!["glibc".into(), "grub2-tools-extra".into()]),
+            vec!["glibc".into(), "grub2-tools-extra".into()],
             vec![grub],
             vec![VersionChange {
                 name: "grub2-tools-extra".into(),
@@ -1312,7 +1302,7 @@ mod anaconda_classification {
         let mut pkg = anaconda_pkg("tzdata");
         pkg.state = PackageState::Modified;
         let snap = snap_with_anaconda_and_vc(
-            Some(vec!["glibc".into(), "tzdata".into()]),
+            vec!["glibc".into(), "tzdata".into()],
             vec![pkg],
             vec![VersionChange {
                 name: "tzdata".into(),
@@ -1345,7 +1335,7 @@ mod anaconda_classification {
         let mut local = anaconda_pkg("custom-rpm");
         local.state = PackageState::LocalInstall;
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![local],
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1370,7 +1360,7 @@ mod anaconda_classification {
     #[test]
     fn anaconda_tier2_dual_signal_promotes_to_site() {
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![anaconda_pkg("firewalld")],
             Some(UnitSection {
                 state_changes: vec![
@@ -1423,7 +1413,7 @@ mod anaconda_classification {
     #[test]
     fn anaconda_tier2_config_only_promotes_curated_package() {
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![anaconda_pkg("sudo")],
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1457,7 +1447,7 @@ mod anaconda_classification {
     fn anaconda_tier3_installer_noise_soft_excluded() {
         // file_ownership must be non-empty for has_config to be true
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![
                 anaconda_pkg("google-noto-sans-vf-fonts"),
                 anaconda_pkg("lshw"),
@@ -1508,7 +1498,7 @@ mod anaconda_classification {
     fn anaconda_tier4_ambiguous_defaults_to_investigate_included() {
         // file_ownership must be non-empty for has_config to be true
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![anaconda_pkg("cronie"), anaconda_pkg("audit")],
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1542,7 +1532,7 @@ mod anaconda_classification {
     fn anaconda_missing_evidence_preserves_existing_classification() {
         // No services, no config → missing evidence
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![anaconda_pkg("firewalld")],
             None,
             None,
@@ -1562,7 +1552,7 @@ mod anaconda_classification {
     fn anaconda_missing_file_ownership_preserves_existing() {
         // Services and config present but file_ownership empty → missing evidence
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![anaconda_pkg("firewalld")],
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1587,7 +1577,7 @@ mod anaconda_classification {
         let mut httpd = anaconda_pkg("grub2-tools-extra");
         httpd.source_repo = "appstream".into();
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![httpd],
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1619,7 +1609,7 @@ mod anaconda_classification {
 
         // Run with installed_groups = None
         let snap_none = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             packages.clone(),
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1635,7 +1625,7 @@ mod anaconda_classification {
 
         // Run with installed_groups = Some([]) (no groups)
         let mut snap_empty = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             packages.clone(),
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1654,7 +1644,7 @@ mod anaconda_classification {
 
         // Run with installed_groups = Some([group with cronie])
         let mut snap_groups = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             packages.clone(),
             Some(empty_service_section()),
             Some(ConfigSection {
@@ -1729,7 +1719,7 @@ mod anaconda_classification {
         // Tier 3 noise packages must NOT be soft-excluded — they should
         // fall to Tier 4 (include=true) with EvidenceUnavailable reason.
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![anaconda_pkg("kernel-tools"), anaconda_pkg("cronie")],
             Some(UnitSection {
                 state_changes: vec![
@@ -1791,7 +1781,7 @@ mod anaconda_classification {
         // When all services have owning_package, evidence is clean.
         // Tier 3 noise packages should be soft-excluded normally.
         let snap = snap_with_anaconda(
-            Some(vec!["glibc".into()]),
+            vec!["glibc".into()],
             vec![anaconda_pkg("kernel-tools")],
             Some(UnitSection {
                 state_changes: vec![

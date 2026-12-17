@@ -92,7 +92,7 @@ fn snapshot(source_repo: &str, repo_file: Option<(&str, bool)>) -> InspectionSna
             .unwrap_or_default(),
         ..Default::default()
     });
-    snap.baseline = Some(baseline());
+    snap.baseline = baseline();
     snap
 }
 

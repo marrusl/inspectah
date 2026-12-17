@@ -464,8 +464,7 @@ showed, and the build failed with no warning anywhere.
   `# Omitted:` line but an advisory block (`also_advisory_lines`); refine
   marks it `DeclinedMarker::Advisory`.
 
-`AdvisoryReason::PackageUnreachable` and `BaselineUnavailable` are the
-emitted-with-context tiers.
+`AdvisoryReason::PackageUnreachable` is the emitted-with-context tier.
 
 `declined_line` is the one place the marker (`# Omitted:` or
 `# FIXME:`) and the text of a declined command are built, from
@@ -506,14 +505,11 @@ order:
 3. The owner in `packages_added`, every entry excluded, and nothing
    installed may pull it in: decline with `NotCarried` or
    `PackageExcluded`.
-4. Not found, no baseline: plain, with `BaselineUnavailable`. A scan
-   always records a baseline now, so only an older or hand-built snapshot
-   gets here.
-5. Not found, baseline available: decline with `NotInTargetImage`.
+4. Not found: decline with `NotInTargetImage`. Every snapshot records a
+   baseline, so an unproved absence no longer stays plain.
 
 An included entry the export cannot install, with no included
-entry it can, adds `PackageUnreachable` (and `BaselineUnavailable` with no
-baseline) to whatever command is written.
+entry it can, adds `PackageUnreachable` to whatever command is written.
 
 ### What the Containerfile names
 

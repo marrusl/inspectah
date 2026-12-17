@@ -625,7 +625,7 @@ fn snapshot_with(
         items,
         ..Default::default()
     });
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: Default::default(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -645,7 +645,7 @@ fn snapshot_with(
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     crate::own_base::with_own_base(snap)
 }
 

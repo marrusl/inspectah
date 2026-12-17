@@ -16,10 +16,10 @@ fn the_baseline_banner_counts_the_packages_the_scan_matched_to_the_base_image() 
             .base_package("openssl")
             .package("httpd"),
     );
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.8".into(),
         strategy: ResolutionStrategy::OsRelease,
-    });
+    };
     let suppressed = snap
         .rpm
         .as_ref()
@@ -31,9 +31,7 @@ fn the_baseline_banner_counts_the_packages_the_scan_matched_to_the_base_image() 
         "{suppressed:?}"
     );
 
-    let summary = session(&snap)
-        .baseline_summary()
-        .expect("a baseline summary");
+    let summary = session(&snap).baseline_summary();
     assert_eq!(summary.baseline_count, suppressed.len());
     assert!(summary.baseline_count >= 2, "{summary:?}");
 }

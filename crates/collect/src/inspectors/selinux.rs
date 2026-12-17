@@ -1429,7 +1429,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -1460,7 +1460,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -1490,7 +1490,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -1514,7 +1514,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -1568,7 +1568,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2453,7 +2453,7 @@ virt_use_nfs                   (on   ,  off)  Allow virt to use nfs\n"),
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2519,7 +2519,7 @@ SELinux fcontext                                   type               Context\n\
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2682,7 +2682,7 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2714,7 +2714,7 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2768,7 +2768,7 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2796,7 +2796,7 @@ netifcon eth0 system_u:object_r:netif_t:s0 system_u:object_r:netif_t:s0
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };

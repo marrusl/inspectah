@@ -59,7 +59,7 @@ fn scanned_users() -> InspectionSnapshot {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -78,7 +78,7 @@ fn scanned_users() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.users_groups = Some(users);
     // Refine delivers users to the image only with a baseline.
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
         packages: Default::default(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -88,7 +88,7 @@ fn scanned_users() -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap
 }
 

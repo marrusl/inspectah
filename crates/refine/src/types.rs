@@ -785,14 +785,6 @@ pub enum RefineError {
     /// A batch toggle asking to include (spec § 9.1, decision 46).
     #[error("a batch toggle accepts only include: false")]
     BulkIncludeNotAccepted,
-    /// Local user delivery set to `Image` on a snapshot with no
-    /// baseline. The users block reads the base's groups from the
-    /// baseline to leave them to the base; without one it would create
-    /// every group, and a group the base has (`wheel`, `users`) stops the
-    /// build. A fleet has none when its target names an image no input
-    /// was scanned against. Nothing is recorded.
-    #[error("local user delivery Image needs the target image's baseline")]
-    ImageDeliveryNeedsBaseline,
     /// Replaying a saved timeline stopped at an entry, counted from one,
     /// that the session now refuses, for `cause`.
     #[error("saved timeline entry {entry} is refused: {cause}")]

@@ -112,7 +112,9 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
 
     // Sensitivity and baseline summary
     let is_sensitive = session.is_sensitive();
-    let baseline_summary = session.baseline_summary();
+    // Always present; the projection keeps the `Option` the view's wire
+    // form has until the UI stops treating the banner as optional.
+    let baseline_summary = Some(session.baseline_summary());
 
     DecisionProjection {
         unit_states,

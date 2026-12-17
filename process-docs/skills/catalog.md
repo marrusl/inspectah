@@ -61,8 +61,8 @@ them: `unresolved_redaction_hint`, the
 `inspectah_pipeline::classify::TriageReason` variant
 (`unresolved_redaction_hint_is_a_catalog_key`), and the web layer's
 key-only refusals `row_locked`, `locks_contradicted`,
-`warn_unacknowledged`, `warn_rows_left_unchanged`, `batch_not_accepted`,
-`bulk_include_not_accepted` and `image_delivery_needs_baseline` (`REFUSAL_KEYS` in
+`warn_unacknowledged`, `warn_rows_left_unchanged`, `batch_not_accepted`
+and `bulk_include_not_accepted` (`REFUSAL_KEYS` in
 `crates/web/src/error.rs`, `refusal_keys_are_catalog_keys`), which the UI
 renders as the error's message.
 

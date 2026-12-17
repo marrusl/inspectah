@@ -70,7 +70,7 @@ use super::var_dirs::{
     BUILD_REMOVED_VAR_PATHS, EffectiveBacking, UnresolvedReason, VarDirOutcome,
     effective_var_backing, left_out_of_var_provisioning,
 };
-use super::verify_base::{VERIFY_BASE_CALL, VERIFY_BASE_COPY, renders_verify_base};
+use super::verify_base::{VERIFY_BASE_CALL, VERIFY_BASE_COPY};
 
 /// Human-readable label for a `DegradationReason`.
 fn degradation_reason_label(reason: &DegradationReason) -> &'static str {
@@ -189,8 +189,7 @@ fn containerfile_lines(
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
 ) -> Vec<String> {
-    let base = base_image_from_snapshot(snap);
-    let base_str = base.as_deref().unwrap_or("");
+    let base_str = base_image_from_snapshot(snap);
     let mut lines: Vec<String> = Vec::new();
     // The uploads this render proved: the only evidence that an upload
     // installs, for every section that asks what the image installs.
@@ -252,20 +251,18 @@ fn containerfile_lines(
     //    (repos + GPG + modules + groups + packages).
     let ownership = OwnershipPlan::from_snapshot(snap, uploads);
     let users = ContainerfileUserPlan::from_snapshot(snap, uploads);
-    lines.extend(from_lines(base.as_deref(), snap.baseline.as_ref()));
+    lines.extend(from_lines(base_str, &snap.baseline));
     lines.extend(accounts_section_lines(
         &ownership,
         &users,
         &super::fleet_notices::account_comments(snap),
     ));
-    let verify_base = renders_verify_base(snap);
     let directory_commands = install_directory_commands(&ownership);
     let package_sysusers = package_sysusers_command(snap, &ownership);
     let (mut package_lines, installs) = packages_section_lines(
         snap,
         original_includes,
         render_ctx,
-        verify_base,
         package_sysusers.clone(),
         &directory_commands,
     );
@@ -284,11 +281,7 @@ fn containerfile_lines(
     // be, before any later COPY (spec § 7.2, § 7.4): a package in the base
     // can declare an account the base lacks.
     if !installs {
-        lines.extend(base_check_lines(
-            package_sysusers,
-            verify_base,
-            directory_commands,
-        ));
+        lines.extend(base_check_lines(package_sysusers, directory_commands));
     }
 
     // bootc label for ostree-desktops base images
@@ -415,12 +408,10 @@ fn is_degraded(completeness: &Completeness, id: InspectorId) -> bool {
     }
 }
 
-/// Returns the base image reference from the snapshot, if determinable.
-///
-/// Uses `target_image.image_ref` (normalized ref from resolution).
-/// Returns `None` when unavailable — callers render a comment.
-pub fn base_image_from_snapshot(snap: &InspectionSnapshot) -> Option<String> {
-    snap.target_image.as_ref().map(|ti| ti.image_ref.clone())
+/// Returns the base image reference from the snapshot: `target_image.image_ref`
+/// (normalized ref from resolution).
+pub fn base_image_from_snapshot(snap: &InspectionSnapshot) -> &str {
+    &snap.target_image.image_ref
 }
 
 // --- Packages section ---
@@ -671,14 +662,12 @@ const OS_MAJOR_PLACEHOLDER: &str = "{major}";
 /// fill in.
 ///
 /// The major is the base image's, from its own `/etc/os-release`, never
-/// the source host's: an EL9 host moving onto an EL10 base needs EPEL 10.
-/// Without a recorded base release there is no permalink, rather than a
-/// guess.
+/// the source host's.
 fn release_permalink(snap: &InspectionSnapshot, pkg: &PackageEntry) -> Option<(String, String)> {
     let (_, template) = RELEASE_PERMALINKS
         .iter()
         .find(|(name, _)| *name == pkg.name)?;
-    let version_id = &snap.baseline.as_ref()?.release.version_id;
+    let version_id = &snap.baseline.release.version_id;
     let major = sanitize_shell_value(version_id.split('.').next()?).filter(|m| !m.is_empty())?;
     let url = template.replace(OS_MAJOR_PLACEHOLDER, major);
     let host = url.split_once("://")?.1.split('/').next()?.to_string();
@@ -794,11 +783,6 @@ const FROM_COMMENT_WIDTH: usize = 78;
 /// The tag whose image moves to each new minor release (spec decision 5).
 const LATEST_TAG: &str = "latest";
 
-/// What the `FROM` comment says when the snapshot has no `baseline`
-/// (spec § 6.1 "Base unknown").
-const BASE_UNKNOWN_COMMENT: &str =
-    "# Not checked against a base image: the scan could not read one.";
-
 /// The `FROM` line, or why it is omitted, the comment recording the base
 /// the scan checked against (spec § 7.1), and the blank line after them.
 /// Split out of [`packages_section_lines`] so the System Accounts section
@@ -809,42 +793,32 @@ const BASE_UNKNOWN_COMMENT: &str =
 /// `--base-image` named it: a minor tag or a digest pins the reference, and
 /// only RHEL's `latest` follows minor releases (Fedora's default names a
 /// release).
-fn from_lines(base: Option<&str>, baseline: Option<&BaselineData>) -> Vec<String> {
-    let from = match base {
-        // The reference is a bare `FROM` argument, so it is proved.
-        Some(b) => match BareWord::parse_image_ref(b) {
-            Ok(image) => format!("FROM {image}"),
-            Err(e) => format!(
-                "# FIXME: target image {} refused ({e}); FROM line omitted. Use --base-image to specify.",
-                language_packages::sanitize_for_comment(b)
-            ),
-        },
-        None => "# FROM line omitted: target image could not be determined. Use --base-image to specify.".to_string(),
+fn from_lines(base: &str, baseline: &BaselineData) -> Vec<String> {
+    // The reference is a bare `FROM` argument, so it is proved.
+    let from = match BareWord::parse_image_ref(base) {
+        Ok(image) => format!("FROM {image}"),
+        Err(e) => format!(
+            "# FIXME: target image {} refused ({e}); FROM line omitted. Use --base-image to specify.",
+            language_packages::sanitize_for_comment(base)
+        ),
     };
     let mut lines = vec![from];
-    match baseline {
-        None => lines.push(BASE_UNKNOWN_COMMENT.to_string()),
-        Some(baseline) => {
-            let mut text = format!(
-                "Checked against {} (digest {}).",
-                baseline.release_label(),
-                short_digest(&baseline.image_digest)
-            );
-            let follows_latest =
-                baseline.release.id == "rhel" && base.is_some_and(floats_on_latest);
-            if follows_latest {
-                text.push_str(&format!(
-                    " latest moves to each new {} minor release.",
-                    baseline.release_major_label()
-                ));
-            }
-            text.push_str(
-                " verify-base.sh, after the packages, stops the build if the base no \
-                 longer has what this file relies on, and notes a different release.",
-            );
-            lines.extend(comment_paragraph_to(&text, FROM_COMMENT_WIDTH));
-        }
+    let mut text = format!(
+        "Checked against {} (digest {}).",
+        baseline.release_label(),
+        short_digest(&baseline.image_digest)
+    );
+    if baseline.release.id == "rhel" && floats_on_latest(base) {
+        text.push_str(&format!(
+            " latest moves to each new {} minor release.",
+            baseline.release_major_label()
+        ));
     }
+    text.push_str(
+        " verify-base.sh, after the packages, stops the build if the base no \
+         longer has what this file relies on, and notes a different release.",
+    );
+    lines.extend(comment_paragraph_to(&text, FROM_COMMENT_WIDTH));
     lines.push(String::new());
     lines
 }
@@ -1076,13 +1050,11 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
 
 /// The packages sections, and whether there is a package install `RUN`.
 /// That one `RUN` holds every package transaction, then one cleanup, the
-/// `verify-base.sh` call when `verify_base` is set, and
-/// `directory_commands` (spec § 7.2, § 7.4).
+/// `verify-base.sh` call, and `directory_commands` (spec § 7.2, § 7.4).
 fn packages_section_lines(
     snap: &InspectionSnapshot,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
-    verify_base: bool,
     package_sysusers: Option<String>,
     directory_commands: &[String],
 ) -> (Vec<String>, bool) {
@@ -1650,18 +1622,11 @@ fn packages_section_lines(
         // package made stops the build before one acts through it (spec
         // § 7.2). The directory commands stay in the packages' layer
         // (§ 7.4).
-        let mut tail: Vec<String> = Vec::new();
-        if verify_base {
-            run_body.push(VERIFY_BASE_COPY.to_string());
-            tail.push(VERIFY_BASE_CALL.to_string());
-        }
+        run_body.push(VERIFY_BASE_COPY.to_string());
+        let mut tail: Vec<String> = vec![VERIFY_BASE_CALL.to_string()];
         // Decision 9: unit commands are written plain, so a base that
         // turns weak dependencies off is warned about, not worked around.
-        if snap
-            .baseline
-            .as_ref()
-            .is_some_and(|b| !b.installs_weak_deps)
-        {
+        if !snap.baseline.installs_weak_deps {
             run_body.push(WEAK_DEPS_COMMENT.to_string());
         }
         tail.extend(directory_commands.iter().cloned());
@@ -3401,30 +3366,17 @@ fn chown_field(subject: &Subject) -> Option<String> {
 
 /// The `RUN` that stands where the install `RUN` would end when there is
 /// none: `package_sysusers` ([`package_sysusers_command`]), the
-/// `verify-base.sh` call when the render writes the script, then the
-/// directory commands.
+/// `verify-base.sh` call, then the directory commands.
 fn base_check_lines(
     package_sysusers: Option<String>,
-    verify_base: bool,
     directory_commands: Vec<String>,
 ) -> Vec<String> {
     let mut commands: Vec<ShellCommand> = package_sysusers.into_iter().map(|c| vec![c]).collect();
-    let mut body = Vec::new();
-    if verify_base {
-        body.push(VERIFY_BASE_COPY.to_string());
-        commands.push(vec![VERIFY_BASE_CALL.to_string()]);
-    }
+    let mut body = vec![VERIFY_BASE_COPY.to_string()];
+    commands.push(vec![VERIFY_BASE_CALL.to_string()]);
     commands.extend(directory_commands.into_iter().map(|c| vec![c]));
-    if commands.is_empty() {
-        return Vec::new();
-    }
     body.extend(run_chain(commands));
-    let header = if verify_base {
-        "Base Image Check"
-    } else {
-        "Carried Directories"
-    };
-    section(header, body)
+    section("Base Image Check", body)
 }
 
 /// The command that makes one directory at its final owner, group and
@@ -5188,7 +5140,7 @@ mod tests {
             version_id: "9.6".into(),
             ..Default::default()
         });
-        snap.baseline = Some(base_of_release("10.1"));
+        snap.baseline = base_of_release("10.1");
         let output = render_containerfile(&snap, None, None);
 
         assert!(
@@ -5208,7 +5160,7 @@ mod tests {
             version_id: "9.6".into(),
             ..Default::default()
         });
-        snap.baseline = None;
+        snap.baseline.release.version_id = String::new();
         let output = render_containerfile(&snap, None, None);
 
         assert!(!output.contains("epel-release-latest"), "{output}");
@@ -5223,7 +5175,7 @@ mod tests {
             version_id: "9.6".into(),
             ..Default::default()
         });
-        snap.baseline = Some(base_of_release("9.6"));
+        snap.baseline = base_of_release("9.6");
         let output = render_containerfile(&snap, None, None);
 
         // § 5.2's block text, hand-transcribed, through the active install.
@@ -5780,10 +5732,10 @@ mod tests {
     fn test_containerfile_package_based() {
         let snap = snapshot_with_packages(&["httpd", "vim-enhanced"]);
         let output = render_containerfile(&snap, None, None);
-        // No target_image or rpm.base_image → FROM omitted
+        let from = format!("FROM {}", inspectah_core::test_support::TEST_TARGET_IMAGE);
         assert!(
-            output.contains("# FROM line omitted"),
-            "must omit FROM when no base image source"
+            output.lines().any(|l| l == from),
+            "must build FROM the snapshot's target:\n{output}"
         );
         assert!(
             output.contains("RUN dnf install -y \\"),
@@ -6100,13 +6052,10 @@ mod tests {
     fn test_containerfile_empty_snapshot() {
         let snap = InspectionSnapshot::new();
         let output = render_containerfile(&snap, None, None);
+        let from = format!("FROM {}", inspectah_core::test_support::TEST_TARGET_IMAGE);
         assert!(
-            output.contains("# FROM line omitted"),
-            "empty snapshot must omit FROM with comment"
-        );
-        assert!(
-            !output.starts_with("FROM "),
-            "empty snapshot must not have a FROM directive"
+            output.lines().any(|l| l == from),
+            "an empty snapshot still builds FROM its target:\n{output}"
         );
         assert!(
             output.contains("RUN bootc container lint"),
@@ -6118,10 +6067,10 @@ mod tests {
     fn test_containerfile_custom_base_image() {
         use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: "quay.io/custom/image:latest".into(),
             strategy: ResolutionStrategy::CliOverride,
-        });
+        };
         let output = render_containerfile(&snap, None, None);
         assert!(output.contains("FROM quay.io/custom/image:latest"));
     }
@@ -6364,12 +6313,12 @@ mod tests {
             output.contains("config"),
             "must list the incomplete section"
         );
-        // Warning must appear before the FROM/omitted comment
+        // Warning must appear before the FROM line
         let warning_pos = output.find("WARNING").unwrap();
-        let from_pos = output.find("# FROM line omitted").unwrap();
+        let from_pos = output.find("\nFROM ").unwrap();
         assert!(
             warning_pos < from_pos,
-            "completeness warning must appear before FROM comment"
+            "completeness warning must appear before FROM"
         );
     }
 
@@ -6803,10 +6752,10 @@ mod tests {
     fn test_from_uses_target_image() {
         use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.6".into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         let output = render_containerfile(&snap, None, None);
         assert!(
             output.contains("FROM registry.redhat.io/rhel9/rhel-bootc:9.6"),
@@ -6815,40 +6764,16 @@ mod tests {
     }
 
     #[test]
-    fn test_from_omitted_when_no_target_image() {
-        let snap = InspectionSnapshot::new();
-        let result = base_image_from_snapshot(&snap);
-        assert!(result.is_none(), "no target_image must return None");
-        let output = render_containerfile(&snap, None, None);
-        assert!(
-            output.contains("# FROM line omitted"),
-            "must contain omission comment"
-        );
-        assert!(
-            !output.lines().any(|l| l.starts_with("FROM ")),
-            "must not contain a FROM directive"
-        );
-    }
-
-    #[test]
-    fn test_from_no_target_image_returns_none() {
-        let snap = InspectionSnapshot::new();
-        let result = base_image_from_snapshot(&snap);
-        assert!(result.is_none(), "no target_image must return None");
-    }
-
-    #[test]
     fn test_from_target_image_returns_ref() {
         use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.6".into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         let result = base_image_from_snapshot(&snap);
         assert_eq!(
-            result.unwrap(),
-            "registry.redhat.io/rhel9/rhel-bootc:9.6",
+            result, "registry.redhat.io/rhel9/rhel-bootc:9.6",
             "target_image.image_ref must be returned"
         );
     }
@@ -9541,10 +9466,10 @@ mod account_block_tests {
     impl Host {
         fn new() -> Self {
             let mut snap = InspectionSnapshot::new();
-            snap.target_image = Some(TargetImageIdentity {
+            snap.target_image = TargetImageIdentity {
                 image_ref: BASE.into(),
                 strategy: ResolutionStrategy::CliOverride,
-            });
+            };
             snap.rpm = Some(RpmSection {
                 packages_added: vec![PackageEntry {
                     name: "bind".into(),

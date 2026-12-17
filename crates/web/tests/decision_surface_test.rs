@@ -458,7 +458,7 @@ fn vendor_package(name: &str) -> PackageEntry {
 /// to included; without it every op below would already be a no-op.
 fn vendor_repo_snapshot() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![vendor_package("alpha"), vendor_package("beta")],
         repo_files: vec![RepoFile {
@@ -479,7 +479,7 @@ fn vendor_repo_snapshot() -> InspectionSnapshot {
 /// checks cannot hold against an unparsed list.
 fn container_group_snapshot() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {

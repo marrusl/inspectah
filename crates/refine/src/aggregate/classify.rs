@@ -140,7 +140,7 @@ mod tests {
             &ctx,
             &item,
             TriageBucket::Investigate,
-            TriageReason::PackageProvenanceUnavailable,
+            TriageReason::PackageNoRepoSource,
             5,
             5,
         );

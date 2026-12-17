@@ -447,8 +447,8 @@ mod tests {
     #[test]
     fn readme_includes_baseline_section_full() {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(test_target_image());
-        snap.baseline = Some(test_baseline());
+        snap.target_image = test_target_image();
+        snap.baseline = test_baseline();
         snap.rpm = Some(RpmSection {
             version_changes: vec![VersionChange {
                 name: "glibc".into(),
@@ -465,23 +465,6 @@ mod tests {
         assert!(md.contains("centos-bootc:stream9"));
         assert!(md.contains("os-release (auto-detected)"));
         assert!(md.contains("sha256:abc123def456"));
-    }
-
-    #[test]
-    fn readme_baseline_section_degraded() {
-        let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(test_target_image());
-        snap.baseline = None;
-        let md = render_readme(&snap);
-        assert!(md.contains("## Baseline comparison"));
-        assert!(md.contains("unavailable"));
-    }
-
-    #[test]
-    fn readme_baseline_section_absent_when_no_target() {
-        let snap = InspectionSnapshot::new();
-        let md = render_readme(&snap);
-        assert!(!md.contains("Baseline comparison"));
     }
 
     #[test]

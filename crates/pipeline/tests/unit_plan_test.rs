@@ -322,50 +322,6 @@ fn test_service_render_plan_proven_present_emits_clean() {
     );
 }
 
-/// Tier 6 in isolation: package not found anywhere + baseline unavailable
-/// → BaselineUnavailable advisory only (not stacked).
-#[test]
-fn test_service_render_plan_pure_baseline_unavailable_advisory() {
-    let mut snap = InspectionSnapshot::new();
-    snap.rpm = Some(RpmSection {
-        baseline_package_names: None, // no baseline at all
-        packages_added: vec![],
-
-        ..Default::default()
-    });
-    snap.units = Some(UnitSection {
-        state_changes: vec![state_change(
-            "unknown-pkg.service",
-            UnitState::Enabled,
-            Some(PresetDefault::Disable),
-            Some("unknown-pkg"),
-        )],
-        inventory: vec![],
-        drop_ins: vec![],
-        mount_findings: Vec::new(),
-        manual_links: Vec::new(),
-        undetermined_installs: Vec::new(),
-        default_target: None,
-        enabled_on_any_host: Vec::new(),
-    });
-
-    let plan = render(&snap);
-
-    assert!(
-        plan.omissions.is_empty(),
-        "can't prove absence without baseline"
-    );
-    assert_eq!(plan.advisories.len(), 1);
-    assert_eq!(
-        plan.advisories[0].reasons,
-        vec![AdvisoryReason::BaselineUnavailable]
-    );
-    assert!(
-        plan.lines.iter().any(|l| l.contains("unknown-pkg.service")),
-        "advisory service must still be emitted"
-    );
-}
-
 /// Duplicate same-name packages: one excluded, one included+installable.
 /// The included entry should win: package is present, no advisory.
 #[test]
@@ -623,25 +579,6 @@ fn test_service_presence_tiers_table() {
             ),
         },
         Case {
-            name: "tier 2: excluded package, baseline unavailable, still omits",
-            baseline: None,
-            added: vec![pkg("nginx", excluded(), PackageState::Added)],
-            owner: Some("nginx"),
-            expected: Expected::Omit(
-                OmissionReason::PackageExcluded {
-                    package: "nginx".into(),
-                },
-                "# Omitted: unit.service (package 'nginx' was excluded)",
-            ),
-            pulled_in_by: None,
-            in_aggregate: Expected::Omit(
-                OmissionReason::PackageExcluded {
-                    package: "nginx".into(),
-                },
-                "# Omitted: unit.service (package 'nginx' was excluded)",
-            ),
-        },
-        Case {
             name: "tier 2: excluded entry but baseline ships the package emits clean",
             baseline: Some(vec!["nginx"]),
             added: vec![pkg("nginx", excluded(), PackageState::Added)],
@@ -660,18 +597,6 @@ fn test_service_presence_tiers_table() {
             in_aggregate: Expected::Clean,
         },
         Case {
-            name: "tier 3: unreachable stacks baseline unavailable",
-            baseline: None,
-            added: vec![pkg("app", included(), PackageState::LocalInstall)],
-            owner: Some("app"),
-            expected: Expected::Advise(vec![
-                AdvisoryReason::PackageUnreachable,
-                AdvisoryReason::BaselineUnavailable,
-            ]),
-            pulled_in_by: None,
-            in_aggregate: Expected::Clean,
-        },
-        Case {
             name: "tier 4: included and installable emits clean",
             baseline: Some(vec![]),
             added: vec![pkg("httpd", included(), PackageState::Added)],
@@ -686,15 +611,6 @@ fn test_service_presence_tiers_table() {
             added: vec![],
             owner: Some("sshd"),
             expected: Expected::Clean,
-            pulled_in_by: None,
-            in_aggregate: Expected::Clean,
-        },
-        Case {
-            name: "tier 6: unknown package, no baseline, advises",
-            baseline: None,
-            added: vec![],
-            owner: Some("mystery"),
-            expected: Expected::Advise(vec![AdvisoryReason::BaselineUnavailable]),
             pulled_in_by: None,
             in_aggregate: Expected::Clean,
         },
@@ -992,7 +908,7 @@ fn leaf_snapshot(
     let mut snap = InspectionSnapshot::new();
     // A baseline, so `decide_host`'s classifier sorts the packages into
     // its Site bucket rather than investigate.
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:0".into(),
         packages: Default::default(),
         extracted_at: "2026-11-30T00:00:00Z".into(),
@@ -1002,7 +918,7 @@ fn leaf_snapshot(
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.rpm = Some(RpmSection {
         baseline_package_names: Some(vec!["bash".into()]),
         packages_added: packages,
@@ -1634,10 +1550,7 @@ fn weak_deps_snapshot(installs_weak_deps: bool) -> InspectionSnapshot {
         serde_json::json!({ "app.x86_64": [] }),
         vec![],
     );
-    snap.baseline
-        .as_mut()
-        .expect("a baseline")
-        .installs_weak_deps = installs_weak_deps;
+    snap.baseline.installs_weak_deps = installs_weak_deps;
     decide_host(&mut snap);
     snap
 }

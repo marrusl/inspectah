@@ -1712,7 +1712,7 @@ fn repo_enabling_snapshot() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     // A baseline, so the classifier keeps `bootstrap-tool` included and
     // the section has a member to drop.
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
         packages: std::collections::HashMap::new(),
         extracted_at: "2026-11-08T00:00:00Z".into(),
@@ -1722,7 +1722,7 @@ fn repo_enabling_snapshot() -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.rpm = Some(RpmSection {
         packages_added: vec![vendor, package("bootstrap-tool", "x86_64", "bootstrap")],
         repo_files: vec![inspectah_core::types::rpm::RepoFile {

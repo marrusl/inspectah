@@ -369,13 +369,29 @@ impl UnitHost {
         self
     }
 
-    /// The baseline the scan collects against: the base image's packages,
-    /// or `None` when the host names none.
-    pub fn baseline(&self) -> Option<BaselineData> {
-        (!self.base_packages.is_empty()).then(|| BaselineData {
+    /// The baseline the scan collects against: the base image's packages.
+    /// When the host names none, the base ships [`DEFAULT_BASE_PACKAGES`]
+    /// and every package that owns a file on the host but was not
+    /// installed there with [`package`](UnitHost::package).
+    pub fn baseline(&self) -> BaselineData {
+        let defaults: Vec<String> = DEFAULT_BASE_PACKAGES
+            .iter()
+            .map(|p| p.to_string())
+            .chain(
+                self.rpm_owned
+                    .keys()
+                    .filter(|p| !self.packages.contains(p))
+                    .cloned(),
+            )
+            .collect();
+        let names = if self.base_packages.is_empty() {
+            &defaults
+        } else {
+            &self.base_packages
+        };
+        BaselineData {
             image_digest: "sha256:0000".into(),
-            packages: self
-                .base_packages
+            packages: names
                 .iter()
                 .map(|name| {
                     let (version, release) = if name == "bash" {
@@ -403,7 +419,7 @@ impl UnitHost {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        })
+        }
     }
 
     /// A preset rule (`enable foo.service`, `disable *`), after the
@@ -959,6 +975,11 @@ fn ok(stdout: &str) -> ExecResult {
     }
 }
 
+/// Base image packages every host's base ships: every bootc base ships
+/// `systemd`, so the units the host's own systemd provides are in the
+/// image.
+const DEFAULT_BASE_PACKAGES: &[&str] = &["systemd"];
+
 /// The release the base image reports, as the scan reads its
 /// `/etc/os-release`: RHEL 9.4, the release a unit host runs by default.
 fn base_release() -> OsRelease {
@@ -1007,7 +1028,8 @@ fn scan_collected(host: UnitHost) -> (InspectionSnapshot, MockExecutor) {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        baseline.as_ref(),
+        &inspectah_core::test_support::test_target(),
+        &baseline,
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -1015,8 +1037,6 @@ fn scan_collected(host: UnitHost) -> (InspectionSnapshot, MockExecutor) {
         .expect("the snapshot validates")
         .state
         .snapshot;
-    // The scan command records the baseline it collected against.
-    snapshot.baseline = baseline;
     // Every scan records its target and base.
     crate::own_base::give_own_base(&mut snapshot);
     (snapshot, exec)
@@ -1046,9 +1066,11 @@ pub fn scan_finished(host: UnitHost) -> InspectionSnapshot {
 }
 
 /// `orchestrate::run_pipeline` over `host`, the scan sequence in one call:
-/// the same inspectors, no baseline, its export rendered into a tempdir.
+/// the same inspectors, the host's baseline, its export rendered into a
+/// tempdir.
 pub fn run_pipeline(host: UnitHost) -> InspectionSnapshot {
     let source = pkg_source(host.os_release.clone());
+    let baseline = host.baseline();
     let exec = host.build();
     let inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
@@ -1063,6 +1085,7 @@ pub fn run_pipeline(host: UnitHost) -> InspectionSnapshot {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
+        (&inspectah_core::test_support::test_target(), &baseline),
         &dir,
         "host",
     )

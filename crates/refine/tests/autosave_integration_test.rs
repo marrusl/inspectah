@@ -54,7 +54,7 @@ fn test_snapshot() -> InspectionSnapshot {
             arch: "x86_64".into(),
         },
     );
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages,
         extracted_at: "2024-01-01T00:00:00Z".into(),
@@ -64,7 +64,7 @@ fn test_snapshot() -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap
 }
 

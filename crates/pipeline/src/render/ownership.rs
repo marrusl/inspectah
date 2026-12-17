@@ -451,10 +451,10 @@ pub(crate) struct PackageAccount {
 /// or a name in the scanned base's accounts.
 pub fn base_holds(snap: &InspectionSnapshot, name: &AccountName, ns: Namespace) -> bool {
     name.as_str() == ROOT_ACCOUNT
-        || snap.baseline.as_ref().is_some_and(|base| match ns {
-            Namespace::User => base.accounts.users.contains_key(name),
-            Namespace::Group => base.accounts.groups.contains_key(name),
-        })
+        || match ns {
+            Namespace::User => snap.baseline.accounts.users.contains_key(name),
+            Namespace::Group => snap.baseline.accounts.groups.contains_key(name),
+        }
 }
 
 /// The first steps of the account decision (spec § 7.3): `InBase` when
@@ -502,21 +502,17 @@ const RPM_PACKAGE: &str = "rpm";
 /// Whether the base's rpm creates the accounts a package's sysusers.d
 /// files declare when it installs the package: rpm
 /// [`RPM_APPLIES_SYSUSERS_FROM`] or later. `false` when the base facts
-/// hold no version for rpm, or there are none.
+/// hold no version for rpm.
 pub(crate) fn base_rpm_applies_sysusers(snap: &InspectionSnapshot) -> bool {
-    snap.baseline.as_ref().is_some_and(|base| {
-        base.packages.values().any(|p| {
-            p.name == RPM_PACKAGE
-                && rpmvercmp(&p.version, RPM_APPLIES_SYSUSERS_FROM) != std::cmp::Ordering::Less
-        })
+    snap.baseline.packages.values().any(|p| {
+        p.name == RPM_PACKAGE
+            && rpmvercmp(&p.version, RPM_APPLIES_SYSUSERS_FROM) != std::cmp::Ordering::Less
     })
 }
 
 /// Whether the scanned base image holds `package`.
 pub(crate) fn base_ships_package(snap: &InspectionSnapshot, package: &str) -> bool {
-    snap.baseline
-        .as_ref()
-        .is_some_and(|base| base.packages.values().any(|p| p.name == package))
+    snap.baseline.packages.values().any(|p| p.name == package)
 }
 
 /// What creates account `name` on the source host: the package that ships
@@ -2266,7 +2262,7 @@ impl<'a> Resolver<'a> {
         id: Option<u32>,
     ) -> Option<AccountName> {
         let id = id?;
-        let base = self.snap.baseline.as_ref()?;
+        let base = &self.snap.baseline;
         let accounts = match namespace {
             Namespace::User => &base.accounts.users,
             Namespace::Group => &base.accounts.groups,
@@ -2404,9 +2400,7 @@ impl<'a> Resolver<'a> {
         let mut declared = BTreeSet::new();
         let mut undeclared = Vec::new();
         let mut packaged = BTreeMap::new();
-        let (Some(ug), Some(_), SnapshotScope::Host) =
-            (&snap.users_groups, &snap.baseline, self.scope)
-        else {
+        let (Some(ug), SnapshotScope::Host) = (&snap.users_groups, self.scope) else {
             return HostSystemAccounts::default();
         };
         let candidates = ug
@@ -2576,8 +2570,7 @@ impl<'a> Resolver<'a> {
         BTreeMap<Destination, DirectoryPlan>,
         BTreeMap<Destination, DirectoryCommands>,
     ) {
-        let base_paths = snap.baseline.as_ref().map(|b| &b.paths);
-        let base_at = |dest: &Destination| base_paths.and_then(|paths| paths.get(dest));
+        let base_at = |dest: &Destination| snap.baseline.paths.get(dest);
         let under_base_link = |dest: &Destination| {
             std::iter::successors(Some(dest.clone()), Destination::parent)
                 .any(|dir| matches!(base_at(&dir), Some(BasePath::DirectoryLink { .. })))
@@ -3100,27 +3093,25 @@ fn host_metadata(path: &PlannedPath) -> Option<Metadata> {
 /// A base directory's metadata, each id named as the base names it
 /// (`baseline.accounts`), `Unnamed` when the base lists no name for it.
 fn base_metadata(snap: &InspectionSnapshot, mode: Mode, uid: u32, gid: u32) -> Metadata {
-    let accounts = snap.baseline.as_ref().map(|b| &b.accounts);
+    let accounts = &snap.baseline.accounts;
     let named = |id: u32, ns: Namespace| {
         if id == 0 {
             return root_ref();
         }
-        let names = accounts.map(|a| match ns {
-            Namespace::User => &a.users,
-            Namespace::Group => &a.groups,
-        });
-        names
-            .and_then(|names| names.iter().find(|(_, held)| **held == id))
-            .map_or(
-                AccountRef::Unnamed {
-                    id,
-                    host_name: None,
-                },
-                |(name, _)| AccountRef::Named {
-                    name: name.clone(),
-                    id,
-                },
-            )
+        let names = match ns {
+            Namespace::User => &accounts.users,
+            Namespace::Group => &accounts.groups,
+        };
+        names.iter().find(|(_, held)| **held == id).map_or(
+            AccountRef::Unnamed {
+                id,
+                host_name: None,
+            },
+            |(name, _)| AccountRef::Named {
+                name: name.clone(),
+                id,
+            },
+        )
     };
     Metadata {
         owner: named(uid, Namespace::User),

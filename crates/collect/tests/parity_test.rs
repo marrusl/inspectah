@@ -183,7 +183,7 @@ fn test_services_inspector_correctness() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -236,7 +236,7 @@ fn test_storage_inspector_vs_golden() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -293,7 +293,7 @@ fn test_kernelboot_inspector_correctness() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };

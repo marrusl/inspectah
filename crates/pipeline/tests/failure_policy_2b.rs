@@ -86,7 +86,8 @@ fn network_permission_denied_degraded() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -141,7 +142,8 @@ fn network_not_found_not_degraded() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -191,7 +193,8 @@ fn containers_podman_json_parse_error_degraded() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -254,7 +257,8 @@ fn containers_all_dirs_missing_complete() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -289,7 +293,8 @@ fn users_passwd_failure_incomplete() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -338,7 +343,8 @@ fn users_shadow_permission_denied_degraded() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -406,7 +412,8 @@ fn mixed_failures_across_inspectors() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );

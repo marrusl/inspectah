@@ -972,7 +972,7 @@ fn test_merge_rpm_sections_all_none() {
         vec![None, None],
         2,
         &["h1".into(), "h2".into()],
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     );
     assert!(result.is_none());
@@ -1008,7 +1008,7 @@ fn test_merge_rpm_sections_packages_merged() {
         vec![Some(s1), Some(s2)],
         2,
         &hostnames,
-        Some(0),
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -1055,7 +1055,7 @@ fn test_merge_rpm_sections_keeps_gpgkey_references() {
         ],
         3,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -1092,7 +1092,7 @@ fn test_merge_rpm_sections_dedup_strings() {
         vec![Some(s1), Some(s2)],
         2,
         &hostnames,
-        Some(0),
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -1128,7 +1128,7 @@ fn test_merge_rpm_sections_version_changes_dedup() {
         vec![Some(s1), Some(s2)],
         2,
         &hostnames,
-        Some(0),
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -1155,7 +1155,7 @@ fn test_merge_rpm_sections_passthrough_scalars() {
         vec![Some(s1)],
         1,
         &hostnames,
-        Some(0),
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3230,7 +3230,7 @@ fn test_merge_rpm_sections_baseline_from_winning_host_not_first() {
         vec![Some(s_a), Some(s_b), Some(s_c)],
         3,
         &hostnames,
-        Some(1),
+        1,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3245,33 +3245,6 @@ fn test_merge_rpm_sections_baseline_from_winning_host_not_first() {
         result.baseline_suppressed,
         Some(vec!["suppressed-b".into()])
     );
-}
-
-#[test]
-fn test_merge_rpm_sections_no_baseline_gives_defaults() {
-    // When no baseline is selected, baseline-bearing fields should be defaults
-    let s1 = RpmSection {
-        base_image: Some("quay.io/rhel:9.4".into()),
-        baseline_package_names: Some(vec!["some-pkg".into()]),
-
-        baseline_suppressed: Some(vec!["suppressed".into()]),
-        ..Default::default()
-    };
-    let hostnames: Vec<String> = vec!["host-a".into()];
-
-    // baseline_host_idx = None means no baseline was selected
-    let (result, _) = merge_rpm_sections(
-        vec![Some(s1)],
-        1,
-        &hostnames,
-        None,
-        &inspectah_core::aggregate::merge::ClassPaths::default(),
-    )
-    .unwrap();
-
-    assert_eq!(result.base_image, None);
-    assert_eq!(result.baseline_package_names, None);
-    assert_eq!(result.baseline_suppressed, None);
 }
 
 // ===========================================================================
@@ -3461,7 +3434,7 @@ fn test_aggregate_explicit_facts_keep_every_package() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3557,7 +3530,7 @@ fn test_aggregate_dep_closures_cover_every_package() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3644,7 +3617,7 @@ fn test_aggregate_leaf_on_some_hosts_is_auto() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3695,7 +3668,7 @@ fn test_aggregate_leaf_intersection_skips_degraded_hosts() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3745,7 +3718,7 @@ fn test_aggregate_leaf_intersection_all_degraded() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3799,7 +3772,7 @@ fn test_aggregate_leaf_intersection_authoritative_empty() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3876,7 +3849,7 @@ fn test_aggregate_leaf_dep_tree_donor_from_authoritative_host() {
         vec![host_alpha, host_beta],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3931,7 +3904,7 @@ fn test_aggregate_leaf_intersection_order_independent() {
         vec![Some(make_section()), Some(make_section())],
         2,
         &hostnames_1,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3942,7 +3915,7 @@ fn test_aggregate_leaf_intersection_order_independent() {
         vec![Some(make_section()), Some(make_section())],
         2,
         &hostnames_2,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -3994,7 +3967,7 @@ fn test_aggregate_leaf_intersection_multiarch_identity() {
         vec![Some(make_host()), Some(make_host())],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -4064,7 +4037,7 @@ fn test_aggregate_leaf_intersection_host_absent_package() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -4132,7 +4105,7 @@ fn test_aggregate_repo_conflicts_cover_auto_packages() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -4218,7 +4191,7 @@ fn test_aggregate_leaf_triplet_coherence() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -4283,7 +4256,7 @@ fn test_aggregate_leaf_survivor_kept_beside_a_degraded_host() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -4322,7 +4295,7 @@ fn test_aggregate_degraded_state_json_contract() {
         vec![host_a, host_b],
         2,
         &hostnames,
-        None,
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -6733,7 +6706,7 @@ fn merge_rpm_ghost_paths_union() {
         ],
         3,
         &hostnames,
-        Some(0),
+        0,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     )
     .unwrap();
@@ -6760,8 +6733,9 @@ mod one_baseline_input {
     const OTHER_TARGET: &str = "registry.redhat.io/rhel9/rhel-bootc:latest";
 
     /// A host aimed at `target`, whose base was extracted at `extracted_at`
-    /// with `digest` and release `version`, or a host with no base at all.
-    fn host(name: &str, target: &str, base: Option<(&str, &str, &str)>) -> InspectionSnapshot {
+    /// with `digest` and release `version`.
+    fn host(name: &str, target: &str, base: (&str, &str, &str)) -> InspectionSnapshot {
+        let (extracted_at, digest, version) = base;
         let mut snapshot = InspectionSnapshot::new();
         snapshot
             .meta
@@ -6770,16 +6744,16 @@ mod one_baseline_input {
             version_id: "10.2".into(),
             ..Default::default()
         });
-        snapshot.target_image = Some(TargetImageIdentity {
+        snapshot.target_image = TargetImageIdentity {
             image_ref: target.into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         snapshot.rpm = Some(RpmSection {
             base_image: Some(target.into()),
-            baseline_package_names: base.map(|(_, digest, _)| vec![format!("pkg-{digest}")]),
+            baseline_package_names: Some(vec![format!("pkg-{digest}")]),
             ..Default::default()
         });
-        snapshot.baseline = base.map(|(extracted_at, digest, version)| BaselineData {
+        snapshot.baseline = BaselineData {
             image_digest: digest.into(),
             packages: Default::default(),
             extracted_at: extracted_at.into(),
@@ -6792,7 +6766,7 @@ mod one_baseline_input {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let json = crate::own_base::with_own_base(snapshot.clone())
             .to_validated_json()
             .expect("the host writes");
@@ -6802,16 +6776,8 @@ mod one_baseline_input {
     /// `a`, first by name, holds the older extraction.
     fn older_first() -> Vec<InspectionSnapshot> {
         vec![
-            host(
-                "a",
-                TARGET,
-                Some(("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
-            ),
-            host(
-                "b",
-                TARGET,
-                Some(("2026-12-05T10:00:00Z", "sha256:new", "10.3")),
-            ),
+            host("a", TARGET, ("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
+            host("b", TARGET, ("2026-12-05T10:00:00Z", "sha256:new", "10.3")),
         ]
     }
 
@@ -6820,7 +6786,7 @@ mod one_baseline_input {
         let (facts, _) = merge_snapshots(older_first(), None, None).expect("the hosts merge");
         let rows = facts.rows();
         assert_eq!(
-            rows.baseline.as_ref().map(|b| b.image_digest.as_str()),
+            Some(&rows.baseline).map(|b| b.image_digest.as_str()),
             Some("sha256:new")
         );
         assert_eq!(
@@ -6834,30 +6800,22 @@ mod one_baseline_input {
     #[test]
     fn other_target_never_chosen() {
         let hosts = vec![
-            host(
-                "a",
-                TARGET,
-                Some(("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
-            ),
-            host(
-                "b",
-                TARGET,
-                Some(("2026-12-02T10:00:00Z", "sha256:mid", "10.2")),
-            ),
+            host("a", TARGET, ("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
+            host("b", TARGET, ("2026-12-02T10:00:00Z", "sha256:mid", "10.2")),
             host(
                 "c",
                 OTHER_TARGET,
-                Some(("2026-12-05T10:00:00Z", "sha256:other", "10.4")),
+                ("2026-12-05T10:00:00Z", "sha256:other", "10.4"),
             ),
         ];
         let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
         let rows = facts.rows();
         assert_eq!(
-            rows.target_image.as_ref().map(|t| t.image_ref.as_str()),
+            Some(&rows.target_image).map(|t| t.image_ref.as_str()),
             Some(TARGET)
         );
         assert_eq!(
-            rows.baseline.as_ref().map(|b| b.image_digest.as_str()),
+            Some(&rows.baseline).map(|b| b.image_digest.as_str()),
             Some("sha256:mid")
         );
         assert_eq!(
@@ -6879,15 +6837,11 @@ mod one_baseline_input {
         const UNSCANNED: &str = "quay.io/centos-bootc/centos-bootc:stream10";
         let hosts = || {
             vec![
-                host(
-                    "a",
-                    TARGET,
-                    Some(("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
-                ),
+                host("a", TARGET, ("2026-12-01T10:00:00Z", "sha256:old", "10.2")),
                 host(
                     "b",
                     OTHER_TARGET,
-                    Some(("2026-12-05T10:00:00Z", "sha256:other", "10.4")),
+                    ("2026-12-05T10:00:00Z", "sha256:other", "10.4"),
                 ),
             ]
         };
@@ -6912,11 +6866,11 @@ mod one_baseline_input {
             match (merged, expected) {
                 (Ok((facts, _)), Ok((target, digest))) => {
                     let rows = facts.rows();
-                    let chosen = rows.target_image.as_ref().expect("a target");
+                    let chosen = &rows.target_image;
                     assert_eq!(chosen.image_ref, target, "{given}");
                     assert_eq!(chosen.strategy, ResolutionStrategy::CliOverride, "{given}");
                     assert_eq!(
-                        rows.baseline.as_ref().map(|b| b.image_digest.as_str()),
+                        Some(&rows.baseline).map(|b| b.image_digest.as_str()),
                         Some(digest),
                         "{given}"
                     );
@@ -6944,20 +6898,12 @@ mod one_baseline_input {
     fn the_conflict_warning_names_the_override() {
         use inspectah_core::aggregate::validate::AggregateWarning;
         let hosts = vec![
-            host(
-                "a",
-                TARGET,
-                Some(("2026-12-01T10:00:00Z", "sha256:a", "10.2")),
-            ),
-            host(
-                "b",
-                TARGET,
-                Some(("2026-12-01T10:00:00Z", "sha256:b", "10.2")),
-            ),
+            host("a", TARGET, ("2026-12-01T10:00:00Z", "sha256:a", "10.2")),
+            host("b", TARGET, ("2026-12-01T10:00:00Z", "sha256:b", "10.2")),
             host(
                 "c",
                 OTHER_TARGET,
-                Some(("2026-12-05T10:00:00Z", "sha256:c", "10.2")),
+                ("2026-12-05T10:00:00Z", "sha256:c", "10.2"),
             ),
         ];
         for (given, selected) in [(None, TARGET), (Some(OTHER_TARGET), OTHER_TARGET)] {
@@ -6982,7 +6928,7 @@ mod one_baseline_input {
             .aggregate_meta
             .as_ref()
             .expect("aggregate meta");
-        let bases: Vec<(&str, Option<HostBaseline>)> = meta
+        let bases: Vec<(&str, HostBaseline)> = meta
             .hosts
             .iter()
             .map(|h| (h.name.as_str(), h.baseline.clone()))
@@ -6992,17 +6938,17 @@ mod one_baseline_input {
             vec![
                 (
                     "a",
-                    Some(HostBaseline {
+                    HostBaseline {
                         version_id: Some("10.2".into()),
                         image_digest: "sha256:old".into(),
-                    })
+                    }
                 ),
                 (
                     "b",
-                    Some(HostBaseline {
+                    HostBaseline {
                         version_id: Some("10.3".into()),
                         image_digest: "sha256:new".into(),
-                    })
+                    }
                 ),
             ]
         );

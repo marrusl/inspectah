@@ -1588,12 +1588,7 @@ impl ContainerfileUserPlan {
         if group.line == GroupLine::Create {
             return None;
         }
-        snap.baseline
-            .as_ref()?
-            .accounts
-            .groups
-            .get(&group.name)
-            .copied()
+        snap.baseline.accounts.groups.get(&group.name).copied()
     }
 
     /// The gid group `name` is guaranteed to have in the image: its

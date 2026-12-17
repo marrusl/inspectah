@@ -114,53 +114,35 @@ pub fn version_changes_for_display(snap: &InspectionSnapshot) -> Option<&[Versio
 }
 
 /// Build the baseline section lines for README and audit.
-///
-/// Returns an empty vec when `target_image` is absent (unknown state).
 pub fn baseline_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
-    let ti = match &snap.target_image {
-        Some(ti) => ti,
-        None => return vec![],
+    let ti = &snap.target_image;
+    let bl = &snap.baseline;
+    let vc_display = version_changes_for_display(snap);
+    let shared_count = match snap.rpm.as_ref() {
+        Some(rpm) if is_rpm_comparison_available(snap) => shared_package_count(bl, rpm),
+        _ => 0,
     };
-
-    let mut lines = vec![
+    let not_in_base = snap
+        .rpm
+        .as_ref()
+        .map(|rpm| rpm.packages_added.len().saturating_sub(shared_count))
+        .unwrap_or(0);
+    vec![
         "## Baseline comparison".into(),
         String::new(),
         "| | |".into(),
         "|---|---|".into(),
         format!("| Target image | {} |", ti.image_ref),
         format!("| Resolution | {} |", strategy_label(&ti.strategy)),
-    ];
-
-    match &snap.baseline {
-        Some(bl) => {
-            lines.push(format!("| Image digest | {} |", bl.image_digest));
-            lines.push(format!("| Baseline extracted | {} |", bl.extracted_at));
-            lines.push(format!("| Baseline packages | {} |", bl.packages.len()));
-
-            let vc_display = version_changes_for_display(snap);
-            let shared_count = match (snap.rpm.as_ref(), &snap.baseline) {
-                (Some(rpm), Some(bl)) if is_rpm_comparison_available(snap) => {
-                    shared_package_count(bl, rpm)
-                }
-                _ => 0,
-            };
-            let not_in_base = snap
-                .rpm
-                .as_ref()
-                .map(|rpm| rpm.packages_added.len().saturating_sub(shared_count))
-                .unwrap_or(0);
-            lines.push(format!(
-                "| Version changes | {} |",
-                version_comparison_summary(vc_display, shared_count, not_in_base)
-            ));
-        }
-        None => {
-            lines.push("| Baseline | unavailable |".into());
-        }
-    }
-
-    lines.push(String::new());
-    lines
+        format!("| Image digest | {} |", bl.image_digest),
+        format!("| Baseline extracted | {} |", bl.extracted_at),
+        format!("| Baseline packages | {} |", bl.packages.len()),
+        format!(
+            "| Version changes | {} |",
+            version_comparison_summary(vc_display, shared_count, not_in_base)
+        ),
+        String::new(),
+    ]
 }
 
 #[cfg(test)]
@@ -314,8 +296,8 @@ mod tests {
     #[test]
     fn section_lines_full_state() {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(test_target_image());
-        snap.baseline = Some(test_baseline());
+        snap.target_image = test_target_image();
+        snap.baseline = test_baseline();
         snap.rpm = Some(RpmSection {
             version_changes: vec![make_vc(VersionChangeDirection::Upgrade)],
             ..Default::default()
@@ -338,26 +320,10 @@ mod tests {
     }
 
     #[test]
-    fn section_lines_degraded_no_baseline() {
-        let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(test_target_image());
-        snap.baseline = None;
-        let lines = baseline_section_lines(&snap);
-        assert!(lines.iter().any(|l| l.contains("unavailable")));
-    }
-
-    #[test]
-    fn section_lines_unknown_state() {
-        let snap = InspectionSnapshot::new();
-        let lines = baseline_section_lines(&snap);
-        assert!(lines.is_empty());
-    }
-
-    #[test]
     fn section_lines_comparison_unavailable_rpm_degraded() {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(test_target_image());
-        snap.baseline = Some(test_baseline());
+        snap.target_image = test_target_image();
+        snap.baseline = test_baseline();
         snap.rpm = Some(RpmSection::default());
         snap.completeness = Completeness::Partial {
             degraded_sections: vec![InspectorId::Rpm],
@@ -374,8 +340,8 @@ mod tests {
     #[test]
     fn section_lines_comparison_unavailable_rpm_absent() {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(test_target_image());
-        snap.baseline = Some(test_baseline());
+        snap.target_image = test_target_image();
+        snap.baseline = test_baseline();
         snap.rpm = None;
         let lines = baseline_section_lines(&snap);
         assert!(
@@ -427,8 +393,8 @@ mod tests {
     #[test]
     fn readme_audit_parity() {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(test_target_image());
-        snap.baseline = Some(test_baseline());
+        snap.target_image = test_target_image();
+        snap.baseline = test_baseline();
         snap.rpm = Some(RpmSection {
             version_changes: vec![make_vc(VersionChangeDirection::Upgrade)],
             ..Default::default()

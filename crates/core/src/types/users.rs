@@ -224,9 +224,6 @@ pub enum AccountChange {
     /// does not carry them: a local user it creates gets the ranges
     /// `useradd` assigns.
     SubidsNotCarried { name: String },
-    /// The scan read no base image, so nothing says which system accounts
-    /// the image already has.
-    SystemAccountsNotCompared,
     /// A fleet: system accounts, subordinate ids and group administrators
     /// are not compared across hosts, so no change to them is carried.
     FleetAccountsNotCompared,

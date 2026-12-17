@@ -110,7 +110,7 @@ fn prevalence_tallies_from_serialized_hosts() {
         package: "oldapp".into(),
     };
     let needs_review = DefaultReason::NeedsReview {
-        cause: NeedsReviewCause::NoBaseline,
+        cause: NeedsReviewCause::NoRepoSource,
     };
     let hosts: Vec<(&str, Disposition, Disposition)> = vec![
         ("host-a", Disposition::included(), Disposition::included()),

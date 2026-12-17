@@ -138,11 +138,13 @@ fn an_input_not_compared_with_a_base_is_refused() {
     let mut snap = InspectionSnapshot::new();
     snap.meta
         .insert("hostname".into(), serde_json::json!("bare"));
+    let mut payload = serde_json::to_value(&snap).unwrap();
+    payload.as_object_mut().unwrap().remove("baseline");
     let path = tarball(
         dir.path(),
         &[(
             "T/inspection-snapshot.json",
-            K::File(serde_json::to_vec(&snap).unwrap()),
+            K::File(serde_json::to_vec(&payload).unwrap()),
         )],
     );
     match load_snapshot(&path, &ArchiveLimits::SCAN) {

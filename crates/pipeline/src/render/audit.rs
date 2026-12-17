@@ -173,20 +173,17 @@ fn version_cell(version_id: Option<&str>) -> String {
 /// The hosts whose packages were checked against a base other than the
 /// fleet's (spec § 6.4, proposal K): with a floating tag, hosts scanned on
 /// different days read different minors or digests, and the fleet keeps
-/// only the newest. A host that read no base is not listed; it was checked
-/// against none.
+/// only the newest.
 fn render_other_base_hosts(
     snap: &InspectionSnapshot,
     meta: &AggregateSnapshotMeta,
     lines: &mut Vec<String>,
 ) {
-    let Some(fleet_base) = snap.baseline.as_ref().map(HostBaseline::of) else {
-        return;
-    };
+    let fleet_base = HostBaseline::of(&snap.baseline);
     let others: Vec<(&str, &HostBaseline)> = meta
         .hosts
         .iter()
-        .filter_map(|host| Some((host.name.as_str(), host.baseline.as_ref()?)))
+        .map(|host| (host.name.as_str(), &host.baseline))
         .filter(|(_, base)| **base != fleet_base)
         .collect();
     if others.is_empty() {
@@ -236,11 +233,8 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
         lines.push(format!("- **Host count:** {}", meta.host_count));
         lines.push(format!(
             "- **Aggregate baseline:** {}",
-            TargetAgreement::of(
-                meta.baseline_provisional,
-                snap.target_image.as_ref().map(|t| &t.strategy)
-            )
-            .audit_label()
+            TargetAgreement::of(meta.baseline_provisional, &snap.target_image.strategy)
+                .audit_label()
         ));
 
         if !meta.hostnames.is_empty() {
@@ -1219,17 +1213,15 @@ fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
             }
         }
     }
-    if let Some(base) = &snap.baseline {
-        let base_type = base.selinux.policy_type.as_deref();
-        for (name, host_type) in selinux::other_policy_types(&hosts, base_type) {
-            let who = name.map_or("the source host".to_string(), md_code);
-            rows.push(format!(
-                "- **Policy type:** {} on {who}, {} in this base; the settings are written \
-                 for the base's policy",
-                md_code(host_type),
-                md_code(base_type.unwrap_or_default())
-            ));
-        }
+    let base_type = snap.baseline.selinux.policy_type.as_deref();
+    for (name, host_type) in selinux::other_policy_types(&hosts, base_type) {
+        let who = name.map_or("the source host".to_string(), md_code);
+        rows.push(format!(
+            "- **Policy type:** {} on {who}, {} in this base; the settings are written \
+             for the base's policy",
+            md_code(host_type),
+            md_code(base_type.unwrap_or_default())
+        ));
     }
     let autorelabel = snap.kernel_boot.as_ref().is_some_and(|kb| {
         super::safety::kernel_args(&kb.cmdline)
@@ -1251,11 +1243,7 @@ fn selinux_mode_rows(snap: &InspectionSnapshot) -> Vec<String> {
              the hosts call for {word}"
         ));
     }
-    if let Some(base) = snap
-        .baseline
-        .as_ref()
-        .filter(|b| !b.selinux.kernel_args.is_empty())
-    {
+    if let Some(base) = Some(&snap.baseline).filter(|b| !b.selinux.kernel_args.is_empty()) {
         let args: Vec<String> = base
             .selinux
             .kernel_args
@@ -2383,8 +2371,8 @@ mod tests {
     #[test]
     fn audit_includes_baseline_section() {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(test_target_image());
-        snap.baseline = Some(test_baseline());
+        snap.target_image = test_target_image();
+        snap.baseline = test_baseline();
         snap.rpm = Some(RpmSection {
             version_changes: vec![VersionChange {
                 name: "glibc".into(),
@@ -2400,13 +2388,6 @@ mod tests {
         );
         assert!(md.contains("centos-bootc:stream9"));
         assert!(md.contains("os-release (auto-detected)"));
-    }
-
-    #[test]
-    fn audit_baseline_absent_when_no_target() {
-        let snap = InspectionSnapshot::new();
-        let md = render_audit(&snap, &Default::default());
-        assert!(!md.contains("Baseline comparison"));
     }
 
     fn test_snapshot() -> InspectionSnapshot {
@@ -2632,10 +2613,10 @@ mod tests {
         ];
         for (provisional, strategy, expected) in cases {
             let snap = InspectionSnapshot {
-                target_image: Some(TargetImageIdentity {
+                target_image: TargetImageIdentity {
                     image_ref: "registry.redhat.io/rhel9/rhel-bootc:latest".into(),
                     strategy: strategy.clone(),
-                }),
+                },
                 aggregate_meta: Some(AggregateSnapshotMeta {
                     label: "fleet".into(),
                     host_count: 2,

@@ -2774,7 +2774,7 @@ fn base_package_account_early_export(rpm: Option<&str>) -> Export {
         .expect("an rpm section")
         .packages_added
         .retain(|p| p.name != "appsvc");
-    let base = snapshot.baseline.as_mut().expect("a baseline");
+    let base = &mut snapshot.baseline;
     let mut in_base = vec![("appsvc", "1.0")];
     in_base.extend(rpm.map(|version| ("rpm", version)));
     for (package, version) in in_base {
@@ -3625,7 +3625,7 @@ const IN_BASE_MATCHES: &str = "the base's owner and mode match the source host's
 /// `host` scanned against a base that names `groups`, and exported.
 fn base_named_export(host: Host, groups: &[(&str, u32)]) -> Export {
     let mut snapshot = scan(&host);
-    let base = snapshot.baseline.as_mut().expect("a baseline");
+    let base = &mut snapshot.baseline;
     for (group, gid) in groups {
         base.accounts.groups.insert(name(group), *gid);
     }

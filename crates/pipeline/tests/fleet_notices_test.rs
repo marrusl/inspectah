@@ -290,11 +290,11 @@ impl Host {
         if let Some(release) = self.0.os_release.as_mut() {
             release.version_id = format!("{major}.0");
         }
-        self.0.target_image = Some(TargetImageIdentity {
+        self.0.target_image = TargetImageIdentity {
             image_ref: target.into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
-        self.0.baseline = Some(BaselineData {
+        };
+        self.0.baseline = BaselineData {
             image_digest: digest.into(),
             packages: Default::default(),
             extracted_at: extracted_at.into(),
@@ -307,7 +307,7 @@ impl Host {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         self
     }
 
@@ -1592,8 +1592,6 @@ fn fleet_base_held_permissive_domain_names_its_hosts() {
         host("web-2").selinux(HostSelinuxMode::default(), &[RHCD]),
     ]);
     snap.baseline
-        .as_mut()
-        .expect("the fleet has a base")
         .selinux
         .modules
         .insert(RHCD.0.into(), BaseModule::Local(CilDigest::of(RHCD.1)));

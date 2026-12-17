@@ -24,21 +24,6 @@
         "subtitle": "drop-in override",
         "title": "sshd.service (drop-in)"
       }
-    ],
-    "subsections": [
-      {
-        "display_name": "Service Advisories",
-        "id": "service_advisories",
-        "items": [
-          {
-            "detail": null,
-            "id": "advisory-multi-user.target",
-            "searchable_text": "multi-user.target advisory systemd baseline unavailable",
-            "subtitle": "package 'systemd': baseline unavailable",
-            "title": "multi-user.target"
-          }
-        ]
-      }
     ]
   },
   {

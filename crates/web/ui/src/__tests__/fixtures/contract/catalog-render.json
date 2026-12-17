@@ -181,13 +181,6 @@
     },
     {
       "message": {
-        "kind": "needs_review",
-        "cause": "no_baseline"
-      },
-      "sentence": "This package needs review: there is no base image package list to compare it with."
-    },
-    {
-      "message": {
         "kind": "installed_with",
         "parents": [
           "httpd",
@@ -738,12 +731,6 @@
         "kind": "bulk_include_not_accepted"
       },
       "sentence": "Refine has no Include all. Include rows one by one, or turn on their repo or group."
-    },
-    {
-      "message": {
-        "kind": "image_delivery_needs_baseline"
-      },
-      "sentence": "Local users can be created in the image only when the scan read the target image's accounts, and this one did not. They stay with provisioning: the kickstart and blueprint create them."
     },
     {
       "message": {
@@ -1512,12 +1499,6 @@
     },
     {
       "message": {
-        "kind": "system_accounts_not_compared"
-      },
-      "sentence": "The scan read no base image, so the host's system accounts were not compared with the image's and no change to them is carried."
-    },
-    {
-      "message": {
         "kind": "value_refused",
         "name": "root",
         "field": "shell"
@@ -1666,16 +1647,6 @@
         "kind": "snapshot_without_source_release"
       },
       "sentence": "This snapshot records no /etc/os-release for the host, so inspectah cannot check that its base image is the host's major release. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
-    },
-    {
-      "message": {
-        "kind": "input_without_baseline",
-        "hosts": [
-          "db-1",
-          "web-1"
-        ]
-      },
-      "sentence": "These hosts record no base image or no target: db-1 and web-1. inspectah compares every host with its target, so scan each of them again with this version of inspectah, then aggregate again."
     },
     {
       "message": {

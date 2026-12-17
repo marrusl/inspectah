@@ -167,18 +167,10 @@ impl RpmInspector {
     ///
     /// Converts `BaselinePackageEntry` (core types) to the classifier's
     /// `PackageEntry` format, keyed by `name.arch` for O(1) lookup.
-    ///
-    /// When `baseline` is `None`, returns an empty HashMap (all packages
-    /// classified as Added — preserves Phase 1 behavior).
     fn build_baseline(
         &self,
-        baseline: Option<&inspectah_core::baseline::BaselineData>,
+        baseline: &inspectah_core::baseline::BaselineData,
     ) -> HashMap<String, PackageEntry> {
-        let baseline = match baseline {
-            Some(b) => b,
-            None => return HashMap::new(),
-        };
-
         baseline
             .packages
             .values()
@@ -399,26 +391,24 @@ impl Inspector for RpmInspector {
             .iter()
             .map(|p| format!("{}.{}", p.name, p.arch))
             .collect();
-        let base_image_only: Vec<PackageEntry> = match ctx.baseline_data {
-            Some(bl) => bl
-                .packages
-                .iter()
-                .filter(|(key, _)| !host_keys.contains(key.as_str()))
-                .map(|(_, bp)| PackageEntry {
-                    name: bp.name.clone(),
-                    epoch: bp.epoch.clone().unwrap_or_default(),
-                    version: bp.version.clone(),
-                    release: bp.release.clone(),
-                    arch: bp.arch.clone(),
-                    state: PackageState::BaseImageOnly,
-                    // Not on the host, so nothing to decide: reports count
-                    // these and read their names.
-                    disposition: Disposition::informational(),
-                    ..Default::default()
-                })
-                .collect(),
-            None => Vec::new(),
-        };
+        let base_image_only: Vec<PackageEntry> = ctx
+            .baseline_data
+            .packages
+            .iter()
+            .filter(|(key, _)| !host_keys.contains(key.as_str()))
+            .map(|(_, bp)| PackageEntry {
+                name: bp.name.clone(),
+                epoch: bp.epoch.clone().unwrap_or_default(),
+                version: bp.version.clone(),
+                release: bp.release.clone(),
+                arch: bp.arch.clone(),
+                state: PackageState::BaseImageOnly,
+                // Not on the host, so nothing to decide: reports count
+                // these and read their names.
+                disposition: Disposition::informational(),
+                ..Default::default()
+            })
+            .collect();
         progress.emit(ProgressEvent::StepFinished {
             inspector: inspector_id,
             step: StepId::ClassifyingPackages,
@@ -428,27 +418,23 @@ impl Inspector for RpmInspector {
         // 3b. Compute baseline_suppressed from ALL packages_added BEFORE
         // filtering. This runs at the inspector level so it covers every
         // package (leaf + auto), and survives degraded leaf classification.
-        let baseline_suppressed: Option<Vec<String>> = ctx.baseline_data.map(|bl| {
+        let baseline_suppressed: Option<Vec<String>> = {
             let mut suppressed: Vec<String> = packages_added
                 .iter()
                 .map(canonical_package_id)
-                .filter(|id| bl.packages.contains_key(id))
+                .filter(|id| ctx.baseline_data.packages.contains_key(id))
                 .collect();
             suppressed.sort();
-            suppressed
-        });
+            Some(suppressed)
+        };
 
         // 3c. Build baseline_name_set and filter packages_added to the delta.
         // Base-image packages come from known repos and their dep trees are
         // resolved implicitly by DNF's --recursive --installed flag — querying
         // them explicitly is pure waste (500 dnf invocations vs ~50).
-        let baseline_name_set: HashSet<String> = ctx
-            .baseline_data
-            .map(|b| b.packages.keys().cloned().collect())
-            .unwrap_or_default();
-        if !baseline_name_set.is_empty() {
-            packages_added.retain(|p| !baseline_name_set.contains(&canonical_package_id(p)));
-        }
+        let baseline_name_set: HashSet<String> =
+            ctx.baseline_data.packages.keys().cloned().collect();
+        packages_added.retain(|p| !baseline_name_set.contains(&canonical_package_id(p)));
         // 3d. Source repo attribution per added package (delta only).
         progress.emit(ProgressEvent::StepStarted {
             inspector: inspector_id,
@@ -552,19 +538,17 @@ impl Inspector for RpmInspector {
         });
 
         // 6. Keys the base image already ships stay out of the export. This
-        //    needs the baseline, file ownership and `rpm -Va`; without a
-        //    baseline, or on a host `rpm -Va` does not run on or failed on,
-        //    every key is carried, which is the safe answer: a missing key
+        //    needs the baseline, file ownership and `rpm -Va`; on a host
+        //    `rpm -Va` does not run on or failed on, every key is carried, which is the safe answer: a missing key
         //    fails the build, a redundant copy does not.
         //    The same evidence marks a repo file the base image ships its
         //    own copy of, which the route-loss decision reads; on a host
         //    where `rpm -Va` failed, no file is marked.
         let mut gpg_keys = supp.gpg_keys;
         let mut repo_files = supp.repo_files;
-        if let Some(baseline) = ctx.baseline_data
-            && let Some(rpm_va) = &supp.rpm_va
-        {
-            let base_packages: HashSet<&str> = baseline
+        if let Some(rpm_va) = &supp.rpm_va {
+            let base_packages: HashSet<&str> = ctx
+                .baseline_data
                 .packages
                 .values()
                 .map(|p| p.name.as_str())
@@ -584,8 +568,9 @@ impl Inspector for RpmInspector {
         }
 
         // 7. Build baseline_package_names for downstream consumers
-        let baseline_package_names = ctx.baseline_data.map(|b| {
-            let mut names: Vec<String> = b
+        let baseline_package_names = Some({
+            let mut names: Vec<String> = ctx
+                .baseline_data
                 .packages
                 .values()
                 .map(|pkg| pkg.name.clone())
@@ -1968,7 +1953,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2045,7 +2030,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2082,7 +2067,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2109,7 +2094,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2122,13 +2107,6 @@ mod tests {
     }
 
     // --- build_baseline tests ---
-
-    #[test]
-    fn test_build_baseline_none_returns_empty() {
-        let inspector = RpmInspector::new();
-        let result = inspector.build_baseline(None);
-        assert!(result.is_empty());
-    }
 
     #[test]
     fn test_build_baseline_converts_baseline_data() {
@@ -2169,7 +2147,7 @@ mod tests {
         };
 
         let inspector = RpmInspector::new();
-        let result = inspector.build_baseline(Some(&baseline_data));
+        let result = inspector.build_baseline(&baseline_data);
 
         assert_eq!(result.len(), 2);
 
@@ -2241,7 +2219,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: Some(&baseline_data),
+            baseline_data: &baseline_data,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2453,7 +2431,7 @@ mod tests {
         let ctx = InspectionContext {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-            baseline_data: Some(&baseline_data),
+            baseline_data: &baseline_data,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             rpm_state: None,
@@ -2753,7 +2731,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2827,7 +2805,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -2881,7 +2859,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3161,7 +3139,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: Some(&baseline_data),
+            baseline_data: &baseline_data,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3255,7 +3233,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: Some(&baseline_data),
+            baseline_data: &baseline_data,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3434,7 +3412,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: Some(&baseline_data),
+            baseline_data: &baseline_data,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3572,7 +3550,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3667,7 +3645,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -5313,7 +5291,7 @@ Group: Development Tools
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -5409,7 +5387,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$releasever_major
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -5647,11 +5625,11 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
         }
     }
 
-    /// Inspect the stock mock host with extra setup and an optional
-    /// baseline, returning the rpm section and its GPG key warnings.
+    /// Inspect the stock mock host with extra setup and `baseline`,
+    /// returning the rpm section and its GPG key warnings.
     fn inspect_gpg_host(
         host: impl FnOnce(MockExecutor) -> MockExecutor,
-        baseline: Option<&BaselineData>,
+        baseline: &BaselineData,
     ) -> (RpmSection, Vec<String>) {
         let exec = host(with_el10_release(build_rpm_mock_executor()));
         let source = SourceSystem::PackageBased {
@@ -5694,7 +5672,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
                     )
                     .with_file("/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-10", PGP_KEY)
             },
-            None,
+            &inspectah_core::test_support::test_base(),
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         let recorded: Vec<(&str, Vec<&str>)> = rpm
@@ -5821,6 +5799,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             owners: &'static str,
             rpm_va: &'static str,
             va_exit: i32,
+            /// The base's redhat-release; `None` is a base without it.
             baseline: Option<Base>,
             /// `shipped_by_base` of the stock key; `None` means carried.
             stock: Option<&'static str>,
@@ -5867,7 +5846,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
                 stock: None,
             },
             Case {
-                name: "no baseline",
+                name: "a base without redhat-release",
                 owners: OWNED,
                 rpm_va: "",
                 va_exit: 0,
@@ -5911,10 +5890,13 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
         ];
 
         for case in &cases {
-            let base = case.baseline.map(base_with_redhat_release);
+            let base = case.baseline.map_or_else(
+                inspectah_core::test_support::test_base,
+                base_with_redhat_release,
+            );
             let (rpm, warnings) = inspect_gpg_host(
                 |m| host_with_stock_and_epel_keys(m, case.owners, case.rpm_va, case.va_exit),
-                base.as_ref(),
+                &base,
             );
             assert!(warnings.is_empty(), "{}: {warnings:?}", case.name);
             let at = |path: &str| -> Vec<&inspectah_core::types::rpm::RepoFile> {
@@ -6018,7 +6000,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
                 source_system: &source,
                 executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
                 rpm_state: None,
-                baseline_data: None,
+                baseline_data: &inspectah_core::test_support::test_base(),
                 accounts: &inspectah_core::accounts::HostAccounts::empty(),
                 ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             };
@@ -6068,7 +6050,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -6148,7 +6130,7 @@ Group: Container Management
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -6718,7 +6700,7 @@ Group: Container Management
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };

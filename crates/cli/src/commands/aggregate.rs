@@ -253,10 +253,11 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     eprintln!("{}", summary_line(&label, host_count));
 
     // Report baseline provenance
-    if let Some(target_image) = &merged.target_image {
+    {
+        let target_image = &merged.target_image;
         let provenance = TargetAgreement::of(
             aggregate_meta.is_some_and(|meta| meta.baseline_provisional),
-            Some(&target_image.strategy),
+            &target_image.strategy,
         );
         eprintln!(
             "Baseline ({}): {}",
@@ -583,21 +584,31 @@ mod tests {
     /// of `extra` as a regular member below the top directory. Returns its
     /// path and its uncompressed length.
     fn host_tarball(dir: &Path, hostname: &str, extra: &[(&str, &[u8])]) -> (PathBuf, u64) {
-        host_tarball_of(dir, hostname, crate::own_base::with_own_base, extra)
+        host_tarball_of(dir, hostname, |json| json, extra)
     }
 
-    /// [`host_tarball`], with `finish` applied to the snapshot before it
-    /// is written.
+    /// The snapshot's JSON with its `baseline` removed, as a snapshot
+    /// written before the base was required.
+    fn without_baseline(mut json: serde_json::Value) -> serde_json::Value {
+        json.as_object_mut()
+            .expect("a snapshot is an object")
+            .remove("baseline");
+        json
+    }
+
+    /// [`host_tarball`], with `finish` applied to the snapshot's JSON
+    /// before it is written.
     fn host_tarball_of(
         dir: &Path,
         hostname: &str,
-        finish: fn(InspectionSnapshot) -> InspectionSnapshot,
+        finish: fn(serde_json::Value) -> serde_json::Value,
         extra: &[(&str, &[u8])],
     ) -> (PathBuf, u64) {
         let mut snap = InspectionSnapshot::new();
         snap.meta
             .insert("hostname".into(), serde_json::json!(hostname));
-        let json = serde_json::to_vec(&finish(snap)).unwrap();
+        let snap = crate::own_base::with_own_base(snap);
+        let json = serde_json::to_vec(&finish(serde_json::to_value(&snap).unwrap())).unwrap();
         let mut builder = tar::Builder::new(Vec::new());
         let members = std::iter::once(("inspection-snapshot.json", json.as_slice()))
             .chain(extra.iter().copied());
@@ -644,8 +655,8 @@ mod tests {
     fn an_input_not_compared_with_a_base_fails_the_run() {
         let dir = tempfile::tempdir().unwrap();
         let (good, _) = host_tarball(dir.path(), "host-a", &[]);
-        let (bare_b, _) = host_tarball_of(dir.path(), "host-b", |s| s, &[]);
-        let (bare_c, _) = host_tarball_of(dir.path(), "host-c", |s| s, &[]);
+        let (bare_b, _) = host_tarball_of(dir.path(), "host-b", without_baseline, &[]);
+        let (bare_c, _) = host_tarball_of(dir.path(), "host-c", without_baseline, &[]);
         let err = match load_inputs(&[good, bare_b, bare_c], &ArchiveLimits::SCAN) {
             Ok(_) => panic!("inputs with no base loaded"),
             Err(e) => format!("{e:#}"),
@@ -669,7 +680,7 @@ mod tests {
         let (good, _) = host_tarball(dir.path(), "host-a", &[]);
         let broken = dir.path().join("broken.tar.gz");
         std::fs::write(&broken, b"not a tarball").unwrap();
-        let (bare, _) = host_tarball_of(dir.path(), "host-b", |s| s, &[]);
+        let (bare, _) = host_tarball_of(dir.path(), "host-b", without_baseline, &[]);
         let err = match load_inputs(&[good, broken, bare], &ArchiveLimits::SCAN) {
             Ok(_) => panic!("an input that does not parse was skipped"),
             Err(e) => format!("{e:#}"),

@@ -30,10 +30,10 @@ fn make_snap(hostname: &str) -> InspectionSnapshot {
 
 fn make_snap_with_target(hostname: &str, image_ref: &str) -> InspectionSnapshot {
     let mut snap = make_snap(hostname);
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: image_ref.into(),
         strategy: ResolutionStrategy::OsRelease,
-    });
+    };
     snap
 }
 
@@ -129,7 +129,7 @@ fn test_merge_selects_most_common_target_image() {
     let (merged, warnings) = merge_snapshots(vec![s1, s2, s3], None, None).unwrap();
     let merged = merged.rows().clone();
 
-    let ti = merged.target_image.unwrap();
+    let ti = merged.target_image;
     assert_eq!(ti.image_ref, "quay.io/rhel:9.4");
     assert_eq!(ti.strategy, ResolutionStrategy::OsRelease);
 
@@ -153,7 +153,7 @@ fn test_merge_target_image_override() {
     let (merged, _) = merge_snapshots(vec![s1, s2], None, Some("quay.io/rhel:9.4")).unwrap();
     let merged = merged.rows().clone();
 
-    let ti = merged.target_image.unwrap();
+    let ti = merged.target_image;
     assert_eq!(ti.image_ref, "quay.io/rhel:9.4");
     assert_eq!(ti.strategy, ResolutionStrategy::CliOverride);
     assert!(!merged.aggregate_meta.as_ref().unwrap().baseline_provisional);
@@ -177,7 +177,7 @@ fn test_merge_unanimous_target_not_provisional() {
 #[test]
 fn test_merge_selects_baseline_from_matching_host() {
     let mut s1 = make_snap_with_target("host-a", "quay.io/rhel:9.4");
-    s1.baseline = Some(BaselineData {
+    s1.baseline = BaselineData {
         image_digest: "sha256:abc".into(),
         packages: HashMap::new(),
         // Newer than the base every other test host is given.
@@ -188,14 +188,13 @@ fn test_merge_selects_baseline_from_matching_host() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     let s2 = make_snap_with_target("host-b", "quay.io/rhel:9.4");
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
     let merged = merged.rows().clone();
 
-    assert!(merged.baseline.is_some());
-    assert_eq!(merged.baseline.unwrap().image_digest, "sha256:abc");
+    assert_eq!(merged.baseline.image_digest, "sha256:abc");
 }
 
 // ---------------------------------------------------------------------------

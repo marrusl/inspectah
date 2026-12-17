@@ -167,10 +167,9 @@ fn host_gids(ug: &UserGroupSection) -> BTreeMap<String, u32> {
 }
 
 impl SystemAccountEdits {
-    /// The edits for `snap`: one host with base facts. A fleet gets one
-    /// [`AccountChange::FleetAccountsNotCompared`] and carries no system
-    /// account change; a host with no base facts gets one
-    /// [`AccountChange::SystemAccountsNotCompared`].
+    /// The edits for `snap`: one host, compared with its base. A fleet
+    /// gets one [`AccountChange::FleetAccountsNotCompared`] and carries no
+    /// system account change.
     pub(crate) fn from_snapshot(
         snap: &InspectionSnapshot,
         plan: &OwnershipPlan,
@@ -199,12 +198,7 @@ impl SystemAccountEdits {
             .filter(|u| declared(Namespace::User, &u.name))
             .collect();
         out.declared_users(snap, plan, &declared_users);
-        let Some(base) = &snap.baseline else {
-            if !ug.system_users.is_empty() || !ug.system_groups.is_empty() {
-                out.changes.push(AccountChange::SystemAccountsNotCompared);
-            }
-            return out;
-        };
+        let base = &snap.baseline;
 
         // The accounts `sysusers/` declares only because the host has them.
         for ((ns, name), account) in plan.accounts() {
@@ -326,11 +320,7 @@ impl SystemAccountEdits {
         plan: &OwnershipPlan,
         users: &[&SystemUser],
     ) {
-        let in_base = |name: &AccountName| {
-            snap.baseline
-                .as_ref()
-                .is_some_and(|base| base.accounts.logins.contains_key(name))
-        };
+        let in_base = |name: &AccountName| snap.baseline.accounts.logins.contains_key(name);
         for user in users {
             let Some(declared) = plan.declared_user(&user.name) else {
                 continue;

@@ -90,7 +90,7 @@ fn test_scheduled_inspector_happy_path() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -182,7 +182,7 @@ fn test_scheduled_inspector_cron_not_found() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -217,7 +217,7 @@ fn test_scheduled_inspector_degraded_permissions() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -269,7 +269,7 @@ fn test_reboot_entry_no_fake_timer() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -340,7 +340,7 @@ fn test_scheduled_inspector_json_roundtrip() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -379,7 +379,7 @@ fn a_collected_timer_is_a_description_only() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -456,7 +456,7 @@ fn a_linked_instance_of_a_vendor_template_timer_is_described() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };

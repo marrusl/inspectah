@@ -785,7 +785,7 @@ async fn aggregate_quadlet_row_carries_withheld_under_a_base_link() {
                 },
             );
         }
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: String::new(),
             packages: std::collections::HashMap::new(),
             extracted_at: String::new(),
@@ -795,7 +795,7 @@ async fn aggregate_quadlet_row_carries_withheld_under_a_base_link() {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap.containers = Some(ContainerSection {
             quadlet_units: vec![QuadletUnit {
                 path: UNIT.into(),
@@ -959,7 +959,7 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
     // packages as Site (user-added) rather than Investigate
     // (provenance-unavailable). Without this, all packages are
     // hidden from the view by normalize_package_defaults.
-    merged.baseline = Some(inspectah_core::baseline::BaselineData {
+    merged.baseline = inspectah_core::baseline::BaselineData {
         image_digest: String::new(),
         packages: std::collections::HashMap::new(),
         extracted_at: String::new(),
@@ -969,7 +969,7 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
 
     Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(merged))),

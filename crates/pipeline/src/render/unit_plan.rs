@@ -891,8 +891,6 @@ pub enum AdvisoryReason {
     /// The owning package is in `packages_added` with `include: true` but
     /// is not installable (LocalInstall / NoRepo / missing source_repo).
     PackageUnreachable,
-    /// No baseline was available, so we cannot prove the package is absent.
-    BaselineUnavailable,
 }
 
 /// A unit and the one command the plan writes for it.
@@ -2454,8 +2452,8 @@ enum TriggerPresence {
 /// generated unit of the name is a staged file at the path.
 ///
 /// A package that owns the config entry and may be in the image provides
-/// it: when its presence cannot be decided (no baseline), it is taken to
-/// be possible, as the presence tiers take an unproved absence. A vendor
+/// it; with no RPM section to decide its presence, it is taken to be
+/// possible, as the presence tiers take an unproved absence. A vendor
 /// trigger recorded by a state change, `Vendor` or a package-owned
 /// storage unit, is provided by its package. A full shadow,
 /// a `Shadowed` state change or a drop-in row at the path, is provided:
@@ -2475,9 +2473,7 @@ fn trigger_presence(
     let Ok(dest) = Destination::new(&path) else {
         return TriggerPresence::Provided;
     };
-    let possible = |package: &str| {
-        presence.is_none_or(|p| p.baseline_unavailable || p.possible.contains(package))
-    };
+    let possible = |package: &str| presence.is_none_or(|p| p.possible.contains(package));
     let at_dest = |p: &str| Destination::new(p).is_ok_and(|d| d == dest);
     let change = snap
         .units
@@ -2985,14 +2981,10 @@ fn lexically_under(path: &str, at: &Destination) -> bool {
 ///    installed may pull it in → Omit with `OmissionReason::NotCarried`
 ///    when every entry of the name is in `not_carried`, else
 ///    `OmissionReason::PackageExcluded`.
-/// 5. Not found anywhere, no baseline → plain, with
-///    `BaselineUnavailable`.
-/// 6. Not found anywhere, baseline available → Omit with
-///    `OmissionReason::NotInTargetImage`.
+/// 5. Not found anywhere → Omit with `OmissionReason::NotInTargetImage`.
 ///
 /// An included entry the export cannot install, with no included entry it
-/// can, adds `PackageUnreachable` (and `BaselineUnavailable` with no
-/// baseline) to whatever command is written.
+/// can, adds `PackageUnreachable` to whatever command is written.
 fn classify_service_presence(unit: &CarriedUnit, presence: &Presence<'_>) -> PresenceDecision {
     let Some(owner) = unit.owning_package() else {
         return PresenceDecision::Emit(None);
@@ -3009,29 +3001,17 @@ fn classify_service_presence(unit: &CarriedUnit, presence: &Presence<'_>) -> Pre
         && entries
             .iter()
             .any(|pkg| pkg.disposition.is_included() && !is_package_installable(pkg));
-    let advisory = unreachable.then(|| {
-        let mut reasons = vec![AdvisoryReason::PackageUnreachable];
-        if presence.baseline_unavailable {
-            reasons.push(AdvisoryReason::BaselineUnavailable);
-        }
-        (owner.to_owned(), reasons)
-    });
+    let advisory =
+        unreachable.then(|| (owner.to_owned(), vec![AdvisoryReason::PackageUnreachable]));
     if presence.possible.contains(owner) {
         return PresenceDecision::Emit(advisory);
     }
     if !entries.is_empty() {
         return PresenceDecision::Omit(excluded_reason(owner, &entries, &presence.not_carried));
     }
-    if presence.baseline_unavailable {
-        PresenceDecision::Emit(Some((
-            owner.to_owned(),
-            vec![AdvisoryReason::BaselineUnavailable],
-        )))
-    } else {
-        PresenceDecision::Omit(OmissionReason::NotInTargetImage {
-            package: owner.to_owned(),
-        })
-    }
+    PresenceDecision::Omit(OmissionReason::NotInTargetImage {
+        package: owner.to_owned(),
+    })
 }
 
 /// Why a unit whose owner has `packages_added` entries, every one excluded
@@ -3100,7 +3080,6 @@ struct Presence<'a> {
     /// and every package [`ExportInstalls::possible`] holds.
     possible: std::collections::HashSet<String>,
     not_carried: std::collections::HashSet<String>,
-    baseline_unavailable: bool,
     /// `Some` for an aggregate snapshot; see `aggregate_presence`.
     fleet: Option<FleetPresence<'a>>,
 }
@@ -3120,7 +3099,6 @@ impl<'a> Presence<'a> {
         Self {
             rpm,
             possible,
-            baseline_unavailable: rpm.baseline_package_names.is_none(),
             not_carried: not_carried_packages(snap, uploads)
                 .into_iter()
                 .map(|pkg| format!("{}.{}", pkg.name, pkg.arch))

@@ -1437,7 +1437,7 @@ mod tests {
         // excluded with no baseline at all -- otherwise the exclude op below
         // is already a no-op under the § 3.2 member-based rule and never
         // exercises the op endpoint this test is for.
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: Default::default(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -1447,7 +1447,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap.rpm = Some(RpmSection {
             packages_added: vec![
                 PackageEntry {

@@ -177,7 +177,7 @@ fn epel_host(epel_key: &str, epel_release_repo: &str) -> InspectionSnapshot {
         }],
         ..Default::default()
     });
-    snap.baseline = Some(baseline());
+    snap.baseline = baseline();
     snap
 }
 
@@ -559,7 +559,7 @@ fn excluding_one_case_variant_of_a_repo_keeps_the_other() {
                 gpg_keys: vec![key(LOWER_KEY), key(UPPER_KEY)],
                 ..Default::default()
             });
-            snap.baseline = Some(baseline());
+            snap.baseline = baseline();
             let mut session = RefineSession::new(snap);
 
             set_repo(&mut session, excluded.0, false);
@@ -618,7 +618,7 @@ fn a_lone_case_variant_still_answers_for_a_repo_toggle() {
             gpg_keys: vec![key(KEY)],
             ..Default::default()
         });
-        snap.baseline = Some(baseline());
+        snap.baseline = baseline();
         let mut session = RefineSession::new(snap);
         let included = |session: &RefineSession| {
             session

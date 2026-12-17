@@ -37,7 +37,7 @@ fn test_source_repo_proof_rust_collector_path() {
         ],
         ..Default::default()
     });
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: std::collections::HashMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
@@ -47,7 +47,7 @@ fn test_source_repo_proof_rust_collector_path() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
 
     let session = RefineSession::new(snap);
     let view = session.view();

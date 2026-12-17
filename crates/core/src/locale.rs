@@ -233,17 +233,12 @@ pub enum LocaleOutcome {
 /// it keeps the base's file: the host's could not be read, neither sets
 /// anything, or the host's settings equal the base's and are all plain
 /// locale names. A host setting that is not a plain name never counts as
-/// equal to the base's, since the base may spell it otherwise. A snapshot
-/// with no baseline writes the host's settings, since nothing says the
-/// base already has them and writing them again changes nothing, and
-/// clears nothing, since nothing says the base sets a locale.
+/// equal to the base's, since the base may spell it otherwise.
 pub fn locale_outcome(snap: &InspectionSnapshot) -> Option<LocaleOutcome> {
     let host = snap.kernel_boot.as_ref()?.locale.as_ref()?;
-    let base = snap.baseline.as_ref().map(|b| &b.locale);
+    let base = &snap.baseline.locale;
     if host.is_empty() {
-        return base
-            .filter(|base| !base.is_empty())
-            .map(|base| LocaleOutcome::Clear { base: base.clone() });
+        return (!base.is_empty()).then(|| LocaleOutcome::Clear { base: base.clone() });
     }
     let split = |plain: bool| -> LocaleSettings {
         host.iter()
@@ -252,7 +247,7 @@ pub fn locale_outcome(snap: &InspectionSnapshot) -> Option<LocaleOutcome> {
             .collect()
     };
     let (written, refused) = (split(true), split(false));
-    if refused.is_empty() && base == Some(host) {
+    if refused.is_empty() && base == host {
         return None;
     }
     Some(LocaleOutcome::Write { written, refused })
@@ -314,8 +309,8 @@ mod tests {
     }
 
     /// A snapshot whose host locale is `host` (`None`: unreadable) on a
-    /// base whose is `base` (`None`: no baseline).
-    fn snapshot(host: Option<&str>, base: Option<&str>) -> InspectionSnapshot {
+    /// base whose is `base`.
+    fn snapshot(host: Option<&str>, base: &str) -> InspectionSnapshot {
         use crate::baseline::{BaseAccounts, BaselineData};
         use crate::types::kernelboot::KernelBootSection;
         InspectionSnapshot {
@@ -323,7 +318,7 @@ mod tests {
                 locale: host.map(LocaleSettings::parse),
                 ..Default::default()
             }),
-            baseline: base.map(|base| BaselineData {
+            baseline: BaselineData {
                 image_digest: String::new(),
                 packages: Default::default(),
                 extracted_at: String::new(),
@@ -333,17 +328,17 @@ mod tests {
                 installs_weak_deps: true,
                 selinux: Default::default(),
                 locale: LocaleSettings::parse(base),
-            }),
+            },
             ..Default::default()
         }
     }
 
-    /// A name, the host's file (`None`: unreadable), the base's (`None`:
-    /// no baseline), and the outcome.
+    /// A name, the host's file (`None`: unreadable), the base's, and the
+    /// outcome.
     type Case = (
         &'static str,
         Option<&'static str>,
-        Option<&'static str>,
+        &'static str,
         Option<LocaleOutcome>,
     );
 
@@ -356,30 +351,19 @@ mod tests {
                 refused: p(refused),
             })
         };
-        let cases: [Case; 10] = [
+        let cases: [Case; 8] = [
             (
                 "differs",
                 Some("LANG=en_GB.UTF-8"),
-                Some("LANG=C.UTF-8"),
+                "LANG=C.UTF-8",
                 write("LANG=en_GB.UTF-8", ""),
             ),
-            (
-                "matches",
-                Some("LANG=C.UTF-8"),
-                Some("LANG='C.UTF-8'"),
-                None,
-            ),
-            (
-                "no baseline",
-                Some("LANG=C.UTF-8"),
-                None,
-                write("LANG=C.UTF-8", ""),
-            ),
-            ("unreadable", None, Some("LANG=C.UTF-8"), None),
+            ("matches", Some("LANG=C.UTF-8"), "LANG='C.UTF-8'", None),
+            ("unreadable", None, "LANG=C.UTF-8", None),
             (
                 "empty on a base that sets one",
                 Some(""),
-                Some("LANG=de_DE.UTF-8"),
+                "LANG=de_DE.UTF-8",
                 Some(LocaleOutcome::Clear {
                     base: p("LANG=de_DE.UTF-8"),
                 }),
@@ -387,23 +371,22 @@ mod tests {
             (
                 "empty assignment",
                 Some("LANG="),
-                Some("LANG=de_DE.UTF-8"),
+                "LANG=de_DE.UTF-8",
                 Some(LocaleOutcome::Clear {
                     base: p("LANG=de_DE.UTF-8"),
                 }),
             ),
-            ("empty on an empty base", Some(""), Some(""), None),
-            ("empty, no baseline", Some(""), None, None),
+            ("empty on an empty base", Some(""), "", None),
             (
                 "partly refused",
                 Some("LANG=en_GB.UTF-8\nLC_TIME=$(x)"),
-                Some(""),
+                "",
                 write("LANG=en_GB.UTF-8", "LC_TIME=$(x)"),
             ),
             (
                 "a refused value equal to the base's is not a match",
                 Some("LANG=en_GB\\.UTF-8"),
-                Some("LANG=en_GB\\.UTF-8"),
+                "LANG=en_GB\\.UTF-8",
                 write("", "LANG=en_GB\\.UTF-8"),
             ),
         ];

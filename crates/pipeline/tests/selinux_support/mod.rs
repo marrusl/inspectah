@@ -334,10 +334,10 @@ pub fn srv_base(
 /// `snap` on [`srv_base`] with an empty SELinux store and `SELINUX=enforcing`
 /// in its config, as a RHEL 10 base ships it.
 pub fn on_srv_base(mut snap: InspectionSnapshot) -> InspectionSnapshot {
-    snap.baseline = Some(srv_base(inspectah_core::baseline::BaseSelinux {
+    snap.baseline = srv_base(inspectah_core::baseline::BaseSelinux {
         configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
         ..Default::default()
-    }));
+    });
     snap
 }
 

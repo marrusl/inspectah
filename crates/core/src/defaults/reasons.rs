@@ -122,8 +122,6 @@ pub enum NeedsReviewCause {
     DnfUnavailable,
     /// Older than the base image's version.
     VersionDowngrade,
-    /// No base image package list to compare with.
-    NoBaseline,
 }
 
 /// Why an auto package that owns a unit enabled on the source host is not

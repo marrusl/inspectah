@@ -28,7 +28,15 @@ pub const SCHEMA_VERSION: u32 = 39;
 /// aggregate contract convergence).
 pub const HOSTNAME_OVERRIDE_SOURCE: &str = "INSPECTAH_HOSTNAME";
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// What a scan or an aggregate read, compared with a base image of the
+/// host's own major release. The base and its target are required: a
+/// snapshot is never without them ([`InspectionSnapshot::compared_with`]).
+///
+/// `Default` exists for tests only (the `test-support` feature): an empty
+/// base of [`crate::test_support::test_host_release`] and
+/// [`crate::test_support::TEST_TARGET_IMAGE`], never a value production
+/// code can reach for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InspectionSnapshot {
     pub schema_version: u32,
     #[serde(default)]
@@ -71,11 +79,10 @@ pub struct InspectionSnapshot {
     #[serde(default)]
     pub completeness: Completeness,
     /// Identity of the target image being inspected (canonical ref + resolution strategy).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_image: Option<crate::baseline::TargetImageIdentity>,
-    /// Baseline package data resolved from the target image's base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub baseline: Option<crate::baseline::BaselineData>,
+    pub target_image: crate::baseline::TargetImageIdentity,
+    /// The facts read from the target's base image, which every finding
+    /// is relative to.
+    pub baseline: crate::baseline::BaselineData,
     /// True if this snapshot intentionally retains credential material.
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub sensitive_snapshot: bool,
@@ -105,6 +112,52 @@ pub struct InspectionSnapshot {
 }
 
 impl InspectionSnapshot {
+    /// A snapshot of this schema compared with `baseline`, read from
+    /// `target_image`, that records nothing else yet.
+    pub fn compared_with(
+        target_image: crate::baseline::TargetImageIdentity,
+        baseline: crate::baseline::BaselineData,
+    ) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            meta: HashMap::new(),
+            os_release: None,
+            system_type: SystemType::default(),
+            rpm: None,
+            config: None,
+            units: None,
+            network: None,
+            storage: None,
+            scheduled_tasks: None,
+            containers: None,
+            non_rpm_software: None,
+            unmanaged_files: None,
+            kernel_boot: None,
+            selinux: None,
+            users_groups: None,
+            ownership: None,
+            preflight: PreflightResult::default(),
+            warnings: Vec::new(),
+            redactions: Vec::new(),
+            redaction_hints: Vec::new(),
+            redaction_state: None,
+            completeness: Completeness::default(),
+            target_image,
+            baseline,
+            sensitive_snapshot: false,
+            preserved_credentials: false,
+            preserved_ssh_keys: false,
+            subscription: None,
+            preserved_subscription: false,
+            redaction_skipped: false,
+            aggregate_meta: None,
+            rpm_repo_conflicts: HashMap::new(),
+        }
+    }
+
+    /// A test snapshot of this schema: [`Default`] with
+    /// [`SCHEMA_VERSION`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
@@ -247,13 +300,28 @@ impl InspectionSnapshot {
     /// been compared with a base of the host's own major release
     /// ([`SnapshotRefusal`]), as every current scan is.
     pub fn load(json: &str) -> Result<Self, SnapshotError> {
+        // The version and the two required comparison fields, read before
+        // the rest: a payload without a base or a target gets the
+        // catalog's refusal, not serde's missing-field text. `null`
+        // counts as absent.
         #[derive(Deserialize)]
-        struct VersionOnly {
+        struct Probe {
             schema_version: u32,
+            #[serde(default)]
+            baseline: Option<serde::de::IgnoredAny>,
+            #[serde(default)]
+            target_image: Option<serde::de::IgnoredAny>,
         }
-        let version = serde_json::from_str::<VersionOnly>(json)?.schema_version;
-        if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
-            return Err(SnapshotError::UnsupportedVersion(version));
+        let probe = serde_json::from_str::<Probe>(json)?;
+        if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&probe.schema_version) {
+            return Err(SnapshotError::UnsupportedVersion(probe.schema_version));
+        }
+        let missing = |kind| SnapshotError::Release(SnapshotRefusal::Refused(kind));
+        if probe.baseline.is_none() {
+            return Err(missing(SnapshotRefusalKind::SnapshotWithoutBaseline));
+        }
+        if probe.target_image.is_none() {
+            return Err(missing(SnapshotRefusalKind::SnapshotWithoutTarget));
         }
         let snap: Self = serde_json::from_str(json)?;
         crate::machine_state::validate(&snap)?;
@@ -274,26 +342,26 @@ impl InspectionSnapshot {
         Ok(serde_json::to_string_pretty(self)?)
     }
 
-    /// The load gate on what the snapshot was compared with: a base image
-    /// and its target reference, and a base of the host's own major
-    /// release, the rule the scan holds (`check_target_release`). A fleet's
-    /// `os_release` is its first host's and its `baseline` the one input's
-    /// it was taken from; validation has held every input to one major
-    /// release, so the same check is right for both.
+    /// The load gate on what the snapshot was compared with: a host
+    /// release, and a base of the host's own major release, the rule the
+    /// scan holds (`check_target_release`). The base and target are
+    /// required fields, so [`Self::load`] has refused a payload without
+    /// either before this runs. A fleet's `os_release` is its first host's
+    /// and its `baseline` the one input's it was taken from; validation
+    /// has held every input to one major release, so the same check is
+    /// right for both.
     fn check_compared_with_base(&self) -> Result<(), SnapshotRefusal> {
-        use SnapshotRefusalKind::*;
-        let refused = |kind| Err(SnapshotRefusal::Refused(kind));
-        let Some(baseline) = &self.baseline else {
-            return refused(SnapshotWithoutBaseline);
-        };
-        let Some(target) = &self.target_image else {
-            return refused(SnapshotWithoutTarget);
-        };
         let Some(source) = &self.os_release else {
-            return refused(SnapshotWithoutSourceRelease);
+            return Err(SnapshotRefusal::Refused(
+                SnapshotRefusalKind::SnapshotWithoutSourceRelease,
+            ));
         };
-        crate::baseline::check_target_release(source, &target.image_ref, &baseline.release)
-            .map_err(SnapshotRefusal::Target)
+        crate::baseline::check_target_release(
+            source,
+            &self.target_image.image_ref,
+            &self.baseline.release,
+        )
+        .map_err(SnapshotRefusal::Target)
     }
 
     /// The kernel argument rows' load checks (kernel argument rows spec
@@ -305,6 +373,22 @@ impl InspectionSnapshot {
         kernel
             .check_arguments(self.aggregate_meta.is_none())
             .map_err(|(name, rule)| SnapshotError::KernelArgument { name, rule })
+    }
+}
+
+/// Every field empty, schema version 0, compared with an empty base of
+/// [`crate::test_support::test_host_release`] read from
+/// [`crate::test_support::TEST_TARGET_IMAGE`]. Tests only.
+#[cfg(any(test, feature = "test-support"))]
+impl Default for InspectionSnapshot {
+    fn default() -> Self {
+        Self {
+            schema_version: 0,
+            ..Self::compared_with(
+                crate::test_support::test_target(),
+                crate::test_support::test_base(),
+            )
+        }
     }
 }
 
@@ -503,10 +587,10 @@ mod tests {
     #[test]
     fn test_snapshot_with_target_image_and_baseline() {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: "quay.io/fedora/fedora-bootc:41".to_string(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
 
         let mut packages = std::collections::HashMap::new();
         packages.insert(
@@ -520,7 +604,7 @@ mod tests {
             },
         );
 
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:abc123def456".to_string(),
             packages,
             extracted_at: "2026-05-16T12:00:00Z".to_string(),
@@ -530,33 +614,31 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
 
         let json = serde_json::to_string(&snap).unwrap();
         let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();
 
-        assert!(parsed.target_image.is_some());
         assert_eq!(
-            parsed.target_image.as_ref().unwrap().image_ref,
+            parsed.target_image.image_ref,
             "quay.io/fedora/fedora-bootc:41"
         );
-        assert!(parsed.baseline.is_some());
-        assert_eq!(parsed.baseline.as_ref().unwrap().packages.len(), 1);
+        assert_eq!(parsed.baseline.packages.len(), 1);
     }
 
     #[test]
     fn test_target_image_stores_normalized_ref() {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: "quay.io/fedora/fedora-bootc:41".to_string(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
 
         let json = serde_json::to_string(&snap).unwrap();
         let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();
 
         assert_eq!(
-            parsed.target_image.unwrap().image_ref,
+            parsed.target_image.image_ref,
             "quay.io/fedora/fedora-bootc:41"
         );
     }
@@ -649,11 +731,11 @@ mod tests {
     fn compared_with(base: OsRelease) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
         snap.os_release = Some(release("rhel", "Red Hat Enterprise Linux", "9.8"));
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: "registry.redhat.io/rhel9/rhel-bootc:latest".to_string(),
             strategy: ResolutionStrategy::OsRelease,
-        });
-        snap.baseline = Some(BaselineData {
+        };
+        snap.baseline = BaselineData {
             image_digest: "sha256:abc".to_string(),
             packages: Default::default(),
             extracted_at: "2026-12-16T00:00:00Z".to_string(),
@@ -663,7 +745,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap
     }
 
@@ -721,22 +803,6 @@ mod tests {
                 None,
             ),
             (
-                "no baseline",
-                rhel("9.8"),
-                |s| s.baseline = None,
-                Some(SnapshotRefusal::Refused(
-                    SnapshotRefusalKind::SnapshotWithoutBaseline,
-                )),
-            ),
-            (
-                "no target",
-                rhel("9.8"),
-                |s| s.target_image = None,
-                Some(SnapshotRefusal::Refused(
-                    SnapshotRefusalKind::SnapshotWithoutTarget,
-                )),
-            ),
-            (
                 "no host release",
                 rhel("9.8"),
                 |s| s.os_release = None,
@@ -760,6 +826,43 @@ mod tests {
                 (Ok(_), None) => {}
                 (Err(SnapshotError::Release(got)), Some(want)) => assert_eq!(got, want, "{case}"),
                 (got, want) => panic!("{case}: got {got:?}, want {want:?}"),
+            }
+        }
+    }
+
+    /// A payload with no `baseline` or no `target_image`, or either written
+    /// as `null`, gets the catalog's refusal before the rest is read, not
+    /// serde's missing-field error; one of another schema version gets the
+    /// version refusal first.
+    #[test]
+    fn a_payload_without_a_base_or_target_is_refused_before_it_parses() {
+        let snap = compared_with(rhel("9.6"));
+        let value = serde_json::to_value(&snap).unwrap();
+        let without = SnapshotRefusalKind::SnapshotWithoutBaseline;
+        let no_target = SnapshotRefusalKind::SnapshotWithoutTarget;
+        for (field, kind) in [("baseline", without), ("target_image", no_target)] {
+            for null in [false, true] {
+                let mut payload = value.clone();
+                let fields = payload.as_object_mut().unwrap();
+                if null {
+                    fields.insert(field.into(), serde_json::Value::Null);
+                } else {
+                    fields.remove(field);
+                }
+                match InspectionSnapshot::load(&payload.to_string()) {
+                    Err(SnapshotError::Release(got)) => {
+                        assert_eq!(got, SnapshotRefusal::Refused(kind), "{field}, null {null}")
+                    }
+                    other => panic!("{field}, null {null}: {other:?}"),
+                }
+                payload["schema_version"] = serde_json::json!(SCHEMA_VERSION - 1);
+                assert!(
+                    matches!(
+                        InspectionSnapshot::load(&payload.to_string()),
+                        Err(SnapshotError::UnsupportedVersion(_))
+                    ),
+                    "{field}, null {null}: the version is read first"
+                );
             }
         }
     }

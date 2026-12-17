@@ -136,7 +136,8 @@ fn collected_with(
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        baseline.as_ref(),
+        &inspectah_core::test_support::test_target(),
+        &baseline,
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -1992,10 +1993,10 @@ fn fleet_with(hosts: Vec<(&str, UnitHost)>, edit: impl FnOnce(&mut RefineSession
         // The merge takes the fleet's baseline from a host whose target
         // matches; without one a fleet proves no package absent.
         let mut snapshot = collected(host.file("/etc/hostname", &format!("{hostname}\n")));
-        snapshot.target_image = Some(TargetImageIdentity {
+        snapshot.target_image = TargetImageIdentity {
             image_ref: FLEET_TARGET_IMAGE.into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         scan_export(snapshot, &out);
         let tarball = dir.path().join(format!("{hostname}.tar.gz"));
         create_tarball(

@@ -1,148 +1,148 @@
 [
   {
-    "id": "packages",
     "display_name": "Packages",
+    "id": "packages",
     "items": [
       {
+        "detail": "baseos",
         "id": "pkg:bash:x86_64",
-        "title": "bash",
+        "searchable_text": "bash 5.2.26-3.el9 x86_64 baseos",
         "subtitle": "5.2.26-3.el9.x86_64",
-        "detail": "baseos",
-        "searchable_text": "bash 5.2.26-3.el9 x86_64 baseos"
+        "title": "bash"
       },
       {
+        "detail": "appstream",
         "id": "pkg:httpd:x86_64",
-        "title": "httpd",
+        "searchable_text": "httpd 2.4.57-11.el9_4.1 x86_64 appstream",
         "subtitle": "2.4.57-11.el9_4.1.x86_64",
-        "detail": "appstream",
-        "searchable_text": "httpd 2.4.57-11.el9_4.1 x86_64 appstream"
+        "title": "httpd"
       },
       {
-        "id": "pkg:openssl:x86_64",
-        "title": "openssl",
-        "subtitle": "1:3.0.7-28.el9_4.x86_64",
         "detail": "baseos",
-        "searchable_text": "openssl 3.0.7-28.el9_4 x86_64 baseos"
+        "id": "pkg:openssl:x86_64",
+        "searchable_text": "openssl 3.0.7-28.el9_4 x86_64 baseos",
+        "subtitle": "1:3.0.7-28.el9_4.x86_64",
+        "title": "openssl"
       },
       {
-        "id": "pkg:vim-enhanced:x86_64",
-        "title": "vim-enhanced",
-        "subtitle": "2:9.0.2153-1.el9.x86_64",
         "detail": "appstream",
-        "searchable_text": "vim-enhanced 9.0.2153-1.el9 x86_64 appstream"
+        "id": "pkg:vim-enhanced:x86_64",
+        "searchable_text": "vim-enhanced 9.0.2153-1.el9 x86_64 appstream",
+        "subtitle": "2:9.0.2153-1.el9.x86_64",
+        "title": "vim-enhanced"
       },
       {
+        "detail": null,
         "id": "pkg:custom-agent:x86_64",
-        "title": "custom-agent",
+        "searchable_text": "custom-agent 1.0.0-1.el9 x86_64",
         "subtitle": "1.0.0-1.el9.x86_64",
-        "detail": null,
-        "searchable_text": "custom-agent 1.0.0-1.el9 x86_64"
+        "title": "custom-agent"
       }
     ]
   },
   {
-    "id": "configs",
     "display_name": "Config Files",
+    "id": "configs",
     "items": [
       {
+        "detail": null,
         "id": "cfg:/etc/sysconfig/network",
-        "title": "/etc/sysconfig/network",
+        "searchable_text": "/etc/sysconfig/network initscripts modified",
         "subtitle": "modified (initscripts)",
-        "detail": null,
-        "searchable_text": "/etc/sysconfig/network initscripts modified"
+        "title": "/etc/sysconfig/network"
       },
       {
+        "detail": null,
         "id": "cfg:/etc/chrony.conf",
-        "title": "/etc/chrony.conf",
+        "searchable_text": "/etc/chrony.conf chrony modified",
         "subtitle": "modified (chrony)",
-        "detail": null,
-        "searchable_text": "/etc/chrony.conf chrony modified"
+        "title": "/etc/chrony.conf"
       },
       {
+        "detail": null,
         "id": "cfg:/etc/sysctl.d/99-custom.conf",
-        "title": "/etc/sysctl.d/99-custom.conf",
+        "searchable_text": "/etc/sysctl.d/99-custom.conf unowned sysctl",
         "subtitle": "unowned",
-        "detail": null,
-        "searchable_text": "/etc/sysctl.d/99-custom.conf unowned sysctl"
+        "title": "/etc/sysctl.d/99-custom.conf"
       }
     ]
   },
   {
-    "id": "units",
     "display_name": "Services",
+    "id": "units",
     "items": [
       {
+        "detail": null,
         "id": "svc:httpd.service",
-        "title": "httpd.service",
+        "searchable_text": "httpd.service enabled httpd",
         "subtitle": "enabled (httpd)",
-        "detail": null,
-        "searchable_text": "httpd.service enabled httpd"
+        "title": "httpd.service"
       },
       {
+        "detail": null,
         "id": "svc:custom-agent.service",
-        "title": "custom-agent.service",
+        "searchable_text": "custom-agent.service enabled",
         "subtitle": "enabled",
-        "detail": null,
-        "searchable_text": "custom-agent.service enabled"
+        "title": "custom-agent.service"
       }
     ]
   },
   {
-    "id": "version_changes",
     "display_name": "Version Changes",
+    "id": "version_changes",
     "items": [
       {
-        "id": "vc:openssl:x86_64",
-        "title": "openssl",
-        "subtitle": "3.0.6 -> 3.0.7",
         "detail": "upgrade",
-        "searchable_text": "openssl x86_64 upgrade 3.0.6 3.0.7"
+        "id": "vc:openssl:x86_64",
+        "searchable_text": "openssl x86_64 upgrade 3.0.6 3.0.7",
+        "subtitle": "3.0.6 -> 3.0.7",
+        "title": "openssl"
       }
     ]
   },
   {
-    "id": "users_groups",
     "display_name": "Users & Groups",
+    "id": "users_groups",
     "items": [
       {
-        "id": "user:testuser",
-        "title": "testuser",
-        "subtitle": "uid=1000, interactive",
         "detail": "/bin/bash",
-        "searchable_text": "testuser 1000 interactive bash wheel"
+        "id": "user:testuser",
+        "searchable_text": "testuser 1000 interactive bash wheel",
+        "subtitle": "uid=1000, interactive",
+        "title": "testuser"
       }
     ]
   },
   {
-    "id": "repos",
     "display_name": "Repositories",
+    "id": "repos",
     "items": [
       {
-        "id": "repo:rhel-9-for-x86_64-baseos-rpms",
-        "title": "rhel-9-for-x86_64-baseos-rpms",
-        "subtitle": "2 packages, verified",
         "detail": "distro",
-        "searchable_text": "rhel-9-for-x86_64-baseos-rpms baseos distro verified"
+        "id": "repo:rhel-9-for-x86_64-baseos-rpms",
+        "searchable_text": "rhel-9-for-x86_64-baseos-rpms baseos distro verified",
+        "subtitle": "2 packages, verified",
+        "title": "rhel-9-for-x86_64-baseos-rpms"
       },
       {
-        "id": "repo:rhel-9-for-x86_64-appstream-rpms",
-        "title": "rhel-9-for-x86_64-appstream-rpms",
-        "subtitle": "2 packages, verified",
         "detail": "distro",
-        "searchable_text": "rhel-9-for-x86_64-appstream-rpms appstream distro verified"
+        "id": "repo:rhel-9-for-x86_64-appstream-rpms",
+        "searchable_text": "rhel-9-for-x86_64-appstream-rpms appstream distro verified",
+        "subtitle": "2 packages, verified",
+        "title": "rhel-9-for-x86_64-appstream-rpms"
       }
     ]
   },
   {
-    "id": "containers",
     "display_name": "Containers",
-    "items": [],
-    "empty_reason": "No quadlet or flatpak definitions found"
+    "empty_reason": "No quadlet or flatpak definitions found",
+    "id": "containers",
+    "items": []
   },
   {
-    "id": "tuned",
     "display_name": "Tuned Profiles",
-    "items": [],
-    "empty_reason": "Using default tuned profile"
+    "empty_reason": "Using default tuned profile",
+    "id": "tuned",
+    "items": []
   }
 ]

@@ -3212,7 +3212,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3265,7 +3265,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3303,7 +3303,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3355,7 +3355,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3406,7 +3406,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3433,7 +3433,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3534,7 +3534,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3587,7 +3587,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3647,7 +3647,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3721,7 +3721,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3780,7 +3780,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3835,7 +3835,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3889,7 +3889,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3934,7 +3934,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -3973,7 +3973,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -4082,7 +4082,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -4125,7 +4125,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -4197,7 +4197,7 @@ mod tests {
                 source_system: &source,
                 executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
                 rpm_state: None,
-                baseline_data: None,
+                baseline_data: &inspectah_core::test_support::test_base(),
                 accounts: &inspectah_core::accounts::HostAccounts::empty(),
                 ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             };
@@ -4267,7 +4267,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -4350,7 +4350,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };

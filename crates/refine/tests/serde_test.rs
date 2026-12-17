@@ -21,7 +21,6 @@ fn test_triage_reasons_roundtrip() {
         TriageReason::PackageBaselineMatch,
         TriageReason::PackageUserAdded,
         TriageReason::PackageVersionChanged,
-        TriageReason::PackageProvenanceUnavailable,
         TriageReason::PackageNoRepoSource,
         TriageReason::ConfigDefault,
         TriageReason::ConfigBaselineMatch,

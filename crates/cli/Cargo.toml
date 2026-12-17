@@ -31,6 +31,10 @@ clap-markdown = "0.1.5"
 time = { version = "0.3", features = ["formatting"] }
 
 [dev-dependencies]
+# A test snapshot's default base and target (`InspectionSnapshot`'s
+# test-only `Default`). A dev-dependency feature, so release builds never
+# see it.
+inspectah-core = { path = "../core", features = ["test-support"] }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tokio = { version = "1", features = ["full"] }
 inspectah-refine = { path = "../refine" }

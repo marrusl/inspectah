@@ -116,7 +116,7 @@ fn happy_path() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -175,7 +175,7 @@ fn every_locale_setting_is_recorded() {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -249,7 +249,7 @@ fn lsmod_failure_returns_degraded() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -307,7 +307,7 @@ fn tuned_not_installed() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -359,7 +359,7 @@ fn cmdline_with_password() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -409,7 +409,7 @@ fn empty_system() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -461,7 +461,7 @@ fn kernelboot_snapshot() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -518,7 +518,7 @@ fn tuned_detected_profile_auto_includes() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -570,7 +570,7 @@ fn tuned_no_profile_does_not_include() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -620,7 +620,7 @@ fn inspect(exec: &MockExecutor) -> Result<InspectorOutput, InspectorError> {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };

@@ -1132,7 +1132,7 @@ mod tests {
                 version_changes: Vec::new(),
                 ..Default::default()
             }),
-            baseline: Some(BaselineData {
+            baseline: BaselineData {
                 image_digest: "sha256:test".to_string(),
                 packages: HashMap::new(),
                 extracted_at: "2024-01-01T00:00:00Z".to_string(),
@@ -1142,7 +1142,7 @@ mod tests {
                 installs_weak_deps: true,
                 locale: Default::default(),
                 selinux: Default::default(),
-            }),
+            },
             ..Default::default()
         };
 
@@ -1188,7 +1188,7 @@ mod tests {
                 ],
                 ..Default::default()
             }),
-            baseline: Some(BaselineData {
+            baseline: BaselineData {
                 image_digest: "sha256:test".to_string(),
                 packages: HashMap::new(),
                 extracted_at: "2024-01-01T00:00:00Z".to_string(),
@@ -1198,7 +1198,7 @@ mod tests {
                 installs_weak_deps: true,
                 locale: Default::default(),
                 selinux: Default::default(),
-            }),
+            },
             ..Default::default()
         };
 

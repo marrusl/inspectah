@@ -133,7 +133,7 @@ fn test_containers_inspector_happy_path() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -226,7 +226,7 @@ fn test_containers_inspector_empty_system() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -301,7 +301,7 @@ fn test_containers_inspector_degraded_podman() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -335,7 +335,7 @@ fn test_containers_inspector_json_roundtrip() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };

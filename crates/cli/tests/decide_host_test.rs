@@ -580,7 +580,7 @@ fn needs_review_causes() {
                 ..Default::default()
             }],
         )),
-        baseline: Some(baseline),
+        baseline,
         ..Default::default()
     };
     inspectah_pipeline::defaults::decide_host(&mut with_baseline);
@@ -595,21 +595,6 @@ fn needs_review_causes() {
             "{name}"
         );
     }
-
-    let mut without_baseline = InspectionSnapshot {
-        rpm: Some(rpm(
-            vec![pkg("httpd", PackageState::Added, "appstream")],
-            vec![],
-        )),
-        ..Default::default()
-    };
-    inspectah_pipeline::defaults::decide_host(&mut without_baseline);
-    assert_eq!(
-        package(&without_baseline, "httpd"),
-        &excluded(DefaultReason::NeedsReview {
-            cause: NeedsReviewCause::NoBaseline
-        })
-    );
 }
 
 /// A language environment below high confidence is excluded; one at high

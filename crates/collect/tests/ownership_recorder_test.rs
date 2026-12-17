@@ -101,7 +101,7 @@ fn record(
         source_system: &source,
         executor: &screened,
         rpm_state: Some(rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &accounts,
         ownership: &ownership,
     };

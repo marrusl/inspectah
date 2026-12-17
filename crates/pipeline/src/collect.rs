@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use inspectah_core::accounts::HostAccounts;
-use inspectah_core::baseline::BaselineData;
+use inspectah_core::baseline::{BaselineData, TargetImageIdentity};
 use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::pipeline::{Collected, Pipeline};
@@ -54,14 +54,15 @@ pub fn collect(
     source: &SourceSystem,
     executor: &ScreenedExecutor<'_>,
     inspectors: &[Box<dyn Inspector>],
-    baseline: Option<&BaselineData>,
+    target: &TargetImageIdentity,
+    baseline: &BaselineData,
     progress: &dyn ProgressSink,
     cancelled: &AtomicBool,
 ) -> Pipeline<Collected> {
     let accounts = inspectah_collect::accounts::index_host_accounts(executor);
     let ownership = OwnershipRecorder::new();
     let mut pipeline = collect_shared(
-        source, executor, inspectors, baseline, progress, cancelled, &accounts, &ownership,
+        source, executor, inspectors, target, baseline, progress, cancelled, &accounts, &ownership,
     );
     finish_ownership(&mut pipeline.state.snapshot, executor, &accounts, ownership);
     pipeline
@@ -77,13 +78,14 @@ pub fn collect_shared(
     source: &SourceSystem,
     executor: &ScreenedExecutor<'_>,
     inspectors: &[Box<dyn Inspector>],
-    baseline: Option<&BaselineData>,
+    target: &TargetImageIdentity,
+    baseline: &BaselineData,
     progress: &dyn ProgressSink,
     cancelled: &AtomicBool,
     accounts: &HostAccounts<'_>,
     ownership: &OwnershipRecorder,
 ) -> Pipeline<Collected> {
-    let mut snapshot = InspectionSnapshot::new();
+    let mut snapshot = InspectionSnapshot::compared_with(target.clone(), baseline.clone());
     let mut failed: Vec<InspectorId> = Vec::new();
     let mut degraded: Vec<InspectorId> = Vec::new();
 
@@ -396,9 +398,9 @@ fn fill_ownership_accounts(
     });
 
     // Step 2b: each system account of the host the base image lacks, so
-    // the render can declare one nothing creates. Without base facts nothing says which the base
-    // has, so none is added.
-    if let (Some(base), Some(ug)) = (&snapshot.baseline, &snapshot.users_groups) {
+    // the render can declare one nothing creates.
+    if let Some(ug) = &snapshot.users_groups {
+        let base = &snapshot.baseline;
         for user in &ug.system_users {
             if user.uid != 0 && !base.accounts.users.contains_key(&user.name) {
                 named.users.insert(user.name.clone());
@@ -1052,7 +1054,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1113,7 +1116,8 @@ mod tests {
             &source,
             &ScreenedExecutor::new(&guard),
             &every_scan_inspector(),
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1168,7 +1172,8 @@ mod tests {
             &source,
             &ScreenedExecutor::new(&guard),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1196,7 +1201,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1226,7 +1232,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1251,7 +1258,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1300,7 +1308,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1496,7 +1505,8 @@ mod tests {
                 &source,
                 &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
                 &[],
-                None,
+                &inspectah_core::test_support::test_target(),
+                &inspectah_core::test_support::test_base(),
                 &NullProgress,
                 &AtomicBool::new(false),
             );
@@ -1530,7 +1540,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1554,7 +1565,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1587,7 +1599,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1625,7 +1638,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1653,7 +1667,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1740,7 +1755,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1800,7 +1816,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &[],
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -1888,7 +1905,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         )
@@ -1947,7 +1965,8 @@ mod tests {
             &source,
             &screened,
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
             &accounts,
@@ -2038,7 +2057,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         )
@@ -2139,7 +2159,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -2171,7 +2192,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -2286,7 +2308,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -2328,7 +2351,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -2357,7 +2381,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -2482,7 +2507,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -2610,7 +2636,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -2736,7 +2763,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
         );
@@ -2828,7 +2856,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &progress,
             &AtomicBool::new(false),
         );
@@ -2865,7 +2894,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &progress,
             &AtomicBool::new(false),
         );
@@ -2896,7 +2926,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &progress,
             &AtomicBool::new(false),
         );
@@ -2970,7 +3001,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &progress,
             &cancelled,
         );
@@ -3018,7 +3050,8 @@ mod tests {
             &source,
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             &inspectors,
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &progress,
             &cancelled,
         );
@@ -3895,7 +3928,8 @@ d /run/refused 0750 machine$ - -
             &source,
             &screened,
             &[],
-            None,
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
             &NullProgress,
             &AtomicBool::new(false),
             &accounts,

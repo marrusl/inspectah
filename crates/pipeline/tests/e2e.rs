@@ -116,7 +116,8 @@ fn run_full_pipeline_from_mock(
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&mock),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -219,6 +220,10 @@ fn test_full_pipeline_produces_valid_tarball() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
+        (
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
+        ),
         &output_dir.path().join("artifacts"),
         "testhost",
     )
@@ -304,7 +309,8 @@ fn test_rpm_section_self_roundtrip() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -379,9 +385,7 @@ fn test_exported_snapshot_carries_trust_state() {
 /// and was excluded and listed as not carried instead of keeping its
 /// repo-less handling. `rhc` is the control: an ordinary auto package
 /// nothing needs, so the class is computed and the check is not vacuous.
-/// The pipeline runs with no baseline, so `httpd` is excluded for review
-/// (`needs_review { no_baseline }`) and `httpd-core`, which only it pulls
-/// in, is listed too.
+/// `httpd` is carried, so `httpd-core`, which it pulls in, is not listed.
 #[test]
 fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
     use inspectah_pipeline::render::not_carried::not_carried_packages;
@@ -445,6 +449,10 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
         &build_source(),
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &[Box::new(RpmInspector::new()) as Box<dyn Inspector>],
+        (
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
+        ),
         &output_dir.path().join("artifacts"),
         "testhost",
     )
@@ -456,8 +464,8 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
         .collect();
     assert_eq!(
         listed,
-        ["httpd-core", "rhc"],
-        "the unneeded package and the excluded leaf's dependency, not the repo-less one"
+        ["rhc"],
+        "the unneeded package, not the repo-less one"
     );
 
     let agent = snapshot
@@ -491,11 +499,11 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
         .skip_while(|l| !l.starts_with("# Not carried:"))
         .take_while(|l| !l.is_empty())
         .collect();
-    // Neither owns an enabled unit or has changed files, so the block
-    // counts them.
+    // It owns no enabled unit and has no changed files, so the block
+    // counts it.
     assert_eq!(
         block[1..],
-        ["#   2 packages with no enabled unit and no changed files, listed in audit-report.md"],
+        ["#   1 package with no enabled unit and no changed files, listed in audit-report.md"],
         "{containerfile}"
     );
 }
@@ -652,6 +660,10 @@ fn pipeline_with_lookup_failing_as(
         &build_source(),
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &[Box::new(RpmInspector::new()) as Box<dyn Inspector>],
+        (
+            &inspectah_core::test_support::test_target(),
+            &inspectah_core::test_support::test_base(),
+        ),
         &output_dir.path().join("artifacts"),
         "testhost",
     )
@@ -826,7 +838,8 @@ fn the_repoless_pass_skips_its_queries_without_the_refresh_warning() {
         &build_source(),
         &screened,
         &[Box::new(RpmInspector::new()) as Box<dyn Inspector>],
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );

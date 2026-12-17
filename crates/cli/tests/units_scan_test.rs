@@ -8663,10 +8663,10 @@ fn t23_an_upholds_link_is_advised_and_never_carried() {
         "registry.redhat.io/rhel10/rhel-bootc:10.2",
     ] {
         let mut snap = snap.clone();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: image_ref.into(),
             strategy: ResolutionStrategy::CliOverride,
-        });
+        };
         for (route, tree) in both_exports(&snap) {
             let containerfile = containerfile_in(&tree);
             let route = format!("{image_ref} {route}");

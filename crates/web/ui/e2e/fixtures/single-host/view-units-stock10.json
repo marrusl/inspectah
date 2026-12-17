@@ -2,9 +2,16 @@
   "autosave": {
     "state": "none"
   },
-  "baseline_summary": null,
+  "baseline_summary": {
+    "baseline_count": 0,
+    "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "image_ref": "registry.redhat.io/rhel9/rhel-bootc:latest",
+    "review_count": 0,
+    "strategy": "os-release",
+    "user_added_count": 0
+  },
   "config_files": [],
-  "containerfile_preview": "# FROM line omitted: target image could not be determined. Use --base-image to specify.\n# Not checked against a base image: the scan could not read one.\n\n# === Systemd Unit State ===\nRUN systemctl set-default -- multi-user.target\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:latest\n# Checked against RHEL 9.6 (digest sha256:000000000000). latest moves to each\n# new RHEL 9 minor release. verify-base.sh, after the packages, stops the\n# build if the base no longer has what this file relies on, and notes a\n# different release.\n\n# === Base Image Check ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Systemd Unit State ===\nRUN systemctl set-default -- multi-user.target\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "declined_generated": [],
   "default_target": {
     "advisories": [],

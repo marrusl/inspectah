@@ -678,8 +678,8 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
         Err(BaselineStop::Failed(e)) => return Err(e),
     };
     let source = prepared.source;
-    let target_image = Some(prepared.target_image);
-    let baseline_data = Some(prepared.baseline);
+    let target_image = prepared.target_image;
+    let baseline_data = prepared.baseline;
     let baseline_warnings = prepared.warnings;
 
     // Step 4: Collect — run all inspectors
@@ -741,7 +741,8 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
         &source,
         &executor,
         &inspectors,
-        baseline_data.as_ref(),
+        &target_image,
+        &baseline_data,
         &progress,
         &cancelled,
         &accounts,
@@ -793,9 +794,6 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     // Step 6: Redact
     let mut snapshot = validated.state.snapshot;
 
-    // Set Phase 6 fields on snapshot
-    snapshot.target_image = target_image;
-    snapshot.baseline = baseline_data;
     snapshot.warnings.extend(baseline_warnings);
     snapshot.warnings.extend(rpmdb.warning());
     // Set sensitivity metadata from CLI flags
@@ -1195,11 +1193,10 @@ fn read_bootc_status_ref(executor: &dyn Executor) -> Option<String> {
 
 /// Build a `VersionChangeSummary` from the snapshot's RPM version change data.
 ///
-/// Returns `None` when baseline is absent or RPM comparison data is unavailable.
+/// Returns `None` when RPM comparison data is unavailable.
 fn build_version_change_summary(
     snapshot: &inspectah_core::snapshot::InspectionSnapshot,
 ) -> Option<VersionChangeSummary> {
-    snapshot.baseline.as_ref()?;
     let vcs = baseline_fmt::version_changes_for_display(snapshot)?;
     if vcs.is_empty() {
         return None;
@@ -2384,7 +2381,7 @@ VARIANT_ID="workstation"
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };

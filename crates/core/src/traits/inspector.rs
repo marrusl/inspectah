@@ -30,7 +30,8 @@ pub struct InspectionContext<'a> {
     /// executor an inspector sees ([`crate::machine_state::ScreenedExecutor`]).
     pub executor: &'a crate::machine_state::ScreenedExecutor<'a>,
     pub rpm_state: Option<&'a RpmState>,
-    pub baseline_data: Option<&'a BaselineData>,
+    /// The target's base image, read before any inspector runs.
+    pub baseline_data: &'a BaselineData,
     /// The scan's account index, built once before the first inspector
     /// runs: names for the owner and group ids a path records.
     pub accounts: &'a HostAccounts<'a>,

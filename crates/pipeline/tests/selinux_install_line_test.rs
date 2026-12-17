@@ -71,8 +71,6 @@ enum Base {
     Has,
     /// RHEL 9.8: the base does not.
     Lacks,
-    /// No baseline was read.
-    Unknown,
 }
 
 /// What the table expects of the package.
@@ -118,9 +116,8 @@ fn host(case: &Case) -> InspectionSnapshot {
         });
     }
     snap.baseline = match case.base {
-        Base::Has => Some(baseline("10.2", &["bash", SEMANAGE_PACKAGE])),
-        Base::Lacks => Some(baseline("9.8", &["bash"])),
-        Base::Unknown => None,
+        Base::Has => baseline("10.2", &["bash", SEMANAGE_PACKAGE]),
+        Base::Lacks => baseline("9.8", &["bash"]),
     };
     snap
 }
@@ -157,14 +154,6 @@ fn semanage_install_line() {
         Case {
             name: "base lacks it (RHEL 9.8)",
             base: Base::Lacks,
-            needs_semanage: true,
-            host_packages: true,
-            rpm_section: true,
-            expect: Expect::OnMainLine,
-        },
-        Case {
-            name: "base unknown",
-            base: Base::Unknown,
             needs_semanage: true,
             host_packages: true,
             rpm_section: true,

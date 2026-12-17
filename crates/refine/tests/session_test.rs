@@ -17,7 +17,7 @@ use crate::helpers::*;
 
 fn test_snapshot() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -550,7 +550,7 @@ fn test_non_leaf_tier2_excluded_from_view() {
     // Non-leaf Site packages are hidden from the view because dnf resolves
     // them automatically.
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -588,7 +588,7 @@ fn test_non_leaf_tier2_excluded_from_view() {
 #[test]
 fn test_non_leaf_needs_review_stays_visible_and_counted_with_leaf_data() {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -634,7 +634,7 @@ fn test_non_leaf_needs_review_stays_visible_and_counted_with_leaf_data() {
 #[test]
 fn test_user_included_non_leaf_package_stays_visible_under_leaf_filter() {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -724,7 +724,7 @@ fn test_leaf_data_unavailable_shows_all_packages_in_view() {
 #[test]
 fn test_multiarch_leaf_truth_does_not_leak_across_arches_in_view_stats() {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -766,7 +766,7 @@ fn test_multiarch_leaf_truth_does_not_leak_across_arches_in_view_stats() {
 #[test]
 fn test_aggregate_snapshot_skips_leaf_only_filter() {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.aggregate_meta = Some(AggregateSnapshotMeta {
         label: "test-aggregate".into(),
         host_count: 5,
@@ -846,7 +846,7 @@ fn test_session_opens_with_the_scan_defaults() {
             epoch: None,
         },
     );
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: baseline_pkgs,
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -856,7 +856,7 @@ fn test_session_opens_with_the_scan_defaults() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "glibc".into(),
@@ -886,7 +886,7 @@ fn test_session_opens_with_the_scan_defaults() {
 #[test]
 fn test_session_preview_export_parity() {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "httpd".into(),
@@ -1328,7 +1328,7 @@ fn test_exclude_repo_case_insensitive() {
     // baseline at all -- otherwise the exclude op below would already be a
     // no-op under the § 3.2 member-based rule and never exercise the
     // case-insensitive match this test is for.
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "httpd".into(),
@@ -1380,7 +1380,7 @@ fn test_include_repo_case_insensitive() {
     // See the baseline comment in `test_exclude_repo_case_insensitive`: without
     // it, nginx normalizes to excluded at construction and the exclude op
     // below is already a no-op under the § 3.2 member-based rule.
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "nginx".into(),
@@ -1443,7 +1443,7 @@ fn test_include_repo_case_insensitive() {
 /// never enters the effective set.
 fn container_management_session() -> RefineSession {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -1501,7 +1501,7 @@ fn container_management_session() -> RefineSession {
 /// effective set (present, actionable, not locked) is empty.
 fn all_locked_group_session() -> RefineSession {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -1722,7 +1722,7 @@ fn a_group_whose_present_members_are_all_locked_is_inert() {
 /// op below would already be a no-op before the test gets to exercise one.
 fn verified_repo_session() -> RefineSession {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -1992,7 +1992,7 @@ fn a_repo_op_with_no_rpm_section_has_nothing_to_decide() {
 #[test]
 fn excluding_the_serving_repo_annotates_the_package_in_the_projection() {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -2087,7 +2087,7 @@ fn shadowed_drop_in_snapshot() -> InspectionSnapshot {
     use inspectah_core::types::units::{SystemdDropIn, UnitSection};
 
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.units = Some(UnitSection {
         drop_ins: vec![SystemdDropIn {
             unit: "httpd.service".into(),
@@ -2163,7 +2163,7 @@ fn full_shadow_snapshot() -> InspectionSnapshot {
     let name = |unit: &str| UnitName::try_from(unit.to_string()).unwrap();
 
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.units = Some(UnitSection {
         state_changes: vec![
             UnitStateChange::new(
@@ -2510,7 +2510,7 @@ fn cascade_snapshot() -> InspectionSnapshot {
     };
 
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.units = Some(UnitSection {
         state_changes: vec![change(CASCADE_UNIT), change(OTHER_UNIT)],
         inventory: vec![],
@@ -3059,7 +3059,7 @@ mod unit_rows {
             }],
             ..Default::default()
         });
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:c31402d782de91c78d59f7fb838d7bfed8919aa50dd5e9491f6ce0fddba77870"
                 .into(),
             packages: Default::default(),
@@ -3081,7 +3081,7 @@ mod unit_rows {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let mut session = RefineSession::new(snap);
         let listed: Vec<(String, WithheldView)> = session
             .decisions()
@@ -3569,7 +3569,7 @@ mod operator_writes {
     /// reason: excluded where the op includes, included where it excludes.
     fn snapshot() -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
-        snap.baseline = Some(super::empty_baseline());
+        snap.baseline = super::empty_baseline();
         snap.rpm = Some(RpmSection {
             packages_added: vec![PackageEntry {
                 name: "podman".into(),
@@ -4829,7 +4829,7 @@ fn not_needed(include: bool, edited: bool) -> Disposition {
 /// repo's file is included, so the repo is on.
 fn warn_repo_snapshot(repo_kept: bool, warn: Disposition) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     let pkg = |name: &str, disposition: Disposition| PackageEntry {
         name: name.into(),
         arch: "x86_64".into(),

@@ -399,7 +399,7 @@ fn baseline_without_selinux_refused() {
     let full = current_baseline();
     let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&full.to_string()))
         .expect("the full baseline loads");
-    let selinux = &loaded.baseline.as_ref().expect("baseline").selinux;
+    let selinux = &loaded.baseline.selinux;
     assert_eq!(selinux.configured, Some(SelinuxMode::Enforcing));
     assert_eq!(selinux.modules["myapp"], BaseModule::Disabled);
     assert!(matches!(
@@ -430,7 +430,7 @@ fn baseline_without_a_base_fact_refused() {
     let full = current_baseline();
     let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&full.to_string()))
         .expect("the full baseline loads");
-    let baseline = loaded.baseline.as_ref().expect("baseline");
+    let baseline = &loaded.baseline;
     assert_eq!(baseline.release_label(), "RHEL 10.2");
     assert!(baseline.installs_weak_deps);
     let again = InspectionSnapshot::load(&serde_json::to_string(&loaded).unwrap()).unwrap();
@@ -1650,7 +1650,8 @@ fn kernel_argument_load_checks() {
             InspectionSnapshot::load(&crate::own_base::own_base_json(&payload)).expect_err(what),
             "load",
         );
-        let parsed: InspectionSnapshot = serde_json::from_str(&payload).expect(what);
+        let parsed: InspectionSnapshot =
+            serde_json::from_str(&crate::own_base::own_base_json(&payload)).expect(what);
         check(
             parsed.to_validated_json().expect_err(what),
             "to_validated_json",
@@ -1679,4 +1680,23 @@ fn kernel_argument_load_checks() {
         InspectionSnapshot::load(&crate::own_base::own_base_json(&payload))
             .unwrap_or_else(|e| panic!("{payload}: {e}"));
     }
+}
+
+/// A valid snapshot's wire form does not change now that the base and
+/// target are required fields: the gate B fixture, written with both,
+/// loads with its `baseline` and `target_image` exactly as written, and
+/// what it serializes to loads and serializes to the same JSON again.
+/// The fixture predates some defaulted fields elsewhere, so the whole
+/// document is compared after one load, not against the file.
+#[test]
+fn a_valid_snapshot_round_trips_unchanged() {
+    const GATE_B: &str = include_str!("../../../testdata/fixtures/gate-b/rhel10-single.json");
+    let written: serde_json::Value = serde_json::from_str(GATE_B).unwrap();
+    let loaded = InspectionSnapshot::load(GATE_B).expect("the fixture loads");
+    let once = serde_json::to_value(&loaded).unwrap();
+    for field in ["baseline", "target_image"] {
+        assert_eq!(once[field], written[field], "{field}");
+    }
+    let reloaded = InspectionSnapshot::load(&once.to_string()).expect("the output loads");
+    assert_eq!(serde_json::to_value(&reloaded).unwrap(), once);
 }

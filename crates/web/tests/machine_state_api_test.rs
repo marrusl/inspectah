@@ -268,10 +268,10 @@ fn nvme_snap(target: &str) -> InspectionSnapshot {
             .file(HOSTNQN, "nqn.2014-08.org.nvmexpress:uuid:api\n"),
         inspectors(),
     );
-    snap.target_image = Some(inspectah_core::baseline::TargetImageIdentity {
+    snap.target_image = inspectah_core::baseline::TargetImageIdentity {
         image_ref: target.into(),
         strategy: inspectah_core::baseline::ResolutionStrategy::CliOverride,
-    });
+    };
     snap
 }
 

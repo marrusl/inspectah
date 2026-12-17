@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use inspectah_collect::inspectors::rpm::repoless::scan_dnf_cache_for_repoless;
+use inspectah_core::baseline::{BaselineData, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::Inspector;
@@ -68,13 +69,15 @@ pub fn finish_scan(snapshot: &mut InspectionSnapshot, executor: &dyn Executor) {
     snapshot.warnings.extend(hidden);
 }
 
-/// Run the full pipeline: collect -> validate -> redact -> render -> tarball.
+/// Run the full pipeline: collect -> validate -> redact -> render -> tarball,
+/// compared with `baseline`, read from `target`.
 ///
 /// Returns the final snapshot (post-redaction) and the path to the tarball.
 pub fn run_pipeline(
     source: &SourceSystem,
     executor: &inspectah_core::machine_state::ScreenedExecutor<'_>,
     inspectors: &[Box<dyn Inspector>],
+    (target, baseline): (&TargetImageIdentity, &BaselineData),
     output_dir: &Path,
     hostname: &str,
 ) -> Result<(InspectionSnapshot, std::path::PathBuf), PipelineError> {
@@ -83,7 +86,8 @@ pub fn run_pipeline(
         source,
         executor,
         inspectors,
-        None,
+        target,
+        baseline,
         &NullProgress,
         &AtomicBool::new(false),
     );

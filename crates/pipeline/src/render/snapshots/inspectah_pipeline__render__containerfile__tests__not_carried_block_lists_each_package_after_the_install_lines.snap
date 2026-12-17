@@ -2,10 +2,14 @@
 source: crates/pipeline/src/render/containerfile.rs
 expression: output
 ---
-# FROM line omitted: target image could not be determined. Use --base-image to specify.
-# Not checked against a base image: the scan could not read one.
+FROM registry.redhat.io/rhel9/rhel-bootc:latest
+# Checked against RHEL 9.6 (digest sha256:000000000000). latest moves to each
+# new RHEL 9 minor release. verify-base.sh, after the packages, stops the
+# build if the base no longer has what this file relies on, and notes a
+# different release.
 
 # === Packages (1) ===
+COPY verify-base.sh /tmp/verify-base.sh
 RUN dnf install -y \
     httpd \
     && dnf clean all \
@@ -14,7 +18,8 @@ RUN dnf install -y \
         /var/lib/dnf/history* \
         /var/log/dnf* \
         /var/log/hawkey.log \
-        /var/log/rhsm
+        /var/log/rhsm \
+    && bash /tmp/verify-base.sh && rm /tmp/verify-base.sh
 
 # Not carried: not user-installed on the source host, and nothing this image installs needs it (5)
 #   cronie (crond-backup.timer, crond.service were enabled)

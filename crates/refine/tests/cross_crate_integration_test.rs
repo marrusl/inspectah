@@ -24,10 +24,10 @@ use inspectah_refine::types::{ItemId, RefinementOp};
 
 fn snapshot_with_full_baseline() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.6".to_string(),
         strategy: ResolutionStrategy::OsRelease,
-    });
+    };
 
     let mut packages = HashMap::new();
     packages.insert(
@@ -51,7 +51,7 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
         },
     );
 
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:deadbeef1234".to_string(),
         packages,
         extracted_at: "2026-05-17T00:00:00Z".to_string(),
@@ -61,7 +61,7 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.rpm = Some(RpmSection {
         baseline_package_names: Some(vec!["bash".into(), "systemd".into()]),
         packages_added: vec![
@@ -101,14 +101,12 @@ fn snapshot_roundtrip_with_nevra_baseline() {
     let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();
 
     // target_image intact
-    assert!(parsed.target_image.is_some());
-    let ti = parsed.target_image.as_ref().unwrap();
+    let ti = &parsed.target_image;
     assert_eq!(ti.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
     assert_eq!(ti.strategy, ResolutionStrategy::OsRelease);
 
     // baseline packages HashMap intact
-    assert!(parsed.baseline.is_some());
-    let bl = parsed.baseline.as_ref().unwrap();
+    let bl = &parsed.baseline;
     assert_eq!(bl.packages.len(), 2);
 
     let bash = &bl.packages["bash"];
@@ -128,17 +126,16 @@ fn snapshot_roundtrip_with_nevra_baseline() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 2: Degraded FROM persistence — target_image present
+// Step 2: FROM persistence: the target survives a round trip
 // ---------------------------------------------------------------------------
 
 #[test]
-fn degraded_target_image_present_cross_crate() {
+fn target_image_round_trip_cross_crate() {
     let mut snap = InspectionSnapshot::new();
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: "quay.io/fedora/fedora-bootc:41".to_string(),
         strategy: ResolutionStrategy::OsRelease,
-    });
-    snap.baseline = None;
+    };
 
     // Round-trip
     let json = serde_json::to_string(&snap).unwrap();
@@ -146,32 +143,7 @@ fn degraded_target_image_present_cross_crate() {
 
     // Cross-crate call: pipeline's base_image_from_snapshot
     let base = base_image_from_snapshot(&parsed);
-    assert!(
-        base.is_some(),
-        "degraded with target_image must return Some"
-    );
-    assert_eq!(base.unwrap(), "quay.io/fedora/fedora-bootc:41");
-}
-
-// ---------------------------------------------------------------------------
-// Step 3: Degraded FROM persistence — target_image null
-// ---------------------------------------------------------------------------
-
-#[test]
-fn degraded_target_image_null_cross_crate() {
-    let mut snap = InspectionSnapshot::new();
-    snap.target_image = None;
-    snap.baseline = None;
-
-    let json = serde_json::to_string(&snap).unwrap();
-    let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();
-
-    // Cross-crate call: pipeline's base_image_from_snapshot
-    let base = base_image_from_snapshot(&parsed);
-    assert!(
-        base.is_none(),
-        "degraded without target_image must return None"
-    );
+    assert_eq!(base, "quay.io/fedora/fedora-bootc:41");
 }
 
 // ---------------------------------------------------------------------------
@@ -344,11 +316,7 @@ fn baseline_summary_count_stability() {
 
     // Get initial summary
     let summary1 = session.baseline_summary();
-    assert!(
-        summary1.is_some(),
-        "baseline_summary must return Some when baseline is present"
-    );
-    let s1 = summary1.unwrap();
+    let s1 = summary1;
 
     // Apply an exclude operation on httpd
     let op = RefinementOp::SetInclude {
@@ -363,8 +331,7 @@ fn baseline_summary_count_stability() {
 
     // Get summary after exclude
     let summary2 = session.baseline_summary();
-    assert!(summary2.is_some());
-    let s2 = summary2.unwrap();
+    let s2 = summary2;
 
     // Counts must be identical — they reflect classification, not triage state
     assert_eq!(

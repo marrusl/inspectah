@@ -89,10 +89,10 @@ fn an_auto_picked_target_scanned_with_base_image_reads_provisional() {
 
     let scanned = |name: &str, image_ref: &str, strategy: ResolutionStrategy| {
         let mut snapshot = host(name);
-        snapshot.target_image = Some(TargetImageIdentity {
+        snapshot.target_image = TargetImageIdentity {
             image_ref: image_ref.into(),
             strategy,
-        });
+        };
         snapshot
     };
     let chosen = "registry.example.com/web/rhel-bootc:9.4";
@@ -107,7 +107,7 @@ fn an_auto_picked_target_scanned_with_base_image_reads_provisional() {
     ];
     let (facts, _) = merge_snapshots(hosts, Some("web-tier"), None).expect("the hosts merge");
     let fleet = decide_fleet(facts);
-    let target = fleet.target_image.as_ref().expect("the fleet's target");
+    let target = &fleet.target_image;
     assert_eq!(target.image_ref, chosen);
     assert_eq!(target.strategy, ResolutionStrategy::CliOverride);
     assert!(

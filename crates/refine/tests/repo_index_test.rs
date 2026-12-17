@@ -365,24 +365,17 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
         RepoProvenance::Incomplete
     );
 
-    // Incomplete -> Ok. `include: true`, not `false`: with no baseline on
-    // this snapshot every package is Investigate, which the scan's defaults
-    // exclude (`needs_review { no_baseline }`), so package "a" (and the
-    // other two) already start excluded. Before Task 7's member-based no-op
-    // rule (§ 3.2, position 29) that didn't matter -- the old rule read only
-    // repo-exclusion history, which is empty here, and accepted either
-    // direction. The new rule reads the real per-package state, so
-    // `include: false` is now a genuine no-op (refused) and would no longer
-    // exercise what this test is for: confirming `validate_target` accepts
-    // Incomplete provenance. `include: true` is a real change to "a"'s one
-    // effective member and reaches that check.
+    // Incomplete -> Ok. On the base every package starts included, so
+    // `include: false` is a real change to "a"'s one effective member and
+    // reaches `validate_target`'s provenance check; `include: true` would
+    // be refused as a no-op before it.
     assert!(
         session
             .apply(RefinementOp::SetInclude {
                 item_id: ItemId::Repo {
                     path: "incomplete-repo".into(),
                 },
-                include: true,
+                include: false,
                 acknowledged: false,
             })
             .is_ok(),
@@ -605,10 +598,20 @@ fn a_duplicate_repo_id_takes_dnfs_definition_in_either_file_order() {
                 ["/etc/yum.repos.d/a.repo", "/etc/yum.repos.d/b.repo"],
                 "{what}, {order}: both files stay in the inventory"
             );
-            // `include: true`: with no baseline the package starts
-            // excluded, so including the repo is a real change and reaches
-            // the provenance gate.
+            // The package starts included, so it is excluded first: then
+            // including the repo is a real change and reaches the
+            // provenance gate.
             let mut session = RefineSession::new(scanned(snap));
+            session
+                .apply(RefinementOp::SetInclude {
+                    item_id: ItemId::Package {
+                        name: "tool".into(),
+                        arch: "x86_64".into(),
+                    },
+                    include: false,
+                    acknowledged: false,
+                })
+                .expect("the package is excluded");
             let toggled = session.apply(RefinementOp::SetInclude {
                 item_id: ItemId::Repo { path: "r".into() },
                 include: true,

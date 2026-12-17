@@ -1235,35 +1235,21 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .to_string();
 
     // Baseline ref from target_image identity (not BaselineData)
-    let baseline_ref = snap
-        .target_image
-        .as_ref()
-        .map(|t| t.image_ref.clone())
-        .unwrap_or_default();
+    let baseline_ref = snap.target_image.image_ref.clone();
 
     // Baseline details for the baseline info panel
-    let baseline_digest = snap
-        .baseline
-        .as_ref()
-        .map(|b| b.image_digest.clone())
-        .unwrap_or_default();
+    let baseline_digest = snap.baseline.image_digest.clone();
 
-    let baseline_strategy = snap
-        .target_image
-        .as_ref()
-        .map(|t| {
-            match t.strategy {
-                inspectah_core::baseline::ResolutionStrategy::CliOverride => "CLI override",
-                inspectah_core::baseline::ResolutionStrategy::UniversalBlue => "Universal Blue",
-                inspectah_core::baseline::ResolutionStrategy::BootcStatus => "bootc status",
-                inspectah_core::baseline::ResolutionStrategy::FedoraAtomicDesktop => {
-                    "Fedora Atomic Desktop"
-                }
-                inspectah_core::baseline::ResolutionStrategy::OsRelease => "os-release",
-            }
-            .to_string()
-        })
-        .unwrap_or_default();
+    let baseline_strategy = match snap.target_image.strategy {
+        inspectah_core::baseline::ResolutionStrategy::CliOverride => "CLI override",
+        inspectah_core::baseline::ResolutionStrategy::UniversalBlue => "Universal Blue",
+        inspectah_core::baseline::ResolutionStrategy::BootcStatus => "bootc status",
+        inspectah_core::baseline::ResolutionStrategy::FedoraAtomicDesktop => {
+            "Fedora Atomic Desktop"
+        }
+        inspectah_core::baseline::ResolutionStrategy::OsRelease => "os-release",
+    }
+    .to_string();
 
     // Host count for aggregate snapshots
     let host_count = snap
@@ -1300,7 +1286,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .map(|f| {
             inspectah_core::types::aggregate::TargetAgreement::of(
                 f.baseline_provisional,
-                snap.target_image.as_ref().map(|t| &t.strategy),
+                &snap.target_image.strategy,
             )
             .word()
         })
@@ -2381,11 +2367,11 @@ mod tests {
     #[test]
     fn test_report_baseline_panel_rendered() {
         let mut snap = test_snapshot();
-        snap.target_image = Some(inspectah_core::baseline::TargetImageIdentity {
+        snap.target_image = inspectah_core::baseline::TargetImageIdentity {
             image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
             strategy: inspectah_core::baseline::ResolutionStrategy::BootcStatus,
-        });
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        };
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:abc123".into(),
             packages: Default::default(),
             extracted_at: "2026-06-01T00:00:00Z".into(),
@@ -2395,7 +2381,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let html = render_report(&snap, &RenderContext { target: None });
         assert!(
             html.contains("Baseline Comparison"),
@@ -2411,16 +2397,6 @@ mod tests {
         assert!(
             html.contains("bootc status"),
             "must show resolution strategy"
-        );
-    }
-
-    #[test]
-    fn test_report_no_baseline_panel_when_absent() {
-        let snap = test_snapshot();
-        let html = render_report(&snap, &RenderContext { target: None });
-        assert!(
-            !html.contains("Baseline Comparison"),
-            "must not render baseline panel when no target image"
         );
     }
 
@@ -3675,10 +3651,10 @@ mod tests {
         use std::collections::BTreeMap;
 
         let mut snap = test_snapshot();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: "registry.redhat.io/rhel9/rhel-bootc:latest".into(),
             strategy: ResolutionStrategy::CliOverride,
-        });
+        };
         snap.aggregate_meta = Some(AggregateSnapshotMeta {
             label: "chosen-aggregate".into(),
             host_count: 2,

@@ -13,9 +13,9 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::selinux::{
-    CilDigest, DisabledModule, FcontextFileType, FcontextSource, HostSelinuxMode, LocalModule,
-    ModuleName, ModuleOrigin, ModuleVariant, SelinuxBoolean, SelinuxBooleanConflict,
-    SelinuxContext, SelinuxMode, SelinuxModes, SelinuxModuleConflict, SelinuxSection,
+    CilDigest, DisabledModule, FcontextFileType, HostSelinuxMode, LocalModule, ModuleName,
+    ModuleOrigin, ModuleVariant, SelinuxBoolean, SelinuxBooleanConflict, SelinuxContext,
+    SelinuxMode, SelinuxModes, SelinuxModuleConflict, SelinuxSection,
 };
 use inspectah_pipeline::render::containerfile::render_containerfile;
 use inspectah_pipeline::render::render_all;
@@ -166,7 +166,7 @@ fn on_gate_b_base(edit: impl FnOnce(&mut InspectionSnapshot)) -> InspectionSnaps
 }
 
 fn base(snap: &mut InspectionSnapshot) -> &mut BaseSelinux {
-    &mut snap.baseline.as_mut().expect("a baseline").selinux
+    &mut snap.baseline.selinux
 }
 
 fn boolean(name: &str, value: bool) -> SelinuxBoolean {
@@ -243,7 +243,7 @@ fn stock_rhel10_policy_run() {
     // A 9.8 base lacks the package: the install line gains it.
     let nine = on_gate_b_base(|snap| {
         stock(snap);
-        let base = snap.baseline.as_mut().expect("a baseline");
+        let base = &mut snap.baseline;
         base.packages
             .retain(|_, p| p.name != "policycoreutils-python-utils");
         base.release.version_id = "9.8".into();
@@ -403,7 +403,7 @@ fn srv_equivalence_from_base_paths() {
     for target in [Some("run/srv"), None] {
         let other = on_gate_b_base(|snap| {
             srv_rule(snap);
-            let paths = &mut snap.baseline.as_mut().unwrap().paths;
+            let paths = &mut snap.baseline.paths;
             let key = Destination::new("/srv").unwrap();
             match target {
                 Some(target) => {
@@ -556,29 +556,6 @@ fn hazard_2_rule_under_a_known_subject() {
             "semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?'".into(),
             "semanage fcontext -a -t httpd_sys_content_t /var/srvx".into(),
         ]
-    );
-
-    // No baseline: the host's own equivalence is the known subject.
-    let mut unknown = sel::snapshot_rules(vec![
-        sel::equivalence("/data2", "/data"),
-        sel::label("/data2(/.*)?", FcontextFileType::All, HTTPD),
-    ]);
-    unknown.baseline = None;
-    assert!(
-        lines_contain(
-            &section(&unknown),
-            &[
-                "# '/data2(/.*)?' httpd_sys_content_t is not added: this image labels",
-                "# /data2 like /data, so the rule would never apply. Write it for the",
-                "# same path under /data instead.",
-            ]
-        ),
-        "{}",
-        text(&unknown)
-    );
-    assert_eq!(
-        commands(&unknown),
-        vec!["semanage fcontext -a -e /data /data2"]
     );
 }
 
@@ -869,58 +846,6 @@ fn empty_settings_no_section() {
         );
         assert!(policy_run(&snap).commands.is_empty());
     }
-}
-
-#[test]
-fn base_unknown_policy_run() {
-    let mut snap = sel::snapshot(
-        vec![
-            sel::label("/srv/www(/.*)?", FcontextFileType::All, HTTPD),
-            sel::equivalence("/var/srv", "/opt"),
-            sel::label("/var/srv/data(/.*)?", FcontextFileType::All, HTTPD),
-        ],
-        FcontextSource::PolicyStore,
-        vec![sel::port_label("http_port_t", "tcp", "8081")],
-    );
-    let sel = snap.selinux.as_mut().unwrap();
-    sel.boolean_overrides = vec![boolean("virt_use_nfs", true)];
-    assert!(snap.baseline.is_none());
-    // No subtraction: the base's usual boolean is written. No `/srv`
-    // equivalence of the render's own, since no base layout was read, and
-    // no hazard (1): the host's `/var/srv = /opt` is written. Hazard (2)
-    // runs against the host's equivalences.
-    assert_eq!(
-        commands(&snap),
-        vec![
-            "setsebool -P virt_use_nfs=on",
-            "semanage fcontext -a -e /opt /var/srv",
-            "semanage fcontext -a -t httpd_sys_content_t '/srv/www(/.*)?'",
-            "semanage port -a -t http_port_t -p tcp 8081",
-        ],
-        "{}",
-        text(&snap)
-    );
-    assert!(
-        lines_contain(
-            &section(&snap),
-            &[
-                "# '/var/srv/data(/.*)?' httpd_sys_content_t is not added: this image labels",
-                "# /var/srv like /opt, so the rule would never apply. Write it for the",
-                "# same path under /opt instead.",
-            ]
-        ),
-        "{}",
-        text(&snap)
-    );
-    // The base is taken as enforcing: an enforcing host gets no `sed`.
-    assert!(!text(&snap).contains("sed -i"), "{}", text(&snap));
-    assert!(
-        !rows(&snap)
-            .iter()
-            .any(|r| matches!(r, SelinuxRow::EquivalenceHazard { .. })),
-        "{:?}",
-        rows(&snap)
-    );
 }
 
 // ---------------------------------------------------------------------------

@@ -653,15 +653,18 @@ fn current_fixtures() -> Vec<(String, InspectionSnapshot)> {
     found
 }
 
-/// A single host's snapshot with these mode facts.
+/// A single host's snapshot with these mode facts, on a base configured
+/// enforcing as the RHEL bases are.
 fn mode_snapshot(host: HostSelinuxMode) -> InspectionSnapshot {
-    InspectionSnapshot {
+    let mut snap = InspectionSnapshot {
         selinux: Some(SelinuxSection {
             mode: SelinuxModes::Host(host),
             ..Default::default()
         }),
         ..InspectionSnapshot::new()
-    }
+    };
+    snap.baseline.selinux.configured = Some(SelinuxMode::Enforcing);
+    snap
 }
 
 /// The README never recommends `--enforce-container-sigpolicy` on the
@@ -818,7 +821,7 @@ fn audit_running_differs_row() {
     assert!(!agrees.contains(RUNNING), "{agrees}");
 
     // In a fleet the row names the host.
-    let fleet = InspectionSnapshot {
+    let mut fleet = InspectionSnapshot {
         selinux: Some(SelinuxSection {
             mode: SelinuxModes::Fleet {
                 hosts: [
@@ -845,6 +848,7 @@ fn audit_running_differs_row() {
         }),
         ..InspectionSnapshot::new()
     };
+    fleet.baseline.selinux.configured = Some(SelinuxMode::Enforcing);
     let md = audit_of(&fleet);
     let rows: Vec<&str> = md.lines().filter(|l| l.starts_with(RUNNING)).collect();
     assert_eq!(
@@ -859,7 +863,7 @@ fn audit_running_differs_row() {
 
     // In a mixed fleet the image boots permissive, so a host that boots
     // enforcing is not followed: its row says what the image boots.
-    let mixed = InspectionSnapshot {
+    let mut mixed = InspectionSnapshot {
         selinux: Some(SelinuxSection {
             mode: SelinuxModes::Fleet {
                 hosts: [
@@ -886,6 +890,7 @@ fn audit_running_differs_row() {
         }),
         ..InspectionSnapshot::new()
     };
+    mixed.baseline.selinux.configured = Some(SelinuxMode::Enforcing);
     let md = audit_of(&mixed);
     let rows: Vec<&str> = md.lines().filter(|l| l.starts_with(RUNNING)).collect();
     assert_eq!(
@@ -962,7 +967,7 @@ fn sel_of(snap: &mut InspectionSnapshot) -> &mut SelinuxSection {
 }
 
 fn base_of(snap: &mut InspectionSnapshot) -> &mut BaseSelinux {
-    &mut snap.baseline.as_mut().expect("a baseline").selinux
+    &mut snap.baseline.selinux
 }
 
 fn module(name: &str, cil: &str) -> LocalModule {

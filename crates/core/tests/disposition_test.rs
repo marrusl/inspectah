@@ -39,9 +39,6 @@ fn every_default_reason() -> Vec<DefaultReason> {
         DefaultReason::NeedsReview {
             cause: NeedsReviewCause::VersionDowngrade,
         },
-        DefaultReason::NeedsReview {
-            cause: NeedsReviewCause::NoBaseline,
-        },
         DefaultReason::InstalledWith {
             parents: vec!["httpd.x86_64".into(), "php.x86_64".into()],
         },

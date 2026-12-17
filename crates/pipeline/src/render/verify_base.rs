@@ -238,19 +238,14 @@ pub struct VerifyBase {
 }
 
 impl VerifyBase {
-    /// The script's facts for `snap`, or `None` with no `baseline`: the
-    /// render then writes no script and copies none. `uploads` are the
-    /// account plan's input.
-    pub fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Option<Self> {
-        let baseline = snap.baseline.as_ref()?;
+    /// The script's facts for `snap`. `uploads` are the account plan's
+    /// input.
+    pub fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
+        let baseline = &snap.baseline;
         let plan = OwnershipPlan::from_snapshot(snap, uploads);
         let release = &baseline.release;
-        Some(Self {
-            image: snap
-                .target_image
-                .as_ref()
-                .map(|target| target.image_ref.clone())
-                .unwrap_or_default(),
+        Self {
+            image: snap.target_image.image_ref.clone(),
             release_name: format!("{} {}", release.name, release.version_id),
             checked_distribution: release.id.clone(),
             checked_release: release.version_id.clone(),
@@ -261,7 +256,7 @@ impl VerifyBase {
                 .chain(ownership_operands(&plan))
                 .collect(),
             account_checks: AccountChecks::of(&plan, SnapshotScope::of(snap)),
-        })
+        }
     }
 
     /// The script text. It names no host or fleet: the Containerfile
@@ -460,23 +455,15 @@ const SUMMARY: &[&str] = &[
     "echo \"verify-base.sh: this base has what the Containerfile relies on.\"",
 ];
 
-/// Stage [`VERIFY_BASE`] under `out` when `snap` has a `baseline`, the
-/// condition the Containerfile copies it under. Both export paths call
-/// this, so the `COPY` always has a source.
+/// Stage [`VERIFY_BASE`] under `out`, which the Containerfile always
+/// copies. Both export paths call this, so the `COPY` always has a source.
 pub fn write_verify_base(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
     out: &Path,
 ) -> std::io::Result<()> {
-    let Some(verify) = VerifyBase::from_snapshot(snap, uploads) else {
-        return Ok(());
-    };
+    let verify = VerifyBase::from_snapshot(snap, uploads);
     std::fs::write(out.join(VERIFY_BASE), verify.script())
-}
-
-/// Whether the render writes and runs `verify-base.sh` for `snap`.
-pub(crate) fn renders_verify_base(snap: &InspectionSnapshot) -> bool {
-    snap.baseline.is_some()
 }
 
 /// Every directory a `COPY` after the install writes into, with the

@@ -81,7 +81,13 @@ pub struct Keeper {
 impl RepoIndex {
     /// Build the index from snapshot data.
     pub fn build(snap: &InspectionSnapshot) -> Self {
-        let rpm = match &snap.rpm {
+        Self::of_rpm(snap.rpm.as_ref())
+    }
+
+    /// Build the index from an RPM section alone: all [`Self::build`]
+    /// reads of a snapshot.
+    pub fn of_rpm(rpm: Option<&inspectah_core::types::rpm::RpmSection>) -> Self {
+        let rpm = match rpm {
             Some(r) => r,
             None => {
                 return Self {

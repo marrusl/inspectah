@@ -18,17 +18,11 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::executor::ExecResult;
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError};
 use inspectah_core::traits::progress::NullProgress;
-use inspectah_core::types::Disposition;
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::aggregate::AggregateSnapshotMeta;
 use inspectah_core::types::completeness::SectionData;
-use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
-use inspectah_core::types::destination::Destination;
 use inspectah_core::types::os::OsRelease;
-use inspectah_core::types::ownership::{
-    AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership, PathRecord,
-    UserLookup,
-};
+use inspectah_core::types::ownership::{GroupLookup, UserLookup};
 use inspectah_core::types::rpm::{FileOwnershipEntry, RpmSection};
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::users::LocalUserDelivery;
@@ -154,7 +148,7 @@ fn scan_with(
         source_system: &source,
         executor: &screened,
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &accounts,
         ownership: &OwnershipRecorder::new(),
     };
@@ -169,7 +163,7 @@ fn scan_with(
     section.local_user_delivery = delivery;
     let mut snap = InspectionSnapshot::new();
     snap.users_groups = Some(section);
-    snap.baseline = Some(baseline());
+    snap.baseline = baseline();
     finish_ownership(&mut snap, &screened, &accounts, OwnershipRecorder::new());
     snap
 }
@@ -189,72 +183,6 @@ fn sysusers_file(snap: &InspectionSnapshot, account: &str) -> Option<String> {
         .into_iter()
         .find(|f| f.name == format!("00-{account}.conf"))
         .map(|f| f.text)
-}
-
-/// The file `appsvc` owns in [`carried_file_owner_without_base`].
-const APPSVC_FILE: &str = "/etc/appsvc/app.conf";
-
-/// `snap` with no base facts and a carried file `appsvc` owns, so the
-/// plan declares `appsvc` for the file rather than as an account the
-/// base lacks. The file's record is the one the ownership pass would
-/// have made for it, with the host's values for `appsvc`.
-fn carried_file_owner_without_base(mut snap: InspectionSnapshot) -> InspectionSnapshot {
-    snap.baseline = None;
-    let appsvc = name("appsvc");
-    let user = snap
-        .users_groups
-        .as_ref()
-        .and_then(|ug| ug.system_users.iter().find(|u| u.name == appsvc))
-        .expect("the host has appsvc")
-        .clone();
-    snap.config
-        .get_or_insert_with(ConfigSection::default)
-        .files
-        .push(ConfigFileEntry {
-            path: APPSVC_FILE.into(),
-            category: ConfigCategory::Other,
-            content: "key = value\n".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        });
-    let group = AccountRef::Named {
-        name: appsvc.clone(),
-        id: user.gid,
-    };
-    let section = snap.ownership.as_mut().expect("an ownership section");
-    section.paths.insert(
-        Destination::new(APPSVC_FILE).expect("a path"),
-        PathRecord::File {
-            host: Ownership::Recorded {
-                owner: AccountRef::Named {
-                    name: appsvc.clone(),
-                    id: user.uid,
-                },
-                group: group.clone(),
-                mode: Mode::new(0o640).expect("a mode"),
-            },
-            clamp: None,
-        },
-    );
-    section.users.insert(
-        appsvc.clone(),
-        UserLookup::Found(HostUser {
-            uid: user.uid,
-            primary_group: group,
-            home: user.home,
-            source: AccountSource::LocalFiles,
-            declared_by: None,
-        }),
-    );
-    section.groups.insert(
-        appsvc,
-        GroupLookup::Found(HostGroup {
-            gid: user.gid,
-            source: AccountSource::LocalFiles,
-            declared_by: None,
-        }),
-    );
-    snap
 }
 
 /// Requirement 1: a system account the base lacks and nothing creates is
@@ -449,9 +377,8 @@ fn malformed_subid_ranges_are_refused() {
 }
 
 /// Requirement 4 for system accounts: `appsvc`, which the image declares,
-/// gets the host's ranges in the image under either delivery, whether it
-/// is declared as an account the base lacks or, with no base facts, as a
-/// carried file's owner; `root`, which the base has, and `containers`,
+/// gets the host's ranges in the image under either delivery as an
+/// account the base lacks; `root`, which the base has, and `containers`,
 /// which names no account, are listed as not carried.
 #[test]
 fn declared_system_account_subids_are_carried() {
@@ -459,38 +386,33 @@ fn declared_system_account_subids_are_carried() {
     let exec = host()
         .with_file("/etc/subuid", subids)
         .with_file("/etc/subgid", subids);
-    for base_known in [true, false] {
-        for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
-            let mut snap = scan_with(&exec, UserGroupOptions::default(), delivery);
-            if !base_known {
-                snap = carried_file_owner_without_base(snap);
-            }
-            let cf = containerfile(&snap);
+    for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
+        let snap = scan_with(&exec, UserGroupOptions::default(), delivery);
+        let cf = containerfile(&snap);
+        assert!(
+            cf.contains(&format!(
+                "# Give these system accounts the host's subordinate ids.\n\
+                 RUN usermod {DROP_EVERY_RANGE} appsvc && \\\n    \
+                 usermod --add-subuids 975000-1040535 --add-subgids 975000-1040535 appsvc"
+            )),
+            "{cf}"
+        );
+        assert!(!cf.contains(" root &&"), "{cf}");
+        assert!(!users::render_kickstart(&snap).contains("appsvc"));
+        let audit = render_audit(&snap, &VerifiedUploads::new());
+        assert!(
+            audit.contains("The Containerfile gives `appsvc` the host's subordinate"),
+            "{audit}"
+        );
+        assert!(
+            !audit.contains("The host gives `appsvc` subordinate"),
+            "{audit}"
+        );
+        for name in ["root", "containers"] {
             assert!(
-                cf.contains(&format!(
-                    "# Give these system accounts the host's subordinate ids.\n\
-                     RUN usermod {DROP_EVERY_RANGE} appsvc && \\\n    \
-                     usermod --add-subuids 975000-1040535 --add-subgids 975000-1040535 appsvc"
-                )),
-                "base known {base_known}: {cf}"
+                audit.contains(&format!("{SUBIDS_NOT_CARRIED_FOR}`{name}`")),
+                "{name}: {audit}"
             );
-            assert!(!cf.contains(" root &&"), "base known {base_known}: {cf}");
-            assert!(!users::render_kickstart(&snap).contains("appsvc"));
-            let audit = render_audit(&snap, &VerifiedUploads::new());
-            assert!(
-                audit.contains("The Containerfile gives `appsvc` the host's subordinate"),
-                "base known {base_known}: {audit}"
-            );
-            assert!(
-                !audit.contains("The host gives `appsvc` subordinate"),
-                "base known {base_known}: {audit}"
-            );
-            for name in ["root", "containers"] {
-                assert!(
-                    audit.contains(&format!("{SUBIDS_NOT_CARRIED_FOR}`{name}`")),
-                    "base known {base_known}, {name}: {audit}"
-                );
-            }
         }
     }
 }
@@ -563,7 +485,7 @@ fn with_package_account(mut snap: InspectionSnapshot) -> InspectionSnapshot {
         }],
         ..Default::default()
     });
-    snap.baseline.as_mut().expect("base facts").packages.insert(
+    snap.baseline.packages.insert(
         "nginx.x86_64".into(),
         BaselinePackageEntry {
             name: "nginx".into(),
@@ -617,9 +539,7 @@ fn package_created_account_is_reported_not_compared() {
 
 /// A declared account whose shell or home no line may write gets the
 /// `systemd-sysusers` default for it, one FIXME in the Containerfile and
-/// one audit entry, as a base account's refused value does: whether it
-/// is declared as an account the base lacks or, with no base facts, as a
-/// carried file's owner.
+/// one audit entry, as a base account's refused value does.
 #[test]
 fn refused_shell_or_home_of_a_declared_account_is_reported() {
     let shell = ("shell", "The shell of `appsvc` on the host is not a value");
@@ -645,38 +565,25 @@ fn refused_shell_or_home_of_a_declared_account_is_reported() {
         let exec = host()
             .with_file("/etc/passwd", &passwd)
             .with_command("getent passwd", ok(&passwd));
-        for base_known in [true, false] {
-            let mut snap = scan_with(
-                &exec,
-                UserGroupOptions::default(),
-                LocalUserDelivery::Provisioning,
+        let snap = scan_with(
+            &exec,
+            UserGroupOptions::default(),
+            LocalUserDelivery::Provisioning,
+        );
+        let file = sysusers_file(&snap, "appsvc").expect("appsvc is declared");
+        assert!(
+            !refused.contains(&shell) || !file.contains("bin/bash"),
+            "{line}: {file}"
+        );
+        assert!(!file.contains(" var/lib"), "{line}: {file}");
+        let cf = containerfile(&snap);
+        let audit = render_audit(&snap, &VerifiedUploads::new());
+        for (field, sentence) in refused {
+            let fixme = format!(
+                "# FIXME: {field} of appsvc not carried: the host's value is not a plain path"
             );
-            if !base_known {
-                snap = carried_file_owner_without_base(snap);
-            }
-            let file = sysusers_file(&snap, "appsvc").expect("appsvc is declared");
-            assert!(
-                !refused.contains(&shell) || !file.contains("bin/bash"),
-                "{line}: {file}"
-            );
-            assert!(!file.contains(" var/lib"), "{line}: {file}");
-            let cf = containerfile(&snap);
-            let audit = render_audit(&snap, &VerifiedUploads::new());
-            for (field, sentence) in refused {
-                let fixme = format!(
-                    "# FIXME: {field} of appsvc not carried: the host's value is not a plain path"
-                );
-                assert_eq!(
-                    cf.matches(&fixme).count(),
-                    1,
-                    "{line}, base known {base_known}: {cf}"
-                );
-                assert_eq!(
-                    audit.matches(sentence).count(),
-                    1,
-                    "{line}, base known {base_known}: {audit}"
-                );
-            }
+            assert_eq!(cf.matches(&fixme).count(), 1, "{line}: {cf}");
+            assert_eq!(audit.matches(sentence).count(), 1, "{line}: {audit}");
         }
     }
 }
@@ -794,7 +701,7 @@ fn base_account_a_package_in_the_image_creates_is_not_compared() {
             }],
             ..Default::default()
         });
-        let base = snap.baseline.as_mut().expect("base facts");
+        let base = &mut snap.baseline;
         base.accounts.users.insert(name("sshd"), 74);
         base.accounts.groups.insert(name("sshd"), 74);
         base.accounts.logins.insert(

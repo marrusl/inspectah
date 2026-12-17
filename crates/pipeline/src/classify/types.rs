@@ -62,7 +62,6 @@ pub enum TriageReason {
     PackageBaselineMatch,
     PackageUserAdded,
     PackageVersionChanged,
-    PackageProvenanceUnavailable,
     PackageLocalInstall,
     PackageNoRepoSource,
     /// The scan's source-repo lookup failed for it
@@ -122,7 +121,6 @@ impl TriageReason {
             Self::PackageBaselineMatch => "Matches base image",
             Self::PackageUserAdded => "User-added package",
             Self::PackageVersionChanged => "Version changed from base image",
-            Self::PackageProvenanceUnavailable => "Unknown origin: no baseline available",
             Self::PackageLocalInstall => "Locally installed RPM, not from a repository",
             Self::PackageNoRepoSource => "Unknown origin: no repository source",
             Self::PackageSourceRepoUnknown => "Source repo unknown: re-scan with repository access",
@@ -186,7 +184,6 @@ impl TriageTag {
             TriageReason::PackageSourceRepoUnknown => Some(NeedsReviewCause::SourceRepoUnknown),
             TriageReason::PackageDnfUnavailable => Some(NeedsReviewCause::DnfUnavailable),
             TriageReason::PackageVersionChanged => Some(NeedsReviewCause::VersionDowngrade),
-            TriageReason::PackageProvenanceUnavailable => Some(NeedsReviewCause::NoBaseline),
             _ => None,
         }
     }

@@ -40,10 +40,10 @@ fn make_rich_snap(hostname: &str, version_id: &str) -> InspectionSnapshot {
         id: "rhel".into(),
         ..Default::default()
     });
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
         strategy: ResolutionStrategy::BootcStatus,
-    });
+    };
     snap
 }
 
@@ -414,24 +414,24 @@ fn test_e2e_host_missing_services_still_counted_in_aggregate() {
 fn test_e2e_baseline_provisional_when_multiple_target_images() {
     // Two hosts point to different target images => baseline_provisional = true
     let mut s1 = make_rich_snap("host-a", "9.4");
-    s1.target_image = Some(TargetImageIdentity {
+    s1.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
         strategy: ResolutionStrategy::BootcStatus,
-    });
+    };
     with_rpms(&mut s1, &["httpd"]);
 
     let mut s2 = make_rich_snap("host-b", "9.4");
-    s2.target_image = Some(TargetImageIdentity {
+    s2.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.3".into(),
         strategy: ResolutionStrategy::BootcStatus,
-    });
+    };
     with_rpms(&mut s2, &["httpd"]);
 
     let mut s3 = make_rich_snap("host-c", "9.4");
-    s3.target_image = Some(TargetImageIdentity {
+    s3.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
         strategy: ResolutionStrategy::BootcStatus,
-    });
+    };
     with_rpms(&mut s3, &["httpd"]);
 
     let (merged, warnings) = merge_snapshots(vec![s1, s2, s3], None, None).unwrap();
@@ -444,7 +444,7 @@ fn test_e2e_baseline_provisional_when_multiple_target_images() {
     );
 
     // The selected target image should be the most common one (9.4, 2 hosts)
-    let target = merged.target_image.as_ref().unwrap();
+    let target = merged.target_image;
     assert_eq!(
         target.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.4",
         "most common target image should win"

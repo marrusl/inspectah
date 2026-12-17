@@ -78,8 +78,6 @@ enum Base {
     Configured(SelinuxMode),
     /// A base whose /etc/selinux/config names no mode.
     Lineless,
-    /// No baseline: the render takes the base as enforcing.
-    Unread,
 }
 
 /// A host's mode facts: `SELINUX=`, `selinux=`, `enforcing=`, `getenforce`.
@@ -119,22 +117,21 @@ fn baseline(selinux: BaseSelinux) -> BaselineData {
     }
 }
 
-fn base_selinux(base: Base) -> Option<BaseSelinux> {
+fn base_selinux(base: Base) -> BaseSelinux {
     let configured = match base {
         Base::Configured(mode) => Some(mode),
         Base::Lineless => None,
-        Base::Unread => return None,
     };
-    Some(BaseSelinux {
+    BaseSelinux {
         configured,
         policy_type: Some("targeted".into()),
         ..Default::default()
-    })
+    }
 }
 
 /// A snapshot holding the hosts' mode facts, the kernel command line and
 /// the base.
-fn snapshot(modes: SelinuxModes, cmdline: &str, base: Option<BaseSelinux>) -> InspectionSnapshot {
+fn snapshot(modes: SelinuxModes, cmdline: &str, base: BaseSelinux) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.selinux = Some(SelinuxSection {
         mode: modes,
@@ -143,7 +140,7 @@ fn snapshot(modes: SelinuxModes, cmdline: &str, base: Option<BaseSelinux>) -> In
     snap.kernel_boot = Some(crate::kernel_rows_support::kernel_with_rows(
         "web01", cmdline,
     ));
-    snap.baseline = base.map(baseline);
+    snap.baseline = baseline(base);
     snap
 }
 
@@ -435,7 +432,6 @@ fn mode_rows() -> Vec<Row> {
             None,
             &[NOT_READ],
         ),
-        nothing_read("nothing read, no baseline", Base::Unread, None, &[NOT_READ]),
         Row {
             label: "read host, base lineless",
             host: host(Some(Permissive), None, None, Some(Permissive)),
@@ -492,18 +488,6 @@ fn mode_rows() -> Vec<Row> {
             comments: &[],
             kargs: &["nosmt=force"],
             audit: &["- **Mode:** disabled"],
-            audit_absent: &[NOT_READ],
-        },
-        Row {
-            label: "no baseline, config permissive",
-            host: host(Some(Permissive), None, None, Some(Permissive)),
-            cmdline: PLAIN,
-            base: Base::Unread,
-            sed: Some("permissive"),
-            paragraph: Paragraph::Permissive(DeleteSed),
-            comments: &[],
-            kargs: &["nosmt=force"],
-            audit: &["- **Mode:** permissive"],
             audit_absent: &[NOT_READ],
         },
     ]
@@ -742,9 +726,9 @@ fn selinux_mode_base_kernel_arguments() {
         // Nothing read on a base configured disabled.
         (HostSelinuxMode::default(), Disabled),
     ] {
-        let mut base = base_selinux(Base::Configured(base_mode)).expect("a base");
+        let mut base = base_selinux(Base::Configured(base_mode));
         base.kernel_args = vec!["enforcing=1".into()];
-        let snap = snapshot(SelinuxModes::Host(host_mode.clone()), PLAIN, Some(base));
+        let snap = snapshot(SelinuxModes::Host(host_mode.clone()), PLAIN, base);
         let export = Export::of(&snap);
         let security = export.security();
         assert!(

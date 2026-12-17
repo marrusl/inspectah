@@ -1257,17 +1257,12 @@ mod manifest_parity {
                 ..Default::default()
             },
         );
-        snap.baseline
-            .as_mut()
-            .expect("the scan has a baseline")
-            .paths
-            .insert(
-                inspectah_core::types::destination::Destination::new("/etc/linked")
-                    .expect("a path"),
-                inspectah_core::baseline::BasePath::DirectoryLink {
-                    target: "/usr/share/linked".into(),
-                },
-            );
+        snap.baseline.paths.insert(
+            inspectah_core::types::destination::Destination::new("/etc/linked").expect("a path"),
+            inspectah_core::baseline::BasePath::DirectoryLink {
+                target: "/usr/share/linked".into(),
+            },
+        );
         let empty_root = tempfile::tempdir().expect("host root");
         let exec = inspectah_collect::executor::mock::MockExecutor::new();
         let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir.path());
@@ -1323,17 +1318,12 @@ mod manifest_parity {
         use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
         let dir = tempfile::tempdir().expect("tempdir");
         let (mut snap, _cache) = defaults_scan();
-        snap.baseline
-            .as_mut()
-            .expect("the scan has a baseline")
-            .paths
-            .insert(
-                inspectah_core::types::destination::Destination::new("/opt/shared")
-                    .expect("a path"),
-                inspectah_core::baseline::BasePath::DirectoryLink {
-                    target: "/usr/share/shared".into(),
-                },
-            );
+        snap.baseline.paths.insert(
+            inspectah_core::types::destination::Destination::new("/opt/shared").expect("a path"),
+            inspectah_core::baseline::BasePath::DirectoryLink {
+                target: "/usr/share/shared".into(),
+            },
+        );
         let host_root = tempfile::tempdir().expect("host root");
         let mut exec = inspectah_collect::executor::mock::MockExecutor::new();
         let mut items = Vec::new();
@@ -1398,17 +1388,12 @@ mod manifest_parity {
         use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
         let dir = tempfile::tempdir().expect("tempdir");
         let (mut snap, _cache) = defaults_scan();
-        snap.baseline
-            .as_mut()
-            .expect("the scan has a baseline")
-            .paths
-            .insert(
-                inspectah_core::types::destination::Destination::new("/opt/shared")
-                    .expect("a path"),
-                inspectah_core::baseline::BasePath::DirectoryLink {
-                    target: "/usr/share/shared".into(),
-                },
-            );
+        snap.baseline.paths.insert(
+            inspectah_core::types::destination::Destination::new("/opt/shared").expect("a path"),
+            inspectah_core::baseline::BasePath::DirectoryLink {
+                target: "/usr/share/shared".into(),
+            },
+        );
         snap.config.get_or_insert_with(Default::default).files.push(
             inspectah_core::types::config::ConfigFileEntry {
                 path: "/opt/shared/conf/app.conf".into(),
@@ -2299,7 +2284,7 @@ fn containerfile_unmanaged_copy_paths_match_export_layout() {
         redacted_by: "inspectah 0.8.0".into(),
         config_hash: "abc123".into(),
     });
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -2309,7 +2294,7 @@ fn containerfile_unmanaged_copy_paths_match_export_layout() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
 
     // Create a source tarball with those files under unmanaged/.
     let tempdir = tempfile::tempdir().unwrap();
@@ -2410,7 +2395,7 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
         redacted_by: "inspectah 0.8.0".into(),
         config_hash: "abc123".into(),
     });
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -2420,7 +2405,7 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
 
     // Create a source tarball with the RPM under repoless-packages/.
     let tempdir = tempfile::tempdir().unwrap();
@@ -2532,7 +2517,7 @@ fn excluded_items_have_no_copy_and_only_the_cached_rpm_is_carried() {
         redacted_by: "inspectah 0.8.0".into(),
         config_hash: "abc123".into(),
     });
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -2542,7 +2527,7 @@ fn excluded_items_have_no_copy_and_only_the_cached_rpm_is_carried() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
 
     // Create a source tarball with these items (even though they're excluded).
     let tempdir = tempfile::tempdir().unwrap();
@@ -2989,7 +2974,7 @@ mod ownership {
                 record(root(), mode, None),
             );
         }
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -3006,7 +2991,7 @@ mod ownership {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         // The base's release, as the scan records it.
         crate::own_base::give_own_base(&mut snap);
 
@@ -3131,7 +3116,7 @@ mod ownership {
     fn refine_never_writes_ownership() {
         let mut snap = scanned();
         // The delivery switch takes Image only with a baseline.
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -3141,7 +3126,7 @@ mod ownership {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         // The base's release, as the scan records it.
         crate::own_base::give_own_base(&mut snap);
         let mut session = imported(&snap);

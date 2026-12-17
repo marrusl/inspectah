@@ -357,7 +357,7 @@ fn container_group_state() -> Arc<AppState> {
         ..Default::default()
     };
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
         packages: std::collections::HashMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
@@ -367,7 +367,7 @@ fn container_group_state() -> Arc<AppState> {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             pkg("buildah"),
@@ -461,8 +461,8 @@ async fn the_download_installs_a_renderable_group_as_the_preview_shows() {
 }
 
 /// A host where the one leaf, `httpd`, needs nothing, so the auto package
-/// `firewalld`, which owns the enabled `firewalld.service`, is not
-/// carried.
+/// `firewalld`, which owns the enabled `firewalld.service`, is carried
+/// only for its unit, and is not carried once excluded.
 fn not_carried_state() -> Arc<AppState> {
     let mut snap = InspectionSnapshot::new();
     let pkg = |name: &str, arch: &str, repo: &str| PackageEntry {
@@ -521,10 +521,14 @@ async fn set_package_include(app: &axum::Router, name: &str, arch: &str, include
 }
 
 /// The view carries the not-carried rows and the notice the export's
-/// header will carry, and both follow an include and a re-exclude.
+/// header will carry, and both follow an exclude, an include and a
+/// re-exclude.
 #[tokio::test]
 async fn the_view_carries_the_not_carried_rows_and_notice() {
     let app = app(not_carried_state());
+    let (_, json) = get_json(&app, "/api/view").await;
+    assert_eq!(json["not_carried_packages"], serde_json::json!([]));
+    set_package_include(&app, "firewalld", "noarch", false).await;
 
     let (status, json) = get_json(&app, "/api/view").await;
     assert_eq!(status, StatusCode::OK);
@@ -2719,7 +2723,7 @@ async fn view_response_excludes_leaf_dep_tree() {
 /// no baseline at all.
 fn vendor_repo_state() -> Arc<AppState> {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
         packages: std::collections::HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -2729,7 +2733,7 @@ fn vendor_repo_state() -> Arc<AppState> {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -2941,7 +2945,7 @@ async fn set_include_repo_with_no_effective_member_returns_422_in_both_direction
 #[tokio::test]
 async fn set_include_repo_on_incomplete_provenance_with_effective_member_returns_200() {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
         packages: std::collections::HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -2951,7 +2955,7 @@ async fn set_include_repo_on_incomplete_provenance_with_effective_member_returns
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "a".into(),
@@ -4578,6 +4582,8 @@ async fn upload_replacing_an_upload_removes_the_superseded_file() {
 fn upload_state_from_scan(tmp: &tempfile::TempDir, package: serde_json::Value) -> Arc<AppState> {
     let snap: InspectionSnapshot = serde_json::from_value(serde_json::json!({
         "schema_version": inspectah_core::snapshot::SCHEMA_VERSION,
+        "target_image": inspectah_core::test_support::test_target(),
+        "baseline": inspectah_core::test_support::test_base(),
         "rpm": { "packages_added": [package] },
     }))
     .expect("the scan snapshot deserializes");
@@ -4696,6 +4702,8 @@ fn colliding_nevra_state(
 ) -> Arc<AppState> {
     let snap: InspectionSnapshot = serde_json::from_value(serde_json::json!({
         "schema_version": inspectah_core::snapshot::SCHEMA_VERSION,
+        "target_image": inspectah_core::test_support::test_target(),
+        "baseline": inspectah_core::test_support::test_base(),
         "rpm": { "packages_added": [
             {
                 "name": "epel-release-extras",
@@ -6820,14 +6828,17 @@ async fn export_header_repeats_the_unmanaged_notice_past_a_run_of_repo_notices()
 /// `/api/op` handler applying a package `SetInclude` and building the view
 /// it returns, on a host whose `redhat.repo` holds 500 sections.
 ///
-/// Measured at 12 on 2026-11-23: the operation builds `InstallRepos` a
+/// Measured at 46 on 2026-12-16: the operation builds `InstallRepos` a
 /// few times, and each build parses the host's two repo files once. The
-/// budget adds a third for margin, so an extra build or two per operation
-/// still passes, while it stays far below what a regression costs: putting
+/// 12 measured on 2026-11-23 was on a snapshot with no base, whose
+/// packages all started excluded, so the lost-route and not-carried
+/// passes had nothing to read. The budget adds a third for margin, so an
+/// extra build or two per operation still passes, while it stays far
+/// below what a regression costs: putting
 /// the beta.7 per-candidate parse back into routing (which made each
 /// operation on a subscribed RHEL 9 host take about 13 s) measured 3078
 /// parses here. Counting parses, not time, keeps the test deterministic.
-const REPO_PARSES_PER_OP_BUDGET: usize = 16;
+const REPO_PARSES_PER_OP_BUDGET: usize = 62;
 
 /// Sections in each large repo file, about a subscribed RHEL 9 host's
 /// `redhat.repo`.
@@ -6971,8 +6982,7 @@ fn empty_baseline() -> inspectah_core::baseline::BaselineData {
 
 /// The users section's delivery switch: the view carries it, the route
 /// sets it and undo restores it; a value other than `provisioning` or
-/// `image` is a bad request, and `image` on a snapshot with no baseline
-/// is refused with a key and records nothing. The view's preserved-hash
+/// `image` is a bad request. The view's preserved-hash
 /// flag follows it.
 #[tokio::test]
 async fn local_user_delivery_route_sets_the_section_switch() {
@@ -6989,24 +6999,6 @@ async fn local_user_delivery_route_sets_the_section_switch() {
         ..Default::default()
     });
 
-    let no_baseline = app(Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap.clone()))),
-    }));
-    let (status, body) = post_json(
-        &no_baseline,
-        "/api/local-user-delivery",
-        serde_json::json!({"delivery": "image"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(
-        body,
-        serde_json::json!({"error": "image_delivery_needs_baseline"})
-    );
-    let (_, view) = get_json(&no_baseline, "/api/view").await;
-    assert_eq!(view["local_user_delivery"], "provisioning");
-
-    snap.baseline = Some(empty_baseline());
     let app = app(Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),
     }));
@@ -8094,7 +8086,7 @@ async fn acknowledgement_request_table() {
     // Requests that change no `warn` row's include or content apply with
     // no acknowledgement. Image delivery needs a baseline.
     let mut snap = ack_snapshot();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     let state = ack_state(snap);
     let api = app(state.clone());
     for (path, body) in [

@@ -468,7 +468,8 @@ fn all_success_produces_complete() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -498,7 +499,8 @@ fn one_degraded_produces_partial() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -540,7 +542,8 @@ fn one_failed_produces_incomplete() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -600,7 +603,8 @@ fn panicking_inspector_produces_failed_status() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -768,7 +772,8 @@ fn test_scheduled_permission_denied_degraded() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -816,7 +821,8 @@ fn test_scheduled_not_found_silent() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -862,7 +868,7 @@ fn test_config_rpm_va_failure_degraded() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -906,7 +912,8 @@ fn test_config_etc_permission_denied_degraded() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -990,7 +997,8 @@ fn test_selinux_semanage_unavailable_degraded() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -1057,7 +1065,8 @@ fn test_config_unreadable_subtree_degrades() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -1122,7 +1131,8 @@ fn test_nonrpm_readelf_unavailable_completes() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -1181,7 +1191,8 @@ fn test_nonrpm_scan_dir_not_found_silent() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -1228,7 +1239,7 @@ fn test_wave2_rpm_unavailable_fails_all_dependents() {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
@@ -1256,7 +1267,7 @@ fn test_wave2_rpm_unavailable_fails_all_dependents() {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&empty_rpm_state),
-            baseline_data: None,
+            baseline_data: &inspectah_core::test_support::test_base(),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
             ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };

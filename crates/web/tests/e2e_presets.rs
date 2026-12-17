@@ -105,11 +105,11 @@ pub fn single_host() -> InspectionSnapshot {
         pretty_name: "Red Hat Enterprise Linux 9.4 (Plow)".into(),
         ..Default::default()
     });
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
         strategy: ResolutionStrategy::OsRelease,
-    });
-    snap.baseline = Some(BaselineData {
+    };
+    snap.baseline = BaselineData {
         image_digest: "sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
             .into(),
         packages: HashMap::from([
@@ -123,7 +123,7 @@ pub fn single_host() -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -311,7 +311,7 @@ pub fn with_groups() -> InspectionSnapshot {
 /// with two packages, included at scan when `included`, else excluded.
 pub fn vendor_repo(included: bool) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
@@ -321,7 +321,7 @@ pub fn vendor_repo(included: bool) -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     let member = |name: &str| PackageEntry {
         disposition: Disposition::from_bool(included),
         ..package(name, "1.0", "1", "vendor")
@@ -420,10 +420,10 @@ fn fleet_host(name: &str) -> InspectionSnapshot {
         pretty_name: "Red Hat Enterprise Linux 9.4 (Plow)".into(),
         ..Default::default()
     });
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
         strategy: ResolutionStrategy::OsRelease,
-    });
+    };
     snap
 }
 

@@ -9,7 +9,6 @@ use inspectah_core::types::aggregate::PrevalenceZone;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::repo::{RepoId, SectionId};
-use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::archive::{
     ArchiveLimits, Member, confined_rel, create_confined_dir, is_single_normal_component,
     read_archive,
@@ -603,23 +602,6 @@ fn decision_target(op: &RefinementOp) -> Option<&ItemId> {
     }
 }
 
-/// Refuses an op that sets Image delivery on a snapshot with no
-/// baseline: without the base's accounts the users block takes every
-/// group for one to create, and a base group's `groupadd` stops the
-/// build. Every other op passes. The live op check and replay both call
-/// it, so a saved session file cannot carry the choice past the refusal.
-fn check_delivery_baseline(
-    snapshot: &InspectionSnapshot,
-    op: &RefinementOp,
-) -> Result<(), RefineError> {
-    match op {
-        RefinementOp::SetLocalUserDelivery {
-            delivery: LocalUserDelivery::Image,
-        } if snapshot.baseline.is_none() => Err(RefineError::ImageDeliveryNeedsBaseline),
-        _ => Ok(()),
-    }
-}
-
 /// The row `op` names, when that row is locked in `snapshot`.
 fn locked_target<'a>(snapshot: &InspectionSnapshot, op: &'a RefinementOp) -> Option<&'a ItemId> {
     decision_target(op).filter(|item_id| is_item_locked(snapshot, item_id))
@@ -823,9 +805,9 @@ fn version_locks<'a>(
 struct ReplayRepoIndex<'a> {
     base: &'a RepoIndex,
     original: &'a InspectionSnapshot,
-    /// The repo files with the selections so far applied (only `rpm` is
-    /// set), and the index built from them, once there is a selection.
-    selected: Option<(InspectionSnapshot, RepoIndex)>,
+    /// The RPM section with the repo file selections so far applied, and
+    /// the index built from it, once there is a selection.
+    selected: Option<(Option<inspectah_core::types::rpm::RpmSection>, RepoIndex)>,
 }
 
 impl<'a> ReplayRepoIndex<'a> {
@@ -853,18 +835,15 @@ impl<'a> ReplayRepoIndex<'a> {
         else {
             return;
         };
-        let mut snap = match self.selected.take() {
-            Some((snap, _)) => snap,
-            None => InspectionSnapshot {
-                rpm: self.original.rpm.clone(),
-                ..Default::default()
-            },
+        let mut rpm = match self.selected.take() {
+            Some((rpm, _)) => rpm,
+            None => self.original.rpm.clone(),
         };
-        if let Some(rpm) = snap.rpm.as_mut() {
+        if let Some(rpm) = rpm.as_mut() {
             variant_ops::select_repo_file(rpm, path, target);
         }
-        let index = RepoIndex::build(&snap);
-        self.selected = Some((snap, index));
+        let index = RepoIndex::of_rpm(rpm.as_ref());
+        self.selected = Some((rpm, index));
     }
 }
 
@@ -1228,11 +1207,9 @@ impl RefineSession {
 
     /// Replays the restored timeline, the redo tail's included, and stops
     /// at the first entry the session now refuses (spec § 9.1), counted
-    /// from one: an op on a locked row, an Image delivery choice with no
-    /// baseline ([`check_delivery_baseline`]), an op that needed the
-    /// `warn` acknowledgement it does not carry, or a batch whose op
-    /// [`Self::check_batch_op`] refuses. A batch carries exclusions only,
-    /// so never a delivery choice. Each entry is judged against the
+    /// from one: an op on a locked row, an op that needed the `warn`
+    /// acknowledgement it does not carry, or a batch whose op
+    /// [`Self::check_batch_op`] refuses. Each entry is judged against the
     /// projection of the entries before it.
     fn refuse_replay(&mut self) -> Result<(), RefineError> {
         let cursor = self.cursor;
@@ -1243,8 +1220,7 @@ impl RefineSession {
             let checked = match &self.timeline[i] {
                 TimelineEntry::Op(op) => match locked_target(&self.original, op) {
                     Some(item_id) => Err(RefineError::RowLocked(item_id.clone())),
-                    None => check_delivery_baseline(&self.original, op)
-                        .and_then(|()| self.check_acknowledgement(op)),
+                    None => self.check_acknowledgement(op),
                 },
                 TimelineEntry::Batch { ops } => {
                     ops.iter().try_for_each(|op| self.check_batch_op(op))
@@ -2508,10 +2484,9 @@ impl RefineSession {
 
     /// Derive baseline summary from the current view's classified packages.
     ///
-    /// Returns `None` when the snapshot has no `target_image` or `baseline`.
     /// Counts reflect classification state, not triage state — they are
     /// stable across user include/exclude operations.
-    pub fn baseline_summary(&self) -> Option<BaselineSummary> {
+    pub fn baseline_summary(&self) -> BaselineSummary {
         derive_baseline_summary(&self.original, &self.view().packages)
     }
 
@@ -3070,7 +3045,6 @@ impl RefineSession {
                         "the snapshot has no users section".into(),
                     ));
                 }
-                check_delivery_baseline(&self.original, op)?;
             }
             RefinementOp::UserPassword(pw_op) => {
                 let uname = match pw_op {
@@ -3338,10 +3312,7 @@ impl RefineSession {
                     variant_ops::select_repo_file(rpm, path, target);
                 }
             }
-            RepoIndex::build(&InspectionSnapshot {
-                rpm,
-                ..Default::default()
-            })
+            RepoIndex::of_rpm(rpm.as_ref())
         };
         self.repo_index_selections = selections;
     }
@@ -6264,6 +6235,7 @@ mod tests {
     use super::*;
     use crate::types::UserPasswordOp;
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+    use inspectah_core::types::users::LocalUserDelivery;
     use inspectah_core::types::users::UserGroupSection;
 
     fn unit_name(unit: &str) -> inspectah_core::types::units::UnitName {
@@ -6285,7 +6257,7 @@ mod tests {
         let mut snap = test_snapshot();
         // Need baseline so the package gets Site bucket and stays include=true
         // after normalization, making SetInclude(false) a real change.
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -6295,7 +6267,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![PackageEntry {
             name: "httpd".into(),
@@ -6342,7 +6314,7 @@ mod tests {
         let mut snap = test_snapshot();
         // Need baseline so packages get Site bucket (user-added), not Investigate.
         // Leaf filtering only applies to Site, not Investigate.
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -6352,7 +6324,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![
             PackageEntry {
@@ -6415,7 +6387,7 @@ mod tests {
     #[test]
     fn containerfile_preview_only_includes_leaf_packages() {
         let mut snap = test_snapshot();
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -6425,7 +6397,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![
             PackageEntry {
@@ -6463,7 +6435,7 @@ mod tests {
     #[test]
     fn view_stats_respect_canonical_leaf_identity() {
         let mut snap = test_snapshot();
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -6473,7 +6445,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![
             PackageEntry {
@@ -6585,7 +6557,7 @@ mod tests {
     #[test]
     fn containerfile_excludes_baseline_suppressed_packages() {
         let mut snap = test_snapshot();
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -6595,7 +6567,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![
             PackageEntry {
@@ -6693,7 +6665,7 @@ mod tests {
     #[test]
     fn set_local_user_delivery_op_projects_the_section_switch() {
         let mut snap = test_snapshot_with_user();
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -6703,7 +6675,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let mut session = RefineSession::new(snap);
         let delivery = |session: &RefineSession| {
             session
@@ -6740,31 +6712,6 @@ mod tests {
             })
             .unwrap_err();
         assert!(matches!(err, RefineError::UnknownTarget(_)), "{err:?}");
-    }
-
-    /// With no baseline the users block cannot tell the base's groups from
-    /// the ones to create, so Image is refused and nothing is recorded;
-    /// Provisioning needs no baseline.
-    #[test]
-    fn image_delivery_without_a_baseline_is_refused() {
-        let snap = test_snapshot_with_user();
-        assert!(snap.baseline.is_none());
-        let mut session = RefineSession::new(snap);
-        let err = session
-            .apply(RefinementOp::SetLocalUserDelivery {
-                delivery: LocalUserDelivery::Image,
-            })
-            .unwrap_err();
-        assert!(
-            matches!(err, RefineError::ImageDeliveryNeedsBaseline),
-            "{err:?}"
-        );
-        assert!(!session.can_undo(), "nothing is recorded");
-        session
-            .apply(RefinementOp::SetLocalUserDelivery {
-                delivery: LocalUserDelivery::Provisioning,
-            })
-            .expect("provisioning needs no baseline");
     }
 
     #[test]
@@ -8039,7 +7986,7 @@ mod tests {
             hosts: Vec::new(),
         });
         // Baseline so packages land in Site bucket (leaf filtering applies)
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -8049,7 +7996,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.packages_added = vec![PackageEntry {
             name: "git".into(),
@@ -8251,7 +8198,7 @@ mod tests {
             ..Default::default()
         };
         // Baseline needed so packages get Site bucket and include=true survives normalization.
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -8261,7 +8208,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap
     }
 
@@ -8383,7 +8330,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -8393,7 +8340,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap
     }
 
@@ -8437,7 +8384,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -8447,7 +8394,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap
     }
 
@@ -8694,7 +8641,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -8704,7 +8651,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap
     }
 
@@ -8990,7 +8937,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -9000,7 +8947,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
 
         let mut session = RefineSession::new(snap);
 
@@ -9102,7 +9049,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -9112,7 +9059,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
 
         let session = RefineSession::new(snap);
         let view = session.view();
@@ -9179,7 +9126,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            s.baseline = Some(inspectah_core::baseline::BaselineData {
+            s.baseline = inspectah_core::baseline::BaselineData {
                 image_digest: "sha256:test".into(),
                 packages: std::collections::HashMap::new(),
                 extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -9189,7 +9136,7 @@ mod tests {
                 installs_weak_deps: true,
                 locale: Default::default(),
                 selinux: Default::default(),
-            });
+            };
             s
         });
 
@@ -11871,7 +11818,7 @@ mod operator_writes_with_reasons {
     /// snapshot.
     fn session() -> RefineSession {
         let mut snap = InspectionSnapshot::new();
-        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-11-30T00:00:00Z".into(),
@@ -11881,7 +11828,7 @@ mod operator_writes_with_reasons {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap.rpm = Some(RpmSection {
             packages_added: vec![PackageEntry {
                 name: "vendor-lib".into(),
@@ -12029,7 +11976,7 @@ mod repo_restore_tests {
     fn restore_snapshot() -> InspectionSnapshot {
         InspectionSnapshot {
             schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
-            baseline: Some(inspectah_core::baseline::BaselineData {
+            baseline: inspectah_core::baseline::BaselineData {
                 image_digest: "sha256:test".into(),
                 packages: std::collections::HashMap::new(),
                 extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -12039,7 +11986,7 @@ mod repo_restore_tests {
                 installs_weak_deps: true,
                 locale: Default::default(),
                 selinux: Default::default(),
-            }),
+            },
             rpm: Some(RpmSection {
                 packages_added: vec![
                     pkg("leaf", REPO, Disposition::included()),

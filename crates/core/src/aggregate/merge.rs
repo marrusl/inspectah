@@ -1816,7 +1816,6 @@ fn record_anaconda_hosts(merged: &mut [PackageEntry], sections: &[Option<RpmSect
 ///
 /// `baseline_host_idx` identifies which sorted host's baseline-bearing fields
 /// to use (e.g. `baseline_package_names`, `base_image`).
-/// When `None`, no baseline is selected and baseline fields use defaults.
 ///
 /// Returns `(merged_section, repo_conflicts)` where `repo_conflicts` maps
 /// `name.arch` identity keys to the distinct repos with host counts, only
@@ -1825,7 +1824,7 @@ pub fn merge_rpm_sections(
     sections: Vec<Option<RpmSection>>,
     total_hosts: usize,
     hostnames: &[String],
-    baseline_host_idx: Option<usize>,
+    baseline_host_idx: usize,
     class: &ClassPaths,
 ) -> Option<(RpmSection, HashMap<String, Vec<RepoSourceEntry>>)> {
     if sections.iter().all(|s| s.is_none()) {
@@ -2047,18 +2046,13 @@ pub fn merge_rpm_sections(
     // Baseline-bearing fields: source from the winning baseline host (not first-sorted).
     // This ensures RPM section baseline data is consistent with the top-level
     // baseline selection in the orchestrator.
-    let (baseline_package_names, baseline_module_streams, base_image, baseline_suppressed) =
-        if let Some(idx) = baseline_host_idx {
-            (
-                baseline_host_option(&sections, idx, |s| &s.baseline_package_names),
-                baseline_host_option(&sections, idx, |s| &s.baseline_module_streams),
-                baseline_host_option(&sections, idx, |s| &s.base_image),
-                baseline_host_option(&sections, idx, |s| &s.baseline_suppressed),
-            )
-        } else {
-            // No baseline selected — use defaults
-            (None, None, None, None)
-        };
+    let idx = baseline_host_idx;
+    let (baseline_package_names, baseline_module_streams, base_image, baseline_suppressed) = (
+        baseline_host_option(&sections, idx, |s| &s.baseline_package_names),
+        baseline_host_option(&sections, idx, |s| &s.baseline_module_streams),
+        baseline_host_option(&sections, idx, |s| &s.base_image),
+        baseline_host_option(&sections, idx, |s| &s.baseline_suppressed),
+    );
     // file_ownership: one entry per package name, holding every path any
     // host's copy of the package owns, in host order. Versions differ
     // between hosts, so one host's list can lack a path another host's
@@ -4119,7 +4113,7 @@ mod tests {
             vec![Some(host_a_rpm), Some(host_b_rpm), Some(host_c_rpm)],
             3,
             &hostnames,
-            None,
+            0,
             &crate::aggregate::merge::ClassPaths::default(),
         )
         .expect("merge should succeed");
@@ -4180,7 +4174,7 @@ mod tests {
                 ],
                 3,
                 &hostnames,
-                None,
+                0,
                 &crate::aggregate::merge::ClassPaths::default(),
             )
             .expect("merge should succeed")
@@ -4238,7 +4232,7 @@ mod tests {
                 sections.into_iter().map(Some).collect(),
                 total,
                 &hostnames,
-                None,
+                0,
                 &ClassPaths::default(),
             )
             .expect("merge should succeed")
@@ -4286,7 +4280,7 @@ mod tests {
             ],
             2,
             &hostnames,
-            None,
+            0,
             &crate::aggregate::merge::ClassPaths::default(),
         )
         .expect("merge should succeed");
@@ -4339,7 +4333,7 @@ mod tests {
             sections,
             2,
             &hostnames,
-            None,
+            0,
             &crate::aggregate::merge::ClassPaths::default(),
         )
         .expect("merge should succeed");
@@ -4382,7 +4376,7 @@ mod tests {
             sections,
             2,
             &hostnames,
-            None,
+            0,
             &crate::aggregate::merge::ClassPaths::default(),
         )
         .expect("merge should succeed");
@@ -4450,7 +4444,7 @@ mod tests {
             sections,
             3,
             &hostnames,
-            None,
+            0,
             &crate::aggregate::merge::ClassPaths::default(),
         )
         .expect("merge should succeed");
@@ -4496,7 +4490,7 @@ mod tests {
             sections,
             2,
             &hostnames,
-            None,
+            0,
             &crate::aggregate::merge::ClassPaths::default(),
         )
         .expect("merge should succeed");
@@ -4778,7 +4772,7 @@ mod tests {
             vec![Some(host_a_rpm), Some(host_b_rpm), Some(host_c_rpm)],
             3,
             &hostnames,
-            None,
+            0,
             &crate::aggregate::merge::ClassPaths::default(),
         )
         .expect("merge should succeed");

@@ -170,7 +170,7 @@ fn full_fixture() -> InspectionSnapshot {
     ];
     InspectionSnapshot {
         schema_version: SCHEMA_VERSION,
-        baseline: Some(baseline(&["bash", "suppressed", "openssl", "glibc"])),
+        baseline: baseline(&["bash", "suppressed", "openssl", "glibc"]),
         rpm: Some(RpmSection {
             packages_added: packages,
             baseline_suppressed: Some(vec![format!("suppressed.{ARCH}")]),
@@ -276,7 +276,7 @@ fn full_fixture() -> InspectionSnapshot {
     }
 }
 
-/// No baseline, a service with no owner, which also degrades the anaconda
+/// An empty base, a service with no owner, which also degrades the anaconda
 /// evidence, and tuned installed with a custom profile.
 fn degraded_fixture() -> InspectionSnapshot {
     InspectionSnapshot {

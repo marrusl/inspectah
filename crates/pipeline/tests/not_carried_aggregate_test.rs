@@ -52,7 +52,7 @@ fn host(hostname: &str, extra_leaf: &str) -> InspectionSnapshot {
         }),
         // A baseline, so the classifier sorts the packages into its Site
         // bucket rather than investigate.
-        baseline: Some(inspectah_core::baseline::BaselineData {
+        baseline: inspectah_core::baseline::BaselineData {
             image_digest: "sha256:0".into(),
             packages: Default::default(),
             extracted_at: "2026-11-30T00:00:00Z".into(),
@@ -62,7 +62,7 @@ fn host(hostname: &str, extra_leaf: &str) -> InspectionSnapshot {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        }),
+        },
         ..Default::default()
     };
     snap.meta.insert("hostname".into(), hostname.into());

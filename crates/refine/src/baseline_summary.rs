@@ -24,16 +24,12 @@ pub struct BaselineSummary {
 }
 
 /// Derive a `BaselineSummary` from the snapshot and classified packages.
-///
-/// Returns `None` when `target_image` or `baseline` is absent — the UI
-/// uses `Option<BaselineSummary>` to decide whether to show the baseline
-/// verification banner.
 pub fn derive_baseline_summary(
     snap: &InspectionSnapshot,
     packages: &[RefinedPackage],
-) -> Option<BaselineSummary> {
-    let target = snap.target_image.as_ref()?;
-    let baseline = snap.baseline.as_ref()?;
+) -> BaselineSummary {
+    let target = &snap.target_image;
+    let baseline = &snap.baseline;
 
     // The scan removes base-image packages from `packages_added` and
     // records them in `baseline_suppressed`, so on a scanned host refine's
@@ -60,7 +56,7 @@ pub fn derive_baseline_summary(
         .filter(|p| p.triage.bucket() == TriageBucket::Investigate)
         .count();
 
-    Some(BaselineSummary {
+    BaselineSummary {
         image_ref: target.image_ref.clone(),
         image_digest: baseline.image_digest.clone(),
         strategy: serde_json::to_string(&target.strategy)
@@ -70,7 +66,7 @@ pub fn derive_baseline_summary(
         baseline_count,
         user_added_count,
         review_count,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -88,10 +84,10 @@ mod tests {
 
     fn snapshot_with_baseline() -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.6".into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         let mut pkgs = HashMap::new();
         pkgs.insert(
             "bash".to_string(),
@@ -103,7 +99,7 @@ mod tests {
                 arch: "x86_64".into(),
             },
         );
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:abc123".into(),
             packages: pkgs,
             extracted_at: "2026-05-17T00:00:00Z".into(),
@@ -113,7 +109,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap.rpm = Some(RpmSection {
             baseline_package_names: Some(vec!["bash".into()]),
             packages_added: vec![
@@ -144,29 +140,10 @@ mod tests {
         let snap = snapshot_with_baseline();
         let packages = classify_packages(&snap);
         let summary = derive_baseline_summary(&snap, &packages);
-        assert!(summary.is_some(), "summary should be present with baseline");
-        let s = summary.unwrap();
+        let s = summary;
         assert_eq!(s.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
         assert_eq!(s.image_digest, "sha256:abc123");
         assert_eq!(s.strategy, "os-release");
-    }
-
-    #[test]
-    fn test_derive_baseline_summary_none_without_target_image() {
-        let mut snap = snapshot_with_baseline();
-        snap.target_image = None;
-        let packages = classify_packages(&snap);
-        let summary = derive_baseline_summary(&snap, &packages);
-        assert!(summary.is_none(), "no target_image -> None");
-    }
-
-    #[test]
-    fn test_derive_baseline_summary_none_without_baseline() {
-        let mut snap = snapshot_with_baseline();
-        snap.baseline = None;
-        let packages = classify_packages(&snap);
-        let summary = derive_baseline_summary(&snap, &packages);
-        assert!(summary.is_none(), "no baseline -> None");
     }
 
     #[test]
@@ -179,8 +156,7 @@ mod tests {
 
         // Get initial counts
         let summary1 = session.baseline_summary();
-        assert!(summary1.is_some());
-        let s1 = summary1.unwrap();
+        let s1 = summary1;
 
         // Exclude a package
         let op = RefinementOp::SetInclude {
@@ -195,8 +171,7 @@ mod tests {
 
         // Counts must be identical — they reflect classification, not triage
         let summary2 = session.baseline_summary();
-        assert!(summary2.is_some());
-        let s2 = summary2.unwrap();
+        let s2 = summary2;
         assert_eq!(
             s1.baseline_count, s2.baseline_count,
             "baseline_count must be stable"

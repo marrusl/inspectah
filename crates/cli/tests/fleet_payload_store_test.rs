@@ -1336,11 +1336,11 @@ const LINKED_DIR: &str = "/opt/app";
 fn scanned_under_base_link(hostname: &str, files: &[(&str, Vec<u8>)]) -> Exported {
     let (exec, root) = hashing_host(hostname, files);
     let mut snap = scan(&exec, false, Vec::new());
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: "registry.example/base:1".into(),
         strategy: ResolutionStrategy::OsRelease,
-    });
-    snap.baseline = Some(BaselineData {
+    };
+    snap.baseline = BaselineData {
         image_digest: "sha256:0".into(),
         packages: Default::default(),
         extracted_at: "2026-12-06T00:00:00Z".into(),
@@ -1356,7 +1356,7 @@ fn scanned_under_base_link(hostname: &str, files: &[(&str, Vec<u8>)]) -> Exporte
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     let exported = export_snapshot(snap, &exec, root.path());
     drop(root);
     exported

@@ -222,7 +222,8 @@ fn independent_inspectors_run_concurrently() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -276,7 +277,7 @@ fn rpm_state_flows_to_dependent_inspectors() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -309,7 +310,8 @@ fn rpm_failure_propagates() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -365,7 +367,8 @@ fn inspector_panic_contained() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -420,7 +423,8 @@ fn orchestrator_skips_inapplicable() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -501,7 +505,8 @@ fn three_wave_model_rpm_runs_in_wave1() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -566,7 +571,8 @@ fn three_wave_model_enriched_context_api_path() {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -595,7 +601,7 @@ fn three_wave_model_enriched_context_api_path() {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&extracted_state),
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };

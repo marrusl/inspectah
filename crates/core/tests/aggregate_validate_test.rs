@@ -1,5 +1,5 @@
 use inspectah_core::aggregate::validate::{
-    AggregateValidationError, AggregateWarning, InputRefusal, validate_snapshots,
+    AggregateValidationError, AggregateWarning, validate_snapshots,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -45,67 +45,6 @@ fn make_snap_with_arch(hostname: &str, arch: &str) -> InspectionSnapshot {
 // ===========================================================================
 // Hard errors
 // ===========================================================================
-
-/// An input with no base image or no target is refused: the fleet is
-/// compared with a target, so every host must have been. The error names
-/// every such host once, in label order.
-#[test]
-fn inputs_without_a_base_or_target_are_refused() {
-    let no_base = |name: &str| {
-        let mut snap = make_snap(name, "9.4");
-        snap.baseline = None;
-        snap
-    };
-    let no_target = |name: &str| {
-        let mut snap = make_snap(name, "9.4");
-        snap.target_image = None;
-        snap
-    };
-    /// The case, its inputs, and the hosts the refusal names, if any.
-    type Case = (
-        &'static str,
-        Vec<InspectionSnapshot>,
-        Option<&'static [&'static str]>,
-    );
-    let cases: [Case; 4] = [
-        (
-            "every host compared",
-            vec![make_snap("a", "9.4"), make_snap("b", "9.4")],
-            None,
-        ),
-        (
-            "a host with no base",
-            vec![make_snap("a", "9.4"), no_base("b")],
-            Some(&["b"]),
-        ),
-        (
-            "a host with no target",
-            vec![no_target("a"), make_snap("b", "9.4")],
-            Some(&["a"]),
-        ),
-        (
-            "one of each",
-            vec![no_base("c"), make_snap("b", "9.4"), no_target("a")],
-            Some(&["a", "c"]),
-        ),
-    ];
-    for (case, snaps, expected) in cases {
-        let refused: Vec<Vec<String>> = validate_snapshots(&snaps)
-            .errors
-            .into_iter()
-            .filter_map(|e| match e {
-                AggregateValidationError::Inputs(InputRefusal::InputWithoutBaseline { hosts }) => {
-                    Some(hosts)
-                }
-                _ => None,
-            })
-            .collect();
-        let expected: Vec<Vec<String>> = expected
-            .map(|hosts| vec![hosts.iter().map(|h| h.to_string()).collect()])
-            .unwrap_or_default();
-        assert_eq!(refused, expected, "{case}");
-    }
-}
 
 #[test]
 fn test_too_few_snapshots_zero() {
@@ -347,18 +286,18 @@ fn test_baseline_conflict_warning() {
     let mut a = make_snap("host-1", "9.4");
     let mut b = make_snap("host-2", "9.4");
     let mut c = make_snap("host-3", "9.4");
-    a.target_image = Some(TargetImageIdentity {
+    a.target_image = TargetImageIdentity {
         image_ref: "quay.io/rhel/rhel-bootc:9.4".to_string(),
         strategy: ResolutionStrategy::OsRelease,
-    });
-    b.target_image = Some(TargetImageIdentity {
+    };
+    b.target_image = TargetImageIdentity {
         image_ref: "quay.io/rhel/rhel-bootc:9.4".to_string(),
         strategy: ResolutionStrategy::OsRelease,
-    });
-    c.target_image = Some(TargetImageIdentity {
+    };
+    c.target_image = TargetImageIdentity {
         image_ref: "quay.io/rhel/rhel-bootc:9.5".to_string(),
         strategy: ResolutionStrategy::OsRelease,
-    });
+    };
     let result = validate_snapshots(&[a, b, c]);
     assert!(result.warnings.iter().any(|w| match w {
         AggregateWarning::BaselineConflict {
@@ -382,8 +321,8 @@ fn test_no_baseline_conflict_when_same() {
         image_ref: "quay.io/rhel/rhel-bootc:9.4".to_string(),
         strategy: ResolutionStrategy::OsRelease,
     };
-    a.target_image = Some(img.clone());
-    b.target_image = Some(img);
+    a.target_image = img.clone();
+    b.target_image = img;
     let result = validate_snapshots(&[a, b]);
     assert!(
         !result

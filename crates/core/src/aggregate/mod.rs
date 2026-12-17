@@ -79,7 +79,7 @@ fn host_records(
                     .filter(|(key, _)| key.as_str() != "hostname")
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect(),
-                baseline: snap.baseline.as_ref().map(HostBaseline::of),
+                baseline: HostBaseline::of(&snap.baseline),
             }
         })
         .collect()
@@ -172,10 +172,8 @@ pub fn merge_snapshots_with(
     // Snapshot-level field merging
     let (target_image, baseline_provisional) =
         select_target_image(&sorted_snapshots, target_image_override.as_deref());
-    let baseline_host_idx = target_image
-        .as_ref()
-        .and_then(|target| select_baseline_input(&sorted_snapshots, &target.image_ref));
-    let baseline = baseline_host_idx.and_then(|idx| sorted_snapshots[idx].baseline.clone());
+    let baseline_host_idx = select_baseline_input(&sorted_snapshots, &target_image.image_ref);
+    let baseline = sorted_snapshots[baseline_host_idx].baseline.clone();
     let completeness = merge_completeness(&sorted_snapshots);
 
     let aggregate_meta = AggregateSnapshotMeta {
@@ -229,11 +227,9 @@ pub fn merge_snapshots_with(
         .map(|s| s.users_groups.clone())
         .collect();
 
-    let mut merged = InspectionSnapshot::new();
+    let mut merged = InspectionSnapshot::compared_with(target_image, baseline);
     merged.schema_version = SCHEMA_VERSION;
     merged.aggregate_meta = Some(aggregate_meta);
-    merged.target_image = target_image;
-    merged.baseline = baseline;
     merged.completeness = completeness;
     // Redaction state is per-host; aggregate merges don't carry it.
     merged.redaction_state = None;
@@ -509,86 +505,71 @@ fn compute_section_host_counts(snapshots: &[InspectionSnapshot]) -> BTreeMap<Str
 fn select_target_image(
     snapshots: &[InspectionSnapshot],
     target_image_override: Option<&str>,
-) -> (Option<TargetImageIdentity>, bool) {
+) -> (TargetImageIdentity, bool) {
     // Explicit override takes precedence
     if let Some(override_ref) = target_image_override {
         return (
-            Some(TargetImageIdentity {
+            TargetImageIdentity {
                 image_ref: override_ref.to_string(),
                 strategy: ResolutionStrategy::CliOverride,
-            }),
+            },
             false, // explicit override is not provisional
         );
     }
 
     // Collect target images with counts
-    let mut image_counts: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
+    let mut image_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for snap in snapshots {
-        if let Some(ref ti) = snap.target_image {
-            *image_counts.entry(ti.image_ref.clone()).or_insert(0) += 1;
-        }
-    }
-
-    if image_counts.is_empty() {
-        return (None, false);
+        *image_counts
+            .entry(&snap.target_image.image_ref)
+            .or_insert(0) += 1;
     }
 
     // Find max count, break ties by lexicographic order
-    let mut candidates: Vec<(String, usize)> = image_counts.into_iter().collect();
-    candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    let selected_ref = &candidates[0].0;
+    let mut candidates: Vec<(&str, usize)> = image_counts.into_iter().collect();
+    candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
     let baseline_provisional = candidates.len() > 1;
 
-    // Find the first snapshot with this target image to get the strategy
-    let strategy = snapshots
+    // The first snapshot with the most common target, for its strategy.
+    // Validation refused an empty fleet, so there is one.
+    let selected = candidates.first().map(|(image_ref, _)| *image_ref);
+    let target = snapshots
         .iter()
-        .find(|s| {
-            s.target_image
-                .as_ref()
-                .map(|ti| &ti.image_ref == selected_ref)
-                .unwrap_or(false)
-        })
-        .and_then(|s| s.target_image.as_ref())
-        .map(|ti| ti.strategy.clone())
-        .unwrap_or(ResolutionStrategy::OsRelease);
-
-    (
-        Some(TargetImageIdentity {
-            image_ref: selected_ref.clone(),
-            strategy,
-        }),
-        baseline_provisional,
-    )
+        .map(|s| &s.target_image)
+        .find(|t| Some(t.image_ref.as_str()) == selected)
+        .expect("validation refuses an empty fleet");
+    (target.clone(), baseline_provisional)
 }
 
 /// The one input a fleet takes its base facts from: among the inputs whose
-/// target reference is `target` and that have a `baseline`, the newest
-/// `extracted_at`, a tie to the lower host (inputs are in canonical host
-/// order). Both the aggregate's `baseline` and the RPM baseline fields come
-/// from this index, so they describe the same base. With a floating tag
-/// such as `:latest`, hosts scanned on different days read different bases,
-/// and the newest is the one a build would pull.
+/// target reference is `target`, the newest `extracted_at`, a tie to the
+/// lower host (inputs are in canonical host order). Both the aggregate's
+/// `baseline` and the RPM baseline fields come from this index, so they
+/// describe the same base. With a floating tag such as `:latest`, hosts
+/// scanned on different days read different bases, and the newest is the
+/// one a build would pull.
 ///
 /// An `extracted_at` that does not parse as RFC 3339 sorts before every
 /// one that does.
-fn select_baseline_input(inputs: &[InspectionSnapshot], target: &str) -> Option<usize> {
+///
+/// `target` is one an input was scanned against: the most common one, or
+/// an override that `validate_target_override` has held to one.
+fn select_baseline_input(inputs: &[InspectionSnapshot], target: &str) -> usize {
     inputs
         .iter()
         .enumerate()
-        .filter_map(|(idx, snap)| {
-            let aimed = snap.target_image.as_ref()?.image_ref == target;
-            let baseline = snap.baseline.as_ref().filter(|_| aimed)?;
+        .filter(|(_, snap)| snap.target_image.image_ref == target)
+        .map(|(idx, snap)| {
             let extracted = time::OffsetDateTime::parse(
-                &baseline.extracted_at,
+                &snap.baseline.extracted_at,
                 &time::format_description::well_known::Rfc3339,
             )
             .ok();
-            Some((extracted, std::cmp::Reverse(idx)))
+            (extracted, std::cmp::Reverse(idx))
         })
         .max()
         .map(|(_, std::cmp::Reverse(idx))| idx)
+        .expect("validation refuses a target no input was scanned against")
 }
 
 /// Merge completeness across all snapshots.
@@ -747,7 +728,6 @@ mod tests {
         let snaps = vec![InspectionSnapshot::new()];
         let (ti, provisional) = select_target_image(&snaps, Some("registry.example.com/rhel:9.4"));
         assert!(!provisional);
-        let ti = ti.unwrap();
         assert_eq!(ti.image_ref, "registry.example.com/rhel:9.4");
         assert_eq!(ti.strategy, ResolutionStrategy::CliOverride);
     }
@@ -755,62 +735,53 @@ mod tests {
     #[test]
     fn test_select_target_image_most_common() {
         let mut s1 = InspectionSnapshot::new();
-        s1.target_image = Some(TargetImageIdentity {
+        s1.target_image = TargetImageIdentity {
             image_ref: "quay.io/rhel:9.4".into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         let mut s2 = InspectionSnapshot::new();
-        s2.target_image = Some(TargetImageIdentity {
+        s2.target_image = TargetImageIdentity {
             image_ref: "quay.io/rhel:9.4".into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         let mut s3 = InspectionSnapshot::new();
-        s3.target_image = Some(TargetImageIdentity {
+        s3.target_image = TargetImageIdentity {
             image_ref: "quay.io/rhel:9.3".into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
 
         let (ti, provisional) = select_target_image(&[s1, s2, s3], None);
         assert!(provisional);
-        let ti = ti.unwrap();
         assert_eq!(ti.image_ref, "quay.io/rhel:9.4");
     }
 
     #[test]
     fn test_select_target_image_tie_break_lexicographic() {
         let mut s1 = InspectionSnapshot::new();
-        s1.target_image = Some(TargetImageIdentity {
+        s1.target_image = TargetImageIdentity {
             image_ref: "b-image:1".into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         let mut s2 = InspectionSnapshot::new();
-        s2.target_image = Some(TargetImageIdentity {
+        s2.target_image = TargetImageIdentity {
             image_ref: "a-image:1".into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
 
         let (ti, provisional) = select_target_image(&[s1, s2], None);
         assert!(provisional);
         // Equal counts, lexicographic winner is "a-image:1"
-        assert_eq!(ti.unwrap().image_ref, "a-image:1");
-    }
-
-    #[test]
-    fn test_select_target_image_none_when_no_targets() {
-        let snaps = vec![InspectionSnapshot::new(), InspectionSnapshot::new()];
-        let (ti, provisional) = select_target_image(&snaps, None);
-        assert!(ti.is_none());
-        assert!(!provisional);
+        assert_eq!(ti.image_ref, "a-image:1");
     }
 
     /// A snapshot aimed at `target` whose base was extracted at `extracted_at`.
     fn aimed(target: &str, extracted_at: &str) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
-        snap.target_image = Some(TargetImageIdentity {
+        snap.target_image = TargetImageIdentity {
             image_ref: target.into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
-        snap.baseline = Some(crate::baseline::BaselineData {
+        };
+        snap.baseline = crate::baseline::BaselineData {
             image_digest: "sha256:abc".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: extracted_at.into(),
@@ -820,13 +791,13 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap
     }
 
     /// One table case: inputs as (target, extracted at), and the index
     /// expected to be chosen.
-    type BaselineInputCase<'a> = (&'a [(&'a str, &'a str)], Option<usize>);
+    type BaselineInputCase<'a> = (&'a [(&'a str, &'a str)], usize);
 
     /// Which input is chosen, table-driven.
     #[test]
@@ -834,27 +805,28 @@ mod tests {
         const T: &str = "quay.io/rhel:9.4";
         const OTHER: &str = "quay.io/rhel:9.3";
         let cases: [BaselineInputCase; 5] = [
-            (&[(T, "2026-01-01T00:00:00Z")], Some(0)),
-            (&[(OTHER, "2026-01-01T00:00:00Z")], None),
+            (&[(T, "2026-01-01T00:00:00Z")], 0),
+            // An input aimed at another target is never chosen.
+            (
+                &[(OTHER, "2026-01-05T00:00:00Z"), (T, "2026-01-01T00:00:00Z")],
+                1,
+            ),
             (
                 &[(T, "2026-01-01T00:00:00Z"), (T, "2026-01-02T00:00:00Z")],
-                Some(1),
+                1,
             ),
             // A tie goes to the lower host.
             (
                 &[(T, "2026-01-02T00:00:00Z"), (T, "2026-01-02T00:00:00Z")],
-                Some(0),
+                0,
             ),
             // An unreadable date loses to any readable one.
-            (&[(T, "not a date"), (T, "2026-01-01T00:00:00Z")], Some(1)),
+            (&[(T, "not a date"), (T, "2026-01-01T00:00:00Z")], 1),
         ];
         for (inputs, expected) in cases {
             let snaps: Vec<_> = inputs.iter().map(|(t, at)| aimed(t, at)).collect();
             assert_eq!(select_baseline_input(&snaps, T), expected, "{inputs:?}");
         }
-        let mut no_base = aimed(T, "2026-01-01T00:00:00Z");
-        no_base.baseline = None;
-        assert_eq!(select_baseline_input(&[no_base], T), None);
     }
 
     #[test]
@@ -1256,10 +1228,10 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), serde_json::json!(v)))
                 .collect(),
-            baseline: Some(HostBaseline {
+            baseline: HostBaseline {
                 version_id: Some("9.4".into()),
                 image_digest: format!("sha256:{}", "0".repeat(64)),
-            }),
+            },
         };
         assert_eq!(
             meta.hosts,

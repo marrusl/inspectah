@@ -2899,7 +2899,7 @@ mod tests {
     /// Mark each of `dirs` as a directory the base image holds as a link.
     fn base_links(snap: &mut InspectionSnapshot, dirs: &[&str]) {
         use inspectah_core::baseline::{BasePath, BaselineData};
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: Default::default(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -2919,7 +2919,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
     }
 
     /// A host's `/opt/myapp`: two regular files, a dangling `lib` and a

@@ -99,7 +99,7 @@ a single host, because no baseline data exists for them.
 - Package has no known repository source (`PackageNoRepoSource`)
 - Package was locally installed from an RPM file (`PackageLocalInstall`)
 - Package version was downgraded (`PackageVersionChanged` with downgrade direction)
-- Package has an empty or `@commandline` source repository (`PackageNoRepoSource`), or no baseline was available to compare against (`PackageProvenanceUnavailable`)
+- Package has an empty or `@commandline` source repository (`PackageNoRepoSource`)
 - Anaconda-installed package that may reflect user intent (`PackageInstallerAmbiguous`), or whose evidence was degraded (`PackageInstallerEvidenceUnavailable`)
 - Service has no owning package (`ServiceUnknownOrigin`)
 - Flatpak has incomplete provenance data (`FlatpakIncompleteProvenance`)

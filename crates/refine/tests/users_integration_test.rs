@@ -61,10 +61,10 @@ const TARGET: &str = "registry.redhat.io/rhel9/rhel-bootc:9.4";
 /// and `users`, as baseline extraction records them. Image delivery
 /// needs it to tell the base's groups from the ones to create.
 fn aimed_at_target(mut snap: InspectionSnapshot) -> InspectionSnapshot {
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: TARGET.into(),
         strategy: ResolutionStrategy::OsRelease,
-    });
+    };
     let mut base = BaselineData {
         image_digest: "sha256:0000".into(),
         packages: Default::default(),
@@ -81,7 +81,7 @@ fn aimed_at_target(mut snap: InspectionSnapshot) -> InspectionSnapshot {
             .groups
             .insert(AccountName::parse(name).expect("a group name"), gid);
     }
-    snap.baseline = Some(base);
+    snap.baseline = base;
     crate::own_base::with_own_base(snap)
 }
 

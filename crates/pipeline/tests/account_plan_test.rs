@@ -144,7 +144,7 @@ impl Fixture {
             packages_added: vec![package_entry("httpd", Disposition::included())],
             ..Default::default()
         });
-        snap.baseline = Some(baseline());
+        snap.baseline = baseline();
         Self { snap }
     }
 
@@ -153,7 +153,7 @@ impl Fixture {
     }
 
     fn base(&mut self) -> &mut BaselineData {
-        self.snap.baseline.as_mut().expect("a baseline")
+        &mut self.snap.baseline
     }
 
     fn host_user(
@@ -389,11 +389,6 @@ impl Fixture {
     /// The base facts hold no version for rpm.
     fn no_base_rpm(mut self) -> Self {
         self.base().packages.remove("rpm.x86_64");
-        self
-    }
-
-    fn no_baseline(mut self) -> Self {
-        self.snap.baseline = None;
         self
     }
 
@@ -1291,19 +1286,6 @@ fn var_only_directory_service_check() {
     assert!(!e.verify().contains("check_account "), "{}", e.verify());
 }
 
-/// No `baseline`: `appsvc` is declared as if the base were empty, and no
-/// `verify-base.sh` is staged.
-#[test]
-fn base_unknown_declares_as_if_base_empty() {
-    let e = Fixture::new().appsvc().appsvc_file().no_baseline().export();
-    assert_eq!(
-        e.sysusers.get("00-appsvc.conf").map(String::as_str),
-        Some(APPSVC_FILE_TEXT)
-    );
-    assert!(e.has_line(COPY_SYSUSERS), "{}", e.containerfile);
-    assert!(e.verify.is_none());
-}
-
 // ── Fleet ────────────────────────────────────────────────────────────
 
 /// The `RUN systemd-sysusers` lines, each as its file names.
@@ -1565,10 +1547,9 @@ fn package_sysusers_fixture() -> Fixture {
 /// a single host.
 #[test]
 fn package_sysusers_applied_where_rpm_does_not() {
-    let cases: [(&str, Step); 4] = [
+    let cases: [(&str, Step); 3] = [
         ("RHEL 9 base", |f| f.rpm_version(RHEL9_RPM)),
         ("no rpm version in the base facts", Fixture::no_base_rpm),
-        ("no baseline", Fixture::no_baseline),
         ("fleet on a RHEL 9 base", |f| {
             f.rpm_version(RHEL9_RPM).fleet()
         }),

@@ -86,7 +86,7 @@ fn test_snapshot() -> InspectionSnapshot {
     // known-repo packages as Site (user-added) rather than Investigate
     // (provenance unavailable). Without it, normalization sets
     // include=false on all packages.
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -96,7 +96,7 @@ fn test_snapshot() -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     crate::own_base::with_own_base(snap)
 }
 
@@ -478,7 +478,7 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
     });
     // Baseline required so httpd (Added + appstream) classifies as Site
     // and stays included after normalization.
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -488,7 +488,7 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
 
     let mut session = RefineSession::new(snap);
     // Repo-less packages are pre-excluded, and an excluded package gets no
@@ -790,7 +790,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
         redacted_by: "inspectah 0.8.0".into(),
         config_hash: "abc123".into(),
     });
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -800,7 +800,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
 
     let mut session = RefineSession::new(snap);
 

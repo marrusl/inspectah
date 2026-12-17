@@ -1098,12 +1098,14 @@ mod tests {
     }
 
     /// The lines a build actually runs that concern a repo-less RPM file:
-    /// not comments, and naming `repoless-packages/` or `/tmp/`.
+    /// not comments, not the base check that ends every install, and
+    /// naming `repoless-packages/` or `/tmp/`.
     fn active_lines(lines: &[String]) -> Vec<&str> {
         lines
             .iter()
             .map(|l| l.as_str())
             .filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty())
+            .filter(|l| !l.contains(crate::render::verify_base::VERIFY_BASE))
             .filter(|l| l.contains("repoless-packages/") || l.contains("/tmp/"))
             .collect()
     }

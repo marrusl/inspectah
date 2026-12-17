@@ -1069,7 +1069,6 @@ pub fn web_services_section(data: &RefServices) -> ReferenceSection {
                     .iter()
                     .map(|r| match r {
                         AdvisoryReason::PackageUnreachable => "package unreachable",
-                        AdvisoryReason::BaselineUnavailable => "baseline unavailable",
                     })
                     .collect();
                 ContextItem {
@@ -2440,7 +2439,7 @@ mod tests {
                 source_system: &source,
                 executor: &ScreenedExecutor::new(&exec),
                 rpm_state: None,
-                baseline_data: None,
+                baseline_data: &inspectah_core::test_support::test_base(),
                 accounts: &inspectah_core::accounts::HostAccounts::empty(),
                 ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             };
@@ -3234,7 +3233,7 @@ mod tests {
         use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, PackageState, RpmSection};
 
         let mut snap = InspectionSnapshot::new();
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -3244,7 +3243,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap.rpm = Some(RpmSection {
             packages_added: vec![
                 PackageEntry {
@@ -3788,7 +3787,7 @@ mod tests {
                     locale: Some(LocaleSettings::parse(host)),
                     ..Default::default()
                 }),
-                baseline: Some(BaselineData {
+                baseline: BaselineData {
                     image_digest: String::new(),
                     packages: Default::default(),
                     extracted_at: String::new(),
@@ -3798,7 +3797,7 @@ mod tests {
                     installs_weak_deps: true,
                     locale: LocaleSettings::parse(base),
                     selinux: Default::default(),
-                }),
+                },
                 ..Default::default()
             };
             let section = web_kernel_boot_section(&project_ref_kernel_boot(&snap));
@@ -3989,7 +3988,7 @@ mod tests {
         use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 
         let mut snap = InspectionSnapshot::new();
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -3999,7 +3998,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap.rpm = Some(RpmSection {
             packages_added: vec![
                 PackageEntry {
@@ -4068,7 +4067,7 @@ mod tests {
         use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 
         let mut snap = InspectionSnapshot::new();
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -4078,7 +4077,7 @@ mod tests {
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
         snap.rpm = Some(RpmSection {
             packages_added: vec![
                 PackageEntry {

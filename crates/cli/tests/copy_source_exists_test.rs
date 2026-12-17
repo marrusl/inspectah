@@ -560,13 +560,14 @@ fn scan_like(exec: &MockExecutor) -> InspectionSnapshot {
         &pkg_source(),
         &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         &inspectors,
-        Some(&baseline),
+        &inspectah_core::test_support::test_target(),
+        &baseline,
         &NullProgress,
         &AtomicBool::new(false),
     );
     let validated = validate(collected).expect("the snapshot validates");
     let mut snapshot = validated.state.snapshot;
-    snapshot.baseline = Some(baseline);
+    snapshot.baseline = baseline;
     // `--preserve ssh-keys`, so redaction keeps the user's key.
     snapshot.preserved_ssh_keys = true;
     redact(&mut snapshot, &RedactOptions::default());

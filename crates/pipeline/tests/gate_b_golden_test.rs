@@ -38,7 +38,7 @@ fn read(dir: &TempDir, name: &str) -> String {
 fn gate_b_baseline_is_the_10_2_base() {
     let snap = InspectionSnapshot::load(&crate::own_base::own_base_json(GATE_B))
         .expect("the gate B fixture loads");
-    let base = snap.baseline.as_ref().expect("gate B has a baseline");
+    let base = &snap.baseline;
     assert_eq!(base.release.version_id, "10.2");
     let modules: Vec<&str> = base.selinux.modules.keys().map(|m| m.as_str()).collect();
     assert_eq!(modules, ["extra_varrun", "permissive_rhcd_t"]);

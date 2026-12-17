@@ -4,6 +4,17 @@ expression: md
 ---
 # Audit Report
 
+## Baseline comparison
+
+| | |
+|---|---|
+| Target image | registry.redhat.io/rhel9/rhel-bootc:latest |
+| Resolution | os-release (auto-detected) |
+| Image digest | sha256:0000000000000000000000000000000000000000000000000000000000000000 |
+| Baseline extracted | 2026-12-16T00:00:00Z |
+| Baseline packages | 0 |
+| Version changes | all 0 shared packages at same version, 1 not in base image |
+
 ## Packages
 
 ### Packages

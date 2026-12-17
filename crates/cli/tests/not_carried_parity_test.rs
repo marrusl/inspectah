@@ -371,13 +371,14 @@ fn collected(exec: &MockExecutor) -> InspectionSnapshot {
         &pkg_source(),
         &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         &inspectors,
-        Some(&base),
+        &inspectah_core::test_support::test_target(),
+        &base,
         &NullProgress,
         &AtomicBool::new(false),
     );
     let validated = validate(collected).expect("the snapshot validates");
     let mut snapshot = validated.state.snapshot;
-    snapshot.baseline = Some(base);
+    snapshot.baseline = base;
     redact(&mut snapshot, &RedactOptions::default());
     if let Some(rpm) = snapshot.rpm.as_mut() {
         scan_dnf_cache_for_repoless(
@@ -1483,10 +1484,10 @@ fn a_fleet_of_identical_hosts_carries_its_unit_owners() {
         // The scan records the image it resolved, and the merge takes the
         // fleet's baseline from the host whose target matches.
         let mut snapshot = collected(&mock);
-        snapshot.target_image = Some(TargetImageIdentity {
+        snapshot.target_image = TargetImageIdentity {
             image_ref: FLEET_TARGET_IMAGE.into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         scan_export(snapshot, &out);
         let tarball = dir.path().join(format!("{hostname}.tar.gz"));
         create_tarball(
@@ -1646,10 +1647,10 @@ fn fleet_not_carried_notice_parity() {
         let out = dir.path().join(hostname);
         let mock = mock.with_file("/etc/hostname", &format!("{hostname}\n"));
         let mut snapshot = collected(&mock);
-        snapshot.target_image = Some(TargetImageIdentity {
+        snapshot.target_image = TargetImageIdentity {
             image_ref: FLEET_TARGET_IMAGE.into(),
             strategy: ResolutionStrategy::OsRelease,
-        });
+        };
         let scanned = scan_export(snapshot, &out);
         let has_owner = scanned
             .rpm

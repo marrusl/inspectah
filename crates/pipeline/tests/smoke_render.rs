@@ -281,10 +281,10 @@ fn kernelboot_containerfile_names_no_sysctl() {
 fn snapshot_with_locale(host: &str, base: &str) -> InspectionSnapshot {
     let mut snap = snapshot_with_kernelboot();
     snap.kernel_boot.as_mut().unwrap().locale = Some(LocaleSettings::parse(host));
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         locale: LocaleSettings::parse(base),
         ..rhel_10_2_baseline()
-    });
+    };
     snap
 }
 
@@ -2052,8 +2052,6 @@ fn contested_prevalence() -> AggregatePrevalence {
 fn hazard_synthesis_snapshot() -> inspectah_core::snapshot::InspectionSnapshot {
     let mut snap = needed_synthesis_snapshot();
     snap.baseline
-        .as_mut()
-        .expect("a baseline")
         .selinux
         .fcontext_rules
         .push(sel::equivalence("/var/srv", "/opt"));
@@ -2945,13 +2943,13 @@ fn rhel_10_2_baseline() -> inspectah_core::baseline::BaselineData {
 fn snapshot_from(
     image_ref: &str,
     strategy: inspectah_core::baseline::ResolutionStrategy,
-    baseline: Option<inspectah_core::baseline::BaselineData>,
+    baseline: inspectah_core::baseline::BaselineData,
 ) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.target_image = Some(inspectah_core::baseline::TargetImageIdentity {
+    snap.target_image = inspectah_core::baseline::TargetImageIdentity {
         image_ref: image_ref.into(),
         strategy,
-    });
+    };
     snap.baseline = baseline;
     snap
 }
@@ -2981,7 +2979,7 @@ fn from_comment_records_checked_release() {
     let snap = snapshot_from(
         "registry.redhat.io/rhel10/rhel-bootc:latest",
         inspectah_core::baseline::ResolutionStrategy::OsRelease,
-        Some(rhel_10_2_baseline()),
+        rhel_10_2_baseline(),
     );
     assert_eq!(
         from_block(&snap),
@@ -3000,7 +2998,7 @@ fn from_comment_pinned_drops_latest_sentence() {
     let snap = snapshot_from(
         "registry.redhat.io/rhel10/rhel-bootc:10.2",
         inspectah_core::baseline::ResolutionStrategy::CliOverride,
-        Some(rhel_10_2_baseline()),
+        rhel_10_2_baseline(),
     );
     let block = from_block(&snap);
     assert_eq!(block[0], "FROM registry.redhat.io/rhel10/rhel-bootc:10.2");
@@ -3021,7 +3019,7 @@ fn from_comment_override_latest_keeps_latest_sentence() {
     let snap = snapshot_from(
         "registry.redhat.io/rhel10/rhel-bootc:latest",
         inspectah_core::baseline::ResolutionStrategy::CliOverride,
-        Some(rhel_10_2_baseline()),
+        rhel_10_2_baseline(),
     );
     assert_eq!(
         from_block(&snap),
@@ -3042,7 +3040,7 @@ fn from_comment_digest_pinned_latest_drops_latest_sentence() {
     let snap = snapshot_from(
         &image_ref,
         inspectah_core::baseline::ResolutionStrategy::CliOverride,
-        Some(rhel_10_2_baseline()),
+        rhel_10_2_baseline(),
     );
     let block = from_block(&snap);
     assert_eq!(block[0], format!("FROM {image_ref}"));
@@ -3053,22 +3051,6 @@ fn from_comment_digest_pinned_latest_drops_latest_sentence() {
         "{block:#?}"
     );
     assert!(!comment.contains("minor release"), "{block:#?}");
-}
-
-#[test]
-fn from_comment_base_unknown() {
-    let snap = snapshot_from(
-        "registry.redhat.io/rhel10/rhel-bootc:latest",
-        inspectah_core::baseline::ResolutionStrategy::OsRelease,
-        None,
-    );
-    assert_eq!(
-        from_block(&snap),
-        [
-            "FROM registry.redhat.io/rhel10/rhel-bootc:latest",
-            "# Not checked against a base image: the scan could not read one.",
-        ]
-    );
 }
 
 /// Only RHEL's default tag follows minor releases: a `latest` tag read from
@@ -3085,7 +3067,7 @@ fn from_comment_non_rhel_latest_has_no_minor_sentence() {
     let snap = snapshot_from(
         "quay.io/fedora/fedora-bootc:latest",
         inspectah_core::baseline::ResolutionStrategy::BootcStatus,
-        Some(baseline),
+        baseline,
     );
     let block = from_block(&snap);
     let comment = comment_text(&block[1..]);

@@ -78,8 +78,11 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             package("httpd"),
+            // No enabled repo provides it, so it is triaged for review
+            // and stays in the view though the scan excluded it.
             PackageEntry {
                 disposition: Disposition::decided(false, Some(DefaultReason::UnknownProvenance)),
+                state: PackageState::NoRepo,
                 ..package("localtool")
             },
         ],

@@ -281,7 +281,7 @@ fn aggregate_refine_full_lifecycle() {
         aggregate_ctx,
         &main_id,
         TriageBucket::Investigate,
-        TriageReason::PackageProvenanceUnavailable,
+        TriageReason::PackageNoRepoSource,
         3,
         5,
     );

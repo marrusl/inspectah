@@ -135,11 +135,7 @@ pub fn automatic_count(snap: &InspectionSnapshot) -> usize {
 /// members' notices depend on: read from the resolved target image, so a
 /// `--base-image` override moves it. No target is not measured.
 pub fn base_release(snap: &InspectionSnapshot) -> BaseRelease {
-    snap.target_image
-        .as_ref()
-        .map_or(BaseRelease::Unmeasured, |target| {
-            BaseRelease::of_image(&target.image_ref)
-        })
+    BaseRelease::of_image(&snap.target_image.image_ref)
 }
 
 /// How many class rows the export leaves out.
@@ -570,17 +566,17 @@ mod tests {
 
     /// The snapshot of [`snap`] scanned on RHEL `version_id` with `target`
     /// as the Containerfile's base, and `/etc/nvme/hostnqn` left out.
-    fn snap_with_nvme(version_id: &str, target: Option<&str>) -> InspectionSnapshot {
+    fn snap_with_nvme(version_id: &str, target: &str) -> InspectionSnapshot {
         let mut snap = snap();
         snap.os_release = Some(inspectah_core::types::os::OsRelease {
             id: "rhel".into(),
             version_id: version_id.into(),
             ..Default::default()
         });
-        snap.target_image = target.map(|image_ref| inspectah_core::baseline::TargetImageIdentity {
-            image_ref: image_ref.into(),
+        snap.target_image = inspectah_core::baseline::TargetImageIdentity {
+            image_ref: target.into(),
             strategy: inspectah_core::baseline::ResolutionStrategy::OsRelease,
-        });
+        };
         snap.config.as_mut().unwrap().files.push(ConfigFileEntry {
             path: "/etc/nvme/hostnqn".into(),
             disposition: Disposition::decided(
@@ -608,7 +604,7 @@ mod tests {
     /// the count of files recreated without operator action leaves it out.
     #[test]
     fn the_nvme_host_id_is_an_owed_step_on_rhel_9() {
-        let snap = snap_with_nvme("9.8", Some(RHEL9_BASE));
+        let snap = snap_with_nvme("9.8", RHEL9_BASE);
         let nvme = table_row(&snap, "/etc/nvme/hostnqn");
         assert!(
             nvme.contains("at provisioning: nvme gen-hostnqn > /etc/nvme/hostnqn"),
@@ -662,7 +658,7 @@ mod tests {
     /// nothing is owed for it and it counts as recreated.
     #[test]
     fn the_nvme_host_id_is_automatic_on_rhel_10() {
-        let snap = snap_with_nvme("10.2", Some(RHEL10_BASE));
+        let snap = snap_with_nvme("10.2", RHEL10_BASE);
         assert_nvme_automatic(&snap);
     }
 
@@ -670,18 +666,17 @@ mod tests {
     /// the scanned host: `--base-image` moves it either way.
     #[test]
     fn the_nvme_host_id_follows_the_target_base_not_the_host() {
-        assert_nvme_automatic(&snap_with_nvme("9.8", Some(RHEL10_BASE)));
-        assert_nvme_owed(&snap_with_nvme("10.2", Some(RHEL9_BASE)));
+        assert_nvme_automatic(&snap_with_nvme("9.8", RHEL10_BASE));
+        assert_nvme_owed(&snap_with_nvme("10.2", RHEL9_BASE));
     }
 
-    /// A base whose release cannot be read from its reference, or no
-    /// target at all, owes the step whatever the host runs.
+    /// A base whose release cannot be read from its reference owes the
+    /// step whatever the host runs.
     #[test]
     fn the_nvme_host_id_is_owed_on_an_unknown_target() {
         for target in [
-            Some("quay.io/example/derived:latest"),
-            Some("quay.io/example/derived@sha256:0123456789abcdef"),
-            None,
+            "quay.io/example/derived:latest",
+            "quay.io/example/derived@sha256:0123456789abcdef",
         ] {
             assert_nvme_owed(&snap_with_nvme("10.2", target));
         }

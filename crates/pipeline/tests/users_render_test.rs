@@ -189,7 +189,7 @@ fn run(inspector: &dyn Inspector, exec: &MockExecutor) -> InspectorOutput {
         source_system: &source,
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: None,
-        baseline_data: None,
+        baseline_data: &inspectah_core::test_support::test_base(),
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
         ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
@@ -1771,7 +1771,7 @@ pub(crate) fn with_base_groups(
             .groups
             .insert(AccountName::parse(name).expect("a group name"), *gid);
     }
-    snap.baseline = Some(base);
+    snap.baseline = base;
     snap
 }
 

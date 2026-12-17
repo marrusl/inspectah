@@ -28,7 +28,7 @@ fn empty_baseline() -> BaselineData {
 
 pub fn make_snap_with_repos() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.baseline = Some(empty_baseline());
+    snap.baseline = empty_baseline();
     snap.rpm = Some(RpmSection {
         packages_added: vec![
             PackageEntry {

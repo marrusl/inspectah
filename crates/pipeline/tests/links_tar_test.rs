@@ -62,7 +62,7 @@ fn snapshot(items: Vec<UnmanagedFile>, base_links: &[&str]) -> InspectionSnapsho
         ..InspectionSnapshot::new()
     };
     if !base_links.is_empty() {
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: Default::default(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -82,7 +82,7 @@ fn snapshot(items: Vec<UnmanagedFile>, base_links: &[&str]) -> InspectionSnapsho
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
     }
     snap
 }

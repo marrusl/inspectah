@@ -121,25 +121,22 @@ fn both_exports_violations(label: &str, snap: &InspectionSnapshot, record: Recor
         .collect()
 }
 
-/// The base's `SELINUX=` line, or the base the scan did not read.
+/// The base's `SELINUX=` line.
 #[derive(Debug, Clone, Copy)]
 enum Base {
     Configured(SelinuxMode),
     /// A base whose /etc/selinux/config names no mode.
     Lineless,
-    /// No baseline: the render takes the base as enforcing.
-    Unread,
 }
 
 /// A RHEL 9.4 bootc base, the host's own release, with a targeted policy
 /// and `base`'s `SELINUX=`.
-fn baseline(base: Base) -> Option<BaselineData> {
+fn baseline(base: Base) -> BaselineData {
     let configured = match base {
         Base::Configured(mode) => Some(mode),
         Base::Lineless => None,
-        Base::Unread => return None,
     };
-    Some(BaselineData {
+    BaselineData {
         image_digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
             .into(),
         packages: Default::default(),
@@ -159,7 +156,7 @@ fn baseline(base: Base) -> Option<BaselineData> {
             policy_type: Some("targeted".into()),
             ..Default::default()
         },
-    })
+    }
 }
 
 /// The host's edited `/etc/selinux/config` as an included config row,
@@ -362,7 +359,7 @@ fn selinux_mode_never_disabled_over_fixtures() {
             SelinuxModes::Host(host(Some(Disabled), Some(false), Some(false), None));
         let kb = worst.kernel_boot.get_or_insert_with(Default::default);
         kb.cmdline.push_str(" selinux=0 enforcing=0 autorelabel=1");
-        if let Some(base) = worst.baseline.as_mut() {
+        if let Some(base) = Some(&mut worst.baseline) {
             base.selinux.configured = Some(Disabled);
         }
         let carried = holding_host_config(&worst, "SELINUX=disabled\nSELINUXTYPE=targeted\n");
@@ -402,7 +399,6 @@ fn host_mode() -> impl Strategy<Value = HostSelinuxMode> {
 
 fn base() -> impl Strategy<Value = Base> {
     prop_oneof![
-        Just(Base::Unread),
         Just(Base::Lineless),
         mode().prop_map(|m| m.map_or(Base::Lineless, Base::Configured)),
     ]

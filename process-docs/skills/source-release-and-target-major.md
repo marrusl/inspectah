@@ -51,6 +51,13 @@ An aggregate passes because its `os_release` is the first host's and its
 `baseline` is the selected input's, both of the fleet's one major (see
 [aggregate-vs-single-host-behavioral-split](aggregate-vs-single-host-behavioral-split.md) § 6).
 
+The base and target are required fields of `InspectionSnapshot`, so the
+first two refusals come from a probe that runs before the full
+deserialize (see
+[snapshot-schema-versioning](snapshot-schema-versioning.md)); a snapshot in
+memory always has both, and the scan, collection and every renderer take
+them without an `Option`.
+
 Every test that loads a snapshot gives it a target and an empty base of its
 own release through `crates/core/tests/support/own_base.rs`
 (`with_own_base`, `give_own_base`, `own_base_json`), included by path in

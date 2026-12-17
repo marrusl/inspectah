@@ -98,7 +98,7 @@ fn host(files: &[&str], paths: &[(&str, BasePath)]) -> InspectionSnapshot {
         packages_added: vec![package("httpd")],
         ..Default::default()
     });
-    snap.baseline = Some(baseline(paths));
+    snap.baseline = baseline(paths);
     snap
 }
 
@@ -115,7 +115,6 @@ fn containerfile(out: &Path) -> String {
 
 fn listed(snap: &InspectionSnapshot) -> Vec<String> {
     VerifyBase::from_snapshot(snap, &VerifiedUploads::new())
-        .expect("a baseline")
         .written_directories
         .into_iter()
         .collect()
@@ -546,24 +545,12 @@ fn verify_base_runs_alone_without_an_install_line() {
     assert!(out.path().join(VERIFY_BASE).exists());
 }
 
-/// A snapshot with no baseline stages no script and copies none.
-#[test]
-fn no_verify_base_without_baseline() {
-    let mut snap = host(&["/etc/myapp/app.conf"], &[]);
-    snap.baseline = None;
-    assert!(VerifyBase::from_snapshot(&snap, &VerifiedUploads::new()).is_none());
-    let out = export(&snap);
-    assert!(!out.path().join(VERIFY_BASE).exists());
-    let containerfile = containerfile(out.path());
-    assert!(!containerfile.contains("verify-base.sh"), "{containerfile}");
-}
-
 /// The script's header and release block carry the base's facts, each
 /// value one shell word.
 #[test]
 fn script_header_names_the_checked_base() {
     let snap = host(&["/etc/myapp/app.conf"], &[]);
-    let verify = VerifyBase::from_snapshot(&snap, &VerifiedUploads::new()).expect("a baseline");
+    let verify = VerifyBase::from_snapshot(&snap, &VerifiedUploads::new());
     assert_eq!(verify.release_name, "Red Hat Enterprise Linux 10.2");
     assert_eq!(verify.checked_distribution, "rhel");
     assert_eq!(verify.checked_release, "10.2");
@@ -604,9 +591,7 @@ fn script_names_no_host_or_fleet() {
         ("host", host(&["/etc/myapp/app.conf"], &[])),
         ("fleet", snap),
     ] {
-        let script = VerifyBase::from_snapshot(&snap, &VerifiedUploads::new())
-            .expect("a baseline")
-            .script();
+        let script = VerifyBase::from_snapshot(&snap, &VerifiedUploads::new()).script();
         for identity in ["gateb-a", "web-fleet"] {
             assert!(
                 !script.contains(identity),
@@ -620,8 +605,7 @@ fn script_names_no_host_or_fleet() {
 /// it is data in the script.
 #[test]
 fn listed_values_are_shell_words() {
-    let mut verify =
-        VerifyBase::from_snapshot(&host(&[], &[]), &VerifiedUploads::new()).expect("a baseline");
+    let mut verify = VerifyBase::from_snapshot(&host(&[], &[]), &VerifiedUploads::new());
     verify.checked_release = "10.2$(touch /x)".into();
     verify.written_directories.insert("/opt/my app".into());
     let script = verify.script();
@@ -665,12 +649,7 @@ fn unmanaged_under_link() -> InspectionSnapshot {
         ],
     );
     let adm = AccountName::parse("adm").expect("a name");
-    snap.baseline
-        .as_mut()
-        .expect("a baseline")
-        .accounts
-        .groups
-        .insert(adm.clone(), 4);
+    snap.baseline.accounts.groups.insert(adm.clone(), 4);
     let root = AccountRef::Named {
         name: AccountName::parse("root").expect("a name"),
         id: 0,

@@ -26,9 +26,9 @@ expression: rows(&default_tuned_fixture())
       "triage": {
         "triage": {
           "mode": "single_host",
-          "investigate": null
+          "site": null
         },
-        "primary_reason": "package_provenance_unavailable"
+        "primary_reason": "package_user_added"
       }
     }
   ],

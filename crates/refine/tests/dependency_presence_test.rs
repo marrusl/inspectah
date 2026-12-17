@@ -75,7 +75,7 @@ fn snapshot() -> InspectionSnapshot {
         dep_alternatives: Some(Default::default()),
         ..Default::default()
     });
-    snap.baseline = Some(BaselineData {
+    snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages,
         extracted_at: "2026-11-08T00:00:00Z".into(),
@@ -85,7 +85,7 @@ fn snapshot() -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap.units = Some(UnitSection {
         state_changes: vec![
             UnitStateChange::new(

@@ -60,8 +60,7 @@
         "no_repo_source": "no repo serves it",
         "source_repo_unknown": "the scan could not look up which repository it came from, so re-scan with repository access",
         "dnf_unavailable": "the scan could not run dnf to look up which repository it came from, so make the dnf command usable on the host, then re-scan",
-        "version_downgrade": "it is older than the base image's version",
-        "no_baseline": "there is no base image package list to compare it with"
+        "version_downgrade": "it is older than the base image's version"
       }
     }
   },
@@ -333,10 +332,6 @@
   "bulk_include_not_accepted": {
     "label": "Include all removed",
     "sentence": "Refine has no Include all. Include rows one by one, or turn on their repo or group."
-  },
-  "image_delivery_needs_baseline": {
-    "label": "Image delivery needs the base image",
-    "sentence": "Local users can be created in the image only when the scan read the target image's accounts, and this one did not. They stay with provisioning: the kickstart and blueprint create them."
   },
   "kernel_argument_control_character": {
     "label": "Kernel argument has a control character",
@@ -692,10 +687,6 @@
     "label": "System account not created",
     "sentence": "The system user {name} is on the host and nothing in the image creates it, but its primary group cannot be created before it, so the image does not have it."
   },
-  "system_accounts_not_compared": {
-    "label": "System accounts not compared",
-    "sentence": "The scan read no base image, so the host's system accounts were not compared with the image's and no change to them is carried."
-  },
   "package_account_not_compared": {
     "label": "Package account not compared",
     "sentence": "In the image the package {package} creates the {namespace} {name}, so the host's id {id} and its other settings are not compared or carried: the image takes the package's.",
@@ -757,10 +748,6 @@
   "snapshot_without_source_release": {
     "label": "Snapshot has no host release",
     "sentence": "This snapshot records no /etc/os-release for the host, so inspectah cannot check that its base image is the host's major release. Scan the host again with this version of inspectah, and aggregate again if this is a fleet."
-  },
-  "input_without_baseline": {
-    "label": "Hosts with no base image",
-    "sentence": "These hosts record no base image or no target: {hosts}. inspectah compares every host with its target, so scan each of them again with this version of inspectah, then aggregate again."
   },
   "target_image_not_scanned": {
     "label": "Target image not scanned against",

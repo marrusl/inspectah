@@ -366,6 +366,30 @@ This keeps serialized JSON minimal (omitting `null` and `false` values)
 while ensuring older JSON without these fields deserializes cleanly.
 Missing either annotation breaks one direction of the roundtrip.
 
+### Required Fields Are Probed Before the Full Parse
+
+`baseline` and `target_image` are plain fields, not `Option`, so every
+in-memory snapshot carries a base and a target. Making them required
+did not bump the version: a snapshot that loaded before already had
+both, and its JSON is unchanged (`a_valid_snapshot_round_trips_unchanged`
+in `crates/core/tests/snapshot_test.rs` holds this on the gate B
+fixture).
+
+A required field without `serde(default)` turns a missing value into
+serde's missing-field text, so `load` reads a small `Probe` first: the
+version and each required field as `Option<serde::de::IgnoredAny>`. A
+wrong version is refused first, then a missing or `null` `baseline` gets
+`SnapshotRefusalKind::SnapshotWithoutBaseline` and a missing `target_image`
+`SnapshotWithoutTarget`, the catalog sentences, before the full
+deserialize runs. A new required field that needs a clear refusal goes
+in the probe the same way; one that does not can rely on serde's text.
+
+Tests build a snapshot with `InspectionSnapshot::new()` or the
+test-only `Default`, both behind core's `test-support` feature, which
+fill the fields from `inspectah_core::test_support` (`test_target`,
+`test_base`, an empty RHEL 9.6 base). Production code builds one with
+`InspectionSnapshot::compared_with(target, baseline)`.
+
 ### Aggregate Snapshots Share the Schema
 
 Aggregate aggregation (`inspectah aggregate`) reads individual host snapshots

@@ -1318,7 +1318,7 @@ pub(crate) fn base_link_above<'s>(
     snap: &'s InspectionSnapshot,
     dest: &Destination,
 ) -> Option<(Destination, &'s str)> {
-    let paths = &snap.baseline.as_ref()?.paths;
+    let paths = &snap.baseline.paths;
     let ancestors: Vec<Destination> =
         std::iter::successors(dest.parent(), Destination::parent).collect();
     ancestors

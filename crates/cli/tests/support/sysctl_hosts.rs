@@ -438,7 +438,8 @@ pub fn scan_exec(exec: &MockExecutor, inspectors: Vec<Box<dyn Inspector>>) -> In
         &pkg_source(),
         &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );
@@ -462,7 +463,8 @@ pub fn scan_exec_raw(
         &pkg_source(),
         &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         &inspectors,
-        None,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
         &NullProgress,
         &AtomicBool::new(false),
     );

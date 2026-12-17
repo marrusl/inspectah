@@ -14,11 +14,14 @@ thiserror.workspace = true
 time = { version = "0.3", features = ["serde", "serde-well-known", "parsing", "formatting"] }
 
 [features]
-# Counts parse_repo_sections calls, for tests in other crates that pin how
-# often a caller parses repo files. Enable it only as a dev-dependency.
+# Test-only support for other crates' tests: counts parse_repo_sections
+# calls, and gives InspectionSnapshot a Default with a test base and
+# target. Enable it only as a dev-dependency.
 test-support = []
 
 [dev-dependencies]
+# This crate's integration tests build test snapshots too.
+inspectah-core = { path = ".", features = ["test-support"] }
 insta.workspace = true
 proptest = "1"
 

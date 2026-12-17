@@ -1,0 +1,51 @@
+//! The base and target a test snapshot is compared with when the test
+//! names none: what [`crate::snapshot::InspectionSnapshot`]'s test-only
+//! `Default` holds. Built for this crate's tests and for the
+//! `test-support` feature, which other crates enable as a dev-dependency.
+
+use crate::baseline::{BaselineData, ResolutionStrategy, TargetImageIdentity};
+use crate::types::os::OsRelease;
+
+/// The host release a snapshot that records none is given.
+pub fn test_host_release() -> OsRelease {
+    OsRelease {
+        id: "rhel".into(),
+        name: "Red Hat Enterprise Linux".into(),
+        version_id: "9.6".into(),
+        ..Default::default()
+    }
+}
+
+/// The target reference a test snapshot is read from.
+pub const TEST_TARGET_IMAGE: &str = "registry.redhat.io/rhel9/rhel-bootc:latest";
+
+/// [`TEST_TARGET_IMAGE`], resolved from the host's release.
+pub fn test_target() -> TargetImageIdentity {
+    TargetImageIdentity {
+        image_ref: TEST_TARGET_IMAGE.into(),
+        strategy: ResolutionStrategy::OsRelease,
+    }
+}
+
+/// An empty base of `release`: no packages, accounts, paths, SELinux
+/// facts or locale, so it adds nothing a test did not ask for.
+pub fn empty_base(release: OsRelease) -> BaselineData {
+    BaselineData {
+        image_digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            .into(),
+        packages: Default::default(),
+        extracted_at: "2026-12-16T00:00:00Z".into(),
+        release,
+        accounts: Default::default(),
+        paths: Default::default(),
+        installs_weak_deps: true,
+        selinux: Default::default(),
+        locale: Default::default(),
+    }
+}
+
+/// The base a test snapshot is compared with when the test names none:
+/// [`empty_base`] of [`test_host_release`].
+pub fn test_base() -> BaselineData {
+    empty_base(test_host_release())
+}

@@ -95,15 +95,12 @@ pub enum BaseConfigured {
     NotSet,
 }
 
-/// The base's `SELINUX=`, or enforcing when the scan read no baseline.
+/// The base's `SELINUX=`.
 pub fn base_configured(snap: &InspectionSnapshot) -> BaseConfigured {
-    match &snap.baseline {
-        None => BaseConfigured::Mode(SelinuxMode::Enforcing),
-        Some(base) => base
-            .selinux
-            .configured
-            .map_or(BaseConfigured::NotSet, BaseConfigured::Mode),
-    }
+    snap.baseline
+        .selinux
+        .configured
+        .map_or(BaseConfigured::NotSet, BaseConfigured::Mode)
 }
 
 /// Whether the base's own kargs.d sets a SELinux kernel argument
@@ -111,9 +108,7 @@ pub fn base_configured(snap: &InspectionSnapshot) -> BaseConfigured {
 /// they decide the mode whatever `/etc/selinux/config` says, so no text
 /// claims the image boots the mode its config sets.
 pub fn base_kernel_args_decide(snap: &InspectionSnapshot) -> bool {
-    snap.baseline
-        .as_ref()
-        .is_some_and(|base| !base.selinux.kernel_args.is_empty())
+    !snap.baseline.selinux.kernel_args.is_empty()
 }
 
 /// The mode lines of the Containerfile's SELinux section: the comments
@@ -337,7 +332,8 @@ pub fn mode_lines(snap: &InspectionSnapshot, mode: ImageMode) -> ModeLines {
         }
     }
 
-    if let Some(base) = &snap.baseline {
+    {
+        let base = &snap.baseline;
         if !base.selinux.kernel_args.is_empty() {
             lines.comments.extend([
                 format!(
@@ -535,12 +531,9 @@ pub fn selinux_needs_semanage(snap: &InspectionSnapshot) -> bool {
     local_policy(snap).needs_semanage()
 }
 
-/// Whether the base image may lack the package `name`: true when the scan
-/// read no baseline, or the baseline's packages do not include `name`.
+/// Whether the base image lacks the package `name`.
 pub fn base_lacks_package(snap: &InspectionSnapshot, name: &str) -> bool {
-    snap.baseline
-        .as_ref()
-        .is_none_or(|base| !base.packages.values().any(|p| p.name == name))
+    !snap.baseline.packages.values().any(|p| p.name == name)
 }
 
 /// The SELinux user `-s` is suppressed for (§ 5.1).
@@ -762,24 +755,22 @@ pub fn carried_modules(snap: &InspectionSnapshot) -> Vec<CarriedModule<'_>> {
     let Some(sel) = snap.selinux.as_ref() else {
         return Vec::new();
     };
-    let base = snap.baseline.as_ref().map(|b| &b.selinux.modules);
+    let base = &snap.baseline.selinux.modules;
     let mut carried: Vec<CarriedModule<'_>> = sel
         .custom_modules
         .iter()
-        .map(
-            |module| match base.and_then(|base| base.get(module.name.as_str())) {
-                Some(BaseModule::Local(digest)) if *digest == module.digest() => {
-                    CarriedModule::BaseHolds(module)
-                }
-                Some(BaseModule::Local(_)) => not_carried(module, NotCarriedWhy::BaseHoldsOther),
-                Some(BaseModule::Disabled) => not_carried(module, NotCarriedWhy::BaseTurnedOff),
-                None if module_is_redacted(module) => not_carried(module, NotCarriedWhy::Redacted),
-                None => match module.permissive_type() {
-                    Some(domain) => CarriedModule::Permissive { domain, module },
-                    None => CarriedModule::Load(module),
-                },
+        .map(|module| match base.get(module.name.as_str()) {
+            Some(BaseModule::Local(digest)) if *digest == module.digest() => {
+                CarriedModule::BaseHolds(module)
+            }
+            Some(BaseModule::Local(_)) => not_carried(module, NotCarriedWhy::BaseHoldsOther),
+            Some(BaseModule::Disabled) => not_carried(module, NotCarriedWhy::BaseTurnedOff),
+            None if module_is_redacted(module) => not_carried(module, NotCarriedWhy::Redacted),
+            None => match module.permissive_type() {
+                Some(domain) => CarriedModule::Permissive { domain, module },
+                None => CarriedModule::Load(module),
             },
-        )
+        })
         .collect();
     carried.extend(sel.module_conflicts.iter().map(|conflict| {
         let why = if conflict.variants.iter().any(|v| v.redacted) {
@@ -1004,7 +995,7 @@ fn local_policy(snap: &InspectionSnapshot) -> LocalPolicy {
     let Some(sel) = snap.selinux.as_ref() else {
         return out;
     };
-    let base = snap.baseline.as_ref().map(|b| &b.selinux);
+    let base = &snap.baseline.selinux;
 
     modules(snap, &mut out);
     disabled_module_notes(sel, &mut out.notes);
@@ -1205,7 +1196,7 @@ fn disabled_module_notes(sel: &SelinuxSection, notes: &mut Vec<String>) {
 /// named instead. A boolean a fleet's hosts set differently is named with
 /// the hosts on each side and not set: either value would let host order
 /// choose.
-fn booleans(sel: &SelinuxSection, base: Option<&BaseSelinux>, out: &mut LocalPolicy) {
+fn booleans(sel: &SelinuxSection, base: &BaseSelinux, out: &mut LocalPolicy) {
     for b in &sel.boolean_overrides {
         if !is_boolean_name(&b.name) {
             out.notes.push(format!(
@@ -1213,7 +1204,7 @@ fn booleans(sel: &SelinuxSection, base: Option<&BaseSelinux>, out: &mut LocalPol
                 b.name,
                 b.value_word()
             ));
-        } else if base.is_some_and(|base| base.booleans.get(&b.name) == Some(&b.value)) {
+        } else if base.booleans.get(&b.name) == Some(&b.value) {
             out.rows.push(SelinuxRow::BaseHoldsBoolean {
                 name: b.name.clone(),
                 value: b.value,
@@ -1235,7 +1226,7 @@ fn booleans(sel: &SelinuxSection, base: Option<&BaseSelinux>, out: &mut LocalPol
 
 /// Part 6: one `semanage port -a` per included port label the base does
 /// not already hold.
-fn ports(sel: &SelinuxSection, base: Option<&BaseSelinux>, out: &mut LocalPolicy) {
+fn ports(sel: &SelinuxSection, base: &BaseSelinux, out: &mut LocalPolicy) {
     for pl in sel
         .port_labels
         .iter()
@@ -1253,7 +1244,7 @@ fn ports(sel: &SelinuxSection, base: Option<&BaseSelinux>, out: &mut LocalPolicy
             port: pl.port.clone(),
             label_type: pl.label_type.clone(),
         };
-        if base.is_some_and(|base| base.port_labels.contains(&key)) {
+        if base.port_labels.contains(&key) {
             out.rows.push(SelinuxRow::BaseHoldsPort {
                 protocol: key.protocol,
                 port: key.port,
@@ -1270,10 +1261,7 @@ fn ports(sel: &SelinuxSection, base: Option<&BaseSelinux>, out: &mut LocalPolicy
 
 /// The equivalences the image has before the policy `RUN` adds any: the
 /// base's `file_contexts.subs`, then its `subs_dist`, subject to target.
-fn base_equivalences(base: Option<&BaseSelinux>) -> Vec<(&str, &str)> {
-    let Some(base) = base else {
-        return Vec::new();
-    };
+fn base_equivalences(base: &BaseSelinux) -> Vec<(&str, &str)> {
     base.fcontext_rules
         .iter()
         .filter_map(equivalence_pair)
@@ -1296,12 +1284,9 @@ fn target_of<'a>(known: &[(&'a str, &'a str)], subject: &str) -> Option<&'a str>
 /// Whether the base links `/srv` to `/var/srv`, the layout the render's
 /// own equivalence is for.
 fn base_links_srv(snap: &InspectionSnapshot) -> bool {
-    let Some(base) = snap.baseline.as_ref() else {
-        return false;
-    };
     Destination::new(SRV)
         .ok()
-        .and_then(|key| base.paths.get(&key))
+        .and_then(|key| snap.baseline.paths.get(&key))
         .is_some_and(|path| {
             matches!(path, BasePath::DirectoryLink { target }
                 if target.trim_start_matches('/') == SRV_LINK_TARGET)
@@ -1350,7 +1335,7 @@ const BASE_HOLDS: &str = "this base already has it";
 fn fcontexts(
     snap: &InspectionSnapshot,
     sel: &SelinuxSection,
-    base: Option<&BaseSelinux>,
+    base: &BaseSelinux,
     out: &mut LocalPolicy,
 ) {
     let base_known = base_equivalences(base);
@@ -1503,12 +1488,11 @@ fn fcontexts(
         });
     }
 
-    let base_labels = base.map_or(0, |base| {
-        base.fcontext_rules
-            .iter()
-            .filter(|rule| ReplayRule::of(rule).is_some())
-            .count()
-    });
+    let base_labels = base
+        .fcontext_rules
+        .iter()
+        .filter(|rule| ReplayRule::of(rule).is_some())
+        .count();
     if base_labels > 0 {
         out.rows
             .push(SelinuxRow::BaseLabelRules { count: base_labels });

@@ -1639,7 +1639,7 @@ fn auto_packages_snapshot() -> InspectionSnapshot {
 /// baseline, so the classifier sorts the packages into its Site bucket
 /// rather than investigate.
 fn scan_path(mut snap: InspectionSnapshot) -> InspectionSnapshot {
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:0".into(),
         packages: Default::default(),
         extracted_at: "2026-11-30T00:00:00Z".into(),
@@ -1649,7 +1649,7 @@ fn scan_path(mut snap: InspectionSnapshot) -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     inspectah_pipeline::defaults::decide_host(&mut snap);
     snap
 }

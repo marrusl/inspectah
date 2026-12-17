@@ -556,10 +556,10 @@ fn flatpak_unit_renders_benign_values() {
 
 fn with_target_image(image_ref: &str) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: image_ref.into(),
         strategy: ResolutionStrategy::CliOverride,
-    });
+    };
     snap
 }
 

@@ -677,7 +677,8 @@ pub fn scan(host: &Host) -> InspectionSnapshot {
         &source(),
         &screened,
         &inspectors,
-        Some(&baseline),
+        &inspectah_core::test_support::test_target(),
+        &baseline,
         &NullProgress,
         &AtomicBool::new(false),
         &accounts,
@@ -687,7 +688,7 @@ pub fn scan(host: &Host) -> InspectionSnapshot {
         .expect("the snapshot validates")
         .state
         .snapshot;
-    snapshot.baseline = Some(baseline);
+    snapshot.baseline = baseline;
     // The target and the base's release, as every scan records them.
     crate::own_base::give_own_base(&mut snapshot);
     snapshot.preserved_credentials = host.preserve_password_hashes;

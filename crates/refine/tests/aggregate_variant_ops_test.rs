@@ -1815,7 +1815,7 @@ fn repo_toggles_follow_the_selected_repo_file_version() {
     };
     rpm.packages_added = vec![package("tool-a", "app"), package("tool-b", "app-b")];
     // A baseline without the packages, so the classifier keeps them.
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
         packages: Default::default(),
         extracted_at: "2026-11-30T00:00:00Z".into(),
@@ -1825,7 +1825,7 @@ fn repo_toggles_follow_the_selected_repo_file_version() {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
 
     let mut session = RefineSession::new(snap);
     session

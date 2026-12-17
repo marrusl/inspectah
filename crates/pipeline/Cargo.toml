@@ -26,7 +26,8 @@ sha2 = "0.10"
 
 [dev-dependencies]
 # Counts repo file parses, so routing tests can pin that each file is
-# parsed once. A dev-dependency feature, so release builds never see it.
+# parsed once, and gives test snapshots a default base and target. A
+# dev-dependency feature, so release builds never see it.
 inspectah-core = { path = "../core", features = ["test-support"] }
 insta.workspace = true
 tempfile.workspace = true

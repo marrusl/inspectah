@@ -25,6 +25,10 @@ bzip2 = "0.6"
 toml = "0.8"
 
 [dev-dependencies]
+# A test snapshot's default base and target (`InspectionSnapshot`'s
+# test-only `Default`). A dev-dependency feature, so release builds never
+# see it.
+inspectah-core = { path = "../core", features = ["test-support"] }
 insta.workspace = true
 tempfile.workspace = true
 

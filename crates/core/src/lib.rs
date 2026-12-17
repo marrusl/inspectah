@@ -14,6 +14,8 @@ pub mod repo_ownership;
 pub mod rpm_filename;
 pub mod selinux_config;
 pub mod snapshot;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod timezone;
 pub mod traits;
 pub mod types;

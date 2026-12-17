@@ -154,7 +154,7 @@ fn snapshot(repo: &str, entries: KeyEntries) -> InspectionSnapshot {
         }],
         ..Default::default()
     });
-    snap.baseline = Some(baseline());
+    snap.baseline = baseline();
     snap
 }
 

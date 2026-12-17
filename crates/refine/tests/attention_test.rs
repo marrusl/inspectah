@@ -16,6 +16,8 @@ fn assert_bucket(tag: &inspectah_pipeline::classify::TriageTag, expected: Triage
     }
 }
 
+/// A snapshot with one added package, on a base holding
+/// `baseline_names`, or on the empty test base when `None`.
 fn make_snap_with_package(
     name: &str,
     state: PackageState,
@@ -35,7 +37,7 @@ fn make_snap_with_package(
         ..Default::default()
     });
     if let Some(names) = baseline_names {
-        snap.baseline = Some(BaselineData {
+        snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: names
                 .iter()
@@ -60,7 +62,7 @@ fn make_snap_with_package(
             installs_weak_deps: true,
             locale: Default::default(),
             selinux: Default::default(),
-        });
+        };
     }
     snap
 }
@@ -115,18 +117,7 @@ fn test_added_not_in_baseline_empty_repo_is_investigate() {
 }
 
 #[test]
-fn test_added_no_baseline_known_repo_is_investigate() {
-    let snap = make_snap_with_package("httpd", PackageState::Added, "appstream", None);
-    let pkgs = inspectah_refine::classify::classify_packages(&snap);
-    assert_bucket(&pkgs[0].triage, TriageBucket::Investigate);
-    assert_eq!(
-        pkgs[0].triage.primary_reason,
-        TriageReason::PackageProvenanceUnavailable
-    );
-}
-
-#[test]
-fn test_added_no_baseline_empty_repo_is_investigate() {
+fn test_added_empty_base_empty_repo_is_investigate() {
     let snap = make_snap_with_package("mystery", PackageState::Added, "", None);
     let pkgs = inspectah_refine::classify::classify_packages(&snap);
     assert_bucket(&pkgs[0].triage, TriageBucket::Investigate);

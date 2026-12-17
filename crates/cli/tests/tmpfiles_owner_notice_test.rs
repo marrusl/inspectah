@@ -140,7 +140,7 @@ fn with_image_delivery(mut snap: InspectionSnapshot) -> InspectionSnapshot {
 /// `snap` with a base image whose accounts hold no name the host uses,
 /// which refine needs before it delivers users to the image.
 fn with_baseline(mut snap: InspectionSnapshot) -> InspectionSnapshot {
-    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+    snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
         packages: Default::default(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
@@ -150,7 +150,7 @@ fn with_baseline(mut snap: InspectionSnapshot) -> InspectionSnapshot {
         installs_weak_deps: true,
         locale: Default::default(),
         selinux: Default::default(),
-    });
+    };
     snap
 }
 

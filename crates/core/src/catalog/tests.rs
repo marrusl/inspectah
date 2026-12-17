@@ -47,8 +47,7 @@ const RENDER_FIXTURE: &str =
 /// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`;
 /// `row_locked`, `locks_contradicted`, `warn_unacknowledged`,
 /// `warn_rows_left_unchanged`, `batch_not_accepted`,
-/// `bulk_include_not_accepted`, `image_delivery_needs_baseline` and the
-/// `kernel_argument_*` keys are the
+/// `bulk_include_not_accepted` and the `kernel_argument_*` keys are the
 /// refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`);
 /// `typed_value` is `inspectah_web::web_types::ValueOrigin::TypedValue`.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
@@ -59,7 +58,6 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "warn_rows_left_unchanged",
     "batch_not_accepted",
     "bulk_include_not_accepted",
-    "image_delivery_needs_baseline",
     "kernel_argument_control_character",
     "kernel_argument_unclosed_quote",
     "kernel_argument_names_differ",
@@ -249,7 +247,6 @@ fn default_reason_examples() -> Vec<DefaultReason> {
         SourceRepoUnknown,
         DnfUnavailable,
         VersionDowngrade,
-        NoBaseline,
     });
     out.extend(
         causes
@@ -353,7 +350,6 @@ fn account_change_variant(c: &AccountChange) -> (&'static str, &'static [&'stati
             AccountCreatorNotInImage,
             GshadowMembersNotCarried,
             SubidsNotCarried,
-            SystemAccountsNotCompared,
             FleetAccountsNotCompared,
         }
     )
@@ -430,7 +426,6 @@ fn account_change_examples() -> Vec<AccountChange> {
         AccountChange::SubidsNotCarried {
             name: "containers".into(),
         },
-        AccountChange::SystemAccountsNotCompared,
         AccountChange::FleetAccountsNotCompared,
     ]);
     for field in every_unit_variant!(AccountField {
@@ -514,7 +509,6 @@ fn input_refusal_variant(r: &InputRefusal) -> (&'static str, &'static [&'static 
     variant_names!(
         r,
         InputRefusal {
-            InputWithoutBaseline,
             TargetImageNotScanned
         }
     )
@@ -523,12 +517,6 @@ fn input_refusal_variant(r: &InputRefusal) -> (&'static str, &'static [&'static 
 /// One host and several, and one reference scanned against and several.
 fn input_refusal_examples() -> Vec<InputRefusal> {
     vec![
-        InputRefusal::InputWithoutBaseline {
-            hosts: hosts(&["db-1"]),
-        },
-        InputRefusal::InputWithoutBaseline {
-            hosts: hosts(&["db-1", "web-1"]),
-        },
         InputRefusal::TargetImageNotScanned {
             target_image: "quay.io/centos-bootc/centos-bootc:stream9".into(),
             scanned: vec!["registry.redhat.io/rhel9/rhel-bootc:9.6".into()],

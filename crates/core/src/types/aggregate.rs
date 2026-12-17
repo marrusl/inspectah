@@ -269,11 +269,10 @@ pub struct HostRecord {
     /// `hostname`, which is `name`.
     #[serde(default)]
     pub meta: BTreeMap<String, serde_json::Value>,
-    /// The base this host's packages were checked against, or `None` for
-    /// a host whose scan read no base. The merged snapshot keeps one
-    /// `baseline`, so this is the only record of a host whose base was
-    /// another minor or digest.
-    pub baseline: Option<HostBaseline>,
+    /// The base this host's packages were checked against. The merged
+    /// snapshot keeps one `baseline`, so this is the only record of a host
+    /// whose base was another minor or digest.
+    pub baseline: HostBaseline,
 }
 
 /// The release and digest of the base one host was checked against.
@@ -337,10 +336,10 @@ impl TargetAgreement {
     /// first: an aggregate `--target-image` records it false, so a
     /// provisional fleet picked its target itself, even when the picked
     /// host's scan recorded `CliOverride`.
-    pub fn of(provisional: bool, strategy: Option<&crate::baseline::ResolutionStrategy>) -> Self {
+    pub fn of(provisional: bool, strategy: &crate::baseline::ResolutionStrategy) -> Self {
         if provisional {
             Self::Provisional
-        } else if strategy == Some(&crate::baseline::ResolutionStrategy::CliOverride) {
+        } else if *strategy == crate::baseline::ResolutionStrategy::CliOverride {
             Self::Chosen
         } else {
             Self::Unanimous
@@ -405,12 +404,11 @@ mod tests {
         ];
         for (provisional, strategy, expected) in cases {
             assert_eq!(
-                TargetAgreement::of(provisional, Some(&strategy)),
+                TargetAgreement::of(provisional, &strategy),
                 expected,
                 "{strategy:?}, provisional {provisional}"
             );
         }
-        assert_eq!(TargetAgreement::of(false, None), TargetAgreement::Unanimous);
     }
 
     #[test]

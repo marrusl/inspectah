@@ -173,10 +173,10 @@ fn snapshot(units: Value, files: Vec<ConfigFileEntry>) -> InspectionSnapshot {
         pretty_name: "Red Hat Enterprise Linux 10.2 (Coughlan)".into(),
         ..Default::default()
     });
-    snap.target_image = Some(TargetImageIdentity {
+    snap.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel10/rhel-bootc:10.2".into(),
         strategy: ResolutionStrategy::OsRelease,
-    });
+    };
     snap.scheduled_tasks = Some(myapp_report_timer());
     snap.units = Some(serde_json::from_value::<UnitSection>(units).expect("a units section"));
     snap.config = Some(ConfigSection {

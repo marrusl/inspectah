@@ -18,6 +18,7 @@ pub use types::{
 
 use std::collections::{HashMap, HashSet};
 
+use inspectah_core::baseline::BaselineData;
 use inspectah_core::defaults::tables::is_platform_plumbing;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind};
@@ -226,10 +227,7 @@ fn apply_anaconda_classification(
         }
 
         // Precedence check: skip if existing classification is stronger
-        let dominated_reason = matches!(
-            row.tag.primary_reason,
-            TriageReason::PackageUserAdded | TriageReason::PackageProvenanceUnavailable
-        );
+        let dominated_reason = matches!(row.tag.primary_reason, TriageReason::PackageUserAdded);
         if !dominated_reason {
             continue;
         }
@@ -237,7 +235,7 @@ fn apply_anaconda_classification(
         // Evidence availability: if service or config sections are missing,
         // or file_ownership is empty (needed for config-to-package joins),
         // we cannot evaluate promotion. Preserve the existing classification
-        // (PackageUserAdded or PackageProvenanceUnavailable) — do NOT
+        // (PackageUserAdded): do NOT
         // reclassify, do NOT fall through to Tiers 2-4.
         if !has_services || !has_config {
             continue;
@@ -336,12 +334,6 @@ pub fn classify_packages(snap: &InspectionSnapshot) -> Vec<Classified<String>> {
         None => return Vec::new(),
     };
 
-    let baseline_names: Option<Vec<String>> = snap
-        .baseline
-        .as_ref()
-        .map(|b| b.packages.keys().cloned().collect());
-    let baseline: Option<&[String]> = baseline_names.as_deref();
-
     // Build baseline_suppressed set for fast lookup
     let suppressed_set: HashSet<&str> = rpm
         .baseline_suppressed
@@ -377,7 +369,7 @@ pub fn classify_packages(snap: &InspectionSnapshot) -> Vec<Classified<String>> {
                 );
             }
 
-            let mut tag = classify_package(entry, baseline, &rpm.version_changes);
+            let mut tag = classify_package(entry, &snap.baseline, &rpm.version_changes);
 
             if is_sensitive_path(&entry.name) {
                 tag.annotations.push(TriageAnnotation::SensitivePath);
@@ -412,7 +404,7 @@ pub fn classify_packages(snap: &InspectionSnapshot) -> Vec<Classified<String>> {
 
 fn classify_package(
     entry: &PackageEntry,
-    baseline: Option<&[String]>,
+    baseline: &BaselineData,
     version_changes: &[VersionChange],
 ) -> TriageTag {
     // LocalInstall and NoRepo are always Investigate, regardless of baseline or repo.
@@ -459,65 +451,40 @@ fn classify_package(
     // Modified packages: check version change direction.
     // Upgrades are normal maintenance (Site). Downgrades need investigation.
     if entry.state == PackageState::Modified {
-        return match baseline {
-            Some(_) => {
-                let is_downgrade = version_changes.iter().any(|vc| {
-                    vc.name == entry.name
-                        && vc.arch == entry.arch
-                        && vc.direction == VersionChangeDirection::Downgrade
-                });
-                if is_downgrade {
-                    TriageTag {
-                        triage: Triage::SingleHost(TriageBucket::Investigate),
-                        primary_reason: TriageReason::PackageVersionChanged,
-                        annotations: Vec::new(),
-                    }
-                } else {
-                    TriageTag {
-                        triage: Triage::SingleHost(TriageBucket::Site),
-                        primary_reason: TriageReason::PackageVersionChanged,
-                        annotations: Vec::new(),
-                    }
-                }
-            }
-            None => TriageTag {
-                triage: Triage::SingleHost(TriageBucket::Investigate),
-                primary_reason: TriageReason::PackageProvenanceUnavailable,
-                annotations: Vec::new(),
-            },
+        let is_downgrade = version_changes.iter().any(|vc| {
+            vc.name == entry.name
+                && vc.arch == entry.arch
+                && vc.direction == VersionChangeDirection::Downgrade
+        });
+        let bucket = if is_downgrade {
+            TriageBucket::Investigate
+        } else {
+            TriageBucket::Site
+        };
+        return TriageTag {
+            triage: Triage::SingleHost(bucket),
+            primary_reason: TriageReason::PackageVersionChanged,
+            annotations: Vec::new(),
         };
     }
 
-    // Classify based on baseline availability and membership (Added/BaseImageOnly only).
-    match baseline {
-        Some(names)
-            if names.iter().any(|n| {
-                let entry_key = format!("{}.{}", entry.name, entry.arch);
-                n == &entry_key
-            }) =>
-        {
-            // In baseline with known repo — expected package, Baseline.
-            TriageTag {
-                triage: Triage::SingleHost(TriageBucket::Baseline),
-                primary_reason: TriageReason::PackageBaselineMatch,
-                annotations: Vec::new(),
-            }
+    // Classify by base membership (Added/BaseImageOnly only).
+    if baseline
+        .packages
+        .contains_key(&format!("{}.{}", entry.name, entry.arch))
+    {
+        // In baseline with known repo: expected package, Baseline.
+        TriageTag {
+            triage: Triage::SingleHost(TriageBucket::Baseline),
+            primary_reason: TriageReason::PackageBaselineMatch,
+            annotations: Vec::new(),
         }
-        Some(_) => {
-            // Not in baseline but has a known repo — user-added, Site.
-            TriageTag {
-                triage: Triage::SingleHost(TriageBucket::Site),
-                primary_reason: TriageReason::PackageUserAdded,
-                annotations: Vec::new(),
-            }
-        }
-        None => {
-            // No baseline available — can't determine provenance, Investigate.
-            TriageTag {
-                triage: Triage::SingleHost(TriageBucket::Investigate),
-                primary_reason: TriageReason::PackageProvenanceUnavailable,
-                annotations: Vec::new(),
-            }
+    } else {
+        // Not in baseline but has a known repo: user-added, Site.
+        TriageTag {
+            triage: Triage::SingleHost(TriageBucket::Site),
+            primary_reason: TriageReason::PackageUserAdded,
+            annotations: Vec::new(),
         }
     }
 }

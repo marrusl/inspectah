@@ -1225,7 +1225,7 @@ mod tests {
             let mut snap = snapshot();
             // A baseline, so the classifier sorts the packages into its
             // Site bucket rather than investigate.
-            snap.baseline = Some(BaselineData {
+            snap.baseline = BaselineData {
                 image_digest: "sha256:0".into(),
                 packages: [(
                     "bash.x86_64".to_string(),
@@ -1246,7 +1246,7 @@ mod tests {
                 installs_weak_deps: true,
                 locale: Default::default(),
                 selinux: Default::default(),
-            });
+            };
             let rpm = snap.rpm.as_mut().expect("rpm section");
             let pkg = rpm
                 .packages_added

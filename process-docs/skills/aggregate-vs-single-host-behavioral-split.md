@@ -188,9 +188,10 @@ changed by a later one. What it reads, and what is easy to get wrong:
 ### 6. A fleet has one target, and an input it was scanned against
 
 Every input records a base image and a target: `InspectionSnapshot::load`
-refuses one that does not, and `validate_snapshots` refuses an in-memory
-one with `InputRefusal::InputWithoutBaseline`, naming the hosts. The
-aggregate command stops on an input whose load is refused
+refuses one that does not, and the fields are not `Option`, so an
+in-memory input always has both and `validate_snapshots` has no case for
+a missing one. `select_target_image` and `select_baseline_input` always
+return a target and an input index. The aggregate command stops on an input whose load is refused
 (`FleetInputError::Refused`) and on one that does not parse
 (`FleetInputError::Parse` or an archive refusal), listing each under
 `inputs refused:` by its file name alone; it never skips an input. A
