@@ -51,9 +51,9 @@ each carry advisory (label and catalog sentence). The single-host
 consumers are `DecisionItem`, the single-host `PackageList` rows (an
 excluded repository's rows in `ExcludedZone` included), the unit
 state rows (`ServiceSection`, from `unitRowPresentation`, which hands the
-control no advisory on a declined or locked row), `MachineStateGroup` and
-`ContextItem`'s advisory list. Drop-in, default-target and the other
-section rows keep their own checkboxes. The fleet consumers are
+control no advisory on a declined or locked row) and `MachineStateGroup`.
+Drop-in, default-target and the other section rows keep their own
+checkboxes. The fleet consumers are
 `AggregateItemRow` and the fleet `PackageList` rows, an excluded
 repository's rows in `ExcludedZone` included, which pass the row's
 `prevalence` as the fleet counts (`ExcludedPackage.prevalence`). The control renders them from the
@@ -155,26 +155,26 @@ confirmation.
 ## 1a. `ContextItem` — the reference-row decision path
 
 Reference sections (`ReferenceSection`, `crates/web/src/web_types.rs`)
-render rows as `ContextItem`, which carries two optional fields:
+render rows as `ContextItem`, which carries one optional decision field:
 
 ```rust
 pub struct ContextItem {
     // ... id, title, subtitle, detail, searchable_text ...
     pub decision: Option<ContextDecision>,
-    pub advisory: Option<ContextAdvisory>,
+    // ... unit_link, generated_timer, ownership: per-row-kind fields ...
 }
 ```
 
 `decision` (`item_id: ItemId`, `disposition`, `level`: the disposition and
 `Disposition::level(false)` of the row it governs) is present when the
-row is the place a `SetInclude` op targets; `advisory` (`advisory_type`,
-`rationale`) is present when the row states something the export reports
-and nobody decides. The TypeScript `ContextItem` carries both, and
-`ContextItem.tsx` renders the advisory in the shared control's advisory
-list, as an informational row's (`context-item-advisory-<id>`). Both are
+row is the place a `SetInclude` op targets. The TypeScript `ContextItem`
+carries it as `decision?`. A reference row carries no advisory. The
+other optional fields each belong to one row kind (a scheduled timer's
+`unit` and `unit_row`, a generated timer's `generated_timer`, a
+firewall zone's `ownership`). Every optional field is
 `#[serde(skip_serializing_if = "Option::is_none")]`, so a plain
-reference row carrying neither serializes byte-identically to the
-pre-phase-0 shape — this is the only byte-identity guarantee the
+reference row carrying none of them serializes byte-identically to the
+pre-phase-0 layout. This is the only byte-identity guarantee the
 design makes.
 
 `adapter::context_decision()` is the single place that fills `decision`:

@@ -338,8 +338,8 @@ it like a single host's (convergence spec § 6.10).
   an `OwnershipTally` or `AccountTally` only where the hosts disagreed,
   and `fleet.variants` only for a path with more than one variant, so a
   single host and a unanimous one-variant fleet keep it empty and off
-  the wire. `path_advisories`, `var_directory_advisories`,
-  `user_advisories` and `group_advisories` compute the § 6.13
+  the wire. `path_advisories`, `user_advisories` and
+  `group_advisories` compute the § 6.13
   advisories from it; nothing stores one.
 - **Where they show** (convergence spec § 10,
   `render/fleet_notices.rs`): both reports list every fleet advisory
