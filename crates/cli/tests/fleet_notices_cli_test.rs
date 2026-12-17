@@ -15,7 +15,6 @@ use inspectah_core::types::ownership::{
     AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership, OwnershipSection,
     PathRecord, UserLookup,
 };
-use inspectah_core::types::storage::{StorageSection, VarDirectory};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::tarball::create_tarball;
 
@@ -90,15 +89,14 @@ fn host(hostname: &str, id: u32, extra: &[(&str, &str)]) -> InspectionSnapshot {
             declared_by: None,
         }),
     );
+    ownership.paths.insert(
+        Destination::new("/var/lib/appsvc").expect("a destination"),
+        PathRecord::Directory {
+            host: owned(id, 0o750),
+            clamp: None,
+        },
+    );
     snap.ownership = Some(ownership);
-    snap.storage = Some(StorageSection {
-        var_directories: vec![VarDirectory {
-            path: "/var/lib/appsvc".into(),
-            backing: None,
-            ownership: owned(id, 0o750),
-        }],
-        ..Default::default()
-    });
     snap
 }
 

@@ -17,7 +17,6 @@ use super::fleet_notices::AccountComment;
 use super::language_packages::sanitize_for_comment;
 use super::ownership::{AccountPlan, Namespace, base_holds, base_ships_package, created_elsewhere};
 use super::safety::{AccountName, CryptHash, ExportPath, double_quoted_word_refusal};
-use super::var_dirs::EffectiveBacking;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1261,8 +1260,7 @@ const KEPT_KEYS_COMMENT: &str =
     "# inspectah-users.ks has the sshkey lines for the keys this scan kept.";
 
 /// The users the Containerfile creates, each proved once. Every line the
-/// users block writes, and every account name `migrated-var.conf` may use
-/// for a user, comes from `accepted`.
+/// users block writes comes from `accepted`.
 pub(crate) struct ContainerfileUserPlan {
     accepted: Vec<PlannedUser>,
     /// In user order, each rendered where its `useradd` line would be.
@@ -1363,9 +1361,6 @@ enum GroupLine {
 enum HomeRule {
     /// `d <path> 0700 <user> <primary_group> -` in inspectah-users.conf.
     Tmpfiles(ExportPath),
-    /// A `/var` home the export already creates: the `/var` fragment has a
-    /// rule for exactly this path.
-    VarFragment,
     /// The home is `/`.
     Exists,
     /// The "not created by this image" comment.
@@ -1414,14 +1409,13 @@ impl ContainerfileUserPlan {
     /// the section's delivery is `Image`; under `Provisioning` the plan
     /// is empty and the Containerfile creates no user. `uploads` are the
     /// uploads the export proved, which decide whether a package that
-    /// carries a home's `/var` rule installs ([`var_fragment_paths`]).
+    /// creates an account installs.
     pub(crate) fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
         let mut accepted: Vec<PlannedUser> = Vec::new();
         let mut refused: Vec<RefusedUser> = Vec::new();
         // The gid each accepted user's groups have, to refuse a later user
         // that disagrees (possible only in a fleet aggregate).
         let mut accepted_gids: HashMap<String, u32> = HashMap::new();
-        let mut var_rules: Option<HashSet<String>> = None;
 
         let directory = DirectoryNames::of(snap);
         // An account a package the image gets creates is planned
@@ -1438,7 +1432,7 @@ impl ContainerfileUserPlan {
                                 snap.rpm
                                     .as_ref()
                                     .map(|rpm| {
-                                        super::var_dirs::export_install_set(snap, rpm, uploads)
+                                        super::ownership::export_install_set(snap, rpm, uploads)
                                     })
                                     .unwrap_or_default()
                             })
@@ -1476,11 +1470,7 @@ impl ContainerfileUserPlan {
             }
             match plan_user(u, &accepted_gids) {
                 Ok(mut user) => {
-                    user.home_rule = home_rule(user.home.as_ref(), |path| {
-                        var_rules
-                            .get_or_insert_with(|| var_fragment_paths(snap, uploads))
-                            .contains(path)
-                    });
+                    user.home_rule = home_rule(user.home.as_ref());
                     for (group, gid) in &user.named_groups {
                         accepted_gids
                             .entry(group.as_str().to_string())
@@ -1933,9 +1923,10 @@ fn plan_user(
 /// The refusal for a group name `AccountName` does not accept.
 const INVALID_GROUP: &str = "a group name is not valid";
 
-/// Which rule creates `home` on a deployed host. `var_rule` says whether
-/// the `/var` fragment has an active rule for exactly a path.
-fn home_rule(home: Option<&ExportPath>, var_rule: impl FnOnce(&str) -> bool) -> HomeRule {
+/// Which rule creates `home` on a deployed host. A home elsewhere under
+/// `/var` than `/var/home` gets the "not created" comment: the export
+/// plans nothing under `/var`.
+fn home_rule(home: Option<&ExportPath>) -> HomeRule {
     let Some(home) = home else {
         return HomeRule::NotCreated;
     };
@@ -1955,27 +1946,7 @@ fn home_rule(home: Option<&ExportPath>, var_rule: impl FnOnce(&str) -> bool) -> 
             Err(_) => HomeRule::NotCreated,
         };
     }
-    if path.starts_with("/var/") && var_rule(path) {
-        return HomeRule::VarFragment;
-    }
     HomeRule::NotCreated
-}
-
-/// The `/var` directories the export has a creator or an active rule
-/// for: an effective backing of `Carried`, or `Provision` on a path
-/// `migrated-var.conf` does not leave to the build.
-fn var_fragment_paths(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> HashSet<String> {
-    super::var_dirs::effective_var_backing(snap, uploads)
-        .into_iter()
-        .filter(|o| match o.outcome {
-            EffectiveBacking::Carried => true,
-            EffectiveBacking::Provision { .. } => {
-                !super::var_dirs::left_out_of_var_provisioning(&o.path)
-            }
-            EffectiveBacking::Unresolved { .. } => false,
-        })
-        .map(|o| o.path)
-        .collect()
 }
 
 /// One group's line, if it needs one ([`GroupLine`]).
@@ -2376,21 +2347,21 @@ mod tests {
     fn home_rules_by_path() {
         let tmpfiles = |p: &str| HomeRule::Tmpfiles(ExportPath::parse(p).unwrap());
         let cases = [
-            ("/home/alice", false, tmpfiles("/var/home/alice")),
-            ("/home/staff/bob", false, tmpfiles("/var/home/staff/bob")),
-            ("/home/alice/", false, tmpfiles("/var/home/alice")),
-            ("/var/home/vic", false, tmpfiles("/var/home/vic")),
-            ("/var/lib/svc", true, HomeRule::VarFragment),
-            ("/var/opt/app", false, HomeRule::NotCreated),
-            ("/opt/app", true, HomeRule::NotCreated),
-            ("/home", false, HomeRule::NotCreated),
-            ("/", false, HomeRule::Exists),
+            ("/home/alice", tmpfiles("/var/home/alice")),
+            ("/home/staff/bob", tmpfiles("/var/home/staff/bob")),
+            ("/home/alice/", tmpfiles("/var/home/alice")),
+            ("/var/home/vic", tmpfiles("/var/home/vic")),
+            ("/var/lib/svc", HomeRule::NotCreated),
+            ("/var/opt/app", HomeRule::NotCreated),
+            ("/opt/app", HomeRule::NotCreated),
+            ("/home", HomeRule::NotCreated),
+            ("/", HomeRule::Exists),
         ];
-        for (home, rule, expected) in cases {
+        for (home, expected) in cases {
             let path = ExportPath::parse(home).unwrap();
-            assert_eq!(home_rule(Some(&path), |_| rule), expected, "{home}");
+            assert_eq!(home_rule(Some(&path)), expected, "{home}");
         }
-        assert_eq!(home_rule(None, |_| true), HomeRule::NotCreated);
+        assert_eq!(home_rule(None), HomeRule::NotCreated);
     }
 
     /// The active (non-comment, non-blank) lines: what a build runs.

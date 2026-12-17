@@ -90,7 +90,6 @@ const INVENTORIES: &[Inventory] = &[Inventory {
         "COPY unmanaged/opt/myapp/ /opt/myapp/",
         "COPY unmanaged/usr/local/bin/ /usr/local/bin/",
         "COPY quadlet/ /etc/containers/systemd/",
-        "COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf",
     ],
     systemctl: &[
         ("set-default", "multi-user.target"),

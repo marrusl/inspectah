@@ -118,7 +118,6 @@ expression: section
       "lv_size": "4.00g"
     }
   ],
-  "var_directories": [],
   "credential_refs": [
     {
       "mount_point": "/mnt/cifs",

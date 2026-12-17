@@ -276,7 +276,7 @@ const PROVISIONING_WHERE: &str =
     "the kickstart or blueprint, and the chown lines in the Containerfile";
 
 const DIRECTORY_WHERE: &str =
-    "the directory service's id, the chown lines in the Containerfile and migrated-var.conf";
+    "the directory service's id, and the chown lines in the Containerfile";
 
 fn account_name(n: &str) -> AccountName {
     AccountName::parse(n).expect("a name")
@@ -414,7 +414,7 @@ fn numeric_chown_id_held() {
 }
 
 #[test]
-fn var_only_directory_id_held() {
+fn directory_id_held() {
     let root = rhel_root();
     root.account("group", "imagegrp", 70002);
     let out = root.run(&verify_accounts(
@@ -431,7 +431,7 @@ fn var_only_directory_id_held() {
 }
 
 #[test]
-fn var_only_account_absent() {
+fn directory_account_absent() {
     let root = rhel_root();
     let out = root.run(&verify_accounts(
         &[],

@@ -12,7 +12,6 @@
 //! - the `dnf install` package names, with the two out-of-class packages
 //!   (one `anaconda`-sourced, one repo-less) removed from both sides;
 //! - the `systemctl` lines and the `# Omitted:` lines;
-//! - `migrated-var.conf`;
 //! - the `# Not carried:` Containerfile block and the `### Not carried`
 //!   audit table, compared whole;
 //! - the files staged under `config/etc/` and the Containerfile's
@@ -44,8 +43,8 @@
 //! decide those, by design), snapshots with no baseline (refine
 //! classifies their added packages Investigate), aggregate snapshots,
 //! uploads, the refine export's allowlist and payload re-extraction, and
-//! every other config kind, and everything outside the package, service,
-//! `/var` and config surfaces above.
+//! every other config kind, and everything outside the package, service
+//! and config surfaces above.
 //! Widening the claim to cover those is a separate piece of work.
 //!
 //! The fixture is collector output, built through the calls `scan.rs`
@@ -165,11 +164,8 @@ const FILE_OWNERSHIP: &str = "@@bash\n/usr/bin/bash\n\
     @@firewalld\n/usr/lib/systemd/system/firewalld.service\n/var/lib/firewalld\n\
     @@rhc\n/usr/lib/systemd/system/rhcd.service\n";
 
-/// `/var` directories, with the package that owns each.
-const VAR_DIRS: &[(&str, &str)] = &[
-    ("/var/lib/httpd", "httpd-filesystem"),
-    ("/var/lib/firewalld", "firewalld"),
-];
+/// The package-owned directories the owned-set query lists.
+const OWNED_DIRS: &[&str] = &["/var/lib/httpd", "/var/lib/firewalld"];
 
 const SYSTEMCTL: &str = "UNIT FILE                 STATE     PRESET\n\
                          firewalld.service         enabled   enabled\n\
@@ -247,14 +243,10 @@ fn host_mock() -> MockExecutor {
         .iter()
         .map(|(name, arch, repo)| format!("{name} {arch} {repo}\n"))
         .collect();
-    let find_var_lib: String = VAR_DIRS
-        .iter()
-        .map(|(path, _)| format!("{path}\n"))
-        .collect();
     // The owned-set query prints each path after its file state.
-    let owned_set: String = VAR_DIRS
+    let owned_set: String = OWNED_DIRS
         .iter()
-        .map(|(path, _)| format!("0 {path}\n"))
+        .map(|path| format!("0 {path}\n"))
         .collect();
     let provides: String = HOST_PACKAGES
         .iter()
@@ -319,10 +311,6 @@ fn host_mock() -> MockExecutor {
         .with_file("/etc/fstab", "UUID=0000 / xfs defaults 0 0\n")
         .with_command("findmnt --json", ok(r#"{"filesystems": []}"#))
         .with_command(
-            "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
-            ok(&find_var_lib),
-        )
-        .with_command(
             "rpm --query --all --qf [%{FILESTATES} %{FILENAMES}\\n]",
             ok(&owned_set),
         );
@@ -340,17 +328,6 @@ fn host_mock() -> MockExecutor {
             .with_link(
                 &format!("{wants}/{unit}"),
                 &format!("/usr/lib/systemd/system/{unit}"),
-            );
-    }
-    for (path, owner) in VAR_DIRS {
-        mock = mock
-            .with_command(
-                &format!("stat -c %04a %u %g %U %G {path}"),
-                ok("0750 0 0 root root\n"),
-            )
-            .with_command(
-                &format!("rpm --query --file {path} --qf %{{NAME}}\\n"),
-                ok(&format!("{owner}\n")),
             );
     }
     mock
@@ -445,7 +422,6 @@ pub(crate) fn unpack(tarball: &Path, dir: &Path) -> PathBuf {
 pub(crate) struct Surfaces {
     pub(crate) containerfile: String,
     pub(crate) audit: String,
-    pub(crate) var_conf: Option<String>,
     /// Every file staged under `config/etc/`, relative to `config/`, sorted.
     etc_files: Vec<String>,
 }
@@ -459,10 +435,6 @@ impl Surfaces {
         Self {
             containerfile: read("Containerfile"),
             audit: read("audit-report.md"),
-            var_conf: std::fs::read_to_string(
-                root.join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-            )
-            .ok(),
             etc_files: etc_files(&root.join("config")),
         }
     }
@@ -660,7 +632,7 @@ fn the_fixture_is_baseline_backed_and_has_a_not_carried_list() {
     );
 
     // Each compared surface has content, or its equality is empty. The
-    // omitted lines and `/var` provisioning of a not-carried unit owner
+    // omitted lines of a not-carried unit owner
     // are compared under an operator's exclusion, in
     // `excluding_a_unit_owner_lists_it_and_including_it_restores_the_default`.
     let mut installed = scan.install_names();
@@ -679,11 +651,6 @@ fn the_fixture_is_baseline_backed_and_has_a_not_carried_list() {
         );
     }
     assert!(scan.omitted_lines().is_empty(), "{}", scan.containerfile);
-    let var_conf = scan.var_conf.as_deref().unwrap_or("");
-    assert!(
-        !var_conf.contains("/var/lib/firewalld") && !var_conf.contains("/var/lib/httpd"),
-        "both directories' packages are installed and create them:\n{var_conf}"
-    );
     // The header and the count line: no listed package owns an enabled
     // unit or has changed files.
     assert_eq!(scan.not_carried_block().len(), 2);
@@ -783,17 +750,6 @@ fn the_systemctl_and_omitted_lines_match() {
             refine.omitted_lines(),
             run.scan.omitted_lines(),
             "{label}: `# Omitted:` lines differ"
-        );
-    }
-}
-
-#[test]
-fn inspectah_var_conf_is_byte_identical() {
-    let run = run();
-    for (label, refine) in &run.refine {
-        assert_eq!(
-            refine.var_conf, run.scan.var_conf,
-            "{label}: migrated-var.conf differs"
         );
     }
 }
@@ -1172,9 +1128,7 @@ fn the_projections_unit_owners_are_the_ones_the_notice_names() {
 
 /// Excluding a unit owner lists it on every surface, and including it
 /// again puts back exactly the default. `rhc` owns the user-enabled
-/// `rhcd.service`, whose `systemctl` line the exclusion omits;
-/// `firewalld` owns `/var/lib/firewalld`, which is provisioned once the
-/// package that creates it is left out.
+/// `rhcd.service`, whose `systemctl` line the exclusion omits.
 ///
 /// `python3-firewall` follows `firewalld`: carried with it, from its
 /// recorded closure, and listed only while it is left out.
@@ -1220,32 +1174,23 @@ fn excluding_a_unit_owner_lists_it_and_including_it_restores_the_default() {
             assert!(notice.text().contains(name), "{ctx}: {notice:?}");
             assert_eq!(export_warnings(&session), vec![notice], "{ctx}");
 
-            match *name {
-                "rhc" => {
-                    assert!(
-                        !after
-                            .systemctl_lines()
-                            .iter()
-                            .any(|l| l.contains("rhcd.service")),
-                        "{ctx}: the unit is no longer enabled:\n{}",
-                        after.containerfile
-                    );
-                    assert!(
-                        after
-                            .omitted_lines()
-                            .iter()
-                            .any(|l| l.contains("rhcd.service")),
-                        "{ctx}:\n{}",
-                        after.containerfile
-                    );
-                }
-                _ => {
-                    let var_conf = after.var_conf.as_deref().unwrap_or("");
-                    assert!(
-                        var_conf.contains("/var/lib/firewalld"),
-                        "{ctx}: the left-out package's directory is provisioned:\n{var_conf}"
-                    );
-                }
+            if *name == "rhc" {
+                assert!(
+                    !after
+                        .systemctl_lines()
+                        .iter()
+                        .any(|l| l.contains("rhcd.service")),
+                    "{ctx}: the unit is no longer enabled:\n{}",
+                    after.containerfile
+                );
+                assert!(
+                    after
+                        .omitted_lines()
+                        .iter()
+                        .any(|l| l.contains("rhcd.service")),
+                    "{ctx}:\n{}",
+                    after.containerfile
+                );
             }
             assert_eq!(
                 projected_not_carried(&session)
@@ -1264,7 +1209,6 @@ fn excluding_a_unit_owner_lists_it_and_including_it_restores_the_default() {
                 before.not_carried_table(),
                 "{ctx}"
             );
-            assert_eq!(again.var_conf, before.var_conf, "{ctx}");
             assert_eq!(
                 projected_not_carried(&session),
                 EXPECTED_NOT_CARRIED,

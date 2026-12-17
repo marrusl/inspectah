@@ -167,10 +167,6 @@
       }
     }
   },
-  "unbacked_var_dir": {
-    "label": "Unbacked /var directory",
-    "sentence": "A directory under /var that nothing in the image creates."
-  },
   "cross_tree_symlink": {
     "label": "Cross-tree symlink",
     "sentence": "A symlink that points into another tree."

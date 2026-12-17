@@ -1,6 +1,5 @@
 use super::aggregate::AggregatePrevalence;
 use super::finding::Disposition;
-use super::ownership::Ownership;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -53,11 +52,9 @@ pub struct LvmVolume {
     pub lv_size: String,
 }
 
-/// The tmpfiles.d directories a [`VarDirBacking::Tmpfiles`] `conf` is
-/// under. Which one it is decides whether the export can carry the
-/// fragment, so the prefixes are defined once and matched everywhere.
+/// The tmpfiles.d directories a carried fragment can be under. They
+/// are defined once and matched everywhere.
 pub const ETC_TMPFILES_PREFIX: &str = "/etc/tmpfiles.d/";
-pub const RUN_TMPFILES_PREFIX: &str = "/run/tmpfiles.d/";
 pub const USR_TMPFILES_PREFIX: &str = "/usr/lib/tmpfiles.d/";
 /// Where an unmanaged tmpfiles.d fragment lands: the unmanaged walk
 /// carries `/usr/local`, and systemd reads fragments there.
@@ -243,117 +240,6 @@ fn unescape_one(
     Ok(())
 }
 
-/// What created a `/var` directory on the source host.
-///
-/// Each backed variant carries the provenance the export needs to decide
-/// whether that creator reaches the image. A verdict is an observation
-/// about the source host, never an instruction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum VarDirBacking {
-    /// `conf` is the tmpfiles.d fragment (under `/etc`, `/run`, or
-    /// `/usr/lib`) and `line` the entry, as written, whose type creates
-    /// exactly this directory.
-    Tmpfiles {
-        conf: String,
-        line: String,
-    },
-    /// `declared_by` holds the full path of every unit file whose
-    /// `StateDirectory=` creates this directory, in search order. A vendor
-    /// file an `/etc` file of its name replaces is listed only when that
-    /// `/etc` file declares the directory too.
-    StateDirectory {
-        declared_by: Vec<String>,
-    },
-    /// `declared_by` holds the full path of every unit file whose
-    /// `CacheDirectory=` creates this directory, in search order. A vendor
-    /// file an `/etc` file of its name replaces is listed only when that
-    /// `/etc` file declares the directory too.
-    CacheDirectory {
-        declared_by: Vec<String>,
-    },
-    /// `declared_by` holds the full path of every unit file whose
-    /// `LogsDirectory=` creates this directory, in search order. A vendor
-    /// file an `/etc` file of its name replaces is listed only when that
-    /// `/etc` file declares the directory too.
-    LogsDirectory {
-        declared_by: Vec<String>,
-    },
-    /// `package` is the bare RPM name owning the directory, matching the
-    /// identity `rpm.file_ownership` and `rpm.baseline_package_names` use.
-    RpmOwned {
-        package: String,
-    },
-    Unbacked,
-}
-
-impl VarDirBacking {
-    /// Whether this verdict names a creator an export can carry into the
-    /// image: an `/etc` fragment, a `/usr/lib` fragment, a unit, or a
-    /// package.
-    ///
-    /// A `Tmpfiles` verdict whose `conf` is under `/run/tmpfiles.d/` is
-    /// not one: the fragment is generated at runtime and reaches no
-    /// image, so a `/run` verdict proves nothing about what the image
-    /// creates.
-    pub fn names_a_carryable_creator(&self) -> bool {
-        match self {
-            Self::Tmpfiles { conf, .. } => !conf.starts_with(RUN_TMPFILES_PREFIX),
-            Self::StateDirectory { declared_by }
-            | Self::CacheDirectory { declared_by }
-            | Self::LogsDirectory { declared_by } => !declared_by.is_empty(),
-            Self::RpmOwned { .. } => true,
-            Self::Unbacked => false,
-        }
-    }
-}
-
-/// Separator between the unit names of a directory two unit files both
-/// declare.
-const DECLARING_UNIT_SEPARATOR: &str = ", ";
-
-/// Name the declaring units for a surface that shows an operator which
-/// creator a `/var` directory has.
-///
-/// Filenames rather than full paths, because that is the name
-/// `systemctl` answers to, and all of them rather than the first,
-/// because a directory two unit files declare has two creators and
-/// naming one of them invites the reader to act on the wrong file.
-///
-/// Distinct filenames, because the commonest two-declarer case is an
-/// `/etc` shadow over the vendor unit of the same name: one unit, two
-/// files, and printing the name twice says nothing the reader can use.
-pub fn declaring_unit_label(declared_by: &[String]) -> String {
-    let mut names: Vec<String> = Vec::new();
-    for path in declared_by {
-        let name = std::path::Path::new(path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.clone());
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names.join(DECLARING_UNIT_SEPARATOR)
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UnbackedVarAdvisory {
-    pub disposition: Disposition,
-    pub paths: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VarDirectory {
-    #[serde(default)]
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backing: Option<VarDirBacking>,
-    /// Owner, group and mode as the scan's `stat` read them; `Unknown`
-    /// when it could not.
-    pub ownership: Ownership,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StorageSection {
     #[serde(default)]
@@ -363,11 +249,7 @@ pub struct StorageSection {
     #[serde(default)]
     pub lvm_info: Vec<LvmVolume>,
     #[serde(default)]
-    pub var_directories: Vec<VarDirectory>,
-    #[serde(default)]
     pub credential_refs: Vec<CredentialRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unbacked_var_advisory: Option<UnbackedVarAdvisory>,
 }
 
 #[cfg(test)]
@@ -557,71 +439,5 @@ mod tests {
         let json = serde_json::to_string(&section).unwrap();
         let parsed: StorageSection = serde_json::from_str(&json).unwrap();
         assert_eq!(section, parsed);
-    }
-
-    #[test]
-    fn var_directory_with_unknown_ownership_deserializes() {
-        let json = r#"{"path":"/var/lib/test","ownership":{"state":"unknown","reason":"r"}}"#;
-        let dir: VarDirectory = serde_json::from_str(json).unwrap();
-        assert_eq!(dir.path, "/var/lib/test");
-        assert_eq!(dir.ownership, Ownership::Unknown { reason: "r".into() });
-    }
-
-    /// `ownership` has no default: a snapshot that lacks it is from an
-    /// earlier schema and is re-scanned, not read as some owner.
-    #[test]
-    fn var_directory_without_ownership_is_a_load_error() {
-        let json = r#"{"path":"/var/lib/test"}"#;
-        assert!(serde_json::from_str::<VarDirectory>(json).is_err());
-    }
-
-    /// The tag and payload keys are the schema 25 wire contract, so they
-    /// are written out here rather than snapshotted from the serializer.
-    #[test]
-    fn var_dir_backing_tags_its_payload() {
-        let cases = [
-            (
-                VarDirBacking::Tmpfiles {
-                    conf: "/etc/tmpfiles.d/appone.conf".into(),
-                    line: "d /var/lib/appone/cache 0750 appone appone -".into(),
-                },
-                r#"{"kind":"tmpfiles","conf":"/etc/tmpfiles.d/appone.conf","line":"d /var/lib/appone/cache 0750 appone appone -"}"#,
-            ),
-            (
-                VarDirBacking::StateDirectory {
-                    declared_by: vec!["/usr/lib/systemd/system/myapp.service".into()],
-                },
-                r#"{"kind":"state_directory","declared_by":["/usr/lib/systemd/system/myapp.service"]}"#,
-            ),
-            (
-                // Two declarers, the case the filename could not record:
-                // an `/etc` shadow and the vendor unit under it.
-                VarDirBacking::CacheDirectory {
-                    declared_by: vec![
-                        "/usr/lib/systemd/system/httpd.service".into(),
-                        "/etc/systemd/system/httpd.service".into(),
-                    ],
-                },
-                r#"{"kind":"cache_directory","declared_by":["/usr/lib/systemd/system/httpd.service","/etc/systemd/system/httpd.service"]}"#,
-            ),
-            (
-                VarDirBacking::LogsDirectory {
-                    declared_by: vec!["/usr/lib/systemd/system/nginx.service".into()],
-                },
-                r#"{"kind":"logs_directory","declared_by":["/usr/lib/systemd/system/nginx.service"]}"#,
-            ),
-            (
-                VarDirBacking::RpmOwned {
-                    package: "rpm".into(),
-                },
-                r#"{"kind":"rpm_owned","package":"rpm"}"#,
-            ),
-            (VarDirBacking::Unbacked, r#"{"kind":"unbacked"}"#),
-        ];
-        for (backing, expected) in cases {
-            assert_eq!(serde_json::to_string(&backing).unwrap(), expected);
-            let parsed: VarDirBacking = serde_json::from_str(expected).unwrap();
-            assert_eq!(parsed, backing);
-        }
     }
 }

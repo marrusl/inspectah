@@ -32,16 +32,13 @@ use inspectah_core::types::nonrpm::{
     NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
 };
 use inspectah_core::types::os::OsRelease;
-use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{
     EnabledModuleStream, InstalledGroup, PackageEntry, PackageState, RepoFile, RpmSection,
     VersionChange,
 };
 use inspectah_core::types::selinux::FcontextFileType;
-use inspectah_core::types::storage::{
-    FstabEntry, LvmVolume, StorageSection, VarDirBacking, VarDirectory,
-};
+use inspectah_core::types::storage::{FstabEntry, LvmVolume, StorageSection};
 use inspectah_core::types::users::UserGroupSection;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::warnings::Warning;
@@ -520,21 +517,6 @@ fn with_lvm(lv: &str, vg: &str, size: &str) -> InspectionSnapshot {
     })
 }
 
-/// A `/var` directory created on the host by `backing`, which the export
-/// provisions.
-fn with_var_dir(backing: VarDirBacking) -> InspectionSnapshot {
-    with_storage(StorageSection {
-        var_directories: vec![VarDirectory {
-            path: "/var/lib/app".into(),
-            backing: Some(backing),
-            ownership: Ownership::Unknown {
-                reason: "not read".into(),
-            },
-        }],
-        ..Default::default()
-    })
-}
-
 /// A field, and the snapshot with a value in it.
 type SnapshotRow = (&'static str, fn(&str) -> InspectionSnapshot);
 
@@ -628,22 +610,6 @@ const AUDIT_ROWS: &[SnapshotRow] = &[
         with_lvm("root", &format!("rhel{v}"), "10g")
     }),
     ("LVM size", |v| with_lvm("root", "rhel", &format!("10g{v}"))),
-    ("/var directory tmpfiles.d file", |v| {
-        with_var_dir(VarDirBacking::Tmpfiles {
-            conf: format!("/etc/tmpfiles.d/app{v}.conf"),
-            line: "d /var/lib/app 0750 root root -".into(),
-        })
-    }),
-    ("/var directory declaring unit", |v| {
-        with_var_dir(VarDirBacking::StateDirectory {
-            declared_by: vec![format!("/etc/systemd/system/app{v}.service")],
-        })
-    }),
-    ("/var directory package", |v| {
-        with_var_dir(VarDirBacking::RpmOwned {
-            package: format!("app{v}"),
-        })
-    }),
     ("file context rule command", |v| {
         crate::selinux_support::snapshot_rules(vec![crate::selinux_support::label(
             &format!("/opt/app{v}(/.*)?"),

@@ -36,7 +36,6 @@ pub mod system_accounts;
 pub mod sysusers;
 pub mod tarball;
 pub mod tmpfiles_accounts;
-pub mod var_dirs;
 pub mod verify_base;
 
 pub mod users;
@@ -57,49 +56,15 @@ pub mod unmanaged;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::{RenderContext, RenderError};
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-/// Write all 8 output artifacts to the given directory.
-///
-/// The snapshot JSON itself is written here as well (artifact 7).
-/// Config tree writing (artifact 8) is deferred to Task 24.
-/// Where the Storage block's `COPY` expects the `/var` provisioning
-/// fragment to be, relative to the output directory.
-const VAR_TMPFILES_DIR: &str = "config/usr/lib/tmpfiles.d";
-const VAR_TMPFILES_FILE: &str = "migrated-var.conf";
-/// The fragment's mode in the image: generated content.
-const VAR_TMPFILES_MODE: u32 = 0o644;
-
-/// Stage the `/var` provisioning fragment, when the snapshot produces one.
-///
-/// **Every path that renders a Containerfile must call this first.**
-/// `var_dir_section_lines` emits
-/// `COPY config/usr/lib/tmpfiles.d/migrated-var.conf …` under exactly the
-/// condition this writes under — `render_tmpfiles_conf` returning `Some` —
-/// so an output set that has the one and not the other fails at that line
-/// under `podman build`, with nothing said before then. That is what
-/// happened: this was inlined here and the refine export, which builds its
-/// own file set, had no equivalent step.
-///
-/// `uploads` are the uploads the export proved, as the Containerfile's.
-pub fn write_tmpfiles_conf(
-    snap: &InspectionSnapshot,
-    output_dir: &Path,
-    uploads: &VerifiedUploads,
-) -> Result<(), RenderError> {
-    let Some(content) = containerfile::render_tmpfiles_conf(snap, uploads) else {
-        return Ok(());
-    };
-    let dir = output_dir.join(VAR_TMPFILES_DIR);
-    std::fs::create_dir_all(&dir)?;
-    let file = dir.join(VAR_TMPFILES_FILE);
-    std::fs::write(&file, content)?;
-    // Under `config/`, so the tarball packs this file's own mode: set it,
-    // or a restrictive umask reaches the image.
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(VAR_TMPFILES_MODE))?;
-    Ok(())
-}
+/// What the export says about data under `/var`, in Markdown: the
+/// generated README, the audit report and the HTML report's Storage
+/// section each carry it, rendering the code spans as their format does.
+pub(crate) const VAR_DATA_NOTE: &str = "inspectah does not plan or carry data under `/var`. \
+     A new deployment starts with a `/var` that holds nothing from this host, and image \
+     updates do not change `/var` after that. Move application data under `/var`, such as \
+     databases and service state, separately.";
 
 /// The `schema/` member's path under an export root.
 pub const SCHEMA_PLACEHOLDER: &str = "schema/snapshot.schema.json";
@@ -142,10 +107,6 @@ pub fn render_all(
 
     // 8b. env-files/ — .env files go to a separate directory (not config/)
     configtree::write_env_files(snap, output_dir)?;
-
-    // 8c. tmpfiles.d — /var directory provisioning (staged before Containerfile
-    //     rendering so the COPY line references an actual file)
-    write_tmpfiles_conf(snap, output_dir, &no_uploads)?;
 
     // 8c'. aggregate/variants/ — a fleet's alternative variants, which
     //     refine's export writes too (spec § 12.2).
@@ -936,12 +897,10 @@ mod tests {
             enabled_on_any_host: _,   // proved unit names
         } = UnitSection::default();
         let StorageSection {
-            fstab_entries: _,         // classified above
-            mount_points: _,          // classified above
-            lvm_info: _,              // `lvs` output: volume names and sizes
-            var_directories: _,       // paths and sizes
-            credential_refs: _,       // mount points and credential file paths
-            unbacked_var_advisory: _, // paths
+            fstab_entries: _,   // classified above
+            mount_points: _,    // classified above
+            lvm_info: _,        // `lvs` output: volume names and sizes
+            credential_refs: _, // mount points and credential file paths
         } = StorageSection::default();
         let ScheduledTaskSection {
             cron_jobs: _,             // paths: the files are config entries

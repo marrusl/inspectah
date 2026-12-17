@@ -52,7 +52,7 @@ const DIRECTORY_SPECIAL_WARNING: &str = "This file is setuid or setgid and owned
 
 /// How carried ownership behaves after deployment (§ 5.8), one item per
 /// kind of path: its label, then its text. Backticks mark code.
-const AFTER_DEPLOYMENT: [(&str, &str); 4] = [
+const AFTER_DEPLOYMENT: [(&str, &str); 3] = [
     (
         "/etc files.",
         "The image's ownership of an `/etc` file is the default every later image \
@@ -68,18 +68,12 @@ const AFTER_DEPLOYMENT: [(&str, &str); 4] = [
          metadata over the image's.",
     ),
     (
-        "/var directories.",
-        "A host's change to the owner or mode of a directory a recorded \
-         `migrated-var.conf` line names is reverted at the next boot. A create-only \
-         fallback line leaves an existing directory alone.",
-    ),
-    (
         "/opt and /usr/local.",
         "Read-only on a deployed host, so the image is the only place to change them.",
     ),
 ];
 
-/// What follows the four items.
+/// What follows the three items.
 const AFTER_DEPLOYMENT_CLOSING: &str = "So a wrong owner or a fallback is fixed in the \
      Containerfile and rebuilt before deployment, not with `chown` on hosts.";
 
@@ -251,7 +245,7 @@ impl OwnershipNotice {
     }
 }
 
-/// The export warnings' after-deployment entry: the four items and the
+/// The export warnings' after-deployment entry: the three items and the
 /// closing, as plain text. Fixed text only.
 pub fn after_deployment_notice() -> ExportWarning {
     let items: Vec<String> = AFTER_DEPLOYMENT
@@ -555,42 +549,6 @@ fn fallback_paths(plan: &OwnershipPlan) -> NoticeGroup {
             row.push(text(": no chown or chmod can name the path"));
             rows.push(row);
         }
-    }
-    // A `/var` directory with two fallback subjects is one row.
-    let mut var_dirs: Vec<&str> = Vec::new();
-    for r in &plan.rows {
-        if let NoticeRow::VarFallback { path, .. } = r
-            && !var_dirs.contains(&path.as_str())
-        {
-            var_dirs.push(path);
-        }
-    }
-    for dir in var_dirs {
-        let line = plan.var_lines.iter().find(|l| l.path == dir);
-        let mut row = vec![code(dir), text(" (/var directory): ")];
-        row.extend(host_spans(line.map(|l| &l.host)));
-        for r in &plan.rows {
-            if let NoticeRow::VarFallback {
-                path,
-                namespace,
-                cause,
-            } = r
-                && path == dir
-            {
-                row.push(text(format!(
-                    "; {} falls back to root: ",
-                    subject_word(*namespace)
-                )));
-                row.extend(cause_spans(cause));
-            }
-        }
-        let create_only = line.is_some_and(|l| l.create_only);
-        if create_only {
-            row.push(text(
-                "; its tmpfiles.d line applies only when it creates the directory",
-            ));
-        }
-        rows.push(row);
     }
     NoticeGroup {
         title: "Paths That Fall Back to root",

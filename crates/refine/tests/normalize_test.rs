@@ -1,6 +1,6 @@
 #[test]
 fn omitted_include_defaults_to_true() {
-    let json = r#"{"schema_version": 39, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added"}]}}"#;
+    let json = r#"{"schema_version": 40, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added"}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(&crate::own_base::own_base_json(json))
         .unwrap();
     assert!(
@@ -13,7 +13,7 @@ fn omitted_include_defaults_to_true() {
 
 #[test]
 fn explicit_false_preserved() {
-    let json = r#"{"schema_version": 39, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
+    let json = r#"{"schema_version": 40, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(&crate::own_base::own_base_json(json))
         .unwrap();
     assert!(
@@ -26,7 +26,7 @@ fn explicit_false_preserved() {
 
 #[test]
 fn explicit_true_preserved() {
-    let json = r#"{"schema_version": 39, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}}]}}"#;
+    let json = r#"{"schema_version": 40, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(&crate::own_base::own_base_json(json))
         .unwrap();
     assert!(
@@ -38,7 +38,7 @@ fn explicit_true_preserved() {
 
 #[test]
 fn omitted_config_include_defaults_to_true() {
-    let json = r#"{"schema_version": 39, "config": {"files": [{"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other"}]}}"#;
+    let json = r#"{"schema_version": 40, "config": {"files": [{"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other"}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(&crate::own_base::own_base_json(json))
         .unwrap();
     assert!(
@@ -51,7 +51,7 @@ fn omitted_config_include_defaults_to_true() {
 
 #[test]
 fn explicit_config_false_preserved() {
-    let json = r#"{"schema_version": 39, "config": {"files": [{"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
+    let json = r#"{"schema_version": 40, "config": {"files": [{"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(&crate::own_base::own_base_json(json))
         .unwrap();
     assert!(
@@ -64,7 +64,7 @@ fn explicit_config_false_preserved() {
 
 #[test]
 fn base_image_only_include_false_preserved() {
-    let json = r#"{"schema_version": 39, "rpm": {"packages_added": [], "base_image_only": [{"name": "kernel", "arch": "x86_64", "state": "base_image_only", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
+    let json = r#"{"schema_version": 40, "rpm": {"packages_added": [], "base_image_only": [{"name": "kernel", "arch": "x86_64", "state": "base_image_only", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(&crate::own_base::own_base_json(json))
         .unwrap();
     assert!(
@@ -76,7 +76,7 @@ fn base_image_only_include_false_preserved() {
 
 #[test]
 fn base_image_only_omitted_include_defaults_true() {
-    let json = r#"{"schema_version": 39, "rpm": {"packages_added": [], "base_image_only": [{"name": "kernel", "arch": "x86_64", "state": "base_image_only"}]}}"#;
+    let json = r#"{"schema_version": 40, "rpm": {"packages_added": [], "base_image_only": [{"name": "kernel", "arch": "x86_64", "state": "base_image_only"}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(&crate::own_base::own_base_json(json))
         .unwrap();
     assert!(
@@ -89,7 +89,7 @@ fn base_image_only_omitted_include_defaults_true() {
 
 #[test]
 fn mixed_present_and_absent_includes() {
-    let json = r#"{"schema_version": 39, "rpm": {"packages_added": [
+    let json = r#"{"schema_version": 40, "rpm": {"packages_added": [
         {"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": false, "edited": false}},
         {"name": "vim", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}},
         {"name": "curl", "arch": "x86_64", "state": "added"}
@@ -113,7 +113,7 @@ fn mixed_present_and_absent_includes() {
 
 #[test]
 fn empty_snapshot_loads() {
-    let json = r#"{"schema_version": 39}"#;
+    let json = r#"{"schema_version": 40}"#;
     let snap = inspectah_refine::normalize::load_for_refine(&crate::own_base::own_base_json(json))
         .unwrap();
     assert!(snap.rpm.is_none());
@@ -138,7 +138,7 @@ fn reject_future_schema() {
 
 #[test]
 fn snapshot_with_all_sections_roundtrip() {
-    let json = r#"{"schema_version": 39, "rpm": {"packages_added": [
+    let json = r#"{"schema_version": 40, "rpm": {"packages_added": [
         {"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}},
         {"name": "vim", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}}
     ], "base_image_only": [

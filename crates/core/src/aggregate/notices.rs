@@ -212,8 +212,8 @@ fn other_ids(tally: &AccountTally) -> Vec<IdHosts> {
 }
 
 /// The directories the merged snapshot records as the account's: carried
-/// directories in `ownership.paths` and `/var` directories, whose
-/// recorded owner (a user) or group (a group) names it.
+/// directories in `ownership.paths` whose recorded owner (a user) or
+/// group (a group) names it.
 fn account_directories(
     snap: &InspectionSnapshot,
     namespace: AccountNamespace,
@@ -236,13 +236,6 @@ fn account_directories(
                 && names_it(host)
             {
                 out.insert(path.as_str().to_string());
-            }
-        }
-    }
-    if let Some(storage) = snap.storage.as_ref() {
-        for dir in &storage.var_directories {
-            if names_it(&dir.ownership) {
-                out.insert(dir.path.clone());
             }
         }
     }

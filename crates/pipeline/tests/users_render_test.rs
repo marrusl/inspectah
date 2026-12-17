@@ -1,9 +1,8 @@
 //! Integration tests for the user/group renderers (kickstart, TOML, Containerfile).
 //!
-//! The Containerfile tests run the users inspector, and the storage
-//! inspector where a case needs `/var` directories, over a
-//! `MockExecutor`: every user and directory is collector output, never a
-//! hand-written snapshot field.
+//! The Containerfile tests run the users inspector over a
+//! `MockExecutor`: every user is collector output, never a hand-written
+//! snapshot field.
 //!
 //! The § 4.4 host of the users block spec lives in
 //! `testdata/fixtures/users-block/` with the sections it renders
@@ -15,8 +14,6 @@ use std::path::Path;
 
 use inspectah_collect::accounts::index_host_accounts;
 use inspectah_collect::executor::mock::MockExecutor;
-use inspectah_collect::inspectors::rpm::RpmInspector;
-use inspectah_collect::inspectors::storage::StorageInspector;
 use inspectah_collect::inspectors::users::{UserGroupOptions, UsersGroupsInspector};
 use inspectah_core::aggregate::merge::merge_usersgroups_sections;
 use inspectah_core::baseline::BaselineData;
@@ -32,8 +29,6 @@ use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::os::OsRelease;
-use inspectah_core::types::rpm::RpmSection;
-use inspectah_core::types::storage::StorageSection;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_pipeline::collect::finish_ownership;
@@ -219,15 +214,7 @@ fn collect_users_with(exec: &MockExecutor, options: UserGroupOptions) -> UserGro
     }
 }
 
-pub(crate) fn collect_storage(exec: &MockExecutor) -> StorageSection {
-    match run(&StorageInspector::new(), exec).section {
-        SectionData::Storage(section) => section,
-        other => panic!("expected the storage section, got {other:?}"),
-    }
-}
-
-/// Finish `snap`'s ownership section as the scan does, so the render
-/// resolves each `/var` directory's owner and group from the host's
+/// Finish `snap`'s ownership section as the scan does, from the host's
 /// accounts.
 fn finish(snap: &mut InspectionSnapshot, exec: &MockExecutor) {
     let screened = ScreenedExecutor::new(exec);
@@ -243,26 +230,13 @@ fn ok(stdout: &str) -> ExecResult {
     }
 }
 
-/// A host whose `/var/lib` walk finds `dirs`, each `(path, stat output)`.
-/// `getent` lists the host's `/etc/passwd` and `/etc/group`, as the
-/// account index ([`finish`]) reads them.
-pub(crate) fn with_var_lib(exec: MockExecutor, dirs: &[(&str, &str)]) -> MockExecutor {
-    let found: String = dirs.iter().map(|(p, _)| format!("{p}\n")).collect();
+/// A host whose `getent` lists its `/etc/passwd` and `/etc/group`, as
+/// the account index ([`finish`]) reads them.
+fn with_getent(exec: MockExecutor) -> MockExecutor {
     let read = |path: &str| exec.read_file(Path::new(path)).unwrap_or_default();
     let (passwd, group) = (read("/etc/passwd"), read("/etc/group"));
-    let mut exec = exec
-        .with_command("getent passwd", ok(&passwd))
+    exec.with_command("getent passwd", ok(&passwd))
         .with_command("getent group", ok(&group))
-        .with_file("/etc/fstab", "")
-        .with_command("findmnt --json", ok(r#"{"filesystems": []}"#))
-        .with_command(
-            "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
-            ok(&found),
-        );
-    for (path, stat) in dirs {
-        exec = exec.with_command(&format!("stat -c %04a %u %g %U %G {path}"), ok(stat));
-    }
-    exec
 }
 
 /// The § 4.4 host: `alice` (primary `appgrp`, in `wheel`, two keys),
@@ -413,85 +387,34 @@ fn u4_nothing_under_home_or_var_at_build_time() {
     }
 }
 
-/// T10 (scan half, through today's renderer): a `/var` parent whose
-/// ownership departs from `0755 root:root` survives the scan and gets
-/// its own `d` line in the `/var` fragment, before its leaf's, with its
-/// owner and group by name. `postgres` is in the local-user range so the
-/// users section creates it in the image, which is what lets today's
-/// renderer write the name rather than the number.
-#[test]
-fn t10_a_kept_var_parent_gets_its_own_line_before_its_leaf() {
-    let exec = with_var_lib(
-        MockExecutor::new()
-            .with_file(
-                "/etc/passwd",
-                "postgres:x:1026:1026::/var/lib/pgsql:/bin/bash\n",
-            )
-            .with_file("/etc/group", "postgres:x:1026:\n"),
-        &[
-            ("/var/lib/pgsql", "0700 1026 1026 postgres postgres\n"),
-            ("/var/lib/pgsql/data", "0700 1026 1026 postgres postgres\n"),
-        ],
-    );
-    let mut snap = useradd(collect_users(&exec, false), &["postgres"]);
-    snap.storage = Some(collect_storage(&exec));
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
-        .expect("render");
-    let var_conf = std::fs::read_to_string(
-        dir.path()
-            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-    )
-    .expect("the /var fragment");
-
-    let d_lines: Vec<&str> = var_conf.lines().filter(|l| l.starts_with("d ")).collect();
-    assert_eq!(
-        d_lines,
-        vec![
-            "d /var/lib/pgsql 0700 postgres postgres -",
-            "d /var/lib/pgsql/data 0700 postgres postgres -",
-        ],
-        "{var_conf}"
-    );
-}
-
-/// U5: every home gets exactly one of a users line, a `/var` fragment
-/// rule, or the "not created" comment, across the whole export.
+/// U5: every home gets exactly one of a users line or the "not created"
+/// comment, across the whole export. A home elsewhere under `/var` than
+/// `/var/home` is not created: the export plans nothing under `/var`.
 #[test]
 fn u5_homes_across_the_whole_export() {
-    let exec = with_var_lib(
-        MockExecutor::new()
-            .with_file(
-                "/etc/passwd",
-                "bob:x:1005:1005::/home/staff/bob:/bin/bash\n\
-                 vic:x:1006:1006::/var/home/vic:/bin/bash\n\
-                 svc:x:1007:1007::/var/lib/svc:/sbin/nologin\n\
-                 app:x:1008:1008::/var/opt/app:/sbin/nologin\n\
-                 opt:x:1009:1009::/opt/app:/sbin/nologin\n\
-                 rooty:x:1010:1010::/:/sbin/nologin\n",
-            )
-            .with_file(
-                "/etc/group",
-                "bob:x:1005:\nvic:x:1006:\nsvc:x:1007:\napp:x:1008:\nopt:x:1009:\nrooty:x:1010:\n",
-            ),
-        &[("/var/lib/svc", "0750 1007 1007 svc svc\n")],
-    );
-    let mut snap = useradd(
+    let exec = MockExecutor::new()
+        .with_file(
+            "/etc/passwd",
+            "bob:x:1005:1005::/home/staff/bob:/bin/bash\n\
+             vic:x:1006:1006::/var/home/vic:/bin/bash\n\
+             svc:x:1007:1007::/var/lib/svc:/sbin/nologin\n\
+             app:x:1008:1008::/var/opt/app:/sbin/nologin\n\
+             opt:x:1009:1009::/opt/app:/sbin/nologin\n\
+             rooty:x:1010:1010::/:/sbin/nologin\n",
+        )
+        .with_file(
+            "/etc/group",
+            "bob:x:1005:\nvic:x:1006:\nsvc:x:1007:\napp:x:1008:\nopt:x:1009:\nrooty:x:1010:\n",
+        );
+    let snap = useradd(
         collect_users(&exec, false),
         &["bob", "vic", "svc", "app", "opt", "rooty"],
     );
-    snap.storage = Some(collect_storage(&exec));
 
     let dir = tempfile::tempdir().expect("tempdir");
     inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
         .expect("render");
     let containerfile = std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
-    let var_conf = std::fs::read_to_string(
-        dir.path()
-            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-    )
-    .expect("the /var fragment");
 
     let users_lines: Vec<&str> = containerfile
         .lines()
@@ -507,304 +430,34 @@ fn u5_homes_across_the_whole_export() {
         ],
         "{containerfile}"
     );
-    assert_eq!(
-        var_conf
-            .lines()
-            .filter(|l| l.contains("/var/lib/svc"))
-            .collect::<Vec<_>>(),
-        vec!["d /var/lib/svc 0750 svc svc -"],
-        "{var_conf}"
-    );
-    for (user, home) in [("app", "/var/opt/app"), ("opt", "/opt/app")] {
+    for (user, home) in [
+        ("svc", "/var/lib/svc"),
+        ("app", "/var/opt/app"),
+        ("opt", "/opt/app"),
+    ] {
         assert!(
             containerfile.contains(&format!(
                 "# {user}'s home, {home}, is not created by this image."
             )),
             "{user}: no comment:\n{containerfile}"
         );
-        assert!(!var_conf.contains(home), "{user}: a rule in the fragment");
     }
-    for user in ["bob", "vic", "svc", "rooty"] {
+    for user in ["bob", "vic", "rooty"] {
         assert!(
             !containerfile.contains(&format!("# {user}'s home")),
             "{user}: a comment beside a rule:\n{containerfile}"
         );
     }
+    assert!(
+        !dir.path().join("config/usr/lib/tmpfiles.d").exists(),
+        "the export stages no /var fragment"
+    );
 
     // No /home or /var/home home at all: no printf and no home comment.
     let only_var = useradd(collect_users(&exec, false), &["svc", "app"]);
     let out = section(&only_var);
     assert!(!out.contains("printf"), "{out}");
     assert!(!out.contains("Home directories are created"), "{out}");
-}
-
-/// U5b: the `/var` fragment names a local group either way: the users
-/// block creates it when an accepted user is in it, and provisioning
-/// creates it at its host gid before first boot otherwise, so tmpfiles
-/// resolves the name at boot (§ 5.6). Rows: (`homeowners` member list,
-/// expected fragment line).
-#[test]
-fn u5b_var_home_group_by_name_when_delivered() {
-    let rows = [
-        // Nobody accepted is in `homeowners`: provisioning creates it.
-        ("", "d /var/lib/svc 0750 svc homeowners -"),
-        // `svc` is in it, so its group line guarantees the name and gid.
-        ("svc", "d /var/lib/svc 0750 svc homeowners -"),
-    ];
-    for (members, expected) in rows {
-        let exec = with_var_lib(
-            MockExecutor::new()
-                .with_file(
-                    "/etc/passwd",
-                    "svc:x:1007:1007::/var/lib/svc:/sbin/nologin\n",
-                )
-                .with_file(
-                    "/etc/group",
-                    &format!("svc:x:1007:\nhomeowners:x:45001:{members}\n"),
-                ),
-            &[("/var/lib/svc", "0750 1007 45001 svc homeowners\n")],
-        );
-        let mut snap = useradd(collect_users(&exec, false), &["svc"]);
-        snap.storage = Some(collect_storage(&exec));
-        finish(&mut snap, &exec);
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
-            .expect("render");
-        let var_conf = std::fs::read_to_string(
-            dir.path()
-                .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-        )
-        .expect("the /var fragment");
-        assert_eq!(
-            active(&var_conf),
-            vec![expected],
-            "members {members:?}: {var_conf}"
-        );
-        let containerfile =
-            std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
-        assert!(
-            !containerfile.contains("# svc's home"),
-            "members {members:?}: the fragment creates the home:\n{containerfile}"
-        );
-    }
-}
-
-/// The `rpm -qa` query the RPM inspector lists packages with.
-const RPM_QA: &str = "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n";
-/// The `rpm -qa` query the RPM inspector lists owned paths with.
-const RPM_FILE_OWNERSHIP: &str = "rpm -qa --queryformat @@%{NAME}\\n[%{FILENAMES}\\n]";
-/// The query the RPM inspector reads each package's source repo with.
-const DNF_SOURCE_REPO: &str = "dnf repoquery --installed --queryformat";
-
-/// The RPM section the collector records on a host with `httpd` installed.
-fn collect_rpm_with_httpd() -> RpmSection {
-    collect_rpm_with("httpd", "2.4.62-1.el9", "/usr/sbin/httpd")
-}
-
-/// The RPM section the collector records on a host with the one package
-/// `name` installed at `version_release`, owning `file`.
-fn collect_rpm_with(name: &str, version_release: &str, file: &str) -> RpmSection {
-    let exec = MockExecutor::new()
-        .with_command(RPM_QA, ok(&format!("0:{name}-{version_release}.x86_64\n")))
-        .with_command("rpm -Va", ok(""))
-        .with_command(RPM_FILE_OWNERSHIP, ok(&format!("@@{name}\n{file}\n")))
-        .with_command_prefix(DNF_SOURCE_REPO, ok(&format!("{name} x86_64 baseos\n")));
-    match run(&RpmInspector::new(), &exec).section {
-        SectionData::Rpm(section) => section,
-        other => panic!("expected the rpm section, got {other:?}"),
-    }
-}
-
-/// U5c: a directory owned by a system account names it: `sysusers/`
-/// declares the account at the host's id unless a carried package creates
-/// it. Its group is named too, created the same way, by the users block
-/// or by provisioning. Rows: (`/var/lib/web` stat, accepted
-/// useradd users, expected fragment line).
-#[test]
-fn u5c_package_account_by_name_from_sysusers() {
-    let rows = [
-        // Provisioning creates `homeowners`.
-        (
-            "0750 48 45001 apache homeowners\n",
-            &[][..],
-            "d /var/lib/web 0750 apache homeowners -",
-        ),
-        // `sysusers/` declares `apache` and its own group.
-        (
-            "0750 48 48 apache apache\n",
-            &[][..],
-            "d /var/lib/web 0750 apache apache -",
-        ),
-        // `svc` is in `homeowners`: its group line guarantees name and gid.
-        (
-            "0750 48 45001 apache homeowners\n",
-            &["svc"][..],
-            "d /var/lib/web 0750 apache homeowners -",
-        ),
-    ];
-    for (stat, accepted, expected) in rows {
-        let exec = with_var_lib(
-            MockExecutor::new()
-                .with_file(
-                    "/etc/passwd",
-                    "apache:x:48:48::/usr/share/httpd:/sbin/nologin\n\
-                     svc:x:1007:1007::/var/lib/svc:/sbin/nologin\n",
-                )
-                .with_file(
-                    "/etc/group",
-                    "apache:x:48:\nsvc:x:1007:\nhomeowners:x:45001:svc\n",
-                ),
-            &[("/var/lib/web", stat)],
-        );
-        let mut snap = useradd(collect_users(&exec, false), accepted);
-        snap.storage = Some(collect_storage(&exec));
-        finish(&mut snap, &exec);
-        snap.rpm = Some(collect_rpm_with_httpd());
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
-            .expect("render");
-        let var_conf = std::fs::read_to_string(
-            dir.path()
-                .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-        )
-        .expect("the /var fragment");
-        assert!(
-            var_conf.lines().any(|l| l == expected),
-            "{stat:?} {accepted:?}: {var_conf}"
-        );
-    }
-}
-
-/// `nfs-utils` creates the legacy `nfsnobody` account only when uid 65534
-/// is free, so carrying the package proves nothing. The line names
-/// `nfsnobody` because `sysusers/` declares it at the host's id, and
-/// `verify-base.sh` stops the build when the base already uses that id.
-#[test]
-fn nfsnobody_owned_dir_names_the_declared_account() {
-    let exec = with_var_lib(
-        MockExecutor::new()
-            .with_file(
-                "/etc/passwd",
-                "nfsnobody:x:65534:65534:Anonymous NFS User:/var/lib/nfs:/sbin/nologin\n",
-            )
-            .with_file("/etc/group", "nfsnobody:x:65534:\n"),
-        &[("/var/lib/exports", "0755 65534 65534 nfsnobody nfsnobody\n")],
-    );
-    let mut snap = useradd(collect_users(&exec, false), &[]);
-    snap.storage = Some(collect_storage(&exec));
-    finish(&mut snap, &exec);
-    snap.rpm = Some(collect_rpm_with(
-        "nfs-utils",
-        "2.5.4-27.el9",
-        "/usr/sbin/rpc.nfsd",
-    ));
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
-        .expect("render");
-    let var_conf = std::fs::read_to_string(
-        dir.path()
-            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-    )
-    .expect("the /var fragment");
-    assert_eq!(
-        active(&var_conf),
-        vec!["d /var/lib/exports 0755 nfsnobody nfsnobody -"],
-        "{var_conf}"
-    );
-}
-
-/// A `/var` line names a system account whatever package is carried,
-/// whether or not the package proves the account (`tomcat` skips its
-/// account when uid 53 is taken, `grafana`'s vendor RPM lets the name be
-/// configured): `sysusers/` declares every one at the host's id.
-#[test]
-fn package_account_rows_name_every_system_account() {
-    // (package, version-release, owned file, account, uid, expected line)
-    let rows = [
-        (
-            "tomcat",
-            "9.0.87-1.el9",
-            "/usr/libexec/tomcat/server",
-            "tomcat",
-            53,
-            "d /var/lib/svcdata 0750 tomcat tomcat -",
-        ),
-        (
-            "mongodb-server",
-            "6.0.0-1.el9",
-            "/usr/bin/mongod",
-            "mongod",
-            990,
-            "d /var/lib/svcdata 0750 mongod mongod -",
-        ),
-        (
-            "grafana",
-            "10.2.6-1.el9",
-            "/usr/sbin/grafana-server",
-            "grafana",
-            989,
-            "d /var/lib/svcdata 0750 grafana grafana -",
-        ),
-        (
-            "prometheus",
-            "2.45.0-1.el9",
-            "/usr/bin/prometheus",
-            "prometheus",
-            988,
-            "d /var/lib/svcdata 0750 prometheus prometheus -",
-        ),
-        (
-            "httpd",
-            "2.4.62-1.el9",
-            "/usr/sbin/httpd",
-            "apache",
-            48,
-            "d /var/lib/svcdata 0750 apache apache -",
-        ),
-        (
-            "elasticsearch",
-            "8.15.0-1",
-            "/usr/share/elasticsearch/bin/elasticsearch",
-            "elasticsearch",
-            987,
-            "d /var/lib/svcdata 0750 elasticsearch elasticsearch -",
-        ),
-    ];
-    let mut failures = Vec::new();
-    for (package, version_release, file, account, id, expected) in rows {
-        let exec = with_var_lib(
-            MockExecutor::new()
-                .with_file(
-                    "/etc/passwd",
-                    &format!("{account}:x:{id}:{id}::/var/lib/svcdata:/sbin/nologin\n"),
-                )
-                .with_file("/etc/group", &format!("{account}:x:{id}:\n")),
-            &[(
-                "/var/lib/svcdata",
-                &format!("0750 {id} {id} {account} {account}\n"),
-            )],
-        );
-        let mut snap = useradd(collect_users(&exec, false), &[]);
-        snap.storage = Some(collect_storage(&exec));
-        finish(&mut snap, &exec);
-        snap.rpm = Some(collect_rpm_with(package, version_release, file));
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
-            .expect("render");
-        let var_conf = std::fs::read_to_string(
-            dir.path()
-                .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-        )
-        .expect("the /var fragment");
-        if !var_conf.lines().any(|l| l == expected) {
-            failures.push(format!("{package}: expected `{expected}` in\n{var_conf}"));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// U6: the keys comment.
@@ -879,14 +532,12 @@ fn files_containing(root: &Path, needle: &str) -> Vec<String> {
     out
 }
 
-/// U7: a refusal costs the whole user in the image. The `/var` fragment
-/// still names `zed`, whom the kickstart and blueprint fragments create
-/// before first boot (§ 5.6), and its unnamed group falls back to
-/// `root`. The refused `zed` and the accepted `carol`
-/// both have a hash the scan kept: only `carol`'s reaches `chpasswd`.
+/// U7: a refusal costs the whole user in the image. The refused `zed`
+/// and the accepted `carol` both have a hash the scan kept: only
+/// `carol`'s reaches `chpasswd`.
 #[test]
 fn u7_refusals_and_the_plan() {
-    let exec = with_var_lib(
+    let exec = with_getent(
         spec_host()
             .with_file(
                 "/etc/passwd",
@@ -905,7 +556,6 @@ fn u7_refusals_and_the_plan() {
                 "/home/zed/.ssh/authorized_keys",
                 "ssh-ed25519 AAAAZed zed@host\n",
             ),
-        &[("/var/lib/zed", "0700 1009 1009 zed UNKNOWN\n")],
     );
     let users = collect_users_with(
         &exec,
@@ -924,7 +574,6 @@ fn u7_refusals_and_the_plan() {
         assert_eq!(user["password_hash"], hash, "the scan keeps {name}'s hash");
     }
     let mut snap = useradd(users.clone(), &["zed", "carol"]);
-    snap.storage = Some(collect_storage(&exec));
     finish(&mut snap, &exec);
 
     let out = section(&snap);
@@ -947,17 +596,6 @@ fn u7_refusals_and_the_plan() {
     let dir = tempfile::tempdir().expect("tempdir");
     inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
         .expect("render");
-    let var_conf = std::fs::read_to_string(
-        dir.path()
-            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-    )
-    .expect("the /var fragment");
-    assert_eq!(
-        active(&var_conf),
-        vec!["d /var/lib/zed 0700 zed root -"],
-        "{var_conf}"
-    );
-
     // Only the accepted user's hash reaches `chpasswd`, and the refused
     // user's is nowhere in the Containerfile, comments included.
     let containerfile = std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
@@ -1023,41 +661,6 @@ fn u8_excluded_custom_group() {
     assert!(
         active(&out).contains(&"RUN groupadd -g 1001 appgrp"),
         "{out}"
-    );
-}
-
-/// U9: an owner the host has no account for falls back to `root`, and
-/// the group the users block creates keeps its name.
-#[test]
-fn u9_unknown_owner_falls_back() {
-    let exec = with_var_lib(
-        spec_host(),
-        &[("/var/lib/shared", "0770 500 1001 legacy appgrp\n")],
-    );
-    let mut snap = useradd(collect_users(&exec, false), &["alice"]);
-    snap.storage = Some(collect_storage(&exec));
-    finish(&mut snap, &exec);
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
-        .expect("render");
-    let var_conf = std::fs::read_to_string(
-        dir.path()
-            .join("config/usr/lib/tmpfiles.d/migrated-var.conf"),
-    )
-    .expect("the /var fragment");
-    assert!(
-        var_conf
-            .lines()
-            .any(|l| l == "d /var/lib/shared 0770 root appgrp -"),
-        "{var_conf}"
-    );
-    let containerfile = std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
-    assert!(
-        containerfile
-            .lines()
-            .any(|l| l == "RUN groupadd -g 1001 appgrp"),
-        "{containerfile}"
     );
 }
 

@@ -363,20 +363,11 @@ fn fill_ownership_accounts(
     accounts: &HostAccounts<'_>,
 ) -> Vec<Warning> {
     let mut named = NamedAccounts::default();
-    // Step 1: the owners and groups of recorded paths, and of the `/var`
-    // directories the storage collector read (spec § 4.5), which are
-    // not recorded paths but name accounts the same way.
+    // Step 1: the owners and groups of recorded paths.
     for record in section.paths.values() {
         if let PathRecord::File { host, .. } | PathRecord::Directory { host, .. } = record {
             named.add_owner(host);
         }
-    }
-    let var_directories = snapshot
-        .storage
-        .as_ref()
-        .map_or(&[][..], |s| s.var_directories.as_slice());
-    for dir in var_directories {
-        named.add_owner(&dir.ownership);
     }
     // Step 2: the accounts carried tmpfiles.d lines name, kept per
     // fragment too, so the renderer takes only the fragments it carries.
@@ -3550,79 +3541,6 @@ d /run/refused 0750 machine$ - -
                 ),
             ],
         )
-    }
-
-    /// Spec § 4.5: the owners and groups the `/var` collector names go
-    /// through the same pass as a recorded path's, primary groups
-    /// included, without the directories becoming recorded paths.
-    #[test]
-    fn var_directory_owners_enter_the_account_maps() {
-        use inspectah_core::types::storage::{StorageSection, VarDirectory};
-
-        let var_dir = |path: &str, ownership: Ownership| VarDirectory {
-            path: path.into(),
-            backing: None,
-            ownership,
-        };
-        let mut snapshot = InspectionSnapshot::new();
-        snapshot.storage = Some(StorageSection {
-            var_directories: vec![
-                var_dir(
-                    "/var/lib/appsvc",
-                    recorded(named("appsvc", 1001), named("appgrp", 1002)),
-                ),
-                var_dir(
-                    "/var/lib/sysd",
-                    recorded(
-                        named("sysd", 990),
-                        AccountRef::Unnamed {
-                            id: 4242,
-                            host_name: None,
-                        },
-                    ),
-                ),
-                var_dir(
-                    "/var/lib/orphan",
-                    recorded(
-                        AccountRef::Unnamed {
-                            id: 4321,
-                            host_name: None,
-                        },
-                        AccountRef::Unnamed {
-                            id: 4321,
-                            host_name: None,
-                        },
-                    ),
-                ),
-                var_dir(
-                    "/var/lib/unread",
-                    Ownership::Unknown {
-                        reason: "Permission denied".into(),
-                    },
-                ),
-            ],
-            ..Default::default()
-        });
-        let exec = host();
-        let mut section = OwnershipSection::default();
-
-        let unread = fill(&mut section, &snapshot, &exec);
-
-        assert!(unread.is_empty(), "{unread:?}");
-        assert!(
-            section.paths.is_empty(),
-            "/var directories are not recorded paths: {:?}",
-            section.paths
-        );
-        assert_eq!(names(&section.users), vec!["appsvc", "sysd"]);
-        assert_eq!(
-            names(&section.groups),
-            vec!["appgrp", "appsvc"],
-            "appgrp from the directory, appsvc as its user's primary group"
-        );
-        assert_eq!(found_user(&section, "appsvc").uid, 1001);
-        assert_found_group(&section, "appgrp");
-        assert_primary_groups_recorded(&section);
     }
 
     const FRAGMENT_LINK: &str = "/usr/local/lib/tmpfiles.d/app.conf";

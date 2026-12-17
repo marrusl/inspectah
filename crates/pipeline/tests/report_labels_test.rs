@@ -18,7 +18,6 @@ use inspectah_core::types::selinux::{
     ModuleVariant, SelinuxBoolean, SelinuxContext, SelinuxMode, SelinuxModes,
     SelinuxModuleConflict, SelinuxPortLabel, SelinuxSection,
 };
-use inspectah_core::types::storage::{StorageSection, UnbackedVarAdvisory};
 use inspectah_core::types::units::{
     CarriedUnit, PresetDefault, SystemdDropIn, UnitFragment, UnitName, UnitSection, UnitState,
     UnitStateChange, UnitSubject,
@@ -212,18 +211,6 @@ fn full_shadow_reported_as_carried_with_advisory() {
 #[test]
 fn audit_advisory_lines_carry_labels() {
     let mut snap = full_shadow_snapshot(true);
-    snap.storage = Some(StorageSection {
-        unbacked_var_advisory: Some(UnbackedVarAdvisory {
-            disposition: Disposition::Informational {
-                advisory: Some(ReportAdvisory::new(
-                    AdvisoryType::UnbackedVarDir,
-                    "No tmpfiles.d backing for these directories",
-                )),
-            },
-            paths: vec!["/var/lib/foo".into(), "/var/cache/bar".into()],
-        }),
-        ..Default::default()
-    });
     let advisory_entry = |path: &str, advisory_type: AdvisoryType| ConfigFileEntry {
         path: path.into(),
         disposition: Disposition::Informational {
@@ -242,8 +229,6 @@ fn audit_advisory_lines_carry_labels() {
 
     let md = audit_of(&snap);
     let expected = [
-        ("Storage", "/var/lib/foo", "unbacked_var_dir"),
-        ("Storage", "/var/cache/bar", "unbacked_var_dir"),
         (
             "System Configuration",
             "/etc/init.d/legacy-app",
@@ -273,22 +258,6 @@ fn audit_advisory_lines_carry_labels() {
         );
         assert!(!line.contains(key), "no wire key on the line: {line}");
     }
-
-    // The HTML report's /var advisory: under Advisories, by its label,
-    // with the stored rationale and the directory inventory.
-    let html = html_of(&snap);
-    let storage = html_section(&html, "storage");
-    let advisories = storage
-        .split_once("Advisories")
-        .map(|(_, rest)| rest)
-        .unwrap_or_else(|| panic!("the storage section lists advisories: {storage}"));
-    let var_label = catalog::label("unbacked_var_dir").expect("a label");
-    assert!(advisories.contains(&escaped(var_label)), "{advisories}");
-    assert!(
-        advisories.contains(&escaped("No tmpfiles.d backing for these directories")),
-        "{advisories}"
-    );
-    assert!(!storage.contains("unbacked_var_dir"), "{storage}");
 
     // Every advisory line in the report has a label, not just these.
     for section in md.split("### Advisories").skip(1) {

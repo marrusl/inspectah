@@ -14,7 +14,6 @@ use inspectah_core::types::network::{
     FirewallDirectRule, FirewallZone, NMConnection, NetworkSection, ProxyEntry, StaticRouteFile,
 };
 use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
-use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{
     EnabledModuleStream, InstalledGroup, PackageEntry, RepoFile, RpmSection, VersionChange,
@@ -22,9 +21,7 @@ use inspectah_core::types::rpm::{
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, SelinuxContext, SelinuxSection,
 };
-use inspectah_core::types::storage::{
-    CredentialRef, FstabEntry, LvmVolume, StorageSection, VarDirBacking, VarDirectory,
-};
+use inspectah_core::types::storage::{CredentialRef, FstabEntry, LvmVolume, StorageSection};
 use inspectah_core::types::users::UserGroupSection;
 use inspectah_core::types::warnings::Warning;
 use inspectah_pipeline::render::audit::render_audit;
@@ -512,42 +509,6 @@ fn audit_host_paths_render_literally() {
             4,
             "Credential References (1)",
             vec![vec![lit.clone(), lit.clone()]],
-        ),
-        (
-            storage(StorageSection {
-                var_directories: vec![VarDirectory {
-                    path: host(),
-                    ownership: Ownership::Unknown {
-                        reason: "not read".into(),
-                    },
-                    backing: None,
-                }],
-                ..Default::default()
-            }),
-            4,
-            "/var Directories (1)",
-            vec![vec![lit.clone()]],
-        ),
-        (
-            storage(StorageSection {
-                var_directories: vec![VarDirectory {
-                    path: "/var/lib/app".into(),
-                    ownership: Ownership::Unknown {
-                        reason: "not read".into(),
-                    },
-                    backing: Some(VarDirBacking::Tmpfiles {
-                        conf: format!("/etc/tmpfiles.d/{HOSTILE_PATH}"),
-                        line: "d /var/lib/app 0750 root root -".into(),
-                    }),
-                }],
-                ..Default::default()
-            }),
-            4,
-            "/var Directories (1)",
-            vec![vec![
-                "/var/lib/app".into(),
-                literal_text(&format!("/etc/tmpfiles.d/{HOSTILE_PATH}")),
-            ]],
         ),
         (
             storage(StorageSection {

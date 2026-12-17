@@ -3,15 +3,12 @@
 //! tests read through the real router and the `row-families` recordings
 //! the frontend's tests load (`system_tuning_fixtures_test`).
 
-use inspectah_core::accounts::account_ref;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection, ConfigShadow,
 };
 use inspectah_core::types::kernelboot::KernelBootSection;
-use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
-use inspectah_core::types::storage::{StorageSection, VarDirectory};
 use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use serde_json::json;
 
@@ -24,8 +21,6 @@ pub const TUNED_PROFILE: &str = "throughput-performance";
 pub const SHADOWED_CONF: &str = "/etc/systemd/system/sshd.service";
 /// A config file with a report advisory.
 pub const ADVISORY_CONF: &str = "/etc/init.d/legacy-app";
-/// A `/var` directory nothing on the host declares.
-pub const UNBACKED_VAR_DIR: &str = "/var/lib/appone";
 
 /// A package added from the vendor repo, included.
 fn package(name: &str) -> PackageEntry {
@@ -253,20 +248,6 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
             command: "/usr/local/bin/backup.sh".into(),
             disposition: Disposition::included(),
             aggregate: None,
-        }],
-        ..Default::default()
-    });
-    // A /var directory nothing on the host declares: its Storage row
-    // carries the `unbacked_var_dir` advisory.
-    snap.storage = Some(StorageSection {
-        var_directories: vec![VarDirectory {
-            path: UNBACKED_VAR_DIR.into(),
-            backing: None,
-            ownership: Ownership::Recorded {
-                owner: account_ref(0, Some("root".into())),
-                group: account_ref(0, Some("root".into())),
-                mode: Mode::try_from("0755".to_string()).expect("a mode"),
-            },
         }],
         ..Default::default()
     });

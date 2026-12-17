@@ -5478,7 +5478,6 @@ mod fleet_ownership {
         AccountRef, AccountSource, ClampReason, GroupLookup, HostGroup, HostUser, Mode, ModeClamp,
         Ownership, OwnershipSection, OwnershipTally, PathRecord, TmpfilesLine, UserLookup,
     };
-    use inspectah_core::types::storage::{StorageSection, VarDirectory};
 
     const APP: &str = "/etc/app.conf";
 
@@ -5622,19 +5621,6 @@ mod fleet_ownership {
                 .tmpfiles_accounts
                 .insert(dest(fragment), TmpfilesLine::from_content(content));
             self.config(fragment, content)
-        }
-
-        fn var_dir(mut self, path: &str, ownership: Ownership) -> Self {
-            self.0
-                .storage
-                .get_or_insert_with(StorageSection::default)
-                .var_directories
-                .push(VarDirectory {
-                    path: path.into(),
-                    backing: None,
-                    ownership,
-                });
-            self
         }
     }
 
@@ -5930,34 +5916,6 @@ mod fleet_ownership {
                 .get(&dest(FRAGMENT)),
             Some(&TmpfilesLine::from_content(OTHER)),
             "the selected fragment's lines ship"
-        );
-
-        // `storage.var_directories[].ownership`: the same rule, across the
-        // hosts that have the directory. Today's first host (a) loses.
-        const VAR: &str = "/var/lib/app";
-        let merged = merge(vec![
-            Host::new("a").var_dir(VAR, rec("root", "root", 0o755)),
-            Host::new("b").var_dir(VAR, rec("app", "app", 0o750)),
-            Host::new("c").var_dir(VAR, rec("app", "app", 0o700)),
-        ]);
-        let dir = &merged.storage.as_ref().expect("storage").var_directories[0];
-        assert_eq!(dir.ownership, rec("app", "app", 0o700));
-        assert_eq!(
-            ownership(&merged).var_directory_advisories(dir),
-            vec![CarryAdvisory::OwnershipDiffers {
-                values: vec![
-                    OwnerHosts {
-                        owner: named("app", 1000),
-                        group: named("app", 1000),
-                        hosts: hosts(&["b", "c"]),
-                    },
-                    OwnerHosts {
-                        owner: named("root", 0),
-                        group: named("root", 0),
-                        hosts: hosts(&["a"]),
-                    },
-                ],
-            }]
         );
 
         // A fleet whose hosts agree keeps no tally.

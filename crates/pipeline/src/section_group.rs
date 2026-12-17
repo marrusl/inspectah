@@ -64,7 +64,7 @@ impl SectionGroup {
             "units" | "scheduled_tasks" | "containers" | "compose" => Self::Services,
             "users_groups" => Self::Identity,
             "network" => Self::Network,
-            "storage" | "var_directories" => Self::Storage,
+            "storage" => Self::Storage,
             "non_rpm_software" | "unmanaged_files" | "language_packages" => Self::Software,
             "secrets" | "subscription" => Self::Secrets,
             _ => Self::SystemConfig, // truly unknown IDs (not retired — retired IDs are caught by is_retired() before reaching this)
@@ -175,18 +175,11 @@ impl SectionGroup {
                 label: Some("Network"),
                 is_triage: false,
             }],
-            Self::Storage => &[
-                SectionMeta {
-                    id: "storage",
-                    label: Some("Storage"),
-                    is_triage: false,
-                },
-                SectionMeta {
-                    id: "var_directories",
-                    label: None,
-                    is_triage: false,
-                },
-            ],
+            Self::Storage => &[SectionMeta {
+                id: "storage",
+                label: Some("Storage"),
+                is_triage: false,
+            }],
             Self::Software => &[
                 SectionMeta {
                     id: "non_rpm_software",
@@ -328,7 +321,6 @@ mod tests {
             "users_groups",
             "network",
             "storage",
-            "var_directories",
             "non_rpm_software",
             "unmanaged_files",
             "language_packages",
@@ -403,7 +395,6 @@ mod tests {
             "users_groups",
             "network",
             "storage",
-            "var_directories",
             "non_rpm_software",
             "unmanaged_files",
             "language_packages",
@@ -413,25 +404,6 @@ mod tests {
         for id in live_ids {
             assert!(!SectionGroup::is_retired(id), "{id} should not be retired");
         }
-    }
-
-    /// The `/var` rows have a section of their own in the Storage group,
-    /// after the mount points, and both are reference sections.
-    #[test]
-    fn var_directories_is_the_second_storage_section() {
-        assert_eq!(
-            SectionGroup::for_section("var_directories"),
-            SectionGroup::Storage
-        );
-        let members = SectionGroup::Storage.member_sections();
-        let ids: Vec<&str> = members.iter().map(|s| s.id).collect();
-        assert_eq!(ids, ["storage", "var_directories"]);
-        assert!(members.iter().all(|s| !s.is_triage));
-        assert_eq!(members[0].label, Some("Storage"));
-        assert_eq!(
-            members[1].label, None,
-            "the new name is a key the UI catalog resolves"
-        );
     }
 
     #[test]

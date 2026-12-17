@@ -109,27 +109,6 @@ fn collect_group_advisories(
     let mut advisories = Vec::new();
 
     match group {
-        SectionGroup::Storage => {
-            // Unbacked /var advisory
-            if let Some(storage) = &snap.storage
-                && let Some(ref unbacked) = storage.unbacked_var_advisory
-                && let inspectah_core::types::Disposition::Informational {
-                    advisory:
-                        Some(inspectah_core::types::ReportAdvisory {
-                            advisory_type,
-                            rationale,
-                        }),
-                } = &unbacked.disposition
-            {
-                for path in &unbacked.paths {
-                    advisories.push(Advisory {
-                        label: catalog_label(advisory_type),
-                        path_or_pattern: path.clone(),
-                        rationale: rationale.clone(),
-                    });
-                }
-            }
-        }
         SectionGroup::SystemConfig => {
             // Config entries carry their advisory on the disposition, so the
             // include-filtered tables in this group drop them alongside the
@@ -415,7 +394,7 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
                 render_network_section(snap, &mut group_lines);
             }
             SectionGroup::Storage => {
-                render_storage_section(snap, uploads, &mut group_lines);
+                render_storage_section(snap, &mut group_lines);
             }
             SectionGroup::Software => {
                 render_software_sections(snap, &mut group_lines);
@@ -2006,141 +1985,70 @@ fn render_network_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
     }
 }
 
-fn render_storage_section(
-    snap: &InspectionSnapshot,
-    uploads: &VerifiedUploads,
-    lines: &mut Vec<String>,
-) {
-    if let Some(storage) = &snap.storage {
-        let var_dir_rows = var_dir_outcome_rows(snap, uploads);
-        let has_content = !storage.fstab_entries.is_empty()
-            || !storage.lvm_info.is_empty()
-            || !storage.credential_refs.is_empty()
-            || !var_dir_rows.is_empty();
+fn render_storage_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
+    // Every scan with a storage section gets the heading, for the
+    // `/var` data note at its end.
+    let Some(storage) = &snap.storage else {
+        return;
+    };
+    lines.push("### Storage".into());
+    lines.push(String::new());
 
-        if has_content {
-            lines.push("### Storage".into());
-            lines.push(String::new());
-
-            if !storage.fstab_entries.is_empty() {
-                lines.push(format!(
-                    "#### Fstab Entries ({})",
-                    storage.fstab_entries.len()
-                ));
-                lines.push(String::new());
-                lines.push("| Device | Mount Point | Type | Options |".into());
-                lines.push("|--------|-------------|------|---------|".into());
-                for entry in &storage.fstab_entries {
-                    lines.push(format!(
-                        "| {} | {} | {} | {} |",
-                        md_code_cell(&entry.device),
-                        md_code_cell(&entry.mount_point),
-                        md_code_cell(&entry.fstype),
-                        md_code_cell(&entry.options)
-                    ));
-                }
-                lines.push(String::new());
-            }
-
-            if !storage.lvm_info.is_empty() {
-                lines.push(format!("#### LVM Volumes ({})", storage.lvm_info.len()));
-                lines.push(String::new());
-                lines.push("| LV Name | VG Name | Size |".into());
-                lines.push("|---------|---------|------|".into());
-                for lv in &storage.lvm_info {
-                    lines.push(format!(
-                        "| {} | {} | {} |",
-                        md_code_cell(&lv.lv_name),
-                        md_code_cell(&lv.vg_name),
-                        md_code_cell(&lv.lv_size)
-                    ));
-                }
-                lines.push(String::new());
-            }
-
-            if !storage.credential_refs.is_empty() {
-                lines.push(format!(
-                    "#### Credential References ({})",
-                    storage.credential_refs.len()
-                ));
-                lines.push(String::new());
-                for cr in &storage.credential_refs {
-                    lines.push(format!(
-                        "- {} references {} (source: {})",
-                        md_code(&cr.mount_point),
-                        md_code(&cr.credential_path),
-                        cr.source
-                    ));
-                }
-                lines.push(String::new());
-            }
-
-            if !var_dir_rows.is_empty() {
-                lines.push(format!("#### /var Directories ({})", var_dir_rows.len()));
-                lines.push(String::new());
-                // Two /var lists reach the operator and they answer
-                // different questions. Say which this one is, so the
-                // difference is visible rather than inferred.
-                lines.push(
-                    "As the export resolves them. The Storage advisory lists them as found \
-                     on the host."
-                        .into(),
-                );
-                lines.push(String::new());
-                lines.push("| Directory | Source verdict | Export outcome |".into());
-                lines.push("|-----------|----------------|----------------|".into());
-                lines.extend(var_dir_rows);
-                lines.push(String::new());
-            }
+    if !storage.fstab_entries.is_empty() {
+        lines.push(format!(
+            "#### Fstab Entries ({})",
+            storage.fstab_entries.len()
+        ));
+        lines.push(String::new());
+        lines.push("| Device | Mount Point | Type | Options |".into());
+        lines.push("|--------|-------------|------|---------|".into());
+        for entry in &storage.fstab_entries {
+            lines.push(format!(
+                "| {} | {} | {} | {} |",
+                md_code_cell(&entry.device),
+                md_code_cell(&entry.mount_point),
+                md_code_cell(&entry.fstype),
+                md_code_cell(&entry.options)
+            ));
         }
+        lines.push(String::new());
     }
-}
 
-/// One row per provisioned or unresolved `/var` directory, giving the
-/// source host's verdict beside what the export does about it. A
-/// `Carried` directory needs no action and gets no row, nor does one
-/// `migrated-var.conf` leaves to the build.
-fn var_dir_outcome_rows(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
-    use super::var_dirs::{EffectiveBacking, effective_var_backing, left_out_of_var_provisioning};
-    use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
+    if !storage.lvm_info.is_empty() {
+        lines.push(format!("#### LVM Volumes ({})", storage.lvm_info.len()));
+        lines.push(String::new());
+        lines.push("| LV Name | VG Name | Size |".into());
+        lines.push("|---------|---------|------|".into());
+        for lv in &storage.lvm_info {
+            lines.push(format!(
+                "| {} | {} | {} |",
+                md_code_cell(&lv.lv_name),
+                md_code_cell(&lv.vg_name),
+                md_code_cell(&lv.lv_size)
+            ));
+        }
+        lines.push(String::new());
+    }
 
-    effective_var_backing(snap, uploads)
-        .into_iter()
-        .filter(|o| !left_out_of_var_provisioning(&o.path))
-        .filter_map(|o| {
-            let verdict = match &o.source {
-                None | Some(VarDirBacking::Unbacked) => "unbacked on host".to_string(),
-                Some(VarDirBacking::Tmpfiles { conf, .. }) => {
-                    format!("created on host by {}", md_code_cell(conf))
-                }
-                Some(
-                    VarDirBacking::StateDirectory { declared_by }
-                    | VarDirBacking::CacheDirectory { declared_by }
-                    | VarDirBacking::LogsDirectory { declared_by },
-                ) => format!(
-                    "created on host by {}",
-                    md_code_cell(&declaring_unit_label(declared_by))
-                ),
-                Some(VarDirBacking::RpmOwned { package }) => {
-                    format!("created on host by {}", md_code_cell(package))
-                }
-            };
-            let outcome = match &o.outcome {
-                EffectiveBacking::Carried => return None,
-                EffectiveBacking::Provision { lost: None } => "provisioned".to_string(),
-                EffectiveBacking::Provision { lost: Some(_) } => {
-                    "not carried, provisioned".to_string()
-                }
-                EffectiveBacking::Unresolved { reason, .. } => {
-                    format!("unresolved: {}", reason.reason_text())
-                }
-            };
-            Some(format!(
-                "| {} | {verdict} | {outcome} |",
-                md_code_cell(&o.path)
-            ))
-        })
-        .collect()
+    if !storage.credential_refs.is_empty() {
+        lines.push(format!(
+            "#### Credential References ({})",
+            storage.credential_refs.len()
+        ));
+        lines.push(String::new());
+        for cr in &storage.credential_refs {
+            lines.push(format!(
+                "- {} references {} (source: {})",
+                md_code(&cr.mount_point),
+                md_code(&cr.credential_path),
+                cr.source
+            ));
+        }
+        lines.push(String::new());
+    }
+
+    lines.push(super::VAR_DATA_NOTE.into());
+    lines.push(String::new());
 }
 
 /// Render Software sections (non_rpm_software, unmanaged_files).
@@ -3013,9 +2921,9 @@ mod tests {
 
     #[test]
     fn test_grouped_audit_report_with_advisories() {
-        use inspectah_core::types::finding::{AdvisoryType, ShadowType};
+        use inspectah_core::types::finding::ShadowType;
         use inspectah_core::types::rpm::InstalledGroup;
-        use inspectah_core::types::storage::{StorageSection, UnbackedVarAdvisory};
+        use inspectah_core::types::storage::StorageSection;
         use inspectah_core::types::units::{SystemdDropIn, UnitSection};
 
         let mut snap = InspectionSnapshot::new();
@@ -3039,19 +2947,9 @@ mod tests {
             ..Default::default()
         });
 
-        // Storage section with unbacked /var advisory
-        snap.storage = Some(StorageSection {
-            unbacked_var_advisory: Some(UnbackedVarAdvisory {
-                disposition: Disposition::Informational {
-                    advisory: Some(ReportAdvisory::new(
-                        AdvisoryType::UnbackedVarDir,
-                        "No tmpfiles.d backing for ephemeral directories",
-                    )),
-                },
-                paths: vec!["/var/lib/foo".into(), "/var/cache/bar".into()],
-            }),
-            ..Default::default()
-        });
+        // An empty storage section still opens the Storage group, for the
+        // `/var` data note.
+        snap.storage = Some(StorageSection::default());
 
         // Services section with FullShadow drop-in
         snap.units = Some(UnitSection {
@@ -3087,20 +2985,6 @@ mod tests {
         assert!(
             md.contains("### Advisories"),
             "must have Advisories subsection"
-        );
-
-        // Unbacked /var advisory entries
-        assert!(
-            md.contains(
-                "- ℹ **Unbacked /var directory:** `/var/lib/foo`. No tmpfiles.d backing for ephemeral directories"
-            ),
-            "must show unbacked /var advisory for /var/lib/foo"
-        );
-        assert!(
-            md.contains(
-                "- ℹ **Unbacked /var directory:** `/var/cache/bar`. No tmpfiles.d backing for ephemeral directories"
-            ),
-            "must show unbacked /var advisory for /var/cache/bar"
         );
 
         // FullShadow service advisory
@@ -3410,10 +3294,9 @@ mod tests {
         use serde_json::json;
 
         /// The four after-deployment items' labels, and a phrase from each.
-        const AFTER_DEPLOYMENT: [(&str, &str); 4] = [
+        const AFTER_DEPLOYMENT: [(&str, &str); 3] = [
             ("/etc files.", "is the default every later image updates"),
             ("/etc directories.", "stop following the image on any host"),
-            ("/var directories.", "is reverted at the next boot"),
             (
                 "/opt and /usr/local.",
                 "the image is the only place to change them",
@@ -3778,7 +3661,7 @@ mod tests {
         }
 
         /// T19: the audit report, the HTML report and the export warnings
-        /// each say once how ownership behaves after deployment, all four
+        /// each say once how ownership behaves after deployment, all three
         /// items.
         #[test]
         fn t19_after_deployment_text() {

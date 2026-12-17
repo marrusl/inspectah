@@ -197,7 +197,6 @@ fn carry_advisory_variant(a: &CarryAdvisory) -> (&'static str, &'static [&'stati
 
 fn every_report_advisory_type() -> Vec<ReportAdvisoryType> {
     every_unit_variant!(ReportAdvisoryType {
-        UnbackedVarDir,
         CrossTreeSymlink,
         Modernization,
         ContentNotCaptured,

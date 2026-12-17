@@ -31,11 +31,6 @@
     "items": []
   },
   {
-    "empty_reason": "data_unavailable",
-    "id": "var_directories",
-    "items": []
-  },
-  {
     "display_name": "Scheduled Tasks",
     "empty_reason": "data_unavailable",
     "id": "scheduled_tasks",

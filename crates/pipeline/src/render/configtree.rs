@@ -1800,8 +1800,7 @@ pub fn write_config_tree(
 /// Give each directory staged under `config/`, `drop-ins/` and
 /// `base-links/` its final mode (spec § 7.4); a directory `COPY` gives
 /// the image directory this mode. Both export paths call this once,
-/// after the last writer into those trees ([`write_config_tree`], then
-/// the `/var` fragment `write_tmpfiles_conf` puts under `config/`): a
+/// after the last writer into those trees ([`write_config_tree`]): a
 /// restrictive mode set before a later writer runs stops that writer
 /// for a non-root exporter. `uploads` are the uploads the export proved.
 pub fn set_staged_directory_modes(

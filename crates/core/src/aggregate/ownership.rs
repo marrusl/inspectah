@@ -19,7 +19,6 @@ use crate::types::ownership::{
     Ownership, OwnershipSection, OwnershipTally, PathRecord, TmpfilesLine, UserLookup,
     VariantOwnership,
 };
-use crate::types::storage::StorageSection;
 
 use super::advisories::ItemTally;
 use super::facts::{RowKind, RowVisitor, visit_rows};
@@ -282,46 +281,6 @@ fn deciding_hosts<'a>(
         .filter(|(host, _)| winners.is_none_or(|w| w.iter().any(|h| h == host)))
         .copied()
         .collect()
-}
-
-/// The `/var` directories' ownership (§ 6.10's last ownership row): the
-/// rule of `ownership.paths` across the hosts that have each directory,
-/// in place of the first host's. Returns the tallies of the directories
-/// whose hosts did not agree. `inputs[i]` is host `hostnames[i]`'s
-/// storage section; `ownership` is the merged section whose pinned ids
-/// the owners take.
-pub(super) fn settle_var_directories(
-    storage: &mut StorageSection,
-    inputs: &[Option<&StorageSection>],
-    hostnames: &[String],
-    ownership: Option<&OwnershipSection>,
-) -> BTreeMap<String, OwnershipTally> {
-    let mut tallies = BTreeMap::new();
-    for dir in &mut storage.var_directories {
-        let observed: Vec<HostOwnership<'_>> = hostnames
-            .iter()
-            .zip(inputs)
-            .filter_map(|(host, section)| {
-                let found = (*section)?
-                    .var_directories
-                    .iter()
-                    .find(|d| d.path == dir.path)?;
-                Some((host.as_str(), Some((&found.ownership, None))))
-            })
-            .collect();
-        let Some((mut settled, _clamp, mut tally)) = settle_ownership(&observed) else {
-            continue;
-        };
-        if let Some(section) = ownership {
-            settle_ownership_ids(&mut settled, section);
-            settle_tally_ids(&mut tally, section);
-        }
-        dir.ownership = settled;
-        if tally_has_news(&tally) {
-            tallies.insert(dir.path.clone(), tally);
-        }
-    }
-    tallies
 }
 
 /// One deciding host and what it recorded for a path: its ownership and
@@ -843,14 +802,6 @@ fn settle_section_ids(section: &mut OwnershipSection) {
             pins.settle(&mut user.primary_group, &pins.groups);
         }
     }
-}
-
-fn settle_ownership_ids(ownership: &mut Ownership, section: &OwnershipSection) {
-    Pins::of(section).settle_ownership(ownership);
-}
-
-fn settle_tally_ids(tally: &mut OwnershipTally, section: &OwnershipSection) {
-    Pins::of(section).settle_tally(tally);
 }
 
 /// The pinned id of every account a fleet's hosts gave more than one id.

@@ -9,10 +9,8 @@ import userEvent from "@testing-library/user-event";
 import { DecisionItem } from "../DecisionItem";
 import { PackageList, type PackageListPackage } from "../PackageList";
 import { MachineStateGroup } from "../MachineStateGroup";
-import { ContextItem } from "../ContextItem";
 import { ServiceSectionWithGuard as ServiceSection } from "../../test-utils/withPendingGuard";
 import {
-  recordedContextItem,
   recordedMachineStateRow,
   recordedPackage,
 } from "../../test-utils/recordedRows";
@@ -265,16 +263,5 @@ describe("MachineStateGroup renders the shared control", () => {
     });
     await user.click(within(dialog).getByRole("button", { name: "Include in image" }));
     expect(onSetInclude).toHaveBeenCalledWith(recordedMachineStateRow(IQN), true, true);
-  });
-});
-
-describe("ContextItem renders its advisory in the shared control's list", () => {
-  it("lists the recorded /var row's advisory under Advisories", () => {
-    const row = recordedContextItem("var_directories", "/var/lib/appone");
-    render(<ContextItem item={row} />);
-    const wrapper = screen.getByTestId("context-item-advisory-/var/lib/appone");
-    const list = within(wrapper).getByRole("list", { name: "Advisories" });
-    expect(within(list).getByRole("listitem")).toHaveTextContent(catalogLabel("unbacked_var_dir"));
-    expect(within(list).getByRole("listitem")).toHaveTextContent(row.advisory?.rationale ?? "missing");
   });
 });

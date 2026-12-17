@@ -2450,22 +2450,21 @@ fn rich_state() -> Arc<AppState> {
 }
 
 #[tokio::test]
-async fn sections_returns_nine_sections() {
+async fn sections_returns_eight_sections() {
     let app = app(rich_state());
     let (status, json) = get_json(&app, "/api/snapshot/sections").await;
     assert_eq!(status, StatusCode::OK);
 
     let sections = json.as_array().expect("sections is an array");
-    // Users & groups moved to ViewResponse, version_changes retired, and
-    // the /var rows have a section of their own: 9 sections.
-    assert_eq!(sections.len(), 9, "exactly 9 context sections");
+    // Users & groups moved to ViewResponse, version_changes retired: 8
+    // sections.
+    assert_eq!(sections.len(), 8, "exactly 8 context sections");
 
     let ids: Vec<&str> = sections.iter().filter_map(|s| s["id"].as_str()).collect();
     assert!(ids.contains(&"units"));
     assert!(ids.contains(&"containers"));
     assert!(ids.contains(&"network"));
     assert!(ids.contains(&"storage"));
-    assert!(ids.contains(&"var_directories"));
     assert!(ids.contains(&"scheduled_tasks"));
     assert!(ids.contains(&"non_rpm_software"));
     assert!(ids.contains(&"kernel_boot"));
@@ -2480,11 +2479,9 @@ async fn sections_items_have_required_fields() {
     let sections = json.as_array().unwrap();
     for section in sections {
         assert!(section.get("id").is_some(), "section must have id");
-        // A section whose name is a UI catalog key sends no display_name.
-        assert_eq!(
+        assert!(
             section.get("display_name").is_some(),
-            section["id"] != "var_directories",
-            "section {} display_name presence",
+            "section {} must have display_name",
             section["id"]
         );
         let items = section["items"].as_array().expect("items must be array");
@@ -2501,7 +2498,7 @@ async fn sections_items_have_required_fields() {
 
 #[tokio::test]
 async fn sections_empty_snapshot_returns_empty_items() {
-    // A bare snapshot with no sections set — all 9 sections should exist
+    // A bare snapshot with no sections set — all 8 sections should exist
     // but with empty items vecs.
     let snap = InspectionSnapshot::new();
     let state = Arc::new(AppState {
@@ -2512,8 +2509,8 @@ async fn sections_empty_snapshot_returns_empty_items() {
     assert_eq!(status, StatusCode::OK);
 
     let sections = json.as_array().unwrap();
-    // Users & groups moved to ViewResponse, version_changes retired: 9 sections remain.
-    assert_eq!(sections.len(), 9);
+    // Users & groups moved to ViewResponse, version_changes retired: 8 sections remain.
+    assert_eq!(sections.len(), 8);
     for section in sections {
         let items = section["items"].as_array().unwrap();
         assert!(
@@ -2548,24 +2545,14 @@ async fn viewed_roundtrip() {
     let status = post_raw(&app, "/api/viewed", serde_json::json!({"id": mount_id})).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    // The /var directories section is a valid viewed-id prefix.
-    let status = post_raw(
-        &app,
-        "/api/viewed",
-        serde_json::json!({"id": "var_directories:/var/lib/appone"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-
-    // Verify all three are returned
+    // Verify both are returned
     let (status, json) = get_json(&app, "/api/viewed").await;
     assert_eq!(status, StatusCode::OK);
     let ids = json["ids"].as_array().unwrap();
-    assert_eq!(ids.len(), 3);
+    assert_eq!(ids.len(), 2);
     let id_strs: Vec<&str> = ids.iter().filter_map(|v| v.as_str()).collect();
     assert!(id_strs.contains(&"units:httpd.service"));
     assert!(id_strs.contains(&mount_id));
-    assert!(id_strs.contains(&"var_directories:/var/lib/appone"));
 }
 
 #[tokio::test]
@@ -3313,15 +3300,14 @@ fn build_web_sections_section_count_and_ids() {
     let snap = rich_snapshot();
     let session = RefineSession::new(snap);
     let sections = build_web_sections(&session.reference());
-    // Users & groups moved to ViewResponse, version_changes retired: 9 sections remain.
-    assert_eq!(sections.len(), 9, "exactly 9 context sections");
+    // Users & groups moved to ViewResponse, version_changes retired: 8 sections remain.
+    assert_eq!(sections.len(), 8, "exactly 8 context sections");
 
     let expected_ids = [
         "units",
         "containers",
         "network",
         "storage",
-        "var_directories",
         "scheduled_tasks",
         "non_rpm_software",
         "kernel_boot",
@@ -5450,11 +5436,10 @@ async fn groups_list_system_tuning_in_system_config_after_kernel_boot() {
     assert_eq!(tuning["is_triage"], true);
 }
 
-/// The Storage group holds Mount points and /var directories. The new
-/// section's name is a UI catalog key, so its entry has no `label`;
-/// every other entry keeps its label.
+/// The Storage group holds Mount points, and every section entry has a
+/// label.
 #[tokio::test]
-async fn groups_send_var_directories_without_a_label() {
+async fn groups_label_every_section() {
     let app = app(test_state());
     let (status, groups) = get_json(&app, "/api/groups").await;
     assert_eq!(status, StatusCode::OK);
@@ -5470,15 +5455,13 @@ async fn groups_send_var_directories_without_a_label() {
         .iter()
         .map(|s| s["id"].as_str().expect("id"))
         .collect();
-    assert_eq!(ids, ["storage", "var_directories"]);
+    assert_eq!(ids, ["storage"]);
     for section in groups
         .iter()
         .flat_map(|g| g["sections"].as_array().expect("sections array"))
     {
-        let has_label = section.get("label").is_some();
-        assert_eq!(
-            has_label,
-            section["id"] != "var_directories",
+        assert!(
+            section.get("label").is_some(),
             "label presence on {}",
             section["id"]
         );

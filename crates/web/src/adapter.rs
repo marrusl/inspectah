@@ -21,20 +21,18 @@ use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChangeDirection;
-use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
 use inspectah_core::types::units::SystemdDropIn;
 use inspectah_core::types::units::{PresetDefault, UnitState};
-use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory, ShadowType};
+use inspectah_core::types::{Disposition, ReportAdvisory, ShadowType};
 use inspectah_pipeline::render::advisory::config_advisories;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::unit_plan::AdvisoryReason;
-use inspectah_pipeline::render::var_dirs::EffectiveBacking;
 use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::group_state;
 use inspectah_refine::projection::{
     GeneratedTimerView, GenericRefItem, RefContainers, RefKernelBoot, RefLocale, RefNetwork,
-    RefServices, RefStorage, RefTimezone, RefVarDirectory, RefVarOutcome, RefVersionChanges,
-    ReferenceProjection, ScheduledSource, config_ref_summary,
+    RefServices, RefStorage, RefTimezone, RefVersionChanges, ReferenceProjection, ScheduledSource,
+    config_ref_summary,
 };
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinedView};
@@ -45,9 +43,9 @@ use crate::sysctl_view::project_sysctl;
 /// read with `fleet` false (convergence spec § 3.2 rule 2).
 const SINGLE_HOST: bool = false;
 use crate::web_types::{
-    ArgumentValueDto, ConfigFileDto, ContextAdvisory, ContextDecision, ContextItem,
-    ContextSubsection, DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GeneratedTimerDto,
-    GroupInfo, GroupMemberInfo, KernelArgumentDto, LanguagePackageDto, LanguagePackageEnvDto,
+    ArgumentValueDto, ConfigFileDto, ContextDecision, ContextItem, ContextSubsection,
+    DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GeneratedTimerDto, GroupInfo,
+    GroupMemberInfo, KernelArgumentDto, LanguagePackageDto, LanguagePackageEnvDto,
     MachineStateRowDto, PackageProvenance, PackageRowDto, ProvenanceSignalsDto,
     ProvisioningStepDto, QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto,
     TunedDecisionDto, UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto,
@@ -1743,8 +1741,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
 /// so the UI can say so under its heading; when every source is empty no
 /// subsection is sent and `with_empty_reason` says which emptiness it
 /// is. The subsections carry no `display_name`: their names are keys the
-/// UI catalog resolves (`<section id>.<subsection id>`). The `/var` rows
-/// are a section of their own, `web_var_section`.
+/// UI catalog resolves (`<section id>.<subsection id>`).
 pub fn web_storage_section(data: &RefStorage) -> ReferenceSection {
     let mut ids = MountRowIds::default();
 
@@ -1833,23 +1830,6 @@ pub fn web_storage_section(data: &RefStorage) -> ReferenceSection {
     }
 }
 
-/// The `/var` directories section: the rows `var_directory_rows` builds,
-/// as top-level items. It carries no `display_name`: its name is the key
-/// `var_directories`, which the UI catalog resolves.
-pub fn web_var_section(data: &RefStorage) -> ReferenceSection {
-    ReferenceSection {
-        display_name: None,
-        ..crate::web_types::reference_section(
-            VAR_DIRECTORIES_SECTION_ID,
-            "",
-            var_directory_rows(&data.var_directories),
-        )
-    }
-}
-
-/// Section id of the `/var` directories section.
-const VAR_DIRECTORIES_SECTION_ID: &str = "var_directories";
-
 /// Ids of the mount rows (storage mounts spec § 11.3): the JSON encoding
 /// of `[source, identity fields..., n]`, where `n` counts the earlier
 /// rows of the same source with equal identity fields. JSON keeps the
@@ -1876,263 +1856,6 @@ impl MountRowIds {
             key.into_iter().map(serde_json::Value::String).collect();
         parts.push(n.into());
         serde_json::Value::Array(parts).to_string()
-    }
-}
-
-/// Id of the collapsed `/var` summary row (§ 6.6).
-pub const VAR_SUMMARY_ID: &str = "var_directories";
-
-/// Ownership a carried directory has to depart from to earn a row of
-/// its own (§ 6.6); anything else collapses into the summary.
-const DEFAULT_VAR_DIR_MODE: u16 = 0o755;
-/// The uid and gid of `root`, the default `/var` directory owner.
-const ROOT_ID: u32 = 0;
-
-/// Rationale on a `Provision` directory nothing on the host declares.
-/// `Provision { lost: Some(_) }` names the creator it lost instead.
-///
-/// The directory exists on the host, so something made it. What is
-/// absent is a declarative creator, and saying "no creator" instead
-/// reads to an admin as a tool error.
-const NO_DECLARED_CREATOR_RATIONALE: &str = "nothing on the host declares this directory: no tmpfiles.d entry, unit directive, \
-     or package owns it. This export provisions it.";
-
-/// State text on a `Provision` row whose ownership the scan could not
-/// read. The export writes a create-only tmpfiles.d line for it
-/// (`d <path> :0700 :root :root -`), which makes it `0700 root:root`
-/// when missing and leaves an existing directory's owner and mode.
-const CREATE_ONLY_STATE: &str =
-    "ownership not recorded: a create-only tmpfiles.d line makes it 0700 root:root when missing";
-
-/// State text on an `Unresolved` row. The advisory badge reads
-/// "Unbacked /var directory", which is a stronger claim than this
-/// outcome supports, so the row says what is actually known.
-const UNCONFIRMED_STATE: &str = "backing unconfirmed";
-
-/// What the summary's third column says when the scan recorded no
-/// mode, owner, or group. Not tmpfiles.d's `-`, which means "leave the
-/// default" in the Containerfile the same operator is reading.
-const OWNERSHIP_NOT_RECORDED: &str = "ownership not recorded";
-
-/// The `/var` rows of the Storage section (§ 6.6): one collapsed
-/// summary over every directory, one advisory row per directory the
-/// export must provision or cannot place, and an inventory row for a
-/// carried directory whose ownership or mode departs from the default.
-///
-/// The rows follow `EffectiveBacking`, not the collected verdict: a
-/// creator the export drops is not a backing, however the source host
-/// made the directory (§ 3.4). A directory `migrated-var.conf` leaves
-/// out gets no row of its own and is counted apart: the export makes no
-/// claim about it.
-fn var_directory_rows(dirs: &[RefVarDirectory]) -> Vec<ContextItem> {
-    if dirs.is_empty() {
-        return Vec::new();
-    }
-
-    let mut advisory_rows = Vec::new();
-    let mut inventory_rows = Vec::new();
-    let mut attention_lines = Vec::new();
-    let mut not_provisioned_lines = Vec::new();
-    let mut carried_lines = Vec::new();
-    let mut provisioned = 0usize;
-    let mut unconfirmed = 0usize;
-
-    for vd in dirs {
-        let line = summary_line(vd);
-        match &vd.outcome {
-            RefVarOutcome::NotProvisioned => not_provisioned_lines.push(line),
-            RefVarOutcome::Export(EffectiveBacking::Carried) => {
-                carried_lines.push(line);
-                if departs_from_default_ownership(vd) {
-                    inventory_rows.push(ContextItem {
-                        id: vd.path.clone(),
-                        title: vd.path.clone(),
-                        subtitle: None,
-                        detail: ownership_detail(vd),
-                        searchable_text: match ownership_detail(vd) {
-                            Some(d) => format!("{} {}", vd.path, d),
-                            None => vd.path.clone(),
-                        },
-                        ..Default::default()
-                    });
-                }
-            }
-            RefVarOutcome::Export(EffectiveBacking::Provision { lost }) => {
-                attention_lines.push(line);
-                provisioned += 1;
-                let rationale = match lost {
-                    Some(creator) => format!(
-                        "created on the host by {creator}, which this export does not carry"
-                    ),
-                    None => NO_DECLARED_CREATOR_RATIONALE.to_string(),
-                };
-                // No mode recorded: the export's line is create-only, so
-                // it sets nothing on a directory that already exists, and
-                // the row has to say so.
-                let state = ownership_detail(vd)
-                    .is_none()
-                    .then(|| CREATE_ONLY_STATE.to_string());
-                advisory_rows.push(unbacked_var_row(vd, rationale, state));
-            }
-            RefVarOutcome::Export(EffectiveBacking::Unresolved { creator, reason }) => {
-                attention_lines.push(line);
-                unconfirmed += 1;
-                let rationale = format!(
-                    "created on the host by {creator}; this export cannot tell whether the \
-                     base image carries it ({})",
-                    reason.reason_text()
-                );
-                advisory_rows.push(unbacked_var_row(
-                    vd,
-                    rationale,
-                    Some(UNCONFIRMED_STATE.to_string()),
-                ));
-            }
-        }
-    }
-
-    // `Provision` and `Unresolved` are counted apart. One says the
-    // export makes the directory; the other says the export does not
-    // know whether anything will. Calling both "unbacked" asserts of
-    // the second exactly what its own rationale says is unknown. A
-    // directory left out is neither, and not backed either.
-    let counts: Vec<String> = [
-        (provisioned, "unbacked"),
-        (unconfirmed, "unconfirmed"),
-        (not_provisioned_lines.len(), "not provisioned"),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(count, word)| format!("{count} {word}"))
-    .collect();
-    let state_text = if counts.is_empty() {
-        "all backed by tmpfiles.d, unit directives, or package ownership".to_string()
-    } else {
-        counts.join(", ")
-    };
-    // The directories needing attention list first: they are what the
-    // reader opened the summary for (§ 6.6).
-    attention_lines.extend(not_provisioned_lines);
-    attention_lines.extend(carried_lines);
-
-    let mut rows = vec![ContextItem {
-        id: VAR_SUMMARY_ID.to_string(),
-        title: format!("{} /var directories", dirs.len()),
-        subtitle: Some(state_text),
-        detail: Some(attention_lines.join("\n")),
-        searchable_text: format!("/var directories {}", attention_lines.join(" ")),
-        ..Default::default()
-    }];
-    rows.append(&mut advisory_rows);
-    rows.append(&mut inventory_rows);
-    rows
-}
-
-/// One line of the summary's directory list:
-/// `<path>  <mode> <owner>:<group>  <creator>  <outcome>` (§ 6.6).
-///
-/// The fourth column is the point. § 6.6 wrote this list for backed
-/// directories only, and once the unbacked ones join it the creator
-/// column alone reads as the explanation of the summary's count, which
-/// it is not: the count comes from the outcome and the creator is a
-/// fact about the host.
-fn summary_line(vd: &RefVarDirectory) -> String {
-    let ownership = ownership_detail(vd).unwrap_or_else(|| OWNERSHIP_NOT_RECORDED.to_string());
-    format!(
-        "{}  {}  {}  {}",
-        vd.path,
-        ownership,
-        host_creator(vd),
-        export_outcome(vd)
-    )
-}
-
-/// What made the directory on the source host, named so the operator
-/// can act on it: the answer to "which fragment do I keep including".
-fn host_creator(vd: &RefVarDirectory) -> String {
-    match &vd.source {
-        Some(VarDirBacking::Tmpfiles { conf, .. }) => format!("tmpfiles.d ({conf})"),
-        Some(VarDirBacking::StateDirectory { declared_by }) => {
-            format!("StateDirectory= ({})", declaring_unit_label(declared_by))
-        }
-        Some(VarDirBacking::CacheDirectory { declared_by }) => {
-            format!("CacheDirectory= ({})", declaring_unit_label(declared_by))
-        }
-        Some(VarDirBacking::LogsDirectory { declared_by }) => {
-            format!("LogsDirectory= ({})", declaring_unit_label(declared_by))
-        }
-        Some(VarDirBacking::RpmOwned { package }) => format!("package-owned ({package})"),
-        // Not "unbacked": that word names an outcome, and this column
-        // names a mechanism. The two do not denote the same set.
-        Some(VarDirBacking::Unbacked) | None => "nothing declares it".to_string(),
-    }
-}
-
-/// What the export does about that creator (§ 3.4), which is where the
-/// summary's count comes from.
-///
-/// Each value leads with the word the summary counts it under, so the
-/// reader can match a row to the count above it: `backed`, `unbacked`,
-/// `unconfirmed`, or `not provisioned`. Leading with the consequence
-/// instead left the `Provision` row reading reassuringly ("provisioned
-/// by this export") under a count that reads as a problem ("1
-/// unbacked"), with no shared token to connect them.
-fn export_outcome(vd: &RefVarDirectory) -> &'static str {
-    match &vd.outcome {
-        RefVarOutcome::Export(EffectiveBacking::Carried) => {
-            "backed: creator carried by this export"
-        }
-        RefVarOutcome::Export(EffectiveBacking::Provision { .. }) => {
-            "unbacked: provisioned by this export"
-        }
-        RefVarOutcome::Export(EffectiveBacking::Unresolved { .. }) => "backing unconfirmed",
-        RefVarOutcome::NotProvisioned => {
-            "not provisioned: this export writes no rule for caches, dnf state, \
-             or paths the build deletes"
-        }
-    }
-}
-
-/// `<mode> <owner>:<group>` with each name as `stat` prints it (`UNKNOWN`
-/// for an id the host has no name for), or `None` when the scan could
-/// not read the directory.
-fn ownership_detail(vd: &RefVarDirectory) -> Option<String> {
-    match &vd.ownership {
-        Ownership::Recorded { owner, group, mode } => Some(format!(
-            "{mode} {}:{}",
-            owner.stat_name(),
-            group.stat_name()
-        )),
-        Ownership::Unknown { .. } => None,
-    }
-}
-
-/// Whether a carried directory's ownership or mode is worth a row of
-/// its own: the image will not reproduce it from the default (§ 6.6).
-/// Owner and group are compared by id, so an id the host has no name for
-/// departs like any other non-root owner.
-fn departs_from_default_ownership(vd: &RefVarDirectory) -> bool {
-    match &vd.ownership {
-        Ownership::Recorded { owner, group, mode } => {
-            mode.bits() != DEFAULT_VAR_DIR_MODE || owner.id() != ROOT_ID || group.id() != ROOT_ID
-        }
-        Ownership::Unknown { .. } => false,
-    }
-}
-
-/// An advisory row for a directory the export cannot report as backed.
-fn unbacked_var_row(vd: &RefVarDirectory, rationale: String, state: Option<String>) -> ContextItem {
-    ContextItem {
-        id: vd.path.clone(),
-        title: vd.path.clone(),
-        subtitle: state,
-        detail: ownership_detail(vd),
-        searchable_text: format!("{} {}", vd.path, rationale),
-        advisory: Some(ContextAdvisory {
-            advisory_type: AdvisoryType::UnbackedVarDir,
-            rationale,
-        }),
-        ..Default::default()
     }
 }
 
@@ -2228,9 +1951,9 @@ pub fn web_generic_section(
 
 // -- Orchestrator ----------------------------------------------------------
 
-/// Build all 9 reference sections in canonical order: units, containers,
-/// network, storage, var_directories, scheduled_tasks, non_rpm_software,
-/// kernel_boot, selinux. `/api/snapshot/sections` sends them in this order.
+/// Build all 8 reference sections in canonical order: units, containers,
+/// network, storage, scheduled_tasks, non_rpm_software, kernel_boot,
+/// selinux. `/api/snapshot/sections` sends them in this order.
 pub fn build_web_sections(ref_proj: &ReferenceProjection) -> Vec<ReferenceSection> {
     let collected = &ref_proj.collected;
     vec![
@@ -2241,7 +1964,6 @@ pub fn build_web_sections(ref_proj: &ReferenceProjection) -> Vec<ReferenceSectio
         ),
         with_empty_reason(web_network_section(&ref_proj.network), collected.network),
         with_empty_reason(web_storage_section(&ref_proj.storage), collected.storage),
-        with_empty_reason(web_var_section(&ref_proj.storage), collected.storage),
         with_empty_reason(
             web_generic_section(
                 "scheduled_tasks",
@@ -2299,188 +2021,12 @@ mod tests {
     use inspectah_core::snapshot::InspectionSnapshot;
     use inspectah_core::types::{Disposition, ReportAdvisory};
 
-    mod var_directory_rows {
-        use super::*;
-        use inspectah_refine::projection::RefVarDirectory;
-
-        fn storage_with(dirs: Vec<RefVarDirectory>) -> RefStorage {
-            RefStorage {
-                fstab_entries: Vec::new(),
-                mount_points: Vec::new(),
-                lvm_volumes: Vec::new(),
-                var_directories: dirs,
-                credential_refs: Vec::new(),
-                unbacked_var_paths: Vec::new(),
-            }
-        }
-
-        /// A carried directory with `owner` (name and id) as owner and
-        /// group and `mode`, or `Unknown` when `None`.
-        fn carried(path: &str, recorded: Option<(u16, &str, u32)>) -> RefVarDirectory {
-            use inspectah_core::accounts::account_ref;
-            use inspectah_core::types::ownership::Mode;
-            let ownership = match recorded {
-                Some((mode, name, id)) => Ownership::Recorded {
-                    owner: account_ref(id, Some(name.into())),
-                    group: account_ref(id, Some(name.into())),
-                    mode: Mode::new(mode).expect("valid mode"),
-                },
-                None => Ownership::Unknown {
-                    reason: "not read".into(),
-                },
-            };
-            RefVarDirectory {
-                path: path.into(),
-                ownership,
-                source: Some(VarDirBacking::RpmOwned {
-                    package: "appone".into(),
-                }),
-                outcome: RefVarOutcome::Export(EffectiveBacking::Carried),
-            }
-        }
-
-        /// A carried directory whose ownership departs from the default
-        /// keeps a row of its own, carrying ownership and mode and
-        /// nothing else. The row used to lead with a size estimate and
-        /// a recommendation that the collector never filled, so the
-        /// subtitle read `~` and the detail read ` (0755 root:root)`.
-        #[test]
-        fn a_non_default_directory_shows_only_ownership() {
-            let section = web_var_section(&storage_with(vec![carried(
-                "/var/lib/appone/cache",
-                Some((0o750, "appone", 1001)),
-            )]));
-            let item = section
-                .items
-                .iter()
-                .find(|i| i.id == "/var/lib/appone/cache")
-                .expect("the directory should produce a row");
-            assert_eq!(item.subtitle, None);
-            assert_eq!(item.detail.as_deref(), Some("0750 appone:appone"));
-            assert_eq!(
-                item.searchable_text,
-                "/var/lib/appone/cache 0750 appone:appone"
-            );
-        }
-
-        /// A carried directory the image reproduces from the default
-        /// has nothing to say on its own and collapses into the summary
-        /// (§ 6.6). The row that used to exist for it is gone.
-        #[test]
-        fn a_default_directory_collapses_into_the_summary() {
-            let section = web_var_section(&storage_with(vec![
-                carried("/var/lib/missing", None),
-                carried("/var/log/plain", Some((0o755, "root", 0))),
-            ]));
-            assert!(
-                !section
-                    .items
-                    .iter()
-                    .any(|i| i.id == "/var/lib/missing" || i.id == "/var/log/plain"),
-                "neither directory earns a row: {:?}",
-                section.items.iter().map(|i| &i.id).collect::<Vec<_>>()
-            );
-            let summary = section
-                .items
-                .iter()
-                .find(|i| i.id == VAR_SUMMARY_ID)
-                .expect("the summary row");
-            assert_eq!(summary.title, "2 /var directories");
-            assert_eq!(
-                summary.detail.as_deref(),
-                Some(
-                    "/var/lib/missing  ownership not recorded  \
-                     package-owned (appone)  backed: creator carried by this export\n\
-                     /var/log/plain  0755 root:root  package-owned (appone)  \
-                     backed: creator carried by this export"
-                )
-            );
-        }
-
-        /// A carried `0755` directory owned by an id the host has no name
-        /// for, as the storage collector records it from `stat`, keeps its
-        /// own row: the owner departs from root by id, and the row prints
-        /// the names as `stat` did, `UNKNOWN`.
-        #[test]
-        fn a_carried_directory_with_an_orphan_owner_keeps_its_row() {
-            use inspectah_collect::executor::mock::MockExecutor;
-            use inspectah_collect::inspectors::storage::StorageInspector;
-            use inspectah_core::machine_state::ScreenedExecutor;
-            use inspectah_core::traits::executor::ExecResult;
-            use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError};
-            use inspectah_core::traits::progress::NullProgress;
-            use inspectah_core::types::completeness::SectionData;
-            use inspectah_core::types::rpm::RpmSection;
-            use inspectah_core::types::system::SourceSystem;
-
-            const DIR: &str = "/var/lib/orphan";
-            let ok = |stdout: &str| ExecResult {
-                stdout: stdout.into(),
-                exit_code: 0,
-                ..Default::default()
-            };
-            let exec = MockExecutor::new()
-                .with_file("/etc/fstab", "")
-                .with_command("findmnt --json", ok(r#"{"filesystems": []}"#))
-                .with_command(
-                    "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
-                    ok(&format!("{DIR}\n")),
-                )
-                .with_command(
-                    &format!("stat -c %04a %u %g %U %G {DIR}"),
-                    ok("0755 5000 5000 UNKNOWN UNKNOWN\n"),
-                )
-                .with_command_prefix("rpm --query --all ", ok(&format!("0 {DIR}\n")))
-                .with_command_prefix(&format!("rpm --query --file {DIR} "), ok("orphanpkg\n"));
-            let source = SourceSystem::PackageBased {
-                os_release: Default::default(),
-            };
-            let ctx = InspectionContext {
-                source_system: &source,
-                executor: &ScreenedExecutor::new(&exec),
-                rpm_state: None,
-                baseline_data: &inspectah_core::test_support::test_base(),
-                accounts: &inspectah_core::accounts::HostAccounts::empty(),
-                ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
-            };
-            let output = match StorageInspector::new().inspect(&ctx, &NullProgress) {
-                Ok(output) => output,
-                Err(InspectorError::Degraded { partial, .. }) => *partial,
-                Err(e) => panic!("storage inspector failed: {e}"),
-            };
-            let SectionData::Storage(storage) = output.section else {
-                panic!("expected the storage section");
-            };
-            let mut snap = InspectionSnapshot::new();
-            snap.storage = Some(storage);
-            // The base image carries the package that creates the directory.
-            snap.rpm = Some(RpmSection {
-                baseline_package_names: Some(vec!["orphanpkg".into()]),
-                ..Default::default()
-            });
-
-            let section = web_var_section(&inspectah_refine::projection::project_ref_storage(
-                &snap,
-                &Default::default(),
-            ));
-            let item = section
-                .items
-                .iter()
-                .find(|i| i.id == DIR)
-                .unwrap_or_else(|| {
-                    panic!("the directory should keep its row: {:?}", section.items)
-                });
-            assert_eq!(item.detail.as_deref(), Some("0755 UNKNOWN:UNKNOWN"));
-        }
-    }
-
-    /// Storage split into mount points and `/var` directories (storage
-    /// mounts spec § 3, § 5 and § 11.3).
+    /// The Storage section's mount groups (storage mounts spec § 3, § 5
+    /// and § 11.3).
     mod storage_sections {
         use super::*;
-        use inspectah_core::types::ownership::Ownership as CoreOwnership;
         use inspectah_core::types::storage::{
-            CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, VarDirectory,
+            CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection,
         };
         use inspectah_refine::projection::project_reference;
 
@@ -2503,16 +2049,6 @@ mod tests {
             }
         }
 
-        fn var_dir(path: &str) -> VarDirectory {
-            VarDirectory {
-                path: path.into(),
-                backing: None,
-                ownership: CoreOwnership::Unknown {
-                    reason: "not read".into(),
-                },
-            }
-        }
-
         fn credential(mount_point: &str, path: &str) -> CredentialRef {
             CredentialRef {
                 mount_point: mount_point.into(),
@@ -2521,20 +2057,17 @@ mod tests {
             }
         }
 
-        /// The Storage and `/var` sections `build_web_sections` sends for
-        /// a snapshot whose storage section is `storage`.
-        fn sections_for(storage: Option<StorageSection>) -> (ReferenceSection, ReferenceSection) {
+        /// The Storage section `build_web_sections` sends for a snapshot
+        /// whose storage section is `storage`.
+        fn sections_for(storage: Option<StorageSection>) -> ReferenceSection {
             let mut snap = InspectionSnapshot::new();
             snap.storage = storage;
             let sections = build_web_sections(&project_reference(&snap, &Default::default()));
-            let find = |id: &str| {
-                sections
-                    .iter()
-                    .find(|s| s.id == id)
-                    .unwrap_or_else(|| panic!("section {id} is sent"))
-                    .clone()
-            };
-            (find("storage"), find("var_directories"))
+            sections
+                .iter()
+                .find(|s| s.id == "storage")
+                .expect("section storage is sent")
+                .clone()
         }
 
         fn subsection_ids(section: &ReferenceSection) -> Vec<&str> {
@@ -2559,8 +2092,8 @@ mod tests {
         }
 
         #[test]
-        fn mounts_are_grouped_by_source_and_var_rows_have_their_own_section() {
-            let (storage, var) = sections_for(Some(StorageSection {
+        fn mounts_are_grouped_by_source() {
+            let storage = sections_for(Some(StorageSection {
                 fstab_entries: vec![fstab("/dev/vda1", "/", "xfs")],
                 mount_points: vec![mounted("/")],
                 lvm_info: vec![LvmVolume {
@@ -2568,9 +2101,7 @@ mod tests {
                     vg_name: "rhel".into(),
                     lv_size: "70.00g".into(),
                 }],
-                var_directories: vec![var_dir("/var/lib/appone")],
                 credential_refs: vec![credential("/mnt/share", "/etc/myapp/cifs.creds")],
-                ..Default::default()
             }));
             assert_eq!(
                 subsection_ids(&storage),
@@ -2583,23 +2114,11 @@ mod tests {
             );
             assert_eq!(storage.display_name.as_deref(), Some("Storage"));
             assert_eq!(storage.empty_reason, None);
-
-            assert_eq!(var.display_name, None, "the name is a catalog key");
-            assert!(var.subsections.is_empty());
-            assert_eq!(var.empty_reason, None);
-            assert!(
-                var.items.iter().any(|i| i.id == VAR_SUMMARY_ID),
-                "the /var summary row moves with the /var rows"
-            );
-            assert!(
-                !all_ids(&storage).iter().any(|id| id == VAR_SUMMARY_ID),
-                "no /var row stays in Storage"
-            );
         }
 
         #[test]
         fn credentials_group_is_sent_only_when_it_has_rows() {
-            let (storage, _) = sections_for(Some(StorageSection {
+            let storage = sections_for(Some(StorageSection {
                 fstab_entries: vec![fstab("/dev/vda1", "/", "xfs")],
                 ..Default::default()
             }));
@@ -2609,39 +2128,25 @@ mod tests {
         }
 
         #[test]
-        fn storage_absent_leaves_both_sections_without_data() {
-            let (storage, var) = sections_for(None);
+        fn storage_absent_leaves_the_section_without_data() {
+            let storage = sections_for(None);
             assert!(storage.subsections.is_empty());
             assert_eq!(
                 storage.empty_reason.as_deref(),
                 Some(EMPTY_DATA_UNAVAILABLE)
             );
-            assert_eq!(var.empty_reason.as_deref(), Some(EMPTY_DATA_UNAVAILABLE));
         }
 
         #[test]
-        fn storage_present_and_empty_is_zero_drift_in_both() {
-            let (storage, var) = sections_for(Some(StorageSection::default()));
+        fn storage_present_and_empty_is_zero_drift() {
+            let storage = sections_for(Some(StorageSection::default()));
             assert!(storage.subsections.is_empty());
             assert_eq!(storage.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
-            assert_eq!(var.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
-        }
-
-        #[test]
-        fn var_only_leaves_mount_points_zero_drift() {
-            let (storage, var) = sections_for(Some(StorageSection {
-                var_directories: vec![var_dir("/var/lib/appone")],
-                ..Default::default()
-            }));
-            assert_eq!(storage.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
-            assert!(storage.subsections.is_empty());
-            assert_eq!(var.empty_reason, None);
-            assert!(!var.items.is_empty());
         }
 
         #[test]
         fn credentials_only_sends_the_empty_mount_groups_and_the_credentials() {
-            let (storage, var) = sections_for(Some(StorageSection {
+            let storage = sections_for(Some(StorageSection {
                 credential_refs: vec![credential("/mnt/share", "/etc/myapp/cifs.creds")],
                 ..Default::default()
             }));
@@ -2651,22 +2156,19 @@ mod tests {
             );
             assert!(storage.subsections[..3].iter().all(|s| s.items.is_empty()));
             assert_eq!(storage.empty_reason, None);
-            assert_eq!(var.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
         }
 
         /// When `findmnt` fails the collector keeps the fstab rows and the
-        /// later probes never run: the live and LVM groups are sent empty,
-        /// and `/var` is collected-empty.
+        /// later probes never run: the live and LVM groups are sent empty.
         #[test]
         fn findmnt_failure_keeps_fstab_and_sends_the_rest_empty() {
-            let (storage, var) = sections_for(Some(StorageSection {
+            let storage = sections_for(Some(StorageSection {
                 fstab_entries: vec![fstab("/dev/vda1", "/", "xfs")],
                 ..Default::default()
             }));
             assert_eq!(subsection(&storage, "fstab").items.len(), 1);
             assert!(subsection(&storage, "mounted").items.is_empty());
             assert!(subsection(&storage, "lvm").items.is_empty());
-            assert_eq!(var.empty_reason.as_deref(), Some(EMPTY_ZERO_DRIFT));
         }
 
         #[test]
@@ -2683,7 +2185,7 @@ mod tests {
                 credential_refs: vec![credential("/a", "/b:/c"), credential("/a:/b", "/c")],
                 ..Default::default()
             };
-            let (storage, _) = sections_for(Some(snapshot.clone()));
+            let storage = sections_for(Some(snapshot.clone()));
             let ids = all_ids(&storage);
             let mut unique = ids.clone();
             unique.sort();
@@ -2723,7 +2225,7 @@ mod tests {
                 [r#"["cred","/a","/b:/c",0]"#, r#"["cred","/a:/b","/c",0]"#]
             );
 
-            let (again, _) = sections_for(Some(snapshot));
+            let again = sections_for(Some(snapshot));
             assert_eq!(all_ids(&again), ids, "ids are stable across builds");
         }
 
@@ -2734,7 +2236,7 @@ mod tests {
                 vg_name: vg.into(),
                 lv_size: "1g".into(),
             };
-            let (storage, _) = sections_for(Some(StorageSection {
+            let storage = sections_for(Some(StorageSection {
                 lvm_info: vec![lv("rhel", "root"), lv("rhel", "root"), lv("data", "root")],
                 ..Default::default()
             }));
@@ -2757,7 +2259,7 @@ mod tests {
         /// the grouping and the ids change.
         #[test]
         fn row_content_is_unchanged() {
-            let (storage, _) = sections_for(Some(StorageSection {
+            let storage = sections_for(Some(StorageSection {
                 fstab_entries: vec![fstab("UUID=abc", "/boot", "xfs")],
                 credential_refs: vec![credential("/mnt/share", "/etc/myapp/cifs.creds")],
                 ..Default::default()
@@ -2963,24 +2465,23 @@ mod tests {
         assert_eq!(vc[0]["direction"], "upgrade");
     }
 
-    /// Verify `build_web_sections` returns 9 sections with correct ids in
-    /// canonical order, `var_directories` right after `storage`.
+    /// Verify `build_web_sections` returns 8 sections with correct ids in
+    /// canonical order.
     #[test]
-    fn build_web_sections_returns_9_sections_in_order() {
+    fn build_web_sections_returns_8_sections_in_order() {
         use inspectah_refine::projection::project_reference;
 
         let snap = InspectionSnapshot::new();
         let ref_proj = project_reference(&snap, &Default::default());
         let sections = build_web_sections(&ref_proj);
 
-        assert_eq!(sections.len(), 9, "must return exactly 9 sections");
+        assert_eq!(sections.len(), 8, "must return exactly 8 sections");
 
         let expected_ids = [
             "units",
             "containers",
             "network",
             "storage",
-            "var_directories",
             "scheduled_tasks",
             "non_rpm_software",
             "kernel_boot",
@@ -3007,7 +2508,6 @@ mod tests {
             Some("Containers"),
             Some("Network"),
             Some("Storage"),
-            None,
             Some("Scheduled Tasks"),
             Some("Non-RPM Software"),
             Some("Kernel & Boot"),

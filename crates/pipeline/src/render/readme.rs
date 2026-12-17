@@ -264,6 +264,8 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
             .into(),
     );
     lines.push(String::new());
+    lines.push(super::VAR_DATA_NOTE.into());
+    lines.push(String::new());
 
     // The provisioning steps the machine-state files owe, as the audit
     // report gives them.
@@ -357,19 +359,6 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
     lines.push("|---|---|".into());
     lines.push("| `Containerfile` | Image definition |".into());
     lines.push("| `config/` | Files to COPY into the image |".into());
-
-    // Conditional: tmpfiles.d artifact for /var directory ownership provisioning.
-    // The renderer decides which directories produce a line, so the table
-    // asks it rather than re-deriving the condition.
-    {
-        let has_tmpfiles = super::containerfile::render_tmpfiles_conf(snap, &no_uploads).is_some();
-        if has_tmpfiles {
-            lines.push(
-                "| `config/usr/lib/tmpfiles.d/migrated-var.conf` | /var directory ownership provisioning |"
-                    .into(),
-            );
-        }
-    }
 
     lines.push("| `audit-report.md` | Full findings (markdown) |".into());
     lines.push("| `audit-report.html` | Interactive report (open in browser) |".into());

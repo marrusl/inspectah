@@ -2509,7 +2509,6 @@ impl RefineSession {
         "users_groups",
         "network",
         "storage",
-        "var_directories",
         "scheduled_tasks",
         "non_rpm_software",
         "kernel_boot",
@@ -5913,8 +5912,8 @@ pub(crate) fn render_refine_export_with_limits(
     let out = tempdir.path();
 
     // Prove the staged uploads before anything is written, so every
-    // writer below that asks what the image installs (the /var fragment,
-    // the payload extraction, the upload copy, the reports and the
+    // writer below that asks what the image installs (the payload
+    // extraction, the upload copy, the reports and the
     // Containerfile) reads the same verified set. A package whose upload
     // cannot be proved is demoted to a FIXME and a warning rather than
     // exported, and counts as not installed everywhere.
@@ -5929,12 +5928,6 @@ pub(crate) fn render_refine_export_with_limits(
 
     // 2. Materialize env-files (conditional)
     inspectah_pipeline::render::configtree::write_env_files(snap, out)
-        .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
-
-    // 2a. Stage the /var provisioning fragment, before the Containerfile
-    //     is rendered: its Storage block COPYs this member on the same
-    //     condition the writer produces it under.
-    inspectah_pipeline::render::write_tmpfiles_conf(snap, out, &verified)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
     // 2b. User artifacts (conditional — only when users_groups has data)

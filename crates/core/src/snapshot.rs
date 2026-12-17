@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 39;
+pub const SCHEMA_VERSION: u32 = 40;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -284,7 +284,12 @@ impl InspectionSnapshot {
     /// no rows, and a schema-38 fleet's tallies record no decision, so
     /// neither says what the operator chose; only re-scanning and
     /// re-aggregating records them.
-    const MIN_SCHEMA: u32 = 39;
+    ///
+    /// Schema 40 drops the `/var` directory walk: its lists in the storage
+    /// section and the fleet ownership record are gone, with its advisory
+    /// type. A schema-39 payload would still deserialize, but the bump
+    /// keeps the rule that a type change is a new schema.
+    const MIN_SCHEMA: u32 = 40;
 
     /// Loads a snapshot of exactly this schema version.
     ///

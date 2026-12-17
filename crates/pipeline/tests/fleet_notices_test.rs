@@ -22,7 +22,6 @@ use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::selinux::{
     CilDigest, HostSelinuxMode, LocalModule, ModuleName, SelinuxMode, SelinuxModes, SelinuxSection,
 };
-use inspectah_core::types::storage::{StorageSection, VarDirectory};
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
@@ -310,19 +309,6 @@ impl Host {
         };
         self
     }
-
-    fn var_dir(mut self, path: &str, ownership: Ownership) -> Self {
-        self.0
-            .storage
-            .get_or_insert_with(StorageSection::default)
-            .var_directories
-            .push(VarDirectory {
-                path: path.into(),
-                backing: None,
-                ownership,
-            });
-        self
-    }
 }
 
 /// The hosts written and read back, as the aggregate command reads them,
@@ -349,7 +335,7 @@ fn account_fleet() -> InspectionSnapshot {
             .config(APP, "x\n")
             .file(APP, rec(("appsvc", id), ("appsvc", id), 0o640))
             .account("appsvc", id)
-            .var_dir(DATA, rec(("appsvc", id), ("appsvc", id), 0o750))
+            .dir(DATA, rec(("appsvc", id), ("appsvc", id), 0o750))
     };
     fleet(vec![
         host("web-1", 1001),
@@ -736,7 +722,7 @@ fn ownership_and_account_advisories_in_both_reports() {
             .config(APP, "x\n")
             .file(APP, rec(("appsvc", id), ("appsvc", id), 0o640))
             .account("appsvc", id)
-            .var_dir(DATA, rec(("appsvc", id), ("appsvc", id), 0o750))
+            .dir(DATA, rec(("appsvc", id), ("appsvc", id), 0o750))
     };
     let snap = fleet(vec![
         // `svc-a` and `svc-b` both want 3001; `svc-a` is pinned first and
@@ -791,19 +777,19 @@ fn ownership_and_account_advisories_in_both_reports() {
 fn directory_account_listing_says_the_image_does_not_create_it() {
     let pinned = fleet(vec![
         Host::new("web-1")
-            .var_dir(
+            .dir(
                 "/var/lib/dirsvc",
                 rec(("dirsvc", 5001), ("dirsvc", 5001), 0o750),
             )
             .directory_account("dirsvc", 5001),
         Host::new("web-2")
-            .var_dir(
+            .dir(
                 "/var/lib/dirsvc",
                 rec(("dirsvc", 5001), ("dirsvc", 5001), 0o750),
             )
             .directory_account("dirsvc", 5001),
         Host::new("db-3")
-            .var_dir(
+            .dir(
                 "/var/lib/dirsvc",
                 rec(("dirsvc", 5002), ("dirsvc", 5002), 0o750),
             )

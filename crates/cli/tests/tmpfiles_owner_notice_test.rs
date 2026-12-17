@@ -14,7 +14,6 @@
 use crate::sysctl_hosts::{SysctlHost, export_session, render_export, scan_with, session};
 use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::rpm::RpmInspector;
-use inspectah_collect::inspectors::storage::StorageInspector;
 use inspectah_collect::inspectors::users::UsersGroupsInspector;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::LocalUserDelivery;
@@ -77,55 +76,6 @@ fn with_accounts(host: SysctlHost, passwd: &str, group: &str) -> SysctlHost {
         .file("/etc/group", group)
         .command("getent passwd", 0, passwd, "")
         .command("getent group", 0, group, "")
-}
-
-/// The export's own `/var` provisioning fragment.
-const VAR_TMPFILES: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
-
-/// A host whose `/var/lib/appone/cache` exists, owned by `appuser`, and
-/// whose carried fragment quotes that path on a line naming `appuser`.
-/// The storage inspector runs too, so the directory's backing comes from
-/// the collector and its provisioning from the export.
-fn scan_quoted_backing_host() -> InspectionSnapshot {
-    let host = with_accounts(
-        SysctlHost::new().file(
-            FRAGMENT,
-            "d \"/var/lib/appone/cache\" 0750 appuser appgroup -\n",
-        ),
-        "root:x:0:0:root:/root:/bin/bash\n\
-         appuser:x:1001:1001::/home/appuser:/bin/bash\n",
-        "root:x:0:\nappgroup:x:1001:\n",
-    )
-    .file("/etc/fstab", "")
-    .command("findmnt --json", 0, r#"{"filesystems":[]}"#, "")
-    .command(
-        "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
-        0,
-        "/var/lib/appone\n/var/lib/appone/cache\n",
-        "",
-    )
-    // A plain parent, which the image already reproduces.
-    .command(
-        "stat -c %04a %u %g %U %G /var/lib/appone",
-        0,
-        "0755 0 0 root root\n",
-        "",
-    )
-    .command(
-        "stat -c %04a %u %g %U %G /var/lib/appone/cache",
-        0,
-        "0750 1001 1001 appuser appgroup\n",
-        "",
-    );
-    scan_with(
-        host,
-        vec![
-            Box::new(RpmInspector::new()),
-            Box::new(ConfigInspector::new()),
-            Box::new(UsersGroupsInspector::new()),
-            Box::new(StorageInspector::new()),
-        ],
-    )
 }
 
 /// `snap` with local users delivered to the image on the scan path.
@@ -513,38 +463,4 @@ fn tmpfiles_subsections(audit: &str) -> Vec<String> {
         }
     }
     sections
-}
-
-/// The notice changes what is named, never what is provisioned. A line
-/// quoting its path and naming a local user provisioning creates is not
-/// named, and the export still provisions the directory with the user by
-/// name, which provisioning creates before first boot (spec § 5.6).
-#[test]
-fn a_quoted_line_naming_a_delivered_user_keeps_the_directory_provisioned() {
-    let snap = scan_quoted_backing_host();
-    let dirs = &snap
-        .storage
-        .as_ref()
-        .expect("storage section")
-        .var_directories;
-    assert_eq!(
-        dirs.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
-        vec!["/var/lib/appone/cache"],
-        "the fixture proves nothing unless the directory is discovered"
-    );
-    assert!(refine_rows(&snap).is_empty());
-    for (label, root) in both_exports(&snap, false) {
-        let containerfile = read(root.path(), "Containerfile");
-        assert!(
-            named_rows(&containerfile, "#   ").is_empty(),
-            "{label}:\n{containerfile}"
-        );
-        let var_conf = read(root.path(), VAR_TMPFILES);
-        assert!(
-            var_conf
-                .lines()
-                .any(|l| l == "d /var/lib/appone/cache 0750 appuser appgroup -"),
-            "{label}: the directory is provisioned with its accounts by name:\n{var_conf}"
-        );
-    }
 }

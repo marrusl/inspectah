@@ -626,7 +626,6 @@ fn fleet_tallies_round_trip() {
                     ),
                 ]),
             )]),
-            var_directories: BTreeMap::from([("/var/lib/app".to_string(), tally)]),
             users: BTreeMap::from([(app.clone(), account.clone())]),
             groups: BTreeMap::from([(app, account)]),
             tmpfiles_variants: BTreeMap::from([(

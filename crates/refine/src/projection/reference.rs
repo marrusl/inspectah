@@ -13,9 +13,6 @@ use inspectah_core::types::units::{UnitName, UnitState};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::render::configtree::staged_writes;
 use inspectah_pipeline::render::unit_plan::plan_units;
-use inspectah_pipeline::render::var_dirs::{
-    EffectiveBacking, effective_var_backing, left_out_of_var_provisioning,
-};
 
 use super::types::DECIDED_UNDER_CONFIG_FILES;
 use super::types::{
@@ -24,9 +21,8 @@ use super::types::{
     RefFirewallDirectRule, RefFirewallZone, RefFlatpakRefItem, RefFstabEntry, RefKernelBoot,
     RefLocale, RefLvmVolume, RefMountPoint, RefNMConnection, RefNetwork, RefOmittedService,
     RefProxyEnv, RefQuadletItem, RefRunningContainerItem, RefServiceAdvisory, RefServiceItem,
-    RefServiceWarning, RefServices, RefStaticRoute, RefStorage, RefTimezone, RefVarDirectory,
-    RefVarOutcome, RefVersionChangeItem, RefVersionChanges, ReferenceProjection, ScheduledSource,
-    TimerUnitLink,
+    RefServiceWarning, RefServices, RefStaticRoute, RefStorage, RefTimezone, RefVersionChangeItem,
+    RefVersionChanges, ReferenceProjection, ScheduledSource, TimerUnitLink,
 };
 
 /// A carried row's read-only ownership detail (§ 7 of the carried-file
@@ -533,9 +529,9 @@ pub fn project_ref_network(snap: &InspectionSnapshot) -> RefNetwork {
 
 /// Project storage data from snapshot into reference format.
 ///
-/// Extracts fstab entries, mount points, LVM volumes, /var directories,
-/// and credential references.
-pub fn project_ref_storage(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> RefStorage {
+/// Extracts fstab entries, mount points, LVM volumes and credential
+/// references.
+pub fn project_ref_storage(snap: &InspectionSnapshot) -> RefStorage {
     let st = match &snap.storage {
         Some(s) => s,
         None => return RefStorage::default(),
@@ -576,42 +572,6 @@ pub fn project_ref_storage(snap: &InspectionSnapshot, uploads: &VerifiedUploads)
         })
         .collect();
 
-    // `effective_var_backing` answers in `storage.var_directories`
-    // order, so the outcome is zipped onto the directory it belongs to
-    // rather than looked up by path. `zip` truncates to the shorter
-    // side in silence, so the lengths are checked first and in release
-    // too: the first filter anyone adds to `effective_var_backing`
-    // would otherwise drop the tail of this projection, in the web view,
-    // with nothing saying so.
-    let outcomes = effective_var_backing(snap, uploads);
-    assert_eq!(
-        st.var_directories.len(),
-        outcomes.len(),
-        "effective_var_backing must answer once per /var directory, in order"
-    );
-    let var_directories = st
-        .var_directories
-        .iter()
-        .zip(outcomes)
-        .map(|(d, outcome)| {
-            debug_assert_eq!(d.path, outcome.path);
-            // A carried creator still makes a left-out directory, so only
-            // the outcomes that would put a line in `migrated-var.conf`
-            // give way to the § 7.9 drop.
-            let shown = match outcome.outcome {
-                EffectiveBacking::Carried => RefVarOutcome::Export(EffectiveBacking::Carried),
-                _ if left_out_of_var_provisioning(&d.path) => RefVarOutcome::NotProvisioned,
-                backing => RefVarOutcome::Export(backing),
-            };
-            RefVarDirectory {
-                path: d.path.clone(),
-                ownership: d.ownership.clone(),
-                source: outcome.source,
-                outcome: shown,
-            }
-        })
-        .collect();
-
     let credential_refs = st
         .credential_refs
         .iter()
@@ -622,19 +582,11 @@ pub fn project_ref_storage(snap: &InspectionSnapshot, uploads: &VerifiedUploads)
         })
         .collect();
 
-    let unbacked_var_paths = st
-        .unbacked_var_advisory
-        .as_ref()
-        .map(|adv| adv.paths.clone())
-        .unwrap_or_default();
-
     RefStorage {
         fstab_entries,
         mount_points,
         lvm_volumes,
-        var_directories,
         credential_refs,
-        unbacked_var_paths,
     }
 }
 
@@ -1053,7 +1005,7 @@ pub fn project_reference(
         containers: project_ref_containers(snap),
         kernel_boot: project_ref_kernel_boot(snap),
         network: project_ref_network(snap),
-        storage: project_ref_storage(snap, uploads),
+        storage: project_ref_storage(snap),
         scheduled_tasks: project_ref_scheduled_tasks(snap),
         non_rpm_software: project_ref_non_rpm(snap),
         selinux: project_ref_selinux(snap),
@@ -2350,10 +2302,8 @@ mod tests {
 
     // ── project_ref_storage tests ──────────────────────────────────
 
-    use inspectah_core::accounts::account_ref;
-    use inspectah_core::types::ownership::{Mode, Ownership};
     use inspectah_core::types::storage::{
-        CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, VarDirectory,
+        CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection,
     };
 
     #[test]
@@ -2363,12 +2313,11 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap, &Default::default());
+        let result = project_ref_storage(&snap);
 
         assert!(result.fstab_entries.is_empty());
         assert!(result.mount_points.is_empty());
         assert!(result.lvm_volumes.is_empty());
-        assert!(result.var_directories.is_empty());
         assert!(result.credential_refs.is_empty());
     }
 
@@ -2379,12 +2328,11 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap, &Default::default());
+        let result = project_ref_storage(&snap);
 
         assert!(result.fstab_entries.is_empty());
         assert!(result.mount_points.is_empty());
         assert!(result.lvm_volumes.is_empty());
-        assert!(result.var_directories.is_empty());
         assert!(result.credential_refs.is_empty());
     }
 
@@ -2404,7 +2352,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap, &Default::default());
+        let result = project_ref_storage(&snap);
 
         assert_eq!(result.fstab_entries.len(), 1);
         assert_eq!(result.fstab_entries[0].device, "/dev/sda1");
@@ -2433,7 +2381,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap, &Default::default());
+        let result = project_ref_storage(&snap);
 
         assert_eq!(result.fstab_entries.len(), 1);
         assert!(!result.fstab_entries[0].include);
@@ -2456,7 +2404,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap, &Default::default());
+        let result = project_ref_storage(&snap);
 
         assert_eq!(result.mount_points.len(), 1);
         assert_eq!(result.mount_points[0].target, "/var/log");
@@ -2479,40 +2427,12 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap, &Default::default());
+        let result = project_ref_storage(&snap);
 
         assert_eq!(result.lvm_volumes.len(), 1);
         assert_eq!(result.lvm_volumes[0].vg_name, "rhel");
         assert_eq!(result.lvm_volumes[0].lv_name, "root");
         assert_eq!(result.lvm_volumes[0].lv_size, "50G");
-    }
-
-    #[test]
-    fn test_var_directories_extracted() {
-        let snap = InspectionSnapshot {
-            storage: Some(StorageSection {
-                var_directories: vec![VarDirectory {
-                    path: "/var/lib/pgsql".into(),
-                    ownership: Ownership::Recorded {
-                        owner: account_ref(26, Some("postgres".into())),
-                        group: account_ref(26, Some("postgres".into())),
-                        mode: Mode::new(0o700).expect("valid mode"),
-                    },
-                    backing: None,
-                }],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-
-        let result = project_ref_storage(&snap, &Default::default());
-
-        assert_eq!(result.var_directories.len(), 1);
-        assert_eq!(result.var_directories[0].path, "/var/lib/pgsql");
-        assert_eq!(
-            result.var_directories[0].ownership,
-            snap.storage.as_ref().expect("storage").var_directories[0].ownership
-        );
     }
 
     #[test]
@@ -2529,7 +2449,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap, &Default::default());
+        let result = project_ref_storage(&snap);
 
         assert_eq!(result.credential_refs.len(), 1);
         assert_eq!(
@@ -2571,24 +2491,16 @@ mod tests {
                     lv_name: "swap".into(),
                     lv_size: "4G".into(),
                 }],
-                var_directories: vec![VarDirectory {
-                    path: "/var/log".into(),
-                    ownership: Ownership::Unknown {
-                        reason: "not read".into(),
-                    },
-                    backing: None,
-                }],
                 credential_refs: vec![CredentialRef {
                     credential_path: "/etc/cifs-creds".into(),
                     mount_point: "/mnt/share".into(),
                     source: "fstab".into(),
                 }],
-                unbacked_var_advisory: None,
             }),
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap, &Default::default());
+        let result = project_ref_storage(&snap);
 
         assert_eq!(result.fstab_entries.len(), 2);
         assert_eq!(result.fstab_entries[1].device, "UUID=abcd-1234");
@@ -2596,8 +2508,6 @@ mod tests {
         assert_eq!(result.mount_points[0].options, "rw,seclabel,relatime");
         assert_eq!(result.lvm_volumes.len(), 1);
         assert_eq!(result.lvm_volumes[0].lv_name, "swap");
-        assert_eq!(result.var_directories.len(), 1);
-        assert_eq!(result.var_directories[0].path, "/var/log");
         assert_eq!(result.credential_refs.len(), 1);
         assert_eq!(result.credential_refs[0].credential_path, "/etc/cifs-creds");
     }

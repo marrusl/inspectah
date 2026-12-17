@@ -39,8 +39,7 @@
 //!
 //! Each case gives its collector-built snapshot the base's groups as its
 //! baseline, as a scan records them, renders it with `render_all`, takes
-//! the Containerfile's users section (and, where the case says so, its
-//! `/var` section), and builds it between `FROM <base>` (plus any earlier
+//! the Containerfile's users section, and builds it between `FROM <base>` (plus any earlier
 //! `RUN` the case names) and `RUN bootc container lint`, using the render
 //! directory as the build context. Gids the base or a package owns are
 //! read from the base first, never hard-coded. The built image is removed
@@ -54,23 +53,19 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::users::LocalUserDelivery;
 
-use crate::users_render_test::{
-    collect_storage, collect_users, spec_host, useradd, with_base_groups, with_var_lib,
-};
+use crate::users_render_test::{collect_users, spec_host, useradd, with_base_groups};
 
 /// The environment variable naming the base image every case builds from.
 const BASE_ENV: &str = "INSPECTAH_BUILD_TEST_BASE";
 
 /// The section headers this harness takes from the rendered Containerfile.
 const USERS_SECTION: &str = "# === Users and Groups ===";
-const VAR_SECTION: &str = "# === /var directory provisioning ===";
 
 /// The earlier `RUN` of the package cases: `httpd` creates `apache`.
 const INSTALL_HTTPD: &str = "RUN dnf -y install httpd";
 
-/// The users tmpfiles file and the `/var` fragment, as installed.
+/// The users tmpfiles file, as installed.
 const USERS_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-users.conf";
-const VAR_CONF: &str = "/usr/lib/tmpfiles.d/migrated-var.conf";
 
 /// Offset that turns a gid the image uses into one it does not.
 const GID_OFFSET: u32 = 1000;
@@ -197,9 +192,9 @@ struct Build {
     log: String,
 }
 
-/// Render `snap` and build its users section (and its `/var` section when
-/// `with_var`) on the base, after the `earlier` lines.
-fn build(case: &str, snap: &InspectionSnapshot, earlier: &[&str], with_var: bool) -> Build {
+/// Render `snap` and build its users section on the base, after the
+/// `earlier` lines.
+fn build(case: &str, snap: &InspectionSnapshot, earlier: &[&str]) -> Build {
     let groups = base_groups();
     let groups: Vec<(&str, u32)> = groups.iter().map(|(n, g)| (n.as_str(), *g)).collect();
     let snap = with_base_groups(snap.clone(), &groups);
@@ -211,9 +206,6 @@ fn build(case: &str, snap: &InspectionSnapshot, earlier: &[&str], with_var: bool
     let mut lines = vec![format!("FROM {}", base())];
     lines.extend(earlier.iter().map(|l| l.to_string()));
     lines.extend(section_of(&rendered, USERS_SECTION));
-    if with_var {
-        lines.extend(section_of(&rendered, VAR_SECTION));
-    }
     lines.push("RUN bootc container lint".into());
     let containerfile = dir.path().join("Containerfile.users-build");
     std::fs::write(&containerfile, lines.join("\n") + "\n").expect("write");
@@ -326,7 +318,7 @@ fn assert_users_in(image: &Image, snap: &InspectionSnapshot) {
 #[ignore = "needs podman and INSPECTAH_BUILD_TEST_BASE; see the module docs"]
 fn b1_positive_one_user() {
     let snap = useradd(collect_users(&spec_host(), false), &["alice"]);
-    let image = built(build("one-user", &snap, &[], false));
+    let image = built(build("one-user", &snap, &[]));
     assert_eq!(image.stdout("getent group appgrp").trim(), "appgrp:x:1001:");
     assert_users_in(&image, &snap);
 }
@@ -339,33 +331,8 @@ fn b1_positive_four_users() {
         collect_users(&spec_host(), false),
         &["alice", "carol", "dave", "erin"],
     );
-    let image = built(build("four-users", &snap, &[], false));
+    let image = built(build("four-users", &snap, &[]));
     assert_users_in(&image, &snap);
-}
-
-/// U9's snapshot, with the `/var` section: a directory the fragment owns
-/// by the host's numeric gid belongs to the image's `appgrp`.
-#[test]
-#[ignore = "needs podman and INSPECTAH_BUILD_TEST_BASE; see the module docs"]
-fn b1_numeric_ownership() {
-    let exec = with_var_lib(
-        spec_host(),
-        &[("/var/lib/shared", "0770 500 1001 legacy appgrp\n")],
-    );
-    let mut snap = useradd(collect_users(&exec, false), &["alice"]);
-    snap.storage = Some(collect_storage(&exec));
-    let image = built(build("numeric", &snap, &[], true));
-    let out = image.stdout(&format!(
-        "systemd-tmpfiles --create {USERS_CONF} {VAR_CONF} || exit 90\n\
-         stat -c %g /var/lib/shared\n\
-         getent group appgrp | cut -d: -f3"
-    ));
-    let ids: Vec<&str> = out.lines().collect();
-    assert_eq!(
-        ids,
-        vec!["1001", "1001"],
-        "/var/lib/shared's gid, appgrp's gid"
-    );
 }
 
 /// A host whose one user, `hostuser`, has primary group `group` with `gid`.
@@ -387,26 +354,21 @@ fn host_with_group(group: &str, gid: u32) -> InspectionSnapshot {
 fn b1_missing_name_occupied_gid() {
     let kvm = base_gid("kvm");
     stopped_at(
-        build("virt", &host_with_group("virt", kvm), &[], false),
+        build("virt", &host_with_group("virt", kvm), &[]),
         "virt",
         kvm,
     );
 
     let users = base_gid("users");
     stopped_at(
-        build("staff", &host_with_group("staff", users), &[], false),
+        build("staff", &host_with_group("staff", users), &[]),
         "staff",
         users,
     );
 
     let apache = apache_gid();
     stopped_at(
-        build(
-            "web",
-            &host_with_group("web", apache),
-            &[INSTALL_HTTPD],
-            false,
-        ),
+        build("web", &host_with_group("web", apache), &[INSTALL_HTTPD]),
         "web",
         apache,
     );
@@ -422,7 +384,7 @@ fn b1_same_name_different_gid() {
     for group in ["kvm", "users"] {
         let base = base_gid(group);
         let snap = host_with_group(group, base + GID_OFFSET);
-        let image = built(build(group, &snap, &[], false));
+        let image = built(build(group, &snap, &[]));
         let gid = image.stdout("id -g hostuser");
         assert_eq!(
             gid.trim(),
@@ -437,7 +399,6 @@ fn b1_same_name_different_gid() {
             "apache",
             &host_with_group("apache", apache),
             &[INSTALL_HTTPD],
-            false,
         ),
         "apache",
         apache,

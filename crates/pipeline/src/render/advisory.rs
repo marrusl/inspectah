@@ -308,10 +308,6 @@ mod tests {
                 "cross_tree_symlink",
             ),
             (
-                catalog_label(&AdvisoryType::UnbackedVarDir),
-                "unbacked_var_dir",
-            ),
-            (
                 catalog_label(&AdvisoryType::ContentNotCaptured),
                 "content_not_captured",
             ),

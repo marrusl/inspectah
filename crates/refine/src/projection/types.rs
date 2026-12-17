@@ -10,9 +10,8 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
 use inspectah_core::types::containers::ComposeService;
-use inspectah_core::types::ownership::{Ownership, PathRecord};
+use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::{VersionChange, VersionChangeDirection};
-use inspectah_core::types::storage::VarDirBacking;
 use inspectah_core::types::units::{
     InstallUnknown, LinkRelation, ManualLinkCause, MemberLinks, PresetDefault, SystemdDropIn,
     UnitName, UnitState,
@@ -22,7 +21,6 @@ use inspectah_pipeline::classify::TriageTag;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_pipeline::render::unit_plan::{AdvisoryReason, OmissionReason};
-use inspectah_pipeline::render::var_dirs::EffectiveBacking;
 
 // ── Decision projection ──────────────────────────────────────────
 
@@ -719,10 +717,7 @@ pub struct RefStorage {
     pub fstab_entries: Vec<RefFstabEntry>,
     pub mount_points: Vec<RefMountPoint>,
     pub lvm_volumes: Vec<RefLvmVolume>,
-    pub var_directories: Vec<RefVarDirectory>,
     pub credential_refs: Vec<RefCredentialRef>,
-    /// Paths with no tmpfiles.d or systemd backing — no declarative lifecycle management.
-    pub unbacked_var_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -749,33 +744,6 @@ pub struct RefLvmVolume {
     pub vg_name: String,
     pub lv_name: String,
     pub lv_size: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct RefVarDirectory {
-    pub path: String,
-    /// Owner, group and mode as the scan recorded them.
-    pub ownership: Ownership,
-    /// What created the directory on the source host, as collected.
-    pub source: Option<VarDirBacking>,
-    /// What the export does about the directory. The view follows
-    /// this, not `source`: a verdict the export cannot honour is not a
-    /// backing.
-    pub outcome: RefVarOutcome,
-}
-
-/// What the export does about one `/var` directory, as the view tells
-/// it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RefVarOutcome {
-    /// The export's answer about the directory's creator reaching the
-    /// image (§ 3.4).
-    Export(EffectiveBacking),
-    /// `migrated-var.conf` writes no rule for the directory, active or
-    /// commented: it is a cache, dnf state, or a path the build deletes
-    /// (containerfile simplification spec § 7.9), and no creator the
-    /// export carries makes it.
-    NotProvisioned,
 }
 
 #[derive(Debug, Clone)]

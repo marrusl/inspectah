@@ -43,12 +43,10 @@ pub enum TokenError {
 /// The sibling of the pipeline's `ExportPath`, and it exists for the same reason one
 /// step on. Proving the path of
 /// `d {path} {mode} {owner} {group} -` left four fields on that line
-/// unproved, and `VarDirectory`'s `mode`, `owner_name` and `group_name`
-/// are unrestricted `Option<String>` that snapshot loading does not
-/// check. The strongest of the three is not even a crafted-tarball
-/// vector: `discover_var_directories` parses `stat -c "%04a %u %g %U %G"`
-/// with `splitn(5, ' ')`, so the last field took the whole remainder of
-/// the output, newlines included.
+/// unproved: a mode, owner or group read from a host with `stat` is an
+/// unrestricted string that snapshot loading does not check, and a
+/// `splitn` parse of `stat` output lets the last field take the whole
+/// remainder, newlines included.
 ///
 /// Accepts `value` when, and only when: it is not empty; every byte
 /// passes [`is_allowed_token_byte`]; and it is no more than

@@ -55,6 +55,6 @@ mod system_accounts_render_test;
 mod unit_plan_test;
 mod users_build_test;
 mod users_render_test;
-mod var_backing_export_test;
+mod var_data_note_test;
 mod verify_base_shell_test;
 mod verify_base_test;

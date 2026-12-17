@@ -12,9 +12,7 @@ use inspectah_core::types::Disposition;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use inspectah_core::accounts::account_ref;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::AdvisoryType;
 use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
 };
@@ -23,31 +21,21 @@ use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::network::{NMConnection, NetworkSection};
 use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection, PipPackage};
 use inspectah_core::types::os::OsRelease;
-use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::rpm::{
     InstalledGroup, PackageEntry, PackageState, RpmSection, VersionChange,
 };
 use inspectah_core::types::scheduled::{CronJob, ScheduledTaskSection};
 use inspectah_core::types::selinux::SelinuxSection;
-use inspectah_core::types::storage::{FstabEntry, StorageSection, VarDirBacking, VarDirectory};
+use inspectah_core::types::storage::{FstabEntry, StorageSection};
 use inspectah_core::types::units::{PresetDefault, UnitSection, UnitState, UnitStateChange};
 use inspectah_refine::projection::project_reference;
 use inspectah_refine::session::RefineSession;
-use inspectah_web::adapter::{VAR_SUMMARY_ID, build_web_sections};
+use inspectah_web::adapter::build_web_sections;
 use inspectah_web::handlers::AppState;
 use inspectah_web::web_types::ContextItem;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
-
-/// Recorded ownership, with `owner` as both owner and group.
-fn stat_ownership(mode: u16, uid: u32, owner: &str) -> Ownership {
-    Ownership::Recorded {
-        owner: account_ref(uid, Some(owner.into())),
-        group: account_ref(uid, Some(owner.into())),
-        mode: Mode::new(mode).expect("valid mode"),
-    }
-}
 
 /// A local module named `name` with a one-line CIL.
 fn local_module(name: &str) -> inspectah_core::types::selinux::LocalModule {
@@ -78,7 +66,6 @@ fn plain_context_item_is_byte_identical() {
         detail: None,
         searchable_text: "net.ipv4.ip_forward 1 0 /etc/sysctl.d/k8s.conf".to_string(),
         decision: None,
-        advisory: None,
         unit_link: None,
         generated_timer: None,
         ownership: None,
@@ -285,13 +272,6 @@ fn contract_snapshot() -> InspectionSnapshot {
             fstype: "xfs".into(),
             options: "defaults".into(),
             ..Default::default()
-        }],
-        // A `/var` directory, so the /var directories section is
-        // populated too.
-        var_directories: vec![VarDirectory {
-            path: "/var/lib/appone".into(),
-            ownership: stat_ownership(0o755, 0, "root"),
-            backing: None,
         }],
         ..Default::default()
     });
@@ -526,393 +506,9 @@ fn a_locked_excluded_config_pointer_row_decides_as_config() {
     );
 }
 
-// -- The assertion Task 19 deferred to this one -----------------------------
-//
-// It is function-level: `build_web_sections` is the unit that gained
-// the fields. The same transition over the live endpoint, through the
-// session and the export, is `decision_surface_test.rs` (§ 3.9).
-
-/// The /var directories section's items for a snapshot's reference
-/// projection.
-fn var_directory_items(snap: &InspectionSnapshot) -> Vec<ContextItem> {
-    build_web_sections(&project_reference(snap, &Default::default()))
-        .into_iter()
-        .find(|s| s.id == "var_directories")
-        .expect("var_directories section")
-        .items
-}
-
-/// § 3.4 View, deferred from Task 19. The /var rows follow the
-/// export, not the snapshot verdict: a directory whose `/etc` fragment
-/// the export drops becomes an advisory row naming the lost creator,
-/// and carrying the fragment again returns it to the `Carried` summary.
-#[test]
-fn excluding_the_tmpfiles_fragment_turns_a_carried_var_dir_into_an_advisory_row() {
-    let var_dir_snapshot = |fragment_included: bool| {
-        let mut snap = InspectionSnapshot::new();
-        snap.config = Some(ConfigSection {
-            withheld: Vec::new(),
-            files: vec![ConfigFileEntry {
-                path: "/etc/tmpfiles.d/appone.conf".into(),
-                kind: ConfigFileKind::Unowned,
-                category: ConfigCategory::Tmpfiles,
-                content: "d /var/lib/appone/cache 0750 appone appone -".into(),
-                disposition: Disposition::from_bool(fragment_included),
-                ..Default::default()
-            }],
-        });
-        snap.storage = Some(StorageSection {
-            var_directories: vec![VarDirectory {
-                path: "/var/lib/appone/cache".into(),
-                ownership: stat_ownership(0o750, 1001, "appone"),
-                backing: Some(VarDirBacking::Tmpfiles {
-                    conf: "/etc/tmpfiles.d/appone.conf".into(),
-                    line: "d /var/lib/appone/cache 0750 appone appone -".into(),
-                }),
-            }],
-            ..Default::default()
-        });
-        snap
-    };
-
-    let excluded = var_directory_items(&var_dir_snapshot(false));
-    let advisory_row = excluded
-        .iter()
-        .find(|i| i.id == "/var/lib/appone/cache")
-        .expect("the dropped fragment leaves the directory unbacked");
-    let advisory = advisory_row
-        .advisory
-        .as_ref()
-        .expect("an unbacked directory carries an advisory");
-    assert_eq!(advisory.advisory_type, AdvisoryType::UnbackedVarDir);
-    assert!(
-        advisory.rationale.contains("appone.conf"),
-        "the rationale names the lost creator, got {:?}",
-        advisory.rationale
-    );
-    assert_eq!(
-        summary_state(&excluded),
-        "1 unbacked",
-        "the summary counts the unbacked directory"
-    );
-    // The summary's creator column and its outcome column must not
-    // disagree: the line under `1 unbacked` names the host's tmpfiles.d
-    // fragment and then says the export does not carry it. The outcome
-    // leads with the word the count uses, so the two can be matched up.
-    assert_eq!(
-        summary_detail(&excluded),
-        "/var/lib/appone/cache  0750 appone:appone  \
-         tmpfiles.d (/etc/tmpfiles.d/appone.conf)  unbacked: provisioned by this export"
-    );
-
-    // Carrying the fragment again drops the advisory. The directory
-    // keeps a row only because 0750 appone:appone departs from the
-    // default the image would otherwise reproduce (§ 6.6), and that row
-    // is inventory: nothing to decide and nothing to warn about.
-    let included = var_directory_items(&var_dir_snapshot(true));
-    let carried_row = included
-        .iter()
-        .find(|i| i.id == "/var/lib/appone/cache")
-        .expect("a non-default carried directory keeps an inventory row");
-    assert!(
-        carried_row.advisory.is_none(),
-        "carrying the fragment again drops the advisory, got {:?}",
-        carried_row.advisory
-    );
-    assert!(
-        carried_row.decision.is_none(),
-        "an inventory row decides nothing"
-    );
-    assert_eq!(
-        summary_state(&included),
-        "all backed by tmpfiles.d, unit directives, or package ownership"
-    );
-    assert_eq!(
-        summary_detail(&included),
-        "/var/lib/appone/cache  0750 appone:appone  \
-         tmpfiles.d (/etc/tmpfiles.d/appone.conf)  backed: creator carried by this export",
-        "the carried directory collapses into the summary's list"
-    );
-}
-
-/// § 3.4 View. An `Unresolved` directory is the same row kind with the
-/// same `advisory_type`, its rationale carries the reason the export
-/// could not decide, and it is counted apart from the directories the
-/// export knows are unbacked: calling it unbacked would assert of it
-/// exactly what its own rationale says is unknown.
-#[test]
-fn an_unresolved_var_dir_is_counted_as_unconfirmed_not_unbacked() {
-    let mut snap = InspectionSnapshot::new();
-    snap.storage = Some(StorageSection {
-        var_directories: vec![VarDirectory {
-            path: "/var/lib/vendor".into(),
-            ownership: stat_ownership(0o755, 0, "root"),
-            backing: Some(VarDirBacking::Tmpfiles {
-                conf: "/usr/lib/tmpfiles.d/vendor.conf".into(),
-                line: "d /var/lib/vendor 0755 root root -".into(),
-            }),
-        }],
-        ..Default::default()
-    });
-    snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["filesystem".into()]),
-        ..Default::default()
-    });
-
-    let items = var_directory_items(&snap);
-    let row = items
-        .iter()
-        .find(|i| i.id == "/var/lib/vendor")
-        .expect("an unresolved directory is a row of its own");
-    let advisory = row.advisory.as_ref().expect("unresolved carries advisory");
-    assert_eq!(
-        serde_json::to_value(&advisory.advisory_type).unwrap(),
-        serde_json::json!("unbacked_var_dir"),
-        "§ 8.12 pins the wire string, not the Rust variant"
-    );
-    assert_eq!(
-        advisory.rationale,
-        "created on the host by /usr/lib/tmpfiles.d/vendor.conf; this export cannot tell \
-         whether the base image carries it (no package owns that file)"
-    );
-    // The badge reads "Advisory: Unbacked /var directory", which claims
-    // more than this outcome knows, so the row's own state text says
-    // what is actually established.
-    assert_eq!(row.subtitle.as_deref(), Some("backing unconfirmed"));
-    assert_eq!(summary_state(&items), "1 unconfirmed");
-    assert_eq!(
-        summary_detail(&items),
-        "/var/lib/vendor  0755 root:root  \
-         tmpfiles.d (/usr/lib/tmpfiles.d/vendor.conf)  backing unconfirmed"
-    );
-}
-
-/// A `Provision` directory with no recorded ownership gets `RUN mkdir
-/// -p` rather than a tmpfiles.d line, which lands it in the image
-/// instead of re-asserting it on every boot. The bare `-` the summary
-/// used to print was tmpfiles.d's own "leave the default" token, which
-/// means the opposite of "the scan could not read it".
-#[test]
-fn a_var_dir_with_no_recorded_ownership_says_so_rather_than_printing_a_dash() {
-    let mut snap = InspectionSnapshot::new();
-    snap.storage = Some(StorageSection {
-        var_directories: vec![VarDirectory {
-            path: "/var/lib/pgsql".into(),
-            ownership: Ownership::Unknown {
-                reason: "not read".into(),
-            },
-            backing: Some(VarDirBacking::Unbacked),
-        }],
-        ..Default::default()
-    });
-
-    let items = var_directory_items(&snap);
-    let row = items
-        .iter()
-        .find(|i| i.id == "/var/lib/pgsql")
-        .expect("an unbacked directory is a row of its own");
-    assert_eq!(
-        row.advisory.as_ref().map(|a| a.rationale.as_str()),
-        Some(
-            "nothing on the host declares this directory: no tmpfiles.d entry, \
-             unit directive, or package owns it. This export provisions it."
-        )
-    );
-    assert_eq!(
-        row.subtitle.as_deref(),
-        Some(
-            "ownership not recorded: a create-only tmpfiles.d line makes it 0700 root:root \
-             when missing"
-        )
-    );
-    assert_eq!(
-        summary_detail(&items),
-        "/var/lib/pgsql  ownership not recorded  nothing declares it  \
-         unbacked: provisioned by this export"
-    );
-    assert_eq!(summary_state(&items), "1 unbacked");
-}
-
-/// A directory the scan recorded no verdict for is reported exactly as
-/// one whose verdict is `Unbacked`.
-///
-/// `backing: None` is a live input, not a theoretical one: `classify`
-/// takes `d.backing.as_ref()` and returns `Provision { lost: None }`
-/// for it, the same answer `VarDirBacking::Unbacked` gets, and
-/// `host_creator` collapses the two in the summary's creator column
-/// too. That is deliberate -- neither state names a creator the export
-/// could carry -- but every other web-side `/var` fixture records a
-/// verdict, so nothing held the `None` arm to it. Splitting the two
-/// (an `Unresolved` outcome for the absent verdict, say, or a creator
-/// column reading "not recorded") would pass the rest of the suite.
-#[test]
-fn an_absent_var_backing_verdict_reads_as_unbacked() {
-    let rows = |backing: Option<VarDirBacking>| {
-        let mut snap = InspectionSnapshot::new();
-        snap.storage = Some(StorageSection {
-            var_directories: vec![VarDirectory {
-                path: "/var/lib/pgsql".into(),
-                ownership: stat_ownership(0o700, 26, "postgres"),
-                backing,
-            }],
-            ..Default::default()
-        });
-        var_directory_items(&snap)
-    };
-
-    let absent = rows(None);
-    let unbacked = rows(Some(VarDirBacking::Unbacked));
-
-    // The positive half first: both must actually produce the unbacked
-    // presentation, or the equality below would hold between two
-    // sections that each rendered nothing.
-    assert_eq!(summary_state(&absent), "1 unbacked");
-    assert_eq!(
-        summary_detail(&absent),
-        "/var/lib/pgsql  0700 postgres:postgres  nothing declares it  \
-         unbacked: provisioned by this export"
-    );
-    assert_eq!(
-        absent
-            .iter()
-            .find(|i| i.id == "/var/lib/pgsql")
-            .and_then(|i| i.advisory.as_ref())
-            .map(|a| a.rationale.as_str()),
-        Some(
-            "nothing on the host declares this directory: no tmpfiles.d entry, \
-             unit directive, or package owns it. This export provisions it."
-        )
-    );
-
-    assert_eq!(
-        absent, unbacked,
-        "an absent verdict and an Unbacked verdict are the same row"
-    );
-}
-
-/// Both counts at once, so neither branch of the summary's state text
-/// can be the other's.
-#[test]
-fn the_summary_counts_provisioned_and_unconfirmed_apart() {
-    let mut snap = InspectionSnapshot::new();
-    snap.storage = Some(StorageSection {
-        var_directories: vec![
-            VarDirectory {
-                path: "/var/lib/plain".into(),
-                ownership: stat_ownership(0o755, 0, "root"),
-                backing: Some(VarDirBacking::Unbacked),
-            },
-            VarDirectory {
-                path: "/var/lib/vendor".into(),
-                ownership: stat_ownership(0o755, 0, "root"),
-                backing: Some(VarDirBacking::Tmpfiles {
-                    conf: "/usr/lib/tmpfiles.d/vendor.conf".into(),
-                    line: "d /var/lib/vendor 0755 root root -".into(),
-                }),
-            },
-        ],
-        ..Default::default()
-    });
-    snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["filesystem".into()]),
-        ..Default::default()
-    });
-
-    assert_eq!(
-        summary_state(&var_directory_items(&snap)),
-        "1 unbacked, 1 unconfirmed"
-    );
-}
-
-/// `migrated-var.conf` writes no rule for a cache directory (spec
-/// § 7.9), so the view must not count one as provisioned or label it
-/// "provisioned by this export". An unbacked and an unconfirmed cache
-/// directory sit beside an unbacked application directory, which the
-/// export still provisions.
-#[test]
-fn a_cache_directory_is_not_provisioned_beside_a_retained_one() {
-    let mut snap = InspectionSnapshot::new();
-    snap.storage = Some(StorageSection {
-        var_directories: vec![
-            VarDirectory {
-                path: "/var/cache/app".into(),
-                ownership: stat_ownership(0o755, 0, "root"),
-                backing: Some(VarDirBacking::Unbacked),
-            },
-            VarDirectory {
-                path: "/var/cache/vendor".into(),
-                ownership: stat_ownership(0o755, 0, "root"),
-                backing: Some(VarDirBacking::Tmpfiles {
-                    conf: "/usr/lib/tmpfiles.d/vendor.conf".into(),
-                    line: "d /var/cache/vendor 0755 root root -".into(),
-                }),
-            },
-            VarDirectory {
-                path: "/var/lib/app".into(),
-                ownership: stat_ownership(0o755, 0, "root"),
-                backing: Some(VarDirBacking::Unbacked),
-            },
-        ],
-        ..Default::default()
-    });
-    snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["filesystem".into()]),
-        ..Default::default()
-    });
-
-    let items = var_directory_items(&snap);
-    assert_eq!(summary_state(&items), "1 unbacked, 2 not provisioned");
-    assert_eq!(
-        summary_detail(&items),
-        "/var/lib/app  0755 root:root  nothing declares it  \
-         unbacked: provisioned by this export\n\
-         /var/cache/app  0755 root:root  nothing declares it  \
-         not provisioned: this export writes no rule for caches, dnf state, \
-         or paths the build deletes\n\
-         /var/cache/vendor  0755 root:root  tmpfiles.d (/usr/lib/tmpfiles.d/vendor.conf)  \
-         not provisioned: this export writes no rule for caches, dnf state, \
-         or paths the build deletes"
-    );
-    let advisory_of = |path: &str| {
-        items
-            .iter()
-            .find(|i| i.id == path)
-            .and_then(|i| i.advisory.as_ref())
-            .map(|a| a.advisory_type.clone())
-    };
-    assert_eq!(
-        advisory_of("/var/lib/app"),
-        Some(AdvisoryType::UnbackedVarDir)
-    );
-    for path in ["/var/cache/app", "/var/cache/vendor"] {
-        assert!(
-            items.iter().all(|i| i.id != path),
-            "{path} gets no advisory row: the export makes no claim about it"
-        );
-    }
-}
-
-/// The state text of the collapsed `/var` summary row (§ 6.6).
-fn summary_state(items: &[ContextItem]) -> String {
-    items
-        .iter()
-        .find(|i| i.id == VAR_SUMMARY_ID)
-        .and_then(|i| i.subtitle.clone())
-        .expect("a /var summary row")
-}
-
-/// The collapsed summary's directory list (§ 6.6).
-fn summary_detail(items: &[ContextItem]) -> String {
-    items
-        .iter()
-        .find(|i| i.id == VAR_SUMMARY_ID)
-        .and_then(|i| i.detail.clone())
-        .expect("a /var summary row with a list")
-}
-
 // -- `empty_reason` on an empty section (§ 3.8) ---------------------------
 //
-// The contract fixture's nine sections all have items or subsections,
+// The contract fixture's eight sections all have items or subsections,
 // so neither branch is reachable from the endpoint snapshots.
 
 /// The `empty_reason` of every section an empty snapshot produces.
@@ -938,10 +534,6 @@ fn an_uncollected_section_is_data_unavailable() {
             ),
             ("network".to_string(), Some("data_unavailable".to_string())),
             ("storage".to_string(), Some("data_unavailable".to_string())),
-            (
-                "var_directories".to_string(),
-                Some("data_unavailable".to_string())
-            ),
             (
                 "scheduled_tasks".to_string(),
                 Some("data_unavailable".to_string())
@@ -969,7 +561,6 @@ fn a_collected_but_empty_section_is_zero_drift() {
 
     let reasons: HashMap<String, Option<String>> = empty_reasons(&snap).into_iter().collect();
     assert_eq!(reasons["storage"].as_deref(), Some("zero_drift"));
-    assert_eq!(reasons["var_directories"].as_deref(), Some("zero_drift"));
     assert_eq!(reasons["containers"].as_deref(), Some("zero_drift"));
     // Untouched sections keep the other answer, so the test cannot pass
     // by the adapter stamping one token on everything.
@@ -991,7 +582,7 @@ fn a_populated_section_has_no_empty_reason() {
         .collect();
     assert!(
         empty.is_empty(),
-        "the contract fixture populates all nine sections, got {empty:?}"
+        "the contract fixture populates all eight sections, got {empty:?}"
     );
 }
 

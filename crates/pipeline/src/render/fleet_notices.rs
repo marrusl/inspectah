@@ -237,36 +237,16 @@ fn reason_text(reason: HostChangeReason) -> &'static str {
 /// each `/var` directory's, by path, then each user's and each group's
 /// account advisories, by name.
 fn ownership_advisories(section: &OwnershipSection) -> Vec<FleetAdvisory> {
-    let paths = section
-        .fleet
-        .paths
-        .iter()
-        .flat_map(|(path, tally)| {
-            tally
-                .advisories()
-                .into_iter()
-                .map(move |advisory| FleetAdvisory {
-                    namespace: None,
-                    subject: path.as_str().to_string(),
-                    advisory,
-                })
-        })
-        .chain(
-            section
-                .fleet
-                .var_directories
-                .iter()
-                .flat_map(|(path, tally)| {
-                    tally
-                        .advisories()
-                        .into_iter()
-                        .map(move |advisory| FleetAdvisory {
-                            namespace: None,
-                            subject: path.clone(),
-                            advisory,
-                        })
-                }),
-        );
+    let paths = section.fleet.paths.iter().flat_map(|(path, tally)| {
+        tally
+            .advisories()
+            .into_iter()
+            .map(move |advisory| FleetAdvisory {
+                namespace: None,
+                subject: path.as_str().to_string(),
+                advisory,
+            })
+    });
     let accounts = [
         (AccountNamespace::User, &section.fleet.users),
         (AccountNamespace::Group, &section.fleet.groups),

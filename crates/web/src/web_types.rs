@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::machine_state::{
     MachineStateMember, MachineStateReason, OverrideLevel, ProvisioningNotice, ProvisioningStep,
@@ -15,7 +16,6 @@ use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::sysctl::SysctlDir;
 use inspectah_core::types::units::UnitName;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
-use inspectah_core::types::{AdvisoryType, Disposition};
 use inspectah_pipeline::classify::TriageTag;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
@@ -165,10 +165,6 @@ pub struct ContextItem {
     /// the decision is made. Absent on a row that only reports (§ 3.8).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<ContextDecision>,
-    /// Present when the row states something the export cannot act on
-    /// and the user cannot decide (§ 3.8).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub advisory: Option<ContextAdvisory>,
     /// On a scheduled timer row only: the unit the timer is, serialized
     /// as the row's `unit` and `unit_row` fields (§ 11.1). Absent on every
     /// other row.
@@ -211,14 +207,6 @@ pub struct ContextDecision {
     pub disposition: Disposition,
     /// `Disposition::level(false)` of that row.
     pub level: OverrideLevel,
-}
-
-/// An advisory on a reference row: a finding the export reports and no
-/// one decides.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct ContextAdvisory {
-    pub advisory_type: AdvisoryType,
-    pub rationale: String,
 }
 
 /// Create a `ReferenceSection` with empty subsections.

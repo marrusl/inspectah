@@ -26,7 +26,6 @@ use inspectah_core::types::ownership::{
     OwnershipSection, PathRecord, UserLookup,
 };
 use inspectah_core::types::rpm::{FileOwnershipEntry, PackageEntry, PackageState, RpmSection};
-use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_pipeline::render::render_all;
 use serde_json::json;
@@ -357,25 +356,6 @@ impl Fixture {
             .as_mut()
             .expect("a users section")
             .local_user_delivery = LocalUserDelivery::Image;
-        self
-    }
-
-    fn var_dir(
-        mut self,
-        path: &str,
-        owner: AccountRef,
-        group: AccountRef,
-        backing: Option<VarDirBacking>,
-    ) -> Self {
-        let storage = self
-            .snap
-            .storage
-            .get_or_insert_with(StorageSection::default);
-        storage.var_directories.push(VarDirectory {
-            path: path.into(),
-            backing,
-            ownership: recorded(owner, group, 0o750),
-        });
         self
     }
 
@@ -1242,46 +1222,6 @@ fn provisioned_numeric_check() {
         .tmpfiles(
             "/etc/tmpfiles.d/app.conf",
             "d /run/app 0750 appuser appgroup -\n",
-        )
-        .export();
-    assert!(!e.verify().contains("check_account "), "{}", e.verify());
-}
-
-/// A directory-service account named only in an active `migrated-var.conf`
-/// line: the line writes the id, and the script checks each id; named
-/// only in an advisory `#d` line, nothing is checked.
-#[test]
-fn var_only_directory_service_check() {
-    let e = Fixture::new()
-        .directory_user("diruser", "dirusers", DIRUSER_ID)
-        .var_dir(
-            "/var/lib/diruser",
-            named("diruser", DIRUSER_ID),
-            named("dirusers", DIRUSER_ID),
-            None,
-        )
-        .export();
-    let verify = e.verify();
-    for check in [
-        "check_account passwd diruser 70002 ",
-        "check_account group dirusers 70002 ",
-    ] {
-        assert_eq!(
-            verify.lines().filter(|l| l.starts_with(check)).count(),
-            1,
-            "{check}:\n{verify}"
-        );
-    }
-
-    let e = Fixture::new()
-        .directory_user("diruser", "dirusers", DIRUSER_ID)
-        .var_dir(
-            "/var/lib/diruser",
-            named("diruser", DIRUSER_ID),
-            named("dirusers", DIRUSER_ID),
-            Some(VarDirBacking::RpmOwned {
-                package: "vendor-dirs".into(),
-            }),
         )
         .export();
     assert!(!e.verify().contains("check_account "), "{}", e.verify());

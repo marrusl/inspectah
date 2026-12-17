@@ -1859,8 +1859,8 @@ mod tests {
         assert!(!should_include_in_containerfile(
             &Disposition::Informational {
                 advisory: Some(ReportAdvisory::new(
-                    AdvisoryType::UnbackedVarDir,
-                    "no tmpfiles.d backing"
+                    AdvisoryType::ContentNotCaptured,
+                    "content over the size cap"
                 ))
             }
         ));
@@ -2117,14 +2117,10 @@ mod tests {
                 "group {} must have sections",
                 group["slug"]
             );
-            // Each section has id and is_triage, and a label unless its
-            // name is a UI catalog key (`var_directories`)
+            // Each section has id, label and is_triage
             for section in sections {
                 assert!(section.get("id").is_some());
-                assert_eq!(
-                    section.get("label").is_some(),
-                    section["id"] != "var_directories"
-                );
+                assert!(section.get("label").is_some());
                 assert!(section.get("is_triage").is_some());
             }
         }

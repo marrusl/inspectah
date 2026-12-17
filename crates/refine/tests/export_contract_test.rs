@@ -1,4 +1,3 @@
-use inspectah_core::accounts::account_ref;
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -9,10 +8,8 @@ use inspectah_core::types::containers::{ComposeFile, ContainerSection, QuadletUn
 use inspectah_core::types::nonrpm::{
     FileType, NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
 };
-use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, PackageState, RpmSection};
-use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
 use inspectah_core::types::users::UserGroupSection;
 use inspectah_core::util::{
     METHOD_GEM_LOCKFILE, METHOD_NPM_LOCKFILE, METHOD_PYTHON_VENV, env_hash,
@@ -20,15 +17,6 @@ use inspectah_core::util::{
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinementOp, ViewDirective};
 use std::collections::{BTreeSet, HashMap};
-
-/// Recorded ownership, with `owner` as both owner and group.
-fn stat_ownership(mode: u16, uid: u32, owner: &str) -> Ownership {
-    Ownership::Recorded {
-        owner: account_ref(uid, Some(owner.into())),
-        group: account_ref(uid, Some(owner.into())),
-        mode: Mode::new(mode).expect("valid mode"),
-    }
-}
 
 /// Put a snapshot through the real redaction pass, the way `inspectah
 /// scan` does before a tarball is ever written.
@@ -181,28 +169,18 @@ fn active_copy_sources(containerfile: &str) -> Vec<String> {
         .collect()
 }
 
-/// A `/var` directory whose only creator is a `config.files` entry the
-/// operator can exclude, which is the § 3.4 route that makes
-/// `render_tmpfiles_conf` produce a line.
+/// A tmpfiles.d fragment the operator excludes.
 const APPONE_CONF: &str = "/etc/tmpfiles.d/appone.conf";
-const VAR_TMPFILES_MEMBER: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
 
 /// Every active `COPY` in the exported Containerfile names something the
 /// archive carries.
 ///
 /// Stated over the rendered output rather than over a list of members,
 /// so it holds for the next `COPY` the renderer learns to emit as well
-/// as for the ones it emits today. The defect it was written for:
-/// `render_tmpfiles_conf` returning `Some` makes the Containerfile stage
-/// `migrated-var.conf`, and the refine export did not write it, so the
-/// archive a user downloads failed at that line under `podman build`
-/// with nothing from inspectah saying why.
-///
-/// The op below is the reachable route, not the shortest one. A
-/// `VarDirBacking::Unbacked` verdict would also produce the line, but it
-/// comes from the scan and no decision reaches it; excluding a
-/// tmpfiles.d fragment under Configuration Files is something the UI
-/// offers, and it turns a building export into a non-building one.
+/// as for the ones it emits today. The defect it was written for: a
+/// generated member the Containerfile staged and the refine export did
+/// not write, so the archive a user downloads failed at that line under
+/// `podman build` with nothing from inspectah saying why.
 #[test]
 fn every_copy_source_is_in_the_archive() {
     let mut snap = test_snapshot();
@@ -212,17 +190,6 @@ fn every_copy_source_is_in_the_archive() {
         category: ConfigCategory::Tmpfiles,
         content: "d /var/lib/appone 0750 root root -\n".into(),
         disposition: Disposition::included(),
-        ..Default::default()
-    });
-    snap.storage = Some(StorageSection {
-        var_directories: vec![VarDirectory {
-            path: "/var/lib/appone".into(),
-            ownership: stat_ownership(0o750, 0, "root"),
-            backing: Some(VarDirBacking::Tmpfiles {
-                conf: APPONE_CONF.into(),
-                line: "d /var/lib/appone 0750 root root -".into(),
-            }),
-        }],
         ..Default::default()
     });
 
@@ -250,19 +217,12 @@ fn every_copy_source_is_in_the_archive() {
         .expect("the export writes a Containerfile");
     let sources = active_copy_sources(&containerfile);
 
-    // Without these two the invariant below holds over nothing: a
-    // Containerfile with no COPY line satisfies it, and so does one that
-    // stopped staging the member this test was written for.
+    // Without this the invariant below holds over nothing: a
+    // Containerfile with no COPY line satisfies it.
     assert!(
         sources.len() >= 2,
         "the fixture must produce several COPY lines: {sources:?}\n{containerfile}"
     );
-    assert!(
-        sources.iter().any(|s| s == VAR_TMPFILES_MEMBER),
-        "the exclusion must still reach the /var provisioning COPY: \
-         {sources:?}\n{containerfile}"
-    );
-
     let missing: Vec<&String> = sources
         .iter()
         .filter(|src| match src.strip_suffix('/') {

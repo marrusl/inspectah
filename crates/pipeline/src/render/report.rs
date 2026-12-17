@@ -10,7 +10,6 @@
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
-use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::sysctl::{
     RuntimeObservation, SysctlDir, SysctlExplanation, SysctlLineRef, SysctlOutcome, UnknownInput,
     VendorReplacement,
@@ -715,59 +714,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         SectionState::Failed => "failed",
     };
 
-    // Unbacked /var advisory, in the storage section under its catalog
-    // label, with its stored rationale (the catalog sentence when the row
-    // stores none).
-    let unbacked_var_advisory: Option<Value> = snap
-        .storage
-        .as_ref()
-        .and_then(|s| s.unbacked_var_advisory.as_ref())
-        .map(|unbacked| {
-            let (label, text) = match unbacked.disposition.advisory() {
-                Some(advisory) => (
-                    catalog_label(&advisory.advisory_type),
-                    advisory.rationale.clone(),
-                ),
-                None => {
-                    let advisory_type = inspectah_core::types::AdvisoryType::UnbackedVarDir;
-                    let key = serde_json::json!({ "key": advisory_type });
-                    (
-                        catalog_label(&advisory_type),
-                        inspectah_core::catalog::sentence(&key),
-                    )
-                }
-            };
-            Value::from_serialize(serde_json::json!({ "label": label, "text": text }))
-        });
-    let has_unbacked_var_advisory = unbacked_var_advisory.is_some();
-    let unbacked_var_dirs: Vec<Value> = snap
-        .storage
-        .as_ref()
-        .map(|s| {
-            s.var_directories
-                .iter()
-                .filter(|d| {
-                    d.backing == Some(inspectah_core::types::storage::VarDirBacking::Unbacked)
-                })
-                .map(|d| {
-                    let (mode, owner_name, group_name) = match &d.ownership {
-                        Ownership::Recorded { owner, group, mode } => (
-                            Some(mode.to_string()),
-                            Some(owner.stat_name()),
-                            Some(group.stat_name()),
-                        ),
-                        Ownership::Unknown { .. } => (None, None, None),
-                    };
-                    Value::from_serialize(serde_json::json!({
-                        "path": d.path,
-                        "mode": mode,
-                        "owner_name": owner_name,
-                        "group_name": group_name,
-                    }))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // The `/var` data note: the README's sentence, its code spans as
+    // code runs.
+    let mut var_data_note = Vec::new();
+    push_copy_runs(&mut var_data_note, super::VAR_DATA_NOTE);
+    let var_data_note = Value::from_serialize(var_data_note);
 
     // ── Network section data (conditional) ────────────────────
     let has_network = snap.network.is_some();
@@ -1350,7 +1301,6 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let unit_files_val = Value::from(unit_files);
     let svc_advisories_val = Value::from(svc_advisories);
     let storage_items_val = Value::from(storage_items);
-    let unbacked_var_dirs_val = Value::from(unbacked_var_dirs);
     let selinux_modules_val = Value::from(selinux_modules);
     let selinux_booleans_val = Value::from(selinux_booleans);
     let selinux_disabled_modules_val = Value::from(selinux_disabled_modules);
@@ -1426,9 +1376,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         storage_items => storage_items_val,
         storage_count,
         storage_state => storage_state_str,
-        has_unbacked_var_advisory,
-        unbacked_var_advisory,
-        unbacked_var_dirs => unbacked_var_dirs_val,
+        var_data_note,
         // Network (conditional)
         has_network,
         network_connections => network_connections_val,

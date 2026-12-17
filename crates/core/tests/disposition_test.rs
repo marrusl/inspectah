@@ -117,7 +117,6 @@ fn every_disposition() -> Vec<Disposition> {
     );
     out.push(Disposition::Informational { advisory: None });
     for advisory_type in [
-        ReportAdvisoryType::UnbackedVarDir,
         ReportAdvisoryType::CrossTreeSymlink,
         ReportAdvisoryType::Modernization,
         ReportAdvisoryType::ContentNotCaptured,

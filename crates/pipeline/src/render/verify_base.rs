@@ -24,7 +24,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use super::comment::escape_comment_text;
 use super::configtree::{QUADLET_DIR, StagedFileKind, staged_quadlets, staged_writes};
 use super::ownership::{
-    Namespace, NumericVia, OwnershipPlan, PACKAGE_SYSUSERS_DIR, SnapshotScope, Subject, VarLineKind,
+    Namespace, NumericVia, OwnershipPlan, PACKAGE_SYSUSERS_DIR, SnapshotScope, Subject,
 };
 use super::safety::shell_word;
 use super::sysusers::sysusers_files;
@@ -58,18 +58,18 @@ const PROVISIONING_WHERE: &str =
 
 /// Where to change a directory-service account's id.
 const DIRECTORY_WHERE: &str =
-    "the directory service's id, the chown lines in the Containerfile and migrated-var.conf";
+    "the directory service's id, and the chown lines in the Containerfile";
 
 /// The ids `verify-base.sh` checks (§ 7.2, proposal H): every declared
 /// account, read from the sysusers files, and every id a numeric `chown`
-/// or an active `migrated-var.conf` line depends on.
+/// depends on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountChecks {
     /// The image paths of the `sysusers/` files that fix an id, in name
     /// order.
     pub sysusers_files: Vec<String>,
-    /// One per account and id a numeric `chown` or an active
-    /// `migrated-var.conf` line uses, in the order the script checks them.
+    /// One per account and id a numeric `chown` uses, in the order the
+    /// script checks them.
     pub numeric: Vec<NumericCheck>,
 }
 
@@ -86,8 +86,7 @@ pub struct NumericCheck {
 
 impl AccountChecks {
     /// The checks `plan` needs. A provisioned account named only in a
-    /// tmpfiles.d line is written by name and needs none; an advisory
-    /// `#d` line acts on nothing.
+    /// tmpfiles.d line is written by name and needs none.
     pub fn of(plan: &OwnershipPlan, scope: SnapshotScope) -> Self {
         let sysusers_files = sysusers_files(plan, scope)
             .into_iter()
@@ -95,24 +94,14 @@ impl AccountChecks {
             .map(|file| format!("{PACKAGE_SYSUSERS_DIR}/{}", file.name))
             .collect();
         let mut numeric: BTreeSet<(NumericVia, Namespace, AccountName, u32)> = BTreeSet::new();
-        let mut add = |namespace: Namespace, subject: &Subject, only_directory: bool| {
-            if let Subject::ByNumber { id, name, via } = subject
-                && (!only_directory || *via == NumericVia::Directory)
-            {
+        let mut add = |namespace: Namespace, subject: &Subject| {
+            if let Subject::ByNumber { id, name, via } = subject {
                 numeric.insert((*via, namespace, name.clone(), *id));
             }
         };
         for path in &plan.paths {
-            add(Namespace::User, &path.owner, false);
-            add(Namespace::Group, &path.group, false);
-        }
-        for line in plan
-            .var_lines
-            .iter()
-            .filter(|l| l.kind == VarLineKind::Provision)
-        {
-            add(Namespace::User, &line.owner, true);
-            add(Namespace::Group, &line.group, true);
+            add(Namespace::User, &path.owner);
+            add(Namespace::Group, &path.group);
         }
         Self {
             sysusers_files,
@@ -202,11 +191,11 @@ fn numeric_reason(checks: &[&NumericCheck]) -> String {
             names.join(", ")
         ),
         ([one], false) => format!(
-            "{one} is written by number, in chown lines or migrated-var.conf, because a \
+            "{one} is written by number, in chown lines, because a \
              directory service serves {one} at runtime."
         ),
         (_, false) => format!(
-            "{} are written by number, in chown lines or migrated-var.conf, because a \
+            "{} are written by number, in chown lines, because a \
              directory service serves those accounts at runtime.",
             names.join(", ")
         ),

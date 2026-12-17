@@ -11,8 +11,7 @@
 //!
 //! [`ownership_contract_matrix`] is one table with a row per T id. Each
 //! row asserts the spec's Expected column on the rendered Containerfile,
-//! the tarball's members and modes, the `/var` fragment, the kickstart
-//! and blueprint, the reports and the export warnings, and checks the
+//! the tarball's members and modes, the kickstart and blueprint, the reports and the export warnings, and checks the
 //! plan only to name which rule placed a path. Every row runs; the test
 //! then fails naming each row that did not hold.
 //!
@@ -56,8 +55,6 @@ mod ownership_support;
 
 use ownership_support::*;
 
-/// The `/var` fragment the export stages.
-const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/migrated-var.conf";
 /// The tarball's top-level directory.
 const TARBALL_PREFIX: &str = "export";
 /// The Containerfile header of the package install.
@@ -73,7 +70,6 @@ struct Export {
     containerfile: String,
     /// Regular members under the top-level directory: mode and bytes.
     members: Members,
-    var_conf: String,
     /// `sysusers/`, by file name.
     sysusers: BTreeMap<String, String>,
     verify: String,
@@ -111,7 +107,6 @@ fn export(built: &Built) -> Export {
     Export {
         containerfile: read("Containerfile"),
         members: members(&tarball),
-        var_conf: read(VAR_CONF),
         sysusers: fs::read_dir(out.join(SYSUSERS_DIR))
             .into_iter()
             .flatten()
@@ -340,7 +335,6 @@ const ROWS: &[(&str, Check)] = &[
     ("T7", t7),
     ("T8", t8),
     ("T9", t9),
-    ("T10", t10),
     ("T11", t11),
     ("T13", t13),
     ("T14", t14),
@@ -348,7 +342,6 @@ const ROWS: &[(&str, Check)] = &[
     ("T16", t16),
     ("T17", t17),
     ("T17a", t17a),
-    ("T18", t18),
     ("T19", t19),
     ("T20", t20),
     ("T21", t21),
@@ -654,21 +647,6 @@ fn t9(m: &Matrix) {
     assert_eq!(e.chown("/etc/app.conf").as_deref(), Some("root:app"));
 }
 
-/// T10: a `/var` parent and its leaf: two `d` lines, parent first.
-fn t10(m: &Matrix) {
-    let e = m.main();
-    let parent = "d /var/lib/pgsql 0700 postgres postgres -";
-    let leaf = "d /var/lib/pgsql/data 0700 postgres postgres -";
-    let lines: Vec<&str> = e.var_conf.lines().collect();
-    let at = |l: &str| {
-        lines
-            .iter()
-            .position(|x| *x == l)
-            .unwrap_or_else(|| panic!("{l:?} not in:\n{}", e.var_conf))
-    };
-    assert!(at(parent) < at(leaf));
-}
-
 /// T11: a tmpfiles line naming a local user: under `Provisioning` no
 /// account line, no tmpfiles row and no id check, a required-accounts
 /// row; under `Image` the users block creates the user.
@@ -936,37 +914,8 @@ fn t17a(m: &Matrix) {
     }
 }
 
-/// T18: a recorded `/var` directory's line, and a create-only line with
-/// a row for the one the scan could not read; no `RUN mkdir`.
-fn t18(m: &Matrix) {
-    let e = m.main();
-    let lines: Vec<&str> = e.var_conf.lines().collect();
-    assert!(
-        lines.contains(&"d /var/lib/app 0750 appsvc appsvc -"),
-        "{lines:?}"
-    );
-    assert!(
-        lines.contains(&"d /var/lib/t18-unread :0700 :root :root -"),
-        "{lines:?}"
-    );
-    assert!(
-        !e.containerfile
-            .lines()
-            .any(|l| l.contains("mkdir") && l.contains("/var/")),
-        "{}",
-        e.containerfile
-    );
-    assert!(
-        e.rows("/var/lib/t18-unread")
-            .iter()
-            .any(|r| r.contains("applies only when it creates the directory")),
-        "{:?}",
-        e.rows("/var/lib/t18-unread")
-    );
-}
-
 /// T19: the audit report, the HTML report and the export warnings the
-/// plan builds each carry the after-deployment text once, all four
+/// plan builds each carry the after-deployment text once, all three
 /// items. The warnings an actual refine export returns are checked in the
 /// refine crate's `ownership_parity_test`.
 fn t19(m: &Matrix) {
@@ -1164,7 +1113,7 @@ fn t25(m: &Matrix) {
 }
 
 /// T26: a directory account's file: numeric, its id checked by
-/// `verify-base.sh`, a row, no account line; its `/var` line numeric.
+/// `verify-base.sh`, a row, no account line.
 fn t26(m: &Matrix) {
     let e = m.main();
     assert_eq!(e.chown("/opt/t26/dir.dat").as_deref(), Some("70002:70002"));
@@ -1179,13 +1128,6 @@ fn t26(m: &Matrix) {
         "- user `diruser`, uid 70002: a directory service serves it; files are owned by number"
     ));
     assert!(!e.creates("diruser"), "{}", e.containerfile);
-    assert!(
-        e.var_conf
-            .lines()
-            .any(|l| l == "d /var/lib/diruser 0750 70002 70002 -"),
-        "{}",
-        e.var_conf
-    );
 }
 
 /// T27: SSSD files keep their host modes; no `chmod 0600`.

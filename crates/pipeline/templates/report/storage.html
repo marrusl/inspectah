@@ -27,30 +27,6 @@
 <p class="empty-state">No fstab entries detected</p>
 {% endif %}
 
-{% if has_unbacked_var_advisory %}
-<h4>Advisories</h4>
-<div class="advisory-list" role="list" aria-label="Advisories">
-  <div class="advisory-item" role="listitem"
-       aria-label="Advisory: {{ unbacked_var_advisory.label }} - {{ unbacked_var_advisory.text }}"
-       tabindex="0">
-    <div class="advisory-item__header">
-      <span class="advisory-badge">
-        <span aria-hidden="true">&#x2139;</span> {{ unbacked_var_advisory.label }}
-      </span>
-    </div>
-    <div class="advisory-rationale">{{ unbacked_var_advisory.text }}</div>
-    <ul>
-      {% for dir in unbacked_var_dirs %}
-      <li>
-        <code>{{ dir.path }}</code>
-        {% if dir.mode and dir.owner_name and dir.group_name %}
-        <span class="ownership-info">({{ dir.mode }} {{ dir.owner_name }}:{{ dir.group_name }})</span>
-        {% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-  </div>
-</div>
-{% endif %}
+<p class="var-data-note">{% for r in var_data_note %}{% if r.code %}<code>{{ r.text }}</code>{% else %}{{ r.text }}{% endif %}{% endfor %}</p>
 
 {% endcall %}

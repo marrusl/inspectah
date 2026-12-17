@@ -40,7 +40,6 @@ impl ReportAdvisory {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReportAdvisoryType {
-    UnbackedVarDir,
     CrossTreeSymlink,
     Modernization,
     /// The collector found the file but could not capture its content:

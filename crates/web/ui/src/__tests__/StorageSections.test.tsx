@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 /**
- * The two Storage sections through the application (storage mounts spec
- * § 7): where focus lands when either opens, and the number key that
- * reaches them.
+ * The Storage section through the application (storage mounts spec
+ * § 7): where focus lands when it opens, and the number key that
+ * reaches it.
  *
  * Mounts `App` against the bodies the real router returns for the
  * recorded `mounts` and `row-families` sessions
@@ -88,54 +88,16 @@ describe("Storage sections in the app", () => {
     expect(firstButton).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("focuses the /var directories heading from the sidebar", async () => {
-    serveSession("row-families");
-    render(<App />);
-    const nav = await sidebar();
-    await userEvent.click(await within(nav).findByRole("link", { name: "/var directories" }));
-    const heading = await screen.findByRole("heading", { level: 2, name: "/var directories" });
-    await waitFor(() => expect(heading).toHaveFocus());
-  });
-
-  it("opens Mount points on key 6 with the Storage group collapsed, focus on its link", async () => {
+  it("opens Mount points on key 6, focus on its link", async () => {
     serveSession("mounts");
     render(<App />);
     const nav = await sidebar();
-    const toggle = await within(nav).findByRole("button", { name: "Storage" });
-    await userEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
     (document.activeElement as HTMLElement | null)?.blur();
     await userEvent.keyboard("6");
     await screen.findByRole("heading", { level: 2, name: "Mount points" });
     const link = await within(nav).findByRole("link", { name: "Mount points" });
     await waitFor(() => expect(link).toHaveFocus());
     expect(link).toHaveAttribute("aria-current", "page");
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("on Mount points with Storage collapsed, key 6 expands the group and the next click focuses its heading", async () => {
-    window.history.replaceState(null, "", "/#storage");
-    serveSession("mounts");
-    render(<App />);
-    const nav = await sidebar();
-    const heading = await screen.findByRole("heading", { level: 2, name: "Mount points" });
-    await waitFor(() => expect(heading).toHaveFocus());
-    const toggle = await within(nav).findByRole("button", { name: "Storage" });
-    await userEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    (document.activeElement as HTMLElement | null)?.blur();
-
-    await userEvent.keyboard("6");
-    await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "true"));
-    const link = await within(nav).findByRole("link", { name: "Mount points" });
-    await waitFor(() => expect(link).toHaveFocus());
-
-    await userEvent.click(within(nav).getByRole("link", { name: "/var directories" }));
-    const varHeading = await screen.findByRole("heading", {
-      level: 2,
-      name: "/var directories",
-    });
-    await waitFor(() => expect(varHeading).toHaveFocus());
   });
 
   it("still focuses the first row of another context section", async () => {
@@ -218,16 +180,5 @@ describe("Storage rows in global search", () => {
     await pickAndExpectFocus(swaps[0], rowId("fstab", "none", 0));
     const second = (await globalSearch("swap")).filter((r) => r.title === "none")[1];
     await pickAndExpectFocus(second, rowId("fstab", "none", 1));
-  });
-
-  it("labels a /var row by its own section", async () => {
-    serveSession("row-families");
-    render(<App />);
-    await settle();
-
-    const results = (await globalSearch("/var/lib/appone")).filter(
-      (r) => r.title === "/var/lib/appone",
-    );
-    expect(results.map((r) => r.label)).toEqual(["/var directories"]);
   });
 });

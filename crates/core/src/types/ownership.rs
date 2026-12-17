@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::account_name::AccountName;
 use super::advisory::{CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, SourceHosts};
 use super::destination::Destination;
-use super::storage::{TmpfilesEntry, VarDirectory};
+use super::storage::TmpfilesEntry;
 
 /// Owner, group and permission bits of a path, as the host had them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,16 +196,6 @@ impl OwnershipSection {
             .unwrap_or_default()
     }
 
-    /// The ownership advisories of a merged `/var` directory, as
-    /// [`path_advisories`](Self::path_advisories) gives a path's.
-    pub fn var_directory_advisories(&self, dir: &VarDirectory) -> Vec<CarryAdvisory> {
-        self.fleet
-            .var_directories
-            .get(&dir.path)
-            .map(OwnershipTally::advisories)
-            .unwrap_or_default()
-    }
-
     /// Make the variant `key`'s record the one `path` ships (spec § 6.10,
     /// "Which record ships"): `paths` and `fleet.paths` take its record
     /// and tally. A variant whose holders recorded nothing leaves the
@@ -325,9 +315,6 @@ pub struct FleetOwnership {
     /// Keyed as `OwnershipSection::paths`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub paths: BTreeMap<Destination, OwnershipTally>,
-    /// Keyed by `VarDirectory::path`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub var_directories: BTreeMap<String, OwnershipTally>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub users: BTreeMap<AccountName, AccountTally>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -366,7 +353,6 @@ impl FleetOwnership {
         self.paths.is_empty()
             && self.variants.is_empty()
             && self.tmpfiles_variants.is_empty()
-            && self.var_directories.is_empty()
             && self.users.is_empty()
             && self.groups.is_empty()
     }

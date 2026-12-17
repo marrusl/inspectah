@@ -499,7 +499,6 @@ fn mark_viewed_accepts_all_valid_sections() {
         "users_groups",
         "network",
         "storage",
-        "var_directories",
         "scheduled_tasks",
         "non_rpm_software",
         "kernel_boot",

@@ -2,8 +2,8 @@
 //! (spec § 10.1).
 //!
 //! A [`Host`] describes a host's files with their owner, group and mode,
-//! its account databases, its `rpm` answers, its `/var` directories and
-//! its ACL and capability tools. [`scan`] runs the real inspectors over
+//! its account databases, its `rpm` answers and its ACL and capability
+//! tools. [`scan`] runs the real inspectors over
 //! it through the calls `inspectah scan` makes, in its order: one account
 //! index and one ownership recorder, `collect_shared`, `validate`,
 //! `redact`, the unmanaged walk into the same recorder, then
@@ -73,8 +73,6 @@ const OWNER_READ: u32 = 0o400;
 const S_IFREG: u32 = 0o100_000;
 /// The type bits `stat` reports for a directory.
 const S_IFDIR: u32 = 0o040_000;
-/// The `/var` parents the storage collector lists directories under.
-const VAR_FIND: &str = "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty";
 /// The query the RPM inspector reads each package's source repository
 /// with, and the repository every package here came from.
 const SOURCE_REPO_QUERY: &str = "dnf repoquery --installed --queryformat";
@@ -141,9 +139,6 @@ pub struct Host {
     /// local files.
     directory_passwd: Vec<String>,
     directory_group: Vec<String>,
-    /// `/var/lib` directories with `stat -c '%04a %u %g %U %G'` output,
-    /// or `None` where `stat` fails.
-    var_dirs: Vec<(String, Option<String>)>,
     getfacl: BTreeMap<String, Tool>,
     getcap: BTreeMap<String, Tool>,
     /// Unmanaged files, whose payloads the export bundles from a host
@@ -283,13 +278,6 @@ impl Host {
         self
     }
 
-    /// A `/var/lib` directory the storage collector finds, with its
-    /// `stat -c '%04a %u %g %U %G'` output, or `None` where `stat` fails.
-    pub fn var_dir(mut self, path: &str, stat: Option<&str>) -> Self {
-        self.var_dirs.push((path.into(), stat.map(Into::into)));
-        self
-    }
-
     /// What `getfacl` answers on `root`; unset roots: not installed.
     pub fn getfacl(mut self, root: &str, tool: Tool) -> Self {
         self.getfacl.insert(root.into(), tool);
@@ -414,20 +402,6 @@ impl Host {
                 };
                 mock = mock.with_command(&format!("{command} {args} {root}"), result);
             }
-        }
-
-        let found: String = self
-            .var_dirs
-            .iter()
-            .map(|(p, _)| format!("{p}\n"))
-            .collect();
-        mock = mock.with_command(VAR_FIND, ok(&found));
-        for (path, stat) in &self.var_dirs {
-            let result = match stat {
-                Some(out) => ok(&format!("{out}\n")),
-                None => failed(1, "stat: cannot statx: Permission denied"),
-            };
-            mock = mock.with_command(&format!("stat -c %04a %u %g %U %G {path}"), result);
         }
 
         for (dir, entries) in &self.dirs {
@@ -895,9 +869,6 @@ pub fn main_host() -> Host {
             ROOT,
             APP,
         )
-        // T10: a /var parent and its leaf.
-        .var_dir("/var/lib/pgsql", Some("0700 26 26 postgres postgres"))
-        .var_dir("/var/lib/pgsql/data", Some("0700 26 26 postgres postgres"))
         // T11, T24, T25: tmpfiles.d lines naming accounts.
         .file(
             "/etc/tmpfiles.d/app.conf",
@@ -918,9 +889,6 @@ pub fn main_host() -> Host {
         // T17, T17a: the package-declared accounts own files.
         .unmanaged("/opt/t17/appsvc.dat", 0o640, APPSVC, APPSVC)
         .unmanaged("/opt/t17/appwork.dat", 0o640, APPWORK, APPGRP)
-        // T18: a recorded /var directory and an unreadable one.
-        .var_dir("/var/lib/app", Some("0750 985 985 appsvc appsvc"))
-        .var_dir("/var/lib/t18-unread", None)
         // T20: unmanaged symlinks owned by appsvc.
         .link("/opt/t20/crontab", "/etc/crontab", APPSVC, APPSVC)
         .link("/opt/t20/rel", "../lib/x", APPSVC, APPSVC)
@@ -955,9 +923,8 @@ pub fn main_host() -> Host {
             ROOT,
             ROOT,
         )
-        // T26: a directory account's file and /var directory.
+        // T26: a directory account's file.
         .unmanaged("/opt/t26/dir.dat", 0o640, DIRUSER, DIRUSER)
-        .var_dir("/var/lib/diruser", Some("0750 70002 70002 diruser dirusers"))
         // T27: SSSD configuration at its host modes.
         .dir("/etc/sssd", 0o700, ROOT, ROOT)
         .file("/etc/sssd/sssd.conf", "[sssd]\n", 0o400, ROOT, ROOT)
@@ -1219,10 +1186,9 @@ pub fn set_user(snap: &mut InspectionSnapshot, name: &str, field: &str, value: s
 
 /// One phrase of each of § 5.8's four after-deployment items, free of
 /// characters a report escapes.
-pub const AFTER_DEPLOYMENT_ITEMS: [&str; 4] = [
+pub const AFTER_DEPLOYMENT_ITEMS: [&str; 3] = [
     "takes no later image change to it",
     "stop following the image on any host with a modified or added file",
-    "is reverted at the next boot",
     "Read-only on a deployed host, so the image is the only place to change them",
 ];
 

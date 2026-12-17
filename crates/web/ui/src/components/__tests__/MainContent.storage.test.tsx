@@ -1,7 +1,6 @@
 /**
- * The two Storage sections (storage mounts spec § 3 to § 5), rendered from
- * the sections the real router sends for the recorded `mounts` and
- * `row-families` sessions.
+ * The Storage section (storage mounts spec § 3 to § 5), rendered from the
+ * sections the real router sends for the recorded `mounts` session.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -54,20 +53,6 @@ describe("MainContent Storage sections", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Mount points" })).toBeInTheDocument();
     expect(screen.queryByText(STORAGE_INTRO)).not.toBeInTheDocument();
     expect(screen.getByText("No mounts recorded")).toBeInTheDocument();
-  });
-
-  it("shows /var directories with a focusable heading and no intro", () => {
-    renderSection("var_directories", recordedSections("row-families"));
-    const heading = screen.getByRole("heading", { level: 2, name: "/var directories" });
-    expect(heading).toHaveAttribute("tabindex", "-1");
-    expect(screen.queryByText(STORAGE_INTRO)).not.toBeInTheDocument();
-    expect(screen.getByTestId("context-item-/var/lib/appone")).toBeInTheDocument();
-  });
-
-  it("gives /var directories its own empty state", () => {
-    renderSection("var_directories", recordedSections("mounts"));
-    expect(screen.getByText("No /var directories recorded")).toBeInTheDocument();
-    expect(screen.getByText("No /var directory records in this snapshot.")).toBeInTheDocument();
   });
 
   it("leaves other context headings out of the tab order", () => {

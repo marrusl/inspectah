@@ -15,12 +15,9 @@
 //! Two gaps were found while writing this, both older than it and both
 //! in the export rather than in any surface. Both are fixed.
 //!
-//! 1. **Fixed.** The Containerfile's Storage block emitted
-//!    `COPY config/usr/lib/tmpfiles.d/migrated-var.conf` and the refine
-//!    export never wrote that member, so a download whose snapshot has a
-//!    provisioned `/var` directory failed at that line under
-//!    `podman build`. Both render paths now stage it through
-//!    `render::write_tmpfiles_conf`, and
+//! 1. **Fixed.** The Containerfile staged a generated member the refine
+//!    export never wrote, so the download failed at that `COPY` under
+//!    `podman build`.
 //!    `export_contract_test::every_copy_source_is_in_the_archive` holds
 //!    the general property: every active `COPY` names something the
 //!    archive carries.
@@ -38,7 +35,6 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use inspectah_core::accounts::account_ref;
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -46,12 +42,10 @@ use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
 };
 use inspectah_core::types::kernelboot::KernelBootSection;
-use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{
     InstalledGroup, PackageEntry, PackageState, RepoFile, RpmSection,
 };
-use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
 use inspectah_refine::autosave::{SessionState, compute_tarball_hash, save_session};
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinementOp, TimelineEntry};
@@ -61,27 +55,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 
-/// Recorded ownership, with `owner` as both owner and group.
-fn stat_ownership(mode: &str, uid: u32, owner: &str) -> Ownership {
-    Ownership::Recorded {
-        owner: account_ref(uid, Some(owner.into())),
-        group: account_ref(uid, Some(owner.into())),
-        mode: Mode::try_from(mode.to_string()).expect("valid mode"),
-    }
-}
-
 // -- Fixture inputs, named so each case says what reaches its surface --
 
 /// A kernel-module config file: `ConfigCategory::KernelModule` puts it
 /// in the Kernel & Boot section's pointer rows, and `config.files` is
 /// where it is decided.
 const DRIFTIFY_CONF: &str = "/etc/modprobe.d/driftify.conf";
-/// A tmpfiles.d fragment under `/etc`: the creator `/var/lib/appone`'s
-/// verdict names, and the only thing standing between `Carried` and
-/// `Provision` for that directory.
+/// A tmpfiles.d fragment under `/etc`, decided in `config.files`.
 const APPONE_CONF: &str = "/etc/tmpfiles.d/appone.conf";
-const APPONE_VAR_DIR: &str = "/var/lib/appone";
-const APPONE_VAR_MODE: &str = "0750";
 /// No `/etc/tuned/<profile>/tuned.conf` entry exists for this profile,
 /// so the Containerfile takes the `active_profile` branch rather than
 /// the excluded-profile-file FIXME.
@@ -93,26 +74,8 @@ const CONTAINER_GROUP: &str = "Container Management";
 
 const DRIFTIFY_EXPORT_PATH: &str = "config/etc/modprobe.d/driftify.conf";
 const APPONE_EXPORT_PATH: &str = "config/etc/tmpfiles.d/appone.conf";
-/// The `d` line `render_tmpfiles_conf` writes for a `Provision`
-/// directory, and the fragment's own line on the host.
+/// The fragment's own line on the host.
 const APPONE_D_LINE: &str = "d /var/lib/appone 0750 root root -";
-/// `var_dir_section_lines`' header and staging line. The Storage case
-/// reads the Containerfile rather than the staged fragment's own text:
-/// the Containerfile is where the export states what it will do with the
-/// directory, and it is the half that was answering while the member was
-/// missing (module note, gap 1). The member's presence is held by
-/// `export_contract_test::every_copy_source_is_in_the_archive`.
-const VAR_PROVISIONING_HEADER: &str = "# === /var directory provisioning ===";
-const VAR_PROVISIONING_COPY: &str =
-    "COPY config/usr/lib/tmpfiles.d/migrated-var.conf /usr/lib/tmpfiles.d/migrated-var.conf";
-/// `var_directory_rows`' advisory rationale for the same directory. The
-/// view and the export say the same thing because they are the same
-/// sentence.
-const APPONE_RATIONALE: &str =
-    "created on the host by /etc/tmpfiles.d/appone.conf, which this export does not carry";
-/// `var_directory_rows`' summary subtitle, both states.
-const ALL_BACKED_STATE: &str = "all backed by tmpfiles.d, unit directives, or package ownership";
-const ONE_UNBACKED_STATE: &str = "1 unbacked";
 
 // -- Harness ---------------------------------------------------------------
 
@@ -324,21 +287,6 @@ fn kernel_boot_include(sections: &Value, item_id: &str) -> bool {
         .unwrap_or_else(|| panic!("row {item_id} carries a decision"))
 }
 
-fn var_row<'a>(sections: &'a Value, item_id: &str) -> &'a Value {
-    section(sections, "var_directories")["items"]
-        .as_array()
-        .expect("var_directories items")
-        .iter()
-        .find(|i| i["id"] == item_id)
-        .unwrap_or_else(|| panic!("var_directories row {item_id} is present"))
-}
-
-/// A `/var` row's advisory, present exactly when the export cannot
-/// report the directory as backed.
-fn var_dir_has_advisory(sections: &Value, path: &str) -> bool {
-    var_row(sections, path).get("advisory").is_some()
-}
-
 fn package_included(view: &Value, name: &str, arch: &str) -> bool {
     let entry = view["packages"]
         .as_array()
@@ -384,9 +332,8 @@ fn group_installed(export: &Export) -> bool {
 
 // -- Fixtures --------------------------------------------------------------
 
-/// Config, tuned, and one `/var` directory whose only creator is a
-/// `config.files` entry. Three of the table's cases read this one host.
-fn kernel_and_storage_snapshot() -> InspectionSnapshot {
+/// Config files and tuned. Two of the table's cases read this one host.
+fn kernel_and_config_snapshot() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.config = Some(ConfigSection {
         withheld: Vec::new(),
@@ -412,17 +359,6 @@ fn kernel_and_storage_snapshot() -> InspectionSnapshot {
     snap.kernel_boot = Some(KernelBootSection {
         tuned_active: TUNED_PROFILE.into(),
         tuned_disposition: Disposition::included(),
-        ..Default::default()
-    });
-    snap.storage = Some(StorageSection {
-        var_directories: vec![VarDirectory {
-            path: APPONE_VAR_DIR.into(),
-            ownership: stat_ownership(APPONE_VAR_MODE, 0, "root"),
-            backing: Some(VarDirBacking::Tmpfiles {
-                conf: APPONE_CONF.into(),
-                line: APPONE_D_LINE.into(),
-            }),
-        }],
         ..Default::default()
     });
     snap
@@ -586,7 +522,7 @@ fn cases() -> Vec<Case> {
             name: "Kernel & Boot mirror of a Config exclusion \
                    (SetInclude(Config(/etc/modprobe.d/driftify.conf), false))",
             endpoint: "/api/snapshot/sections",
-            snapshot: kernel_and_storage_snapshot,
+            snapshot: kernel_and_config_snapshot,
             setup: Vec::new,
             op: || exclude_config(DRIFTIFY_CONF),
             surface: |s| kernel_boot_include(s, DRIFTIFY_CONF),
@@ -621,7 +557,7 @@ fn cases() -> Vec<Case> {
             name: "tuned row and the active_profile line \
                    (SetInclude(TunedSelection, false))",
             endpoint: "/api/snapshot/sections",
-            snapshot: kernel_and_storage_snapshot,
+            snapshot: kernel_and_config_snapshot,
             setup: Vec::new,
             op: || set_include(ItemId::TunedSelection, false),
             surface: |s| kernel_boot_include(s, "tuned_active"),
@@ -650,62 +586,6 @@ fn cases() -> Vec<Case> {
                 assert!(
                     !e.containerfile().contains("active_profile"),
                     "an excluded profile leaves no activation behind"
-                );
-            },
-        },
-        Case {
-            name: "Storage /var advisory and the export's provisioning block \
-                   (SetInclude(Config(/etc/tmpfiles.d/appone.conf), false))",
-            endpoint: "/api/snapshot/sections",
-            snapshot: kernel_and_storage_snapshot,
-            setup: Vec::new,
-            op: || exclude_config(APPONE_CONF),
-            surface: |s| var_dir_has_advisory(s, APPONE_VAR_DIR),
-            export: |e| e.containerfile().contains(VAR_PROVISIONING_COPY),
-            before: false,
-            pin_before: |s, e| {
-                assert_eq!(
-                    var_row(s, "var_directories")["subtitle"],
-                    json!(ALL_BACKED_STATE),
-                    "the carried directory is summarized as backed"
-                );
-                assert_eq!(
-                    var_row(s, APPONE_VAR_DIR)["detail"],
-                    json!("0750 root:root"),
-                    "a carried directory departing from the default mode \
-                     still earns an inventory row, so the advisory check \
-                     above is about the advisory and not about the row"
-                );
-                assert!(
-                    e.has(APPONE_EXPORT_PATH),
-                    "the creator the view calls carried is in the tarball"
-                );
-                assert!(
-                    !e.containerfile().contains(VAR_PROVISIONING_HEADER),
-                    "and the export provisions nothing itself"
-                );
-            },
-            pin_after: |s, e| {
-                let row = var_row(s, APPONE_VAR_DIR);
-                assert_eq!(row["advisory"]["advisory_type"], json!("unbacked_var_dir"));
-                assert_eq!(
-                    row["advisory"]["rationale"],
-                    json!(APPONE_RATIONALE),
-                    "the rationale names the fragment the export dropped"
-                );
-                assert_eq!(
-                    var_row(s, "var_directories")["subtitle"],
-                    json!(ONE_UNBACKED_STATE),
-                    "the summary counts it"
-                );
-                assert!(
-                    !e.has(APPONE_EXPORT_PATH),
-                    "the fragment the rationale names is gone from the tarball"
-                );
-                assert!(
-                    e.containerfile().contains(VAR_PROVISIONING_HEADER),
-                    "so the export takes the directory on itself: {}",
-                    e.containerfile()
                 );
             },
         },
@@ -994,12 +874,12 @@ async fn surfaces(app: &axum::Router) -> (Value, Value, BTreeMap<String, String>
 
 #[tokio::test]
 async fn reset_returns_the_surfaces_of_a_fresh_session() {
-    let live = state(kernel_and_storage_snapshot());
+    let live = state(kernel_and_config_snapshot());
     let live_app = app(live);
 
     // The baseline is read from a second server on the same snapshot, so
     // "equal after reset" is not satisfied by a surface that never moved.
-    let fresh = state(kernel_and_storage_snapshot());
+    let fresh = state(kernel_and_config_snapshot());
     let fresh_app = app(fresh);
     let (base_sections, base_view, base_files) = surfaces(&fresh_app).await;
 
@@ -1050,7 +930,7 @@ fn write_scan_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
 async fn a_resumed_session_serves_the_surfaces_of_its_replayed_timeline() {
     let dir = tempfile::tempdir().unwrap();
     let tarball = dir.path().join("scan.tar.gz");
-    let mut snap = crate::own_base::with_own_base(kernel_and_storage_snapshot());
+    let mut snap = crate::own_base::with_own_base(kernel_and_config_snapshot());
     // `from_tarball` rejects a snapshot with no provenance.
     snap.redaction_state = Some(RedactionState::FullyRedacted {
         redacted_by: "inspectah-test".into(),
@@ -1111,9 +991,9 @@ async fn a_resumed_session_serves_the_surfaces_of_its_replayed_timeline() {
     assert_eq!(view["config_files"], fresh_view["config_files"]);
     assert_eq!(files, fresh_files, "and renders the same export");
     assert!(
-        var_dir_has_advisory(&sections, APPONE_VAR_DIR),
-        "the replayed exclusion reaches the /var advisory, so the equality \
-         above is between two surfaces that both moved"
+        !files.contains_key(APPONE_EXPORT_PATH),
+        "the replayed exclusion reaches the export, so the equality above \
+         is between two exports that both moved"
     );
 }
 

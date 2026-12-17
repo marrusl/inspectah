@@ -1,15 +1,15 @@
 //! The ownership resolver: one [`OwnershipPlan`] per render.
 //!
-//! Every ownership line, account line, tmpfiles `d` line owner, notice
-//! and report row comes from the plan; nothing else reads the snapshot's
-//! `ownership` section or `VarDirectory.ownership` to decide output.
+//! Every ownership line, account line, notice and report row comes from
+//! the plan; nothing else reads the snapshot's `ownership` section to
+//! decide output.
 //!
 //! The plan's input is the render's include set: every staged write
 //! whose kind stages host bytes, every staged quadlet unit, every
 //! included and not withheld
 //! unmanaged item outside `/srv`, every `Directory` record above one of
-//! those, the accounts the included tmpfiles.d fragments name, and the
-//! `/var` directories the export provisions. Each path's owner and group
+//! those, and the accounts the included tmpfiles.d fragments name. Each
+//! path's owner and group
 //! are resolved independently ([`Subject`]); a subject that cannot be
 //! carried falls back to `root` and narrows the mode, and a path whose
 //! ownership the scan did not record fails closed at `0600` or `0700`
@@ -31,8 +31,7 @@ use inspectah_core::types::ownership::{
 };
 use inspectah_core::types::rpm::is_rpm_va_failed_warning;
 use inspectah_core::types::storage::{
-    ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirectory,
-    is_tmpfiles_fragment_in,
+    ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
 };
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -44,9 +43,6 @@ use super::containerfile::{EarlyCopies, early_copies};
 use super::safety::{AccountName, ExportPath, has_line_break_or_control};
 use super::unmanaged::{UnmanagedDestination, unmanaged_base_link};
 use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
-use super::var_dirs::{
-    EffectiveBacking, effective_var_backing, export_install_set, left_out_of_var_provisioning,
-};
 use crate::collect::resolve_link_target;
 use crate::export_warning::ExportWarning;
 
@@ -713,37 +709,6 @@ pub enum Namespace {
     Group,
 }
 
-/// Whether a `/var` line provisions its directory or only proposes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VarLineKind {
-    /// The export provisions the directory: an active `d` line. Its
-    /// accounts are planned, checked and reported like any subject's.
-    Provision,
-    /// The export cannot tell whether the base creates the directory
-    /// (`Unresolved`): a commented `#d` line the operator may uncomment.
-    /// Its subjects resolve by the same rules, but it plans no account,
-    /// no check and no row, because nothing in the build acts on it.
-    Advisory,
-}
-
-/// The owner, group and mode of one `migrated-var.conf` line, for a
-/// `/var` directory the export provisions or proposes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VarLine {
-    /// The directory as the scan recorded it; the renderer proves it.
-    pub path: String,
-    pub kind: VarLineKind,
-    /// The line's mode, special bits included.
-    pub mode: Mode,
-    pub owner: Subject,
-    pub group: Subject,
-    /// The scan could not read the directory: the line's mode, user and
-    /// group apply only when it creates the directory.
-    pub create_only: bool,
-    /// The scan's record the notice quotes.
-    pub host: Ownership,
-}
-
 /// A notice row that is not one planned path's note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoticeRow {
@@ -818,12 +783,6 @@ pub enum NoticeRow {
         path: String,
         namespace: Namespace,
         name: AccountName,
-    },
-    /// A `/var` line subject that falls back.
-    VarFallback {
-        path: String,
-        namespace: Namespace,
-        cause: FallbackCause,
     },
     /// A planned directory a deployed host does not get at the plan's
     /// owner and mode: bootc keeps a directory's metadata from the first
@@ -1078,9 +1037,6 @@ pub struct OwnershipPlan {
     pub(crate) package_accounts: BTreeMap<(Namespace, AccountName), PackageAccount>,
     /// One host's plan or a fleet's.
     pub(crate) scope: SnapshotScope,
-    /// Mode, owner and group for each `migrated-var.conf` line, active
-    /// and advisory.
-    pub var_lines: Vec<VarLine>,
     /// Every carried directory's plan, by image path.
     pub(crate) directories: BTreeMap<Destination, DirectoryPlan>,
     /// The directory commands each planned directory needs, by image path,
@@ -1218,7 +1174,7 @@ struct Decisions {
 impl OwnershipPlan {
     /// Resolve the render's include set into the plan. `uploads` are the
     /// uploads the export proved, which decide what installs from one
-    /// ([`effective_var_backing`]); the scan and the fleet merge pass an
+    /// ([`export_install_set`]); the scan and the fleet merge pass an
     /// empty map.
     pub fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
         let mut resolver = Resolver::new(snap, uploads);
@@ -1236,7 +1192,6 @@ impl OwnershipPlan {
         plan.hand_added = host_accounts.declared;
         plan.undeclared = host_accounts.undeclared;
         plan.package_accounts = host_accounts.packaged;
-        plan.var_lines = resolver.var_lines(snap, uploads);
         (plan.directories, plan.directory_commands) = resolver.directory_plans(snap, &plan.paths);
         plan.files = file_lines(&plan.paths);
 
@@ -1457,14 +1412,6 @@ impl OwnershipPlan {
                 .count()
         };
         let rows = |pick: fn(&NoticeRow) -> bool| self.rows.iter().filter(|r| pick(r)).count();
-        let var_fallbacks: BTreeSet<&str> = self
-            .rows
-            .iter()
-            .filter_map(|r| match r {
-                NoticeRow::VarFallback { path, .. } => Some(path.as_str()),
-                _ => None,
-            })
-            .collect();
         // A tmpfiles.d line naming a missing user and a missing group is
         // two rows and one line, by its fragment and its place there.
         let tmpfiles_fallbacks: BTreeSet<(&str, usize)> = self
@@ -1520,7 +1467,7 @@ impl OwnershipPlan {
 
         let counts = [
             (
-                notes(|n| matches!(n, PathNote::Fallback { .. })) + var_fallbacks.len(),
+                notes(|n| matches!(n, PathNote::Fallback { .. })),
                 "path falling back to root for an owner or group",
                 "paths falling back to root for an owner or group",
             ),
@@ -2880,83 +2827,6 @@ impl<'a> Resolver<'a> {
             },
         }
     }
-
-    /// One line per `/var` directory the export provisions or proposes,
-    /// in `storage.var_directories` order (§ 5.6); the renderer sorts.
-    fn var_lines(&mut self, snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<VarLine> {
-        let Some(storage) = &snap.storage else {
-            return Vec::new();
-        };
-        let mut lines = Vec::new();
-        for (dir, outcome) in storage
-            .var_directories
-            .iter()
-            .zip(effective_var_backing(snap, uploads))
-        {
-            if left_out_of_var_provisioning(&dir.path) {
-                continue;
-            }
-            let kind = match outcome.outcome {
-                EffectiveBacking::Provision { .. } => VarLineKind::Provision,
-                EffectiveBacking::Unresolved { .. } => VarLineKind::Advisory,
-                EffectiveBacking::Carried => continue,
-            };
-            let saved = (kind == VarLineKind::Advisory).then(|| self.checkpoint());
-            let line = self.var_line(dir, kind);
-            match saved {
-                Some(saved) => self.rollback(saved),
-                None => self.var_fallback_rows(&line),
-            }
-            lines.push(line);
-        }
-        lines
-    }
-
-    /// The line's mode and subjects: recorded ownership through the
-    /// resolver and § 5.4's bits, or the create-only fallback.
-    fn var_line(&mut self, dir: &VarDirectory, kind: VarLineKind) -> VarLine {
-        match &dir.ownership {
-            Ownership::Recorded { owner, group, mode } => {
-                let owner = self.resolve(Namespace::User, owner);
-                let group = self.resolve(Namespace::Group, group);
-                let (bits, special, _) = image_bits(PlannedKind::Directory, *mode, &owner, &group);
-                VarLine {
-                    path: dir.path.clone(),
-                    kind,
-                    mode: mode_of(bits | special.bits()),
-                    owner,
-                    group,
-                    create_only: false,
-                    host: dir.ownership.clone(),
-                }
-            }
-            Ownership::Unknown { .. } => VarLine {
-                path: dir.path.clone(),
-                kind,
-                mode: mode_of(UNKNOWN_DIR_MODE),
-                owner: Subject::Fallback(FallbackCause::StatFailed),
-                group: Subject::Fallback(FallbackCause::StatFailed),
-                create_only: true,
-                host: dir.ownership.clone(),
-            },
-        }
-    }
-
-    /// A `VarFallback` row for each subject of `line` that falls back.
-    fn var_fallback_rows(&mut self, line: &VarLine) {
-        for (namespace, subject) in [
-            (Namespace::User, &line.owner),
-            (Namespace::Group, &line.group),
-        ] {
-            if let Subject::Fallback(cause) = subject {
-                self.row(NoticeRow::VarFallback {
-                    path: line.path.clone(),
-                    namespace,
-                    cause: cause.clone(),
-                });
-            }
-        }
-    }
 }
 
 /// Where a directory command runs, which decides whether an account it
@@ -3312,6 +3182,57 @@ fn image_bits(
     (bits, special, notes)
 }
 
+/// The names of the `packages_added` entries the export installs:
+/// the included ones it installs on their own route
+/// ([`installs_on_its_own_route`](super::unit_plan::installs_on_its_own_route)), and the ones a leaf or carried unit
+/// owner it installs pulls in ([`pulled_in_by_included`](super::unit_plan::pulled_in_by_included)) whatever their own
+/// disposition, since dnf installs those with the leaf.
+///
+/// Deliberately wider than the Containerfile's own install loop,
+/// which also applies the leaf filter, `baseline_suppressed`, and
+/// group-member suppression. Each of those three drops a package
+/// that is in the built image anyway — a transitive dependency dnf
+/// pulls in, one the base already has, one its group installs — so
+/// counting them as installed is the correct answer for a check that
+/// asks whether a package's directories or accounts reach the image.
+///
+/// The repo-enabling demotion is the one filter that removes a
+/// package the image will not have, so it is applied here, to the
+/// pulled-in packages as well as the included ones. An included one
+/// that was uploaded installs from the upload, so the demotion does
+/// not remove it.
+///
+/// Keyed by package name, because the ownership plan's directory check
+/// and the users block name an owner by name (`file_ownership`).
+/// `pulled_in_by_included` answers in `name.arch` ids, so an entry joins
+/// by its own `name.arch` and is stored by `name`.
+pub(crate) fn export_install_set<'a>(
+    snap: &'a InspectionSnapshot,
+    rpm: &'a inspectah_core::types::rpm::RpmSection,
+    uploads: &inspectah_core::types::verified_upload::VerifiedUploads,
+) -> std::collections::HashSet<&'a str> {
+    let repos = super::repoless::InstallRepos::of(snap, uploads);
+    let pulled_in = super::unit_plan::pulled_in_by_included(snap, &repos);
+    rpm.packages_added
+        .iter()
+        .filter(|pkg| {
+            // Installed on the route the Containerfile renders it by,
+            // which already applies the repo-enabling demotion and its
+            // upload recovery, or by dnf with the installed leaf that
+            // needs it. A pulled-in repo-enabling package whose serving
+            // repo the export dropped is demoted to a FIXME and never
+            // installed.
+            super::unit_plan::installs_on_its_own_route(rpm, &repos, pkg)
+                || (pulled_in.contains(&format!("{}.{}", pkg.name, pkg.arch))
+                    && !matches!(
+                        super::repo_enabling::repo_enabling_export(rpm, &repos, pkg),
+                        super::repo_enabling::RepoEnablingExport::Lost
+                    ))
+        })
+        .map(|pkg| pkg.name.as_str())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3324,7 +3245,6 @@ mod tests {
         AccountSource, ClampReason, GroupLookup, HostGroup, HostUser, ModeClamp, PathRecord,
         TmpfilesLine, UserLookup,
     };
-    use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
     use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
     use serde_json::json;
 
@@ -5007,178 +4927,10 @@ mod tests {
         );
     }
 
-    /// § 5.6 (plan half): `/var` line fields come from the subjects, and
-    /// an `Unknown` directory gets a create-only fallback line.
-    #[test]
-    fn var_lines_from_subjects() {
-        let mut host = Host::new()
-            .system_user("appsvc", 985, named("appsvc", 985))
-            .system_group("appsvc", 985)
-            .host_user(
-                "jdoe",
-                1_234_567,
-                named("jdoe", 1_234_567),
-                AccountSource::Directory,
-            )
-            .host_group("jdoe", 1_234_567, AccountSource::Directory);
-        host.snap.storage = Some(StorageSection {
-            var_directories: vec![
-                VarDirectory {
-                    path: "/var/lib/app".into(),
-                    backing: None,
-                    ownership: recorded(named("appsvc", 985), named("appsvc", 985), 0o750),
-                },
-                VarDirectory {
-                    path: "/var/lib/dirsvc".into(),
-                    backing: None,
-                    ownership: recorded(named("jdoe", 1_234_567), named("jdoe", 1_234_567), 0o750),
-                },
-                VarDirectory {
-                    path: "/var/lib/unread".into(),
-                    backing: None,
-                    ownership: unknown(),
-                },
-            ],
-            ..Default::default()
-        });
-        let plan = host.plan();
-        let fields: Vec<(&str, String, String, String, bool)> = plan
-            .var_lines
-            .iter()
-            .map(|l| {
-                (
-                    l.path.as_str(),
-                    l.mode.to_string(),
-                    l.owner.tmpfiles_field(),
-                    l.group.tmpfiles_field(),
-                    l.create_only,
-                )
-            })
-            .collect();
-        assert_eq!(
-            fields,
-            vec![
-                (
-                    "/var/lib/app",
-                    "0750".into(),
-                    "appsvc".into(),
-                    "appsvc".into(),
-                    false
-                ),
-                (
-                    "/var/lib/dirsvc",
-                    "0750".into(),
-                    "1234567".into(),
-                    "1234567".into(),
-                    false
-                ),
-                (
-                    "/var/lib/unread",
-                    "0700".into(),
-                    "root".into(),
-                    "root".into(),
-                    true
-                ),
-            ]
-        );
-        assert!(declared(&plan).contains(&(Namespace::Group, "appsvc", Some(985))));
-        assert!(plan.rows.contains(&NoticeRow::VarFallback {
-            path: "/var/lib/unread".into(),
-            namespace: Namespace::User,
-            cause: FallbackCause::StatFailed,
-        }));
-    }
-
-    /// § 5.6: an `Unresolved` directory gets an advisory line whose
-    /// subjects resolve by the same rules, but it declares no account and
-    /// plans no id check and no row.
-    #[test]
-    fn advisory_var_lines_plan_nothing() {
-        let mut host = Host::new()
-            .system_user("appsvc", 985, named("appsvc", 985))
-            .system_group("appsvc", 985)
-            .host_user(
-                "jdoe",
-                1_234_567,
-                named("jdoe", 1_234_567),
-                AccountSource::Directory,
-            )
-            .host_group("jdoe", 1_234_567, AccountSource::Directory);
-        let unresolved = |path: &str, ownership: Ownership| VarDirectory {
-            path: path.into(),
-            backing: Some(VarDirBacking::RpmOwned {
-                package: "vendor-dirs".into(),
-            }),
-            ownership,
-        };
-        host.snap.storage = Some(StorageSection {
-            var_directories: vec![
-                unresolved(
-                    "/var/lib/app",
-                    recorded(named("appsvc", 985), named("appsvc", 985), 0o750),
-                ),
-                unresolved(
-                    "/var/lib/dirsvc",
-                    recorded(named("jdoe", 1_234_567), named("jdoe", 1_234_567), 0o750),
-                ),
-                unresolved("/var/lib/unread", unknown()),
-            ],
-            ..Default::default()
-        });
-        let plan = host.plan();
-        let fields: Vec<(&str, VarLineKind, String, String, String, bool)> = plan
-            .var_lines
-            .iter()
-            .map(|l| {
-                (
-                    l.path.as_str(),
-                    l.kind,
-                    l.mode.to_string(),
-                    l.owner.tmpfiles_field(),
-                    l.group.tmpfiles_field(),
-                    l.create_only,
-                )
-            })
-            .collect();
-        let advisory = VarLineKind::Advisory;
-        assert_eq!(
-            fields,
-            vec![
-                (
-                    "/var/lib/app",
-                    advisory,
-                    "0750".into(),
-                    "appsvc".into(),
-                    "appsvc".into(),
-                    false
-                ),
-                (
-                    "/var/lib/dirsvc",
-                    advisory,
-                    "0750".into(),
-                    "1234567".into(),
-                    "1234567".into(),
-                    false
-                ),
-                (
-                    "/var/lib/unread",
-                    advisory,
-                    "0700".into(),
-                    "root".into(),
-                    "root".into(),
-                    true
-                ),
-            ]
-        );
-        assert!(declared(&plan).is_empty(), "{:?}", plan.accounts());
-        assert!(checked(&plan).is_empty(), "{:?}", checked(&plan));
-        assert!(plan.rows.is_empty(), "{:?}", plan.rows);
-    }
-
     /// The export notice counts each kind of fact once per path or row,
     /// in § 5.8's order, says nothing for a plan with nothing to report,
-    /// and counts each entity once: a `/var` directory with two fallback
-    /// subjects, a tmpfiles.d line naming a missing user and group, and a
+    /// and counts each entity once: a path with two fallback notes, a
+    /// tmpfiles.d line naming a missing user and group, and a
     /// directory account a path and a line both name.
     #[test]
     fn export_notice_counts_the_plan() {
@@ -5207,11 +4959,6 @@ mod tests {
             name: name(n),
             cause: FallbackCause::NotRecorded,
         };
-        let var_fallback = |namespace| NoticeRow::VarFallback {
-            path: "/var/lib/app".into(),
-            namespace,
-            cause: FallbackCause::StatFailed,
-        };
         let plan = OwnershipPlan {
             paths: vec![
                 path("/etc/a.conf", vec![fallback.clone(), fallback]),
@@ -5230,8 +4977,6 @@ mod tests {
                 })
                 .collect(),
             rows: vec![
-                var_fallback(Namespace::User),
-                var_fallback(Namespace::Group),
                 NoticeRow::Uncreatable {
                     name: name("svc"),
                     why: Uncreatable::PrimaryGroupUnnamed,
@@ -5261,7 +5006,7 @@ mod tests {
         );
         assert_eq!(
             notice.text(),
-            "Carried file ownership: 2 paths falling back to root for an owner or group; \
+            "Carried file ownership: 1 path falling back to root for an owner or group; \
              1 tmpfiles.d line naming an account that falls back to root; \
              2 accounts declared in sysusers/ because nothing creates them; \
              1 directory account placed by number; \
