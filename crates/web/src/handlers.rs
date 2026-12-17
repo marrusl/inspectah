@@ -1431,12 +1431,11 @@ mod tests {
 
         // Build snapshot with packages from multiple repos including epel
         let mut snap = empty_snapshot();
-        // A baseline (even empty) is required so these packages normalize to
-        // the Site bucket, defaulting to included (no `leaf_packages` means
-        // every Site package defaults to leaf), rather than Investigate ->
-        // excluded with no baseline at all -- otherwise the exclude op below
-        // is already a no-op under the § 3.2 member-based rule and never
-        // exercises the op endpoint this test is for.
+        // Against the empty base these packages normalize to the Site
+        // bucket, defaulting to included (no `leaf_packages` means every
+        // Site package defaults to leaf), so the exclude op below changes
+        // something under the § 3.2 member-based rule and exercises the op
+        // endpoint this test is for.
         snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
             packages: Default::default(),

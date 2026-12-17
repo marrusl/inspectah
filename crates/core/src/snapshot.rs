@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 40;
+pub const SCHEMA_VERSION: u32 = 41;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -289,7 +289,12 @@ impl InspectionSnapshot {
     /// section and the fleet ownership record are gone, with its advisory
     /// type. A schema-39 payload would still deserialize, but the bump
     /// keeps the rule that a type change is a new schema.
-    const MIN_SCHEMA: u32 = 40;
+    ///
+    /// Schema 41 drops the RPM section's own copies of the base,
+    /// `rpm.baseline_package_names` and `rpm.base_image`: readers take the
+    /// snapshot's `baseline` and `target_image`. A schema-40 payload would
+    /// still deserialize, but the bump keeps the same rule.
+    const MIN_SCHEMA: u32 = 41;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -581,7 +586,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 40, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 41, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

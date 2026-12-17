@@ -873,9 +873,7 @@ mod tests {
             duplicate_packages: _,         // package names
             ostree_overrides: _,           // package names and NEVRAs
             ostree_removals: _,            // package names
-            base_image: _,                 // an image reference
             baseline_suppressed: _,        // package names
-            baseline_package_names: _,     // package names
             leaf_authority_hosts: _,       // a count
             leaf_total_hosts: _,           // a count
             file_ownership: _,             // package names and paths

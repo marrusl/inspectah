@@ -402,9 +402,9 @@ pub struct RepoFile {
     /// The positive evidence the route-loss decision needs before it calls
     /// a section the base image's to supply: an empty `rpm_va` alone also
     /// follows a failed `rpm -Va`, which verified nothing. The file is
-    /// still carried as collected. `None` without a baseline, when
-    /// `rpm -Va` failed or did not run, for a modified or unowned file, for
-    /// a key, and in snapshots collected before the field existed.
+    /// still carried as collected. `None` when `rpm -Va` failed or did not
+    /// run, for a modified or unowned file, for a key, and in snapshots
+    /// collected before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_base_owner: Option<String>,
     /// For a repo file: the sections, by exact spelling, whose definition
@@ -704,10 +704,8 @@ pub struct RpmSection {
     pub ostree_overrides: Vec<OstreePackageOverride>,
     #[serde(default)]
     pub ostree_removals: Vec<String>,
-    pub base_image: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_suppressed: Option<Vec<String>>,
-    pub baseline_package_names: Option<Vec<String>>,
     /// Number of hosts with authoritative leaf classification data.
     /// Only meaningful for aggregated snapshots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -848,7 +846,6 @@ mod tests {
                 direction: VersionChangeDirection::Upgrade,
                 ..Default::default()
             }],
-            base_image: Some("registry.redhat.io/rhel9/rhel-bootc:9.4".into()),
             ..Default::default()
         };
         let json = serde_json::to_string_pretty(&section).unwrap();

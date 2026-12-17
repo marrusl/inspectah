@@ -383,17 +383,16 @@ pub enum BuildDnf {
 }
 
 impl BuildDnf {
-    /// The dnf of the base image the export builds on, from the source
-    /// host's distro: the evidence base-image resolution maps from
-    /// (`resolve_from_os_release`). A RHEL or CentOS host gets that
-    /// distro's bootc image, whose dnf is dnf 4; a Fedora host is
+    /// The dnf of the base image the export builds on, from the base's
+    /// own `/etc/os-release` (`snapshot.baseline.release`). A RHEL or
+    /// CentOS bootc base runs dnf 4; a Fedora base is
     /// [`crate::baseline::FEDORA_BOOTC_MIN`] (41) or later, since the scan
     /// refuses older ones, and Fedora's dnf is dnf 5 from 41 on. Any other
-    /// distro, or none recorded, is [`BuildDnf::Unknown`].
-    pub fn for_host(os: Option<&crate::types::os::OsRelease>) -> BuildDnf {
-        match os.map(|os| os.id.as_str()) {
-            Some("rhel" | "centos") => BuildDnf::Dnf4,
-            Some("fedora") => BuildDnf::Dnf5,
+    /// distro is [`BuildDnf::Unknown`].
+    pub fn for_base(base: &crate::types::os::OsRelease) -> BuildDnf {
+        match base.id.as_str() {
+            "rhel" | "centos" => BuildDnf::Dnf4,
+            "fedora" => BuildDnf::Dnf5,
             _ => BuildDnf::Unknown,
         }
     }
@@ -1409,22 +1408,17 @@ enabled=1
     #[test]
     fn signature_checks_follow_the_build_dnfs_options() {
         use crate::types::os::OsRelease;
-        let host = |id: &str, version: &str| OsRelease {
+        let base = |id: &str, version: &str| OsRelease {
             id: id.into(),
             version_id: version.into(),
             ..Default::default()
         };
         let distros = [
-            ("RHEL 9", Some(host("rhel", "9.6")), BuildDnf::Dnf4),
-            ("RHEL 10", Some(host("rhel", "10.0")), BuildDnf::Dnf4),
-            (
-                "CentOS Stream 10",
-                Some(host("centos", "10")),
-                BuildDnf::Dnf4,
-            ),
-            ("Fedora", Some(host("fedora", "43")), BuildDnf::Dnf5),
-            ("unknown distro", Some(host("arch", "")), BuildDnf::Unknown),
-            ("no os-release", None, BuildDnf::Unknown),
+            ("RHEL 9", base("rhel", "9.6"), BuildDnf::Dnf4),
+            ("RHEL 10", base("rhel", "10.0"), BuildDnf::Dnf4),
+            ("CentOS Stream 10", base("centos", "10"), BuildDnf::Dnf4),
+            ("Fedora", base("fedora", "43"), BuildDnf::Dnf5),
+            ("unknown distro", base("arch", ""), BuildDnf::Unknown),
         ];
         let values = [None, Some(false), Some(true)];
         let line = |key: &str, v: Option<bool>| match v {
@@ -1432,7 +1426,7 @@ enabled=1
             Some(on) => format!("{key}={}\n", if on { "1" } else { "0" }),
         };
         for (what, os, dnf) in &distros {
-            assert_eq!(BuildDnf::for_host(os.as_ref()), *dnf, "{what}");
+            assert_eq!(BuildDnf::for_base(os), *dnf, "{what}");
             for gpg in values {
                 for pkg in values {
                     for repo in values {

@@ -1908,7 +1908,7 @@ fn t5_a_missing_key_costs_a_route_only_when_dnf_checks_signatures() {
 }
 
 /// Which signature options decide a key's need depends on the build's
-/// dnf, which follows the source host's distro: RHEL 9 and RHEL 10 build
+/// dnf, which follows the base's distro: RHEL 9 and RHEL 10 build
 /// with dnf 4, which reads `gpgcheck` and has no `pkg_gpgcheck`; Fedora
 /// builds with dnf 5, which reads `pkg_gpgcheck` and takes `gpgcheck` as
 /// its alias, the later assignment winning. Over the contrasting

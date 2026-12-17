@@ -1247,7 +1247,6 @@ mod tests {
             })],
             ..Default::default()
         });
-        // Image delivery is refused without a baseline.
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: Default::default(),

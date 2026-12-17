@@ -158,7 +158,7 @@ fn collect_rpm_names(snap: &InspectionSnapshot) -> Vec<String> {
     rpm.packages_added
         .iter()
         .map(|p| p.name.clone())
-        .chain(rpm.baseline_package_names.iter().flatten().cloned())
+        .chain(snap.baseline.package_names().into_iter().map(str::to_owned))
         .collect()
 }
 
@@ -1782,10 +1782,7 @@ mod tests {
             )],
             &["python3-pip"],
         );
-        snap.rpm
-            .as_mut()
-            .expect("test_snap sets rpm")
-            .baseline_package_names = Some(vec!["python3".into(), "bash".into()]);
+        snap.baseline.packages = inspectah_core::test_support::base_packages(["python3", "bash"]);
         let output = language_package_lines(&snap).join("\n");
 
         assert!(

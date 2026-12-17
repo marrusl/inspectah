@@ -3095,7 +3095,7 @@ impl<'a> Presence<'a> {
                 .collect::<std::collections::HashSet<String>>()
         };
         let mut possible = names(&installs.possible);
-        possible.extend(rpm.baseline_package_names.iter().flatten().cloned());
+        possible.extend(snap.baseline.package_names().into_iter().map(str::to_owned));
         Self {
             rpm,
             possible,

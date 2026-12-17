@@ -88,8 +88,7 @@ pub fn image_mode(snap: &InspectionSnapshot) -> ImageMode {
 /// What the base's `/etc/selinux/config` sets, as the mode lines read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BaseConfigured {
-    /// A `SELINUX=` line naming this mode. With no baseline the base is
-    /// taken to be enforcing (§ 7.1).
+    /// A `SELINUX=` line naming this mode.
     Mode(SelinuxMode),
     /// A baseline whose config names no mode.
     NotSet,

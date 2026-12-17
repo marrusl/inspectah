@@ -567,20 +567,6 @@ impl Inspector for RpmInspector {
             );
         }
 
-        // 7. Build baseline_package_names for downstream consumers
-        let baseline_package_names = Some({
-            let mut names: Vec<String> = ctx
-                .baseline_data
-                .packages
-                .values()
-                .map(|pkg| pkg.name.clone())
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            names.sort();
-            names
-        });
-
         // 8. Collect installed dnf groups from the metadata step 4a
         //    refreshed (`dnf_metadata`).
         let (mut installed_groups, group_warnings) = collect_installed_groups(exec, refresh);
@@ -650,7 +636,6 @@ impl Inspector for RpmInspector {
             module_streams: supp.module_streams,
             version_locks: supp.version_locks,
             file_ownership,
-            baseline_package_names,
             leaf_packages: leaf_classification.leaf_packages,
             auto_packages: leaf_classification.auto_packages,
             leaf_dep_tree: leaf_classification.leaf_dep_tree,
@@ -1959,7 +1944,7 @@ mod tests {
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         if let SectionData::Rpm(rpm) = &output.section {
-            // gpg-pubkey filtered, 4 real packages remain — all Added (no baseline)
+            // gpg-pubkey filtered, 4 real packages remain, all Added (empty base)
             assert_eq!(rpm.packages_added.len(), 4);
             assert!(rpm.base_image_only.is_empty());
 
@@ -2259,15 +2244,6 @@ mod tests {
         } else {
             panic!("expected SectionData::Rpm");
         }
-
-        // Should NOT have the no-baseline warning
-        assert!(
-            !output
-                .warnings
-                .iter()
-                .any(|w| w.message.contains("no baseline")),
-            "should not warn about no baseline when baseline is provided"
-        );
     }
 
     /// Regression test for the baseline filter bug (commit e324d65).
@@ -3289,7 +3265,7 @@ mod tests {
             make_test_entry("glibc", "x86_64"),
         ];
 
-        // No baseline provided — auto includes all non-leaf added packages
+        // An empty base: auto includes all non-leaf added packages
         let classification = classify_leaf_auto(
             &exec,
             LocalDnf::default(),
@@ -3362,83 +3338,6 @@ mod tests {
         assert_eq!(
             classification.leaf_dep_tree,
             serde_json::json!({"vim.x86_64": ["ncurses.x86_64"]})
-        );
-    }
-
-    #[test]
-    fn test_baseline_package_names_use_plain_rpm_names() {
-        use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
-
-        // Build baseline with canonical name.arch keys but plain names in entries
-        let mut baseline_packages = HashMap::new();
-        baseline_packages.insert(
-            "firewalld.x86_64".into(),
-            BaselinePackageEntry {
-                name: "firewalld".into(),
-                epoch: Some("0".into()),
-                version: "1.3.4".into(),
-                release: "1.el9".into(),
-                arch: "x86_64".into(),
-            },
-        );
-        baseline_packages.insert(
-            "systemd.x86_64".into(),
-            BaselinePackageEntry {
-                name: "systemd".into(),
-                epoch: Some("0".into()),
-                version: "252.32".into(),
-                release: "1.el9".into(),
-                arch: "x86_64".into(),
-            },
-        );
-
-        let baseline_data = BaselineData {
-            image_digest: "sha256:test".into(),
-            packages: baseline_packages,
-            extracted_at: "2026-05-19T00:00:00Z".into(),
-            release: Default::default(),
-            accounts: Default::default(),
-            paths: Default::default(),
-            installs_weak_deps: true,
-            locale: Default::default(),
-            selinux: Default::default(),
-        };
-
-        let exec = build_rpm_mock_executor();
-        let source = SourceSystem::PackageBased {
-            os_release: test_os_release(),
-        };
-        let ctx = InspectionContext {
-            source_system: &source,
-            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-            rpm_state: None,
-            baseline_data: &baseline_data,
-            accounts: &inspectah_core::accounts::HostAccounts::empty(),
-            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
-        };
-
-        let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
-        let SectionData::Rpm(rpm) = &output.section else {
-            panic!("expected SectionData::Rpm");
-        };
-
-        // baseline_package_names should contain plain package names, not name.arch
-        let baseline_names = rpm
-            .baseline_package_names
-            .as_ref()
-            .expect("baseline_package_names should be Some");
-
-        assert!(
-            baseline_names.contains(&"firewalld".to_string()),
-            "baseline_package_names should contain plain name 'firewalld'"
-        );
-        assert!(
-            baseline_names.contains(&"systemd".to_string()),
-            "baseline_package_names should contain plain name 'systemd'"
-        );
-        assert!(
-            !baseline_names.iter().any(|name| name.contains('.')),
-            "baseline_package_names should not contain any names with arch suffix (name.arch)"
         );
     }
 
@@ -4519,7 +4418,7 @@ S\t(shared-lib and desktop)
 
     #[test]
     fn classify_leaf_auto_does_not_spread_a_langpack_through_glibc() {
-        // With no baseline, glibc is an added package. glibc-langpack-en's
+        // With an empty base, glibc is an added package. glibc-langpack-en's
         // Supplements needs glibc and a langpack together, so tree, which
         // needs only glibc, does not install it; langpacks-en does.
         let exec = dep_graph_executor(
@@ -5783,8 +5682,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
     /// than the host still ships it: a RHEL 9 host scanned against a RHEL
     /// 10 base is the case the rule exists for. A key owned only by a
     /// package the base lacks (EPEL's), a modified one, and an unowned one
-    /// are carried, and so is every key when there is no baseline or
-    /// `rpm -Va` failed.
+    /// are carried, and so is every key when `rpm -Va` failed.
     #[test]
     fn a_key_the_base_image_ships_unmodified_is_left_out() {
         const OWNED: &str = "@@bash\n/usr/bin/bash\n\

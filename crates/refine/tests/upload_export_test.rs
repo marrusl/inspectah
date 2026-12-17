@@ -2074,6 +2074,7 @@ fn repoless_leaf_with_a_dependency() -> InspectionSnapshot {
         UnitSubject,
     };
     let mut snap = repoless_snapshot();
+    snap.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
     let rpm = snap.rpm.as_mut().unwrap();
     rpm.packages_added.push(PackageEntry {
         name: DEP.into(),
@@ -2087,7 +2088,6 @@ fn repoless_leaf_with_a_dependency() -> InspectionSnapshot {
     rpm.leaf_packages = Some(vec![CANONICAL.into()]);
     rpm.auto_packages = Some(vec![format!("{DEP}.noarch")]);
     rpm.leaf_dep_tree = serde_json::json!({ CANONICAL: [format!("{DEP}.noarch")] });
-    rpm.baseline_package_names = Some(vec!["bash".into()]);
     let name: inspectah_core::types::units::UnitName = DEP_UNIT.to_owned().try_into().unwrap();
     let fragment = UnitFragment::Vendor {
         file: name.clone(),

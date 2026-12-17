@@ -76,7 +76,6 @@ pub fn make_snap_with_repos() -> InspectionSnapshot {
                 ..Default::default()
             },
         ],
-        baseline_package_names: Some(vec![]),
         ..Default::default()
     });
     snap

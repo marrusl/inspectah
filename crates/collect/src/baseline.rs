@@ -338,7 +338,8 @@ pub fn extract_baseline(
     let packages = parse_nevra_output(&exec_result.stdout);
 
     // 5. Base facts, in the same container. Any failed read fails the
-    //    extraction, so a snapshot has every base fact or no baseline.
+    //    extraction, and the scan with it, so a snapshot has every base
+    //    fact.
     let exec_in_container = |command: &[&str]| -> ExecResult {
         let mut args = vec!["podman", "exec", ctr_name.as_str()];
         args.extend_from_slice(command);

@@ -88,8 +88,8 @@ pub struct BaselinePackageEntry {
 /// What the scan read from the base image's container.
 ///
 /// Every field is read in the same container run as `packages`; a failed
-/// read fails the whole extraction, so a snapshot has all of these or no
-/// `baseline`. The base facts are required on the wire for the same
+/// read fails the whole extraction, and the scan with it, so a snapshot
+/// has all of these. The base facts are required on the wire for the same
 /// reason. Does NOT store the image ref — that lives in
 /// `TargetImageIdentity`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,6 +127,14 @@ impl BaselineData {
     /// the release: `"RHEL 10"` for RHEL 10.2.
     pub fn release_major_label(&self) -> String {
         self.release.release_major_label()
+    }
+
+    /// The bare `%{NAME}` of every package the base ships, once each.
+    pub fn package_names(&self) -> BTreeSet<&str> {
+        self.packages
+            .values()
+            .map(|pkg| pkg.name.as_str())
+            .collect()
     }
 }
 
@@ -768,6 +776,19 @@ pub fn normalize_image_ref(raw: &str) -> Result<NormalizedImageRef, Normalizatio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_names_are_plain_names_once_each() {
+        let mut base = crate::test_support::test_base();
+        base.packages = crate::test_support::base_packages(["firewalld", "systemd"]);
+        let mut i686 = base.packages["systemd.x86_64"].clone();
+        i686.arch = "i686".into();
+        base.packages.insert("systemd.i686".into(), i686);
+        assert_eq!(
+            base.package_names(),
+            BTreeSet::from(["firewalld", "systemd"])
+        );
+    }
 
     #[test]
     fn release_label_names_rhel_short_and_others_by_name() {

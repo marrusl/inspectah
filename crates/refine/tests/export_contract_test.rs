@@ -743,7 +743,6 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
             optional_installed: vec![],
             membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
         }]),
-        baseline_package_names: Some(vec![]),
         ..Default::default()
     });
     snap.redaction_state = Some(RedactionState::FullyRedacted {

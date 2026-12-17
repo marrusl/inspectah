@@ -3891,13 +3891,13 @@ mod tests {
         let mut snap = snapshot_with_packages(&["epel-release", "openh264"]);
         make_epel_repo_enabling(&mut snap, "epel-release");
         repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = Disposition::excluded();
+        snap.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
         {
             let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
             rpm.repo_files
                 .push(repo_file(DISABLED_REPO_PATH, DISABLED_REPO_CONTENT, true));
             rpm.packages_added[0].uploaded = uploaded;
             rpm.packages_added[1].disposition = Disposition::excluded();
-            rpm.baseline_package_names = Some(vec!["bash".into()]);
             rpm.leaf_packages = Some(vec!["epel-release.x86_64".into()]);
             rpm.auto_packages = Some(vec!["openh264.x86_64".into()]);
             rpm.leaf_dep_tree = serde_json::json!({ "epel-release.x86_64": ["openh264.x86_64"] });
@@ -3988,6 +3988,7 @@ mod tests {
     /// unit.
     fn repoless_uploaded_leaf() -> InspectionSnapshot {
         let mut snap = snapshot_with_packages(&["vendor-tool", "libvendor"]);
+        snap.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
         let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
         {
             let tool = &mut rpm.packages_added[0];
@@ -4000,7 +4001,6 @@ mod tests {
             tool.cache_path = Some("/staging/vendor-tool-1.0-1.el9.x86_64.rpm".into());
         }
         rpm.packages_added[1].disposition = Disposition::excluded();
-        rpm.baseline_package_names = Some(vec!["bash".into()]);
         rpm.leaf_packages = Some(vec!["vendor-tool.x86_64".into()]);
         rpm.auto_packages = Some(vec!["libvendor.x86_64".into()]);
         rpm.leaf_dep_tree = serde_json::json!({ "vendor-tool.x86_64": ["libvendor.x86_64"] });
@@ -6746,8 +6746,9 @@ mod tests {
     fn test_containerfile_services_use_implied_action() {
         use inspectah_core::types::units::{PresetDefault, UnitState, UnitStateChange};
         let mut snap = InspectionSnapshot::new();
+        snap.baseline.packages =
+            inspectah_core::test_support::base_packages(["httpd", "cups", "avahi"]);
         snap.rpm = Some(RpmSection {
-            baseline_package_names: Some(vec!["httpd".into(), "cups".into(), "avahi".into()]),
             packages_added: vec![],
             ..Default::default()
         });

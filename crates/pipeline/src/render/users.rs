@@ -2183,7 +2183,7 @@ mod tests {
         let lines = render_containerfile_users(&snap, &Default::default());
         let output = lines.join("\n");
 
-        // With no baseline the base holds none of the groups the user
+        // The empty base holds none of the groups the user
         // names, so each gets a `groupadd` with the host's gid.
         for (group, gid) in [("alice", 1001), ("wheel", 10), ("docker", 1010)] {
             let line = format!("RUN groupadd -g {gid} {group}");

@@ -1815,7 +1815,7 @@ fn record_anaconda_hosts(merged: &mut [PackageEntry], sections: &[Option<RpmSect
 /// Merge RPM sections from multiple hosts.
 ///
 /// `baseline_host_idx` identifies which sorted host's baseline-bearing fields
-/// to use (e.g. `baseline_package_names`, `base_image`).
+/// to use (e.g. `baseline_module_streams`, `baseline_suppressed`).
 ///
 /// Returns `(merged_section, repo_conflicts)` where `repo_conflicts` maps
 /// `name.arch` identity keys to the distinct repos with host counts, only
@@ -2047,10 +2047,8 @@ pub fn merge_rpm_sections(
     // This ensures RPM section baseline data is consistent with the top-level
     // baseline selection in the orchestrator.
     let idx = baseline_host_idx;
-    let (baseline_package_names, baseline_module_streams, base_image, baseline_suppressed) = (
-        baseline_host_option(&sections, idx, |s| &s.baseline_package_names),
+    let (baseline_module_streams, baseline_suppressed) = (
         baseline_host_option(&sections, idx, |s| &s.baseline_module_streams),
-        baseline_host_option(&sections, idx, |s| &s.base_image),
         baseline_host_option(&sections, idx, |s| &s.baseline_suppressed),
     );
     // file_ownership: one entry per package name, holding every path any
@@ -2248,8 +2246,6 @@ pub fn merge_rpm_sections(
             duplicate_packages,
             ostree_overrides,
             ostree_removals,
-            base_image,
-            baseline_package_names,
             leaf_authority_hosts,
             leaf_total_hosts,
             baseline_suppressed,

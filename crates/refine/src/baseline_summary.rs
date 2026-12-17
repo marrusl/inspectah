@@ -110,8 +110,8 @@ mod tests {
             locale: Default::default(),
             selinux: Default::default(),
         };
+        snap.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
         snap.rpm = Some(RpmSection {
-            baseline_package_names: Some(vec!["bash".into()]),
             packages_added: vec![
                 PackageEntry {
                     name: "bash".into(),

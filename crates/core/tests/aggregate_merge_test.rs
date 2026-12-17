@@ -1141,7 +1141,6 @@ fn test_merge_rpm_sections_version_changes_dedup() {
 #[test]
 fn test_merge_rpm_sections_passthrough_scalars() {
     let s1 = RpmSection {
-        base_image: Some("registry.example.com/image:latest".into()),
         packages_added: vec![PackageEntry {
             name: "httpd".into(),
             arch: "x86_64".into(),
@@ -1160,10 +1159,6 @@ fn test_merge_rpm_sections_passthrough_scalars() {
     )
     .unwrap();
 
-    assert_eq!(
-        result.base_image,
-        Some("registry.example.com/image:latest".into())
-    );
     assert_eq!(result.leaf_packages, Some(vec!["httpd.x86_64".into()]));
 }
 
@@ -3203,23 +3198,14 @@ fn test_merge_rpm_sections_baseline_from_winning_host_not_first() {
     // host-a (index 0) has a DIFFERENT target_image than host-b/host-c.
     // The winning baseline should come from host-b (index 1), not host-a.
     let s_a = RpmSection {
-        base_image: Some("quay.io/rhel:9.3".into()),
-        baseline_package_names: Some(vec!["old-pkg".into()]),
-
         baseline_suppressed: Some(vec!["not-suppressed-a".into()]),
         ..Default::default()
     };
     let s_b = RpmSection {
-        base_image: Some("quay.io/rhel:9.4".into()),
-        baseline_package_names: Some(vec!["correct-pkg".into()]),
-
         baseline_suppressed: Some(vec!["suppressed-b".into()]),
         ..Default::default()
     };
     let s_c = RpmSection {
-        base_image: Some("quay.io/rhel:9.4".into()),
-        baseline_package_names: Some(vec!["correct-pkg".into()]),
-
         baseline_suppressed: Some(vec!["suppressed-b".into()]),
         ..Default::default()
     };
@@ -3236,11 +3222,6 @@ fn test_merge_rpm_sections_baseline_from_winning_host_not_first() {
     .unwrap();
 
     // RPM section must use host-b's baseline data, not host-a's
-    assert_eq!(result.base_image, Some("quay.io/rhel:9.4".into()));
-    assert_eq!(
-        result.baseline_package_names,
-        Some(vec!["correct-pkg".into()])
-    );
     assert_eq!(
         result.baseline_suppressed,
         Some(vec!["suppressed-b".into()])
@@ -6706,11 +6687,7 @@ mod one_baseline_input {
             image_ref: target.into(),
             strategy: ResolutionStrategy::OsRelease,
         };
-        snapshot.rpm = Some(RpmSection {
-            base_image: Some(target.into()),
-            baseline_package_names: Some(vec![format!("pkg-{digest}")]),
-            ..Default::default()
-        });
+        snapshot.rpm = Some(RpmSection::default());
         snapshot.baseline = BaselineData {
             image_digest: digest.into(),
             packages: Default::default(),
@@ -6747,12 +6724,6 @@ mod one_baseline_input {
             Some(&rows.baseline).map(|b| b.image_digest.as_str()),
             Some("sha256:new")
         );
-        assert_eq!(
-            rows.rpm
-                .as_ref()
-                .and_then(|r| r.baseline_package_names.clone()),
-            Some(vec!["pkg-sha256:new".to_string()])
-        );
     }
 
     #[test]
@@ -6775,12 +6746,6 @@ mod one_baseline_input {
         assert_eq!(
             Some(&rows.baseline).map(|b| b.image_digest.as_str()),
             Some("sha256:mid")
-        );
-        assert_eq!(
-            rows.rpm
-                .as_ref()
-                .and_then(|r| r.baseline_package_names.clone()),
-            Some(vec!["pkg-sha256:mid".to_string()])
         );
     }
 

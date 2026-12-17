@@ -4074,8 +4074,8 @@ fn an_unrecorded_row_follows_the_package_that_owns_its_file() {
     assert_eq!(row.current_state(), Enabled);
     assert_eq!(fragment(row), owner);
     assert_eq!(row.disposition, Disposition::included(), "base image owner");
-    // These hosts have no base image list, so dnf may or may not install
-    // the owner: the enable is planned, plain (decision 9).
+    // These hosts record no dependency closures, so dnf may or may not
+    // install the owner: the enable is planned, plain (decision 9).
     let lines = unit_lines(&fleet);
     assert!(
         lines.contains(&"RUN systemctl enable -- app.service".to_owned()),

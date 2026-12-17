@@ -1990,7 +1990,7 @@ mod tests {
 
         let result = project_ref_kernel_boot(&snap);
 
-        // No baseline says the base already has it, so the image gets it.
+        // The empty base does not have it, so the image gets it.
         assert_eq!(
             result.locale,
             Some(RefLocale::Export(LocaleOutcome::Write {

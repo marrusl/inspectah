@@ -423,8 +423,7 @@ fn baseline_without_selinux_refused() {
 }
 
 /// A baseline with every base fact loads and round-trips; one
-/// lacking any of them is refused, so a snapshot has every base fact or
-/// no baseline.
+/// lacking any of them is refused, so a snapshot has every base fact.
 #[test]
 fn baseline_without_a_base_fact_refused() {
     let full = current_baseline();
@@ -1305,10 +1304,8 @@ const PACKAGE_ENTRY_KEYS: &[&str] = &[
 /// The serialized keys of a fully populated `RpmSection`.
 const RPM_SECTION_KEYS: &[&str] = &[
     "auto_packages",
-    "base_image",
     "base_image_only",
     "baseline_module_streams",
-    "baseline_package_names",
     "baseline_suppressed",
     "dep_alternatives",
     "dep_closures",
@@ -1361,15 +1358,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 40 and the key sets of the package
+/// The snapshot format guard: schema 41 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_40_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 40);
+fn schema_41_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 41);
 
     let package = PackageEntry {
         acknowledged: true,

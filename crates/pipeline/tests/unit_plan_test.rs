@@ -125,8 +125,8 @@ fn test_is_package_installable_matches_manual_follow_up_contract() {
 #[test]
 fn test_service_render_plan_omits_proven_absent_service() {
     let mut snap = InspectionSnapshot::new();
+    snap.baseline.packages = inspectah_core::test_support::base_packages(["firewalld"]);
     snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["firewalld".into()]),
         packages_added: vec![],
 
         ..Default::default()
@@ -173,8 +173,8 @@ fn test_service_render_plan_omits_proven_absent_service() {
 #[test]
 fn test_service_render_plan_emits_package_unreachable_service() {
     let mut snap = InspectionSnapshot::new();
+    snap.baseline.packages = inspectah_core::test_support::base_packages(["firewalld"]);
     snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["firewalld".into()]),
         packages_added: vec![PackageEntry {
             name: "local-tool".into(),
             arch: "x86_64".into(),
@@ -222,8 +222,8 @@ fn test_service_render_plan_emits_package_unreachable_service() {
 #[test]
 fn test_service_render_plan_keeps_unknown_owner_conservative() {
     let mut snap = InspectionSnapshot::new();
+    snap.baseline.packages = inspectah_core::test_support::base_packages(["firewalld"]);
     snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["firewalld".into()]),
         packages_added: vec![],
 
         ..Default::default()
@@ -265,8 +265,8 @@ fn test_service_render_plan_keeps_unknown_owner_conservative() {
 #[test]
 fn test_service_render_plan_proven_present_emits_clean() {
     let mut snap = InspectionSnapshot::new();
+    snap.baseline.packages = inspectah_core::test_support::base_packages(["firewalld"]);
     snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["firewalld".into()]),
         packages_added: vec![PackageEntry {
             name: "httpd".into(),
             arch: "x86_64".into(),
@@ -328,7 +328,6 @@ fn test_service_render_plan_proven_present_emits_clean() {
 fn test_service_render_plan_duplicate_package_uses_best_entry() {
     let mut snap = InspectionSnapshot::new();
     snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec![]),
         packages_added: vec![
             PackageEntry {
                 name: "httpd".into(),
@@ -381,7 +380,7 @@ fn test_service_render_plan_duplicate_package_uses_best_entry() {
 
 /// Aggregate mode: a package only some hosts have cannot show that another
 /// host's package will not take its dependency's place, so an owner absent
-/// from `packages_added` with no baseline to prove it absent is not
+/// from `packages_added` with no recorded closure to prove it absent is not
 /// omitted: the unit emits with no omission and no package-derived
 /// advisory. The tier table pins Tier 2.
 #[test]
@@ -396,6 +395,7 @@ fn test_aggregate_snapshot_skips_service_omission_and_advisories() {
         section_host_counts: Default::default(),
         hosts: Vec::new(),
     });
+    snap.baseline.packages = inspectah_core::test_support::base_packages(["systemd"]);
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "git".into(),
@@ -404,7 +404,6 @@ fn test_aggregate_snapshot_skips_service_omission_and_advisories() {
             ..Default::default()
         }],
         leaf_packages: Some(vec!["git.x86_64".into()]),
-        baseline_package_names: Some(vec!["systemd".into()]),
         ..Default::default()
     });
     snap.units = Some(UnitSection {
@@ -457,8 +456,8 @@ fn test_aggregate_snapshot_skips_service_omission_and_advisories() {
 fn a_commandline_package_owning_a_unit_is_unreachable_unless_a_repo_serves_it() {
     let snapshot_with = |repo_enabling_from: Vec<inspectah_core::types::repo::RepoId>| {
         let mut snap = InspectionSnapshot::new();
+        snap.baseline.packages = inspectah_core::test_support::base_packages(["firewalld"]);
         snap.rpm = Some(RpmSection {
-            baseline_package_names: Some(vec!["firewalld".into()]),
             packages_added: vec![PackageEntry {
                 name: "vendor-agent".into(),
                 arch: "x86_64".into(),
@@ -538,7 +537,7 @@ fn test_service_presence_tiers_table() {
 
     struct Case {
         name: &'static str,
-        baseline: Option<Vec<&'static str>>,
+        baseline: Vec<&'static str>,
         added: Vec<PackageEntry>,
         owner: Option<&'static str>,
         expected: Expected,
@@ -552,7 +551,7 @@ fn test_service_presence_tiers_table() {
     let cases = vec![
         Case {
             name: "tier 1: unknown owner emits clean",
-            baseline: Some(vec![]),
+            baseline: vec![],
             added: vec![],
             owner: None,
             expected: Expected::Clean,
@@ -561,7 +560,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 2: excluded package omits with excluded reason",
-            baseline: Some(vec![]),
+            baseline: vec![],
             added: vec![pkg("nginx", excluded(), PackageState::Added)],
             owner: Some("nginx"),
             expected: Expected::Omit(
@@ -580,7 +579,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 2: excluded entry but baseline ships the package emits clean",
-            baseline: Some(vec!["nginx"]),
+            baseline: vec!["nginx"],
             added: vec![pkg("nginx", excluded(), PackageState::Added)],
             owner: Some("nginx"),
             expected: Expected::Clean,
@@ -589,7 +588,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 3: included but not installable advises unreachable",
-            baseline: Some(vec![]),
+            baseline: vec![],
             added: vec![pkg("app", included(), PackageState::LocalInstall)],
             owner: Some("app"),
             expected: Expected::Advise(vec![AdvisoryReason::PackageUnreachable]),
@@ -598,7 +597,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 4: included and installable emits clean",
-            baseline: Some(vec![]),
+            baseline: vec![],
             added: vec![pkg("httpd", included(), PackageState::Added)],
             owner: Some("httpd"),
             expected: Expected::Clean,
@@ -607,7 +606,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 5: baseline package emits clean",
-            baseline: Some(vec!["sshd"]),
+            baseline: vec!["sshd"],
             added: vec![],
             owner: Some("sshd"),
             expected: Expected::Clean,
@@ -616,7 +615,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 7: unknown package with baseline omits as not in target",
-            baseline: Some(vec![]),
+            baseline: vec![],
             added: vec![],
             owner: Some("sssd"),
             expected: Expected::Omit(
@@ -630,7 +629,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 2: an excluded dependency of an included leaf is present",
-            baseline: Some(vec![]),
+            baseline: vec![],
             added: vec![pkg("cockpit-ws", excluded(), PackageState::Added)],
             owner: Some("cockpit-ws"),
             expected: Expected::Clean,
@@ -639,7 +638,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 2: an included dependency of an included leaf emits clean",
-            baseline: Some(vec![]),
+            baseline: vec![],
             added: vec![pkg("cockpit-ws", included(), PackageState::Added)],
             owner: Some("cockpit-ws"),
             expected: Expected::Clean,
@@ -648,7 +647,7 @@ fn test_service_presence_tiers_table() {
         },
         Case {
             name: "tier 2: an excluded dependency of an excluded leaf omits",
-            baseline: Some(vec![]),
+            baseline: vec![],
             added: vec![pkg("cockpit-ws", excluded(), PackageState::Added)],
             owner: Some("cockpit-ws"),
             expected: Expected::Omit(
@@ -703,11 +702,9 @@ fn test_service_presence_tiers_table() {
                 ));
                 leaf_dep_tree = serde_json::json!({ "parent.x86_64": [format!("{owner}.x86_64")] });
             }
+            snap.baseline.packages =
+                inspectah_core::test_support::base_packages(case.baseline.iter().copied());
             snap.rpm = Some(RpmSection {
-                baseline_package_names: case
-                    .baseline
-                    .as_ref()
-                    .map(|b| b.iter().map(|s| s.to_string()).collect()),
                 packages_added: added,
                 leaf_dep_tree,
                 ..Default::default()
@@ -919,8 +916,8 @@ fn leaf_snapshot(
         locale: Default::default(),
         selinux: Default::default(),
     };
+    snap.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
     snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["bash".into()]),
         packages_added: packages,
         leaf_packages: Some(leaves.iter().map(|s| s.to_string()).collect()),
         auto_packages: Some(autos.iter().map(|s| s.to_string()).collect()),
@@ -1062,8 +1059,8 @@ fn a_mask_and_an_enable_are_omitted_when_their_package_is_excluded() {
         (UnitState::Enabled, Some(PresetDefault::Disable)),
     ] {
         let mut snap = InspectionSnapshot::new();
+        snap.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
         snap.rpm = Some(RpmSection {
-            baseline_package_names: Some(vec!["bash".into()]),
             packages_added: vec![added("kexec-tools", "x86_64", Disposition::excluded())],
             ..Default::default()
         });
@@ -1821,7 +1818,6 @@ fn omitted_comment_keeps_a_hostile_owner_inside_the_comment() {
 
         let mut excluded = InspectionSnapshot::new();
         excluded.rpm = Some(RpmSection {
-            baseline_package_names: Some(vec![]),
             packages_added: vec![added(&owner, "x86_64", Disposition::excluded())],
             ..Default::default()
         });
@@ -1829,7 +1825,6 @@ fn omitted_comment_keeps_a_hostile_owner_inside_the_comment() {
 
         let mut not_in_target = InspectionSnapshot::new();
         not_in_target.rpm = Some(RpmSection {
-            baseline_package_names: Some(vec![]),
             ..Default::default()
         });
         not_in_target.units = Some(services());
@@ -2219,8 +2214,8 @@ fn a_staged_shadow_needs_no_package_under_any_presence_reason() {
     let changes = || vec![owned("shadow.service", true), owned("twin.service", false)];
     let with_packages = |packages: Vec<PackageEntry>| {
         let mut snap = units_snapshot(changes(), vec![(SHADOW, "[Unit]\n")]);
+        snap.baseline.packages = inspectah_core::test_support::base_packages(["bash"]);
         snap.rpm = Some(RpmSection {
-            baseline_package_names: Some(vec!["bash".into()]),
             packages_added: packages,
             ..Default::default()
         });
@@ -3885,8 +3880,8 @@ fn mask_snapshot(
     files: Vec<(&str, &str)>,
 ) -> InspectionSnapshot {
     let mut snap = units_snapshot(changes, files);
+    snap.baseline.packages = inspectah_core::test_support::base_packages(baseline.iter().copied());
     snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(baseline.iter().map(|s| s.to_string()).collect()),
         packages_added: vec![added(owner, "x86_64", disposition)],
         ..Default::default()
     });

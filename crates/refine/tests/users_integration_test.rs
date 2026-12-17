@@ -357,8 +357,7 @@ fn image_delivery_needs_the_target_baseline() {
 }
 
 /// A saved Image choice resumes on a fleet whose target has its
-/// baseline. A fleet with no baseline is refused when its snapshot loads,
-/// before any replay.
+/// baseline.
 #[test]
 fn replay_resumes_image_delivery_where_the_baseline_is() {
     use crate::helpers::{write_session_at, write_tarball};

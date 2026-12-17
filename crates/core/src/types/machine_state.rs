@@ -317,10 +317,9 @@ pub enum BaseRelease {
     /// A RHEL 10 base. It ships no NVMe host id files, and libnvme derives
     /// the identity from each machine's firmware UUID.
     El10,
-    /// Any other base, including a derived image or a snapshot with no
-    /// target. Not measured, so a member whose notice depends on the
-    /// release owes its step: writing a machine's own id is safe whatever
-    /// the base does.
+    /// Any other base, a derived image included. Not measured, so a
+    /// member whose notice depends on the release owes its step: writing a
+    /// machine's own id is safe whatever the base does.
     Unmeasured,
 }
 

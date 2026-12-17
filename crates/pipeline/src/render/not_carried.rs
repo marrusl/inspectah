@@ -15,11 +15,11 @@
 //! a locked package, one with `source_repo == "anaconda"` (the anaconda
 //! rules decide those on a host; in a fleet such a package that owns an
 //! enabled unit is a unit owner like any other, [`unit_owner_holds`]),
-//! one whose name is in
-//! `baseline_package_names`, one with an upload the export proved, and one
-//! that routes as [`PackageRoute::Repoless`]. The `uploaded` flag alone is
-//! not an upload: a package with it set and no proved upload is classified
-//! by its route, as one without it is.
+//! one whose name the base ships (`snapshot.baseline.packages`), one
+//! with an upload the export proved, and one that routes as
+//! [`PackageRoute::Repoless`]. The `uploaded` flag alone is not an
+//! upload: a package with it set and no proved upload is classified by
+//! its route, as one without it is.
 //!
 //! **Fallback.** [`classify_auto_carriage`] returns `None`, and so no
 //! package is excluded as unneeded, when the snapshot cannot support the
@@ -178,7 +178,7 @@ pub fn classify_auto_carriage(
 
     let repos = InstallRepos::of(snap, uploads);
     let pulled_in = pulled_in_by_default_roots(snap, &repos);
-    let existing = ExistingHandling::of(rpm, &repos);
+    let existing = ExistingHandling::of(snap, rpm, &repos);
     let unit_owners = unit_owner_holds(snap, uploads);
 
     let classes = rpm
@@ -214,16 +214,11 @@ struct ExistingHandling<'a> {
 }
 
 impl<'a> ExistingHandling<'a> {
-    fn of(rpm: &'a RpmSection, repos: &'a InstallRepos) -> Self {
+    fn of(snap: &'a InspectionSnapshot, rpm: &'a RpmSection, repos: &'a InstallRepos) -> Self {
         Self {
             rpm,
             repos,
-            baseline: rpm
-                .baseline_package_names
-                .iter()
-                .flatten()
-                .map(String::as_str)
-                .collect(),
+            baseline: snap.baseline.package_names().into_iter().collect(),
         }
     }
 
@@ -600,7 +595,7 @@ pub(crate) fn unit_owner_holds(
     let leaves: HashSet<&str> = leaves.iter().map(String::as_str).collect();
     let auto: HashSet<&str> = auto.iter().map(String::as_str).collect();
     let repos = InstallRepos::of(snap, uploads);
-    let existing = ExistingHandling::of(rpm, &repos);
+    let existing = ExistingHandling::of(snap, rpm, &repos);
     let owners = enabled_units_by_owner(snap);
     let fleet = snap.aggregate_meta.is_some();
     let kept = |pkg: &PackageEntry| {
@@ -807,14 +802,13 @@ pub fn hold_owners_losing_a_repo(snap: &mut InspectionSnapshot, operator: &Opera
 /// name, and that nothing the fleet export installs may pull in.
 ///
 /// The aggregate merge keeps a row for every package any host added, so
-/// a package is absent when it is in neither `baseline_package_names` nor
-/// `packages_added`, by name, and nothing the fleet export installs may
+/// a package is absent when the base does not ship it, no host added it
+/// (`packages_added`), by name, and nothing the fleet export installs may
 /// pull it in, as the packages' closures and alternatives joined across
 /// every host with leaf data say ([`possibly_pulled_in_by_included`]): a
-/// provider dnf may pick among several is not called absent. Without a
-/// baseline a base-image package cannot be told from an absent one, and
-/// with a package the export installs that has no recorded closure what
-/// it pulls in is unknown, so neither proves anything.
+/// provider dnf may pick among several is not called absent. With a
+/// package the export installs that has no recorded closure what it
+/// pulls in is unknown, so it proves nothing.
 pub(crate) struct FleetDrops<'a> {
     kept: HashSet<&'a str>,
     pulled_in: HashSet<String>,
@@ -831,14 +825,14 @@ impl<'a> FleetDrops<'a> {
     pub(crate) fn of(snap: &'a InspectionSnapshot, uploads: &VerifiedUploads) -> Option<Self> {
         snap.aggregate_meta.as_ref()?;
         let rpm = snap.rpm.as_ref()?;
-        let baseline = rpm.baseline_package_names.as_ref()?;
         let repos = InstallRepos::of(snap, uploads);
         if !every_installed_package_has_a_closure(rpm, &repos) {
             return None;
         }
-        let kept = baseline
-            .iter()
-            .map(String::as_str)
+        let kept = snap
+            .baseline
+            .package_names()
+            .into_iter()
             .chain(rpm.packages_added.iter().map(|pkg| pkg.name.as_str()))
             .collect();
         let pulled_in = possibly_pulled_in_by_included(snap, &repos)
@@ -1013,7 +1007,7 @@ pub fn not_carried_notice_for(list: &[NotCarriedPackage]) -> Option<ExportWarnin
 }
 
 /// For listing tests: the auto-class half of `decide_host`'s package
-/// defaults, alone. A listing test's fixture has no baseline, so the
+/// defaults, alone. A listing test's fixture has an empty base, so the
 /// whole pass would put every package in the investigate bucket; this
 /// excludes only what the class excludes, with the reasons `decide_host`
 /// gives it.
@@ -1117,6 +1111,10 @@ mod tests {
             "vendor-tools.x86_64",
         ];
         InspectionSnapshot {
+            baseline: inspectah_core::baseline::BaselineData {
+                packages: inspectah_core::test_support::base_packages(["bash"]),
+                ..inspectah_core::test_support::test_base()
+            },
             rpm: Some(RpmSection {
                 packages_added: packages,
                 leaf_packages: Some(vec!["httpd.x86_64".into(), "cups.x86_64".into()]),
@@ -1125,7 +1123,6 @@ mod tests {
                     "httpd.x86_64": ["apr.x86_64", "glibc.x86_64"],
                     "cups.x86_64": ["cups-libs.x86_64"],
                 }),
-                baseline_package_names: Some(vec!["bash".into()]),
                 ..Default::default()
             }),
             ..Default::default()
@@ -1736,6 +1733,10 @@ mod tests {
                 section_host_counts: Default::default(),
                 hosts: Vec::new(),
             }),
+            baseline: inspectah_core::baseline::BaselineData {
+                packages: inspectah_core::test_support::base_packages(["openssh-server"]),
+                ..inspectah_core::test_support::test_base()
+            },
             rpm: Some(RpmSection {
                 packages_added: vec![
                     pkg("httpd", "x86_64", true),
@@ -1764,7 +1765,6 @@ mod tests {
                 ),
                 leaf_authority_hosts: Some(2),
                 leaf_total_hosts: Some(2),
-                baseline_package_names: Some(vec!["openssh-server".into()]),
                 file_ownership: vec![
                     owns("openssh-server", "sshd.service"),
                     owns("httpd", "httpd.service"),

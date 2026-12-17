@@ -3,7 +3,9 @@
 //! `Default` holds. Built for this crate's tests and for the
 //! `test-support` feature, which other crates enable as a dev-dependency.
 
-use crate::baseline::{BaselineData, ResolutionStrategy, TargetImageIdentity};
+use crate::baseline::{
+    BaselineData, BaselinePackageEntry, ResolutionStrategy, TargetImageIdentity,
+};
 use crate::types::os::OsRelease;
 
 /// The host release a snapshot that records none is given.
@@ -65,4 +67,26 @@ pub fn empty_base(release: OsRelease) -> BaselineData {
 /// [`empty_base`] of [`test_host_release`].
 pub fn test_base() -> BaselineData {
     empty_base(test_host_release())
+}
+
+/// Base packages named `names`, keyed `name.arch` as the scan keys them,
+/// each an `x86_64` build at version `1-1`.
+pub fn base_packages<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashMap<String, BaselinePackageEntry> {
+    names
+        .into_iter()
+        .map(|name| {
+            (
+                format!("{name}.x86_64"),
+                BaselinePackageEntry {
+                    name: name.into(),
+                    epoch: None,
+                    version: "1".into(),
+                    release: "1".into(),
+                    arch: "x86_64".into(),
+                },
+            )
+        })
+        .collect()
 }

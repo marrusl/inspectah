@@ -2704,10 +2704,9 @@ async fn view_response_excludes_leaf_dep_tree() {
 // -- Task 7: the member-based repo no-op rule, wire-level (§ 3.2, § 8.8) -----
 
 /// A `Verified` "vendor" repo with two actionable, unlocked members ("a",
-/// "b"), included by default. A baseline (even empty) is required so both
-/// normalize to Site -> leaf -> included (no `leaf_packages` means every
-/// Site package defaults to leaf) rather than Investigate -> excluded with
-/// no baseline at all.
+/// "b"), included by default: against the empty base both normalize to
+/// Site -> leaf -> included (no `leaf_packages` means every Site package
+/// defaults to leaf).
 fn vendor_repo_state() -> Arc<AppState> {
     let mut snap = InspectionSnapshot::new();
     snap.baseline = inspectah_core::baseline::BaselineData {
@@ -3371,8 +3370,8 @@ async fn health_pretty_name_fallback_to_name() {
 
 fn service_subsection_state() -> Arc<AppState> {
     let mut snap = InspectionSnapshot::new();
+    snap.baseline.packages = inspectah_core::test_support::base_packages(["firewalld"]);
     snap.rpm = Some(RpmSection {
-        baseline_package_names: Some(vec!["firewalld".into()]),
         packages_added: vec![PackageEntry {
             name: "custom-app".into(),
             arch: "x86_64".into(),

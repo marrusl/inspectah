@@ -891,9 +891,7 @@ fn t6_an_excluded_owner_omits_the_socket_enable() {
 /// refine export of the same snapshot carry the same unit lines.
 ///
 /// Claimed for a baseline-backed snapshot, as `not_carried_parity_test`
-/// claims its parity: with no baseline, refine sorts every added package
-/// into its Investigate tier and excludes it on load while the scan keeps
-/// it, so the owner's presence differs before the plan reads it.
+/// claims its parity.
 #[test]
 fn the_scan_and_refine_exports_carry_the_same_unit_lines() {
     let snap = scan(t6_host());

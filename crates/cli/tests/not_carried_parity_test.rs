@@ -40,8 +40,7 @@
 //! known difference between the two paths is outside this test and must
 //! not be read into it: the handling of anaconda-sourced and repo-less
 //! packages (refine's anaconda classifier and its repo-less trust gate
-//! decide those, by design), snapshots with no baseline (refine
-//! classifies their added packages Investigate), aggregate snapshots,
+//! decide those, by design), aggregate snapshots,
 //! uploads, the refine export's allowlist and payload re-extraction, and
 //! every other config kind, and everything outside the package, service
 //! and config surfaces above.
@@ -93,7 +92,7 @@ use inspectah_refine::types::{ItemId, RefinementOp};
 // ── The fixture ──────────────────────────────────────────────────────
 
 /// Packages the base image ships. Present on the host too, so they are
-/// filtered out of `packages_added` and named in `baseline_package_names`.
+/// filtered out of `packages_added` and named in the snapshot's baseline.
 const BASE_PACKAGES: &[&str] = &["bash", "systemd"];
 
 /// The one user-installed package. It pulls in `httpd-core` (owns the
@@ -575,8 +574,8 @@ fn run() -> Run {
 
 // ── The fixture is not vacuous ───────────────────────────────────────
 
-/// Without this, every comparison below would pass on a snapshot with no
-/// baseline or no not-carried package, where both paths emit nothing.
+/// Without this, every comparison below would pass on a snapshot with an
+/// empty base or no not-carried package, where both paths emit nothing.
 #[test]
 fn the_fixture_is_baseline_backed_and_has_a_not_carried_list() {
     let Run {
@@ -586,16 +585,9 @@ fn the_fixture_is_baseline_backed_and_has_a_not_carried_list() {
     } = run();
     let rpm = scan_snapshot.rpm.as_ref().expect("the rpm section");
 
-    let base = rpm
-        .baseline_package_names
-        .as_ref()
-        .expect("the fixture has a baseline");
     assert_eq!(
-        base,
-        &BASE_PACKAGES
-            .iter()
-            .map(|n| n.to_string())
-            .collect::<Vec<_>>()
+        scan_snapshot.baseline.package_names(),
+        BASE_PACKAGES.iter().copied().collect()
     );
     assert!(
         rpm.leaf_packages.is_some(),

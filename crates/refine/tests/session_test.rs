@@ -865,7 +865,6 @@ fn test_session_opens_with_the_scan_defaults() {
             disposition: Disposition::included(),
             ..Default::default()
         }],
-        baseline_package_names: Some(vec!["glibc".into()]),
         ..Default::default()
     });
     let session = RefineSession::new(scanned(snap));
@@ -895,7 +894,6 @@ fn test_session_preview_export_parity() {
             disposition: Disposition::included(),
             ..Default::default()
         }],
-        baseline_package_names: Some(vec![]),
         ..Default::default()
     });
     let session = RefineSession::new(scanned(snap));
@@ -1328,7 +1326,6 @@ fn test_exclude_repo_case_insensitive() {
             disposition: Disposition::included(),
             ..Default::default()
         }],
-        baseline_package_names: Some(vec![]),
         ..Default::default()
     });
     let mut session = RefineSession::new(snap);
@@ -1380,7 +1377,6 @@ fn test_include_repo_case_insensitive() {
             disposition: Disposition::included(),
             ..Default::default()
         }],
-        baseline_package_names: Some(vec![]),
         ..Default::default()
     });
     let mut session = RefineSession::new(snap);

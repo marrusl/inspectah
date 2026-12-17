@@ -299,7 +299,7 @@ pub struct InstallRepos {
     /// ([`route_lost`]).
     lost: BTreeSet<SectionId>,
     /// The dnf the build runs, which decides which signature options a
-    /// section's keys depend on ([`BuildDnf::for_host`]).
+    /// section's keys depend on ([`BuildDnf::for_base`]).
     dnf: BuildDnf,
     /// The staged uploads this export proved, the only evidence that an
     /// upload installs ([`PackageRoute::Upload`]). Owned rather than
@@ -369,7 +369,7 @@ impl InstallRepos {
             keys,
             spellings,
             lost: BTreeSet::new(),
-            dnf: BuildDnf::for_host(snap.os_release.as_ref()),
+            dnf: BuildDnf::for_base(&snap.baseline.release),
             uploads: uploads.clone(),
         };
         if let Some(rpm) = snap.rpm.as_ref() {
@@ -455,8 +455,8 @@ impl InstallRepos {
         &self.uploads
     }
 
-    /// The dnf the build runs, from the source host's distro
-    /// ([`BuildDnf::for_host`]): which signature options decide whether a
+    /// The dnf the build runs, from the base's distro
+    /// ([`BuildDnf::for_base`]): which signature options decide whether a
     /// section's keys are needed ([`RepoSectionDef::required_keys`]).
     pub(crate) fn dnf(&self) -> BuildDnf {
         self.dnf
@@ -655,8 +655,7 @@ fn route_lost(
 /// Only that positive mark counts. An empty `rpm_va` is also what a
 /// failed `rpm -Va` leaves, which verified nothing, so reading it as
 /// "unmodified" let a replaced `fedora.repo` pass for the base image's.
-/// Without a baseline, or after a failed `rpm -Va`, only a default repo
-/// file counts.
+/// After a failed `rpm -Va`, only a default repo file counts.
 ///
 /// [`RepoFile::verified_base_owner`]: inspectah_core::types::rpm::RepoFile::verified_base_owner
 fn base_supplies(file: &RepoFile) -> bool {
@@ -1878,8 +1877,9 @@ mod tests {
         /// What the base image and `rpm -Va` say about the repo files.
         #[derive(Clone, Copy)]
         enum Base {
-            /// No baseline: nothing is known about the base image.
-            Unknown,
+            /// The base image does not ship `site-repos`, and no package
+            /// owns `site.repo`.
+            NotShipped,
             /// `site-repos` owns `site.repo` and is in the base image, and
             /// a completed `rpm -Va` did not report the file: the
             /// collector's mark.
@@ -1912,14 +1912,14 @@ mod tests {
                 "carried",
                 vec![file("site.repo", &site(""), true)],
                 Some(key(true)),
-                Base::Unknown,
+                Base::NotShipped,
                 false,
             ),
             case(
                 "file dropped",
                 vec![file("site.repo", &site(""), false)],
                 Some(key(true)),
-                Base::Unknown,
+                Base::NotShipped,
                 true,
             ),
             case(
@@ -1929,7 +1929,7 @@ mod tests {
                     file("other.repo", "[other]\nbaseurl=https://o.example/\n", true),
                 ],
                 Some(key(true)),
-                Base::Unknown,
+                Base::NotShipped,
                 true,
             ),
             case(
@@ -1940,28 +1940,28 @@ mod tests {
                     true,
                 )],
                 Some(key(true)),
-                Base::Unknown,
+                Base::NotShipped,
                 false,
             ),
             case(
                 "host disabled it",
                 vec![file("site.repo", &site("enabled=0\n"), false)],
                 Some(key(true)),
-                Base::Unknown,
+                Base::NotShipped,
                 false,
             ),
             case(
                 "key dropped, gpgcheck unset",
                 vec![file("site.repo", &site(""), true)],
                 Some(key(false)),
-                Base::Unknown,
+                Base::NotShipped,
                 true,
             ),
             case(
                 "key never captured, gpgcheck=1",
                 vec![file("site.repo", &site("gpgcheck=1\n"), true)],
                 None,
-                Base::Unknown,
+                Base::NotShipped,
                 true,
             ),
             case(
@@ -1972,14 +1972,14 @@ mod tests {
                     true,
                 )],
                 None,
-                Base::Unknown,
+                Base::NotShipped,
                 false,
             ),
             case(
                 "key never captured, dnf 5's pkg_gpgcheck=0, the build's dnf unknown",
                 vec![file("site.repo", &site("pkg_gpgcheck=0\n"), true)],
                 None,
-                Base::Unknown,
+                Base::NotShipped,
                 true,
             ),
             case(
@@ -1990,7 +1990,7 @@ mod tests {
                     true,
                 )],
                 None,
-                Base::Unknown,
+                Base::NotShipped,
                 true,
             ),
             case(
@@ -2024,7 +2024,7 @@ mod tests {
                         false,
                     )],
                     Some(key(true)),
-                    Base::Unknown,
+                    Base::NotShipped,
                     true,
                 )
             },
@@ -2035,7 +2035,7 @@ mod tests {
                     ..file("redhat.repo", &site(""), false)
                 }],
                 Some(key(true)),
-                Base::Unknown,
+                Base::NotShipped,
                 false,
             ),
             case(
@@ -2046,7 +2046,7 @@ mod tests {
                     true,
                 )],
                 Some(key(true)),
-                Base::Unknown,
+                Base::NotShipped,
                 true,
             ),
         ];
@@ -2054,10 +2054,13 @@ mod tests {
             let mut pkg = from_repo(c.source_repo, exact(c.source_repo));
             pkg.repoless_annotation.clear();
             let mut snap = snapshot_with(&pkg, c.files);
+            if !matches!(c.base, Base::NotShipped) {
+                snap.baseline.packages =
+                    inspectah_core::test_support::base_packages(["site-repos"]);
+            }
             let rpm = snap.rpm.as_mut().unwrap();
             rpm.gpg_keys.extend(c.key);
-            if !matches!(c.base, Base::Unknown) {
-                rpm.baseline_package_names = Some(vec!["site-repos".into()]);
+            if !matches!(c.base, Base::NotShipped) {
                 rpm.file_ownership = vec![FileOwnershipEntry {
                     package_name: "site-repos".into(),
                     paths: vec!["/etc/yum.repos.d/site.repo".into()],
