@@ -157,28 +157,6 @@ impl Subject {
             _ => None,
         }
     }
-
-    /// The user or group field of a tmpfiles.d `d` line: a name for
-    /// `Root`, `ByName` and a provisioned account, which tmpfiles resolves
-    /// at boot after provisioning created it; the number for a directory
-    /// account, which the directory may not serve yet when
-    /// `systemd-tmpfiles-setup` runs; `root` for a fallback.
-    pub fn tmpfiles_field(&self) -> String {
-        match self {
-            Self::Root | Self::Fallback(_) => "root".to_string(),
-            Self::ByName(name)
-            | Self::ByNumber {
-                name,
-                via: NumericVia::Provisioning,
-                ..
-            } => name.as_str().to_string(),
-            Self::ByNumber {
-                id,
-                via: NumericVia::Directory,
-                ..
-            } => id.to_string(),
-        }
-    }
 }
 
 /// How a numeric subject's account comes to exist on a deployed host.
