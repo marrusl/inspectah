@@ -101,10 +101,8 @@ classification (false positive) adds noise but does not cause harm.
 
 Investigate biases toward safety. When in doubt, flag it.
 
-In practice, Investigate items often shrink dramatically once a baseline is
-available. A host scanned without a target image comparison will show many
-Investigate results. The same host scanned with a baseline typically shows very
-few, because the comparison resolves most ambiguity.
+In practice, a host shows few Investigate items, because the comparison with
+its base image resolves most ambiguity.
 
 ## Dispositions: what you can do about a finding
 

@@ -610,7 +610,7 @@ Since the state comes from the links, a test host that lists a unit
   needs no file.
 - Refine does not rerun step 8: including the owner package in refine
   leaves the state row excluded. A refine test on an aggregate whose
-  hosts have no baseline or leaf data (their packages excluded) must
+  hosts have no leaf data (their packages excluded) must
   include both the package and the unit row before it can see a command.
 
 ## Related

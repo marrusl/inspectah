@@ -409,8 +409,7 @@ showed, and the build failed with no warning anywhere.
   When the owner of its config entry, or of a vendor trigger recorded by
   a state change, is possible, the timer's `enable` is written plain like
   any other, and a trigger nothing stages and no possible package owns
-  declines (`trigger_presence`'s `Missing`). Without a baseline the owner
-  is taken to be possible. On the collector side
+  declines (`trigger_presence`'s `Missing`). On the collector side
   (`scheduled.rs`, `timer_trigger`), drop-ins are listed with
   `systemd_reads_drop_in` (a hidden `.override.conf` is no evidence) and
   selected with the `[Install]` reader's `selected_drop_ins`, so `Unit=`

@@ -49,10 +49,11 @@ hosts.
 ## Prerequisites
 
 - Two or more scan output tarballs (`.tar.gz`) from `inspectah scan` runs on
-  different hosts. `aggregate` needs at least two valid inputs.
+  different hosts. `aggregate` needs at least two inputs, and every one must
+  load.
 - Every tarball from the same inspectah release. A tarball from a different
-  release does not load: `aggregate` warns, skips it, and merges the rest if
-  at least two valid inputs remain. Re-scan the host with the current release.
+  release does not load: `aggregate` stops with `inputs refused:`, names the
+  file, and writes nothing. Re-scan the host with the current release.
 - A different hostname on each host. A host with an empty `/etc/hostname`,
   such as a DHCP-named cloud instance, is recorded under its transient name,
   the one `hostname` prints. `aggregate` refuses two scans that share a

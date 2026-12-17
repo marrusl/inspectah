@@ -164,9 +164,8 @@ copied over the base image's copy, which for a RHEL 9 host on a RHEL 10
 base would replace the EL10 key with the EL9 one. Being owned by *some*
 package is not enough: EPEL's key is owned by `epel-release`, which the
 base image lacks, and leaving it out breaks the EL10 EPEL build exactly as
-on 2026-11-09. No baseline, a host that is not package-based (no `rpm
--Va`), an `rpm -Va` that failed, or an ownership query that failed all
-mean carry: a missing key fails the build, a redundant copy does not.
+on 2026-11-09. A host that is not package-based (no `rpm -Va`), an
+`rpm -Va` that failed, or an ownership query that failed all mean carry: a missing key fails the build, a redundant copy does not.
 `rpm -Va` exits 1 whenever it reports a modified file, so a non-zero
 exit alone is not failure. The collector accepts output only with exit 0
 or 1, reads exit 0 with no output as a clean verify, and reads everything

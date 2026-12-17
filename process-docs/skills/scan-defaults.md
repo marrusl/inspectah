@@ -126,10 +126,6 @@ pull nothing in, and can move their dependencies from `installed_with` to
 
 ## Consequences to keep in mind
 
-- **A scan with no baseline excludes its added packages** as
-  `needs_review { no_baseline }`, as an untouched refine export always
-  did. Test fixtures that expect packages included need a baseline
-  (`BaselineData` with no packages is enough to put them in Site).
 - **Incompatible services** (§ 6.5): a state row that enables one is
   `Locked { incompatible_service }`; a disable, a mask and a drop-in are
   ordinary rows. The unit's enabled inventory entry stays, so the host

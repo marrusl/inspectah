@@ -375,7 +375,7 @@ each shows its reason:
 | An auto package nothing included needs | Not needed |
 | An auto package that owns a unit enabled on the host, when a repo problem would stop the image from installing it | Unit owner held |
 | A package installed from no repo | Unknown provenance. Including it asks for confirmation. |
-| A package the classifier marks Investigate: a local install, no repo source, a downgrade, or no baseline to compare with. Without a base image every added package is marked. | Needs review, with the cause |
+| A package the classifier marks Investigate: a local install, no repo source, or a downgrade. | Needs review, with the cause |
 | An anaconda installer-default package | Installer default |
 | A configuration file left by a removed package (Orphaned) | Removed package leftover |
 | A unit that updates packages in place | Updates packages in place |

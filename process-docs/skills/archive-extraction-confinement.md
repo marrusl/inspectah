@@ -76,7 +76,8 @@ must not depend on how an entry was spelled:
 - A limit is not a warning: `read_input_with_limits` returns the
   `ArchiveError::Limit`, and the aggregate command fails the run and
   writes nothing. The snapshot read (`fleet_input::load_snapshot`) does
-  the same; any other snapshot failure skips the input with a warning.
+  the same; any other snapshot failure is listed under `inputs refused:`
+  and fails the run too.
 - Only a regular member at a keyed path is hashed; a link or directory
   there is a warning naming the host, its tarball's path and the entry's
   path, and is not held. The tarball's path is in the warning because a

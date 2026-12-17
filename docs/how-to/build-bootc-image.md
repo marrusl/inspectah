@@ -234,7 +234,7 @@ Look for:
 
 **SELinux mode.** inspectah teaches the mode and does not copy it. The scan records what decides the mode a host boots with: `SELINUX=` in `/etc/selinux/config`, `selinux=` and `enforcing=` on the kernel command line, and what `getenforce` said. A host that boots enforcing, on a base whose `/etc/selinux/config` sets enforcing, gets nothing about mode, and the image keeps the base's. A host that booted permissive or with SELinux disabled gets an image that boots permissive: a `RUN sed` on `SELINUX=` in `/etc/selinux/config`, on its own line, under a comment that says why. Enforcing is the default on RHEL and Fedora, so the comment explains how to get back to it: run the workload on the image, list its denials with `ausearch -m AVC -ts boot` (from the `audit` package), and fix each with a boolean, a file context or a policy module. The last step depends on the base:
 
-- **Base configured enforcing** (the usual case, and the one assumed when the scan read no baseline): delete the `sed` line and rebuild.
+- **Base configured enforcing** (the usual case): delete the `sed` line and rebuild.
 - **Base configured disabled:** deleting the line would give the image the base's disabled mode, so the comment says to change the `sed` line to set `SELINUX=enforcing` and rebuild.
 - **Base already configured permissive:** the base already has the mode the image needs, so there is no `sed` line. The comment says to set `SELINUX=enforcing` in `/etc/selinux/config` and rebuild.
 

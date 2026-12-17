@@ -547,9 +547,7 @@ picks it up through the same module.
 - The mock host needs what the collectors ask for: `test -L` answered for
   every unmanaged link (the walk asks the command, not `lstat`), a
   `systemctl list-unit-files` with a unit and a preset file for drop-ins,
-  a source repository for packages, and a baseline. Without a baseline,
-  refine excludes every package on import and an untouched export loses
-  the package block.
+  and a source repository for packages.
 - Refine re-applies its config and package defaults on import, so a
   snapshot that carries include edits refine would reverse is not an
   untouched-export parity case (backlog item

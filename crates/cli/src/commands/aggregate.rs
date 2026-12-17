@@ -393,10 +393,10 @@ fn list_tarballs_in_dir(dir: &Path) -> Result<Vec<PathBuf>> {
 // Tarball loading
 // ---------------------------------------------------------------------------
 
-/// Each input's snapshot, held to `limits`, and the inputs that could not
-/// be loaded. An input past a limit fails the run: a tarball no reader
-/// accepts is not one to merge around. Any other failure
-/// skips the input with a warning, which `--strict` counts.
+/// Each input's snapshot, held to `limits`. An input past a limit fails
+/// the run at once: a tarball no reader accepts is not one to merge
+/// around. Every other failure fails the run too, once each input is
+/// read, with every refused input named.
 fn load_inputs(paths: &[PathBuf], limits: &ArchiveLimits) -> Result<Vec<HostInput>> {
     let mut hosts = Vec::new();
     // Inputs that do not parse, or that load but were not compared with a

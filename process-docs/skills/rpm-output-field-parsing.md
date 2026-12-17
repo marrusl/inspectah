@@ -221,8 +221,8 @@ dependencies: mod_http2, mod_lua` on both. So:
 - **Supplements** (`S`): the reverse. `b` Supplements `x` means `b` is
   installed when `x` is. **Never turn an `and` into one edge per
   operand.** For `b` Supplements `(shared-lib and desktop)`, an edge from
-  `shared-lib` lets a leaf that brings only `shared-lib` claim `b`. With
-  no baseline, glibc is added, and `(glibc and (langpacks-en or ...))`
+  `shared-lib` lets a leaf that brings only `shared-lib` claim `b`. On an
+  empty base, glibc is added, and `(glibc and (langpacks-en or ...))`
   would hand the langpack to every leaf that links libc. The expression
   reduces instead to alternative clauses over added packages
   (`DepExpr::supplement_triggers`): one group per operand, any member of
