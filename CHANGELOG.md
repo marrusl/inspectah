@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - **Breaking: inspectah no longer plans directories under `/var`**: the export no longer writes `migrated-var.conf` or the Containerfile's `/var` directory provisioning block, and refine, the HTML report and the audit report no longer list `/var` directories. The README and both reports now say that application data under `/var` must be moved separately. Snapshots move to schema 40; re-scan the host.
+- **Breaking: the refine API no longer sends `stats.baseline_available`**: the field was always true, since every snapshot now records a base image. The view response's `baseline_summary` is now a required field rather than one that may be null.
 
 ### Fixed
 - **The generated verify-base.sh no longer names the scanned host**: its header named the host the scan read, or a fleet's label and host count. The Containerfile copies the script into the image before it runs and removes it, so that name stayed in an image layer. The header now names only the base image it was checked against; the reports still name the host. Export again to get the new script.
