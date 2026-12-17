@@ -285,6 +285,7 @@ fn snapshot_with_locale(host: &str, base: &str) -> InspectionSnapshot {
         locale: LocaleSettings::parse(base),
         ..rhel_10_2_baseline()
     };
+    snap.target_image = inspectah_core::test_support::target_for(&snap.baseline.release);
     snap
 }
 

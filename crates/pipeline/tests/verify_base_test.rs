@@ -99,6 +99,7 @@ fn host(files: &[&str], paths: &[(&str, BasePath)]) -> InspectionSnapshot {
         ..Default::default()
     });
     snap.baseline = baseline(paths);
+    snap.target_image = inspectah_core::test_support::target_for(&snap.baseline.release);
     snap
 }
 

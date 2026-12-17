@@ -119,6 +119,7 @@ fn host(case: &Case) -> InspectionSnapshot {
         Base::Has => baseline("10.2", &["bash", SEMANAGE_PACKAGE]),
         Base::Lacks => baseline("9.8", &["bash"]),
     };
+    snap.target_image = inspectah_core::test_support::target_for(&snap.baseline.release);
     snap
 }
 

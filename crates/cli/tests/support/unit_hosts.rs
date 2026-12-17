@@ -369,6 +369,13 @@ impl UnitHost {
         self
     }
 
+    /// The target the scan resolves from the host's `/etc/os-release`.
+    pub fn target(&self) -> inspectah_core::baseline::TargetImageIdentity {
+        inspectah_core::test_support::target_for(
+            &self.os_release.clone().unwrap_or_else(base_release),
+        )
+    }
+
     /// The baseline the scan collects against: the base image's packages.
     /// When the host names none, the base ships [`DEFAULT_BASE_PACKAGES`]
     /// and every package that owns a file on the host but was not
@@ -1016,6 +1023,7 @@ pub fn scan_unredacted(host: UnitHost) -> InspectionSnapshot {
 /// test that runs the scan's later passes.
 fn scan_collected(host: UnitHost) -> (InspectionSnapshot, MockExecutor) {
     let baseline = host.baseline();
+    let target = host.target();
     let source = pkg_source(host.os_release.clone());
     let exec = host.build();
     let inspectors: Vec<Box<dyn Inspector>> = vec![
@@ -1028,7 +1036,7 @@ fn scan_collected(host: UnitHost) -> (InspectionSnapshot, MockExecutor) {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        &inspectah_core::test_support::test_target(),
+        &target,
         &baseline,
         &NullProgress,
         &AtomicBool::new(false),
@@ -1071,6 +1079,7 @@ pub fn scan_finished(host: UnitHost) -> InspectionSnapshot {
 pub fn run_pipeline(host: UnitHost) -> InspectionSnapshot {
     let source = pkg_source(host.os_release.clone());
     let baseline = host.baseline();
+    let target = host.target();
     let exec = host.build();
     let inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
@@ -1085,7 +1094,7 @@ pub fn run_pipeline(host: UnitHost) -> InspectionSnapshot {
         &source,
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         &inspectors,
-        (&inspectah_core::test_support::test_target(), &baseline),
+        (&target, &baseline),
         &dir,
         "host",
     )

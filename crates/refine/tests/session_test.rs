@@ -3082,6 +3082,7 @@ mod unit_rows {
             locale: Default::default(),
             selinux: Default::default(),
         };
+        snap.target_image = inspectah_core::test_support::target_for(&snap.baseline.release);
         let mut session = RefineSession::new(snap);
         let listed: Vec<(String, WithheldView)> = session
             .decisions()

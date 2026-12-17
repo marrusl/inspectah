@@ -8658,11 +8658,15 @@ fn t23_an_upholds_link_is_advised_and_never_carried() {
          To add it, put Upholds=watch.service in a drop-in for multi-user.target."
             .to_owned(),
     ];
-    for image_ref in [
-        "registry.redhat.io/rhel9/rhel-bootc:9.6",
-        "registry.redhat.io/rhel10/rhel-bootc:10.2",
+    for (image_ref, version_id) in [
+        ("registry.redhat.io/rhel9/rhel-bootc:9.6", "9.6"),
+        ("registry.redhat.io/rhel10/rhel-bootc:10.2", "10.2"),
     ] {
+        // The host and base on the target's release, as the scan holds them.
+        let release = inspectah_core::test_support::rhel_release(version_id);
         let mut snap = snap.clone();
+        snap.os_release = Some(release.clone());
+        snap.baseline.release = release;
         snap.target_image = TargetImageIdentity {
             image_ref: image_ref.into(),
             strategy: ResolutionStrategy::CliOverride,

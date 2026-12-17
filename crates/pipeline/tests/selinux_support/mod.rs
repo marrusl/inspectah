@@ -338,6 +338,7 @@ pub fn on_srv_base(mut snap: InspectionSnapshot) -> InspectionSnapshot {
         configured: Some(inspectah_core::types::selinux::SelinuxMode::Enforcing),
         ..Default::default()
     });
+    snap.target_image = inspectah_core::test_support::target_for(&snap.baseline.release);
     snap
 }
 

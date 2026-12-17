@@ -240,13 +240,17 @@ fn stock_rhel10_policy_run() {
         "the 10.2 base has semanage:\n{out}"
     );
 
-    // A 9.8 base lacks the package: the install line gains it.
+    // A 9.8 base lacks the package: the install line gains it. The host
+    // and target move to 9.8 with it, as the scan holds them to the base's
+    // major release.
     let nine = on_gate_b_base(|snap| {
         stock(snap);
         let base = &mut snap.baseline;
         base.packages
             .retain(|_, p| p.name != "policycoreutils-python-utils");
         base.release.version_id = "9.8".into();
+        snap.os_release = Some(base.release.clone());
+        snap.target_image = inspectah_core::test_support::target_for(&base.release);
     });
     assert_eq!(text(&nine), STOCK_AFTER);
     let out = render_containerfile(&nine, None, None);

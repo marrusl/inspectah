@@ -617,11 +617,15 @@ fn group_install_refuses_every_hostile_group_name() {
 
 #[test]
 fn from_and_group_lines_render_benign_values() {
-    let out = render_containerfile(
-        &with_target_image("quay.io/centos-bootc/centos-bootc:stream10"),
-        None,
-        None,
-    );
+    let mut snap = with_target_image("quay.io/centos-bootc/centos-bootc:stream10");
+    snap.baseline =
+        inspectah_core::test_support::empty_base(inspectah_core::types::os::OsRelease {
+            id: "centos".into(),
+            name: "CentOS Stream".into(),
+            version_id: "10".into(),
+            ..Default::default()
+        });
+    let out = render_containerfile(&snap, None, None);
     assert!(
         out.contains("FROM quay.io/centos-bootc/centos-bootc:stream10"),
         "{out}"

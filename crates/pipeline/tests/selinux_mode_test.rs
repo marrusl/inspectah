@@ -141,6 +141,7 @@ fn snapshot(modes: SelinuxModes, cmdline: &str, base: BaseSelinux) -> Inspection
         "web01", cmdline,
     ));
     snap.baseline = baseline(base);
+    snap.target_image = inspectah_core::test_support::target_for(&snap.baseline.release);
     snap
 }
 
