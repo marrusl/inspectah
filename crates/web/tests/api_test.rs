@@ -3360,13 +3360,16 @@ fn build_web_sections_item_counts() {
 async fn health_pretty_name_fallback_to_name() {
     // When pretty_name is empty, os_name should fall back to name
     let mut snap = InspectionSnapshot::new();
-    snap.os_release = Some(OsRelease {
+    let release = OsRelease {
         name: "Fedora Linux".into(),
         pretty_name: "".into(),
         version_id: "41".into(),
         id: "fedora".into(),
         ..Default::default()
-    });
+    };
+    snap.target_image = inspectah_core::test_support::target_for(&release);
+    snap.baseline = inspectah_core::test_support::empty_base(release.clone());
+    snap.os_release = Some(release);
     let state = Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),
     });

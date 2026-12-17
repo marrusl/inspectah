@@ -8,10 +8,15 @@ use crate::types::os::OsRelease;
 
 /// The host release a snapshot that records none is given.
 pub fn test_host_release() -> OsRelease {
+    rhel_release("9.6")
+}
+
+/// The release a RHEL `version_id` host reports in `/etc/os-release`.
+pub fn rhel_release(version_id: &str) -> OsRelease {
     OsRelease {
         id: "rhel".into(),
         name: "Red Hat Enterprise Linux".into(),
-        version_id: "9.6".into(),
+        version_id: version_id.into(),
         ..Default::default()
     }
 }
@@ -24,6 +29,18 @@ pub fn test_target() -> TargetImageIdentity {
     TargetImageIdentity {
         image_ref: TEST_TARGET_IMAGE.into(),
         strategy: ResolutionStrategy::OsRelease,
+    }
+}
+
+/// The target a scan resolves from a host's `/etc/os-release` when no
+/// other source names one: for RHEL, the `latest` tag of `release`'s major
+/// release.
+pub fn target_for(release: &OsRelease) -> TargetImageIdentity {
+    let resolved = crate::baseline::resolve_base_image(release, None, None, None)
+        .expect("a test release with a bootc base");
+    TargetImageIdentity {
+        image_ref: resolved.image_ref,
+        strategy: resolved.strategy,
     }
 }
 

@@ -255,9 +255,10 @@ async fn fleet_class_rows_and_key_edits_are_refused_over_http() {
     .await;
 }
 
-/// The scan of a host holding the NVMe host id and the IQN, with
-/// `target` as the base the Containerfile builds on.
-fn nvme_snap(target: &str) -> InspectionSnapshot {
+/// The scan of a RHEL `version_id` host holding the NVMe host id and the
+/// IQN, compared with a base of that release, with that release's
+/// `rhel-bootc` image as the base the Containerfile builds on.
+fn nvme_snap(version_id: &str) -> InspectionSnapshot {
     let mut snap = scan_with(
         SysctlHost::new()
             .rpm_owned(IQN, "iscsi-initiator-utils")
@@ -268,10 +269,14 @@ fn nvme_snap(target: &str) -> InspectionSnapshot {
             .file(HOSTNQN, "nqn.2014-08.org.nvmexpress:uuid:api\n"),
         inspectors(),
     );
+    let release = inspectah_core::test_support::rhel_release(version_id);
+    let major = release.major().expect("a RHEL release");
     snap.target_image = inspectah_core::baseline::TargetImageIdentity {
-        image_ref: target.into(),
+        image_ref: format!("registry.redhat.io/rhel{major}/rhel-bootc:{version_id}"),
         strategy: inspectah_core::baseline::ResolutionStrategy::CliOverride,
     };
+    snap.baseline.release = release.clone();
+    snap.os_release = Some(release);
     snap
 }
 
@@ -293,7 +298,7 @@ fn view_row(view: &serde_json::Value, path: &str) -> serde_json::Value {
 /// keeps its first-boot notice.
 #[tokio::test]
 async fn the_nvme_host_id_row_is_owed_on_a_rhel_9_base() {
-    let snap = nvme_snap("registry.redhat.io/rhel9/rhel-bootc:9.8");
+    let snap = nvme_snap("9.8");
     let (_, view) = send(&app(snap), "GET", "/api/view", None).await;
     let nvme = view_row(&view, HOSTNQN);
     assert_eq!(nvme["notice"]["kind"], "owed", "{nvme}");
@@ -321,7 +326,7 @@ async fn the_nvme_host_id_row_is_owed_on_a_rhel_9_base() {
 /// so a RHEL 10 base derives the id and the view owes no step for it.
 #[tokio::test]
 async fn the_nvme_host_id_row_follows_the_target_base() {
-    let snap = nvme_snap("registry.redhat.io/rhel10/rhel-bootc:10.2");
+    let snap = nvme_snap("10.2");
     assert!(
         inspectah_pipeline::render::machine_state::provisioning_steps(&snap).is_empty(),
         "the audit report owes nothing"

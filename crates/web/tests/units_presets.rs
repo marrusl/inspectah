@@ -6,10 +6,11 @@
 //! scan of RHEL 10.2 (inspectah e6591669, schema 28) in today's layout, on
 //! that host's release and target image. The scan's defaults are left to
 //! `decide_host`, and the instance whose reads are unknown carries the
-//! `reads_unknown` fact that replaced its note. Only what a row's outcome
-//! reads is kept: the local unit files, the service the local timer starts
-//! and the timer's description, and the WireGuard configuration, whose key
-//! the scan redacted.
+//! `reads_unknown` fact that replaced its note. Its base is an empty one
+//! of the same release. Only what a row's outcome reads is kept: the local
+//! unit files, the service the local timer starts and the timer's
+//! description, and the WireGuard configuration, whose key the scan
+//! redacted.
 //!
 //! The planted section is the kitchen-sink one plus one record per case
 //! the scan lacks (`*-demo` names), and a default target whose replacement
@@ -165,14 +166,16 @@ fn myapp_report_timer() -> ScheduledTaskSection {
 
 fn snapshot(units: Value, files: Vec<ConfigFileEntry>) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
-    snap.os_release = Some(OsRelease {
+    let release = OsRelease {
         name: "Red Hat Enterprise Linux".into(),
         version: "10.2 (Coughlan)".into(),
         version_id: "10.2".into(),
         id: "rhel".into(),
         pretty_name: "Red Hat Enterprise Linux 10.2 (Coughlan)".into(),
         ..Default::default()
-    });
+    };
+    snap.baseline = inspectah_core::test_support::empty_base(release.clone());
+    snap.os_release = Some(release);
     snap.target_image = TargetImageIdentity {
         image_ref: "registry.redhat.io/rhel10/rhel-bootc:10.2".into(),
         strategy: ResolutionStrategy::OsRelease,

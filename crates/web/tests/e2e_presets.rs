@@ -307,10 +307,12 @@ pub fn with_groups() -> InspectionSnapshot {
     snap
 }
 
-/// The repo-disagreement presets: a verified third-party `vendor` repo
-/// with two packages, included at scan when `included`, else excluded.
+/// The repo-disagreement presets: a RHEL 9.4 host with a verified
+/// third-party `vendor` repo with two packages, included at scan when
+/// `included`, else excluded.
 pub fn vendor_repo(included: bool) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
+    snap.os_release = Some(base_release());
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
         packages: HashMap::new(),
@@ -342,9 +344,16 @@ pub fn vendor_repo(included: bool) -> InspectionSnapshot {
 /// A stock RHEL host's units (run R4 in
 /// `process-docs/skills/real-host-validation-runs.md`): the default target
 /// `multi-user.target` and, on RHEL 9, `NetworkManager-wait-online.service`
-/// enabled against a disable preset, carried.
+/// enabled against a disable preset, carried. The host is the run's RHEL
+/// 9.8 or 10.2, with the target a scan resolves for it and an empty base
+/// of its release.
 pub fn stock_units(rhel9: bool) -> InspectionSnapshot {
+    use inspectah_core::test_support::{empty_base, rhel_release, target_for};
     let mut snap = InspectionSnapshot::new();
+    let release = rhel_release(if rhel9 { "9.8" } else { "10.2" });
+    snap.target_image = target_for(&release);
+    snap.baseline = empty_base(release.clone());
+    snap.os_release = Some(release);
     let target = named("multi-user.target");
     let state_changes = if rhel9 {
         vec![unit(

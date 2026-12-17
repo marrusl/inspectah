@@ -65,6 +65,15 @@ each crate's test binaries and, for unit tests, from `lib.rs` or
 `main.rs`. A test whose subject is the base builds its own; one with a
 base of empty `VERSION_ID` is given the host's release.
 
+The test default target and base are RHEL 9, so a test that puts a
+snapshot on another release sets the host, target and base together:
+`inspectah_core::test_support::rhel_release`, `target_for` (the target a
+scan resolves from a release) and `empty_base`. A RHEL 10 or Fedora host
+left on the defaults is a pairing `load` refuses, and a test that renders
+without loading never sees the refusal. The web fixture recorder
+(`crates/web/tests/e2e_fixtures_test.rs`) checks that each preset loads
+before it records it.
+
 ## Resolution no longer maps a release
 
 `resolve_from_os_release` builds the ref from the host's own major release

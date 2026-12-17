@@ -36,12 +36,31 @@ const FIXTURE_DIR: &str = "ui/e2e/fixtures";
 /// The status a mocked POST answer is served with.
 const STATUS_KEY: &str = "_status";
 
+/// The router over `snap`, once `snap` is shown to be one a scan could
+/// write: [`assert_loads`].
 fn app(snap: InspectionSnapshot) -> axum::Router {
+    assert_loads(&snap);
     let state = Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),
     });
     inspectah_web::router(state, "http://localhost:8642")
         .layer(axum::middleware::map_request(with_loopback_host))
+}
+
+/// `snap` serializes and [`InspectionSnapshot::load`] accepts it, and its
+/// target names the host's major release, a check the scan makes and the
+/// load gate does not repeat. The session is built from `snap` directly,
+/// so without this a preset `load` refuses would still be recorded.
+fn assert_loads(snap: &InspectionSnapshot) {
+    let json = snap.to_validated_json().expect("the preset writes");
+    let loaded =
+        InspectionSnapshot::load(&json).unwrap_or_else(|e| panic!("the preset loads: {e}"));
+    let host = loaded
+        .os_release
+        .as_ref()
+        .expect("load requires a host release");
+    inspectah_core::baseline::check_target_ref(host, &loaded.target_image.image_ref)
+        .unwrap_or_else(|e| panic!("the preset's target names its host's release: {e:?}"));
 }
 
 /// A `oneshot` request carries no `Host`, which the router refuses; a
