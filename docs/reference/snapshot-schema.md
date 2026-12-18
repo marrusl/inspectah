@@ -12,7 +12,7 @@ image-mode migration. The structure has 33 top-level fields, listed in the
 tables below. A snapshot loads only in the inspectah release that wrote it:
 see [Loading and schema version](#loading-and-schema-version).
 
-**Schema version:** 39
+**Schema version:** 41
 {: .label .label-blue }
 
 **Source:** `crates/core/src/snapshot.rs`
@@ -40,7 +40,7 @@ see [Loading and schema version](#loading-and-schema-version).
 
 | Field | Type | Description |
 |:------|:-----|:------------|
-| `schema_version` | `u32` | Schema version number, currently **39**. Checked on load: any other value is rejected. |
+| `schema_version` | `u32` | Schema version number, currently **41**. Checked on load: any other value is rejected. |
 | `meta` | `Map<String, Value>` | Free-form metadata written by `scan`: `hostname`, `hostname_source`, `timestamp` (RFC 3339), and `inspectah_version`. `hostname` is the static name from `/etc/hostname`, or when that is empty the transient name from `/proc/sys/kernel/hostname`, and is omitted when neither names the host. `hostname_source` is the file that supplied it, or `none` when no name was found. On an aggregate it holds only `aggregate_source`; each host's keys are in `aggregate_meta.hosts`. |
 | `os_release` | `OsRelease?` | Parsed `/etc/os-release` fields (name, version, version ID, ID, ID-like, pretty name, variant ID). |
 | `system_type` | `SystemType` | Detected system kind, serialized as `package-mode`, `rpm-ostree`, or `bootc`. Default: `unknown`. |
@@ -144,11 +144,11 @@ Snapshots serialize to JSON via `serde`. Key behaviors:
 In practice:
 
 - A tarball from a different inspectah release does not load in `refine` or `aggregate` when the two releases use different schema versions, which is the usual case between releases. Re-scan the host with the release you are running.
-- `refine` stops with an error. For a tarball whose snapshot is schema 38, the output is:
+- `refine` stops with an error. For a tarball whose snapshot is schema 39, the output is:
 
   ```text
   Loading snapshot...
-  error: snapshot load error: unsupported schema version: 38 (accepted: 39)
+  error: snapshot load error: unsupported schema version: 39 (accepted: 41)
   ```
 
 - `aggregate` stops with `inputs refused:` and one line per tarball it cannot load, naming the file, and writes nothing.
