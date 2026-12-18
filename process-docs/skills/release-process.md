@@ -211,71 +211,57 @@ That is expected for those binaries, not a defect to chase.
 
 ## Pre-commit checks
 
-Run these yourself and read the output before committing the release.
+Release commits are made in a worktree, and the pre-commit hook is the
+gate. Do not run the suite separately: the hook runs fmt, clippy and test
+on the commit and prints one line per gate, such as
+`pre-commit: test ok (114 s)`. Read those lines before tagging. `test ok`
+means the whole suite passed with 0 failed; the hook prints no counts, so
+there is no pass count to compare against.
 
-```bash
-cargo build --workspace
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D clippy::all
-cargo test --workspace
+The clippy gate is `cargo clippy --workspace --all-targets -- -D
+clippy::all`, and its expected result is zero warnings. That line matches
+`CLAUDE.md` and the hook exactly; if you change one, change all three.
+`-D` makes warnings errors, and `--all-targets` checks test targets too.
+
+A release commit changes no source, but the version bump rewrites
+`Cargo.lock` and every crate version, so the hook's build and test gates
+still confirm the workspace builds and the suite passes at the bumped
+version.
+
+**Ignored tests.** The hook does not report them, and a quarantined test
+is the one thing a green gate can hide. Check without running the suite:
+
+```sh
+grep -rnE '^\s*#\[ignore\]' crates --include='*.rs'
+grep -rn 'TODO(green-suite)' crates --include='*.rs'
 ```
 
-**The expected clippy result is zero warnings, and the command now fails
-if there are any.** This line matches `CLAUDE.md` and the pre-commit
-hook exactly; if you change one, change all three.
-
-Two flags carry that guarantee. `-D` makes warnings errors: the earlier
-`-W` form exited 0 however many it printed, which is why the hook's
-clippy gate could never block and why the baseline below was allowed to
-stand. `--all-targets` checks test targets too; without it clippy sees
-lib and bin only, and every warning this tree has ever carried lived in
-a test target.
-
-Until v0.9.0-beta.4 this section documented a standing baseline of nine
-pre-existing warnings to compare against. **That baseline is retired --
-the nine were fixed and the gate now enforces zero.** If you are reading
-an older release's notes and expecting nine, that is why.
-
-Build and test are part of the gate even though a release commit changes
-no source: the version bump rewrites `Cargo.lock` and every crate
-version, so confirm the workspace still builds and the suite still
-passes at the bumped version. v0.9.0-beta.2 was 2784 passed, 0 failed,
-6 ignored; v0.9.0-beta.3 was 2785 passed, 0 failed, 6 ignored; v0.9.0-beta.4
-was 2969 passed, 0 failed, 6 ignored, across 83 suites; v0.9.0-beta.5 was
-2990 passed, 0 failed, **0 ignored**, across 84 binaries. The jump at
-beta.4 is expected (it carries the whole accumulated `[Unreleased]`
-body plus the TUI removal) -- the pass count legitimately grows release to
-release, so don't treat a gap against this baseline as a problem on its
-own. **0 failed and 0 ignored are the numbers that signal trouble**, not
-the pass count.
-
-**The ignored count flipped at beta.5 and the older figures above are
-not the target.** The quarantine was emptied on 2026-11-04: the one
-quarantined test that passed was un-ignored and the parked one deleted
-(`763d0d58`), and four obsolete HTML report tests went with them
-(`93549d39`). Six ignored was the healthy number up to beta.4; zero is
-the healthy number now, and a nonzero ignored count means something was
-quarantined since.
+Both print nothing when healthy. A bare `#[ignore]` or a
+`TODO(green-suite)` marks a test quarantined as a pre-existing failure,
+which the hook's block message allows and nothing expires. Tests ignored
+with a reason string, such as `#[ignore = "needs podman and
+INSPECTAH_BUILD_TEST_BASE; see the module docs"]`, are not quarantined:
+each needs a real host, an env var or a child process that a plain
+`cargo test` cannot supply, so they are expected.
 
 Two sandbox traps make a clean tree look broken. Neither is a real
 failure, and both cost time on more than one release:
 
 - **`npm ci` hangs.** The `inspectah-web` `build.rs` runs it and it needs
-  network. Set `INSPECTAH_SKIP_UI=1` on the gate commands above when the
-  release commit touches no frontend source. It has no effect on
-  `git commit`, because the pre-commit hook unsets it: run the commit
-  with the sandbox disabled, as the next item says. Do not reach for
+  network. The pre-commit hook unsets `INSPECTAH_SKIP_UI`, so the setting does not
+  help `git commit`: run the commit with the sandbox disabled, as the next
+  item says. Do not reach for
   `--no-verify`. (Never set it for release *binaries*
   -- see "Build targets".)
 - **`refine_e2e_test::refine_server_lifecycle` fails with
   `PermissionDenied`.** The test binds a TCP listener, which the sandbox
   refuses:
   `Os { code: 1, kind: PermissionDenied, message: "Operation not permitted" }`.
-  `cargo test` aborts at that point, so the run also reports a *partial*
-  pass count (191, not 2785) and looks like a mass failure. It is
-  pre-existing and unrelated to any release change. Run the gate and the
-  commit with the sandbox disabled, which also lets the pre-commit hook's
-  real test gate run and pass.
+  `cargo test` aborts at that point, so the run reports only a *partial* set of
+  results and looks like a mass failure. It is
+  pre-existing and unrelated to any release change. Run the commit with the
+  sandbox disabled, which lets the pre-commit hook's real test gate run
+  and pass.
 
 ## Commit and tag
 
