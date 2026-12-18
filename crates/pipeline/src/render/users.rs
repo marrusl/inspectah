@@ -17,7 +17,9 @@ use super::comment::{hidden_characters_note_for, needs_escape};
 use super::fleet_notices::AccountComment;
 use super::language_packages::sanitize_for_comment;
 use super::ownership::{AccountPlan, Namespace, base_holds, base_ships_package, created_elsewhere};
-use super::safety::{AccountName, CryptHash, ExportPath, double_quoted_word_refusal};
+use super::safety::{
+    AccountName, CryptHash, ExportPath, double_quoted_word_refusal, has_line_break_or_control,
+};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1206,6 +1208,11 @@ const USERS_TMPFILES_STAGED: &str = "config/usr/lib/tmpfiles.d/inspectah-users.c
 /// The mode of a created home: the RHEL bootc bases' `HOME_MODE`.
 const HOME_MODE: &str = "0700";
 
+/// The mode of a user's `.ssh` directory and of its `authorized_keys`,
+/// as sshd's `StrictModes` accepts them.
+const SSH_DIR_MODE: &str = "0700";
+const AUTHORIZED_KEYS_MODE: &str = "0600";
+
 /// The line above the `groupadd` lines, emitted once when there is one.
 const GROUP_COMMENT: &str =
     "# New groups use the host's gid when one is fixed, so files owned by number still match.";
@@ -1254,15 +1261,77 @@ const HOME_COMMENT: [&str; 3] = [
     "# host, put a file named inspectah-users.conf in /etc/tmpfiles.d/.",
 ];
 
-/// The first lines of the keys comment.
-const KEYS_COMMENT: [&str; 2] = [
-    "# SSH keys are not part of this image. Provision them at install time with",
-    "# kickstart (sshkey --username=<user>), cloud-init, or a systemd credential.",
+/// The home comment's last lines, when the file writes some user's
+/// `authorized_keys`.
+const KEYS_IN_IMAGE_COMMENT: [&str; 2] = [
+    "# The first boot also writes each user's authorized_keys with the SSH keys",
+    "# this scan kept.",
 ];
 
-/// The keys comment's third line, when the scan kept keys.
-const KEPT_KEYS_COMMENT: &str =
-    "# inspectah-users.ks has the sshkey lines for the keys this scan kept.";
+/// The first lines of the keys comment, above the users with keys on the
+/// host whose keys the image does not write.
+const KEYS_COMMENT: [&str; 2] = [
+    "# These users' SSH keys are not in this image. Provision them at install time",
+    "# with kickstart (sshkey --username=<user>), cloud-init, or a systemd credential.",
+];
+
+/// The keys comment's next line, when the scan kept no keys.
+const PRESERVE_KEYS_COMMENT: &str = "# Scan with --preserve ssh-keys to put them in the image.";
+
+/// Why the image refuses a kept key: it is empty.
+const KEY_IS_EMPTY: &str = "is empty";
+
+/// Why the image refuses a kept key: a line break would end the
+/// tmpfiles line and start a directive the snapshot chose.
+const KEY_HAS_LINE_BREAK: &str = "holds a line break or control character";
+
+/// One kept key, proved to fit a tmpfiles argument: not empty, no line
+/// break or control character, `\` and `%` escaped.
+#[derive(Debug)]
+struct TmpfilesKey(String);
+
+impl TmpfilesKey {
+    /// Prove `key` fits on the `f` line, or say why it does not.
+    /// tmpfiles unescapes C escapes and expands `%` specifiers in the
+    /// argument, so `\` and `%` are doubled; quotes and spaces pass
+    /// through as written.
+    fn new(key: &str) -> Result<Self, &'static str> {
+        if key.is_empty() {
+            return Err(KEY_IS_EMPTY);
+        }
+        if has_line_break_or_control(key) {
+            return Err(KEY_HAS_LINE_BREAK);
+        }
+        Ok(Self(key.replace('\\', "\\\\").replace('%', "%%")))
+    }
+
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What the image does with one kept key.
+enum PlannedKey {
+    Line(TmpfilesKey),
+    /// No line: a FIXME naming why and the key, sanitized for a comment
+    /// while planning.
+    Refused {
+        reason: &'static str,
+        shown_key: String,
+    },
+}
+
+impl PlannedKey {
+    fn of(key: &str) -> Self {
+        match TmpfilesKey::new(key) {
+            Ok(key) => Self::Line(key),
+            Err(reason) => Self::Refused {
+                reason,
+                shown_key: sanitize_for_comment(key),
+            },
+        }
+    }
+}
 
 /// The users the Containerfile creates, each proved once. Every line the
 /// users block writes comes from `accepted`.
@@ -1277,6 +1346,8 @@ pub(crate) struct ContainerfileUserPlan {
     /// build creates ([`CreationStep`]); the block after the packages
     /// keeps the passwords, homes and keys.
     before_packages: bool,
+    /// The scan kept SSH keys (`--preserve ssh-keys`).
+    preserved_ssh_keys: bool,
     /// Included local users a package the image gets creates, under
     /// either delivery: the users block skips them, and the image has
     /// them all the same.
@@ -1394,9 +1465,8 @@ struct PlannedUser {
     home_rule: HomeRule,
     password: PlannedPassword,
     ssh_key_count: u64,
-    /// The scan kept this user's keys (`ssh_keys`), so the kickstart
-    /// fragment has `sshkey` lines for them.
-    keys_kept: bool,
+    /// One per key the scan kept (`ssh_keys`), in snapshot order.
+    keys: Vec<PlannedKey>,
     /// The password choice is `preserve`: the host's own hash.
     preserved: bool,
 }
@@ -1533,6 +1603,7 @@ impl ContainerfileUserPlan {
             refused,
             groups,
             before_packages,
+            preserved_ssh_keys: snap.preserved_ssh_keys,
             package_users,
             fixes,
         }
@@ -1601,6 +1672,26 @@ impl ContainerfileUserPlan {
     /// a fixed gid or without one.
     pub(crate) fn creates_group(&self, name: &str) -> bool {
         self.groups.iter().any(|g| g.name.as_str() == name)
+    }
+
+    /// Whether the image writes `name`'s `authorized_keys`: an accepted
+    /// user with a `Tmpfiles` home rule and at least one
+    /// `PlannedKey::Line`. The one source for the `f` line, the
+    /// kickstart and blueprint, the notices and the no-login view field.
+    pub(crate) fn keys_in_image(&self, name: &str) -> bool {
+        self.accepted.iter().any(|u| {
+            u.name.as_str() == name
+                && matches!(u.home_rule, HomeRule::Tmpfiles(_))
+                && u.keys.iter().any(|k| matches!(k, PlannedKey::Line(_)))
+        })
+    }
+
+    /// How many accepted users [`Self::keys_in_image`] holds for.
+    pub(crate) fn users_with_keys_in_image(&self) -> usize {
+        self.accepted
+            .iter()
+            .filter(|u| self.keys_in_image(u.name.as_str()))
+            .count()
     }
 
     /// Whether the Containerfile writes a hash the password choice
@@ -1769,23 +1860,35 @@ impl ContainerfileUserPlan {
     }
 
     /// The text of the staged `inspectah-users.conf`: one `d` line per
-    /// accepted user whose home tmpfiles creates, each ending in a
-    /// newline. `None` when there is no such user, and then nothing is
-    /// staged or copied.
+    /// accepted user whose home tmpfiles creates and, when the image
+    /// writes the user's keys ([`Self::keys_in_image`]), the `.ssh` `d`
+    /// line and the `authorized_keys` `f` line after it, whose argument
+    /// is each accepted key followed by `\n`. Every line ends in a
+    /// newline. `None` when there is no home to create, and then nothing
+    /// is staged or copied.
     pub(crate) fn tmpfiles_conf(&self) -> Option<String> {
-        let lines: String = self
-            .accepted
-            .iter()
-            .filter_map(|u| match &u.home_rule {
-                HomeRule::Tmpfiles(path) => Some(format!(
-                    "d {} {HOME_MODE} {} {} -\n",
-                    path.as_str(),
-                    u.name.as_str(),
-                    u.primary_group.as_str()
-                )),
-                _ => None,
-            })
-            .collect();
+        let mut lines = String::new();
+        for u in &self.accepted {
+            let HomeRule::Tmpfiles(path) = &u.home_rule else {
+                continue;
+            };
+            let (home, user, group) = (path.as_str(), u.name.as_str(), u.primary_group.as_str());
+            lines.push_str(&format!("d {home} {HOME_MODE} {user} {group} -\n"));
+            if self.keys_in_image(user) {
+                lines.push_str(&format!("d {home}/.ssh {SSH_DIR_MODE} {user} {group} -\n"));
+                let argument: String = u
+                    .keys
+                    .iter()
+                    .filter_map(|k| match k {
+                        PlannedKey::Line(key) => Some(format!("{}\\n", key.as_str())),
+                        PlannedKey::Refused { .. } => None,
+                    })
+                    .collect();
+                lines.push_str(&format!(
+                    "f {home}/.ssh/authorized_keys {AUTHORIZED_KEYS_MODE} {user} {group} - {argument}\n"
+                ));
+            }
+        }
         (!lines.is_empty()).then_some(lines)
     }
 
@@ -1793,6 +1896,9 @@ impl ContainerfileUserPlan {
         let mut body = Vec::new();
         if self.tmpfiles_conf().is_some() {
             body.extend(HOME_COMMENT.iter().map(|l| l.to_string()));
+            if self.users_with_keys_in_image() > 0 {
+                body.extend(KEYS_IN_IMAGE_COMMENT.iter().map(|l| l.to_string()));
+            }
             let (dir, _) = USERS_TMPFILES_CONF
                 .rsplit_once('/')
                 .expect("USERS_TMPFILES_CONF is an absolute file path");
@@ -1817,21 +1923,23 @@ impl ContainerfileUserPlan {
         body
     }
 
+    /// The keys comment, listing the users with keys on the host whose
+    /// keys the image does not write, then a FIXME for each key the
+    /// image refuses, whoever's it is.
     fn keys_lines(&self) -> Vec<String> {
         let mut body = Vec::new();
-        let with_keys: Vec<&PlannedUser> = self
+        let not_in_image: Vec<&PlannedUser> = self
             .accepted
             .iter()
-            .filter(|u| u.ssh_key_count > 0)
+            .filter(|u| u.ssh_key_count > 0 && !self.keys_in_image(u.name.as_str()))
             .collect();
-        if with_keys.is_empty() {
-            return body;
+        if !not_in_image.is_empty() {
+            body.extend(KEYS_COMMENT.iter().map(|l| l.to_string()));
+            if !self.preserved_ssh_keys {
+                body.push(PRESERVE_KEYS_COMMENT.into());
+            }
         }
-        body.extend(KEYS_COMMENT.iter().map(|l| l.to_string()));
-        if with_keys.iter().any(|u| u.keys_kept) {
-            body.push(KEPT_KEYS_COMMENT.into());
-        }
-        for user in with_keys {
+        for user in not_in_image {
             let count = match user.ssh_key_count {
                 1 => "1 key".to_string(),
                 n => format!("{n} keys"),
@@ -1841,6 +1949,16 @@ impl ContainerfileUserPlan {
                 "# {} had {count} in {home}/.ssh/authorized_keys on the host.",
                 user.name.as_str()
             ));
+        }
+        for user in &self.accepted {
+            for key in &user.keys {
+                if let PlannedKey::Refused { reason, shown_key } = key {
+                    body.push(format!(
+                        "# FIXME: SSH key for user {} not written: the key {reason}: {shown_key}",
+                        user.name.as_str()
+                    ));
+                }
+            }
         }
         body
     }
@@ -1939,7 +2057,7 @@ fn plan_user(
         home_rule: HomeRule::NotCreated,
         password,
         ssh_key_count: u.get("ssh_key_count").and_then(|v| v.as_u64()).unwrap_or(0),
-        keys_kept: !ssh_keys(u).is_empty(),
+        keys: ssh_keys(u).iter().map(|k| PlannedKey::of(k)).collect(),
         preserved: password_choice(u) == UserPasswordChoice::Preserve,
     };
     Ok(user)
@@ -2226,8 +2344,7 @@ mod tests {
             "password warning missing"
         );
         assert!(output.contains("chpasswd -e"), "chpasswd missing");
-        // Keys are provisioned, not copied: the one COPY is the staged
-        // tmpfiles file.
+        // The kept key goes in the staged tmpfiles file: the one COPY.
         let copies: Vec<&str> = output.lines().filter(|l| l.contains("COPY")).collect();
         assert_eq!(
             copies,
@@ -2235,11 +2352,11 @@ mod tests {
             "{output}"
         );
         assert!(!output.contains("install -d"), "{output}");
-        assert!(
-            output.contains("# alice had 1 key in /home/alice/.ssh/authorized_keys on the host."),
-            "{output}"
-        );
-        assert!(output.contains(KEPT_KEYS_COMMENT), "{output}");
+        for line in KEYS_IN_IMAGE_COMMENT {
+            assert!(output.lines().any(|l| l == line), "{line}: {output}");
+        }
+        assert!(!output.contains("# alice had"), "{output}");
+        assert!(!output.contains(KEYS_COMMENT[0]), "{output}");
 
         let groupadd_pos = output.find("groupadd").unwrap();
         let useradd_pos = output.find("RUN useradd").unwrap();
@@ -2293,7 +2410,13 @@ mod tests {
         let plan = ContainerfileUserPlan::from_snapshot(&snap, &Default::default());
         assert_eq!(
             plan.tmpfiles_conf().as_deref(),
-            Some("d /var/home/alice 0700 alice alice -\nd /var/home/bob 0700 bob bob -\n")
+            Some(
+                "d /var/home/alice 0700 alice alice -\n\
+                 d /var/home/alice/.ssh 0700 alice alice -\n\
+                 f /var/home/alice/.ssh/authorized_keys 0600 alice alice - \
+                 ssh-rsa AAAA... alice@host\\n\n\
+                 d /var/home/bob 0700 bob bob -\n"
+            )
         );
 
         // A home of `/` and no home at all have no rule to emit.
@@ -2499,5 +2622,80 @@ mod tests {
             );
             assert!(cf.contains("# FIXME:"), "{what}: no FIXME: {cf}");
         }
+    }
+
+    /// A key the tmpfiles argument cannot carry as one line: empty, or
+    /// holding a control character or any line terminator, C1, U+2028
+    /// and U+2029 included.
+    #[test]
+    fn tmpfiles_key_refusals() {
+        let cases = [
+            ("", KEY_IS_EMPTY),
+            ("ssh-ed25519 AAAA\0test", KEY_HAS_LINE_BREAK),
+            ("ssh-ed25519 AAAA\ttest", KEY_HAS_LINE_BREAK),
+            ("ssh-ed25519 AAAA\rtest", KEY_HAS_LINE_BREAK),
+            ("ssh-ed25519 AAAA\ntest", KEY_HAS_LINE_BREAK),
+            ("ssh-ed25519 AAAA\u{85}test", KEY_HAS_LINE_BREAK),
+            ("ssh-ed25519 AAAA\u{9b}test", KEY_HAS_LINE_BREAK),
+            ("ssh-ed25519 AAAA\u{2028}test", KEY_HAS_LINE_BREAK),
+            ("ssh-ed25519 AAAA\u{2029}test", KEY_HAS_LINE_BREAK),
+        ];
+        for (key, reason) in cases {
+            assert_eq!(
+                TmpfilesKey::new(key).map(|k| k.as_str().to_string()),
+                Err(reason),
+                "{key:?}"
+            );
+        }
+    }
+
+    /// tmpfiles unescapes C escapes and expands `%` specifiers in the
+    /// argument, so `\` and `%` are doubled; quotes and spaces are not.
+    #[test]
+    fn tmpfiles_key_escapes_backslash_and_percent() {
+        let cases = [
+            ("ssh-ed25519 AAAA a%b", "ssh-ed25519 AAAA a%%b"),
+            (
+                r#"command="echo a\nb" ssh-ed25519 AAAA c"#,
+                r#"command="echo a\\nb" ssh-ed25519 AAAA c"#,
+            ),
+            (
+                r#"from="10.0.0.1",no-pty ssh-ed25519 AAAA two words"#,
+                r#"from="10.0.0.1",no-pty ssh-ed25519 AAAA two words"#,
+            ),
+        ];
+        for (key, argument) in cases {
+            let planned = TmpfilesKey::new(key).expect("an accepted key");
+            assert_eq!(planned.as_str(), argument, "{key:?}");
+        }
+    }
+
+    /// alice's home is created by tmpfiles and one of her two keys is
+    /// accepted; bob's keys were kept, but the image does not create his
+    /// home. Only alice's keys are in the image.
+    #[test]
+    fn keys_in_image_mixed_users() {
+        use serde_json::json;
+        let mut alice = test_user();
+        alice["ssh_key_count"] = json!(2);
+        alice["ssh_keys"] = json!([
+            "ssh-ed25519 AAAA...test alice@laptop",
+            "ssh-ed25519 AAAA...test\u{2028}x"
+        ]);
+        let bob = json!({
+            "name": "bob", "uid": 1002, "gid": 1002,
+            "shell": "/bin/bash", "home": "/opt/bob",
+            "supplementary_groups": [],
+            "primary_group": "bob",
+            "group_gids": {"bob": 1002},
+            "ssh_key_count": 1,
+            "ssh_keys": ["ssh-ed25519 AAAA...test bob@host"]
+        });
+        let snap = snap_with(vec![alice, bob], vec![test_group()]);
+        let plan = ContainerfileUserPlan::from_snapshot(&snap, &Default::default());
+        assert!(plan.keys_in_image("alice"));
+        assert!(!plan.keys_in_image("bob"));
+        assert!(!plan.keys_in_image("carol"));
+        assert_eq!(plan.users_with_keys_in_image(), 1);
     }
 }

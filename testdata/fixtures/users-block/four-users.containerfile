@@ -19,6 +19,7 @@ RUN useradd -M -u 1004 -g erin -G wheel -s '/bin/bash' -d '/home/erin' erin
 # tmpfiles resets their owner and mode on every boot; to change that on one
 # host, put a file named inspectah-users.conf in /etc/tmpfiles.d/.
 COPY config/usr/lib/tmpfiles.d/inspectah-users.conf /usr/lib/tmpfiles.d/
-# SSH keys are not part of this image. Provision them at install time with
-# kickstart (sshkey --username=<user>), cloud-init, or a systemd credential.
+# These users' SSH keys are not in this image. Provision them at install time
+# with kickstart (sshkey --username=<user>), cloud-init, or a systemd credential.
+# Scan with --preserve ssh-keys to put them in the image.
 # alice had 2 keys in /home/alice/.ssh/authorized_keys on the host.

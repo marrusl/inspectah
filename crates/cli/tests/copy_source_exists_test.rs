@@ -306,9 +306,10 @@ fn assert_every_staged_file_is_copied(path_label: &str, root: &Path) {
     );
 }
 
-/// The users block creates its user without copying anything: keys are
-/// provisioned at install time, so neither export writes a `users/` tree
-/// and no `COPY` names one.
+/// The users block creates its user without a `users/` tree: the kept
+/// key travels in the staged tmpfiles file, which the first boot writes
+/// to `authorized_keys`, so neither export writes a `users/` tree and no
+/// `COPY` names one.
 fn assert_users_block_stages_nothing(path_label: &str, root: &Path) {
     assert!(
         !root.join("users").exists(),
@@ -316,8 +317,19 @@ fn assert_users_block_stages_nothing(path_label: &str, root: &Path) {
     );
     let containerfile = std::fs::read_to_string(root.join("Containerfile")).expect("read");
     assert!(
-        containerfile.contains(&format!("{KEY_USER} had 1 key in")),
+        containerfile.contains("# The first boot also writes each user's authorized_keys"),
         "{path_label}: the users block must render the user with keys:\n{containerfile}"
+    );
+    let staged =
+        std::fs::read_to_string(root.join("config/usr/lib/tmpfiles.d/inspectah-users.conf"))
+            .expect("the staged users tmpfiles file");
+    let key_line = format!(
+        "f /var/home/{KEY_USER}/.ssh/authorized_keys 0600 {KEY_USER} appgrp - {}\\n",
+        KEY_USER_KEYS.trim_end()
+    );
+    assert!(
+        staged.lines().any(|l| l == key_line),
+        "{path_label}: the staged file must write the user's key:\n{staged}"
     );
     assert!(
         !containerfile.contains("COPY users/"),
@@ -396,8 +408,9 @@ const DISABLED_REPO_CONTENT: &str = "[epel-cisco-openh264]\n\
      enabled=0\n";
 
 /// A user with keys the scan keeps. The users block once staged them
-/// under `users/` and copied them into the image; it now copies nothing,
-/// so this user is what keeps the guard from holding vacuously over it.
+/// under `users/` and copied them into the image; they now travel in the
+/// staged tmpfiles file, so this user is what keeps the guard from
+/// holding vacuously over it.
 const KEY_USER: &str = "appuser";
 const KEY_USER_PASSWD: &str = "appuser:x:1001:1001::/home/appuser:/bin/bash\n";
 const KEY_USER_GROUP: &str = "wheel:x:10:appuser\nappgrp:x:1001:\n";

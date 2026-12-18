@@ -511,7 +511,15 @@ fn export_stages_users_tmpfiles() {
     inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
         .expect("render");
     let staged = std::fs::read_to_string(dir.path().join(STAGED_USERS_CONF)).expect("staged");
-    assert_eq!(staged, "d /var/home/alice 0700 alice appgrp -\n");
+    assert_eq!(
+        staged,
+        format!(
+            "d /var/home/alice 0700 alice appgrp -\n\
+             d /var/home/alice/.ssh 0700 alice appgrp -\n\
+             f /var/home/alice/.ssh/authorized_keys 0600 alice appgrp - {}\\n{}\\n\n",
+            ALICE_KEYS[0], ALICE_KEYS[1]
+        )
+    );
 
     snap.users_groups
         .as_mut()
@@ -526,40 +534,37 @@ fn export_stages_users_tmpfiles() {
     );
 }
 
-/// U6: the keys comment.
+/// U6: the keys comment lists the users with keys on the host whose
+/// keys the image does not write. A redacted scan lists them all, with
+/// the line naming `--preserve ssh-keys`; a scan that kept them puts
+/// them in the image and lists none.
 #[test]
 fn u6_keys_comment() {
     let exec = spec_host().with_file(
         "/home/erin/.ssh/authorized_keys",
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIErin erin@host\n",
     );
-    for preserve in [false, true] {
-        let out = section(&useradd(
-            collect_users(&exec, preserve),
-            &["alice", "carol", "erin"],
-        ));
-        assert_eq!(
-            out.matches("# SSH keys are not part of this image.")
-                .count(),
-            1,
-            "{out}"
-        );
-        assert!(
-            out.contains("# alice had 2 keys in /home/alice/.ssh/authorized_keys on the host."),
-            "{out}"
-        );
-        assert!(
-            out.contains("# erin had 1 key in /home/erin/.ssh/authorized_keys on the host."),
-            "{out}"
-        );
-        assert!(!out.contains("# carol had"), "{out}");
-        assert_eq!(
-            out.contains("# inspectah-users.ks has the sshkey lines"),
-            preserve,
-            "preserve = {preserve}: {out}"
-        );
-    }
-    let out = section(&useradd(collect_users(&exec, true), &["carol", "dave"]));
+    let out = section(&useradd(
+        collect_users(&exec, false),
+        &["alice", "carol", "erin"],
+    ));
+    assert_eq!(out.matches(KEYS_NOT_IN_IMAGE[0]).count(), 1, "{out}");
+    assert!(
+        out.contains("# alice had 2 keys in /home/alice/.ssh/authorized_keys on the host."),
+        "{out}"
+    );
+    assert!(
+        out.contains("# erin had 1 key in /home/erin/.ssh/authorized_keys on the host."),
+        "{out}"
+    );
+    assert!(!out.contains("# carol had"), "{out}");
+    assert!(out.lines().any(|l| l == SCAN_WITH_PRESERVE), "{out}");
+
+    let out = section(&useradd_kept(&exec, &["alice", "carol", "erin"]));
+    assert!(!out.contains(KEYS_NOT_IN_IMAGE[0]), "{out}");
+    assert!(!out.contains(" had "), "{out}");
+
+    let out = section(&useradd_kept(&exec, &["carol", "dave"]));
     assert!(!out.contains("SSH keys"), "{out}");
 }
 
@@ -1566,4 +1571,424 @@ fn a_base_primary_group_reports_the_base_gid() {
         .map(|cell| cell.split("</td>").next().unwrap_or(cell))
         .collect();
     assert_eq!(row, ["1101", "100"], "hostuser's uid and gid in the report");
+}
+
+// ============================================================
+// Kept SSH keys in the image under Image delivery
+// ============================================================
+
+/// alice's two keys in the § 4.4 host's `authorized_keys`, made up.
+const ALICE_KEYS: [&str; 2] = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAliceLaptop alice@laptop",
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAliceDesk alice@desk",
+];
+
+/// The home comment's last two lines, when the staged file has an `f`
+/// line.
+const KEYS_IN_IMAGE: [&str; 2] = [
+    "# The first boot also writes each user's authorized_keys with the SSH keys",
+    "# this scan kept.",
+];
+
+/// The first lines of the keys comment.
+const KEYS_NOT_IN_IMAGE: [&str; 2] = [
+    "# These users' SSH keys are not in this image. Provision them at install time",
+    "# with kickstart (sshkey --username=<user>), cloud-init, or a systemd credential.",
+];
+
+/// The keys comment's line when the scan kept no keys.
+const SCAN_WITH_PRESERVE: &str = "# Scan with --preserve ssh-keys to put them in the image.";
+
+/// The keys comment's old third line, which no export writes any more.
+const OLD_KEPT_KEYS: &str = "inspectah-users.ks has the sshkey lines";
+
+/// The refusal reasons a refused key's FIXME names.
+const EMPTY: &str = "is empty";
+const LINE_BREAK: &str = "holds a line break or control character";
+
+/// Each key the image refuses, with the reason and the key as its FIXME
+/// shows it: line breaks and control characters escaped. The comment
+/// escaper keeps a tab as it is, as every FIXME in the block does: a tab
+/// cannot end a comment line.
+const REFUSED_KEYS: [(&str, &str, &str); 9] = [
+    ("", EMPTY, ""),
+    (
+        "ssh-ed25519 AAAA...test\0x",
+        LINE_BREAK,
+        "ssh-ed25519 AAAA...test\\u{0}x",
+    ),
+    (
+        "ssh-ed25519 AAAA...test\tx",
+        LINE_BREAK,
+        "ssh-ed25519 AAAA...test\tx",
+    ),
+    (
+        "ssh-ed25519 AAAA...test\rx",
+        LINE_BREAK,
+        "ssh-ed25519 AAAA...test\\rx",
+    ),
+    (
+        "ssh-ed25519 AAAA...test\nx",
+        LINE_BREAK,
+        "ssh-ed25519 AAAA...test\\nx",
+    ),
+    (
+        "ssh-ed25519 AAAA...test\u{85}x",
+        LINE_BREAK,
+        "ssh-ed25519 AAAA...test\\u{85}x",
+    ),
+    (
+        "ssh-ed25519 AAAA...test\u{9b}x",
+        LINE_BREAK,
+        "ssh-ed25519 AAAA...test\\u{9b}x",
+    ),
+    (
+        "ssh-ed25519 AAAA...test\u{2028}x",
+        LINE_BREAK,
+        "ssh-ed25519 AAAA...test\\u{2028}x",
+    ),
+    (
+        "ssh-ed25519 AAAA...test\u{2029}x",
+        LINE_BREAK,
+        "ssh-ed25519 AAAA...test\\u{2029}x",
+    ),
+];
+
+/// The staged `inspectah-users.conf` for `snap`, as the export writes
+/// it, or `None` when it stages none.
+fn staged_conf(snap: &InspectionSnapshot) -> Option<String> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    users::write_users_tmpfiles(snap, &Default::default(), dir.path()).expect("write");
+    std::fs::read_to_string(dir.path().join(STAGED_USERS_CONF)).ok()
+}
+
+/// [`useradd`] over `exec`'s users with their keys kept, as a scan with
+/// `--preserve ssh-keys` records them.
+fn useradd_kept(exec: &MockExecutor, names: &[&str]) -> InspectionSnapshot {
+    let mut snap = useradd(collect_users(exec, true), names);
+    snap.preserved_ssh_keys = true;
+    snap
+}
+
+/// Set user `name`'s kept keys to `keys`: a snapshot can hold a key no
+/// collected line could.
+fn set_keys(snap: &mut InspectionSnapshot, name: &str, keys: &[&str]) {
+    let users = &mut snap.users_groups.as_mut().expect("users").users;
+    let user = users
+        .iter_mut()
+        .find(|u| u["name"] == name)
+        .unwrap_or_else(|| panic!("no user {name}"));
+    user["ssh_keys"] = serde_json::json!(keys);
+    user["ssh_key_count"] = serde_json::json!(keys.len());
+}
+
+/// The § 4.4 host with two more users whose keys the image cannot
+/// write: `rooty`, whose home is `/`, and `bob`, whose home under `/opt`
+/// the image does not create.
+fn host_with_uncreated_homes() -> MockExecutor {
+    spec_host()
+        .with_file(
+            "/etc/passwd",
+            &format!(
+                "{}rooty:x:1010:1010::/:/bin/bash\nbob:x:1011:1011::/opt/bob:/bin/bash\n",
+                fixture("passwd")
+            ),
+        )
+        .with_file(
+            "/etc/group",
+            &format!("{}rooty:x:1010:\nbob:x:1011:\n", fixture("group")),
+        )
+        .with_file(
+            "//.ssh/authorized_keys",
+            "ssh-ed25519 AAAA...test rooty@host\n",
+        )
+        .with_file(
+            "/opt/bob/.ssh/authorized_keys",
+            "ssh-ed25519 AAAA...test bob@laptop\nssh-ed25519 AAAA...test bob@desk\n",
+        )
+}
+
+/// alice's FIXME for a key the image refuses, up to the key.
+fn alice_fixme(reason: &str) -> String {
+    format!("# FIXME: SSH key for user alice not written: the key {reason}: ")
+}
+
+/// The staged file for alice when the image writes exactly `keys` for
+/// her, each already escaped for tmpfiles.
+fn alice_conf(keys: &[&str]) -> String {
+    let argument: String = keys.iter().map(|k| format!("{k}\\n")).collect();
+    format!(
+        "d /var/home/alice 0700 alice appgrp -\n\
+         d /var/home/alice/.ssh 0700 alice appgrp -\n\
+         f /var/home/alice/.ssh/authorized_keys 0600 alice appgrp - {argument}\n"
+    )
+}
+
+/// § 8: alice's two kept keys go in one `f` line after her `.ssh`
+/// directory, owned by her primary group `appgrp`, each followed by
+/// `\n`. Users whose home the image does not create get no key lines
+/// and are listed in the keys comment.
+#[test]
+fn tmpfiles_conf_writes_keys() {
+    let snap = useradd_kept(&host_with_uncreated_homes(), &["alice", "rooty", "bob"]);
+    let staged = staged_conf(&snap).expect("staged");
+    assert_eq!(staged, alice_conf(&ALICE_KEYS));
+    for line in staged.lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        assert_ne!(fields[4], "alice", "group field is the user: {line}");
+    }
+    assert!(
+        !staged.contains("rooty") && !staged.contains("bob"),
+        "{staged}"
+    );
+
+    let out = section(&snap);
+    for line in KEYS_NOT_IN_IMAGE {
+        assert!(out.lines().any(|l| l == line), "{line}:\n{out}");
+    }
+    assert!(out.contains("# rooty had 1 key in "), "{out}");
+    assert!(
+        out.contains("# bob had 2 keys in /opt/bob/.ssh/authorized_keys on the host."),
+        "{out}"
+    );
+    assert!(!out.contains("# alice had"), "{out}");
+}
+
+/// § 8, refusal: each of the nine inputs the image refuses gets one
+/// FIXME on one line, the block holds none of its line breaks or
+/// control characters, and the staged `f` argument is the accepted key
+/// alone.
+#[test]
+fn refused_keys_render_fixme() {
+    use inspectah_core::types::destination::LINE_TERMINATORS;
+
+    for (key, reason, shown) in REFUSED_KEYS {
+        let mut snap = useradd_kept(&spec_host(), &["alice"]);
+        set_keys(&mut snap, "alice", &[ALICE_KEYS[0], key]);
+        let out = section(&snap);
+        let prefix = alice_fixme(reason);
+        let fixmes: Vec<&str> = out.lines().filter(|l| l.starts_with(&prefix)).collect();
+        assert_eq!(fixmes, [format!("{prefix}{shown}")], "{key:?}:\n{out}");
+        assert!(
+            !out.chars().any(|c| c != '\n'
+                && c != '\t'
+                && (c.is_control() || LINE_TERMINATORS.contains(&c))),
+            "{key:?}: a raw line break or control character:\n{out}"
+        );
+        assert_eq!(
+            staged_conf(&snap).as_deref(),
+            Some(alice_conf(&ALICE_KEYS[..1]).as_str()),
+            "{key:?}"
+        );
+    }
+}
+
+/// § 8: with one key accepted and one refused, the accepted key is on
+/// the `f` line, the FIXME shows the refused one, and the user is not
+/// in the keys comment. With every key refused, there is no `.ssh` or
+/// `f` line and the user is.
+#[test]
+fn refused_key_fixme() {
+    let mut snap = useradd_kept(&spec_host(), &["alice"]);
+    set_keys(
+        &mut snap,
+        "alice",
+        &["ssh-ed25519 AAAA...test\rx", ALICE_KEYS[1]],
+    );
+    let out = section(&snap);
+    assert_eq!(
+        staged_conf(&snap).as_deref(),
+        Some(alice_conf(&ALICE_KEYS[1..]).as_str())
+    );
+    assert!(
+        out.lines()
+            .any(|l| l == format!("{}ssh-ed25519 AAAA...test\\rx", alice_fixme(LINE_BREAK))),
+        "{out}"
+    );
+    assert!(!out.contains(KEYS_NOT_IN_IMAGE[0]), "{out}");
+    assert!(!out.contains("# alice had"), "{out}");
+
+    set_keys(
+        &mut snap,
+        "alice",
+        &[
+            "ssh-ed25519 AAAA...test\nx",
+            "ssh-ed25519 AAAA...test\u{2029}x",
+        ],
+    );
+    let out = section(&snap);
+    assert_eq!(
+        staged_conf(&snap).as_deref(),
+        Some("d /var/home/alice 0700 alice appgrp -\n")
+    );
+    assert_eq!(
+        out.lines()
+            .filter(|l| l.starts_with(&alice_fixme(LINE_BREAK)))
+            .count(),
+        2,
+        "{out}"
+    );
+    assert!(out.contains(KEYS_NOT_IN_IMAGE[0]), "{out}");
+    assert!(
+        out.contains("# alice had 2 keys in /home/alice/.ssh/authorized_keys on the host."),
+        "{out}"
+    );
+    for line in KEYS_IN_IMAGE {
+        assert!(!out.contains(line), "{out}");
+    }
+}
+
+/// § 4: the home comment gains its last two lines only when the staged
+/// file has an `f` line; the `--preserve ssh-keys` line follows the keys
+/// comment only when the scan kept no keys; the old kept-keys line is
+/// gone.
+///
+/// Rows: (case, snapshot, keys in the image, keys comment, preserve line).
+#[test]
+fn keys_comment_states() {
+    let redacted = useradd(collect_users(&spec_host(), false), &["alice"]);
+    let kept = useradd_kept(&spec_host(), &["alice"]);
+    let mut refused = kept.clone();
+    set_keys(&mut refused, "alice", &[""]);
+    let rows = [
+        ("redacted", redacted, false, true, true),
+        ("kept", kept, true, false, false),
+        ("every key refused", refused, false, true, false),
+    ];
+    for (case, snap, in_image, comment, preserve_line) in rows {
+        let out = section(&snap);
+        let lines: Vec<&str> = out.lines().collect();
+        let copy = lines
+            .iter()
+            .position(|l| *l == USERS_CONF_COPY)
+            .unwrap_or_else(|| panic!("{case}: no COPY:\n{out}"));
+        assert_eq!(
+            lines[copy - 2..copy] == KEYS_IN_IMAGE,
+            in_image,
+            "{case}:\n{out}"
+        );
+        for line in KEYS_IN_IMAGE {
+            assert_eq!(lines.contains(&line), in_image, "{case}:\n{out}");
+        }
+        let keys = lines.iter().position(|l| *l == KEYS_NOT_IN_IMAGE[0]);
+        assert_eq!(keys.is_some(), comment, "{case}:\n{out}");
+        if let Some(keys) = keys {
+            assert_eq!(lines[keys + 1], KEYS_NOT_IN_IMAGE[1], "{case}:\n{out}");
+            assert_eq!(
+                lines[keys + 2] == SCAN_WITH_PRESERVE,
+                preserve_line,
+                "{case}:\n{out}"
+            );
+        }
+        assert_eq!(
+            lines.contains(&SCAN_WITH_PRESERVE),
+            preserve_line,
+            "{case}:\n{out}"
+        );
+        assert!(!out.contains(OLD_KEPT_KEYS), "{case}:\n{out}");
+    }
+}
+
+/// alice from [`spec_host`] (primary group `appgrp`, a home tmpfiles
+/// creates) with one accepted and one refused key, and bob with kept
+/// keys and a home under `/opt` the image does not create.
+fn mixed_users_snapshot() -> InspectionSnapshot {
+    let mut snap = useradd_kept(&host_with_uncreated_homes(), &["alice", "bob"]);
+    set_keys(&mut snap, "alice", &[ALICE_KEYS[0], MIXED_REFUSED_KEY]);
+    snap
+}
+
+/// alice's refused key in [`mixed_users_snapshot`].
+const MIXED_REFUSED_KEY: &str = "ssh-ed25519 AAAA...test alice@desk\u{2028}extra";
+
+/// § 8, mixed users: every surface reads the one predicate. Here, the
+/// Containerfile and the staged file.
+#[test]
+fn mixed_users() {
+    let snap = mixed_users_snapshot();
+    let out = section(&snap);
+    assert!(out.contains(KEYS_NOT_IN_IMAGE[0]), "{out}");
+    assert!(
+        out.contains("# bob had 2 keys in /opt/bob/.ssh/authorized_keys on the host."),
+        "{out}"
+    );
+    assert!(!out.contains("# alice had"), "{out}");
+    assert!(
+        out.lines().any(|l| l
+            == format!(
+                "{}ssh-ed25519 AAAA...test alice@desk\\u{{2028}}extra",
+                alice_fixme(LINE_BREAK)
+            )),
+        "{out}"
+    );
+    assert_eq!(staged_conf(&snap), Some(alice_conf(&ALICE_KEYS[..1])));
+}
+
+/// § 4, Fleet: when the accounts phase creates the users before the
+/// packages, the `COPY`, its comments, the keys comment and the FIXMEs
+/// stay with the home lines after the packages.
+#[test]
+fn fleet_keys_follow_home_lines() {
+    use inspectah_core::types::Disposition;
+    use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+    use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+
+    let mut snap = mixed_users_snapshot();
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "fleet".into(),
+        host_count: 2,
+        hostnames: vec!["host0".into(), "host1".into()],
+        merged_at: "2026-12-18T00:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: Default::default(),
+        hosts: Vec::new(),
+    });
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![PackageEntry {
+            name: "httpd".into(),
+            version: "2.4".into(),
+            release: "1.el9".into(),
+            arch: "x86_64".into(),
+            state: PackageState::Added,
+            disposition: Disposition::included(),
+            source_repo: "appstream".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let containerfile =
+        inspectah_pipeline::render::containerfile::render_containerfile(&snap, None, None);
+    let lines: Vec<&str> = containerfile.lines().collect();
+    let at = |line: &str| {
+        lines
+            .iter()
+            .position(|l| *l == line)
+            .unwrap_or_else(|| panic!("{line:?} in:\n{containerfile}"))
+    };
+    let useradd = lines
+        .iter()
+        .position(|l| l.starts_with("RUN useradd -M -u 1001 -g appgrp"))
+        .unwrap_or_else(|| panic!("alice's useradd:\n{containerfile}"));
+    let packages = lines
+        .iter()
+        .position(|l| l.starts_with("RUN dnf") && l.contains("install"))
+        .unwrap_or_else(|| panic!("the packages line:\n{containerfile}"));
+    let fixme = lines
+        .iter()
+        .position(|l| l.starts_with(&alice_fixme(LINE_BREAK)))
+        .unwrap_or_else(|| panic!("alice's FIXME:\n{containerfile}"));
+    let order = [
+        useradd,
+        packages,
+        at("# Home directories are created at boot by systemd-tmpfiles, not in the image."),
+        at(KEYS_IN_IMAGE[0]),
+        at(USERS_CONF_COPY),
+        at(KEYS_NOT_IN_IMAGE[0]),
+        at("# bob had 2 keys in /opt/bob/.ssh/authorized_keys on the host."),
+        fixme,
+    ];
+    assert!(
+        order.windows(2).all(|w| w[0] < w[1]),
+        "{order:?}:\n{containerfile}"
+    );
 }
