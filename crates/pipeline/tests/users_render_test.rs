@@ -1607,9 +1607,7 @@ const EMPTY: &str = "is empty";
 const LINE_BREAK: &str = "holds a line break or control character";
 
 /// Each key the image refuses, with the reason and the key as its FIXME
-/// shows it: line breaks and control characters escaped. The comment
-/// escaper keeps a tab as it is, as every FIXME in the block does: a tab
-/// cannot end a comment line.
+/// shows it: line breaks and control characters escaped, tab included.
 const REFUSED_KEYS: [(&str, &str, &str); 9] = [
     ("", EMPTY, ""),
     (
@@ -1620,7 +1618,7 @@ const REFUSED_KEYS: [(&str, &str, &str); 9] = [
     (
         "ssh-ed25519 AAAA...test\tx",
         LINE_BREAK,
-        "ssh-ed25519 AAAA...test\tx",
+        "ssh-ed25519 AAAA...test\\u{9}x",
     ),
     (
         "ssh-ed25519 AAAA...test\rx",
@@ -1770,9 +1768,8 @@ fn refused_keys_render_fixme() {
         let fixmes: Vec<&str> = out.lines().filter(|l| l.starts_with(&prefix)).collect();
         assert_eq!(fixmes, [format!("{prefix}{shown}")], "{key:?}:\n{out}");
         assert!(
-            !out.chars().any(|c| c != '\n'
-                && c != '\t'
-                && (c.is_control() || LINE_TERMINATORS.contains(&c))),
+            !out.chars()
+                .any(|c| c != '\n' && (c.is_control() || LINE_TERMINATORS.contains(&c))),
             "{key:?}: a raw line break or control character:\n{out}"
         );
         assert_eq!(

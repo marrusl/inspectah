@@ -1314,7 +1314,8 @@ impl TmpfilesKey {
 enum PlannedKey {
     Line(TmpfilesKey),
     /// No line: a FIXME naming why and the key, sanitized for a comment
-    /// while planning.
+    /// while planning, tab included: the FIXME shows every character that
+    /// refused the key.
     Refused {
         reason: &'static str,
         shown_key: String,
@@ -1327,7 +1328,10 @@ impl PlannedKey {
             Ok(key) => Self::Line(key),
             Err(reason) => Self::Refused {
                 reason,
-                shown_key: sanitize_for_comment(key),
+                // The comment escaper keeps a tab, which cannot end a
+                // comment line; here it is one reason for the refusal, so
+                // it is shown in the escaper's `\u{..}` form too.
+                shown_key: sanitize_for_comment(key).replace('\t', "\\u{9}"),
             },
         }
     }
