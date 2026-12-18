@@ -242,7 +242,12 @@ which the hook's block message allows and nothing expires. Tests ignored
 with a reason string, such as `#[ignore = "needs podman and
 INSPECTAH_BUILD_TEST_BASE; see the module docs"]`, are not quarantined:
 each needs a real host, an env var or a child process that a plain
-`cargo test` cannot supply, so they are expected.
+`cargo test` cannot supply, so they are expected. Six of them, the two
+corpus tests and the four users build tests, run in the release's
+real-host check, on both RHEL bases, beside a users-in-image build from
+a scan that kept password hashes and SSH keys. Commands, inputs and what
+a pass looks like:
+[real-host-validation-runs](real-host-validation-runs.md#two-steps-every-release-check-adds-to-the-loop).
 
 Two sandbox traps make a clean tree look broken. Neither is a real
 failure, and both cost time on more than one release:

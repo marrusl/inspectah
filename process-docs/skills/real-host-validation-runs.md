@@ -72,6 +72,111 @@ The scan rows of the first run that followed this method (2026-11-29)
 worked as written. The aggregate and refine steps have not been
 followed yet.
 
+## Two steps every release check adds to the loop
+
+A release check runs scan, refine and build on a RHEL 9 and a RHEL 10
+guest. It also runs the two steps below on both majors (Mark Russell,
+2026-12-17): the users-in-image image is built from a scan that kept
+account data, and the six ignored tests that need real input are run.
+
+### The users-in-image image comes from a scan that keeps hashes and keys
+
+Users in the image are of little use without their passwords and keys,
+so a scan that redacted them cannot test the feature end to end. Keep
+the main scan redacted: that is the default most operators run, and the
+rest of the check is about it. Scan the same guest a second time with
+the two users items preserved:
+
+```
+sudo ./inspectah scan -y --progress flat \
+  --preserve password-hashes,ssh-keys --ack-sensitive -o ~/scan-preserved.tar.gz
+```
+
+These two items are exactly what the users export reads. `--no-redaction`
+does not stand in for them: the users collector stores a hash or a key
+line only when `--preserve` names it, and `--no-redaction` alone unmasks
+every other secret while keeping neither. `--preserve all` also keeps the
+subscription certificates, which changes how the export builds and has
+nothing to do with users.
+
+Refine that tarball, switch delivery to `Image` (the `SetLocalUserDelivery`
+op in the beta.3 notes below), export and build as usual. On a
+driftify `standard` guest the guest's own login account has a password;
+driftify's `appuser` and `dbuser` have none, and `appuser` has one
+planted `authorized_keys` line. Check:
+
+- **Hashes go into the image.** The Containerfile's users block has a
+  `RUN printf '%s\n' '<user>:<hash>' ... | chpasswd -e` line under the
+  `# WARNING: Embedding password hashes` comment, with one record per
+  user that had a password. In the built image,
+  `sudo podman run --rm <image> getent shadow <user>` shows the same
+  second field as `sudo getent shadow <user>` on the guest. The audit
+  report carries the warning that begins "Local user delivery is set to
+  Image, so each password hash kept with Preserve is written into an
+  image layer".
+- **Keys do not go into the image.** The export delivers them at
+  provisioning only. The users block ends with the comment that SSH
+  keys are not part of the image, the line `# inspectah-users.ks has the
+  sshkey lines for the keys this scan kept.`, and one line per user
+  saying how many keys it had. `inspectah-users.ks` has an
+  `sshkey --username=appuser "..."` line and `inspectah-users.toml` a
+  `key = ` line for it. The image holds no `authorized_keys` for any
+  user: homes are made at boot by tmpfiles, and nothing is written under
+  `/home` or `/var` at build time.
+
+The preserved tarball, its export and the image hold the guest
+account's real password hash. Keep them on the guest and the Mac, and
+put no hash in the run's notes or report.
+
+### The six ignored tests that need real input
+
+Run on the Mac, from a checkout at the commit under test. Filter by test
+name: a plain `cargo test --workspace -- --ignored` also runs three child
+halves that only their parent tests can drive, and two of them fail on
+their own. That is expected, not a regression.
+
+**The corpus tests.** They read every `*.tar.gz` below
+`INSPECTAH_REAL_TARBALLS`, recursively, and fail when there is none.
+The run's own output is the input: copy each guest's scan tarballs (the
+main and the preserved one) and its refine exports, plus any fleet
+aggregate, into one directory on the Mac, one subdirectory per guest.
+
+```
+INSPECTAH_REAL_TARBALLS=<dir> \
+  cargo test -p inspectah-pipeline --test integration real_scan_tarballs -- --ignored --nocapture
+INSPECTAH_REAL_TARBALLS=<dir> \
+  cargo test -p inspectah-cli --test integration real_scan_tarballs -- --ignored --nocapture
+```
+
+Each runs one test, `real_scan_tarballs_pass_the_reader` and
+`real_scan_tarballs_build_extract`. A pass is `1 passed` from each: every
+tarball passes the archive reader, and `inspectah build`'s extraction
+finds a Containerfile and both unmanaged-links files whenever that
+Containerfile adds them. The cost is the compile, about a minute; the
+tests take seconds.
+
+**The users build tests.** The four `b1_*` cases in
+`crates/pipeline/tests/users_build_test.rs` render a users block and
+build it `FROM` a real `rhel-bootc` base with podman, then check the
+users, groups and homes in the image. They need podman, a
+`registry.redhat.io` login, and for the two `httpd` cases a build that
+reaches the RHEL repos. The Mac's podman machine has all three. Run them
+once per base, using the bases the run's scans targeted:
+
+```
+INSPECTAH_BUILD_TEST_BASE=registry.redhat.io/rhel10/rhel-bootc:10.2 \
+  cargo test -p inspectah-pipeline --test integration users_build_test -- --ignored --test-threads=1
+INSPECTAH_BUILD_TEST_BASE=registry.redhat.io/rhel9/rhel-bootc:9.8 \
+  cargo test -p inspectah-pipeline --test integration users_build_test -- --ignored --test-threads=1
+```
+
+A pass is `4 passed` for each base. With five cases (2026-11-22) they
+took 212 s on 10.2 and 313 s on 9.8, so allow about ten minutes for
+both. These tests build from synthetic snapshots made by the collector
+over a mock host, not from a scan tarball, and none of their users has
+a password hash or a kept key: the `chpasswd` line is proved only by the
+preserved scan above.
+
 ## A unit file directly in `/etc/systemd/system` never reaches `config.files`
 
 The single most valuable finding of the first real-host run, and the
