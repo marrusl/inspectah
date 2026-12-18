@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-18 |
-| Status | Proposed. § 10 lists the open question. |
+| Status | Proposed. No open question. |
 | Scope | Under Image delivery, each SSH key a scan kept with `--preserve ssh-keys` reaches the user's `authorized_keys` on the first boot of a machine built from the image, and the image is the only source of those keys. The tmpfiles file that carries the keys, the Containerfile lines and comments, the kickstart and blueprint lines for those users, the audit, HTML report, ownership notice and refine notice, the refine view fields, tests, docs. |
 | Out of scope | Provisioning delivery, which is unchanged. Key refresh, rotation or removal on later image updates. Keys for users whose home the image does not create. Root, which the collector never records (uids 1000 to 59999 only). |
 | Decisions it implements | Image delivery puts kept SSH keys into the image (Mark Russell, 2026-12-18). Under Image delivery the image is the only source of SSH keys for every user whose keys go into it: the kickstart writes no `sshkey` line and the blueprint no `key =` line for that user (Mark Russell, 2026-12-18). The export always stages `inspectah-users.conf` when there are home rules to emit (Mark Russell, 2026-12-18). `preserved_hash_in_image` becomes `CredentialsInImage { hashes, keys }`, both derived from emitted plan entries (Mark Russell, 2026-12-18). |
@@ -147,10 +147,32 @@ pub fn credentials_in_image(snap: &InspectionSnapshot) -> CredentialsInImage;
 `hashes` is today's `writes_preserved_hash`. Each flag drives its own sentence, so the three states (`hashes`, `keys`, both) are the two sentences alone or together, the hash one first.
 
 - **Audit and HTML report.** `PRESERVED_HASH_NOTICE` when `hashes`, as today. A new `KEPT_KEYS_NOTICE` when `keys`: "Local user delivery is set to Image, so the image contains SSH keys kept by this scan: their holders can log in to every machine built from it. Build only test machines from this image." It names the keys the image holds, not every key the scan kept.
-- **Ownership notice.** `ImageUsers { preserved_hash: bool }` becomes `ImageUsers { credentials: CredentialsInImage }`. "Local Users in the Image" gains the row "SSH keys kept by this scan are in the image: their holders can log in to every machine built from it." when `keys`, and the summary gains the clause "SSH keys in the image".
+- **Ownership notice.** `ImageUsers { preserved_hash: bool }` becomes `ImageUsers { credentials: CredentialsInImage, users_with_keys: usize }`, where `users_with_keys` counts the users for whom `keys_in_image` holds and is nonzero exactly when `credentials.keys` is set. "Local Users in the Image" in the audit and HTML report gains the row "The image contains SSH keys kept by this scan: their holders can log in to every machine built from it." when `keys`. The row says the image holds kept keys, not that every kept key is in it, so it stays true when some users' keys are not. The summary clauses (`notice_clauses`, which feed the export notice and the Containerfile counts line) gain nothing; the fact reaches the export warnings as its own keyed entry, below.
+- **Export warnings.** The shared summary is English: `OwnershipPlan::export_notice()` (`crates/pipeline/src/render/ownership.rs:1358`) builds it with `format!`, `render_refine_export` (`crates/refine/src/session.rs:6013`) adds it to refine's warnings, and the tarball route (`crates/web/src/handlers.rs:544`) sends it in `x-export-warnings`. The new fact therefore does not go into that text. It is a separate entry carrying a catalog key and typed fields:
+
+  ```rust
+  /// An export warning whose sentence is in the catalog: `key` picks the
+  /// entry, the fields fill it. Serialized flat beside `kind`.
+  #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+  #[serde(tag = "key")]
+  pub enum ExportMessage {
+      /// The image holds kept SSH keys for `users` local users.
+      #[serde(rename = "image_holds_kept_ssh_keys")]
+      ImageHoldsKeptSshKeys { users: usize },
+  }
+
+  // ExportWarning: `text: String` becomes one of
+  enum WarningBody {
+      Text { text: String },
+      Message(ExportMessage),
+  }
+  // built through a third constructor, ExportWarning::notice_message(ExportMessage).
+  ```
+
+  The header entry is `{"kind":"notice","key":"image_holds_kept_ssh_keys","users":2}`, with no `text`. `ownership_notice::export_warnings` returns it after the counts and the after-deployment notice, when `credentials.keys` is set; `inspectah scan` prints it after the counts line as `Notice: ` and the catalog sentence (`inspectah_core::catalog::sentence`). The client's `parseExportWarnings` (`crates/web/ui/src/api/exportWarnings.ts`) accepts an entry with a `key` the catalog knows and shows `catalogSentence` for it; an entry with an unknown key, or with neither `key` nor `text`, stays unreadable as today. The count is the only field, so no host text reaches the header. The existing English entries are not converted here.
 - **Refine.** The view field `preserved_hash_in_image: bool` becomes `credentials_in_image: CredentialsInImage`. The alert's text moves out of `UsersGroupsSection.tsx` into the catalog as two keys, each with a `label` and a plain `sentence`: `preserved_hashes_in_image` and `kept_ssh_keys_in_image`. The alert shows the sentence for each flag that is set. No prose in the API.
 
-**Catalog contract.** The new keys, `preserved_hashes_in_image`, `kept_ssh_keys_in_image` and `image_user_without_login` (§ 7), go into `crates/core/src/catalog/en.json`, and the file is copied byte for byte over `crates/web/ui/src/catalog/en.json` (`ui_catalog_equals_core_catalog`, `crates/core/src/catalog/tests.rs:1380`). They are UI keys with no core wire type, so they join `KEYS_OUTSIDE_CORE` (`tests.rs:53`), which `catalog_keys_equal_wire_names` (`:1117`) checks against the catalog, and `image_user_without_login` gets its `name` field example in `OUTSIDE_CORE_FIELDS`. Each key gets a case in `crates/web/ui/src/__tests__/fixtures/contract/catalog-render.json` (`catalog_render_fixture`, `:1292`). No key has `variants`, so the per-variant example check (`:1202`) has nothing new to cover; two plain keys were chosen over one key with a `{what}` variant because `OUTSIDE_CORE_FIELDS` holds one example per key and could not show all three variants without changing the harness.
+**Catalog contract.** The new keys, `preserved_hashes_in_image`, `kept_ssh_keys_in_image`, `image_user_without_login` (§ 7) and `image_holds_kept_ssh_keys`, go into `crates/core/src/catalog/en.json`, and the file is copied byte for byte over `crates/web/ui/src/catalog/en.json` (`ui_catalog_equals_core_catalog`, `crates/core/src/catalog/tests.rs:1380`). They have no core wire type (the first three are UI keys, the fourth is `ExportMessage` in the pipeline crate), so they join `KEYS_OUTSIDE_CORE` (`tests.rs:53`), which `catalog_keys_equal_wire_names` (`:1117`) checks against the catalog; `image_user_without_login` gets its `name` field example in `OUTSIDE_CORE_FIELDS`, and `image_holds_kept_ssh_keys` its `users` example. A pipeline test holds `ExportMessage`'s serialized `key` equal to the catalog key, as the kernel argument refusals' tests do. `image_holds_kept_ssh_keys` reads "The image contains SSH keys kept by this scan for {users} of its local users: their holders can log in to every machine built from it. Build only test machines from this image."; a plain sentence, so no `plural_on`. Each key gets a case in `crates/web/ui/src/__tests__/fixtures/contract/catalog-render.json` (`catalog_render_fixture`, `:1292`). No key has `variants`, so the per-variant example check (`:1202`) has nothing new to cover; two plain keys were chosen over one key with a `{what}` variant because `OUTSIDE_CORE_FIELDS` holds one example per key and could not show all three variants without changing the harness.
 
 ## 6. Kickstart and blueprint under Image delivery
 
@@ -201,14 +223,16 @@ A related 2026-12-17 docs and strategy consult changes too: its fact 2 ("SSH key
 - The tmpfiles file: `.ssh` `d` line and `f` line per user with an accepted key; several keys each followed by `\n`; `\` and `%` escaped; a user whose home rule is `Exists` or `NotCreated` gets no key lines and appears in the keys comment.
 - Refusal, table-driven: empty, NUL, tab, CR, LF, U+0085, U+009B, U+2028 and U+2029 each refused with the FIXME and no line for that key.
 - One accepted and one refused key for one user: the accepted key is on the `f` line, the refused key's FIXME shows its sanitized text, and the kickstart and blueprint carry neither.
-- Mixed users: alice with one accepted and one refused key, bob with kept keys and a home the image does not create. The audit notice is `KEPT_KEYS_NOTICE`; the keys comment lists bob and not alice; alice's FIXME is there; the kickstart has bob's `sshkey` lines and alice's "in the image" comment and no `sshkey` for her.
+- Mixed users: alice with one accepted and one refused key, bob with kept keys and a home the image does not create. The audit notice is `KEPT_KEYS_NOTICE`; the ownership notice has the row "The image contains SSH keys kept by this scan" and `users_with_keys` is 1; the keys comment lists bob and not alice; alice's FIXME is there; the kickstart has bob's `sshkey` lines and alice's "in the image" comment and no `sshkey` for her.
 - The Containerfile: the `COPY` line replaces the `printf` on every scan with home rules; the two extra home comment lines only with an `f` line; the rewritten keys comment and the `--preserve ssh-keys` line only when `preserved_ssh_keys` is false. Update the existing tests that assert `KEPT_KEYS_COMMENT` (`users.rs` around `:2211`) and the `printf` tmpfiles line (around `:2240`), and the kickstart and blueprint tests (around `:2072-2175`).
 - `credentials_in_image` replaces the three `preserved_hash_in_image` table tests (`users_render_test.rs` around `:941`, `:1063`, `:1139`): none, hashes, keys, both, a refine-set password with kept keys (`{ false, true }`), and every key refused (`keys` false).
 - `image_users_without_login`: no password and no keys; keys only; password only; refine-set password; every key refused; Provisioning gives empty.
-- Ownership notice: the keys row and clause with `keys`, and not without.
+- Ownership notice: the keys row with `keys`, and not without; `notice_clauses` is the same with and without `keys`. `export_warnings` ends with the `image_holds_kept_ssh_keys` entry, `users` counting the users whose `keys_in_image` holds, only with `keys`.
 - Insta snapshots of an Image-delivery Containerfile, kickstart and blueprint change; review the diff.
 
 **Catalog.** The § 5 contract: both catalog files, `KEYS_OUTSIDE_CORE`, `OUTSIDE_CORE_FIELDS`, and the render fixture cases.
+
+**Header contract.** A `crates/web/tests/api_test.rs` test exports an Image-delivery session whose snapshot kept keys for one user, parses `x-export-warnings`, and asserts the entry `{"kind":"notice","key":"image_holds_kept_ssh_keys","users":1}` exactly, with no `text`, and that no entry's `text` mentions SSH keys; the same export under Provisioning carries no such entry. A `handlers.rs` unit test round-trips a keyed entry through `warnings_header_value` and its size cap. A vitest case in `exportWarnings` parses a keyed entry to its catalog sentence and an unknown key to the unreadable failure.
 
 **Refine and web.** `crates/refine/tests/users_integration_test.rs` (around `:390`), `crates/web/tests/api_test.rs` (around `:6994`), the adapter and `web_types` field rename, the e2e JSON fixtures that carry `preserved_hash_in_image` (about two dozen under `crates/web/ui/e2e/fixtures/`), `emptyView.ts`, and vitest for the alert with neither flag, hashes, keys, and both.
 
@@ -224,7 +248,7 @@ The lint step's output is compared with a keyless build of the same base by warn
 Install by two routes, each booted:
 
 - `bootc install to-existing-root`, the route the skill already boots. The new deployment's `/var` starts empty, so nothing but the image supplies `appuser`'s keys (**recalled**; the check below confirms it).
-- A bootc-image-builder disk built with `inspectah-users.toml`, booted. With no `key =` for `appuser`, the expected result is the same as the first route: tmpfiles writes both keys. Booting that disk needs a VM that has it as a disk (§ 10).
+- A bootc-image-builder disk built with `inspectah-users.toml`, booted. With no `key =` for `appuser`, the expected result is the same as the first route: tmpfiles writes both keys. The disk is attached to `rhel9` and `rhel10`, as a second disk on those guests or as a new VM, and booted; that attachment is the one VM configuration change this check makes beyond start, stop and revert (Mark Russell, 2026-12-18). Each guest is reverted afterward.
 
 On first boot of each:
 
@@ -239,16 +263,13 @@ On first boot of each:
 
 - `docs/how-to/review-and-refine.md` (around `:611-618`): under Image, kept keys are in the image and written to `authorized_keys` on first boot, and the kickstart and blueprint carry none for those users; the "provision them at install time" advice stays for Provisioning and for keys the image does not hold.
 - `docs/reference/known-limitations.md` (around `:31`): "SSH keys are not in the image" becomes true of Provisioning only; the blueprint's one-key limit no longer applies to image users.
-- `process-docs/skills/real-host-validation-runs.md`: § 8 above.
+- `process-docs/skills/real-host-validation-runs.md`: § 8 above, including the image-builder disk route and its one allowed attachment.
+- `process-docs/skills/refine-export-warnings-header.md`: the contract gains the keyed entry (`kind`, `key` and typed fields, no `text`), and the ownership producer's entry list gains `image_holds_kept_ssh_keys`.
 - `process-docs/skills/instruction-line-values.md` § Out of Scope: `authorized_keys` content is no longer verbatim; it is built onto a tmpfiles line and proved (§ 3).
 - `CHANGELOG.md`, `## [Unreleased]`, Changed: "With Local user delivery set to Image, SSH keys kept with `--preserve ssh-keys` go into the image: each user's `authorized_keys` is created on the first boot, and `inspectah-users.ks` and `inspectah-users.toml` no longer carry those keys." The refine view field rename is internal to the binary and gets no entry.
 - **Schema.** No snapshot schema change: `ssh_keys`, `ssh_key_count`, `preserved_ssh_keys` and `local_user_delivery` already hold everything this needs. The refine view and API change (`credentials_in_image`, `image_users_without_login`); inspectah has no compatibility promise before 1.0, so the old field is removed outright.
 
-## 10. Open question for Mark
-
-1. § 8: booting the bootc-image-builder disk needs a VM that has the disk attached, a new VM or a second disk on `rhel9` or `rhel10`. The real-host skill records that as a VM configuration change beyond the start, stop and revert these guests allow. Allow one for this check, or accept `to-existing-root` as the only booted route and leave the image-builder route to the unit tests' blueprint assertion?
-
-## 11. Cut
+## 10. Cut
 
 - **Users whose home the image does not create** (home `/`, or a home elsewhere under `/var`): no keys in the image, listed in the keys comment, and the kickstart and blueprint keep their keys. Placing their keys elsewhere would need a second mechanism for a case a test machine rarely has.
 - **Keys holding a tab or other control character.** Refused, though sshd accepts a tab between fields. Normalizing them would add a rewrite rule for a key line no common tool writes.
@@ -258,7 +279,7 @@ On first boot of each:
 - **Parsing key options.** Options pass through untouched; only the guard above refuses anything.
 - **A key a tester adds to the kickstart by hand.** An `sshkey` line put back into `inspectah-users.ks` for an image user makes the installer write `authorized_keys` first, and the image's keys are then not written. The kickstart's comment for that user says where the keys come from; nothing else guards it.
 
-## 12. Strongest case against
+## 11. Strongest case against
 
 Option C, the sshd drop-in, reads keys from image content on every boot, so it needs no tmpfiles escaping, no per-release argument parsing, and no first-boot timing; the keys would also track the image, which a tester rebuilding often might quietly prefer. And A has the most **recalled** claims of the three: if RHEL 9's systemd-tmpfiles does not unescape `\n` in an `f` argument, or a label or StrictModes check fails on `/var/home`, A needs a fallback: a staged `authorized_keys` file per user under `/usr/share/inspectah/` and a tmpfiles `C` line that copies it into the home on first boot, which is more output than A.
 
