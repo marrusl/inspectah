@@ -18,12 +18,7 @@ RUN useradd -M -u 1004 -g erin -G wheel -s '/bin/bash' -d '/home/erin' erin
 # Home directories are created at boot by systemd-tmpfiles, not in the image.
 # tmpfiles resets their owner and mode on every boot; to change that on one
 # host, put a file named inspectah-users.conf in /etc/tmpfiles.d/.
-RUN printf '%s\n' \
-    'd /var/home/alice 0700 alice appgrp -' \
-    'd /var/home/carol 0700 carol users -' \
-    'd /var/home/dave 0700 dave dave -' \
-    'd /var/home/erin 0700 erin erin -' \
-    > /usr/lib/tmpfiles.d/inspectah-users.conf
+COPY config/usr/lib/tmpfiles.d/inspectah-users.conf /usr/lib/tmpfiles.d/
 # SSH keys are not part of this image. Provision them at install time with
 # kickstart (sshkey --username=<user>), cloud-init, or a systemd credential.
 # alice had 2 keys in /home/alice/.ssh/authorized_keys on the host.

@@ -267,6 +267,13 @@ pub(crate) fn useradd(users: UserGroupSection, names: &[&str]) -> InspectionSnap
     snap
 }
 
+/// Where the export stages the users tmpfiles file.
+const STAGED_USERS_CONF: &str = "config/usr/lib/tmpfiles.d/inspectah-users.conf";
+
+/// The users block's line that copies the staged file into the image.
+const USERS_CONF_COPY: &str =
+    "COPY config/usr/lib/tmpfiles.d/inspectah-users.conf /usr/lib/tmpfiles.d/";
+
 fn section(snap: &InspectionSnapshot) -> String {
     users::render_containerfile_users(snap, &Default::default()).join("\n")
 }
@@ -373,18 +380,18 @@ fn u4_nothing_under_home_or_var_at_build_time() {
     for line in lines.iter().filter(|l| l.contains("useradd")) {
         assert!(line.starts_with("RUN useradd -M "), "{line}");
     }
-    for word in ["install ", "mkdir", "chown", "COPY"] {
+    for word in ["install ", "mkdir", "chown"] {
         assert!(
             !lines.iter().any(|l| l.contains(word)),
             "`{word}` in the users block:\n{out}"
         );
     }
-    for line in lines.iter().filter(|l| l.contains("/var")) {
-        assert!(
-            line.starts_with("    'd /var/home/"),
-            "a /var string outside the printf argument: {line}"
-        );
-    }
+    let copies: Vec<&&str> = lines.iter().filter(|l| l.contains("COPY")).collect();
+    assert_eq!(copies, [&USERS_CONF_COPY], "{out}");
+    assert!(
+        !lines.iter().any(|l| l.contains("/var")),
+        "an active line names /var:\n{out}"
+    );
 }
 
 /// U5: every home gets exactly one of a users line or the "not created"
@@ -416,12 +423,8 @@ fn u5_homes_across_the_whole_export() {
         .expect("render");
     let containerfile = std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
 
-    let users_lines: Vec<&str> = containerfile
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix('\''))
-        .filter_map(|l| l.split('\'').next())
-        .filter(|l| l.starts_with("d "))
-        .collect();
+    let staged = std::fs::read_to_string(dir.path().join(STAGED_USERS_CONF)).expect("staged");
+    let users_lines: Vec<&str> = staged.lines().collect();
     assert_eq!(
         users_lines,
         vec![
@@ -448,16 +451,79 @@ fn u5_homes_across_the_whole_export() {
             "{user}: a comment beside a rule:\n{containerfile}"
         );
     }
-    assert!(
-        !dir.path().join("config/usr/lib/tmpfiles.d").exists(),
-        "the export stages no /var fragment"
+    let staged_dir: Vec<String> = std::fs::read_dir(dir.path().join("config/usr/lib/tmpfiles.d"))
+        .expect("tmpfiles.d staged")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        staged_dir,
+        ["inspectah-users.conf"],
+        "the export stages no other tmpfiles fragment"
     );
 
-    // No /home or /var/home home at all: no printf and no home comment.
+    // No /home or /var/home home at all: no COPY, no printf and no home
+    // comment.
     let only_var = useradd(collect_users(&exec, false), &["svc", "app"]);
     let out = section(&only_var);
     assert!(!out.contains("printf"), "{out}");
+    assert!(!out.contains("COPY"), "{out}");
     assert!(!out.contains("Home directories are created"), "{out}");
+}
+
+/// The users block copies the staged tmpfiles file in where it once
+/// wrote it with `printf`, under the home comment.
+#[test]
+fn users_block_copies_the_staged_tmpfiles_file() {
+    let out = section(&useradd(collect_users(&spec_host(), false), &["alice"]));
+    let lines: Vec<&str> = out.lines().collect();
+    let copy = lines
+        .iter()
+        .position(|l| *l == USERS_CONF_COPY)
+        .unwrap_or_else(|| panic!("no COPY line:\n{out}"));
+    assert_eq!(
+        lines[copy - 3..copy],
+        [
+            "# Home directories are created at boot by systemd-tmpfiles, not in the image.",
+            "# tmpfiles resets their owner and mode on every boot; to change that on one",
+            "# host, put a file named inspectah-users.conf in /etc/tmpfiles.d/.",
+        ],
+        "{out}"
+    );
+    assert!(!out.contains("printf"), "{out}");
+    assert!(
+        !out.contains("> /usr/lib/tmpfiles.d/inspectah-users.conf"),
+        "{out}"
+    );
+    for line in [
+        "# The first boot also writes each user's authorized_keys with the SSH keys",
+        "# this scan kept.",
+    ] {
+        assert!(!lines.contains(&line), "{line}:\n{out}");
+    }
+}
+
+/// The export stages the users tmpfiles file under Image delivery, and
+/// not under Provisioning.
+#[test]
+fn export_stages_users_tmpfiles() {
+    let mut snap = useradd(collect_users(&spec_host(), true), &["alice"]);
+    let dir = tempfile::tempdir().expect("tempdir");
+    inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
+        .expect("render");
+    let staged = std::fs::read_to_string(dir.path().join(STAGED_USERS_CONF)).expect("staged");
+    assert_eq!(staged, "d /var/home/alice 0700 alice appgrp -\n");
+
+    snap.users_groups
+        .as_mut()
+        .expect("users")
+        .local_user_delivery = LocalUserDelivery::Provisioning;
+    let dir = tempfile::tempdir().expect("tempdir");
+    inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
+        .expect("render");
+    assert!(
+        !dir.path().join(STAGED_USERS_CONF).exists(),
+        "staged under Provisioning"
+    );
 }
 
 /// U6: the keys comment.

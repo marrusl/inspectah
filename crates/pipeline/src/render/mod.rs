@@ -135,6 +135,10 @@ pub fn render_all(
     //     and loads.
     selinux::write_selinux_modules(snap, output_dir)?;
 
+    // 8g''. config/usr/lib/tmpfiles.d/inspectah-users.conf: the home
+    //     lines the users block copies in.
+    users::write_users_tmpfiles(snap, &no_uploads, output_dir)?;
+
     // 8h. Each directory staged under config/, drop-ins/ and base-links/
     //     gets its final mode, once nothing more is written below it.
     configtree::set_staged_directory_modes(snap, output_dir, &no_uploads)?;

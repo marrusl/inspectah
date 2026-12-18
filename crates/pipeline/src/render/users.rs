@@ -11,6 +11,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use super::comment::{hidden_characters_note_for, needs_escape};
 use super::fleet_notices::AccountComment;
@@ -1198,6 +1199,10 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
 /// `/etc/tmpfiles.d/` would go through the 3-way merge instead.
 const USERS_TMPFILES_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-users.conf";
 
+/// Where the export stages that file, relative to the build context;
+/// the users block copies it to [`USERS_TMPFILES_CONF`].
+const USERS_TMPFILES_STAGED: &str = "config/usr/lib/tmpfiles.d/inspectah-users.conf";
+
 /// The mode of a created home: the RHEL bootc bases' `HOME_MODE`.
 const HOME_MODE: &str = "0700";
 
@@ -1242,7 +1247,7 @@ const UPDATE_COMMENT: [&str; 2] = [
     "# keeps its own copy on update, so a later image cannot change these users.",
 ];
 
-/// The lines above the home file's `printf`.
+/// The lines above the home file's `COPY`.
 const HOME_COMMENT: [&str; 3] = [
     "# Home directories are created at boot by systemd-tmpfiles, not in the image.",
     "# tmpfiles resets their owner and mode on every boot; to change that on one",
@@ -1763,14 +1768,17 @@ impl ContainerfileUserPlan {
         body
     }
 
-    fn home_lines(&self) -> Vec<String> {
-        let mut body = Vec::new();
-        let tmpfiles: Vec<String> = self
+    /// The text of the staged `inspectah-users.conf`: one `d` line per
+    /// accepted user whose home tmpfiles creates, each ending in a
+    /// newline. `None` when there is no such user, and then nothing is
+    /// staged or copied.
+    pub(crate) fn tmpfiles_conf(&self) -> Option<String> {
+        let lines: String = self
             .accepted
             .iter()
             .filter_map(|u| match &u.home_rule {
                 HomeRule::Tmpfiles(path) => Some(format!(
-                    "d {} {HOME_MODE} {} {} -",
+                    "d {} {HOME_MODE} {} {} -\n",
                     path.as_str(),
                     u.name.as_str(),
                     u.primary_group.as_str()
@@ -1778,19 +1786,17 @@ impl ContainerfileUserPlan {
                 _ => None,
             })
             .collect();
-        if !tmpfiles.is_empty() {
+        (!lines.is_empty()).then_some(lines)
+    }
+
+    fn home_lines(&self) -> Vec<String> {
+        let mut body = Vec::new();
+        if self.tmpfiles_conf().is_some() {
             body.extend(HOME_COMMENT.iter().map(|l| l.to_string()));
-            // Every value on a line is proved (`ExportPath`, `AccountName`,
-            // a fixed mode), so none holds a `'`.
-            if let [line] = tmpfiles.as_slice() {
-                body.push(format!(
-                    "RUN printf '%s\\n' '{line}' > {USERS_TMPFILES_CONF}"
-                ));
-            } else {
-                body.push("RUN printf '%s\\n' \\".into());
-                body.extend(tmpfiles.iter().map(|l| format!("    '{l}' \\")));
-                body.push(format!("    > {USERS_TMPFILES_CONF}"));
-            }
+            let (dir, _) = USERS_TMPFILES_CONF
+                .rsplit_once('/')
+                .expect("USERS_TMPFILES_CONF is an absolute file path");
+            body.push(format!("COPY {USERS_TMPFILES_STAGED} {dir}/"));
         }
         for user in &self.accepted {
             if user.home_rule != HomeRule::NotCreated {
@@ -1838,6 +1844,25 @@ impl ContainerfileUserPlan {
         }
         body
     }
+}
+
+/// Stage `inspectah-users.conf` under `out` for the users block's
+/// `COPY`, when the block has home rules to emit. The plan is built from
+/// the same snapshot and `uploads` the Containerfile renders with, so the
+/// file holds exactly the homes the block creates.
+pub fn write_users_tmpfiles(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    out: &Path,
+) -> std::io::Result<()> {
+    let Some(conf) = ContainerfileUserPlan::from_snapshot(snap, uploads).tmpfiles_conf() else {
+        return Ok(());
+    };
+    let path = out.join(USERS_TMPFILES_STAGED);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, conf)
 }
 
 /// Prove one user's `useradd` line, or say why it cannot be written.
@@ -2201,8 +2226,14 @@ mod tests {
             "password warning missing"
         );
         assert!(output.contains("chpasswd -e"), "chpasswd missing");
-        // Keys are provisioned, not copied.
-        assert!(!output.contains("COPY"), "{output}");
+        // Keys are provisioned, not copied: the one COPY is the staged
+        // tmpfiles file.
+        let copies: Vec<&str> = output.lines().filter(|l| l.contains("COPY")).collect();
+        assert_eq!(
+            copies,
+            ["COPY config/usr/lib/tmpfiles.d/inspectah-users.conf /usr/lib/tmpfiles.d/"],
+            "{output}"
+        );
         assert!(!output.contains("install -d"), "{output}");
         assert!(
             output.contains("# alice had 1 key in /home/alice/.ssh/authorized_keys on the host."),
@@ -2237,11 +2268,52 @@ mod tests {
         );
         assert!(
             output.contains(
-                "RUN printf '%s\\n' 'd /var/home/bob 0700 bob bob -' > /usr/lib/tmpfiles.d/inspectah-users.conf"
+                "COPY config/usr/lib/tmpfiles.d/inspectah-users.conf /usr/lib/tmpfiles.d/"
             ),
             "{output}"
         );
+        assert!(!output.contains("printf"), "{output}");
         assert!(!output.contains("useradd -m"), "{output}");
+    }
+
+    #[test]
+    fn tmpfiles_conf_holds_the_home_lines() {
+        let bob = serde_json::json!({
+            "name": "bob", "uid": 1002, "gid": 1002,
+            "shell": "/bin/bash", "home": "/home/bob",
+            "supplementary_groups": [],
+            "primary_group": "bob",
+            "group_gids": {"bob": 1002}
+        });
+        let groups = vec![
+            test_group(),
+            serde_json::json!({"name": "bob", "gid": 1002, "source": "custom"}),
+        ];
+        let mut snap = snap_with(vec![test_user(), bob], groups);
+        let plan = ContainerfileUserPlan::from_snapshot(&snap, &Default::default());
+        assert_eq!(
+            plan.tmpfiles_conf().as_deref(),
+            Some("d /var/home/alice 0700 alice alice -\nd /var/home/bob 0700 bob bob -\n")
+        );
+
+        // A home of `/` and no home at all have no rule to emit.
+        let mut rooted = test_user();
+        rooted["home"] = serde_json::json!("/");
+        let mut homeless = test_user();
+        homeless["name"] = serde_json::json!("carl");
+        homeless["uid"] = serde_json::json!(1003);
+        homeless.as_object_mut().expect("object").remove("home");
+        let no_rules = snap_with(vec![rooted, homeless], vec![test_group()]);
+        let plan = ContainerfileUserPlan::from_snapshot(&no_rules, &Default::default());
+        assert!(plan.creates_user("alice") && plan.creates_user("carl"));
+        assert_eq!(plan.tmpfiles_conf(), None);
+
+        snap.users_groups
+            .as_mut()
+            .expect("users")
+            .local_user_delivery = LocalUserDelivery::Provisioning;
+        let plan = ContainerfileUserPlan::from_snapshot(&snap, &Default::default());
+        assert_eq!(plan.tmpfiles_conf(), None);
     }
 
     #[test]
