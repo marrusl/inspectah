@@ -1,6 +1,6 @@
 # inspectah Roadmap
 
-**Current version:** v0.9.1-beta.2 (pure Rust, snapshot schema 39)
+**Current version:** v0.9.1-beta.3 (pure Rust, snapshot schema 41)
 
 ## How to read this file
 
