@@ -12,6 +12,7 @@ use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::finding::Disposition;
 use super::finding::ShadowType;
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 
 /// Longest unit name systemd accepts, in bytes.
 const UNIT_NAME_MAX_BYTES: usize = 255;
@@ -1264,31 +1265,43 @@ const UNIT_FILE_COMMENT_STARTS: &[char] = &['#', ';'];
 /// The characters that end a line in a unit file, as systemd reads it.
 const UNIT_FILE_LINE_ENDS: &[char] = &['\n', '\r', '\0'];
 
-/// The lines of a unit file as systemd's `read_line` splits them: `\n`,
-/// `\r` and `\0` each end a line, and a run of them is one line end while
-/// no character repeats in it and no `\0` came before, so `\r\n` and
-/// `\n\r` are one line end and `\n\n` is two.
-fn physical_lines(content: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let mut rest = content;
-    while !rest.is_empty() {
-        let end = rest.find(UNIT_FILE_LINE_ENDS).unwrap_or(rest.len());
-        lines.push(&rest[..end]);
-        rest = &rest[end..];
+/// The byte ranges of a unit file's lines as systemd's `read_line` splits
+/// them, each without its line end: `\n`, `\r` and `\0` each end a line,
+/// and a run of them is one line end while no character repeats in it and
+/// no `\0` came before, so `\r\n` and `\n\r` are one line end and `\n\n`
+/// is two. The text between two ranges is a line end, so a reader that
+/// rewrites one line can keep every other byte of the file.
+pub fn physical_line_spans(content: &str) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < content.len() {
+        let rest = &content[at..];
+        let end = at + rest.find(UNIT_FILE_LINE_ENDS).unwrap_or(rest.len());
+        spans.push(at..end);
+        at = end;
         let mut seen = Vec::new();
-        while let Some(c) = rest
+        while let Some(c) = content[at..]
             .chars()
             .next()
             .filter(|c| UNIT_FILE_LINE_ENDS.contains(c) && !seen.contains(c))
         {
-            rest = &rest[c.len_utf8()..];
+            at += c.len_utf8();
             seen.push(c);
             if c == '\0' {
                 break;
             }
         }
     }
-    lines
+    spans
+}
+
+/// The lines of a unit file as systemd's `read_line` splits them
+/// ([`physical_line_spans`]).
+fn physical_lines(content: &str) -> Vec<&str> {
+    physical_line_spans(content)
+        .into_iter()
+        .map(|span| &content[span])
+        .collect()
 }
 
 /// The logical lines of a unit file, joined as systemd's config parser
