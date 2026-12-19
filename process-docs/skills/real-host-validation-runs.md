@@ -2838,12 +2838,13 @@ changed. **Both cases pass on both bases, and so does the whole file.**
   `<checkout>` is the absolute path of the worktree that built the
   binary. The path is not normalized, so on the guest
   `<checkout>/crates/pipeline` must exist as well, or the four cases
-  fail with `ENOENT`. On each guest the run did:
+  fail with `ENOENT`. On the guest:
   `sudo mkdir -p <checkout>/crates/pipeline <checkout>/testdata/fixtures`,
-  `sudo chown -R mrussell: /Users` (the top of `<checkout>`, so the
-  login user owns the whole tree), then, as the login user, extracted a
-  tar of the Mac's `users-block` directory into
-  `<checkout>/testdata/fixtures`. The revert removes it.
+  then `sudo chown -R mrussell: <checkout>/testdata/fixtures`, leaving
+  the ancestors root-owned and traversable (mode `0755` from `mkdir`),
+  then, as the login user, extract a tar of the Mac's `users-block`
+  directory into `<checkout>/testdata/fixtures`. The revert removes it.
+  This run used the broader `sudo chown -R mrussell: /Users` instead.
 - **Entitled repo access, rootless, as observed.** These two guests gave
   rootless builds entitled repo access; this is what was seen, not a
   rule for every RHEL host. `subscription-manager status` printed
