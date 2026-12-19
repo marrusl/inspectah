@@ -553,7 +553,9 @@ fn keys_create() {
 
 /// § 8 Existing file: an `authorized_keys` that already holds other
 /// bytes, as an installer or a user edit leaves it, keeps them through
-/// `systemd-tmpfiles --create`.
+/// `systemd-tmpfiles --create`: first with the users file named, which
+/// must succeed so the case cannot pass without tmpfiles reading that
+/// file, then with no file named.
 #[test]
 #[ignore = "needs podman and INSPECTAH_BUILD_TEST_BASE; see the module docs"]
 fn keys_existing_file() {
@@ -561,6 +563,7 @@ fn keys_existing_file() {
     let script = format!(
         "mkdir -p {ALICE_SSH} || exit 90\n\
          printf '%s' '{SEEDED_KEYS}' > {ALICE_KEYS_FILE} || exit 91\n\
+         systemd-tmpfiles --create {USERS_CONF} 1>&2 || exit 92\n\
          systemd-tmpfiles --create 1>&2 || echo \"systemd-tmpfiles exited $?\" 1>&2\n\
          cat {ALICE_KEYS_FILE}"
     );
