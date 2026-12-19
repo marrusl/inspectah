@@ -375,7 +375,8 @@ rendered artifacts.
 ## `inspectah refine` export
 
 The refine UI export of an untouched scan equals the scan tarball, except
-for three files only the scan writes. It excludes artifacts that are not part of the approved export
+for three files only the scan writes and, after a `--preserve subscription`
+scan, the `subscription/` directory. It excludes artifacts that are not part of the approved export
 contract.
 
 ### Tarball structure
@@ -401,7 +402,6 @@ Same conditions as scan:
 
 | File / Directory | Condition |
 |------------------|-----------|
-| `subscription/` | Subscription data preserved in snapshot. |
 | `config/` | Included config files exist in projected snapshot. |
 | `env-files/` | Included env files exist. |
 | `quadlet/` | Included quadlet units exist. |
@@ -452,6 +452,13 @@ These scan artifacts are intentionally omitted from the export contract:
 - `audit-report.html`
 - `README.md`
 - `kickstart-suggestion.ks`
+- `subscription/`. The export's `inspection-snapshot.json` still holds the
+  subscription material a `--preserve subscription` scan kept, which is why
+  the Export dialog asks you to acknowledge sensitive data. To build the
+  export off a subscribed RHEL host, mount the scan tarball's
+  `subscription/` directory as
+  [Build a bootc Image](../how-to/build-bootc-image.md#manual-cert-mounting)
+  shows.
 
 The export contract is enforced by an allowlist in `render_refine_export()`
 and verified by `export_contract_test.rs`.

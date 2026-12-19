@@ -109,9 +109,12 @@ are needed:
   subscription via RHEL pass-through. No extra flags needed.
 - **Building on macOS, Fedora, or CI:** mounts subscription material from
   the tarball's `subscription/` directory. This requires a scan made with
-  `--preserve subscription`. A refine export carries `subscription/` when
-  the scan used `--preserve subscription`; the Export dialog then asks you
-  to acknowledge the sensitive data. For example, to build the scan
+  `--preserve subscription`, and only the scan tarball has that directory:
+  a refine export does not carry `subscription/`, even when the scan used
+  `--preserve subscription` and the Export dialog asked you to acknowledge
+  the sensitive data. Build an export on a subscribed RHEL host, or follow
+  [Manual cert mounting](#manual-cert-mounting) with the `subscription/`
+  directory of the extracted scan tarball. For example, to build the scan
   tarball:
 
 ```bash
@@ -187,7 +190,7 @@ The extracted directory contains:
 | `verify-base.sh` | The check the Containerfile runs against the base image. Present when the scan read the base image. See [Check the base image](#check-the-base-image) |
 | `sysusers/` | One `sysusers.d` file for each system account the image declares. Present only when the export declares one. See [Stating an account's id](#stating-an-accounts-id) |
 | `selinux/` | `modules/`, one CIL file for each policy module the image loads. Present only when the host had hand-built modules to carry |
-| `subscription/` | RHEL subscription certificates and config (when the scan used `--preserve subscription`) |
+| `subscription/` | RHEL subscription certificates and config (scan tarball only, when the scan used `--preserve subscription`; a refine export does not carry it) |
 | `audit-report.md` | Storage, drift, and configuration audit |
 | `README.md` | Build/deploy commands and FIXME checklist (scan tarball only) |
 
@@ -579,17 +582,29 @@ podman build -f Containerfile -t my-bootc-image:latest .
 This works directly for Fedora and CentOS Stream images, whose packages are
 available from public repositories.
 
-**For RHEL images**, mount subscription certificates into the build so `dnf`
-can access Red Hat's package repositories. `podman build` requires an
-absolute host path for each `-v` mount, so use `$(pwd)` or a full path:
+**For RHEL images**, `dnf` needs subscription material to reach Red Hat's
+package repositories. On a subscribed RHEL host the command above already
+works, because podman supplies the host's subscription to the build (see
+[Building on a RHEL host](#building-on-a-rhel-host)). Anywhere else, mount the
+scan tarball's `subscription/` directory where podman would put the host's,
+under `/run/secrets`. `podman build` requires an absolute host path for each
+`-v` mount, so use `$(pwd)` or a full path:
 
 ```bash
 podman build \
   -f Containerfile \
   -t my-bootc-image:latest \
-  -v "$(pwd)/subscription/entitlement:/etc/pki/entitlement:ro" \
-  -v "$(pwd)/subscription/rhsm:/etc/rhsm:ro" \
+  -v "$(pwd)/subscription/entitlement:/run/secrets/etc-pki-entitlement:z" \
+  -v "$(pwd)/subscription/rhsm:/run/secrets/rhsm:z" \
+  -v "$(pwd)/subscription/redhat.repo:/run/secrets/redhat.repo:z" \
   .
+```
+
+Mounting the same directories over `/etc/pki/entitlement` and `/etc/rhsm`
+instead leaves `dnf` with no repositories, and the install step fails:
+
+```
+Error: There are no enabled repositories in "/etc/yum.repos.d", "/etc/yum/repos.d", "/etc/distro.repos.d".
 ```
 
 A relative path such as `./subscription/entitlement` fails before the build
@@ -650,34 +665,41 @@ pass-through or mounts the tarball's bundled certs:
 inspectah build export.tar.gz --tag rhel9-refined:v1
 ```
 
-No manual `-v` flags needed.
+No manual `-v` flags needed. Only a scan tarball has bundled certs: off a
+subscribed RHEL host, build a refine export with the manual mounts below,
+pointed at the extracted scan tarball's `subscription/` directory.
 
 ### Manual cert mounting
 
-If using the manual `podman build` workflow, mount the subscription
-directories as read-only bind mounts, with absolute host paths:
+If using the manual `podman build` workflow off a subscribed RHEL host,
+mount the subscription material under `/run/secrets`, where RHEL
+pass-through puts a host's, with absolute host paths:
 
 ```bash
 podman build \
   -f Containerfile \
   -t my-bootc-image:latest \
-  -v "$(pwd)/subscription/entitlement:/etc/pki/entitlement:ro" \
-  -v "$(pwd)/subscription/rhsm:/etc/rhsm:ro" \
+  -v "$(pwd)/subscription/entitlement:/run/secrets/etc-pki-entitlement:z" \
+  -v "$(pwd)/subscription/rhsm:/run/secrets/rhsm:z" \
+  -v "$(pwd)/subscription/redhat.repo:/run/secrets/redhat.repo:z" \
   .
 ```
 
+`$(pwd)` is the extracted scan tarball here. For a refine export, replace
+`$(pwd)/subscription` with the path of the scan tarball's `subscription/`
+directory and run the command from the export.
+
 ### Building on a RHEL host
 
-If you're building directly on a subscribed RHEL system, podman can use the
-host's live certificates via RHEL pass-through. `inspectah build` detects
-this automatically. For manual builds, mount the host's certificates:
+If you're building directly on a subscribed RHEL system, podman uses the
+host's live certificates via RHEL pass-through, for root and rootless
+builds alike. `inspectah build` detects this automatically, and a manual
+build needs no subscription flags:
 
 ```bash
 podman build \
   -f Containerfile \
   -t my-bootc-image:latest \
-  -v /etc/pki/entitlement:/etc/pki/entitlement:ro \
-  -v /etc/rhsm:/etc/rhsm:ro \
   .
 ```
 
@@ -697,8 +719,10 @@ source RHEL host. This block is illustrative: `rhel-host` is a placeholder for
 your own host.
 
 ```bash
-scp root@rhel-host:/etc/pki/entitlement/*.pem ./subscription/entitlement/
-scp -r root@rhel-host:/etc/rhsm ./subscription/rhsm/
+mkdir -p subscription/entitlement
+scp 'root@rhel-host:/etc/pki/entitlement/*.pem' ./subscription/entitlement/
+scp -r root@rhel-host:/etc/rhsm ./subscription/
+scp root@rhel-host:/etc/yum.repos.d/redhat.repo ./subscription/
 ```
 
 ### Checking certificate expiry
@@ -792,7 +816,7 @@ expired. Check:
 
 1. Is the Containerfile using a RHEL base image (`FROM registry.redhat.io/...`)?
    If so, you need subscription certs mounted.
-2. Did you pass the `-v` flags to mount `entitlement/` and `rhsm/`, with absolute host paths?
+2. Did you pass the `-v` flags that mount `entitlement/`, `rhsm/` and `redhat.repo` under `/run/secrets`, with absolute host paths?
 3. Are the certificates still valid? Run `openssl x509 -enddate -noout -in subscription/entitlement/123.pem`, naming your certificate file.
 
 Fix: Mount valid certificates as shown in [RHEL Subscription Cert Handling](#rhel-subscription-cert-handling).
