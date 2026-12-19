@@ -1230,6 +1230,7 @@ export function MainContent({
         credentialsInImage={
           viewData?.credentials_in_image ?? { hashes: false, keys: false }
         }
+        imageUsersWithoutLogin={viewData?.image_users_without_login ?? []}
         sessionIsSensitive={viewData?.session_is_sensitive ?? false}
         onViewUpdate={onViewUpdate}
         pendingGuard={usersGuard}

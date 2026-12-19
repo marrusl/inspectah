@@ -1,10 +1,12 @@
 /**
  * The users section's one delivery switch (spec § 0): Provisioning by
  * default, Image with a "not recommended for production" warning, and a
- * notice, said once, when Image puts a preserved password hash into an
- * image layer. That notice follows the view's `credentials_in_image.hashes`,
+ * notice, said once, when Image puts a preserved password hash or kept SSH
+ * keys into the image. That notice follows the view's `credentials_in_image`,
  * which Rust derives from the users plan the audit reports read, never the
- * password choices alone. The user cards have no per-user include or strategy.
+ * password choices alone. Under Image, a warning names each user who cannot
+ * log in, from `image_users_without_login`. The user cards have no per-user
+ * include or strategy.
  * Rendered through MainContent, the owner of the section's guards.
  */
 import { decidedRow, recordedAccount } from "../../test-utils/recordedRows";
@@ -19,7 +21,7 @@ import type {
 } from "../../api/types";
 import { ApiError } from "../../api/types";
 import * as client from "../../api/client";
-import { catalogSentence } from "../../catalog/catalog";
+import { catalogLabel, catalogSentence } from "../../catalog/catalog";
 import { emptyView } from "../../test-utils/emptyView";
 
 vi.mock("../../api/client", () => ({
@@ -44,7 +46,11 @@ const ALICE: UserDecision = {
 const BOB: UserDecision = { ...ALICE, name: "bob", uid: 1001, gid: 1001 };
 
 const PRODUCTION_WARNING = /not recommended for production/i;
-const HASH_NOTICE = /written into an image layer/i;
+const HASH_SENTENCE = catalogSentence({ kind: "preserved_hashes_in_image" });
+const KEYS_SENTENCE = catalogSentence({ kind: "kept_ssh_keys_in_image" });
+const NO_LOGIN_TITLE = catalogLabel("image_user_without_login");
+const NO_LOGIN_INTENT =
+  "Under Image delivery, a user logs in with a password set here or kept by the scan, or with SSH keys the scan kept, which go into the image.";
 const DELIVERY_FAILURE =
   "Failed to change local user delivery. Please try again.";
 
@@ -52,11 +58,14 @@ function view(
   delivery: LocalUserDelivery,
   users: UserDecision[] = [ALICE, BOB],
   hashesInImage = false,
+  keysInImage = false,
+  usersWithoutLogin: string[] = [],
 ): ViewResponse {
   return emptyView({
     users_groups_decisions: users,
     local_user_delivery: delivery,
-    credentials_in_image: { hashes: hashesInImage, keys: false },
+    credentials_in_image: { hashes: hashesInImage, keys: keysInImage },
+    image_users_without_login: usersWithoutLogin,
   });
 }
 
@@ -185,7 +194,7 @@ describe("UsersGroupsSection local user delivery", () => {
       render(
         <MainContent {...props(view(delivery, [alice, bob], written))} />,
       );
-      expect(screen.queryAllByText(HASH_NOTICE)).toHaveLength(written ? 1 : 0);
+      expect(screen.queryAllByText(HASH_SENTENCE)).toHaveLength(written ? 1 : 0);
     },
   );
 
@@ -200,5 +209,104 @@ describe("UsersGroupsSection local user delivery", () => {
     ).toBeNull();
     expect(screen.queryByRole("radio", { name: "useradd" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "Skip" })).toBeNull();
+  });
+});
+
+describe("UsersGroupsSection credentials alert", () => {
+  // (case, hashes, keys): each set flag shows its catalog sentence.
+  const rows: [string, boolean, boolean][] = [
+    ["neither", false, false],
+    ["hashes", true, false],
+    ["keys", false, true],
+    ["both", true, true],
+  ];
+  it.each(rows)("%s: shows the sentence for each flag set", (_case, hashes, keys) => {
+    render(<MainContent {...props(view("image", [ALICE, BOB], hashes, keys))} />);
+    expect(screen.queryAllByText(HASH_SENTENCE)).toHaveLength(hashes ? 1 : 0);
+    expect(screen.queryAllByText(KEYS_SENTENCE)).toHaveLength(keys ? 1 : 0);
+  });
+
+  it("neither flag: no credentials alert", () => {
+    render(<MainContent {...props(view("image"))} />);
+    expect(screen.queryByText(/Local user delivery is set to Image/)).toBeNull();
+    expect(screen.queryByText(/kept password hash/i)).toBeNull();
+    expect(
+      screen.queryByText(catalogLabel("kept_ssh_keys_in_image")),
+    ).toBeNull();
+  });
+
+  it("both flags: one alert, the hash sentence first", () => {
+    render(<MainContent {...props(view("image", [ALICE, BOB], true, true))} />);
+    const hash = screen.getByText(HASH_SENTENCE);
+    const keys = screen.getByText(KEYS_SENTENCE);
+    const alert = hash.closest(".pf-v6-c-alert");
+    expect(alert).not.toBeNull();
+    expect(keys.closest(".pf-v6-c-alert")).toBe(alert);
+    expect(
+      hash.compareDocumentPosition(keys) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("keys only: the title names the kept SSH keys, not a password hash", () => {
+    render(<MainContent {...props(view("image", [ALICE, BOB], false, true))} />);
+    const alert = screen.getByText(KEYS_SENTENCE).closest(".pf-v6-c-alert");
+    expect(alert).not.toBeNull();
+    expect(alert).toHaveTextContent(catalogLabel("kept_ssh_keys_in_image"));
+    expect(alert).not.toHaveTextContent(/password hash/i);
+  });
+});
+
+describe("UsersGroupsSection no-login warning", () => {
+  const userSentence = (name: string) =>
+    catalogSentence({ kind: "image_user_without_login", name });
+
+  it("under Image, names each user who cannot log in, one sentence each", () => {
+    render(
+      <MainContent
+        {...props(view("image", [ALICE, BOB], false, false, ["alice", "bob"]))}
+      />,
+    );
+    const title = screen.getByText(NO_LOGIN_TITLE);
+    const alert = title.closest(".pf-v6-c-alert");
+    expect(alert).not.toBeNull();
+    expect(alert).toHaveTextContent(NO_LOGIN_INTENT);
+    const alice = screen.getByText(userSentence("alice"));
+    const bob = screen.getByText(userSentence("bob"));
+    expect(alice.textContent).toContain("alice");
+    expect(bob.textContent).toContain("bob");
+    expect(alice.closest(".pf-v6-c-alert")).toBe(alert);
+    expect(bob.closest(".pf-v6-c-alert")).toBe(alert);
+  });
+
+  it("the intent sentence says kept SSH keys go into the image", () => {
+    render(
+      <MainContent {...props(view("image", [ALICE], false, false, ["alice"]))} />,
+    );
+    expect(screen.getByText(NO_LOGIN_INTENT)).toBeInTheDocument();
+  });
+
+  it("absent under Provisioning, even when the list is not empty", () => {
+    render(
+      <MainContent
+        {...props(view("provisioning", [ALICE, BOB], false, false, ["alice"]))}
+      />,
+    );
+    expect(screen.queryByText(NO_LOGIN_TITLE)).toBeNull();
+    expect(screen.queryByText(userSentence("alice"))).toBeNull();
+  });
+
+  it("absent under Image when the list is empty", () => {
+    render(<MainContent {...props(view("image"))} />);
+    expect(screen.queryByText(NO_LOGIN_TITLE)).toBeNull();
+    expect(screen.queryByText(NO_LOGIN_INTENT)).toBeNull();
+  });
+
+  it("a name renders as text, never as markup", () => {
+    const name = "<b>mallory</b>";
+    const { container } = render(
+      <MainContent {...props(view("image", [ALICE], false, false, [name]))} />,
+    );
+    expect(screen.getByText(userSentence(name))).toBeInTheDocument();
+    expect(container.querySelector("b")).toBeNull();
   });
 });

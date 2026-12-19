@@ -18,7 +18,11 @@ import type {
   ViewResponse,
 } from "../api/types";
 import { ApiError } from "../api/types";
-import { isCatalogKey } from "../catalog/catalog";
+import {
+  catalogLabel,
+  catalogSentence,
+  isCatalogKey,
+} from "../catalog/catalog";
 import { setLocalUserDelivery, setUserPassword } from "../api/client";
 import type { PendingGuard } from "../hooks/usePendingGuard";
 import type { ItemFailures } from "../hooks/useItemFailures";
@@ -36,6 +40,12 @@ export interface UsersGroupsSectionProps {
    * user or one with no crypt hash does not set `hashes`.
    */
   credentialsInImage: CredentialsInImage;
+  /**
+   * Users the Image-delivery block creates with neither a password nor an
+   * SSH key in the image, in plan order, from the view. Empty under
+   * Provisioning.
+   */
+  imageUsersWithoutLogin: string[];
   sessionIsSensitive: boolean;
   onViewUpdate: (view: ViewResponse) => void;
   /**
@@ -60,6 +70,10 @@ export interface UsersGroupsSectionProps {
 
 /** The one key of the delivery switch's guard and failure. */
 const DELIVERY_KEY = "local-user-delivery";
+
+/** The no-login warning's intent sentence: fixed UI copy, not API text. */
+const NO_LOGIN_INTENT =
+  "Under Image delivery, a user logs in with a password set here or kept by the scan, or with SSH keys the scan kept, which go into the image.";
 
 const DELIVERY_FAILURE =
   "Failed to change local user delivery. Please try again.";
@@ -87,6 +101,7 @@ export function UsersGroupsSection({
   users,
   localUserDelivery,
   credentialsInImage,
+  imageUsersWithoutLogin,
   sessionIsSensitive,
   onViewUpdate,
   pendingGuard,
@@ -256,18 +271,40 @@ export function UsersGroupsSection({
             users from the kickstart or blueprint.
           </Alert>
         )}
-        {/* A hash kept with "Keep existing password" goes into an image
-            layer (spec § 0). Said once, whichever users it is for. */}
-        {credentialsInImage.hashes && (
+        {/* What the scan kept that goes into the image (spec § 5). Said
+            once, whichever users it is for, the hash sentence first. */}
+        {(credentialsInImage.hashes || credentialsInImage.keys) && (
           <Alert
             variant="warning"
             isInline
-            title="A kept password hash is written into an image layer."
+            title={
+              credentialsInImage.hashes
+                ? "A kept password hash is written into an image layer."
+                : catalogLabel("kept_ssh_keys_in_image")
+            }
             style={{ marginTop: "var(--pf-t--global--spacer--sm)" }}
           >
-            Anyone who can pull the image can read each hash kept with Keep
-            existing password. Choose Provisioning to keep hashes out of the
-            image.
+            {credentialsInImage.hashes && (
+              <p>{catalogSentence({ kind: "preserved_hashes_in_image" })}</p>
+            )}
+            {credentialsInImage.keys && (
+              <p>{catalogSentence({ kind: "kept_ssh_keys_in_image" })}</p>
+            )}
+          </Alert>
+        )}
+        {image && imageUsersWithoutLogin.length > 0 && (
+          <Alert
+            variant="warning"
+            isInline
+            title={catalogLabel("image_user_without_login")}
+            style={{ marginTop: "var(--pf-t--global--spacer--sm)" }}
+          >
+            <p>{NO_LOGIN_INTENT}</p>
+            {imageUsersWithoutLogin.map((name) => (
+              <p key={name}>
+                {catalogSentence({ kind: "image_user_without_login", name })}
+              </p>
+            ))}
           </Alert>
         )}
         <HelperText isLiveRegion data-testid="local-user-delivery-failure">
