@@ -24,6 +24,7 @@ pub mod kickstart;
 pub mod links_tar;
 pub mod machine_state;
 pub mod md_literal;
+pub mod mount_rename;
 pub mod ownership;
 pub mod ownership_notice;
 pub mod readme;

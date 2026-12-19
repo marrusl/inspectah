@@ -21,6 +21,7 @@ use super::configtree::{
 };
 use super::machine_state::class_rows;
 use super::md_literal::{md_code, md_code_cell};
+use super::mount_rename::RenameOutcome;
 use super::unmanaged::UnmanagedDestination;
 
 /// The path kernel command line findings carry.
@@ -230,11 +231,22 @@ struct Carriage {
 
 impl Carriage {
     fn of(snap: &InspectionSnapshot) -> Self {
-        let mut carried: std::collections::BTreeSet<String> = staged_writes(snap)
+        let staged = staged_writes(snap);
+        let mut carried: std::collections::BTreeSet<String> = staged
             .writes
             .keys()
             .map(|d| d.as_str().to_owned())
             .collect();
+        // A mount unit the stager renamed for a base link into `/var` is
+        // carried under its new name, and its row is keyed by its own path.
+        carried.extend(
+            staged
+                .mount_renames
+                .iter()
+                .filter(|(_, rename)| staged.writes.contains_key(&rename.destination))
+                .filter(|(_, rename)| matches!(rename.outcome, RenameOutcome::Renamed { .. }))
+                .map(|(host, _)| host.as_str().to_owned()),
+        );
         // Quadlets are staged under `quadlet/` and copied to
         // `/etc/containers/systemd/` by the containers section. Only the
         // units the stager writes there are carried, by the row's own

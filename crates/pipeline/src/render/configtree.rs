@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use super::mount_rename::{MountRename, RenameOutcome, mount_renames};
 use super::ownership::{OwnershipPlan, withheld_file_mode};
 use super::safety::{BareWord, canonical_spelling, has_line_break_or_control};
 use super::selinux::SELINUX_CONFIG;
@@ -380,6 +381,11 @@ pub struct StagedWrites<'a> {
     /// in `withheld`: [`write_config_tree`] stages them under
     /// [`BASE_LINKS_DIR`], where no `COPY` reads them.
     pub under_base_links: BTreeMap<Destination, StagedWrite<'a>>,
+    /// The included mount and automount unit files whose mount point
+    /// passes through a base link into `/var`, keyed by the config entry's
+    /// destination ([`mount_renames`]). One [`RenameOutcome::Renamed`] is
+    /// offered at its rename's destination instead of its own.
+    pub mount_renames: BTreeMap<Destination, MountRename>,
 }
 
 /// Validate that a filesystem path is safe: no traversal, no NUL bytes,
@@ -1105,6 +1111,12 @@ fn generated_name_collisions(
 ///    unit is a mask, and is withheld as `ZeroLengthUnitFile` whichever
 ///    section offered it (§ 10.2 rule 1).
 ///
+/// After 2, a config entry that is a mount or automount unit whose mount
+/// point passes through a base link into `/var` is offered at the name
+/// the resolved mount point needs, with `Where=` rewritten, unless the
+/// source host already has a unit of that name ([`mount_renames`]). Every
+/// rule after that one reads the renamed offer.
+///
 /// Between 1 and 2, an offer at a machine-state file is withheld as
 /// `MachineState`, whichever section offered it and before any offer of
 /// one destination yields to another or is deduplicated, so every offering
@@ -1139,7 +1151,10 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
             ))
         })
         .collect();
-    let mut out = StagedWrites::default();
+    let mut out = StagedWrites {
+        mount_renames: mount_renames(snap),
+        ..StagedWrites::default()
+    };
     let mut resolved = Vec::new();
     for offer in offers(snap) {
         let dest = match Destination::new(&offer.path) {
@@ -1157,6 +1172,18 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
             continue;
         }
         if offer.kind == StagedFileKind::ConfigFile && owned.contains(&dest) {
+            continue;
+        }
+        // A mount unit under a base link into `/var` lands under the name
+        // its resolved mount point needs, with `Where=` rewritten.
+        if offer.kind == StagedFileKind::ConfigFile
+            && let Some(MountRename {
+                destination,
+                outcome: RenameOutcome::Renamed { content },
+                ..
+            }) = out.mount_renames.get(&dest)
+        {
+            resolved.push((destination.clone(), offer.kind, Cow::Owned(content.clone())));
             continue;
         }
         resolved.push((dest, offer.kind, offer.content));

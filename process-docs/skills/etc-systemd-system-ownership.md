@@ -35,6 +35,17 @@ The units inspector decides by the form of what is at
 - **A storage unit's file has one owner, the config section.** A regular
   `/etc/systemd/system/tmp.mount` beside a vendor `tmp.mount` is a config
   entry under its own toggle, not a full shadow, and the unit is advisory.
+- **A storage unit's file can land under another name.** A mount or
+  automount file whose `Where=` passes through a directory the base holds
+  as a link into `/var` (`baseline.paths`) is written as the unit systemd
+  names for the resolved path, `Where=` rewritten (`render/mount_rename.rs`,
+  decided once in `staged_writes` and kept in `StagedWrites::mount_renames`),
+  and the plan enables that name when the finding is enabled. The config
+  row keeps its own path and toggle. Anything keyed by a staged destination
+  that needs the host file behind it must map the new name back through
+  `mount_renames`: the ownership include set does, or the file has no
+  record and fails closed to `0600`, and so does the secrets review's
+  carried set.
 
 ## Drop-ins
 

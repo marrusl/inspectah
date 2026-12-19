@@ -40,6 +40,7 @@ use super::configtree::{
     StagedFileKind, StagedWrites, staged_quadlets, staged_writes, unmanaged_file_withheld,
 };
 use super::containerfile::{EarlyCopies, early_copies};
+use super::mount_rename::RenameOutcome;
 use super::safety::{AccountName, ExportPath, has_line_break_or_control};
 use super::unmanaged::{UnmanagedDestination, unmanaged_base_link};
 use super::users::{
@@ -1671,10 +1672,20 @@ fn include_set<'a>(
 ) -> BTreeMap<Destination, Carried<'a>> {
     let record = |dest: &Destination| section.and_then(|s| s.paths.get(dest));
     let mut set = BTreeMap::new();
-    for (dest, write) in staged_writes(snap).writes {
+    let staged = staged_writes(snap);
+    // A mount unit the stager renamed for a base link into `/var` lands
+    // under its new name. Its ownership is the record of the host file
+    // its bytes came from.
+    let host_paths: BTreeMap<&Destination, &Destination> = staged
+        .mount_renames
+        .iter()
+        .filter(|(_, rename)| matches!(rename.outcome, RenameOutcome::Renamed { .. }))
+        .map(|(host, rename)| (&rename.destination, host))
+        .collect();
+    for (dest, write) in &staged.writes {
         if HOST_BYTE_KINDS.contains(&write.source) {
-            let carried = Carried::Content(record(&dest));
-            set.insert(dest, carried);
+            let host = host_paths.get(dest).copied().unwrap_or(dest);
+            set.insert(dest.clone(), Carried::Content(record(host)));
         }
     }
     // A quadlet unit lands at `/etc/containers/systemd/<name>` whatever

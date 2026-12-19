@@ -36,6 +36,7 @@ mod instruction_injection_test;
 mod kargs_plan_test;
 mod kernel_rows_support;
 mod links_tar_test;
+mod mount_rename_test;
 mod no_guard_invariant_test;
 mod not_carried_aggregate_test;
 mod ownership_contract_test;

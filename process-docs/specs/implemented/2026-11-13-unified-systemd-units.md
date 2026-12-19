@@ -55,6 +55,13 @@ mount, automount or swap unit the administrator wrote is collected and is
 advisory only: it never gets an automatic `systemctl` line. (Mark Russell,
 2026-11-13)** `tmp.mount` is the case the first half was written for.
 
+**One exception: an administrator's mount or automount unit whose mount
+point passes through a directory the base image holds as a link into
+`/var` is copied under the name systemd gives the resolved path, with
+`Where=` rewritten to it, and enabled under that name when the source host
+has it enabled. (Mark Russell, 2026-12-19)** This replaces leaving the unit
+under its own name behind a rename advisory (§ 10.6).
+
 **A mask on `tmp.mount` is refused, as a mask on a protected unit is
 (§ 10.3). `systemctl enable` and `disable` stay the rendered verbs, and a
 command for a unit with `Also=` is carried only when every member's state
@@ -3174,7 +3181,7 @@ condition, computed from `mount_point`:
 | The unit's file is in `staged_writes` | `#   Its unit file is copied into the image. No enable line is written, but the unit still starts if another unit requires it or names its mount point in RequiresMountsFor=, and it replaces a unit of the same name that the image ships.` |
 | `mount_point` is under `/usr` | `#   /usr is part of the read-only image on the target. The mount point must already exist in the image, and a mount there hides the image's own content under <path>.` |
 | `mount_point` is `/`, `/boot`, `/boot/efi`, `/sysroot` or `/var` | `#   bootc and ostree own this mount point on the target.` |
-| `mount_point` is, or is under, `/home`, `/srv`, `/mnt` or `/root` | `#   <path> is a symlink into /var in the RHEL bootc base image. The unit must be renamed for the resolved path (for /srv: var-srv.mount with Where=/var/srv).` |
+| `mount_point` is, or is under, `/home`, `/srv`, `/mnt` or `/root`, and the unit's file is not renamed (below) | `#   <path> is a symlink into /var in the RHEL bootc base image. The unit must be renamed for the resolved path (for /srv: var-srv.mount with Where=/var/srv).` |
 | `mount_point` is, or is under, `/opt` | `#   /opt is a directory of the read-only image in the RHEL bootc base image, not a link into /var. The unit keeps its name. The mount point must already exist in the image, and a mount there hides the image's own content under <path>.` |
 | The unit is `tmp.mount` and its file is in `staged_writes` | `#   The bootc base image starts tmp.mount from a link it ships, so this file replaces the unit that mounts /tmp on the target.` |
 | A mount or swap with `nofail` absent | `#   No nofail option. If the unit is started at boot and its device is missing, units that require it fail, and boot can stop in emergency mode.` |
@@ -3201,6 +3208,40 @@ included (§ 7.7): one owner, the config row.
 
 A package-owned mount unit gets none of the table: it is a state change
 (§ 10.1), a mask on `tmp.mount` aside (§ 10.3).
+
+**A mount point under a base link into `/var` (Mark Russell,
+2026-12-19).** systemd refuses a mount point that passes through a link:
+on both RHEL bootc bases `srv.mount` with `Where=/srv` fails and
+`var-srv.mount` with `Where=/var/srv` mounts (measured 2026-11-22). The
+stager (`crates/pipeline/src/render/mount_rename.rs`) reads the effective
+`Where=` of each included mount or automount unit file directly in
+`/etc/systemd/system`, and when the highest directory at or above it that
+the base records as a link (`baseline.paths`) resolves into `/var`, offers
+the file at `/etc/systemd/system/<name>`, `<name>` being the resolved path
+as `systemd-escape --path` escapes it, with every `Where=` of the unit's
+own section set to the resolved path and every other line kept. The plan
+enables that name when the finding's state is enabled; a unit that is not
+enabled gets no line. The finding's advisory replaces the file line, the
+rename row of the table and the fact sentence with:
+
+| Case | Text |
+|---|---|
+| Renamed, enabled | `# Advisory: <unit> is enabled on the source host. The image enables it as <new>.` |
+| Renamed, not enabled | `# Advisory: <unit> is <state> on the source host. No enable line is written for it.` |
+| Renamed | `#   <link> is a link to <target> in the base image, and systemd refuses a mount point that passes through a link, so the unit file is copied into the image as <new> with Where=<resolved>.` |
+| Renamed, with a drop-in row | `#   Drop-ins for <unit> keep that name and do not apply to <new>.` |
+
+When the source host already has a unit of the new name (a state change,
+an inventory entry, a mount finding or a config entry under
+`/etc/systemd/system`), the file is staged unchanged under its own name,
+the fact sentence and file line stay, and the rename row of the table is
+replaced by `#   <link> is a link to <target> in the base image, and
+systemd refuses a mount point that passes through a link. The unit needs
+the name <new> with Where=<resolved>, which the source host already gives
+another unit, so it is not renamed.` A unit file whose `Where=` line
+continues onto the next, or whose rename the stager then withholds, is not
+renamed and keeps the table. The renamed file's ownership and mode are the
+host file's record. Units that name the old unit are not changed.
 
 ### 10.7 Order
 

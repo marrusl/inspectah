@@ -168,6 +168,7 @@ Artifact generators invoked after triage decisions finalized:
 - `repoless.rs`: package routing (`route_for`, with the routes an export lost in `InstallRepos::lost_route`), repo-less install planning for the combined local and disabled-repo install, and the scan tarball's cached RPM writer
 - `rpm_verify.rs`: `rpm_va_failed_notice`, the export warning for a snapshot whose `rpm -Va` failed, repeating the collector's `RPM_VA_FAILED_WARNING` on scan stderr and in the refine export
 - `safety.rs` — Safety checks and destructive-action warnings
+- `mount_rename.rs`: `mount_renames`, the rename of an administrator's mount or automount unit file whose `Where=` passes through a base link into `/var` (read from `baseline.paths`): the new name as `systemd-escape --path` writes it and the file with `Where=` rewritten, or `NameTaken` when the source host has a unit of that name; `staged_writes` offers the renamed file and keeps the decisions in `StagedWrites::mount_renames`, which `unit_plan.rs` reads for the advisory and the enable
 - `configtree.rs`: the staged file tree. `staged_writes` is the one decision of which offered files the export writes, keyed by `Destination` (a normalized image path), with every withheld and refused offer; `is_staged` asks it. A file under a directory the base holds as a link (`baseline.paths`) is withheld as `UnderBaseLink` and staged under `base-links/`, which no `COPY` reads
 - `baseline_fmt.rs` — Baseline comparison formatting
 - `readme.rs` — Auto-generated README for output directory
