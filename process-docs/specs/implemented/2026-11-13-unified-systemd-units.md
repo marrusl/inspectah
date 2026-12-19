@@ -60,7 +60,10 @@ point passes through a directory the base image holds as a link into
 `/var` is copied under the name systemd gives the resolved path, with
 `Where=` rewritten to it, and enabled under that name when the source host
 has it enabled. (Mark Russell, 2026-12-19)** This replaces leaving the unit
-under its own name behind a rename advisory (§ 10.6).
+under its own name behind a rename advisory (§ 10.6). An automount, and a
+mount unit with an automount of the same stem, are left under their own
+names with that advisory: automount units for these paths are rare, and
+the operator can rename the pair by hand (§ 10.6).
 
 **A mask on `tmp.mount` is refused, as a mask on a protected unit is
 (§ 10.3). `systemctl enable` and `disable` stay the rendered verbs, and a
@@ -3214,19 +3217,23 @@ A package-owned mount unit gets none of the table: it is a state change
 on both RHEL bootc bases `srv.mount` with `Where=/srv` fails and
 `var-srv.mount` with `Where=/var/srv` mounts (measured 2026-11-22). The
 stager (`crates/pipeline/src/render/mount_rename.rs`) reads the effective
-`Where=` of each included mount or automount unit file directly in
+`Where=` of each included mount unit file directly in
 `/etc/systemd/system`, and when the highest directory at or above it that
 the base records as a link (`baseline.paths`) resolves into `/var`, offers
 the file at `/etc/systemd/system/<name>`, `<name>` being the resolved path
 as `systemd-escape --path` escapes it, with every `Where=` of the unit's
 own section set to the resolved path and every other line kept. The plan
-enables that name when the finding's state is enabled and the file's
-`[Install]` assigns no `Also=`: rule 7's member checks read the source
-host's name, so an enable that would follow `Also=` is not written. A unit
-that is not enabled gets no line. Lines are split as the collector's
-shared reader splits them (`physical_line_spans` in core: `\n`, `\r` and
-`\0` each end a line), and each included copy of the file is rewritten
-on its own, so copies that differ meet the conflict rule at the new name.
+enables that name when the finding's state is enabled, the renamed file is
+among the stager's final writes, and the file's `[Install]` assigns no
+`Also=`: rule 7's member checks read the source host's name, so an enable
+that would follow `Also=` is not written. A unit that is not enabled gets
+no line. Sections and keys are read over the collector's shared logical
+lines (`numbered_logical_lines` in core: continuations joined, so a
+continued section header is the header systemd reads), and `Where=` is
+rewritten over the same lines as byte ranges (`physical_line_spans`:
+`\n`, `\r` and `\0` each end a line). Each included copy of the file is
+rewritten on its own, so copies that differ meet the conflict rule at the
+new name.
 The finding's advisory replaces the file line, the rename row of the table
 and the fact sentence with:
 
@@ -3255,11 +3262,24 @@ unchanged under its own name and the advisory is the table's, with
 |---|---|
 | `Where=` holds `%` (`%%` or any specifier) | `its Where= holds a % specifier, which the export does not expand` |
 | The included copies at the path read as different renames | `the included copies of its unit file differ in Where= or Also=` |
-| An automount whose mount unit of the same stem is not renamed to the same path, is excluded or absent, or has included copies that differ; or a mount unit whose included automount is not renamed | `<other> is not renamed with it, and systemd pairs an automount with the mount unit of the same name` |
+| An automount, or a mount unit whose stem the source host gives an automount in any state (included, excluded, or recorded only as a finding) | `an automount and its mount unit are renamed by hand, as a pair` |
 
-A unit file whose `Where=` line continues onto the next, or whose rename
-the stager then withholds, is not renamed and keeps the table with no
-reason line. The renamed file's ownership and mode are the host file's
+systemd pairs an automount with the mount unit of the same name, so the
+two would have to be renamed together, and both renamed files would have
+to survive staging. Automount units for these paths are rare and the
+operator can rename the pair by hand from the advisory, so the export
+renames neither.
+
+When the stager withholds the renamed file at the new name (a conflict
+there, including a staged file under `/etc/systemd/system/<new>/`), nothing
+is written for the unit and nothing is enabled. The advisory is the
+table's, with `#   The export does not carry it: its renamed file, <new>,
+conflicts with <other>.` after the rename row, or `the included copies of
+its renamed file, <new>, differ` when the conflict is between the file's
+own copies.
+
+A unit file whose `Where=` line continues onto the next is not renamed and
+keeps the table with no reason line. The renamed file's ownership and mode are the host file's
 record. Units that name the old unit are not changed.
 
 ### 10.7 Order

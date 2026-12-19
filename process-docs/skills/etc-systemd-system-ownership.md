@@ -35,24 +35,31 @@ The units inspector decides by the form of what is at
 - **A storage unit's file has one owner, the config section.** A regular
   `/etc/systemd/system/tmp.mount` beside a vendor `tmp.mount` is a config
   entry under its own toggle, not a full shadow, and the unit is advisory.
-- **A storage unit's file can land under another name.** A mount or
-  automount file whose `Where=` passes through a directory the base holds
-  as a link into `/var` (`baseline.paths`) is written as the unit systemd
-  names for the resolved path, `Where=` rewritten (`render/mount_rename.rs`,
-  decided once in `staged_writes` and kept in `StagedWrites::mount_renames`),
-  and the plan enables that name when the finding is enabled. The config
+- **A storage unit's file can land under another name.** A mount unit
+  file whose `Where=` passes through a directory the base holds as a link
+  into `/var` (`baseline.paths`) is written as the unit systemd names for
+  the resolved path, `Where=` rewritten (`render/mount_rename.rs`, decided
+  once in `staged_writes` and kept in `StagedWrites::mount_renames`), and
+  the plan enables that name when the finding is enabled and the renamed
+  file is among the stager's final `writes`; a rename the stager withheld
+  (a conflict at the new name, an ancestor conflict included) is advised as
+  before with the conflict named, never enabled. The config
   row keeps its own path and toggle. Anything keyed by a staged destination
   that needs the host file behind it must map the new name back through
   `mount_renames`: the ownership include set does, or the file has no
   record and fails closed to `0600`, and so does the secrets review's
   carried set. Rewrite each offer's own bytes (`MountRename::rewrite`),
   never one payload per path, or two differing copies dedupe into the last
-  one and slip past the conflict rule. An automount and its mount unit are
-  renamed together or not at all, since systemd pairs them by name. A
-  renamed unit that assigns `Also=` is not enabled: rule 7 reads members
+  one and slip past the conflict rule. An automount is never renamed, and
+  neither is a mount unit whose stem the source host gives an automount in
+  any state (excluded included): systemd pairs them by name, and checking
+  that both halves survive staging costs more than the rare case is worth.
+  A renamed unit that assigns `Also=` is not enabled: rule 7 reads members
   under the source host's name. When unsure, fall back to `Kept`: the old
   name and the old advice plus a reason line, never more machinery. Read
-  the file with core's `physical_line_spans`, the collector's line model
+  sections and keys over core's `numbered_logical_lines`, so a continued
+  section header (`[Install]\` then a blank line) is read as systemd reads
+  it, and rewrite `Where=` over `physical_line_spans`, the same line model
   with byte ranges, so CR-only and NUL-delimited files rename too.
 
 ## Drop-ins
