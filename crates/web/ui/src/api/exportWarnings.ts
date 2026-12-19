@@ -90,7 +90,15 @@ function entryText(entry: unknown): string | undefined {
   }
   const { key, text } = entry as { key?: unknown; text?: unknown };
   if (typeof key === "string") {
-    return isCatalogKey(key) ? catalogSentence(entry as CatalogMessage) : undefined;
+    if (!isCatalogKey(key)) return undefined;
+    // The fields come from the server unchecked, and the catalog renderer
+    // can throw on fields it does not expect. This parser must never
+    // throw, so an entry that fails to render is unreadable.
+    try {
+      return catalogSentence(entry as CatalogMessage);
+    } catch {
+      return undefined;
+    }
   }
   return typeof text === "string" ? text : undefined;
 }

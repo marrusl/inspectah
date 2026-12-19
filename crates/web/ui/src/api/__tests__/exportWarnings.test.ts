@@ -101,6 +101,17 @@ describe("parseExportWarnings", () => {
       ]);
     });
 
+    it("treats a keyed entry the catalog cannot render as unreadable", () => {
+      // An inherited property name as a variant tag makes the catalog
+      // renderer throw; the parser must not, and keeps the readable entry.
+      const raw =
+        '[{"kind":"notice","text":"kept"},{"kind":"notice","key":"machine_state","member":{"kind":"constructor"}}]';
+      expect(parseExportWarnings(raw)).toEqual([
+        { kind: "notice", text: "kept" },
+        { kind: "failure", text: UNREADABLE_WARNINGS_TEXT },
+      ]);
+    });
+
     it("keeps order in a mix of text and keyed entries", () => {
       const raw = JSON.stringify([
         { kind: "notice", text: "first" },
