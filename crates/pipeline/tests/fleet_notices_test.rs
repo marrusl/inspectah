@@ -683,6 +683,203 @@ fn user_fields_that_differ_are_noticed_on_every_surface() {
     assert!(!audit_of(&agreeing).contains("### Users Whose Settings Differ"));
 }
 
+/// Made-up crypt hashes and SSH keys for the disputed credentials tests.
+const HASH_A: &str = "$6$webone$madeupmadeupmadeupmadeup";
+const HASH_B: &str = "$6$webtwo$madeupmadeupmadeupmadeup";
+const KEY_A: &str = "ssh-ed25519 AAAAC3NzaMadeUpKeyWebOne appsvc@web-1";
+const KEY_B: &str = "ssh-ed25519 AAAAC3NzaMadeUpKeyWebTwo appsvc@web-2";
+
+/// `host`'s local account `appsvc` at 1001 with the shell `shell` and
+/// the home `home`. `credentials`, when given, is the hash and key the
+/// scan kept with `--preserve`; without it the scan kept neither and
+/// recorded only that the user has a hash and one key.
+fn credentialed_host(
+    label: &str,
+    shell: &str,
+    home: &str,
+    credentials: Option<(&str, &str)>,
+) -> Host {
+    let mut host = local_account_host(Host::new(label), "appsvc", 1001)
+        .user_field("appsvc", "shell", serde_json::json!(shell))
+        .user_field("appsvc", "home", serde_json::json!(home))
+        .user_field("appsvc", "password_status", serde_json::json!("hash"))
+        .user_field("appsvc", "ssh_key_count", serde_json::json!(1));
+    if let Some((hash, key)) = credentials {
+        host.0.preserved_credentials = true;
+        host = host
+            .user_field("appsvc", "password_choice", serde_json::json!("preserve"))
+            .user_field("appsvc", "password_hash", serde_json::json!(hash))
+            .user_field("appsvc", "ssh_keys", serde_json::json!([key]));
+    }
+    host
+}
+
+/// The staged `inspectah-users.conf` of `snap`, empty when none is staged.
+fn users_tmpfiles_of(snap: &InspectionSnapshot) -> String {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    inspectah_pipeline::render::users::write_users_tmpfiles(
+        snap,
+        &VerifiedUploads::new(),
+        dir.path(),
+    )
+    .expect("the tmpfiles file writes");
+    std::fs::read_to_string(
+        dir.path()
+            .join("config/usr/lib/tmpfiles.d/inspectah-users.conf"),
+    )
+    .unwrap_or_default()
+}
+
+/// Every export writer's output for `snap` under both deliveries: the
+/// kickstart, the blueprint, the Containerfile, the staged
+/// `inspectah-users.conf` that writes `authorized_keys`, the audit
+/// report and the warning lines, each with its name.
+fn every_writer(snap: &InspectionSnapshot) -> Vec<(String, String)> {
+    let mut outputs = Vec::new();
+    for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
+        let snap = delivered(snap.clone(), delivery);
+        let warnings: Vec<String> = export_warnings(&snap)
+            .iter()
+            .filter_map(|w| w.text().map(str::to_owned))
+            .collect();
+        for (writer, text) in [
+            ("kickstart", render_kickstart(&snap)),
+            ("blueprint", render_blueprint_toml(&snap)),
+            ("Containerfile", render_containerfile(&snap, None, None)),
+            ("inspectah-users.conf", users_tmpfiles_of(&snap)),
+            ("audit report", audit_of(&snap)),
+            ("warning lines", warnings.join("\n")),
+        ] {
+            outputs.push((format!("{delivery:?} {writer}"), text));
+        }
+    }
+    outputs
+}
+
+/// A local user whose hosts kept different hashes and keys, and also
+/// disagree on its shell and its home: neither host's hash or key
+/// reaches any export writer, each disputed field has its warning line,
+/// and the user gets the fallback shell and home. Under Image delivery
+/// the fallback home has its tmpfiles line and no `.ssh` lines.
+#[test]
+fn disputed_credentials_reach_no_export_writer() {
+    // The control: credentials both hosts kept alike reach the writers,
+    // the key through the tmpfiles file when the home is under /home.
+    let agreeing = fleet(vec![
+        credentialed_host("web-1", "/bin/bash", "/home/appsvc", Some((HASH_A, KEY_A))),
+        credentialed_host("web-2", "/bin/bash", "/home/appsvc", Some((HASH_A, KEY_A))),
+    ]);
+    let kickstart = render_kickstart(&delivered(
+        agreeing.clone(),
+        LocalUserDelivery::Provisioning,
+    ));
+    assert!(
+        kickstart.contains(HASH_A) && kickstart.contains(KEY_A),
+        "{kickstart}"
+    );
+    let tmpfiles = users_tmpfiles_of(&delivered(agreeing, LocalUserDelivery::Image));
+    assert!(tmpfiles.contains(KEY_A), "{tmpfiles}");
+
+    let snap = fleet(vec![
+        credentialed_host("web-1", "/bin/bash", "/srv/appsvc", Some((HASH_A, KEY_A))),
+        credentialed_host("web-2", "/bin/zsh", "/opt/appsvc", Some((HASH_B, KEY_B))),
+    ]);
+    for (writer, text) in every_writer(&snap) {
+        for secret in [HASH_A, HASH_B, KEY_A, KEY_B] {
+            assert!(!text.contains(secret), "{secret} in the {writer}:\n{text}");
+        }
+    }
+
+    let warnings: Vec<String> = export_warnings(&snap)
+        .iter()
+        .filter_map(|w| w.text().map(str::to_owned))
+        .collect();
+    for field in [
+        "in its password:",
+        "in its login shell:",
+        "in its home directory:",
+        "in its SSH authorized keys:",
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("The user appsvc differs across hosts") && w.contains(field)),
+            "{field} {warnings:?}"
+        );
+    }
+
+    let kickstart = render_kickstart(&delivered(snap.clone(), LocalUserDelivery::Provisioning));
+    assert!(
+        kickstart.contains("--shell=/usr/sbin/nologin --homedir=/home/appsvc"),
+        "{kickstart}"
+    );
+    assert!(!kickstart.contains("--password="), "{kickstart}");
+    assert!(!kickstart.contains("sshkey"), "{kickstart}");
+
+    let image = delivered(snap, LocalUserDelivery::Image);
+    let containerfile = render_containerfile(&image, None, None);
+    assert!(
+        containerfile.contains("-s '/usr/sbin/nologin' -d '/home/appsvc' appsvc"),
+        "{containerfile}"
+    );
+    assert!(!containerfile.contains("chpasswd"), "{containerfile}");
+    assert_eq!(
+        users_tmpfiles_of(&image),
+        "d /var/home/appsvc 0700 appsvc appsvc -\n",
+        "the fallback home's line, and no .ssh or authorized_keys line"
+    );
+}
+
+/// A local user one host kept credentials for and the other did not:
+/// the kept hash and key reach no export writer, in either host order,
+/// and the password and keys warning lines say the hosts disagreed.
+#[test]
+fn credentials_one_host_kept_reach_no_export_writer() {
+    let kept = || {
+        credentialed_host(
+            "web-1",
+            "/sbin/nologin",
+            "/var/lib/appsvc",
+            Some((HASH_A, KEY_A)),
+        )
+    };
+    let not_kept = || credentialed_host("web-2", "/sbin/nologin", "/var/lib/appsvc", None);
+    // The merge sorts hosts by name, and the first one used to decide the
+    // merged entry: web-1 sorts before web-2, web-0 before web-1.
+    let first_kept = fleet(vec![kept(), not_kept()]);
+    let first_not_kept = fleet(vec![
+        credentialed_host("web-0", "/sbin/nologin", "/var/lib/appsvc", None),
+        kept(),
+    ]);
+
+    for (order, snap) in [("kept first", first_kept), ("kept second", first_not_kept)] {
+        for (writer, text) in every_writer(&snap) {
+            for secret in [HASH_A, KEY_A] {
+                assert!(
+                    !text.contains(secret),
+                    "{order}: {secret} in the {writer}:\n{text}"
+                );
+            }
+        }
+        let warnings: Vec<String> = export_warnings(&snap)
+            .iter()
+            .filter_map(|w| w.text().map(str::to_owned))
+            .collect();
+        for field in ["in its password:", "in its SSH authorized keys:"] {
+            assert!(
+                warnings.iter().any(|w| w.contains(field)),
+                "{order}: {field} {warnings:?}"
+            );
+        }
+        assert!(
+            !warnings
+                .iter()
+                .any(|w| w.contains("in its login shell:") || w.contains("in its home directory:")),
+            "{order}: the hosts agree on shell and home: {warnings:?}"
+        );
+    }
+}
+
 /// Every host value a warning line holds is bounded and printable, since
 /// the line rides in the `x-export-warnings` header.
 #[test]
