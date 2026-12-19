@@ -209,9 +209,10 @@ INSPECTAH_BUILD_TEST_BASE=registry.redhat.io/rhel9/rhel-bootc:9.8 \
 A pass is `6 passed` for each base. With five cases (2026-11-22) they
 took 212 s on 10.2 and 313 s on 9.8, so allow about ten minutes for
 both. These tests build from synthetic snapshots made by the collector
-over a mock host, not from a scan tarball, and none of their users has
-a password hash or a kept key: the `chpasswd` line is proved only by the
-preserved scan above.
+over a mock host, not from a scan tarball. None of their users has a
+password hash, and only the two `keys_*` cases give a user kept keys:
+`alice` gets two made-up ones. The `chpasswd` line and a real key login
+are proved only by the preserved scan above.
 
 ## A unit file directly in `/etc/systemd/system` never reaches `config.files`
 
@@ -2701,6 +2702,86 @@ repo-less `dos2unix` plant. What a later run needs to know:
   571 `nonempty-run-tmp` entries. It is not an npm download cache, and
   the beta.3 cache fix does not remove it. RHEL 9.8 ships Node 16 and
   has no such directory.
+
+### Measured, 2026-12-18: kept SSH keys in the image, both install routes
+
+At `c6fb5ba00` on the RHEL 9.8 and 10.2 guests, standard drift, both
+guests reverted before and after. The check of
+[The users-in-image image comes from a scan that keeps hashes and keys](#the-users-in-image-image-comes-from-a-scan-that-keeps-hashes-and-keys),
+run as written there. **It passed on both releases and both routes.**
+`rhel-bootc:latest` resolved to 9.9 (`systemd-252-79.el9_9.1`) and 10.3
+(`systemd-257-33.el10`), the bases the scans targeted, so the users
+build tests ran on `:latest` rather than the `9.8` and `10.2` tags the
+commands above name.
+
+- **Users build tests, Mac podman machine.** `keys_create`,
+  `keys_existing_file`, both `b1_positive_*` cases pass on each base
+  (296 s on 9.9, 402 s on 10.3). The two `httpd` cases fail on both
+  before their build: `dnf` in the podman machine got `403` from the
+  RHEL CDN, so the machine no longer reaches the RHEL repos as the
+  section above says. Not a product failure; not re-run elsewhere.
+- **What the key cases print when they pass.** A logging `podman` shim
+  first on `PATH` kept every call. Each keyed and keyless build log has
+  its `RUN : <case> <pid>` line, full lint output and `Checks passed:
+  12`; the two warning sets are identical on each base (`sysusers` for
+  `alice` and `appgrp`, `var-tmpfiles` for
+  `var/roothome/buildinfo/content-sets.json`, no `...and N more` line).
+  The `AAAA...` placeholder key bodies drew no message from tmpfiles:
+  the named run printed nothing. The run with no file named exited 0 on
+  both releases and printed only `journal-nocow.conf:26: Failed to
+  resolve specifier: uninitialized /etc/ detected, skipping.`
+- **The export.** Scan with `--preserve password-hashes,ssh-keys
+  --ack-sensitive`, refine to Image, export with `x-ack-sensitive:
+  true` (without it `/api/tarball` answers `428`). The users block has
+  the `COPY` of `inspectah-users.conf` and no "not in this image"
+  comment. The staged `f` line for `appuser` holds driftify's key and
+  both generated keys, with `\\n` and `%%` in the second; driftify's
+  `#` comment line is not kept. The guest's own login account kept its
+  key too, so the header's keyed entry counts `users: 2`. The kickstart
+  and blueprint have "SSH keys for ... are in the image" for both users
+  and no `sshkey` or `key =` line. The images built (446 s and 402 s)
+  with the lint warning sets of the beta.3 image-delivery builds.
+- **Route 1, `to-existing-root`.** Before the reboot the new
+  deployment's `/var` had no `home`. The install took 91 s on RHEL 9
+  and 63 s on RHEL 10.
+- **Route 2, image-builder disk.** Built on each guest from the built
+  image with the export's `inspectah-users.toml` as `/config.toml`
+  (builder `9.9` and `10.3`, 111 s and 73 s), copied to the Mac,
+  written over the raw `.hds` of a 10240 MB `plain` disk on a new VM
+  (`prlctl create <vm> -d rhel --no-hdd`, then `--device-add hdd --type
+  plain --size 10240 --iface sata`), booted. The VM's address is in
+  `arp -an` by its MAC; it has no Parallels tools. Each VM was deleted
+  after its checks, and `rhel9` and `rhel10` never had a disk added:
+  `prlctl list -i` was the same before and after but for uptime.
+- **First boot, all four.** The key-only login as `appuser` with the
+  generated key worked. The second key's forced command ran
+  (`command="echo a\nb"` reached `sshd` with its backslash). `cmp` of
+  `authorized_keys` with the expected bytes passed: three keys, each
+  followed by one newline, 300 bytes. `stat` gave `700`, `700`, `600`,
+  `appuser appgroup`. `matchpathcon` and `ls -Z` gave `ssh_home_t` for
+  `/home/appuser/.ssh`, `/var/home/appuser/.ssh` and `authorized_keys`.
+  `systemctl show -p After sshd.service` lists `sysinit.target` and
+  `systemd-tmpfiles-setup.service`; the journal has tmpfiles setup
+  finished 0.25 to 1.1 s before sshd started. `sshd -T`: `usepam yes`,
+  `strictmodes yes`, `authorizedkeysfile .ssh/authorized_keys`.
+- **Reaching root on these boots.** Drift's `PermitRootLogin no` is
+  carried, so root ssh is refused. The guest's login account is in the
+  image with its kept key and its carried `sudoers.d` file, so ssh as
+  that account with `sudo` reads what needs root.
+
+Recalled claims of the spec's § 3 this settles, on both releases: `f`
+writes its argument only when it creates the file (`keys_existing_file`);
+the argument keeps quotes and spaces, unescapes C escapes and expands
+`%` specifiers on systemd 252 as on 257, and `f` adds no newline
+(`keys_create` and the booted `cmp`); a parent is created before its
+children within one invocation (both tmpfiles runs, and first boot);
+tmpfiles setup runs before `sysinit.target` and so before sshd (booted
+ordering); no new lint warning (the build tests' comparison); the policy
+labels `/var/home/<u>/.ssh` `ssh_home_t` like `/home` (booted labels);
+StrictModes passes on the canonical path for `700`, `700`, `600` (the
+login). From § 8, a new deployment's `/var` starts empty (route 1) and a
+passwordless user logs in by key alone. Not exercised: OpenSSH reading a
+last line with no newline, and a second boot.
 
 ## A redaction test that checks for the secret proves nothing about the file
 
