@@ -199,9 +199,11 @@ tests take seconds.
 build it `FROM` a real `rhel-bootc` base with podman, then check the
 users, groups and homes in the image. They need podman, a
 `registry.redhat.io` login, and for the two `httpd` cases a build that
-reaches the RHEL repos, which needs entitled repo access. On 2026-12-18
-the Mac's podman machine did not have that: `dnf` inside it got 403 from
-the RHEL CDN, so the two `httpd` cases could not run. On 2026-12-19
+reaches the RHEL repos, which needs entitled repo access. The Mac's podman
+machine does not have that: on 2026-12-18 `dnf` inside it got 403 from the
+RHEL CDN, and on 2026-12-19 a newly created machine was not registered at
+all, so `dnf` found no enabled repositories. Both times the other four cases
+passed and the two `httpd` cases could not run. Also on 2026-12-19
 the `rhel9` and `rhel10` test guests gave rootless builds entitled repo
 access, and the cases ran there from a cross-built test binary, as in
 [§ Measured, 2026-12-19](#measured-2026-12-19-the-httpd-users-build-cases-on-the-rhel-guests).
