@@ -15,6 +15,7 @@
 //! a file with any other change (a real proxy, a Satellite hostname, a
 //! changed `baseurl`) stays modified, `-1` line and all.
 
+use super::admit;
 use inspectah_core::traits::executor::Executor;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -50,10 +51,17 @@ const MAX_READ: usize = 1024 * 1024;
 /// Whether `path` is `rhsm.conf` and its only difference from the
 /// packaged file is `proxy_port` going from empty to `-1`.
 ///
-/// False for any other path, an unreadable file, a failed rpm query, or
-/// any other difference from the packaged content.
+/// False for any other path, a file config collection would not open, an
+/// unreadable file, a failed rpm query, or any other difference from the
+/// packaged content.
 pub(super) fn is_registration_rewrite_only(exec: &dyn Executor, path: &str) -> bool {
     if path != RHSM_CONF {
+        return false;
+    }
+    // The same admission config collection applies before any read: a
+    // link to a file outside /etc, or to one another section keeps, is
+    // never opened, and the config section then warns about it as usual.
+    if !admit::may_read_to_decide(exec, path) {
         return false;
     }
     let Ok(content) = exec.read_file_bytes(Path::new(path), MAX_READ) else {
@@ -244,6 +252,29 @@ baseurl = https://cdn.example.test
         let content = PACKAGED.replace("proxy_port =\n", "proxy_port =-1\n");
         let exec = MockExecutor::new().with_file(RHSM_CONF, &content);
         assert!(!is_registration_rewrite_only(&exec, RHSM_CONF));
+    }
+
+    /// An rhsm.conf that is a link config collection refuses to open is
+    /// never read, so it stays modified and the config section warns
+    /// about the link as it does for any other.
+    #[test]
+    fn a_refused_link_is_never_read() {
+        const OUTSIDE: &str = "/opt/rhsm/rhsm.conf";
+        let content = PACKAGED.replace("proxy_port =\n", "proxy_port =-1\n");
+        let exec = MockExecutor::new()
+            .with_link(RHSM_CONF, OUTSIDE)
+            .with_file(OUTSIDE, &content)
+            .with_command(
+                &query_key(RHSM_CONF),
+                ExecResult {
+                    stdout: query_output(RHSM_CONF),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            );
+        assert!(!is_registration_rewrite_only(&exec, RHSM_CONF));
+        assert!(!exec.was_read(RHSM_CONF), "the link is not read");
+        assert!(!exec.was_read(OUTSIDE), "its target is not read");
     }
 
     #[test]

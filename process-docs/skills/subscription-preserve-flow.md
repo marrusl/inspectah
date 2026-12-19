@@ -114,6 +114,10 @@ change fails the digest and stays modified, `-1` line and all. Keep it
 scoped to this key in this file: moving the whole file to machine state
 would hide a real proxy or Satellite setting.
 
+- The file is read only after `admit::may_read_to_decide`, the admission
+  config collection uses: an `rhsm.conf` linked out of `/etc` or to
+  another section's file is never opened, stays modified, and gets the
+  config section's usual withheld-link warning.
 - A line with leading whitespace never matches: in the INI syntax
   subscription-manager reads, it continues the previous value.
 - A package with a non-SHA-256 digest never matches, so the file stays
