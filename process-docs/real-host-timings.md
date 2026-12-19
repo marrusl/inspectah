@@ -144,3 +144,13 @@ rows. How to take a time and what each row needs is in
 | 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `podman build` | 73 | Same. |
 | 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `to-existing-root` | 64 | The image above, with `--root-ssh-authorized-keys`. Both guests installing at the same time. |
 | 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `to-existing-root` | 48 | Same. |
+| 2026-12-19 | `f0d78c6c3` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 47 | `--preserve subscription`, no drift profile, `tmux` installed. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:latest` (9.9) into root's storage. The scan printed `Inspected in 11s`. Both test guests scanned at the same time on one Mac. |
+| 2026-12-19 | `f0d78c6c3` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 38 | Same, pulling `rhel10/rhel-bootc:latest` (10.3). The scan printed `Inspected in 9s`. |
+| 2026-12-19 | `f0d78c6c3` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine startup` | 1 | The scan above, as the login user; 1 s polling, so at most 1. |
+| 2026-12-19 | `f0d78c6c3` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 0.15 | Untouched export, `x-ack-sensitive: true`. |
+| 2026-12-19 | `f0d78c6c3` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `podman build` | 90 | Scan tarball, as root, `--no-cache`, RHEL pass-through off and the `subscription/` directory mounted under `/run/secrets`. Base in root's storage. |
+| 2026-12-19 | `f0d78c6c3` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `podman build` | 59 | Same. |
+| 2026-12-19 | `f0d78c6c3` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `inspectah build` | 94 | Scan tarball, as root, `--no-cache`, RHEL pass-through. |
+| 2026-12-19 | `63c117179` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 23 | Same host state as the `f0d78c6c3` row, `-q`, base already in root's storage. |
+| 2026-12-19 | `63c117179` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 20 | Same. |
+| 2026-12-19 | `63c117179` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `inspectah build` | 56 | Scan tarball, as root, `--no-cache`, RHEL pass-through. |

@@ -2915,6 +2915,75 @@ and 10.3), untouched refine export, `podman build` as root,
   so nothing after it runs. Stop the server in an `ssh` call of its own,
   or by its pid.
 
+### Measured, 2026-12-19: subscription builds, `/var/lib/rhsm` and `rhsm.conf`
+
+At `f0d78c6c3`, then the fixes at `63c117179`, on the RHEL 9.8 and 10.2
+guests, each reverted to its clean snapshot before and after. No drift
+profile: `tmux` installed on each host so the install `RUN` has a package
+to fetch. `scan --preserve subscription --ack-sensitive`, default base
+(`rhel-bootc:latest`, 9.9 and 10.3, the 2026-12-18 digests). The
+preserved tarballs held the guests' real entitlement key, so they and
+everything extracted from them stayed on the guests: only names, sizes,
+modes and checksums were read, and the revert is the cleanup.
+
+- **Switching RHEL pass-through off for one command.** A registered guest
+  passes its subscription to every container through
+  `/usr/share/containers/mounts.conf`, so a build there cannot show
+  whether mounted certificates work. `podman --default-mounts-file
+  <empty file> build ...` gives the build no `/run/secrets` and `dnf` no
+  repositories, which is what a Mac or Fedora builder sees. The flag is
+  global and hidden from `podman --help` (podman 5.8.2).
+- **The how-to's mounts over `/etc/pki/entitlement` and `/etc/rhsm`**
+  built (92 s) only with pass-through on, where `dnf` printed
+  `subscription-manager is operating in container mode` and used the
+  host's `/run/secrets`. With pass-through off both releases stopped at
+  the install step: `Error: There are no enabled repositories in
+  "/etc/yum.repos.d", ...`. The `/run/secrets` mounts `inspectah build`
+  uses, with `$(pwd)` sources and `:z`, built with pass-through off on
+  both (90 s and 59 s), and so did a refine export with the scan
+  tarball's `subscription/` mounted from its own directory (93 s). The
+  `./subscription/...` sources the Containerfile header, README and
+  secrets review printed stop podman before the build: `Error: validating
+  volumes: invalid host path, must be an absolute path`. `inspectah
+  build` of the scan tarball on a registered guest used pass-through and
+  no `-v` (94 s).
+- **A refine export carries no `subscription/`.** Export with
+  `x-ack-sensitive: true` (without it `428`); `tar -tzf | grep
+  subscription` matched nothing, though the export's
+  `inspection-snapshot.json` keeps the `subscription` section with the
+  certificate and key content, and its Containerfile header and
+  `secrets-review.md` still tell the reader to mount `./subscription/`.
+  The cause is the refine export's `allowed_top_level` list, which has no
+  `subscription`.
+- **`/var/lib/rhsm` after a build.** Neither base has `/var/lib/rhsm`. A
+  `dnf -y install tmux && dnf clean all` probe, and the export builds on
+  both mount routes, left `cache/productid_repo_mapping.json`,
+  `productid.js` and `repo_server_val/redhat.repo` there; each section's
+  `sslclientcert` and `sslclientkey` lines in the last name the build
+  host's entitlement serial (1002 lines on 9.9, 426 on 10.3). The install
+  `RUN` now removes `/var/lib/rhsm`; after the fix the header's command
+  as printed (pass-through off, RHEL 9) and `inspectah build` (RHEL 10)
+  built with `Checks passed: 11` and no `/var/lib/rhsm` in the image.
+  Rationale: [install-run-cleanup-list](install-run-cleanup-list.md).
+- **Why `/etc/rhsm/rhsm.conf` reads as modified.** `rpm -V
+  subscription-manager` gives `S.5....T.  c /etc/rhsm/rhsm.conf` on both
+  guests, and the file differs from the one `rpm2cpio` extracts from the
+  same package only in `proxy_port =` becoming `proxy_port =-1`. The
+  installer's journal (`/var/log/anaconda/journal.log`) shows the
+  installer's rhsm-service setting `'server.proxy_port': '-1'` through its
+  D-Bus config call during registration, and the installed file's mtime
+  equals that of `/etc/pki/consumer/cert.pem`, under a minute after the
+  package was installed and before `anaconda-ks.cfg` was written. In both base images `rpm -V` flags only `T` for the file
+  (every file carries `T` there) and `proxy_port =` is unchanged. So on
+  these guests the installer's registration wrote the change. Not
+  measured: a `subscription-manager register` from the command line on an
+  unregistered host, which needs a register step.
+- **Method.** `rpm -V` as a user prints `missing ... (Permission denied)`
+  for the root-only `/var/lib/rhsm` directories; read the config line
+  alone or run it with `sudo`. Mask credential keys before saving any diff
+  or journal line about `rhsm.conf`: the installer journal logs the
+  registration call's arguments.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
