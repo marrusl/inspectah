@@ -2,11 +2,18 @@
  * Parser for the `x-export-warnings` header on `POST /api/tarball`.
  *
  * The contract is in process-docs/skills/refine-export-warnings-header.md:
- * a JSON array of `{kind, text}` objects, `kind` either "failure" or
- * "notice". The tarball is already in hand when this runs, so nothing here
- * may throw: an unreadable header becomes a failure entry the operator can
- * see, never a broken download and never silence.
+ * a JSON array of entries, `kind` either "failure" or "notice". An entry is
+ * either `{kind, text}`, with English text, or keyed, `{kind, key, ...}`,
+ * with a catalog key and its typed fields and no text; a keyed entry shows
+ * the catalog sentence for its key. An entry whose key the catalog does
+ * not know, or with neither a key nor text, is unreadable. The tarball is
+ * already in hand when this runs, so nothing here may throw: an unreadable
+ * header becomes a failure entry the operator can see, never a broken
+ * download and never silence.
  */
+
+import { catalogSentence, isCatalogKey } from "../catalog/catalog";
+import type { CatalogMessage } from "../catalog/catalog";
 
 export type ExportWarningKind = "failure" | "notice";
 
@@ -51,15 +58,12 @@ export function parseExportWarnings(raw: string | null): ExportWarning[] {
   const warnings: ExportWarning[] = [];
   let unreadable = false;
   for (const entry of value) {
-    if (
-      typeof entry !== "object" ||
-      entry === null ||
-      typeof (entry as { text?: unknown }).text !== "string"
-    ) {
+    const text = entryText(entry);
+    if (text === undefined) {
       unreadable = true;
       continue;
     }
-    const { kind, text } = entry as { kind?: unknown; text: string };
+    const { kind } = entry as { kind?: unknown };
     // An unknown kind is treated as the more severe one: a newer server's
     // severity this client does not know must not be shown as routine.
     warnings.push({ kind: kind === "notice" ? "notice" : "failure", text });
@@ -72,6 +76,23 @@ export function parseExportWarnings(raw: string | null): ExportWarning[] {
     return kept;
   }
   return warnings;
+}
+
+/**
+ * The display text for one header entry, or undefined when the client
+ * cannot read it. A string `key` decides: the catalog sentence when the
+ * catalog knows the key, unreadable otherwise. Without one, `text` must be
+ * a string.
+ */
+function entryText(entry: unknown): string | undefined {
+  if (typeof entry !== "object" || entry === null) {
+    return undefined;
+  }
+  const { key, text } = entry as { key?: unknown; text?: unknown };
+  if (typeof key === "string") {
+    return isCatalogKey(key) ? catalogSentence(entry as CatalogMessage) : undefined;
+  }
+  return typeof text === "string" ? text : undefined;
 }
 
 /**

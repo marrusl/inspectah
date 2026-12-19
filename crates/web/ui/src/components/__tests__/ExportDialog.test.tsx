@@ -554,6 +554,23 @@ describe("ExportDialog", () => {
       expect(screen.queryByText("Export failed")).not.toBeInTheDocument();
     });
 
+    it("shows a keyed notice as its catalog sentence", async () => {
+      const user = userEvent.setup();
+      const keyed = { kind: "notice", key: "image_holds_kept_ssh_keys", users: 2 };
+      mockTarball({ "x-export-warnings": JSON.stringify([keyed]) });
+      renderOpen();
+
+      await user.click(screen.getByRole("button", { name: "Export" }));
+
+      await screen.findByText("Downloaded, with warnings");
+      const entry = screen.getByTestId("export-warning-0");
+      expect(entry).toHaveTextContent(catalogSentence(keyed));
+      expect(entry).toHaveTextContent(
+        "for 2 of its local users: their holders can log in",
+      );
+      expect(entry).toHaveClass("pf-m-info");
+    });
+
     it("renders warning text as plain text, not markup", async () => {
       const user = userEvent.setup();
       mockTarball({

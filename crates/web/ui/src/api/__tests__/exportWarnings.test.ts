@@ -72,6 +72,49 @@ describe("parseExportWarnings", () => {
     ]);
   });
 
+  describe("parses_keyed_entries", () => {
+    // A keyed entry carries a catalog key and typed fields, never text.
+    // The sentence here is the catalog-render.json case for this key.
+    const KEYED = { kind: "notice", key: "image_holds_kept_ssh_keys", users: 2 };
+    const KEYED_SENTENCE =
+      "The image contains SSH keys kept by this scan for 2 of its local users: their holders can log in to every machine built from it. Build only test machines from this image.";
+
+    it("renders a known key as its catalog sentence", () => {
+      expect(parseExportWarnings(JSON.stringify([KEYED]))).toEqual([
+        { kind: "notice", text: KEYED_SENTENCE },
+      ]);
+    });
+
+    it("turns an unknown key into the unreadable failure", () => {
+      const raw = JSON.stringify([
+        { kind: "notice", key: "no_such_catalog_key", users: 2 },
+      ]);
+      expect(parseExportWarnings(raw)).toEqual([
+        { kind: "failure", text: UNREADABLE_WARNINGS_TEXT },
+      ]);
+    });
+
+    it("turns an entry with neither key nor text into the unreadable failure", () => {
+      const raw = JSON.stringify([{ kind: "notice", users: 2 }]);
+      expect(parseExportWarnings(raw)).toEqual([
+        { kind: "failure", text: UNREADABLE_WARNINGS_TEXT },
+      ]);
+    });
+
+    it("keeps order in a mix of text and keyed entries", () => {
+      const raw = JSON.stringify([
+        { kind: "notice", text: "first" },
+        KEYED,
+        { kind: "failure", text: "last" },
+      ]);
+      expect(parseExportWarnings(raw)).toEqual([
+        { kind: "notice", text: "first" },
+        { kind: "notice", text: KEYED_SENTENCE },
+        { kind: "failure", text: "last" },
+      ]);
+    });
+  });
+
   it("passes a list at the server's ceiling through unchanged", () => {
     const entries = Array.from({ length: MAX_CLIENT_WARNINGS }, (_, i) => ({
       kind: "failure",
