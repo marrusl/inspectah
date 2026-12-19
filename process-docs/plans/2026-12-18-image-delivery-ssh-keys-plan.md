@@ -4,7 +4,7 @@
 
 **Goal:** under Image delivery, each SSH key a scan kept with `--preserve ssh-keys` reaches the user's `authorized_keys` on the first boot of a machine built from the image, through tmpfiles lines in a staged `inspectah-users.conf`, and the image is the only source of those keys.
 
-**Spec:** `process-docs/specs/proposed/2026-12-18-image-delivery-ssh-keys.md` at `70d294902`. This plan cites it as "§ N" and does not restate it: read the section a task names before starting the task. Where the spec does not settle something a task needs, the task carries the choice and [Implementation choices](#implementation-choices) lists it; do not decide anything else in code.
+**Spec:** `process-docs/specs/implemented/2026-12-18-image-delivery-ssh-keys.md` at `70d294902`. This plan cites it as "§ N" and does not restate it: read the section a task names before starting the task. Where the spec does not settle something a task needs, the task carries the choice and [Implementation choices](#implementation-choices) lists it; do not decide anything else in code.
 
 **Architecture:** § 3 option A. `ContainerfileUserPlan` gains each user's planned keys and the one predicate `keys_in_image`; the staged tmpfiles file, the Containerfile comments, the kickstart and blueprint, `CredentialsInImage`, the ownership notice, the keyed export warning and the refine view fields all read that plan. Line numbers in the spec were read at `3570de886`; the symbol name is the identifier.
 

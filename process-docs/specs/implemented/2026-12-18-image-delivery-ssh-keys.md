@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-12-18 |
-| Status | Proposed. No open question. |
+| Status | Implemented on inspectah main. No open question. |
 | Scope | Under Image delivery, each SSH key a scan kept with `--preserve ssh-keys` reaches the user's `authorized_keys` on the first boot of a machine built from the image, and the image is the only source of those keys. The tmpfiles file that carries the keys, the Containerfile lines and comments, the kickstart and blueprint lines for those users, the audit, HTML report, ownership notice and refine notice, the refine view fields, tests, docs. |
 | Out of scope | Provisioning delivery, which is unchanged. Key refresh, rotation or removal on later image updates. Keys for users whose home the image does not create. Root, which the collector never records (uids 1000 to 59999 only). |
 | Decisions it implements | Image delivery puts kept SSH keys into the image (Mark Russell, 2026-12-18). Under Image delivery the image is the only source of SSH keys for every user whose keys go into it: the kickstart writes no `sshkey` line and the blueprint no `key =` line for that user (Mark Russell, 2026-12-18). The export always stages `inspectah-users.conf` when there are home rules to emit (Mark Russell, 2026-12-18). `preserved_hash_in_image` becomes `CredentialsInImage { hashes, keys }`, both derived from emitted plan entries (Mark Russell, 2026-12-18). |
