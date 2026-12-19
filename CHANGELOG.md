@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: scans and aggregates from earlier releases no longer load**: Snapshots move to schema 42, because an older aggregate gave each fleet user the first host's password and SSH keys, and loading cannot correct that. Re-scan the hosts and aggregate again.
 
 ### Fixed
-- **A mount unit under `/srv` now mounts in the image**: systemd refuses a mount point that passes through a link, and the base image links `/srv` into `/var`. A mount or automount unit under such a link, such as `srv.mount`, is now copied as `var-srv.mount` with `Where=/var/srv`, and enabled if it was enabled on the host. Export again to get it.
+- **A mount unit under `/srv` now mounts in the image**: systemd refuses a mount point that passes through a link, and the base image links `/srv` into `/var`. A mount or automount unit under such a link, such as `srv.mount`, is now copied as `var-srv.mount` with `Where=/var/srv`, and enabled if it was enabled on the host and names no other unit in `Also=`. A unit the export cannot rename safely, such as one whose `Where=` uses a `%` specifier, keeps its name and the advice to rename it. Export again to get it.
 - **Fleet users no longer take one host's password, shell, home, sudo or keys**: Where the hosts disagree on one of these for a local user, the aggregate gives the user no password, `/usr/sbin/nologin`, `/home/<name>`, no sudo flag or no SSH keys, and says so in a warning line and the audit report, in place of the first host's value.
 
 ## [0.9.1-beta.3] - 2026-12-17

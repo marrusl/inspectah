@@ -21,7 +21,7 @@ use super::configtree::{
 };
 use super::machine_state::class_rows;
 use super::md_literal::{md_code, md_code_cell};
-use super::mount_rename::RenameOutcome;
+use super::mount_rename::MountDecision;
 use super::unmanaged::UnmanagedDestination;
 
 /// The path kernel command line findings carry.
@@ -243,8 +243,12 @@ impl Carriage {
             staged
                 .mount_renames
                 .iter()
-                .filter(|(_, rename)| staged.writes.contains_key(&rename.destination))
-                .filter(|(_, rename)| matches!(rename.outcome, RenameOutcome::Renamed { .. }))
+                .filter(|(_, decision)| match decision {
+                    MountDecision::Renamed(rename) => {
+                        staged.writes.contains_key(&rename.destination)
+                    }
+                    MountDecision::NameTaken(_) | MountDecision::Kept(_) => false,
+                })
                 .map(|(host, _)| host.as_str().to_owned()),
         );
         // Quadlets are staged under `quadlet/` and copied to

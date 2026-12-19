@@ -45,7 +45,15 @@ The units inspector decides by the form of what is at
   that needs the host file behind it must map the new name back through
   `mount_renames`: the ownership include set does, or the file has no
   record and fails closed to `0600`, and so does the secrets review's
-  carried set.
+  carried set. Rewrite each offer's own bytes (`MountRename::rewrite`),
+  never one payload per path, or two differing copies dedupe into the last
+  one and slip past the conflict rule. An automount and its mount unit are
+  renamed together or not at all, since systemd pairs them by name. A
+  renamed unit that assigns `Also=` is not enabled: rule 7 reads members
+  under the source host's name. When unsure, fall back to `Kept`: the old
+  name and the old advice plus a reason line, never more machinery. Read
+  the file with core's `physical_line_spans`, the collector's line model
+  with byte ranges, so CR-only and NUL-delimited files rename too.
 
 ## Drop-ins
 

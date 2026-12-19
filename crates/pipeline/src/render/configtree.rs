@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use super::mount_rename::{MountRename, RenameOutcome, mount_renames};
+use super::mount_rename::{MountDecision, mount_renames};
 use super::ownership::{OwnershipPlan, withheld_file_mode};
 use super::safety::{BareWord, canonical_spelling, has_line_break_or_control};
 use super::selinux::SELINUX_CONFIG;
@@ -382,10 +382,11 @@ pub struct StagedWrites<'a> {
     /// [`BASE_LINKS_DIR`], where no `COPY` reads them.
     pub under_base_links: BTreeMap<Destination, StagedWrite<'a>>,
     /// The included mount and automount unit files whose mount point
-    /// passes through a base link into `/var`, keyed by the config entry's
-    /// destination ([`mount_renames`]). One [`RenameOutcome::Renamed`] is
-    /// offered at its rename's destination instead of its own.
-    pub mount_renames: BTreeMap<Destination, MountRename>,
+    /// passes through a base link into `/var`, or may, keyed by the config
+    /// entry's destination ([`mount_renames`]). Each copy of a
+    /// [`MountDecision::Renamed`] file is offered at its rename's
+    /// destination instead of its own.
+    pub mount_renames: BTreeMap<Destination, MountDecision>,
 }
 
 /// Validate that a filesystem path is safe: no traversal, no NUL bytes,
@@ -1113,9 +1114,11 @@ fn generated_name_collisions(
 ///
 /// After 2, a config entry that is a mount or automount unit whose mount
 /// point passes through a base link into `/var` is offered at the name
-/// the resolved mount point needs, with `Where=` rewritten, unless the
-/// source host already has a unit of that name ([`mount_renames`]). Every
-/// rule after that one reads the renamed offer.
+/// the resolved mount point needs, each offer with its own `Where=`
+/// rewritten, unless the source host already has a unit of that name or
+/// the export cannot be sure the rename is right ([`mount_renames`]). Every
+/// rule after that one reads the renamed offer, so copies that differ
+/// meet the conflict rule at the new name.
 ///
 /// Between 1 and 2, an offer at a machine-state file is withheld as
 /// `MachineState`, whichever section offered it and before any offer of
@@ -1175,15 +1178,13 @@ pub fn staged_writes(snap: &InspectionSnapshot) -> StagedWrites<'_> {
             continue;
         }
         // A mount unit under a base link into `/var` lands under the name
-        // its resolved mount point needs, with `Where=` rewritten.
+        // its resolved mount point needs, this offer's own `Where=`
+        // rewritten.
         if offer.kind == StagedFileKind::ConfigFile
-            && let Some(MountRename {
-                destination,
-                outcome: RenameOutcome::Renamed { content },
-                ..
-            }) = out.mount_renames.get(&dest)
+            && let Some(MountDecision::Renamed(rename)) = out.mount_renames.get(&dest)
+            && let Some(content) = rename.rewrite(&offer.content)
         {
-            resolved.push((destination.clone(), offer.kind, Cow::Owned(content.clone())));
+            resolved.push((rename.destination.clone(), offer.kind, Cow::Owned(content)));
             continue;
         }
         resolved.push((dest, offer.kind, offer.content));

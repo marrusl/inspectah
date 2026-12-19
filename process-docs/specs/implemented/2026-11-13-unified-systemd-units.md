@@ -3220,13 +3220,20 @@ the base records as a link (`baseline.paths`) resolves into `/var`, offers
 the file at `/etc/systemd/system/<name>`, `<name>` being the resolved path
 as `systemd-escape --path` escapes it, with every `Where=` of the unit's
 own section set to the resolved path and every other line kept. The plan
-enables that name when the finding's state is enabled; a unit that is not
-enabled gets no line. The finding's advisory replaces the file line, the
-rename row of the table and the fact sentence with:
+enables that name when the finding's state is enabled and the file's
+`[Install]` assigns no `Also=`: rule 7's member checks read the source
+host's name, so an enable that would follow `Also=` is not written. A unit
+that is not enabled gets no line. Lines are split as the collector's
+shared reader splits them (`physical_line_spans` in core: `\n`, `\r` and
+`\0` each end a line), and each included copy of the file is rewritten
+on its own, so copies that differ meet the conflict rule at the new name.
+The finding's advisory replaces the file line, the rename row of the table
+and the fact sentence with:
 
 | Case | Text |
 |---|---|
 | Renamed, enabled | `# Advisory: <unit> is enabled on the source host. The image enables it as <new>.` |
+| Renamed, enabled, `[Install]` assigns `Also=` | `# Advisory: <unit> is enabled on the source host. No enable line is written for it, because its [Install] section assigns Also= and systemctl enable would enable the units it names too.` |
 | Renamed, not enabled | `# Advisory: <unit> is <state> on the source host. No enable line is written for it.` |
 | Renamed | `#   <link> is a link to <target> in the base image, and systemd refuses a mount point that passes through a link, so the unit file is copied into the image as <new> with Where=<resolved>.` |
 | Renamed, with a drop-in row | `#   Drop-ins for <unit> keep that name and do not apply to <new>.` |
@@ -3238,10 +3245,22 @@ the fact sentence and file line stay, and the rename row of the table is
 replaced by `#   <link> is a link to <target> in the base image, and
 systemd refuses a mount point that passes through a link. The unit needs
 the name <new> with Where=<resolved>, which the source host already gives
-another unit, so it is not renamed.` A unit file whose `Where=` line
-continues onto the next, or whose rename the stager then withholds, is not
-renamed and keeps the table. The renamed file's ownership and mode are the
-host file's record. Units that name the old unit are not changed.
+another unit, so it is not renamed.`
+
+When the stager cannot be sure the rename is right, the file is staged
+unchanged under its own name and the advisory is the table's, with
+`#   The export does not rename it: <reason>.` after the rename row:
+
+| Case | Reason |
+|---|---|
+| `Where=` holds `%` (`%%` or any specifier) | `its Where= holds a % specifier, which the export does not expand` |
+| The included copies at the path read as different renames | `the included copies of its unit file differ in Where= or Also=` |
+| An automount whose mount unit of the same stem is not renamed to the same path, is excluded or absent, or has included copies that differ; or a mount unit whose included automount is not renamed | `<other> is not renamed with it, and systemd pairs an automount with the mount unit of the same name` |
+
+A unit file whose `Where=` line continues onto the next, or whose rename
+the stager then withholds, is not renamed and keeps the table with no
+reason line. The renamed file's ownership and mode are the host file's
+record. Units that name the old unit are not changed.
 
 ### 10.7 Order
 

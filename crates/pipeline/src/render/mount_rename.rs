@@ -21,10 +21,13 @@
 //! [`StagedWrites::mount_renames`]: super::configtree::StagedWrites::mount_renames
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use inspectah_core::baseline::BasePath;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::units::{StorageKind, UNIT_FILE_WHITESPACE, UnitKind, UnitName};
+use inspectah_core::types::units::{
+    StorageKind, UNIT_FILE_WHITESPACE, UnitKind, UnitName, physical_line_spans,
+};
 
 use super::configtree::{Destination, ETC_UNIT_DIR};
 
@@ -38,8 +41,36 @@ const COMMENT_STARTS: &[char] = &['#', ';'];
 /// The unit file key that names a mount point.
 const WHERE_KEY: &str = "Where";
 
-/// What the export does with one included unit file whose mount point
-/// passes through a base link into `/var`.
+/// The unit file key that names units `systemctl enable` enables too.
+const ALSO_KEY: &str = "Also";
+
+/// The section `systemctl enable` reads.
+const INSTALL_SECTION: &str = "Install";
+
+/// The character that starts a systemd specifier (`%%`, `%h`, ...).
+const SPECIFIER_START: char = '%';
+
+/// What the export does with the included mount or automount unit file at
+/// one path directly in `/etc/systemd/system`, when its mount point passes
+/// through a base link into `/var`, or the export cannot tell whether it
+/// does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MountDecision {
+    /// The file is written at the rename's destination: each included copy
+    /// with every `Where=` of its own section set to the resolved mount
+    /// point and every other byte as the source host had it
+    /// ([`MountRename::rewrite`]).
+    Renamed(MountRename),
+    /// The source host already has a unit of the new name, so neither file
+    /// replaces the other: this one is staged unchanged under its own name.
+    NameTaken(MountRename),
+    /// The export cannot be sure the rename is right, so the file is staged
+    /// unchanged under its own name, as it was before the export renamed
+    /// any (Mark Russell, 2026-12-19).
+    Kept(KeptWhy),
+}
+
+/// The rename a mount or automount unit file needs on the target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountRename {
     /// The name systemd requires on the target: the resolved mount point,
@@ -54,43 +85,172 @@ pub struct MountRename {
     pub link: Destination,
     /// The link's text as the base records it (`var/srv`).
     pub link_target: String,
-    /// Whether the rename is made.
-    pub outcome: RenameOutcome,
+    /// Whether the file's `[Install]` section assigns `Also=`. `systemctl
+    /// enable` enables the units it names too, which the plan's checks of
+    /// `Also=` members do not read under the new name, so a unit that
+    /// assigns it is renamed and not enabled.
+    pub assigns_also: bool,
 }
 
-/// Whether a [`MountRename`] is made.
+/// Why a [`MountDecision::Kept`] file is not renamed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RenameOutcome {
-    /// The file is written at the rename's destination, holding
-    /// `content`: the source file with every `Where=` of its own section
-    /// set to the resolved mount point and every other line as the source
-    /// host had it.
-    Renamed { content: String },
-    /// The source host already has a unit of the new name, so neither file
-    /// replaces the other: this one is staged unchanged under its own name.
-    NameTaken,
+pub enum KeptWhy {
+    /// Its `Where=` holds a `%` specifier. systemd expands specifiers
+    /// before it reads the path, and the export does not.
+    Specifier,
+    /// The included copies at its path do not read as one rename: they
+    /// differ in `Where=` or `Also=`.
+    CopiesDiffer,
+    /// The unit it pairs with by name is carried and not renamed with it:
+    /// an automount's mount unit, or a mount unit's automount. systemd
+    /// pairs the two by name (systemd.automount(5)).
+    Companion {
+        /// The unit of the pair that is not renamed.
+        unit: UnitName,
+    },
 }
 
-/// The rename of every included config entry that is a mount or
-/// automount unit file directly in `/etc/systemd/system` and whose
-/// effective `Where=` passes through a base link into `/var`, keyed by the
-/// entry's destination. An entry with no `Where=`, an empty or relative
-/// one, or a `Where=` line continued onto the next is not renamed.
-pub(crate) fn mount_renames(snap: &InspectionSnapshot) -> BTreeMap<Destination, MountRename> {
+impl MountRename {
+    /// `content`, one included copy of the file this rename was decided
+    /// for, with every `Where=` of its own section set to the resolved
+    /// mount point. `None` when the copy has no `Where=` to rewrite, which
+    /// [`mount_renames`] rules out: every included copy at the path reads
+    /// as this rename.
+    pub(crate) fn rewrite(&self, content: &str) -> Option<String> {
+        let UnitKind::Storage(kind) = self.unit.kind() else {
+            return None;
+        };
+        let read = read_unit(kind, content)?;
+        Some(rewrite_where(content, &read.wheres, &self.mount_point))
+    }
+}
+
+/// The decision for every path directly in `/etc/systemd/system` that has
+/// an included mount or automount config entry and needs one, keyed by
+/// that path.
+///
+/// Each included copy is read on its own. A copy with no `Where=`, an
+/// empty or relative one, a `Where=` line continued onto the next, or a
+/// mount point under no base link into `/var` needs no rename. The path's
+/// decision is the copies' one decision; copies that disagree are
+/// [`KeptWhy::CopiesDiffer`]. Copies that agree and differ elsewhere each
+/// keep their own bytes, so the stager's conflict rule withholds them as it
+/// would without the rename.
+///
+/// An automount and its mount unit of the same name are renamed together
+/// or not at all ([`pair_automounts`]).
+pub(crate) fn mount_renames(snap: &InspectionSnapshot) -> BTreeMap<Destination, MountDecision> {
     let Some(config) = &snap.config else {
         return BTreeMap::new();
     };
     let taken = source_unit_names(snap);
-    config
-        .files
+    let mut copies: BTreeMap<Destination, Vec<Copy<'_>>> = BTreeMap::new();
+    for file in config.files.iter().filter(|f| f.disposition.is_included()) {
+        let Ok(dest) = Destination::new(&file.path) else {
+            continue;
+        };
+        let Some(kind) = mount_kind(&dest) else {
+            continue;
+        };
+        copies.entry(dest).or_default().push(Copy {
+            decision: decide(&snap.baseline.paths, kind, &file.content, &taken),
+            content: &file.content,
+        });
+    }
+    let mut decisions = copies
         .iter()
-        .filter(|file| file.disposition.is_included())
-        .filter_map(|file| {
-            let dest = Destination::new(&file.path).ok()?;
-            let rename = rename_for(&snap.baseline.paths, &dest, &file.content, &taken)?;
-            Some((dest, rename))
-        })
-        .collect()
+        .filter_map(|(dest, copies)| Some((dest.clone(), agreed(copies)?)))
+        .collect();
+    pair_automounts(&mut decisions, &copies);
+    decisions
+}
+
+/// One included copy of a mount or automount unit file, and what it needs
+/// read on its own.
+struct Copy<'c> {
+    decision: Option<MountDecision>,
+    content: &'c str,
+}
+
+/// The one decision `copies` agree on. `None` when none needs one, and
+/// [`KeptWhy::CopiesDiffer`] when they disagree.
+fn agreed(copies: &[Copy<'_>]) -> Option<MountDecision> {
+    let first = copies.first()?.decision.clone();
+    if copies.iter().all(|copy| copy.decision == first) {
+        first
+    } else {
+        Some(MountDecision::Kept(KeptWhy::CopiesDiffer))
+    }
+}
+
+/// An automount is renamed only when its mount unit (same directory, same
+/// stem) is renamed to the same mount point and its included copies are
+/// one content, so the stager writes it. A mount unit is renamed only when
+/// its automount, if one is included, is renamed. Otherwise the unit is
+/// [`KeptWhy::Companion`]: a renamed automount activates the mount unit of
+/// its new name, and an automount left under its old name activates the
+/// mount unit of the old one.
+fn pair_automounts(
+    decisions: &mut BTreeMap<Destination, MountDecision>,
+    copies: &BTreeMap<Destination, Vec<Copy<'_>>>,
+) {
+    let renamed = |decisions: &BTreeMap<Destination, MountDecision>, kind: StorageKind| {
+        decisions
+            .iter()
+            .filter_map(|(dest, decision)| match decision {
+                MountDecision::Renamed(r) if mount_kind(dest) == Some(kind) => {
+                    Some((dest.clone(), r.mount_point.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (dest, mount_point) in renamed(decisions, StorageKind::Automount) {
+        let Some((path, unit)) = companion(&dest, StorageKind::Mount) else {
+            continue;
+        };
+        let one_content = copies
+            .get(&path)
+            .is_some_and(|c| c.iter().all(|copy| copy.content == c[0].content));
+        let paired = one_content
+            && matches!(decisions.get(&path),
+                Some(MountDecision::Renamed(r)) if r.mount_point == mount_point);
+        if !paired {
+            decisions.insert(dest, MountDecision::Kept(KeptWhy::Companion { unit }));
+        }
+    }
+    for (dest, _) in renamed(decisions, StorageKind::Mount) {
+        let Some((path, unit)) = companion(&dest, StorageKind::Automount) else {
+            continue;
+        };
+        let carried = copies.contains_key(&path);
+        if carried && !matches!(decisions.get(&path), Some(MountDecision::Renamed(_))) {
+            decisions.insert(dest, MountDecision::Kept(KeptWhy::Companion { unit }));
+        }
+    }
+}
+
+/// The path and name of the unit of `kind` with `dest`'s stem in its
+/// directory: `srv.automount`'s mount unit is `srv.mount`.
+fn companion(dest: &Destination, kind: StorageKind) -> Option<(Destination, UnitName)> {
+    let (dir, file) = dest.as_str().rsplit_once('/')?;
+    let (stem, _) = file.rsplit_once('.')?;
+    let unit = UnitName::try_from(format!("{stem}.{}", UnitKind::Storage(kind).suffix())).ok()?;
+    let path = Destination::new(&format!("{dir}/{}", unit.as_str())).ok()?;
+    Some((path, unit))
+}
+
+/// The kind of a unit file directly in `/etc/systemd/system` named as a
+/// mount or automount unit.
+fn mount_kind(dest: &Destination) -> Option<StorageKind> {
+    let (dir, file) = dest.as_str().rsplit_once('/')?;
+    if dir != ETC_UNIT_DIR {
+        return None;
+    }
+    match UnitName::try_from(file.to_owned()).ok()?.kind() {
+        UnitKind::Storage(kind @ (StorageKind::Mount | StorageKind::Automount)) => Some(kind),
+        _ => None,
+    }
 }
 
 /// Every unit name the source host has: a state change, an inventory
@@ -126,44 +286,37 @@ fn source_unit_names(snap: &InspectionSnapshot) -> BTreeSet<String> {
     names
 }
 
-/// The rename of the unit file at `dest` holding `content`, if it is one.
-fn rename_for(
+/// The decision one copy of a unit file of `kind` holding `content` needs
+/// on its own, if any.
+fn decide(
     base: &BTreeMap<Destination, BasePath>,
-    dest: &Destination,
+    kind: StorageKind,
     content: &str,
     taken: &BTreeSet<String>,
-) -> Option<MountRename> {
-    let (dir, file) = dest.as_str().rsplit_once('/')?;
-    if dir != ETC_UNIT_DIR {
+) -> Option<MountDecision> {
+    let read = read_unit(kind, content)?;
+    if read.value.contains(SPECIFIER_START) {
+        return Some(MountDecision::Kept(KeptWhy::Specifier));
+    }
+    if !read.value.starts_with('/') {
         return None;
     }
-    let kind = match UnitName::try_from(file.to_owned()).ok()?.kind() {
-        UnitKind::Storage(kind @ (StorageKind::Mount | StorageKind::Automount)) => kind,
-        _ => return None,
-    };
-    let lines: Vec<&str> = content.split_inclusive('\n').collect();
-    let (at, value) = where_assignments(kind, &lines)?;
-    if !value.starts_with('/') {
-        return None;
-    }
-    let written = Destination::new(value).ok()?;
+    let written = Destination::new(read.value).ok()?;
     let (link, link_target, mount_point) = through_var_link(base, &written)?;
     let unit = path_unit_name(&mount_point, kind)?;
     let destination = Destination::new(&format!("{ETC_UNIT_DIR}/{}", unit.as_str())).ok()?;
-    let outcome = if taken.contains(unit.as_str()) {
-        RenameOutcome::NameTaken
-    } else {
-        RenameOutcome::Renamed {
-            content: rewrite_where(&lines, &at, &mount_point),
-        }
-    };
-    Some(MountRename {
+    let rename = MountRename {
         unit,
         destination,
         mount_point,
         link,
         link_target: link_target.to_owned(),
-        outcome,
+        assigns_also: read.assigns_also,
+    };
+    Some(if taken.contains(rename.unit.as_str()) {
+        MountDecision::NameTaken(rename)
+    } else {
+        MountDecision::Renamed(rename)
     })
 }
 
@@ -176,31 +329,40 @@ fn own_section(kind: StorageKind) -> &'static str {
     }
 }
 
-/// The text of a physical line without its line end.
-fn line_body(line: &str) -> &str {
-    line.trim_end_matches(['\n', '\r'])
-}
-
 /// Whether a physical line continues onto the next: it ends in a
 /// backslash that is not itself escaped.
 fn continues(body: &str) -> bool {
     (body.len() - body.trim_end_matches('\\').len()) % 2 == 1
 }
 
-/// The indexes into `lines` of every `Where=` assignment in the section of
-/// `kind`'s own settings, and the value the last one sets, read as the
-/// collector reads it: comment lines skipped, the key and value stripped
-/// of the whitespace systemd strips. `None` when there is no assignment,
-/// or when one continues onto the next line, which the rewrite does not
-/// take apart.
-fn where_assignments<'c>(kind: StorageKind, lines: &[&'c str]) -> Option<(Vec<usize>, &'c str)> {
+/// What the rename reads from a mount or automount unit file.
+#[derive(Debug, PartialEq, Eq)]
+struct UnitRead<'c> {
+    /// The byte range of every physical line that assigns `Where=` in the
+    /// section of the unit's own settings, without its line end.
+    wheres: Vec<Range<usize>>,
+    /// The value the last of them sets.
+    value: &'c str,
+    /// Whether the `[Install]` section assigns `Also=`.
+    assigns_also: bool,
+}
+
+/// The `Where=` assignments of a unit file of `kind`, read over the lines
+/// the collector's shared unit-file reader splits
+/// ([`physical_line_spans`]: `\n`, `\r` and `\0` each end a line), as the
+/// collector reads them: comment lines skipped, the key and value stripped
+/// of the whitespace systemd strips, the last assignment winning. `None`
+/// when there is no assignment, or when one continues onto the next line,
+/// which the rewrite does not take apart.
+fn read_unit(kind: StorageKind, content: &str) -> Option<UnitRead<'_>> {
     let own = own_section(kind);
     let mut section = None;
     let mut continuing = false;
-    let mut at = Vec::new();
+    let mut wheres = Vec::new();
     let mut value = None;
-    for (index, line) in lines.iter().enumerate() {
-        let body = line_body(line);
+    let mut assigns_also = false;
+    for span in physical_line_spans(content) {
+        let body = &content[span.clone()];
         let trimmed = body.trim_matches(UNIT_FILE_WHITESPACE);
         if trimmed.starts_with(COMMENT_STARTS) {
             continue;
@@ -214,39 +376,43 @@ fn where_assignments<'c>(kind: StorageKind, lines: &[&'c str]) -> Option<(Vec<us
             section = Some(name);
             continue;
         }
-        if section != Some(own) {
-            continue;
-        }
         let Some((key, rest)) = trimmed.split_once('=') else {
             continue;
         };
-        if key.trim_matches(UNIT_FILE_WHITESPACE) != WHERE_KEY {
+        let key = key.trim_matches(UNIT_FILE_WHITESPACE);
+        if section == Some(INSTALL_SECTION) && key == ALSO_KEY {
+            assigns_also = true;
+        }
+        if section != Some(own) || key != WHERE_KEY {
             continue;
         }
         if continuing {
             return None;
         }
-        at.push(index);
+        wheres.push(span);
         value = Some(rest.trim_matches(UNIT_FILE_WHITESPACE));
     }
-    Some((at, value?))
+    Some(UnitRead {
+        wheres,
+        value: value?,
+        assigns_also,
+    })
 }
 
-/// `lines` joined back, each line at an index in `at` replaced by
-/// `Where=<mount_point>` before its own line end.
-fn rewrite_where(lines: &[&str], at: &[usize], mount_point: &Destination) -> String {
-    lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| {
-            if at.contains(&index) {
-                let end = &line[line_body(line).len()..];
-                format!("{WHERE_KEY}={}{end}", mount_point.as_str())
-            } else {
-                (*line).to_owned()
-            }
-        })
-        .collect()
+/// `content` with each line at a range in `wheres` replaced by
+/// `Where=<mount_point>`; every other byte, line ends included, as it was.
+fn rewrite_where(content: &str, wheres: &[Range<usize>], mount_point: &Destination) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut from = 0;
+    for span in wheres {
+        out.push_str(&content[from..span.start]);
+        out.push_str(WHERE_KEY);
+        out.push('=');
+        out.push_str(mount_point.as_str());
+        from = span.end;
+    }
+    out.push_str(&content[from..]);
+    out
 }
 
 /// The highest directory at or above `mount_point` that the base holds as
@@ -379,43 +545,70 @@ mod tests {
     }
 
     /// The last assignment wins, comments and other sections are skipped,
-    /// and a continued `Where=` line refuses the rewrite.
+    /// a continued `Where=` line refuses the rewrite, and `Also=` is read
+    /// from `[Install]` only.
     #[test]
-    fn where_assignments_read_the_own_section_only() {
-        /// The assignments' line indexes and the value the last one sets.
-        type Read<'c> = Option<(Vec<usize>, &'c str)>;
-        let cases: [(&str, Read<'_>); 5] = [
-            ("[Mount]\nWhere=/srv\n", Some((vec![1], "/srv"))),
+    fn read_unit_reads_the_own_section_only() {
+        /// The assignments' physical lines, the value the last one sets,
+        /// and whether `[Install]` assigns `Also=`.
+        type Read<'c> = Option<(Vec<&'c str>, &'c str, bool)>;
+        let cases: [(&str, Read<'_>); 7] = [
+            (
+                "[Mount]\nWhere=/srv\n",
+                Some((vec!["Where=/srv"], "/srv", false)),
+            ),
             (
                 "[Unit]\nWhere=/x\n[Mount]\n# Where=/y\nWhere = /srv\nWhere=/srv/a\n",
-                Some((vec![4, 5], "/srv/a")),
+                Some((vec!["Where = /srv", "Where=/srv/a"], "/srv/a", false)),
             ),
             ("[Mount]\nWhat=/dev/vdb\n", None),
             ("[Mount]\nWhere=/srv\\\n/data\n", None),
             (
                 "[Mount]\nOptions=a\\\nWhere=/x\nWhere=/srv\n",
-                Some((vec![3], "/srv")),
+                Some((vec!["Where=/srv"], "/srv", false)),
+            ),
+            (
+                "[Mount]\rWhere=/srv\r[Install]\rAlso=helper.service\r",
+                Some((vec!["Where=/srv"], "/srv", true)),
+            ),
+            (
+                "[Unit]\nAlso=x.service\n[Mount]\nWhere=/srv\0[Install]\0WantedBy=a.target\n",
+                Some((vec!["Where=/srv"], "/srv", false)),
             ),
         ];
         for (content, expected) in cases {
-            let lines: Vec<&str> = content.split_inclusive('\n').collect();
+            let read = read_unit(StorageKind::Mount, content).map(|r| {
+                let lines = r.wheres.iter().map(|span| &content[span.clone()]).collect();
+                (lines, r.value, r.assigns_also)
+            });
+            assert_eq!(read, expected, "{content:?}");
+        }
+    }
+
+    /// The rewrite touches only the `Where=` lines and keeps every other
+    /// byte, whichever line ends the file uses.
+    #[test]
+    fn rewrite_where_keeps_every_other_byte() {
+        for (content, expected) in [
+            (
+                "[Unit]\r\nDescription=Data\r\n\r\n[Mount]\r\nWhat=/dev/vdb\r\nWhere = /srv\r\nOptions=nofail\r\n",
+                "[Unit]\r\nDescription=Data\r\n\r\n[Mount]\r\nWhat=/dev/vdb\r\nWhere=/var/srv\r\nOptions=nofail\r\n",
+            ),
+            (
+                "[Mount]\rWhat=/dev/vdb\rWhere=/srv\rOptions=nofail\r",
+                "[Mount]\rWhat=/dev/vdb\rWhere=/var/srv\rOptions=nofail\r",
+            ),
+            (
+                "[Mount]\nWhat=/dev/vdb\rWhere=/srv\0Options=nofail",
+                "[Mount]\nWhat=/dev/vdb\rWhere=/var/srv\0Options=nofail",
+            ),
+        ] {
+            let read = read_unit(StorageKind::Mount, content).expect("a Where=");
             assert_eq!(
-                where_assignments(StorageKind::Mount, &lines),
+                rewrite_where(content, &read.wheres, &dest("/var/srv")),
                 expected,
                 "{content:?}"
             );
         }
-    }
-
-    /// The rewrite touches only the `Where=` lines and keeps each line end.
-    #[test]
-    fn rewrite_where_keeps_every_other_line() {
-        let content = "[Unit]\r\nDescription=Data\r\n\r\n[Mount]\r\nWhat=/dev/vdb\r\nWhere = /srv\r\nOptions=nofail\r\n";
-        let lines: Vec<&str> = content.split_inclusive('\n').collect();
-        let (at, _) = where_assignments(StorageKind::Mount, &lines).expect("a Where=");
-        assert_eq!(
-            rewrite_where(&lines, &at, &dest("/var/srv")),
-            "[Unit]\r\nDescription=Data\r\n\r\n[Mount]\r\nWhat=/dev/vdb\r\nWhere=/var/srv\r\nOptions=nofail\r\n"
-        );
     }
 }

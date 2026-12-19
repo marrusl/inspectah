@@ -29,7 +29,7 @@ use super::configtree::{
     Destination, ETC_UNIT_DIR, FLATPAK_SERVICE, PathError, StagedWrites, WithheldWhy, is_staged,
     staged_unit_file,
 };
-use super::mount_rename::{MountRename, RenameOutcome};
+use super::mount_rename::{KeptWhy, MountDecision, MountRename};
 use super::not_carried::{
     FleetDrops, NOT_CARRIED_REASON, default_carried_unit_owners, not_carried_packages,
 };
@@ -2054,14 +2054,24 @@ const MOUNT_MERGED_FROM_HOSTS: &str =
 /// ([`StagedRename::Made`]) that is not enabled on the source host.
 const MOUNT_RENAMED_NOT_ENABLED: &str = "No enable line is written for it.";
 
+/// The first line's second sentence for a unit the stager renamed that is
+/// enabled on the source host and assigns `Also=` ([`renamed_enable`]).
+const MOUNT_RENAMED_ASSIGNS_ALSO: &str = "No enable line is written for it, because its \
+     [Install] section assigns Also= and systemctl enable would enable the units it names too.";
+
 /// What the stager did with a mount finding's unit file whose mount point
-/// passes through a base link into `/var` ([`StagedWrites::mount_renames`]).
+/// passes through a base link into `/var`, or may
+/// ([`StagedWrites::mount_renames`]).
 enum StagedRename<'s> {
     /// The file is written under the rename's name, `Where=` rewritten.
     Made(&'s MountRename),
     /// The source host already has a unit of the rename's name, so the
     /// file is staged unchanged under its own.
     NameTaken(&'s MountRename),
+    /// The export cannot be sure the rename is right, so the file is
+    /// staged unchanged under its own name and advised as it was before
+    /// the export renamed any.
+    Kept(&'s KeptWhy),
 }
 
 /// The rename of `unit`'s file at `/etc/systemd/system/<unit>`, when the
@@ -2069,35 +2079,54 @@ enum StagedRename<'s> {
 /// new name (a conflict there) is none: nothing is written for it.
 fn staged_rename<'s>(unit: &UnitName, staged: &'s StagedWrites<'_>) -> Option<StagedRename<'s>> {
     let dest = Destination::new(&etc_unit_path(unit)).ok()?;
-    let rename = staged.mount_renames.get(&dest)?;
-    match rename.outcome {
-        RenameOutcome::Renamed { .. } => staged
+    match staged.mount_renames.get(&dest)? {
+        MountDecision::Renamed(rename) => staged
             .writes
             .contains_key(&rename.destination)
             .then_some(StagedRename::Made(rename)),
-        RenameOutcome::NameTaken => Some(StagedRename::NameTaken(rename)),
+        MountDecision::NameTaken(rename) => Some(StagedRename::NameTaken(rename)),
+        MountDecision::Kept(why) => Some(StagedRename::Kept(why)),
     }
 }
 
 /// The unit a renamed mount finding's enable names (Mark Russell,
 /// 2026-12-19): the unit the stager wrote under its new name, when the
-/// source host has it enabled.
+/// source host has it enabled and its `[Install]` section assigns no
+/// `Also=`. The checks rule 7 makes of `Also=` members ([`rule_7_also`])
+/// read the source host's name, so an enable under the new name that
+/// would follow `Also=` is not written.
 fn renamed_enable(finding: &MountUnitFinding, staged: &StagedWrites<'_>) -> Option<UnitName> {
     if finding.state_change.map(|(state, _)| state) != Some(UnitState::Enabled) {
         return None;
     }
     match staged_rename(finding.unit.name().as_unit_name(), staged)? {
-        StagedRename::Made(rename) => Some(rename.unit.clone()),
-        StagedRename::NameTaken(_) => None,
+        StagedRename::Made(rename) if !rename.assigns_also => Some(rename.unit.clone()),
+        StagedRename::Made(_) | StagedRename::NameTaken(_) | StagedRename::Kept(_) => None,
     }
 }
 
-/// The layout line of a renamed unit, or of one whose new name is taken.
-fn rename_line(rename: &StagedRename<'_>) -> String {
-    let (r, made) = match rename {
-        StagedRename::Made(r) => (*r, true),
-        StagedRename::NameTaken(r) => (*r, false),
+/// The line saying why a [`StagedRename::Kept`] unit is not renamed,
+/// after the line saying it must be.
+fn kept_line(why: &KeptWhy) -> String {
+    let reason = match why {
+        KeptWhy::Specifier => {
+            "its Where= holds a % specifier, which the export does not expand".to_owned()
+        }
+        KeptWhy::CopiesDiffer => {
+            "the included copies of its unit file differ in Where= or Also=".to_owned()
+        }
+        KeptWhy::Companion { unit } => format!(
+            "{} is not renamed with it, and systemd pairs an automount with the mount unit of \
+             the same name",
+            unit.as_str()
+        ),
     };
+    format!("#   The export does not rename it: {reason}.")
+}
+
+/// The layout line of a renamed unit (`made`), or of one whose new name is
+/// taken.
+fn rename_line(r: &MountRename, made: bool) -> String {
     let (unit, mount_point, link) = (r.unit.as_str(), r.mount_point.as_str(), r.link.as_str());
     let link_target = &r.link_target;
     let fact = format!(
@@ -2150,7 +2179,7 @@ fn normal_mount_point(mount_point: &str) -> String {
 ///   unit `not enabled`. For a unit the stager renamed
 ///   ([`StagedRename::Made`]) its second sentence says the image enables
 ///   it under the new name, when it is enabled, or that no enable line is
-///   written.
+///   written, and why when the file assigns `Also=`.
 /// - The merged line, when the finding's fleet counts show more than one
 ///   host recorded the unit: the finding is one host's, and the unit file
 ///   staged may be another's. Never on a single-host scan, which has no
@@ -2161,14 +2190,17 @@ fn normal_mount_point(mount_point: &str) -> String {
 /// - From `mount_point`, when there is one and the unit is not masked:
 ///   under `/usr`; one of [`BOOTC_OWNED_MOUNT_POINTS`]; under one of
 ///   [`BASE_VAR_SYMLINKS`] (naming that top-level directory, and for an
-///   automount its matching mount unit too), unless the stager decided a
-///   rename for the unit's file; under one of
+///   automount its matching mount unit too), unless the stager renamed
+///   the unit's file or found its new name taken; after it, for a file the
+///   stager kept under its own name ([`StagedRename::Kept`]), the line
+///   saying why ([`kept_line`]); under one of
 ///   [`BASE_IMAGE_DIRECTORIES`]. Each is matched against the mount point in
 ///   normal form ([`normal_mount_point`]), and a line that shows the path
 ///   shows that form. A masked unit does not mount, so the layout of its
 ///   mount point does not bear on it.
-/// - The rename line, when the stager decided a rename for the unit's file
-///   ([`staged_rename`]): the base link, and the name and `Where=` the file
+/// - The rename line, when the stager renamed the unit's file or found its
+///   new name taken ([`staged_rename`]): the base link, and the name and
+///   `Where=` the file
 ///   is copied under, or, when the source host already has a unit of that
 ///   name, that it is not renamed. A renamed unit with a drop-in row gets
 ///   a line saying its drop-ins do not follow it.
@@ -2204,10 +2236,16 @@ pub fn mount_advisory_lines(
     let rename = staged_rename(unit, staged);
     let second = match &rename {
         Some(StagedRename::Made(r)) if state == Some(UnitState::Enabled) => {
-            format!("The image enables it as {}.", r.unit.as_str())
+            if r.assigns_also {
+                MOUNT_RENAMED_ASSIGNS_ALSO.to_owned()
+            } else {
+                format!("The image enables it as {}.", r.unit.as_str())
+            }
         }
         Some(StagedRename::Made(_)) => MOUNT_RENAMED_NOT_ENABLED.to_owned(),
-        Some(StagedRename::NameTaken(_)) | None => MOUNT_ADVISORY_FACT.to_owned(),
+        Some(StagedRename::NameTaken(_) | StagedRename::Kept(_)) | None => {
+            MOUNT_ADVISORY_FACT.to_owned()
+        }
     };
     let mut lines = vec![format!(
         "# Advisory: {} is {state_text} on the source host. {second}",
@@ -2241,7 +2279,11 @@ pub fn mount_advisory_lines(
         if BOOTC_OWNED_MOUNT_POINTS.contains(&path) {
             lines.push(MOUNT_BOOTC_OWNED.to_owned());
         }
-        if rename.is_none()
+        let decided = matches!(
+            rename,
+            Some(StagedRename::Made(_) | StagedRename::NameTaken(_))
+        );
+        if !decided
             && let Some(top) = BASE_VAR_SYMLINKS
                 .iter()
                 .find(|top| is_or_is_under(path, top))
@@ -2262,6 +2304,9 @@ pub fn mount_advisory_lines(
                      Where=/var/srv)."
                 )
             });
+            if let Some(StagedRename::Kept(why)) = &rename {
+                lines.push(kept_line(why));
+            }
             renamed = true;
         }
         if let Some(top) = BASE_IMAGE_DIRECTORIES
@@ -2276,12 +2321,15 @@ pub fn mount_advisory_lines(
             ));
         }
     }
-    if let Some(rename) = &rename {
-        lines.push(rename_line(rename));
+    let decided = match &rename {
+        Some(StagedRename::Made(r)) => Some((*r, true)),
+        Some(StagedRename::NameTaken(r)) => Some((*r, false)),
+        Some(StagedRename::Kept(_)) | None => None,
+    };
+    if let Some((r, made)) = decided {
+        lines.push(rename_line(r, made));
         renamed = true;
-        if let StagedRename::Made(r) = rename
-            && drop_ins.iter().any(|d| d.unit == unit.as_str())
-        {
+        if made && drop_ins.iter().any(|d| d.unit == unit.as_str()) {
             lines.push(format!(
                 "#   Drop-ins for {} keep that name and do not apply to {}.",
                 unit.as_str(),

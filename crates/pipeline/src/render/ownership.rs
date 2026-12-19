@@ -40,7 +40,7 @@ use super::configtree::{
     StagedFileKind, StagedWrites, staged_quadlets, staged_writes, unmanaged_file_withheld,
 };
 use super::containerfile::{EarlyCopies, early_copies};
-use super::mount_rename::RenameOutcome;
+use super::mount_rename::MountDecision;
 use super::safety::{AccountName, ExportPath, has_line_break_or_control};
 use super::unmanaged::{UnmanagedDestination, unmanaged_base_link};
 use super::users::{
@@ -1679,8 +1679,10 @@ fn include_set<'a>(
     let host_paths: BTreeMap<&Destination, &Destination> = staged
         .mount_renames
         .iter()
-        .filter(|(_, rename)| matches!(rename.outcome, RenameOutcome::Renamed { .. }))
-        .map(|(host, rename)| (&rename.destination, host))
+        .filter_map(|(host, decision)| match decision {
+            MountDecision::Renamed(rename) => Some((&rename.destination, host)),
+            MountDecision::NameTaken(_) | MountDecision::Kept(_) => None,
+        })
         .collect();
     for (dest, write) in &staged.writes {
         if HOST_BYTE_KINDS.contains(&write.source) {

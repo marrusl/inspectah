@@ -408,3 +408,318 @@ fn a_renamed_unit_keeps_its_host_files_mode() {
         & 0o7777;
     assert_eq!(mode, 0o640, "{}", staged.display());
 }
+
+/// The line the export gives a unit under `/srv` that must be renamed and
+/// is not, as it did before it renamed any.
+const MUST_BE_RENAMED: &str = "#   /srv is a symlink into /var in the RHEL bootc base image. The \
+     unit must be renamed for the resolved path (for /srv: var-srv.mount with Where=/var/srv).";
+
+/// [`MUST_BE_RENAMED`] for an automount.
+const AUTOMOUNT_MUST_BE_RENAMED: &str = "#   /srv is a symlink into /var in the RHEL bootc base \
+     image. The unit must be renamed for the resolved path (for /srv: var-srv.automount with \
+     Where=/var/srv), and so must its matching mount unit (var-srv.mount).";
+
+fn kept_line(reason: &str) -> String {
+    format!("#   The export does not rename it: {reason}.")
+}
+
+fn companion_reason(unit: &str) -> String {
+    format!(
+        "{unit} is not renamed with it, and systemd pairs an automount with the mount unit of \
+         the same name"
+    )
+}
+
+/// The staged unit file names of `export`.
+fn staged_names(export: &Export) -> Vec<&str> {
+    export.units.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+/// Whether `export`'s unit state section enables anything.
+fn enables_any(export: &Export) -> bool {
+    export
+        .unit_state
+        .iter()
+        .any(|l| l.starts_with("RUN systemctl enable"))
+}
+
+/// Two included copies of `srv.mount` that differ only in `What=` each
+/// keep their own rewritten bytes, so the stager's conflict rule withholds
+/// both at the new name, whichever copy comes first, and nothing is
+/// enabled.
+#[test]
+fn differing_copies_of_a_renamed_unit_are_withheld_in_either_order() {
+    let host = HostUnit {
+        name: "srv.mount",
+        mount_point: "/srv",
+        state: Some(UnitState::Enabled),
+    };
+    let first = unit_file("srv.mount", "/srv");
+    let second = first.replace("What=/dev/vdb1", "What=/dev/vdc1");
+    for contents in [[&first, &second], [&second, &first]] {
+        let mut snap = snapshot(&[]);
+        snap.config.as_mut().expect("a config section").files = contents
+            .iter()
+            .map(|content| ConfigFileEntry {
+                path: format!("{UNIT_DIR}/srv.mount"),
+                category: ConfigCategory::Other,
+                content: (*content).clone(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            })
+            .collect();
+        snap.units.as_mut().expect("a units section").mount_findings = vec![finding(&host)];
+        let export = export(&snap);
+        assert_eq!(
+            staged_names(&export),
+            Vec::<&str>::new(),
+            "staged unit files"
+        );
+        assert!(!enables_any(&export), "{:#?}", export.unit_state);
+    }
+}
+
+/// An automount and its mount unit are renamed together or not at all.
+/// Each case: the source host's units, the config entries excluded, then
+/// the unit files staged (name and `Where=`) and the unit state section.
+#[test]
+fn an_automount_and_its_mount_unit_are_renamed_together_or_not_at_all() {
+    use UnitState::Enabled;
+    type Case = (
+        &'static str,
+        Vec<HostUnit>,
+        Vec<&'static str>,
+        Vec<(&'static str, &'static str)>,
+        Vec<String>,
+    );
+    let automount = || HostUnit {
+        name: "srv.automount",
+        mount_point: "/srv",
+        state: Some(Enabled),
+    };
+    let mount = || HostUnit {
+        name: "srv.mount",
+        mount_point: "/srv",
+        state: None,
+    };
+    let cases: Vec<Case> = vec![
+        (
+            "the mount unit's new name is the source host's own unit: neither is renamed",
+            vec![
+                automount(),
+                mount(),
+                HostUnit {
+                    name: "var-srv.mount",
+                    mount_point: "/var/srv",
+                    state: None,
+                },
+            ],
+            vec![],
+            vec![
+                ("srv.automount", "/srv"),
+                ("srv.mount", "/srv"),
+                ("var-srv.mount", "/var/srv"),
+            ],
+            vec![
+                renamed_fact("srv.automount", "enabled", UNCHANGED_FACT),
+                FILE_STAGED_LINE.into(),
+                AUTOMOUNT_MUST_BE_RENAMED.into(),
+                kept_line(&companion_reason("srv.mount")),
+                renamed_fact("srv.mount", "not enabled", UNCHANGED_FACT),
+                FILE_STAGED_LINE.into(),
+                "#   /srv is a link to var/srv in the base image, and systemd refuses a mount \
+                 point that passes through a link. The unit needs the name var-srv.mount with \
+                 Where=/var/srv, which the source host already gives another unit, so it is not \
+                 renamed."
+                    .into(),
+                renamed_fact("var-srv.mount", "not enabled", UNCHANGED_FACT),
+                FILE_STAGED_LINE.into(),
+            ],
+        ),
+        (
+            "the mount unit is excluded: the automount is not renamed",
+            vec![automount(), mount()],
+            vec!["srv.mount"],
+            vec![("srv.automount", "/srv")],
+            vec![
+                renamed_fact("srv.automount", "enabled", UNCHANGED_FACT),
+                FILE_STAGED_LINE.into(),
+                AUTOMOUNT_MUST_BE_RENAMED.into(),
+                kept_line(&companion_reason("srv.mount")),
+                renamed_fact("srv.mount", "not enabled", UNCHANGED_FACT),
+                MUST_BE_RENAMED.into(),
+            ],
+        ),
+        (
+            "the automount's new name is the source host's own unit: the mount unit is not renamed",
+            vec![
+                automount(),
+                mount(),
+                HostUnit {
+                    name: "var-srv.automount",
+                    mount_point: "/var/srv",
+                    state: None,
+                },
+            ],
+            vec![],
+            vec![
+                ("srv.automount", "/srv"),
+                ("srv.mount", "/srv"),
+                ("var-srv.automount", "/var/srv"),
+            ],
+            vec![
+                renamed_fact("srv.automount", "enabled", UNCHANGED_FACT),
+                FILE_STAGED_LINE.into(),
+                "#   /srv is a link to var/srv in the base image, and systemd refuses a mount \
+                 point that passes through a link. The unit needs the name var-srv.automount \
+                 with Where=/var/srv, which the source host already gives another unit, so it \
+                 is not renamed."
+                    .into(),
+                renamed_fact("srv.mount", "not enabled", UNCHANGED_FACT),
+                FILE_STAGED_LINE.into(),
+                MUST_BE_RENAMED.into(),
+                kept_line(&companion_reason("srv.automount")),
+                renamed_fact("var-srv.automount", "not enabled", UNCHANGED_FACT),
+                FILE_STAGED_LINE.into(),
+            ],
+        ),
+    ];
+    for (case, units, excluded, staged, unit_state) in cases {
+        let mut snap = snapshot(&units);
+        for file in &mut snap.config.as_mut().expect("a config section").files {
+            if excluded
+                .iter()
+                .any(|name| file.path == format!("{UNIT_DIR}/{name}"))
+            {
+                file.disposition = Disposition::excluded();
+            }
+        }
+        let export = export(&snap);
+        let expected: Vec<(String, String)> = staged
+            .iter()
+            .map(|(name, mount_point)| ((*name).to_owned(), unit_file(name, mount_point)))
+            .collect();
+        assert_eq!(export.units, expected, "{case}: staged unit files");
+        assert_eq!(export.unit_state, unit_state, "{case}: unit state section");
+    }
+}
+
+/// A renamed unit whose `[Install]` assigns `Also=` is renamed and not
+/// enabled, whether the member's file is excluded or missing: `systemctl
+/// enable` would enable the member too.
+#[test]
+fn a_renamed_unit_that_assigns_also_is_not_enabled() {
+    let host = HostUnit {
+        name: "srv.mount",
+        mount_point: "/srv",
+        state: Some(UnitState::Enabled),
+    };
+    let content = unit_file("srv.mount", "/srv").replace(
+        "WantedBy=local-fs.target\n",
+        "WantedBy=local-fs.target\nAlso=helper.service\n",
+    );
+    for (case, member_entry) in [("excluded member", true), ("missing member", false)] {
+        let mut snap = snapshot(&[host_copy(&host)]);
+        let files = &mut snap.config.as_mut().expect("a config section").files;
+        files[0].content = content.clone();
+        if member_entry {
+            files.push(ConfigFileEntry {
+                path: format!("{UNIT_DIR}/helper.service"),
+                category: ConfigCategory::Other,
+                content: "[Service]\nExecStart=/usr/bin/true\n".into(),
+                disposition: Disposition::excluded(),
+                ..Default::default()
+            });
+        }
+        let export = export(&snap);
+        assert_eq!(
+            export.units,
+            vec![(
+                "var-srv.mount".to_owned(),
+                content.replace("Where=/srv", "Where=/var/srv")
+            )],
+            "{case}: staged unit files"
+        );
+        assert_eq!(
+            export.unit_state,
+            vec![
+                renamed_fact(
+                    "srv.mount",
+                    "enabled",
+                    "No enable line is written for it, because its [Install] section assigns \
+                     Also= and systemctl enable would enable the units it names too.",
+                ),
+                renamed_line("/srv", "var/srv", "var-srv.mount", "/var/srv"),
+            ],
+            "{case}: unit state section"
+        );
+    }
+}
+
+fn host_copy(u: &HostUnit) -> HostUnit {
+    HostUnit {
+        name: u.name,
+        mount_point: u.mount_point,
+        state: u.state,
+    }
+}
+
+/// A `Where=` with a `%` specifier, escaped (`%%`) or not, is not renamed:
+/// the file is staged as it was and advised as before the export renamed
+/// any.
+#[test]
+fn a_where_with_a_specifier_is_not_renamed() {
+    for (name, mount_point) in [
+        ("srv-100\\x25.mount", "/srv/100%%"),
+        ("srv-host.mount", "/srv/%H"),
+    ] {
+        let host = HostUnit {
+            name,
+            mount_point,
+            state: Some(UnitState::Enabled),
+        };
+        let export = export(&snapshot(&[host]));
+        assert_eq!(
+            export.units,
+            vec![(name.to_owned(), unit_file(name, mount_point))],
+            "{mount_point}: staged unit files"
+        );
+        assert_eq!(
+            export.unit_state,
+            vec![
+                renamed_fact(name, "enabled", UNCHANGED_FACT),
+                FILE_STAGED_LINE.into(),
+                MUST_BE_RENAMED.into(),
+                kept_line("its Where= holds a % specifier, which the export does not expand"),
+            ],
+            "{mount_point}: unit state section"
+        );
+    }
+}
+
+/// A unit file whose lines end in a bare CR, as systemd and the
+/// collector's reader allow, is renamed with only `Where=` rewritten and
+/// every other byte kept.
+#[test]
+fn a_unit_with_cr_line_ends_is_renamed_with_other_lines_intact() {
+    let content = "[Unit]\rDescription=Data volume\r\r[Mount]\rWhat=/dev/vdb1\rWhere=/srv\r\
+                   Options=defaults,nofail\r\r[Install]\rWantedBy=local-fs.target\r";
+    let mut snap = snapshot(&[HostUnit {
+        name: "srv.mount",
+        mount_point: "/srv",
+        state: Some(UnitState::Enabled),
+    }]);
+    snap.config.as_mut().expect("a config section").files[0].content = content.into();
+    let export = export(&snap);
+    assert_eq!(
+        export.units,
+        vec![(
+            "var-srv.mount".to_owned(),
+            content.replace("Where=/srv", "Where=/var/srv")
+        )]
+    );
+    assert_eq!(
+        export.unit_state.first().map(String::as_str),
+        Some("RUN systemctl enable -- var-srv.mount")
+    );
+}
