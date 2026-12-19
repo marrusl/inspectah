@@ -1681,7 +1681,7 @@ fn staged_conf(snap: &InspectionSnapshot) -> Option<String> {
 
 /// [`useradd`] over `exec`'s users with their keys kept, as a scan with
 /// `--preserve ssh-keys` records them.
-fn useradd_kept(exec: &MockExecutor, names: &[&str]) -> InspectionSnapshot {
+pub(crate) fn useradd_kept(exec: &MockExecutor, names: &[&str]) -> InspectionSnapshot {
     let mut snap = useradd(collect_users(exec, true), names);
     snap.preserved_ssh_keys = true;
     snap
@@ -1689,7 +1689,7 @@ fn useradd_kept(exec: &MockExecutor, names: &[&str]) -> InspectionSnapshot {
 
 /// Set user `name`'s kept keys to `keys`: a snapshot can hold a key no
 /// collected line could.
-fn set_keys(snap: &mut InspectionSnapshot, name: &str, keys: &[&str]) {
+pub(crate) fn set_keys(snap: &mut InspectionSnapshot, name: &str, keys: &[&str]) {
     let users = &mut snap.users_groups.as_mut().expect("users").users;
     let user = users
         .iter_mut()

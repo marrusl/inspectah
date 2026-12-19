@@ -36,6 +36,15 @@
 //!   the lint clean.
 //! - `--test-threads=1` is not required, but keeps the podman logs of
 //!   concurrent builds from interleaving.
+//! - The two key cases (`keys_create`, `keys_existing_file`) give `alice`
+//!   two made-up kept keys and run the image's own `systemd-tmpfiles`,
+//!   so they settle, per release, that an `f` line writes its argument
+//!   byte for byte (C escapes and `%` specifiers resolved, no newline
+//!   added) and only when the file is missing.
+//! - The key cases also compare the lint step's warnings with those of a
+//!   keyless build of the same base, by warning name and the paths it
+//!   lists, not by exit status: lint reports a warning without failing
+//!   the build, so the exit status cannot show a new one.
 //!
 //! Each case gives its collector-built snapshot the base's groups as its
 //! baseline, as a scan records them, renders it with `render_all`, takes
@@ -45,6 +54,7 @@
 //! read from the base first, never hard-coded. The built image is removed
 //! when the case ends.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -53,7 +63,9 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::users::LocalUserDelivery;
 
-use crate::users_render_test::{collect_users, spec_host, useradd, with_base_groups};
+use crate::users_render_test::{
+    collect_users, set_keys, spec_host, useradd, useradd_kept, with_base_groups,
+};
 
 /// The environment variable naming the base image every case builds from.
 const BASE_ENV: &str = "INSPECTAH_BUILD_TEST_BASE";
@@ -69,6 +81,29 @@ const USERS_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-users.conf";
 
 /// Offset that turns a gid the image uses into one it does not.
 const GID_OFFSET: u32 = 1000;
+
+/// alice's kept keys in the key cases, made up: a `%` in a comment, and
+/// an option holding quotes and a literal backslash and `n`.
+const KEPT_KEYS: [&str; 2] = [
+    "ssh-ed25519 AAAA... a%b",
+    r#"command="echo a\nb" ssh-ed25519 AAAA... c"#,
+];
+
+/// alice's `.ssh` directory and `authorized_keys` in the image.
+const ALICE_SSH: &str = "/var/home/alice/.ssh";
+const ALICE_KEYS_FILE: &str = "/var/home/alice/.ssh/authorized_keys";
+
+/// What `stat -c '%a %U %G'` prints for alice's `.ssh` and then her
+/// `authorized_keys` after tmpfiles.
+const ALICE_SSH_STAT: &str = "700 alice appgrp\n600 alice appgrp\n";
+
+/// Bytes an installer or a user edit left in alice's `authorized_keys`
+/// before the first boot, made up.
+const SEEDED_KEYS: &str = "ssh-ed25519 AAAA... seeded@installer\n";
+
+/// The prefix of each warning `bootc container lint` prints; the paths
+/// the warning lists follow on lines indented under it.
+const LINT_WARNING: &str = "Lint warning: ";
 
 fn base() -> String {
     std::env::var(BASE_ENV).unwrap_or_else(|_| {
@@ -402,5 +437,168 @@ fn b1_same_name_different_gid() {
         ),
         "apache",
         apache,
+    );
+}
+
+/// The warnings in a build log's lint output, as (warning name, listed
+/// path) pairs; a warning that lists nothing gives one pair with an empty
+/// path. Each listed line is kept whole, so an `...and N more` line that
+/// changes count also differs.
+fn lint_warnings(log: &str) -> BTreeSet<(String, String)> {
+    let mut warnings = BTreeSet::new();
+    let mut lines = log.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some(rest) = line.strip_prefix(LINT_WARNING) else {
+            continue;
+        };
+        let name = rest.split(':').next().unwrap_or(rest).trim().to_string();
+        let mut listed = false;
+        while let Some(path) = lines.next_if(|l| l.starts_with(char::is_whitespace)) {
+            if !path.trim().is_empty() {
+                warnings.insert((name.clone(), path.trim().to_string()));
+                listed = true;
+            }
+        }
+        if !listed {
+            warnings.insert((name, String::new()));
+        }
+    }
+    warnings
+}
+
+/// A `RUN` line unique to `case` and this process, for a build's earlier
+/// lines: podman's layer cache keys on the instruction text, so every
+/// later step, the lint included, runs again and prints its output into
+/// the log instead of reusing a cached layer.
+fn cache_buster(case: &str) -> String {
+    format!("RUN : {case} {}", std::process::id())
+}
+
+/// Build `snap` as `case` with its lint output certain to be in the log.
+fn build_linted(case: &str, snap: &InspectionSnapshot) -> Build {
+    build(case, snap, &[cache_buster(case).as_str()])
+}
+
+/// § 3 Criteria 2: the keyed build's lint warnings are those of a
+/// keyless build of the same users on the same base.
+fn assert_lint_matches_keyless(case: &str, keyed_log: &str) {
+    let keyless = useradd(collect_users(&spec_host(), false), &["alice"]);
+    let keyless = build_linted(&format!("{case}-keyless"), &keyless);
+    let keyless_log = keyless.log.clone();
+    drop(built(keyless));
+    for log in [keyed_log, keyless_log.as_str()] {
+        assert!(
+            log.contains("Checks passed: "),
+            "no lint output in the build log:\n{log}"
+        );
+    }
+    assert_eq!(
+        lint_warnings(keyed_log),
+        lint_warnings(&keyless_log),
+        "{case}: the keyed build's lint warnings differ from the keyless build's\n\
+         --- keyed ---\n{keyed_log}\n--- keyless ---\n{keyless_log}"
+    );
+}
+
+/// `spec_host()`'s `alice` delivered to the image with [`KEPT_KEYS`]
+/// kept.
+fn alice_with_kept_keys() -> InspectionSnapshot {
+    let mut snap = useradd_kept(&spec_host(), &["alice"]);
+    set_keys(&mut snap, "alice", &KEPT_KEYS);
+    snap
+}
+
+/// Build `snap` as `case`, check its lint against a keyless build, and
+/// return the image.
+fn built_keyed(case: &str, snap: &InspectionSnapshot) -> Image {
+    let build = build_linted(case, snap);
+    let log = build.log.clone();
+    let image = built(build);
+    assert_lint_matches_keyless(case, &log);
+    image
+}
+
+/// § 8 Create: after `systemd-tmpfiles --create`, with the users file
+/// named and, in a fresh container, with no file named, alice's `.ssh`
+/// is `700` and her `authorized_keys` `600`, both owned by her and
+/// `appgrp`, and the file holds her two keys exactly as kept, each
+/// followed by one newline: the `%` and the backslash and `n` reach it
+/// as written, and the last byte is a newline.
+#[test]
+#[ignore = "needs podman and INSPECTAH_BUILD_TEST_BASE; see the module docs"]
+fn keys_create() {
+    let image = built_keyed("keys-create", &alice_with_kept_keys());
+    let kept: String = KEPT_KEYS.iter().map(|k| format!("{k}\n")).collect();
+    let expected = format!("{ALICE_SSH_STAT}{kept}");
+
+    // The named run must succeed. The unnamed run also processes every
+    // other tmpfiles.d file, some of whose lines can fail in a container,
+    // so only its result is checked; its output goes to stderr either way.
+    for create in [
+        format!("systemd-tmpfiles --create {USERS_CONF} 1>&2 || exit 90"),
+        "systemd-tmpfiles --create 1>&2 || echo \"systemd-tmpfiles exited $?\" 1>&2".into(),
+    ] {
+        let script = format!(
+            "{create}\nstat -c '%a %U %G' {ALICE_SSH} {ALICE_KEYS_FILE} && cat {ALICE_KEYS_FILE}"
+        );
+        let out = image.run(&script);
+        assert!(
+            out.status.success() && out.stdout == expected.as_bytes(),
+            "`{create}`: expected\n{expected:?}\ngot\n{:?}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// § 8 Existing file: an `authorized_keys` that already holds other
+/// bytes, as an installer or a user edit leaves it, keeps them through
+/// `systemd-tmpfiles --create`.
+#[test]
+#[ignore = "needs podman and INSPECTAH_BUILD_TEST_BASE; see the module docs"]
+fn keys_existing_file() {
+    let image = built_keyed("keys-existing-file", &alice_with_kept_keys());
+    let script = format!(
+        "mkdir -p {ALICE_SSH} || exit 90\n\
+         printf '%s' '{SEEDED_KEYS}' > {ALICE_KEYS_FILE} || exit 91\n\
+         systemd-tmpfiles --create 1>&2 || echo \"systemd-tmpfiles exited $?\" 1>&2\n\
+         cat {ALICE_KEYS_FILE}"
+    );
+    let out = image.run(&script);
+    assert!(
+        out.status.success() && out.stdout == SEEDED_KEYS.as_bytes(),
+        "expected {SEEDED_KEYS:?}, got {:?}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The lint parser reads the warning layout `bootc container lint` prints
+/// on the RHEL bases (measured 2026-12-16), so the key cases' comparison
+/// is not empty by construction.
+#[test]
+fn lint_warnings_reads_lint_output() {
+    let log = "STEP 9/9: RUN bootc container lint\n\
+               Lint warning: var-tmpfiles: Found non-directory/non-symlink files in /var:\n\
+               \x20 var/roothome/buildinfo/content-sets.json\n\
+               \n\
+               Lint warning: sysusers: Found /etc/passwd entry without corresponding systemd sysusers.d:\n\
+               \x20 sssd\n\
+               \x20 ...and 2 more\n\
+               Lint warning: other: no list\n\
+               Checks passed: 13\n";
+    let pairs = |p: &[(&str, &str)]| {
+        p.iter()
+            .map(|(n, l)| (n.to_string(), l.to_string()))
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        lint_warnings(log),
+        pairs(&[
+            ("var-tmpfiles", "var/roothome/buildinfo/content-sets.json"),
+            ("sysusers", "sssd"),
+            ("sysusers", "...and 2 more"),
+            ("other", ""),
+        ])
     );
 }
