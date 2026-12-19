@@ -225,11 +225,11 @@ INSPECTAH_BUILD_TEST_BASE=registry.redhat.io/rhel9/rhel-bootc:9.8 \
 A pass is `6 passed` for each base. With five cases (2026-11-22) they
 took 212 s on 10.2 and 313 s on 9.8. With six cases and the wrapper
 (2026-12-19) they took 365 s on 10.3 and 418 s on 9.9, so allow about
-fifteen minutes for both. These tests build from synthetic snapshots made by the collector
-over a mock host, not from a scan tarball. None of their users has a
-password hash, and only the two `keys_*` cases give a user kept keys:
-`alice` gets two made-up ones. The `chpasswd` line and a real key login
-are proved only by the preserved scan above.
+fifteen minutes for both. These tests build from synthetic snapshots
+made by the collector over a mock host, not from a scan tarball. None
+of their users has a password hash, and only the two `keys_*` cases
+give a user kept keys: `alice` gets two made-up ones. The `chpasswd`
+line and a real key login are proved only by the preserved scan above.
 
 ## A unit file directly in `/etc/systemd/system` never reaches `config.files`
 
