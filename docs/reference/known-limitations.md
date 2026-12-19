@@ -31,8 +31,8 @@ image would, or reconcile `/etc/passwd` and `/etc/group` there after the
 update. SSH keys are in the image only when local user delivery is Image
 and the scan kept them with `--preserve ssh-keys`; with Provisioning,
 provision them at install time with kickstart (`sshkey`), cloud-init or a
-systemd credential. The blueprint's one-key limit applies to Provisioning
-only.
+systemd credential. The blueprint's one-key limit does not apply to a user
+whose keys the image supplies, and still applies to any other user.
 
 **Status.** By design for this release.
 

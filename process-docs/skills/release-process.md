@@ -242,8 +242,8 @@ which the hook's block message allows and nothing expires. Tests ignored
 with a reason string, such as `#[ignore = "needs podman and
 INSPECTAH_BUILD_TEST_BASE; see the module docs"]`, are not quarantined:
 each needs a real host, an env var or a child process that a plain
-`cargo test` cannot supply, so they are expected. Six of them, the two
-corpus tests and the four users build tests, run in the release's
+`cargo test` cannot supply, so they are expected. Eight of them, the two
+corpus tests and the six users build tests, run in the release's
 real-host check, on both RHEL bases, beside a users-in-image build from
 a scan that kept password hashes and SSH keys. Commands, inputs and what
 a pass looks like:

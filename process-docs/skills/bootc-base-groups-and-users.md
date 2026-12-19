@@ -12,10 +12,11 @@ per-user `include` is not read anywhere (`included_users`); a fleet
 aggregate (`aggregate_meta` set) still honours it. A preserved password hash
 under `Image` goes into an image layer, and the Markdown audit, the HTML
 report and refine (the view's `credentials_in_image`) each say so once,
-all from `users::credentials_in_image`: only an accepted user with a
-crypt hash counts for `hashes`, and only a user whose `keys_in_image`
-holds counts for `keys`, so a refused user, one with no hash or one whose
-every key is refused draws no notice.
+all from `users::credentials_in_image`, whose two flags are independent:
+`hashes` is set by an accepted user with a crypt hash, and `keys` by a
+user whose `keys_in_image` holds. The hash notice therefore needs a hash
+and ignores keys, the keys notice needs a key the image writes and
+ignores hashes, and a refused user, or one with neither, sets neither.
 Ask the plan, never a per-user field or the password choices alone.
 
 Anything that renders account commands for a RHEL bootc image (the
