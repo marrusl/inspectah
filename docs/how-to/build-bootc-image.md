@@ -109,13 +109,10 @@ are needed:
   subscription via RHEL pass-through. No extra flags needed.
 - **Building on macOS, Fedora, or CI:** mounts subscription material from
   the tarball's `subscription/` directory. This requires a scan made with
-  `--preserve subscription`, and only the scan tarball has that directory:
-  a refine export does not carry `subscription/`, even when the scan used
-  `--preserve subscription` and the Export dialog asked you to acknowledge
-  the sensitive data. Build an export on a subscribed RHEL host, or follow
-  [Manual cert mounting](#manual-cert-mounting) with the `subscription/`
-  directory of the extracted scan tarball. For example, to build the scan
-  tarball:
+  `--preserve subscription`. A refine export carries `subscription/` when
+  the scan was taken with `--preserve subscription`, and only then (Mark
+  Russell, 2026-12-19); the Export dialog then asks you to acknowledge the
+  sensitive data. For example, to build the scan tarball:
 
 ```bash
 # On the RHEL host: preserve subscription material
@@ -190,7 +187,7 @@ The extracted directory contains:
 | `verify-base.sh` | The check the Containerfile runs against the base image. Present when the scan read the base image. See [Check the base image](#check-the-base-image) |
 | `sysusers/` | One `sysusers.d` file for each system account the image declares. Present only when the export declares one. See [Stating an account's id](#stating-an-accounts-id) |
 | `selinux/` | `modules/`, one CIL file for each policy module the image loads. Present only when the host had hand-built modules to carry |
-| `subscription/` | RHEL subscription certificates and config (scan tarball only, when the scan used `--preserve subscription`; a refine export does not carry it) |
+| `subscription/` | RHEL subscription certificates, key and config. Present only when the scan was taken with `--preserve subscription`, in the scan tarball and its refine export alike |
 | `audit-report.md` | Storage, drift, and configuration audit |
 | `README.md` | Build/deploy commands and FIXME checklist (scan tarball only) |
 
@@ -586,9 +583,14 @@ available from public repositories.
 package repositories. On a subscribed RHEL host the command above already
 works, because podman supplies the host's subscription to the build (see
 [Building on a RHEL host](#building-on-a-rhel-host)). Anywhere else, mount the
-scan tarball's `subscription/` directory where podman would put the host's,
-under `/run/secrets`. `podman build` requires an absolute host path for each
-`-v` mount, so use `$(pwd)` or a full path:
+extracted directory's `subscription/` where podman would put the host's
+material, under `/run/secrets`. The scan tarball and its refine export both
+have `subscription/` when the scan was taken with `--preserve subscription`.
+Without it, build on a subscribed RHEL host or copy the material from the
+source host as
+[Building RHEL images on non-RHEL hosts](#building-rhel-images-on-non-rhel-hosts)
+shows. `podman build` requires an absolute host path for each `-v` mount, so
+use `$(pwd)` or a full path:
 
 ```bash
 podman build \
@@ -665,9 +667,8 @@ pass-through or mounts the tarball's bundled certs:
 inspectah build export.tar.gz --tag rhel9-refined:v1
 ```
 
-No manual `-v` flags needed. Only a scan tarball has bundled certs: off a
-subscribed RHEL host, build a refine export with the manual mounts below,
-pointed at the extracted scan tarball's `subscription/` directory.
+No manual `-v` flags needed. A refine export has the bundled certs when its
+scan was taken with `--preserve subscription`, as the scan tarball does.
 
 ### Manual cert mounting
 
@@ -685,9 +686,7 @@ podman build \
   .
 ```
 
-`$(pwd)` is the extracted scan tarball here. For a refine export, replace
-`$(pwd)/subscription` with the path of the scan tarball's `subscription/`
-directory and run the command from the export.
+Run it from the extracted scan tarball or refine export.
 
 ### Building on a RHEL host
 

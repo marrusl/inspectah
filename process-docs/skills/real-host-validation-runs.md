@@ -2947,14 +2947,21 @@ modes and checksums were read, and the revert is the cleanup.
   volumes: invalid host path, must be an absolute path`. `inspectah
   build` of the scan tarball on a registered guest used pass-through and
   no `-v` (94 s).
-- **A refine export carries no `subscription/`.** Export with
+- **A refine export carried no `subscription/`.** Export with
   `x-ack-sensitive: true` (without it `428`); `tar -tzf | grep
   subscription` matched nothing, though the export's
-  `inspection-snapshot.json` keeps the `subscription` section with the
+  `inspection-snapshot.json` kept the `subscription` section with the
   certificate and key content, and its Containerfile header and
-  `secrets-review.md` still tell the reader to mount `./subscription/`.
-  The cause is the refine export's `allowed_top_level` list, which has no
-  `subscription`.
+  `secrets-review.md` still told the reader to mount `./subscription/`.
+  The cause was the refine export's `allowed_top_level` list, which had
+  no `subscription`. The export now carries `subscription/` exactly when
+  the scan tarball has it (Mark Russell, 2026-12-19), and
+  `export_carries_subscription_exactly_when_the_scan_has_it` in the
+  refine parity tests holds it, with `subscription/` among the compared
+  directories. That fix was not re-measured on the guests. A name
+  missing from that list is deleted from every export without a word,
+  so a new top-level directory needs both the list and the parity
+  test's compared directories.
 - **`/var/lib/rhsm` after a build.** Neither base has `/var/lib/rhsm`. A
   `dnf -y install tmux && dnf clean all` probe, and the export builds on
   both mount routes, left `cache/productid_repo_mapping.json`,
