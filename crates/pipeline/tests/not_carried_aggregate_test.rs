@@ -10,14 +10,30 @@
 //! The fleet's not-carried list reads the merged evidence of a changed
 //! file, so a change one host recorded names its package however the
 //! hosts' records differ.
+//!
+//! Registration's `proxy_port =-1` in `rhsm.conf` is not a changed file
+//! when it is the file's only difference from the package. The rpm and
+//! config inspectors collect the facts for those tests, so a host and a
+//! fleet are checked against what the collector records, not a row
+//! written by hand.
 
 use crate::own_base::merge_snapshots;
+use inspectah_collect::executor::mock::MockExecutor;
+use inspectah_collect::inspectors::config::ConfigInspector;
+use inspectah_collect::inspectors::rpm::RpmInspector;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::traits::executor::ExecResult;
+use inspectah_core::traits::inspector::Inspector;
+use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::{FileOwnershipEntry, PackageEntry, RpmSection, RpmVaEntry};
+use inspectah_core::types::system::SourceSystem;
 use inspectah_pipeline::defaults::decide_host;
 use inspectah_pipeline::render::not_carried::not_carried_packages;
+use sha2::{Digest, Sha256};
+use std::sync::atomic::AtomicBool;
 
 fn pkg(name: &str, arch: &str) -> PackageEntry {
     PackageEntry {
@@ -218,4 +234,252 @@ fn an_equal_content_config_unowned_on_the_first_host_still_credits_its_owner() {
     );
 
     assert_eq!(notability(&fleet, "vendor-plugin"), (true, true));
+}
+
+const RHSM_CONF: &str = "/etc/rhsm/rhsm.conf";
+
+/// The owner of [`RHSM_CONF`], an auto package nothing pulls in here.
+const RHSM_OWNER: &str = "subscription-manager";
+
+/// A made-up `rhsm.conf` as the package ships it.
+const RHSM_PACKAGED: &str = "[server]\nhostname = subscription.example.test\nproxy_port =\n";
+
+/// [`RHSM_PACKAGED`] after registration, and nothing else.
+const RHSM_REWRITE_ONLY: &str = "[server]\nhostname = subscription.example.test\nproxy_port =-1\n";
+
+/// [`RHSM_PACKAGED`] after registration, pointed at a Satellite.
+const RHSM_REWRITE_AND_SATELLITE: &str =
+    "[server]\nhostname = satellite.example.test\nproxy_port =-1\n";
+
+/// How the host's `rhsm.conf` is found and verified.
+struct RhsmHost {
+    /// What the file holds.
+    content: &'static str,
+    /// The `rpm -Va` flags reported for it.
+    flags: &'static str,
+    /// Whether the package digest query succeeds.
+    digest_query: bool,
+    /// A path outside /etc the file is a link to, holding `content`.
+    link_to: Option<&'static str>,
+}
+
+impl RhsmHost {
+    fn rewrite(content: &'static str) -> Self {
+        RhsmHost {
+            content,
+            flags: CONTENT_CHANGED,
+            digest_query: true,
+            link_to: None,
+        }
+    }
+}
+
+/// The snapshot the rpm and config inspectors collect from `host`, with
+/// the executor so a test can check what was read.
+fn collect_rhsm(host: &RhsmHost) -> (InspectionSnapshot, MockExecutor) {
+    let digest: String = Sha256::digest(RHSM_PACKAGED.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let ok = |stdout: String, exit_code: i32| ExecResult {
+        stdout,
+        exit_code,
+        ..Default::default()
+    };
+    let mut exec = MockExecutor::new()
+        .with_command(
+            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+            ok(format!("0:{RHSM_OWNER}-1.29.40-1.el9.x86_64\n"), 0),
+        )
+        .with_command(
+            "rpm -qa --queryformat @@%{NAME}\\n[%{FILENAMES}\\n]",
+            ok(format!("@@{RHSM_OWNER}\n{RHSM_CONF}\n"), 0),
+        )
+        .with_command("rpm -Va", ok(format!("{}  c {RHSM_CONF}\n", host.flags), 1))
+        // The file-flags query, so the config section is not degraded.
+        .with_command(
+            "rpm -qa --queryformat [%{=NAME} %{FILEFLAGS:fflags} %{FILENAMES:shescape}\\n]",
+            ok(format!("{RHSM_OWNER} c '{RHSM_CONF}'\n"), 0),
+        )
+        .with_command("dnf history list --reverse", ok(String::new(), 1))
+        .with_dir("/etc", vec![]);
+    if host.digest_query {
+        exec = exec.with_command(
+            &format!("rpm -qf --queryformat [%{{FILENAMES}}\\t%{{FILEDIGESTS}}\\n] {RHSM_CONF}"),
+            ok(format!("{RHSM_CONF}\t{digest}\n"), 0),
+        );
+    }
+    exec = match host.link_to {
+        // The mock's `file_exists` does not follow links, so the link's
+        // own path is registered as well, as a real host's existence
+        // check through the link would find it. Its kind is still the
+        // link's, which is what admission checks.
+        Some(target) => exec
+            .with_link(RHSM_CONF, target)
+            .with_file(RHSM_CONF, host.content)
+            .with_file(target, host.content),
+        None => exec.with_file(RHSM_CONF, host.content),
+    };
+    let source = SourceSystem::PackageBased {
+        os_release: OsRelease {
+            name: "Red Hat Enterprise Linux".into(),
+            version_id: "9.6".into(),
+            id: "rhel".into(),
+            ..Default::default()
+        },
+    };
+    let inspectors: Vec<Box<dyn Inspector>> = vec![
+        Box::new(RpmInspector::new()),
+        Box::new(ConfigInspector::new()),
+    ];
+    let collected = inspectah_pipeline::collect::collect(
+        &source,
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectors,
+        &inspectah_core::test_support::test_target(),
+        &inspectah_core::test_support::test_base(),
+        &NullProgress,
+        &AtomicBool::new(false),
+    );
+    (collected.state.snapshot, exec)
+}
+
+/// [`host`] with [`RHSM_OWNER`] as an auto package, and the `rpm -Va`
+/// rows and config rows collected from `rhsm`.
+fn rhsm_host(hostname: &str, extra_leaf: &str, rhsm: &RhsmHost) -> InspectionSnapshot {
+    let (collected, _) = collect_rhsm(rhsm);
+    let collected_rpm = collected.rpm.expect("rpm section collected");
+    assert!(collected_rpm.rpm_va_complete, "precondition: rpm -Va ran");
+    let mut snap = host(hostname, extra_leaf);
+    with_auto(&mut snap, RHSM_OWNER, &[RHSM_CONF]);
+    let rpm = snap.rpm.as_mut().expect("rpm section");
+    rpm.rpm_va = collected_rpm.rpm_va;
+    rpm.rpm_va_complete = true;
+    snap.config = collected.config;
+    snap
+}
+
+/// Whether `snap` records `rhsm.conf` as changed: as an `rpm -Va` row and
+/// as a config row. Both or neither, so the two records never disagree.
+fn rhsm_recorded(snap: &InspectionSnapshot) -> bool {
+    let va = snap
+        .rpm
+        .iter()
+        .flat_map(|rpm| &rpm.rpm_va)
+        .any(|va| va.path == RHSM_CONF);
+    let config = snap
+        .config
+        .iter()
+        .flat_map(|config| &config.files)
+        .any(|f| f.path == RHSM_CONF);
+    assert_eq!(va, config, "the rpm -Va row and the config row agree");
+    va
+}
+
+/// One host's not-carried row for [`RHSM_OWNER`]: whether it is listed
+/// as having changed files.
+fn host_changed_files(mut snap: InspectionSnapshot) -> bool {
+    decide_host(&mut snap);
+    not_carried_packages(&snap, &Default::default())
+        .iter()
+        .find(|p| p.name == RHSM_OWNER)
+        .unwrap_or_else(|| panic!("{RHSM_OWNER} is not carried"))
+        .changed_files
+}
+
+/// On one host, registration's rewrite alone is no changed file; with
+/// any other change to the file, a flag the rewrite does not set, or a
+/// digest that could not be read, the file is changed as before.
+#[test]
+fn registration_rewrite_alone_is_no_changed_file_on_a_host() {
+    let cases = [
+        ("rewrite only", RhsmHost::rewrite(RHSM_REWRITE_ONLY), false),
+        (
+            "rewrite and a Satellite hostname",
+            RhsmHost::rewrite(RHSM_REWRITE_AND_SATELLITE),
+            true,
+        ),
+        (
+            "rewrite and an owner change",
+            RhsmHost {
+                flags: "S.5..U.T.",
+                ..RhsmHost::rewrite(RHSM_REWRITE_ONLY)
+            },
+            true,
+        ),
+        (
+            "digest query fails",
+            RhsmHost {
+                digest_query: false,
+                ..RhsmHost::rewrite(RHSM_REWRITE_ONLY)
+            },
+            true,
+        ),
+    ];
+    for (name, rhsm, changed) in cases {
+        let snap = rhsm_host("web1", "mod_ssl", &rhsm);
+        assert_eq!(rhsm_recorded(&snap), changed, "{name}: recorded");
+        assert_eq!(host_changed_files(snap), changed, "{name}: listed");
+    }
+}
+
+/// An `rhsm.conf` that is a link out of /etc is not opened to check the
+/// rewrite: its row stays, and the config section warns that the link
+/// was not read, as for any other such link.
+#[test]
+fn a_linked_rhsm_conf_outside_etc_is_not_read() {
+    const OUTSIDE: &str = "/opt/rhsm/rhsm.conf";
+    let (snap, exec) = collect_rhsm(&RhsmHost {
+        link_to: Some(OUTSIDE),
+        ..RhsmHost::rewrite(RHSM_REWRITE_ONLY)
+    });
+    assert!(
+        snap.rpm
+            .iter()
+            .flat_map(|rpm| &rpm.rpm_va)
+            .any(|va| va.path == RHSM_CONF),
+        "the rpm -Va row stays"
+    );
+    assert!(
+        snap.warnings.iter().any(|w| w
+            .message
+            .starts_with(&format!("{RHSM_CONF} is a symbolic link to {OUTSIDE}, "))),
+        "the link warning stays: {:?}",
+        snap.warnings
+    );
+    assert!(!exec.was_read(RHSM_CONF), "the link is not read");
+    assert!(!exec.was_read(OUTSIDE), "its target is not read");
+}
+
+/// In a fleet, a host with only the rewrite neither adds a changed file
+/// nor hides another host's real change.
+#[test]
+fn registration_rewrite_alone_is_no_changed_file_in_a_fleet() {
+    let rewrite_only = || RhsmHost::rewrite(RHSM_REWRITE_ONLY);
+
+    let mixed = fleet(vec![
+        rhsm_host("web1", "mod_ssl", &rewrite_only()),
+        rhsm_host(
+            "web2",
+            "tmux",
+            &RhsmHost::rewrite(RHSM_REWRITE_AND_SATELLITE),
+        ),
+    ]);
+    assert!(rhsm_recorded(&mixed), "the real change is kept");
+    let contents: Vec<&str> = mixed
+        .config
+        .iter()
+        .flat_map(|config| &config.files)
+        .filter(|f| f.path == RHSM_CONF)
+        .map(|f| f.content.as_str())
+        .collect();
+    assert_eq!(contents, [RHSM_REWRITE_AND_SATELLITE]);
+    assert_eq!(notability(&mixed, RHSM_OWNER), (true, true));
+
+    let clean = fleet(vec![
+        rhsm_host("web1", "mod_ssl", &rewrite_only()),
+        rhsm_host("web2", "tmux", &rewrite_only()),
+    ]);
+    assert!(!rhsm_recorded(&clean), "no host recorded a change");
+    assert_eq!(notability(&clean, RHSM_OWNER), (false, false));
 }

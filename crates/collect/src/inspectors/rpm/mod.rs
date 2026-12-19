@@ -11,7 +11,7 @@ pub mod source_repos;
 
 use dnf_metadata::{LocalDnf, Refresh};
 
-use crate::inspectors::config::ghost;
+use crate::inspectors::config::{ghost, rhsm_proxy_port};
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -305,7 +305,14 @@ impl RpmInspector {
             match (va_result.exit_code, va_result.stdout.is_empty()) {
                 (0, true) => Some(Vec::new()),
                 (0 | RPM_VA_DISCREPANCY_EXIT, false) => {
-                    Some(modules::parse_rpm_va(&va_result.stdout, file_ownership))
+                    let mut entries = modules::parse_rpm_va(&va_result.stdout, file_ownership);
+                    // Registration's `proxy_port =-1` in rhsm.conf is not
+                    // an operator change when it is the file's only
+                    // difference from the package (Mark Russell,
+                    // 2026-12-19). Dropped here, so the config section
+                    // and every changed-file report see the same rows.
+                    rhsm_proxy_port::drop_registration_rewrite(exec, &mut entries);
+                    Some(entries)
                 }
                 _ => None,
             }

@@ -14,14 +14,21 @@
 //! result's digest with the packaged one. Only an exact match counts, so
 //! a file with any other change (a real proxy, a Satellite hostname, a
 //! changed `baseurl`) stays modified, `-1` line and all.
+//!
+//! The rpm inspector applies this to its `rpm -Va` rows
+//! ([`drop_registration_rewrite`]), so the row is gone before anything
+//! reads it: the config section never collects the file, and no package
+//! is reported as having changed files for it, on one host or in a
+//! fleet.
 
 use super::admit;
 use inspectah_core::traits::executor::Executor;
+use inspectah_core::types::rpm::{RpmVaEntry, rpm_va_content_changed};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// The only file the exception applies to.
-pub(super) const RHSM_CONF: &str = "/etc/rhsm/rhsm.conf";
+const RHSM_CONF: &str = "/etc/rhsm/rhsm.conf";
 
 /// The only key the exception applies to.
 const PROXY_PORT_KEY: &str = "proxy_port";
@@ -48,13 +55,44 @@ const SHA256_HEX_LEN: usize = 64;
 /// Largest `rhsm.conf` read; the packaged file is a few KiB.
 const MAX_READ: usize = 1024 * 1024;
 
+/// The `rpm -Va` flags the rewrite can set, by position: size (`S`),
+/// digest (`5`) and mtime (`T`). Any other flag (mode, owner, group,
+/// link, device, capabilities, or `?` for a test rpm could not run) is a
+/// change the rewrite does not explain.
+const REWRITE_FLAGS: &[(usize, u8)] = &[(0, b'S'), (2, b'5'), (7, b'T')];
+
+/// What `rpm -Va` prints for a flag whose test passed.
+const FLAG_UNCHANGED: u8 = b'.';
+
+/// Removes the `rhsm.conf` row from `entries` when the file's only
+/// difference from the package is registration's `proxy_port` rewrite.
+/// The row is kept when rpm reports any flag but size, digest and mtime,
+/// or when [`is_registration_rewrite_only`] does not prove the rewrite.
+pub(crate) fn drop_registration_rewrite(exec: &dyn Executor, entries: &mut Vec<RpmVaEntry>) {
+    entries.retain(|entry| {
+        !(entry.path == RHSM_CONF
+            && changes_only_content_and_mtime(&entry.flags)
+            && is_registration_rewrite_only(exec, &entry.path))
+    });
+}
+
+/// Whether `flags` report a content change and nothing but size, digest
+/// and mtime. False for a `missing` row.
+fn changes_only_content_and_mtime(flags: &str) -> bool {
+    rpm_va_content_changed(flags)
+        && flags
+            .bytes()
+            .enumerate()
+            .all(|(i, flag)| flag == FLAG_UNCHANGED || REWRITE_FLAGS.contains(&(i, flag)))
+}
+
 /// Whether `path` is `rhsm.conf` and its only difference from the
 /// packaged file is `proxy_port` going from empty to `-1`.
 ///
 /// False for any other path, a file config collection would not open, an
 /// unreadable file, a failed rpm query, or any other difference from the
 /// packaged content.
-pub(super) fn is_registration_rewrite_only(exec: &dyn Executor, path: &str) -> bool {
+fn is_registration_rewrite_only(exec: &dyn Executor, path: &str) -> bool {
     if path != RHSM_CONF {
         return false;
     }
@@ -254,9 +292,38 @@ baseurl = https://cdn.example.test
         assert!(!is_registration_rewrite_only(&exec, RHSM_CONF));
     }
 
+    /// The rewrite's row is dropped only when rpm reports nothing but
+    /// size, digest and mtime; any other flag keeps it, and so does a
+    /// row for another file.
+    #[test]
+    fn only_a_content_and_mtime_row_is_dropped() {
+        let content = PACKAGED.replace("proxy_port =\n", "proxy_port =-1\n");
+        let cases: &[(&str, &str, &str, bool)] = &[
+            ("size, digest, mtime", RHSM_CONF, "S.5....T.", true),
+            ("digest only", RHSM_CONF, "..5......", true),
+            ("owner changed too", RHSM_CONF, "S.5..U.T.", false),
+            ("mode changed too", RHSM_CONF, "SM5....T.", false),
+            ("group changed too", RHSM_CONF, "S.5...GT.", false),
+            ("a test rpm could not run", RHSM_CONF, "S.?....T.", false),
+            ("mtime only", RHSM_CONF, ".......T.", false),
+            ("missing", RHSM_CONF, "missing", false),
+            ("another file", "/etc/rhsm/other.conf", "S.5....T.", false),
+        ];
+        for (name, path, flags, dropped) in cases {
+            let exec = exec_with(path, &content);
+            let mut entries = vec![RpmVaEntry {
+                path: (*path).into(),
+                flags: (*flags).into(),
+                package: Some("subscription-manager".into()),
+            }];
+            drop_registration_rewrite(&exec, &mut entries);
+            assert_eq!(entries.is_empty(), *dropped, "{name}");
+        }
+    }
+
     /// An rhsm.conf that is a link config collection refuses to open is
-    /// never read, so it stays modified and the config section warns
-    /// about the link as it does for any other.
+    /// never read, so its row stays and the config section warns about
+    /// the link as it does for any other.
     #[test]
     fn a_refused_link_is_never_read() {
         const OUTSIDE: &str = "/opt/rhsm/rhsm.conf";
@@ -272,7 +339,13 @@ baseurl = https://cdn.example.test
                     ..Default::default()
                 },
             );
-        assert!(!is_registration_rewrite_only(&exec, RHSM_CONF));
+        let mut entries = vec![RpmVaEntry {
+            path: RHSM_CONF.into(),
+            flags: "S.5....T.".into(),
+            package: Some("subscription-manager".into()),
+        }];
+        drop_registration_rewrite(&exec, &mut entries);
+        assert_eq!(entries.len(), 1, "the row stays");
         assert!(!exec.was_read(RHSM_CONF), "the link is not read");
         assert!(!exec.was_read(OUTSIDE), "its target is not read");
     }

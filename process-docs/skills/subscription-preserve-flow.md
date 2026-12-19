@@ -106,13 +106,24 @@ RHEL 9.8 and 10.2, installer registration, 2026-12-19; the bootc base
 images show only `T`). An empty `proxy_port` and `-1` count as the same
 value (Mark Russell, 2026-12-19).
 
-`config/rhsm_proxy_port.rs` drops the row only when that rewrite is the
-file's sole difference. The scan holds no packaged copy, so it puts the
-packaged line back in place of each `proxy_port = -1` line and compares
-the SHA-256 with `%{FILEDIGESTS}` from `rpm -qf`. A file with any other
-change fails the digest and stays modified, `-1` line and all. Keep it
-scoped to this key in this file: moving the whole file to machine state
-would hide a real proxy or Satellite setting.
+`config/rhsm_proxy_port.rs` drops the file's `rpm -Va` row only when
+that rewrite is its sole difference. The scan holds no packaged copy, so
+it puts the packaged line back in place of each `proxy_port = -1` line
+and compares the SHA-256 with `%{FILEDIGESTS}` from `rpm -qf`. A file
+with any other change fails the digest and stays modified, `-1` line and
+all. Keep it scoped to this key in this file: moving the whole file to
+machine state would hide a real proxy or Satellite setting.
+
+The rpm inspector applies it (`drop_registration_rewrite`, called in
+`rpm/mod.rs` right after `parse_rpm_va`), so the row leaves `rpm.rpm_va`
+itself, not just the config section. Every consumer reads `rpm_va`: the
+config section's modified-file branch, `names_with_changed_files` in
+`render/not_carried.rs` (the Containerfile's "has changed files", refine's
+`changed_files`) and the fleet merge. Dropping only the config row left
+the package listed as having changed files. The row is dropped only when
+its flags are size, digest and mtime alone (`S`, `5`, `T`); with any other
+flag set (mode, owner, group, link, device, capabilities, `?`) the row
+stays, and the config row with it.
 
 - The file is read only after `admit::may_read_to_decide`, the admission
   config collection uses: an `rhsm.conf` linked out of `/etc` or to
@@ -123,4 +134,7 @@ would hide a real proxy or Satellite setting.
 - A package with a non-SHA-256 digest never matches, so the file stays
   modified.
 - Mocks that put `rhsm.conf` in `rpm -Va` must answer the `rpm -qf` digest
-  query, or the row is kept (the mock's unmatched command fails).
+  query, or the row is kept (the mock's unmatched command fails). The
+  host and fleet regressions in `pipeline/tests/not_carried_aggregate_test.rs`
+  collect through the rpm and config inspectors, so they check both
+  records together.
