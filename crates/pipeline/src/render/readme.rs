@@ -212,9 +212,11 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
         lines.push(String::new());
         lines.push("```bash".into());
         lines.push("podman build \\".into());
-        lines.push("  -v ./subscription/entitlement:/run/secrets/etc-pki-entitlement:z \\".into());
-        lines.push("  -v ./subscription/rhsm:/run/secrets/rhsm:z \\".into());
-        lines.push("  -v ./subscription/redhat.repo:/run/secrets/redhat.repo:z \\".into());
+        lines.push(
+            "  -v \"$(pwd)/subscription/entitlement:/run/secrets/etc-pki-entitlement:z\" \\".into(),
+        );
+        lines.push("  -v \"$(pwd)/subscription/rhsm:/run/secrets/rhsm:z\" \\".into());
+        lines.push("  -v \"$(pwd)/subscription/redhat.repo:/run/secrets/redhat.repo:z\" \\".into());
         lines.push("  -t my-bootc-image -f Containerfile .".into());
         lines.push("```".into());
         lines.push(String::new());
@@ -534,7 +536,9 @@ mod tests {
             "must reference inspectah build helper"
         );
         assert!(
-            md.contains("-v ./subscription/entitlement:/run/secrets/etc-pki-entitlement:z"),
+            md.contains(
+                r#"-v "$(pwd)/subscription/entitlement:/run/secrets/etc-pki-entitlement:z""#
+            ),
             "must include subscription mount instructions"
         );
     }

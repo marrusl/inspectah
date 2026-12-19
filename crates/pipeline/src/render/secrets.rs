@@ -529,9 +529,11 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         lines.push(String::new());
         lines.push("```bash".into());
         lines.push("podman build \\".into());
-        lines.push("  -v ./subscription/entitlement:/run/secrets/etc-pki-entitlement:z \\".into());
-        lines.push("  -v ./subscription/rhsm:/run/secrets/rhsm:z \\".into());
-        lines.push("  -v ./subscription/redhat.repo:/run/secrets/redhat.repo:z \\".into());
+        lines.push(
+            "  -v \"$(pwd)/subscription/entitlement:/run/secrets/etc-pki-entitlement:z\" \\".into(),
+        );
+        lines.push("  -v \"$(pwd)/subscription/rhsm:/run/secrets/rhsm:z\" \\".into());
+        lines.push("  -v \"$(pwd)/subscription/redhat.repo:/run/secrets/redhat.repo:z\" \\".into());
         lines.push("  -f Containerfile .".into());
         lines.push("```".into());
         lines.push(String::new());
@@ -748,6 +750,11 @@ mod tests {
             md.contains("inspectah build"),
             "must reference inspectah build helper"
         );
+        assert!(
+            md.contains(r#"-v "$(pwd)/subscription/rhsm:/run/secrets/rhsm:z""#),
+            "mount sources must be absolute: {md}"
+        );
+        assert!(!md.contains("-v ./"), "{md}");
     }
 
     fn finding(path: &str, source: &str, kind: RedactionKind) -> RedactionFinding {

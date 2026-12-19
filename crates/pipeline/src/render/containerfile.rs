@@ -196,10 +196,13 @@ fn containerfile_lines(
         lines.push("# Build with:".into());
         lines.push("#   podman build \\".into());
         lines.push(
-            "#     -v ./subscription/entitlement:/run/secrets/etc-pki-entitlement:z \\".into(),
+            "#     -v \"$(pwd)/subscription/entitlement:/run/secrets/etc-pki-entitlement:z\" \\"
+                .into(),
         );
-        lines.push("#     -v ./subscription/rhsm:/run/secrets/rhsm:z \\".into());
-        lines.push("#     -v ./subscription/redhat.repo:/run/secrets/redhat.repo:z \\".into());
+        lines.push("#     -v \"$(pwd)/subscription/rhsm:/run/secrets/rhsm:z\" \\".into());
+        lines.push(
+            "#     -v \"$(pwd)/subscription/redhat.repo:/run/secrets/redhat.repo:z\" \\".into(),
+        );
         lines.push("#     -f Containerfile .".into());
         lines.push("#".into());
         lines.push("# Or use: inspectah build <tarball> -t <name:tag>".into());
@@ -3373,6 +3376,24 @@ mod tests {
     use inspectah_core::types::completeness::{Completeness, InspectorId};
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
     use inspectah_core::types::{Disposition, ReportAdvisory};
+
+    /// `podman build` refuses a relative `-v` source ("invalid host path,
+    /// must be an absolute path"), so the header's command names each
+    /// subscription path from `$(pwd)`.
+    #[test]
+    fn subscription_header_mounts_absolute_paths() {
+        let mut snap = InspectionSnapshot::new();
+        snap.preserved_subscription = true;
+        let output = render_containerfile(&snap, None, None);
+        for mount in [
+            r#"-v "$(pwd)/subscription/entitlement:/run/secrets/etc-pki-entitlement:z""#,
+            r#"-v "$(pwd)/subscription/rhsm:/run/secrets/rhsm:z""#,
+            r#"-v "$(pwd)/subscription/redhat.repo:/run/secrets/redhat.repo:z""#,
+        ] {
+            assert!(output.contains(mount), "{mount} missing:\n{output}");
+        }
+        assert!(!output.contains("-v ./"), "{output}");
+    }
 
     fn snapshot_with_packages(names: &[&str]) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
