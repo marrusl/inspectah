@@ -506,11 +506,13 @@ curl -s -X POST localhost:8642/api/op -H 'content-type: application/json' \
 curl -f -X POST localhost:8642/api/tarball -H 'content-type: application/json' -H 'x-ack-sensitive: true' -d '{"generation":N}' -o export.tar.gz
 ```
 
-A session that kept credentials (a kept SSH key or password hash) is
-sensitive: without the `x-ack-sensitive: true` header the export answers
-`428` with a JSON error, and `curl -s ... -o` would save that error as the
-tarball. `-f` makes curl fail on the HTTP error instead. Drop the header
-for a session with nothing kept.
+Always send `x-ack-sensitive: true` on an export in this procedure. The
+server asks for it whenever the session holds anything sensitive: a
+snapshot marked sensitive (kept password hashes or SSH keys), an included
+unmanaged file whose payload is sensitive, or a password set in refine.
+Without the header the export answers `428` with a JSON error, and
+`curl -s ... -o` would save that error as the tarball. `-f` makes curl fail
+on the HTTP error instead.
 
 `TimelineEntry` is internally tagged on `kind`; `RefinementOp` uses
 `tag = "op", content = "target"`; `ItemId` uses `tag = "kind", content = "key"`.
