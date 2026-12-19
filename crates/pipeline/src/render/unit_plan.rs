@@ -2072,18 +2072,22 @@ enum StagedRename<'s> {
     /// staged unchanged under its own name and advised as it was before
     /// the export renamed any.
     Kept(&'s KeptWhy),
+    /// The stager withheld the renamed file at the new name (a conflict
+    /// there), so nothing is written for the unit and nothing is enabled:
+    /// it is advised as it was before the export renamed any.
+    Withheld(&'s MountRename),
 }
 
 /// The rename of `unit`'s file at `/etc/systemd/system/<unit>`, when the
-/// stager decided one. A rename whose file the stager then withheld at the
-/// new name (a conflict there) is none: nothing is written for it.
+/// stager decided one. Only a renamed file among the stager's final writes
+/// is [`StagedRename::Made`], so only that one is enabled.
 fn staged_rename<'s>(unit: &UnitName, staged: &'s StagedWrites<'_>) -> Option<StagedRename<'s>> {
     let dest = Destination::new(&etc_unit_path(unit)).ok()?;
     match staged.mount_renames.get(&dest)? {
-        MountDecision::Renamed(rename) => staged
-            .writes
-            .contains_key(&rename.destination)
-            .then_some(StagedRename::Made(rename)),
+        MountDecision::Renamed(rename) if staged.writes.contains_key(&rename.destination) => {
+            Some(StagedRename::Made(rename))
+        }
+        MountDecision::Renamed(rename) => Some(StagedRename::Withheld(rename)),
         MountDecision::NameTaken(rename) => Some(StagedRename::NameTaken(rename)),
         MountDecision::Kept(why) => Some(StagedRename::Kept(why)),
     }
@@ -2101,7 +2105,10 @@ fn renamed_enable(finding: &MountUnitFinding, staged: &StagedWrites<'_>) -> Opti
     }
     match staged_rename(finding.unit.name().as_unit_name(), staged)? {
         StagedRename::Made(rename) if !rename.assigns_also => Some(rename.unit.clone()),
-        StagedRename::Made(_) | StagedRename::NameTaken(_) | StagedRename::Kept(_) => None,
+        StagedRename::Made(_)
+        | StagedRename::NameTaken(_)
+        | StagedRename::Kept(_)
+        | StagedRename::Withheld(_) => None,
     }
 }
 
@@ -2122,6 +2129,28 @@ fn kept_line(why: &KeptWhy) -> String {
         ),
     };
     format!("#   The export does not rename it: {reason}.")
+}
+
+/// The line saying why a [`StagedRename::Withheld`] unit is not carried,
+/// after the line saying it must be renamed: the conflict the stager
+/// withheld its renamed file for.
+fn withheld_line(rename: &MountRename, staged: &StagedWrites<'_>) -> String {
+    let unit = rename.unit.as_str();
+    let other = staged.withheld.iter().find_map(|(dest, _, why)| match why {
+        WithheldWhy::Conflict { other } if *dest == rename.destination => Some(other),
+        _ => None,
+    });
+    let reason = match other {
+        Some(other) if *other == rename.destination => {
+            format!("the included copies of its renamed file, {unit}, differ")
+        }
+        Some(other) => format!(
+            "its renamed file, {unit}, conflicts with {}",
+            other.as_str()
+        ),
+        None => format!("its renamed file, {unit}, is withheld"),
+    };
+    format!("#   The export does not carry it: {reason}.")
 }
 
 /// The layout line of a renamed unit (`made`), or of one whose new name is
@@ -2193,7 +2222,9 @@ fn normal_mount_point(mount_point: &str) -> String {
 ///   automount its matching mount unit too), unless the stager renamed
 ///   the unit's file or found its new name taken; after it, for a file the
 ///   stager kept under its own name ([`StagedRename::Kept`]), the line
-///   saying why ([`kept_line`]); under one of
+///   saying why ([`kept_line`]), and for a renamed file the stager withheld
+///   ([`StagedRename::Withheld`]), the conflict ([`withheld_line`]); under
+///   one of
 ///   [`BASE_IMAGE_DIRECTORIES`]. Each is matched against the mount point in
 ///   normal form ([`normal_mount_point`]), and a line that shows the path
 ///   shows that form. A masked unit does not mount, so the layout of its
@@ -2243,9 +2274,8 @@ pub fn mount_advisory_lines(
             }
         }
         Some(StagedRename::Made(_)) => MOUNT_RENAMED_NOT_ENABLED.to_owned(),
-        Some(StagedRename::NameTaken(_) | StagedRename::Kept(_)) | None => {
-            MOUNT_ADVISORY_FACT.to_owned()
-        }
+        Some(StagedRename::NameTaken(_) | StagedRename::Kept(_) | StagedRename::Withheld(_))
+        | None => MOUNT_ADVISORY_FACT.to_owned(),
     };
     let mut lines = vec![format!(
         "# Advisory: {} is {state_text} on the source host. {second}",
@@ -2304,8 +2334,10 @@ pub fn mount_advisory_lines(
                      Where=/var/srv)."
                 )
             });
-            if let Some(StagedRename::Kept(why)) = &rename {
-                lines.push(kept_line(why));
+            match &rename {
+                Some(StagedRename::Kept(why)) => lines.push(kept_line(why)),
+                Some(StagedRename::Withheld(r)) => lines.push(withheld_line(r, staged)),
+                Some(StagedRename::Made(_) | StagedRename::NameTaken(_)) | None => {}
             }
             renamed = true;
         }
@@ -2324,7 +2356,7 @@ pub fn mount_advisory_lines(
     let decided = match &rename {
         Some(StagedRename::Made(r)) => Some((*r, true)),
         Some(StagedRename::NameTaken(r)) => Some((*r, false)),
-        Some(StagedRename::Kept(_)) | None => None,
+        Some(StagedRename::Kept(_) | StagedRename::Withheld(_)) | None => None,
     };
     if let Some((r, made)) = decided {
         lines.push(rename_line(r, made));

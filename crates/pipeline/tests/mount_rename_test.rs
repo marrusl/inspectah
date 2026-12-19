@@ -445,8 +445,8 @@ fn enables_any(export: &Export) -> bool {
 
 /// Two included copies of `srv.mount` that differ only in `What=` each
 /// keep their own rewritten bytes, so the stager's conflict rule withholds
-/// both at the new name, whichever copy comes first, and nothing is
-/// enabled.
+/// both at the new name, whichever copy comes first, nothing is enabled,
+/// and the advisory says why.
 #[test]
 fn differing_copies_of_a_renamed_unit_are_withheld_in_either_order() {
     let host = HostUnit {
@@ -476,6 +476,15 @@ fn differing_copies_of_a_renamed_unit_are_withheld_in_either_order() {
             "staged unit files"
         );
         assert!(!enables_any(&export), "{:#?}", export.unit_state);
+        assert!(
+            export.unit_state.contains(
+                &"#   The export does not carry it: the included copies of its renamed file, \
+                  var-srv.mount, differ."
+                    .to_owned()
+            ),
+            "{:#?}",
+            export.unit_state
+        );
     }
 }
 
@@ -602,6 +611,46 @@ fn an_automount_and_its_mount_unit_are_renamed_together_or_not_at_all() {
         assert_eq!(export.units, expected, "{case}: staged unit files");
         assert_eq!(export.unit_state, unit_state, "{case}: unit state section");
     }
+}
+
+/// A renamed file the stager withholds is not enabled: an included file
+/// under `/etc/systemd/system/var-srv.mount/` needs the new name as a
+/// directory, so the ancestor-conflict rule withholds both. The advisory
+/// falls back to the advice to rename and says why.
+#[test]
+fn a_renamed_unit_the_stager_withholds_is_not_enabled() {
+    let mut snap = snapshot(&[HostUnit {
+        name: "srv.mount",
+        mount_point: "/srv",
+        state: Some(UnitState::Enabled),
+    }]);
+    snap.config
+        .as_mut()
+        .expect("a config section")
+        .files
+        .push(ConfigFileEntry {
+            path: format!("{UNIT_DIR}/var-srv.mount/keep.conf"),
+            category: ConfigCategory::Other,
+            content: "keep\n".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        });
+    let export = export(&snap);
+    assert_eq!(
+        staged_names(&export),
+        Vec::<&str>::new(),
+        "staged unit files"
+    );
+    assert_eq!(
+        export.unit_state,
+        vec![
+            renamed_fact("srv.mount", "enabled", UNCHANGED_FACT),
+            MUST_BE_RENAMED.into(),
+            "#   The export does not carry it: its renamed file, var-srv.mount, conflicts with \
+             /etc/systemd/system/var-srv.mount/keep.conf."
+                .to_owned(),
+        ]
+    );
 }
 
 /// A renamed unit whose `[Install]` assigns `Also=` is renamed and not
