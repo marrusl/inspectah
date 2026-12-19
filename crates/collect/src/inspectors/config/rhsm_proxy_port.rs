@@ -1,0 +1,256 @@
+//! The one registration rewrite of `/etc/rhsm/rhsm.conf` that is not an
+//! operator change.
+//!
+//! Registering a RHEL host rewrites the packaged `proxy_port =` line in
+//! `rhsm.conf` to `proxy_port =-1`, which subscription-manager reads as
+//! "no proxy port", the same as the empty value. `rpm -Va` then reports
+//! the file's content changed (`S.5....T.`) on every registered host,
+//! although no one configured anything. An empty `proxy_port` and
+//! `proxy_port = -1` count as the same value (Mark Russell, 2026-12-19).
+//!
+//! The scan does not hold the packaged file, but the rpm database holds
+//! its digest. [`is_registration_rewrite_only`] puts the packaged line
+//! back in place of every `proxy_port = -1` line and compares the
+//! result's digest with the packaged one. Only an exact match counts, so
+//! a file with any other change (a real proxy, a Satellite hostname, a
+//! changed `baseurl`) stays modified, `-1` line and all.
+
+use inspectah_core::traits::executor::Executor;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+/// The only file the exception applies to.
+pub(super) const RHSM_CONF: &str = "/etc/rhsm/rhsm.conf";
+
+/// The only key the exception applies to.
+const PROXY_PORT_KEY: &str = "proxy_port";
+
+/// The value registration writes for "no proxy port".
+const NO_PROXY_PORT: &str = "-1";
+
+/// Spellings of the packaged line to try in place of the registration
+/// line. The packaged file ships `proxy_port =`; the others cover a
+/// package build that spaces it differently. A spelling that is not the
+/// packaged one cannot match its digest, so trying more is safe.
+const PACKAGED_LINE_SPELLINGS: &[&str] = &["proxy_port =", "proxy_port=", "proxy_port = "];
+
+/// `rpm --queryformat` template: each file of the owning package as its
+/// path, a tab and its hex digest. The argv is passed unshelled, so the
+/// `\t` and `\n` are escapes `rpm` expands.
+const FILE_DIGESTS_QUERY_FORMAT: &str = "[%{FILENAMES}\\t%{FILEDIGESTS}\\n]";
+
+/// Hex length of a SHA-256 digest, the algorithm RHEL packages use. A
+/// package with another digest algorithm never matches, and its file
+/// stays modified.
+const SHA256_HEX_LEN: usize = 64;
+
+/// Largest `rhsm.conf` read; the packaged file is a few KiB.
+const MAX_READ: usize = 1024 * 1024;
+
+/// Whether `path` is `rhsm.conf` and its only difference from the
+/// packaged file is `proxy_port` going from empty to `-1`.
+///
+/// False for any other path, an unreadable file, a failed rpm query, or
+/// any other difference from the packaged content.
+pub(super) fn is_registration_rewrite_only(exec: &dyn Executor, path: &str) -> bool {
+    if path != RHSM_CONF {
+        return false;
+    }
+    let Ok(content) = exec.read_file_bytes(Path::new(path), MAX_READ) else {
+        return false;
+    };
+    let Ok(content) = std::str::from_utf8(&content) else {
+        return false;
+    };
+    let result = exec.run(
+        "rpm",
+        &["-qf", "--queryformat", FILE_DIGESTS_QUERY_FORMAT, path],
+    );
+    if !result.success() {
+        return false;
+    }
+    let digests = packaged_digests(&result.stdout, path);
+    matches_packaged_digest(content, &digests)
+}
+
+/// The digests the query output records for `path`, one per owning
+/// package.
+fn packaged_digests<'a>(stdout: &'a str, path: &str) -> Vec<&'a str> {
+    stdout
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(file, _)| *file == path)
+        .map(|(_, digest)| digest)
+        .collect()
+}
+
+/// Whether `content` with its registration lines put back as the
+/// packaged line hashes to one of `digests`. False when the content has
+/// no registration line, since rpm then reported some other change.
+fn matches_packaged_digest(content: &str, digests: &[&str]) -> bool {
+    if !content.lines().any(is_registration_line) {
+        return false;
+    }
+    PACKAGED_LINE_SPELLINGS.iter().any(|spelling| {
+        let restored = restore_packaged_line(content, spelling);
+        let actual = hex_sha256(restored.as_bytes());
+        digests
+            .iter()
+            .any(|d| d.len() == SHA256_HEX_LEN && d.eq_ignore_ascii_case(&actual))
+    })
+}
+
+/// A `proxy_port = -1` line, any spacing around `=` and after the value.
+/// A line with leading whitespace is a continuation of the previous
+/// value in the INI syntax subscription-manager reads, so it never
+/// matches.
+fn is_registration_line(line: &str) -> bool {
+    line.strip_prefix(PROXY_PORT_KEY)
+        .and_then(|rest| rest.trim_start().strip_prefix('='))
+        .is_some_and(|value| value.trim() == NO_PROXY_PORT)
+}
+
+/// `content` with every registration line replaced by `packaged`,
+/// keeping each line's own ending.
+fn restore_packaged_line(content: &str, packaged: &str) -> String {
+    let mut restored = String::with_capacity(content.len());
+    for line in content.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        if is_registration_line(body) {
+            restored.push_str(packaged);
+            restored.push_str(&line[body.len()..]);
+        } else {
+            restored.push_str(line);
+        }
+    }
+    restored
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::mock::MockExecutor;
+    use inspectah_core::traits::executor::ExecResult;
+
+    /// A made-up packaged file; the real one is longer but the same kind.
+    const PACKAGED: &str = "\
+# Red Hat Subscription Manager Configuration File:
+
+[server]
+hostname = subscription.example.test
+prefix = /subscription
+port = 443
+proxy_hostname =
+proxy_port =
+
+[rhsm]
+baseurl = https://cdn.example.test
+";
+
+    fn query_key(path: &str) -> String {
+        format!("rpm -qf --queryformat {FILE_DIGESTS_QUERY_FORMAT} {path}")
+    }
+
+    fn query_output(path: &str) -> String {
+        format!(
+            "/etc/rhsm\t\n{path}\t{}\n/etc/rhsm/logging.conf\t{}\n",
+            hex_sha256(PACKAGED.as_bytes()),
+            hex_sha256(b"other\n"),
+        )
+    }
+
+    fn exec_with(path: &str, content: &str) -> MockExecutor {
+        MockExecutor::new().with_file(path, content).with_command(
+            &query_key(path),
+            ExecResult {
+                stdout: query_output(path),
+                exit_code: 0,
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn only_the_proxy_port_rewrite_reads_as_packaged() {
+        let cases: &[(&str, &str, &str, bool)] = &[
+            (
+                "registration rewrite, no space",
+                RHSM_CONF,
+                "proxy_port =-1",
+                true,
+            ),
+            ("spaces both sides", RHSM_CONF, "proxy_port = -1", true),
+            ("no spaces", RHSM_CONF, "proxy_port=-1", true),
+            ("trailing space", RHSM_CONF, "proxy_port = -1 ", true),
+            ("real port", RHSM_CONF, "proxy_port = 3128", false),
+            ("leading whitespace", RHSM_CONF, "  proxy_port = -1", false),
+            ("other key", RHSM_CONF, "proxy_portal = -1", false),
+            (
+                "same change in another file",
+                "/etc/rhsm/other.conf",
+                "proxy_port =-1",
+                false,
+            ),
+        ];
+        for (name, path, line, expected) in cases {
+            let content = PACKAGED.replace("proxy_port =\n", &format!("{line}\n"));
+            let exec = exec_with(path, &content);
+            assert_eq!(
+                is_registration_rewrite_only(&exec, path),
+                *expected,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_change_keeps_the_file_modified() {
+        let cases: &[(&str, &str)] = &[
+            ("proxy host", "proxy_hostname =\n"),
+            ("baseurl", "baseurl = https://cdn.example.test\n"),
+            ("hostname", "hostname = subscription.example.test\n"),
+        ];
+        let replacements = [
+            "proxy_hostname = proxy.example.test\n",
+            "baseurl = https://mirror.example.test\n",
+            "hostname = satellite.example.test\n",
+        ];
+        for ((name, from), to) in cases.iter().zip(replacements) {
+            let content = PACKAGED
+                .replace("proxy_port =\n", "proxy_port =-1\n")
+                .replace(from, to);
+            let exec = exec_with(RHSM_CONF, &content);
+            assert!(!is_registration_rewrite_only(&exec, RHSM_CONF), "{name}");
+        }
+    }
+
+    #[test]
+    fn packaged_content_without_the_rewrite_is_not_matched() {
+        // rpm flagged the file for a reason this check cannot see, such
+        // as a stale digest; with no registration line it is left alone.
+        let exec = exec_with(RHSM_CONF, PACKAGED);
+        assert!(!is_registration_rewrite_only(&exec, RHSM_CONF));
+    }
+
+    #[test]
+    fn failed_query_keeps_the_file_modified() {
+        let content = PACKAGED.replace("proxy_port =\n", "proxy_port =-1\n");
+        let exec = MockExecutor::new().with_file(RHSM_CONF, &content);
+        assert!(!is_registration_rewrite_only(&exec, RHSM_CONF));
+    }
+
+    #[test]
+    fn crlf_line_endings_are_kept() {
+        let packaged = "[server]\r\nproxy_port =\r\n";
+        let scanned = "[server]\r\nproxy_port =-1\r\n";
+        let digest = hex_sha256(packaged.as_bytes());
+        assert!(matches_packaged_digest(scanned, &[digest.as_str()]));
+    }
+}

@@ -95,3 +95,28 @@ because *any* expired cert breaks the builds that need that content set.
   function in scan.rs uses `time::format_description` and
   `time::OffsetDateTime::now_utc()`. The CLI crate has `time` in its
   Cargo.toml with the `formatting` feature.
+
+## rhsm.conf in the config section
+
+The config inspector sees `rhsm.conf` separately from the subscription
+inspector, through `rpm -Va`. Registration rewrites the packaged
+`proxy_port =` line to `proxy_port =-1`, so every registered RHEL host
+reports the file `S.5....T.` though no one configured it (measured on
+RHEL 9.8 and 10.2, installer registration, 2026-12-19; the bootc base
+images show only `T`). An empty `proxy_port` and `-1` count as the same
+value (Mark Russell, 2026-12-19).
+
+`config/rhsm_proxy_port.rs` drops the row only when that rewrite is the
+file's sole difference. The scan holds no packaged copy, so it puts the
+packaged line back in place of each `proxy_port = -1` line and compares
+the SHA-256 with `%{FILEDIGESTS}` from `rpm -qf`. A file with any other
+change fails the digest and stays modified, `-1` line and all. Keep it
+scoped to this key in this file: moving the whole file to machine state
+would hide a real proxy or Satellite setting.
+
+- A line with leading whitespace never matches: in the INI syntax
+  subscription-manager reads, it continues the previous value.
+- A package with a non-SHA-256 digest never matches, so the file stays
+  modified.
+- Mocks that put `rhsm.conf` in `rpm -Va` must answer the `rpm -qf` digest
+  query, or the row is kept (the mock's unmatched command fails).

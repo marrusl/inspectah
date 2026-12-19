@@ -5,6 +5,7 @@ mod audit_rules;
 pub mod classify;
 mod collector;
 pub(crate) mod ghost;
+mod rhsm_proxy_port;
 pub mod rpmva;
 pub mod walk;
 
@@ -176,6 +177,12 @@ impl Inspector for ConfigInspector {
             // Decided before any read: a row rpm reported only for its
             // metadata is never opened.
             if kind == ConfigFileKind::RpmOwnedDefault {
+                continue;
+            }
+            // Registration's `proxy_port =-1` in rhsm.conf is not an
+            // operator change when it is the file's only difference from
+            // the package (Mark Russell, 2026-12-19).
+            if rhsm_proxy_port::is_registration_rewrite_only(exec, path) {
                 continue;
             }
 
@@ -2296,6 +2303,74 @@ mod tests {
             }
         } else {
             panic!("expected Config section");
+        }
+    }
+
+    /// An rhsm.conf whose only difference from the package is
+    /// registration's `proxy_port =-1` is not collected; any other
+    /// difference keeps it, as before.
+    #[test]
+    fn test_rhsm_conf_registration_rewrite_is_not_collected() {
+        use sha2::{Digest, Sha256};
+        const RHSM: &str = "/etc/rhsm/rhsm.conf";
+        let packaged = "[server]\nhostname = subscription.example.test\nproxy_port =\n";
+        let digest: String = Sha256::digest(packaged.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let cases: &[(&str, &str, bool)] = &[
+            (
+                "rewrite only",
+                "[server]\nhostname = subscription.example.test\nproxy_port =-1\n",
+                false,
+            ),
+            (
+                "rewrite and a Satellite hostname",
+                "[server]\nhostname = satellite.example.test\nproxy_port =-1\n",
+                true,
+            ),
+        ];
+        for (name, content, collected) in cases {
+            let exec = with_ghost_query(MockExecutor::new(), "")
+                .with_dir("/etc", vec![])
+                .with_file(RHSM, content)
+                .with_command(
+                    &format!("rpm -qf --queryformat [%{{FILENAMES}}\\t%{{FILEDIGESTS}}\\n] {RHSM}"),
+                    ExecResult {
+                        stdout: format!("{RHSM}\t{digest}\n"),
+                        exit_code: 0,
+                        ..Default::default()
+                    },
+                );
+            let rpm_state = rpm_state_with_va_and_owned(
+                vec![RpmVaEntry {
+                    path: RHSM.into(),
+                    flags: "S.5....T.".into(),
+                    package: Some("subscription-manager".into()),
+                }],
+                vec![RHSM],
+                vec![],
+            );
+            let source = test_source_system();
+            let ctx = InspectionContext {
+                source_system: &source,
+                executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+                rpm_state: Some(&rpm_state),
+                baseline_data: &inspectah_core::test_support::test_base(),
+                accounts: &inspectah_core::accounts::HostAccounts::empty(),
+                ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            };
+            let output = ConfigInspector::new()
+                .inspect(&ctx, &NullProgress)
+                .expect("should succeed");
+            let SectionData::Config(section) = output.section else {
+                panic!("expected Config section");
+            };
+            assert_eq!(
+                section.files.iter().any(|f| f.path == RHSM),
+                *collected,
+                "{name}"
+            );
         }
     }
 

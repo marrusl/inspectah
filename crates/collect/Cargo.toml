@@ -23,6 +23,9 @@ bzip2 = "0.6"
 # Reads the base image's bootc kargs.d files. Already in the workspace's
 # build through the CLI and pipeline crates.
 toml = "0.8"
+# Hashes rhsm.conf to compare it with the digest the rpm database
+# records for the packaged file. Already in core and pipeline.
+sha2 = "0.10"
 
 [dev-dependencies]
 # A test snapshot's default base and target (`InspectionSnapshot`'s
