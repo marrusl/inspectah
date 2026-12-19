@@ -401,7 +401,7 @@ Same conditions as scan:
 
 | File / Directory | Condition |
 |------------------|-----------|
-| `subscription/` | The scan was taken with `--preserve subscription` (Mark Russell, 2026-12-19). It holds the same files as the scan tarball's `subscription/`. The Export dialog asks you to acknowledge sensitive data, and `secrets-review.md` names the entitlement key the directory and `inspection-snapshot.json` hold. |
+| `subscription/` | The scan was taken with `--preserve subscription`. It holds the same files as the scan tarball's `subscription/`. The Export dialog asks you to acknowledge sensitive data, and `secrets-review.md` names the entitlement key the directory and `inspection-snapshot.json` hold. |
 | `config/` | Included config files exist in projected snapshot. |
 | `env-files/` | Included env files exist. |
 | `quadlet/` | Included quadlet units exist. |
