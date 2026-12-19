@@ -12,6 +12,10 @@
   },
   "config_files": [],
   "containerfile_preview": "FROM registry.redhat.io/rhel10/rhel-bootc:latest\n# Checked against RHEL 10.2 (digest sha256:000000000000). latest moves to each\n# new RHEL 10 minor release. verify-base.sh, after the packages, stops the\n# build if the base no longer has what this file relies on, and notes a\n# different release.\n\n# === Base Image Check ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Systemd Unit State ===\nRUN systemctl set-default -- multi-user.target\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "credentials_in_image": {
+    "hashes": false,
+    "keys": false
+  },
   "declined_generated": [],
   "default_target": {
     "advisories": [],
@@ -28,6 +32,7 @@
   "generated_timers": [],
   "generation": 0,
   "has_unmanaged_scan": false,
+  "image_users_without_login": [],
   "kernel_arguments": [],
   "local_user_delivery": "provisioning",
   "machine_state": [],
@@ -39,7 +44,6 @@
   "not_carried_packages": [],
   "package_groups": [],
   "packages": [],
-  "preserved_hash_in_image": false,
   "quadlets": [],
   "repo_groups": [],
   "repo_owned": [],

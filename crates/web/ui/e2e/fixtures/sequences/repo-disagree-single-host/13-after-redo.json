@@ -12,11 +12,16 @@
   },
   "config_files": [],
   "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:latest\n# Checked against RHEL 9.4 (digest sha256:test). latest moves to each new RHEL\n# 9 minor release. verify-base.sh, after the packages, stops the build if the\n# base no longer has what this file relies on, and notes a different release.\n\n# === Custom Repositories (1) ===\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n\n# === Packages (2) ===\nCOPY verify-base.sh /tmp/verify-base.sh\nRUN dnf install -y \\\n    vendor-agent \\\n    vendor-tools \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm \\\n    && bash /tmp/verify-base.sh && rm /tmp/verify-base.sh\n\n# === Configuration Files ===\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 1 path falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "credentials_in_image": {
+    "hashes": false,
+    "keys": false
+  },
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],
   "generation": 6,
   "has_unmanaged_scan": false,
+  "image_users_without_login": [],
   "kernel_arguments": [],
   "local_user_delivery": "provisioning",
   "machine_state": [],
@@ -87,7 +92,6 @@
       }
     }
   ],
-  "preserved_hash_in_image": false,
   "quadlets": [],
   "repo_groups": [
     {

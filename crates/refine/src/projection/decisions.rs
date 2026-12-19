@@ -15,7 +15,7 @@ use inspectah_pipeline::render::not_carried::{
     NotCarriedPackage, not_carried_notice_for, not_carried_packages,
 };
 use inspectah_pipeline::render::tmpfiles_accounts::missing_owners;
-use inspectah_pipeline::render::users::credentials_in_image;
+use inspectah_pipeline::render::users::{credentials_in_image, image_users_without_login};
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::units::{
@@ -93,7 +93,8 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let tmpfiles_missing_owners = missing_owners(&snap, uploads);
 
     // Users/groups from projected snapshot
-    let preserved_hash_in_image = credentials_in_image(&snap).hashes;
+    let credentials_in_image = credentials_in_image(&snap);
+    let image_users_without_login = image_users_without_login(&snap);
     let local_user_delivery = snap
         .users_groups
         .as_ref()
@@ -130,7 +131,8 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
         version_changes,
         users_groups,
         local_user_delivery,
-        preserved_hash_in_image,
+        credentials_in_image,
+        image_users_without_login,
         is_sensitive,
         baseline_summary,
         not_carried,

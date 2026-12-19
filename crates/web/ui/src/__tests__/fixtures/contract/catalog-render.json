@@ -792,6 +792,25 @@
     },
     {
       "message": {
+        "kind": "preserved_hashes_in_image"
+      },
+      "sentence": "Local user delivery is set to Image, so each password hash kept with Preserve is written into an image layer, where anyone who can pull the image can read it. Deliver users at provisioning to keep hashes out of the image."
+    },
+    {
+      "message": {
+        "kind": "kept_ssh_keys_in_image"
+      },
+      "sentence": "Local user delivery is set to Image, so the image contains SSH keys kept by this scan: their holders can log in to every machine built from it. Build only test machines from this image."
+    },
+    {
+      "message": {
+        "kind": "image_user_without_login",
+        "name": "appuser"
+      },
+      "sentence": "appuser has no password or SSH key in the image, so it cannot log in to a machine built from it. Set a password for it, or scan again with --preserve password-hashes,ssh-keys."
+    },
+    {
+      "message": {
         "kind": "redaction_state_differs",
         "raw_hosts": [
           "db-1",

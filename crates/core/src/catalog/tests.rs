@@ -51,7 +51,10 @@ const RENDER_FIXTURE: &str =
 /// refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`);
 /// `typed_value` is `inspectah_web::web_types::ValueOrigin::TypedValue`;
 /// `image_holds_kept_ssh_keys` is
-/// `inspectah_pipeline::export_warning::ExportMessage::ImageHoldsKeptSshKeys`.
+/// `inspectah_pipeline::export_warning::ExportMessage::ImageHoldsKeptSshKeys`;
+/// `preserved_hashes_in_image`, `kept_ssh_keys_in_image` and
+/// `image_user_without_login` are UI keys the users section renders from
+/// the refine view's `credentials_in_image` and `image_users_without_login`.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "unresolved_redaction_hint",
     "row_locked",
@@ -69,6 +72,9 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "kernel_argument_discard_unwritable",
     "typed_value",
     "image_holds_kept_ssh_keys",
+    "preserved_hashes_in_image",
+    "kept_ssh_keys_in_image",
+    "image_user_without_login",
 ];
 
 /// The typed fields of a key outside core that has any, with an example
@@ -80,6 +86,7 @@ const OUTSIDE_CORE_FIELDS: &[(&str, &[(&str, &str)])] = &[
         "kernel_argument_discard_unwritable",
         &[("name", "opt"), ("value", "opt=a\"b")],
     ),
+    ("image_user_without_login", &[("name", "appuser")]),
 ];
 
 /// The whole serialized message, as JSON text, of each key outside core

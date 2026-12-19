@@ -2,7 +2,7 @@
  * The users section's one delivery switch (spec § 0): Provisioning by
  * default, Image with a "not recommended for production" warning, and a
  * notice, said once, when Image puts a preserved password hash into an
- * image layer. That notice follows the view's `preserved_hash_in_image`,
+ * image layer. That notice follows the view's `credentials_in_image.hashes`,
  * which Rust derives from the users plan the audit reports read, never the
  * password choices alone. The user cards have no per-user include or strategy.
  * Rendered through MainContent, the owner of the section's guards.
@@ -56,7 +56,7 @@ function view(
   return emptyView({
     users_groups_decisions: users,
     local_user_delivery: delivery,
-    preserved_hash_in_image: preservedHashInImage,
+    credentials_in_image: { hashes: preservedHashInImage, keys: false },
   });
 }
 
@@ -166,7 +166,7 @@ describe("UsersGroupsSection local user delivery", () => {
   });
 
   // Rows: (case, delivery, alice's and bob's password choices, the view's
-  // preserved_hash_in_image as Rust projects it for that case). The notice
+  // credentials_in_image.hashes as Rust projects it for that case). The notice
   // shows, once, exactly when the flag is true.
   type Choice = UserDecision["password_choice"];
   const hashRows: [string, LocalUserDelivery, Choice, Choice, boolean][] = [

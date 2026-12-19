@@ -1976,6 +1976,7 @@ fn mixed_users() {
             keys: true,
         }
     );
+    assert_eq!(users::image_users_without_login(&snap), vec!["bob"]);
     let plan = OwnershipPlan::from_snapshot(&snap, &Default::default());
     let image_users = plan.image_users.expect("local users in the image");
     assert_eq!(image_users.users_with_keys, 1);
@@ -2053,6 +2054,33 @@ fn credentials_in_image_table() {
     ];
     for (case, snap, expected) in rows {
         assert_eq!(users::credentials_in_image(&snap), expected, "{case}");
+    }
+}
+
+/// § 7: the users the image creates with neither a password nor keys
+/// in it. Kept keys or a password, kept or set in refine, give a way to
+/// log in; a key the image refuses does not, and Provisioning creates no
+/// user in the image.
+#[test]
+fn image_users_without_login_table() {
+    let [none, hash, keys, _] = credential_states();
+    let mut new_password = none.1.clone();
+    let alice = &mut new_password.users_groups.as_mut().expect("users").users[0];
+    alice["password_choice"] = serde_json::json!("new");
+    alice["password_hash"] = serde_json::json!(NEW_HASH);
+    let mut refused = keys.1.clone();
+    set_keys(&mut refused, "alice", &["", "ssh-ed25519 AAAA...test\nx"]);
+    let provisioning = delivered(&none.1, LocalUserDelivery::Provisioning);
+    let rows: [(&str, InspectionSnapshot, &[&str]); 6] = [
+        ("no password and no keys", none.1, &["alice"]),
+        ("keys only", keys.1, &[]),
+        ("password only", hash.1, &[]),
+        ("refine-set password", new_password, &[]),
+        ("every key refused and no password", refused, &["alice"]),
+        ("provisioning", provisioning, &[]),
+    ];
+    for (case, snap, expected) in rows {
+        assert_eq!(users::image_users_without_login(&snap), expected, "{case}");
     }
 }
 

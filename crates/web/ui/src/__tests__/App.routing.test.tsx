@@ -137,7 +137,8 @@ describe("App router", () => {
       tuned: [],
       users_groups_decisions: [],
       local_user_delivery: "provisioning",
-      preserved_hash_in_image: false,
+      credentials_in_image: { hashes: false, keys: false },
+      image_users_without_login: [],
       session_is_sensitive: false,
     });
 

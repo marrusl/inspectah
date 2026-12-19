@@ -6971,7 +6971,7 @@ fn empty_baseline() -> inspectah_core::baseline::BaselineData {
 /// The users section's delivery switch: the view carries it, the route
 /// sets it and undo restores it; a value other than `provisioning` or
 /// `image` is a bad request. The view's preserved-hash
-/// flag follows it.
+/// flag, `credentials_in_image.hashes`, follows it.
 #[tokio::test]
 async fn local_user_delivery_route_sets_the_section_switch() {
     let mut snap = InspectionSnapshot::new();
@@ -6994,7 +6994,7 @@ async fn local_user_delivery_route_sets_the_section_switch() {
     let (status, view) = get_json(&app, "/api/view").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["local_user_delivery"], "provisioning");
-    assert_eq!(view["preserved_hash_in_image"], false);
+    assert_eq!(view["credentials_in_image"]["hashes"], false);
 
     let (status, view) = post_json(
         &app,
@@ -7005,7 +7005,7 @@ async fn local_user_delivery_route_sets_the_section_switch() {
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["local_user_delivery"], "image");
     // The image writes admin's preserved hash: the view says so.
-    assert_eq!(view["preserved_hash_in_image"], true);
+    assert_eq!(view["credentials_in_image"]["hashes"], true);
 
     let (status, body) = post_json(
         &app,
@@ -7019,7 +7019,73 @@ async fn local_user_delivery_route_sets_the_section_switch() {
     assert_eq!(status, StatusCode::OK);
     let (_, view) = get_json(&app, "/api/view").await;
     assert_eq!(view["local_user_delivery"], "provisioning");
-    assert_eq!(view["preserved_hash_in_image"], false);
+    assert_eq!(view["credentials_in_image"]["hashes"], false);
+}
+
+/// The view's credential fields: under Image delivery, alice's kept key
+/// is in the image and bob, with no password and no key, cannot log in;
+/// under Provisioning both are empty. The old field is gone.
+#[tokio::test]
+async fn view_carries_credentials_in_image_and_users_without_login() {
+    let mut snap = InspectionSnapshot::new();
+    snap.baseline = empty_baseline();
+    snap.preserved_ssh_keys = true;
+    let user = |name: &str, uid: u32, keys: &[&str]| {
+        serde_json::json!({
+            "name": name,
+            "uid": uid,
+            "gid": uid,
+            "home": format!("/home/{name}"),
+            "shell": "/bin/bash",
+            "primary_group": name,
+            "group_gids": {name: uid},
+            "ssh_key_count": keys.len(),
+            "ssh_keys": keys
+        })
+    };
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![
+            user(
+                "alice",
+                1001,
+                &["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly alice@laptop"],
+            ),
+            user("bob", 1002, &[]),
+        ],
+        ..Default::default()
+    });
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    }));
+
+    let (status, view) = get_json(&app, "/api/view").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        view["credentials_in_image"],
+        serde_json::json!({"hashes": false, "keys": false})
+    );
+    assert_eq!(view["image_users_without_login"], serde_json::json!([]));
+
+    let (status, view) = post_json(
+        &app,
+        "/api/local-user-delivery",
+        serde_json::json!({"delivery": "image"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(
+        view["credentials_in_image"],
+        serde_json::json!({"hashes": false, "keys": true})
+    );
+    assert_eq!(
+        view["image_users_without_login"],
+        serde_json::json!(["bob"])
+    );
+    let fields = view.as_object().unwrap();
+    assert!(
+        !fields.keys().any(|k| k.starts_with("preserved_hash")),
+        "the old flag is gone: {view}"
+    );
 }
 
 /// The header names kept SSH keys in the image by catalog key: under

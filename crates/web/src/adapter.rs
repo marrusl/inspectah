@@ -656,7 +656,8 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             })
             .collect(),
         local_user_delivery: decisions.local_user_delivery,
-        preserved_hash_in_image: decisions.preserved_hash_in_image,
+        credentials_in_image: decisions.credentials_in_image,
+        image_users_without_login: decisions.image_users_without_login.clone(),
         package_groups,
         package_provenances,
         not_carried_packages: decisions.not_carried.clone(),

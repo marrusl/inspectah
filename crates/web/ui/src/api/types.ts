@@ -1352,11 +1352,18 @@ export interface ViewResponse extends RefinedView {
    */
   local_user_delivery: LocalUserDelivery;
   /**
-   * Whether the export writes a password hash kept with `preserve` into
-   * an image layer, from the users plan the audit reports read. Always
-   * present.
+   * What the export writes into the image that the scan kept with
+   * Preserve, from the users plan the audit reports read: `hashes` when a
+   * preserved password hash goes on the `chpasswd` line, `keys` when some
+   * user's kept SSH keys go into the image. Always present.
    */
-  preserved_hash_in_image: boolean;
+  credentials_in_image: CredentialsInImage;
+  /**
+   * Users the Image-delivery block creates that get neither a password on
+   * the `chpasswd` line nor an `authorized_keys` line, in plan order.
+   * Empty under Provisioning. Always present.
+   */
+  image_users_without_login: string[];
   package_groups: GroupInfo[];
   package_provenances?: Record<string, PackageProvenance>;
   session_is_sensitive: boolean;
@@ -1444,6 +1451,17 @@ export interface NotCarriedRow {
 
 /** Where the export creates the host's local users (spec § 0). */
 export type LocalUserDelivery = "provisioning" | "image";
+
+/**
+ * What the Image-delivery users block writes into the image that a scan
+ * kept with Preserve (inspectah-pipeline/src/render/users.rs).
+ */
+export interface CredentialsInImage {
+  /** A preserved crypt hash goes on the `chpasswd` line. */
+  hashes: boolean;
+  /** Some user's kept SSH keys go into the image. */
+  keys: boolean;
+}
 
 /** User decision JSON shape from projected snapshot. */
 export interface UserDecision {

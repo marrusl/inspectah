@@ -27,7 +27,8 @@ function viewFixture() {
     unit_states: [],
     users_groups_decisions: [],
     local_user_delivery: "provisioning",
-    preserved_hash_in_image: false,
+    credentials_in_image: { hashes: false, keys: false },
+    image_users_without_login: [],
     quadlets: [
       { ...recordedQuadlet(), path: "/etc/containers/systemd/myapp.container" },
       {

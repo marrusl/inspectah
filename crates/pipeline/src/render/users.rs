@@ -1283,6 +1283,15 @@ pub fn credentials_in_image(snap: &InspectionSnapshot) -> CredentialsInImage {
     ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new()).credentials_in_image()
 }
 
+/// The users the Image-delivery block creates that get neither a
+/// password on the `chpasswd` line nor an `authorized_keys` line, in plan
+/// order: they cannot log in to a machine built from the image. Empty
+/// under Provisioning, where the plan creates no user.
+pub fn image_users_without_login(snap: &InspectionSnapshot) -> Vec<String> {
+    // With no uploads, as `credentials_in_image` reads the plan.
+    ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new()).users_without_login()
+}
+
 /// The next lines of the block: what happens to these accounts on a host
 /// that changed `/etc/passwd` or `/etc/group` locally.
 const UPDATE_COMMENT: [&str; 2] = [
@@ -1740,6 +1749,22 @@ impl ContainerfileUserPlan {
         self.accepted
             .iter()
             .any(|u| u.preserved && matches!(u.password, PlannedPassword::Hash(_)))
+    }
+
+    /// The accepted users, in plan order, that get neither a password on
+    /// the `chpasswd` line nor an `authorized_keys` line: no crypt hash,
+    /// kept or set in refine, and [`Self::keys_in_image`] does not hold.
+    pub(crate) fn users_without_login(&self) -> Vec<String> {
+        self.accepted
+            .iter()
+            .filter(|u| {
+                matches!(
+                    u.password,
+                    PlannedPassword::None | PlannedPassword::NotCrypt
+                ) && !self.keys_in_image(u.name.as_str())
+            })
+            .map(|u| u.name.as_str().to_owned())
+            .collect()
     }
 
     /// What this plan writes into the image that the scan kept with
@@ -2718,6 +2743,22 @@ mod tests {
         for (key, argument) in cases {
             let planned = TmpfilesKey::new(key).expect("an accepted key");
             assert_eq!(planned.as_str(), argument, "{key:?}");
+        }
+    }
+
+    /// The refine UI's catalog sentences for what the image holds are the
+    /// audit report's notices, word for word.
+    #[test]
+    fn ui_credential_sentences_are_the_audit_notices() {
+        for (key, notice) in [
+            ("preserved_hashes_in_image", PRESERVED_HASH_NOTICE),
+            ("kept_ssh_keys_in_image", KEPT_KEYS_NOTICE),
+        ] {
+            assert_eq!(
+                inspectah_core::catalog::sentence(&serde_json::json!({ "kind": key })),
+                notice,
+                "{key}"
+            );
         }
     }
 

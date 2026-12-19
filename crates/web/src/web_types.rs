@@ -19,6 +19,7 @@ use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use inspectah_pipeline::classify::TriageTag;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
+use inspectah_pipeline::render::users::CredentialsInImage;
 use inspectah_refine::baseline_summary::BaselineSummary;
 use inspectah_refine::projection::{
     AlsoView, DeclinedGeneratedView, DeclinedView, FragmentView, ManualLinkView, MountFindingView,
@@ -852,10 +853,15 @@ pub struct ViewResponse {
     /// The users section's delivery switch. Always present;
     /// `provisioning` when the snapshot has no users section.
     pub local_user_delivery: LocalUserDelivery,
-    /// Whether the export writes a password hash kept with `preserve`
-    /// into an image layer, from the users plan the audit reports read:
-    /// refine's notice shows exactly when this is true. Always present.
-    pub preserved_hash_in_image: bool,
+    /// What the export writes into the image that the scan kept with
+    /// Preserve, from the users plan the audit reports read: refine's
+    /// notice shows one sentence for each flag that is set. Always
+    /// present.
+    pub credentials_in_image: CredentialsInImage,
+    /// Users the Image-delivery block creates that get neither a password on
+    /// the `chpasswd` line nor an `authorized_keys` line, in plan order.
+    /// Empty under Provisioning. Always present.
+    pub image_users_without_login: Vec<String>,
     pub package_groups: Vec<GroupInfo>,
     /// Per-package provenance keyed by `"name.arch"` for packages that appear
     /// in the individual zone due to group rendering decisions.

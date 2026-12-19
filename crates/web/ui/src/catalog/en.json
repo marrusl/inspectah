@@ -365,6 +365,18 @@
     "label": "SSH keys in the image",
     "sentence": "The image contains SSH keys kept by this scan for {users} of its local users: their holders can log in to every machine built from it. Build only test machines from this image."
   },
+  "preserved_hashes_in_image": {
+    "label": "Password hashes in the image",
+    "sentence": "Local user delivery is set to Image, so each password hash kept with Preserve is written into an image layer, where anyone who can pull the image can read it. Deliver users at provisioning to keep hashes out of the image."
+  },
+  "kept_ssh_keys_in_image": {
+    "label": "Kept SSH keys in the image",
+    "sentence": "Local user delivery is set to Image, so the image contains SSH keys kept by this scan: their holders can log in to every machine built from it. Build only test machines from this image."
+  },
+  "image_user_without_login": {
+    "label": "No password or SSH key",
+    "sentence": "{name} has no password or SSH key in the image, so it cannot log in to a machine built from it. Set a password for it, or scan again with --preserve password-hashes,ssh-keys."
+  },
   "redaction_state_differs": {
     "label": "Redaction differs across hosts",
     "sentence": "Scanned with redaction off: {raw_hosts}. Scanned with it on: {redacted_hosts}. A file can differ between these hosts only because one copy has its secrets replaced."

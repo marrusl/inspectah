@@ -21,6 +21,7 @@ use inspectah_pipeline::classify::TriageTag;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_pipeline::render::unit_plan::{AdvisoryReason, OmissionReason};
+use inspectah_pipeline::render::users::CredentialsInImage;
 
 // ── Decision projection ──────────────────────────────────────────
 
@@ -60,9 +61,13 @@ pub struct DecisionProjection {
     /// The users section's delivery switch, `Provisioning` when the
     /// snapshot has no users section.
     pub local_user_delivery: LocalUserDelivery,
-    /// Whether the export writes a password hash kept with `preserve`
-    /// into an image layer, from the users plan the audit reports read.
-    pub preserved_hash_in_image: bool,
+    /// What the export writes into the image that the scan kept with
+    /// Preserve, from the users plan the audit reports read.
+    pub credentials_in_image: CredentialsInImage,
+    /// Users the Image-delivery block creates that get neither a password on
+    /// the `chpasswd` line nor an `authorized_keys` line, in plan order.
+    /// Empty under Provisioning.
+    pub image_users_without_login: Vec<String>,
     pub is_sensitive: bool,
     pub baseline_summary: BaselineSummary,
     /// The packages the export leaves out as not carried, as its

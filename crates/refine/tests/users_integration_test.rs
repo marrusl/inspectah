@@ -13,6 +13,7 @@ use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
+use inspectah_pipeline::render::users::CredentialsInImage;
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{RefinementOp, UserPasswordOp};
 
@@ -387,7 +388,7 @@ fn preserved_hash_disclosure_agrees_across_refine_and_both_audits() {
     const NOTICE: &str = "written into an image layer";
     let agree = |session: &RefineSession, written: bool, step: &str| {
         assert_eq!(
-            session.decisions().preserved_hash_in_image,
+            session.decisions().credentials_in_image.hashes,
             written,
             "{step}: the projected flag"
         );
@@ -432,6 +433,66 @@ fn preserved_hash_disclosure_agrees_across_refine_and_both_audits() {
 
     session.undo().unwrap();
     agree(&session, true, "after undo");
+}
+
+/// The view's credential fields under Image delivery: alice's preserved
+/// hash and kept key go into the image, and bob, with neither a password
+/// nor a key, is the one user who cannot log in. The serialized view has
+/// the new fields and not the old one.
+#[test]
+fn view_carries_credentials_in_image_and_users_without_login() {
+    let mut snap = snapshot_with_alice();
+    let section = snap.users_groups.as_mut().expect("users");
+    section.users.push(serde_json::json!({
+        "name": "bob",
+        "uid": 1002,
+        "gid": 1002,
+        "include": true,
+        "password_choice": "none",
+        "home": "/home/bob",
+        "shell": "/bin/bash",
+        "source": "custom",
+        "primary_group": "bob",
+        "group_gids": {"bob": 1002},
+        "ssh_key_count": 0
+    }));
+    let mut session = RefineSession::new(snap);
+    assert_eq!(
+        session.decisions().credentials_in_image,
+        CredentialsInImage::default(),
+        "provisioning"
+    );
+    assert!(session.decisions().image_users_without_login.is_empty());
+
+    session
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
+        })
+        .unwrap();
+    let decisions = session.decisions();
+    assert_eq!(
+        decisions.credentials_in_image,
+        CredentialsInImage {
+            hashes: true,
+            keys: true,
+        }
+    );
+    assert_eq!(decisions.image_users_without_login, vec!["bob"]);
+
+    let serialized = serde_json::to_value(decisions).unwrap();
+    assert_eq!(
+        serialized["credentials_in_image"],
+        serde_json::json!({"hashes": true, "keys": true})
+    );
+    assert_eq!(
+        serialized["image_users_without_login"],
+        serde_json::json!(["bob"])
+    );
+    let fields = serialized.as_object().unwrap();
+    assert!(
+        !fields.keys().any(|k| k.starts_with("preserved_hash")),
+        "the old flag is gone: {serialized}"
+    );
 }
 
 // ---------------------------------------------------------------------------
