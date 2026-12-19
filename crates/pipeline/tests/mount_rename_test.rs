@@ -606,7 +606,8 @@ fn an_automount_and_its_mount_unit_are_renamed_together_or_not_at_all() {
 
 /// A renamed unit whose `[Install]` assigns `Also=` is renamed and not
 /// enabled, whether the member's file is excluded or missing: `systemctl
-/// enable` would enable the member too.
+/// enable` would enable the member too. A section header continued onto
+/// a blank line is the header systemd reads.
 #[test]
 fn a_renamed_unit_that_assigns_also_is_not_enabled() {
     let host = HostUnit {
@@ -618,7 +619,16 @@ fn a_renamed_unit_that_assigns_also_is_not_enabled() {
         "WantedBy=local-fs.target\n",
         "WantedBy=local-fs.target\nAlso=helper.service\n",
     );
-    for (case, member_entry) in [("excluded member", true), ("missing member", false)] {
+    let continued_header = unit_file("srv.mount", "/srv").replace(
+        "[Install]\nWantedBy=local-fs.target\n",
+        "[Install]\\\n\nAlso=helper.service\nWantedBy=local-fs.target\n",
+    );
+    for (case, content, member_entry) in [
+        ("excluded member", &content, true),
+        ("missing member", &content, false),
+        ("continued header, excluded member", &continued_header, true),
+        ("continued header, missing member", &continued_header, false),
+    ] {
         let mut snap = snapshot(&[host_copy(&host)]);
         let files = &mut snap.config.as_mut().expect("a config section").files;
         files[0].content = content.clone();

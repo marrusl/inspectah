@@ -26,7 +26,8 @@ use std::ops::Range;
 use inspectah_core::baseline::BasePath;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::units::{
-    StorageKind, UNIT_FILE_WHITESPACE, UnitKind, UnitName, physical_line_spans,
+    StorageKind, UNIT_FILE_WHITESPACE, UnitKind, UnitName, numbered_logical_lines,
+    physical_line_spans,
 };
 
 use super::configtree::{Destination, ETC_UNIT_DIR};
@@ -34,9 +35,6 @@ use super::configtree::{Destination, ETC_UNIT_DIR};
 /// The directory a base link must resolve into for a mount under it to be
 /// renamed.
 const VAR_DIR: &str = "/var";
-
-/// The characters that start a comment line in a unit file.
-const COMMENT_STARTS: &[char] = &['#', ';'];
 
 /// The unit file key that names a mount point.
 const WHERE_KEY: &str = "Where";
@@ -329,12 +327,6 @@ fn own_section(kind: StorageKind) -> &'static str {
     }
 }
 
-/// Whether a physical line continues onto the next: it ends in a
-/// backslash that is not itself escaped.
-fn continues(body: &str) -> bool {
-    (body.len() - body.trim_end_matches('\\').len()) % 2 == 1
-}
-
 /// What the rename reads from a mount or automount unit file.
 #[derive(Debug, PartialEq, Eq)]
 struct UnitRead<'c> {
@@ -347,48 +339,46 @@ struct UnitRead<'c> {
     assigns_also: bool,
 }
 
-/// The `Where=` assignments of a unit file of `kind`, read over the lines
-/// the collector's shared unit-file reader splits
-/// ([`physical_line_spans`]: `\n`, `\r` and `\0` each end a line), as the
-/// collector reads them: comment lines skipped, the key and value stripped
-/// of the whitespace systemd strips, the last assignment winning. `None`
-/// when there is no assignment, or when one continues onto the next line,
-/// which the rewrite does not take apart.
+/// The `Where=` assignments of a unit file of `kind`, read as the
+/// collector reads them, over the logical lines of the shared unit-file
+/// reader ([`numbered_logical_lines`]: comment lines skipped, continued
+/// lines joined, so a section header continued onto the next line is the
+/// header systemd reads), the key and value stripped of the whitespace
+/// systemd strips, the last assignment winning. Each `Where=` is kept as
+/// the byte range of its physical line ([`physical_line_spans`]), which
+/// the rewrite replaces. `None` when there is no assignment, or when one
+/// continues onto the next line, which the rewrite does not take apart.
 fn read_unit(kind: StorageKind, content: &str) -> Option<UnitRead<'_>> {
     let own = own_section(kind);
+    let spans = physical_line_spans(content);
     let mut section = None;
-    let mut continuing = false;
     let mut wheres = Vec::new();
     let mut value = None;
     let mut assigns_also = false;
-    for span in physical_line_spans(content) {
-        let body = &content[span.clone()];
-        let trimmed = body.trim_matches(UNIT_FILE_WHITESPACE);
-        if trimmed.starts_with(COMMENT_STARTS) {
-            continue;
-        }
-        let continued = continuing;
-        continuing = continues(body);
-        if continued || trimmed.is_empty() {
-            continue;
-        }
+    for (number, line) in numbered_logical_lines(content) {
+        let trimmed = line.trim_matches(UNIT_FILE_WHITESPACE);
         if let Some(name) = trimmed.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = Some(name);
+            section = Some(name.to_owned());
             continue;
         }
-        let Some((key, rest)) = trimmed.split_once('=') else {
+        let Some((key, _)) = trimmed.split_once('=') else {
             continue;
         };
         let key = key.trim_matches(UNIT_FILE_WHITESPACE);
-        if section == Some(INSTALL_SECTION) && key == ALSO_KEY {
+        if section.as_deref() == Some(INSTALL_SECTION) && key == ALSO_KEY {
             assigns_also = true;
         }
-        if section != Some(own) || key != WHERE_KEY {
+        if section.as_deref() != Some(own) || key != WHERE_KEY {
             continue;
         }
-        if continuing {
+        // A logical line that is its physical line unchanged was not
+        // joined: anything else continued onto the next line.
+        let span = spans.get(number.checked_sub(1)?)?.clone();
+        let physical = &content[span.clone()];
+        if physical != line {
             return None;
         }
+        let (_, rest) = physical.split_once('=')?;
         wheres.push(span);
         value = Some(rest.trim_matches(UNIT_FILE_WHITESPACE));
     }
@@ -545,14 +535,15 @@ mod tests {
     }
 
     /// The last assignment wins, comments and other sections are skipped,
-    /// a continued `Where=` line refuses the rewrite, and `Also=` is read
-    /// from `[Install]` only.
+    /// a continued `Where=` line refuses the rewrite, `Also=` is read from
+    /// `[Install]` only, and a section header continued onto the next line
+    /// opens its section.
     #[test]
     fn read_unit_reads_the_own_section_only() {
         /// The assignments' physical lines, the value the last one sets,
         /// and whether `[Install]` assigns `Also=`.
         type Read<'c> = Option<(Vec<&'c str>, &'c str, bool)>;
-        let cases: [(&str, Read<'_>); 7] = [
+        let cases: [(&str, Read<'_>); 9] = [
             (
                 "[Mount]\nWhere=/srv\n",
                 Some((vec!["Where=/srv"], "/srv", false)),
@@ -573,6 +564,14 @@ mod tests {
             ),
             (
                 "[Unit]\nAlso=x.service\n[Mount]\nWhere=/srv\0[Install]\0WantedBy=a.target\n",
+                Some((vec!["Where=/srv"], "/srv", false)),
+            ),
+            (
+                "[Mount]\nWhere=/srv\n[Install]\\\n\nAlso=helper.service\n",
+                Some((vec!["Where=/srv"], "/srv", true)),
+            ),
+            (
+                "[Mount]\\\n\n# note\nWhere=/srv\n",
                 Some((vec!["Where=/srv"], "/srv", false)),
             ),
         ];
