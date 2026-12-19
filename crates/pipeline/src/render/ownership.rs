@@ -42,7 +42,9 @@ use super::configtree::{
 use super::containerfile::{EarlyCopies, early_copies};
 use super::safety::{AccountName, ExportPath, has_line_break_or_control};
 use super::unmanaged::{UnmanagedDestination, unmanaged_base_link};
-use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
+use super::users::{
+    ContainerfileUserPlan, CredentialsInImage, Delivery, DeliveryGap, ProvisioningDelivery,
+};
 use crate::collect::resolve_link_target;
 use crate::export_warning::ExportWarning;
 
@@ -1076,8 +1078,11 @@ pub(crate) fn missing_tool_hosts<'a>(detection: &'a Detection, tool: &str) -> Ve
 /// Local users the users block writes into the image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageUsers {
-    /// A password hash kept with `preserve` is in an image layer.
-    pub preserved_hash: bool,
+    /// What the image holds that the scan kept with Preserve.
+    pub credentials: CredentialsInImage,
+    /// How many users' kept keys the image writes: nonzero exactly when
+    /// `credentials.keys` is set.
+    pub users_with_keys: usize,
 }
 
 /// The mode a file withheld under a base link is staged with under
@@ -1185,7 +1190,8 @@ impl OwnershipPlan {
             .as_ref()
             .is_some_and(|ug| !ug.users.is_empty());
         plan.image_users = (resolver.image && has_local_users).then(|| ImageUsers {
-            preserved_hash: resolver.users_block.writes_preserved_hash(),
+            credentials: resolver.users_block.credentials_in_image(),
+            users_with_keys: resolver.users_block.users_with_keys_in_image(),
         });
         plan
     }
@@ -1588,7 +1594,7 @@ impl OwnershipPlan {
         }
         if let Some(users) = self.image_users {
             clauses.push("local users in the image, not recommended for production".into());
-            if users.preserved_hash {
+            if users.credentials.hashes {
                 clauses.push("password hashes in an image layer".into());
             }
         }

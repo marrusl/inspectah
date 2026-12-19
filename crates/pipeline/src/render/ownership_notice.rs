@@ -1321,10 +1321,16 @@ fn image_users(plan: &OwnershipPlan) -> NoticeGroup {
             "Local user delivery is Image: local users are in the image, which is not \
              recommended for production.",
         ));
-        if users.preserved_hash {
+        if users.credentials.hashes {
             rows.push(fixed(
                 "Password hashes kept with Preserve are in an image layer, where anyone who \
                  can pull the image can read them.",
+            ));
+        }
+        if users.credentials.keys {
+            rows.push(fixed(
+                "The image contains SSH keys kept by this scan: their holders can log in to \
+                 every machine built from it.",
             ));
         }
     }
@@ -1387,6 +1393,69 @@ mod tests {
             warnings
                 .iter()
                 .all(|w| w.kind() == ExportWarningKind::Notice)
+        );
+    }
+
+    /// The "Local Users in the Image" keys row shows exactly when the
+    /// image holds kept keys; `users_with_keys` is the users plan's count;
+    /// the summary clauses do not change with the keys.
+    #[test]
+    fn ownership_keys_row() {
+        use crate::render::ownership::ImageUsers;
+        use crate::render::users::{ContainerfileUserPlan, CredentialsInImage};
+        use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
+        use serde_json::json;
+
+        const KEYS_ROW: &str = "- The image contains SSH keys kept by this scan: their \
+             holders can log in to every machine built from it.";
+        let user = |name: &str, uid: u32, home: &str| {
+            json!({
+                "name": name, "uid": uid, "gid": uid, "home": home,
+                "shell": "/bin/bash", "supplementary_groups": [],
+                "primary_group": name, "group_gids": {name: uid},
+                "ssh_key_count": 1,
+                "ssh_keys": [format!("ssh-ed25519 AAAA...test {name}@host")]
+            })
+        };
+        let mut snap = InspectionSnapshot::new();
+        snap.users_groups = Some(UserGroupSection {
+            local_user_delivery: LocalUserDelivery::Image,
+            users: vec![
+                user("alice", 1001, "/home/alice"),
+                user("dave", 1003, "/home/dave"),
+                user("bob", 1002, "/opt/bob"),
+            ],
+            ..Default::default()
+        });
+        let uploads = VerifiedUploads::new();
+        let plan = OwnershipPlan::from_snapshot(&snap, &uploads);
+        let users = plan.image_users.expect("local users in the image");
+        assert_eq!(
+            users.users_with_keys,
+            ContainerfileUserPlan::from_snapshot(&snap, &uploads).users_with_keys_in_image()
+        );
+        assert_eq!(users.users_with_keys, 2);
+        assert_eq!(
+            users.credentials,
+            CredentialsInImage {
+                hashes: false,
+                keys: true,
+            }
+        );
+        let md = OwnershipNotice::of(&plan).markdown_lines();
+        assert_eq!(md.iter().filter(|l| *l == KEYS_ROW).count(), 1, "{md:#?}");
+
+        let mut without = plan.clone();
+        without.image_users = Some(ImageUsers {
+            credentials: CredentialsInImage::default(),
+            users_with_keys: 0,
+        });
+        let md = OwnershipNotice::of(&without).markdown_lines();
+        assert!(!md.iter().any(|l| l == KEYS_ROW), "{md:#?}");
+        assert_eq!(plan.export_notice(), without.export_notice());
+        assert_eq!(
+            plan.containerfile_counts_line(),
+            without.containerfile_counts_line()
         );
     }
 

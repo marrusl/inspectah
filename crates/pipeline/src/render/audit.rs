@@ -33,7 +33,7 @@ use super::sysctl_report::{
     VENDOR_CARRIED_LINE, VENDOR_LABEL, VENDOR_NO_CONFIG_ENTRY_LINE, VENDOR_NOT_CARRIED_LINE,
     VENDOR_VERB_DISABLES, VENDOR_VERB_REPLACES, VendorLine, fill, line_link_target, sysctl_report,
 };
-use super::users::{PRESERVED_HASH_NOTICE, preserved_hash_in_image};
+use super::users::{KEPT_KEYS_NOTICE, PRESERVED_HASH_NOTICE, credentials_in_image};
 use crate::section_group::SectionGroup;
 
 /// Advisory entry for the Advisories section within a group.
@@ -1812,8 +1812,13 @@ fn render_identity_section(
             });
             lines.push(String::new());
         }
-        if preserved_hash_in_image(snap) {
+        let credentials = credentials_in_image(snap);
+        if credentials.hashes {
             lines.push(format!("**Warning:** {PRESERVED_HASH_NOTICE}"));
+            lines.push(String::new());
+        }
+        if credentials.keys {
+            lines.push(format!("**Warning:** {KEPT_KEYS_NOTICE}"));
             lines.push(String::new());
         }
         lines.extend(account_change_rows(snap, uploads));

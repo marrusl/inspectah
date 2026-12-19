@@ -35,7 +35,9 @@ use super::sysctl_report::{
     VENDOR_CARRIED_LINE, VENDOR_LABEL, VENDOR_NO_CONFIG_ENTRY_LINE, VENDOR_NOT_CARRIED_LINE,
     VENDOR_VERB_DISABLES, VENDOR_VERB_REPLACES, line_link_target, sysctl_report,
 };
-use super::users::{ContainerfileUserPlan, PRESERVED_HASH_NOTICE, preserved_hash_in_image};
+use super::users::{
+    ContainerfileUserPlan, KEPT_KEYS_NOTICE, PRESERVED_HASH_NOTICE, credentials_in_image,
+};
 
 const PF_CSS: &str = include_str!("../../assets/patternfly.min.css");
 const REPORT_CSS: &str = include_str!("../../assets/report.css");
@@ -1147,8 +1149,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         Some(LocalUserDelivery::Image) => "image",
         _ => "provisioning",
     };
-    // The same plan-derived notice the Markdown audit states, said once.
-    let preserved_hash_notice = preserved_hash_in_image(snap).then_some(PRESERVED_HASH_NOTICE);
+    // The same plan-derived notices the Markdown audit states, each said
+    // once.
+    let credentials = credentials_in_image(snap);
+    let preserved_hash_notice = credentials.hashes.then_some(PRESERVED_HASH_NOTICE);
+    let kept_keys_notice = credentials.keys.then_some(KEPT_KEYS_NOTICE);
     // The ownership notice: the rows the Markdown audit lists, from the
     // same plan (spec § 5.8). Host text arrives through `literal_text`
     // and is escaped again by the autoescape.
@@ -1430,6 +1435,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         users_count,
         local_user_delivery,
         preserved_hash_notice,
+        kept_keys_notice,
         ownership_notice,
         users_state => users_state_str,
         // Warnings (always rendered)

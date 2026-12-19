@@ -32,6 +32,7 @@ use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_pipeline::collect::finish_ownership;
+use inspectah_pipeline::render::ownership::OwnershipPlan;
 use inspectah_pipeline::render::users;
 
 /// Build a test snapshot with the given users and groups.
@@ -1009,7 +1010,11 @@ fn t36_hash_notice_follows_the_users_plan() {
         let mut snap = InspectionSnapshot::new();
         snap.users_groups = Some(users);
 
-        assert_eq!(users::preserved_hash_in_image(&snap), written, "{case}");
+        assert_eq!(
+            users::credentials_in_image(&snap),
+            hashes_only(written),
+            "{case}"
+        );
         let block = section(&snap);
         assert_eq!(
             block.contains(&format!("'alice:{ALICE_HASH}'")),
@@ -1028,6 +1033,15 @@ fn t36_hash_notice_follows_the_users_plan() {
                 "{case}, {report}: {audit}"
             );
         }
+    }
+}
+
+/// What the image holds when the scan kept no keys: a preserved hash or
+/// nothing.
+fn hashes_only(hashes: bool) -> users::CredentialsInImage {
+    users::CredentialsInImage {
+        hashes,
+        keys: false,
     }
 }
 
@@ -1131,8 +1145,8 @@ fn password_choice_decides_whether_a_hash_ships() {
         );
         assert_eq!(block.contains("chpasswd"), ships, "{choice}: {block}");
         assert_eq!(
-            users::preserved_hash_in_image(&snap),
-            choice == "preserve",
+            users::credentials_in_image(&snap),
+            hashes_only(choice == "preserve"),
             "{choice}"
         );
 
@@ -1207,7 +1221,11 @@ fn fleet_password_choice_travels_with_the_hash() {
             ships,
             "{choice}"
         );
-        assert_eq!(users::preserved_hash_in_image(&snap), ships, "{choice}");
+        assert_eq!(
+            users::credentials_in_image(&snap),
+            hashes_only(ships),
+            "{choice}"
+        );
     }
 }
 
@@ -1949,6 +1967,116 @@ fn mixed_users() {
             .any(|l| l == "key = \"ssh-ed25519 AAAA...test bob@laptop\""),
         "{toml}"
     );
+
+    assert_eq!(
+        users::credentials_in_image(&snap),
+        users::CredentialsInImage {
+            hashes: false,
+            keys: true,
+        }
+    );
+    let image_users = OwnershipPlan::from_snapshot(&snap, &Default::default())
+        .image_users
+        .expect("local users in the image");
+    assert_eq!(image_users.users_with_keys, 1);
+    let dir = tempfile::tempdir().expect("tempdir");
+    inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
+        .expect("render");
+    let audit = std::fs::read_to_string(dir.path().join("audit-report.md")).expect("read");
+    assert_eq!(audit.matches(users::KEPT_KEYS_NOTICE).count(), 1, "{audit}");
+    assert!(
+        audit.lines().any(|l| l == format!("- {KEYS_ROW}")),
+        "{audit}"
+    );
+}
+
+/// The ownership notice's row when the image holds kept keys.
+const KEYS_ROW: &str = "The image contains SSH keys kept by this scan: their holders can \
+     log in to every machine built from it.";
+
+/// The four credential states and their snapshots: `alice` with a
+/// preserved hash, kept keys, both, or neither.
+fn credential_states() -> [(&'static str, InspectionSnapshot, users::CredentialsInImage); 4] {
+    let with_hash = |mut snap: InspectionSnapshot| {
+        let alice = &mut snap.users_groups.as_mut().expect("users").users[0];
+        alice["password_choice"] = serde_json::json!("preserve");
+        alice["password_hash"] = serde_json::json!(ALICE_HASH);
+        snap
+    };
+    let redacted = useradd(collect_users(&spec_host(), false), &["alice"]);
+    let kept = useradd_kept(&spec_host(), &["alice"]);
+    let credentials = |hashes, keys| users::CredentialsInImage { hashes, keys };
+    [
+        ("none", redacted.clone(), credentials(false, false)),
+        (
+            "preserved hash",
+            with_hash(redacted),
+            credentials(true, false),
+        ),
+        ("kept keys", kept.clone(), credentials(false, true)),
+        ("both", with_hash(kept), credentials(true, true)),
+    ]
+}
+
+/// § 8: what the image holds follows the users plan. A password set in
+/// refine is not a preserved hash, a key the image refuses is not in it,
+/// and Provisioning puts neither in the image.
+#[test]
+fn credentials_in_image_table() {
+    let [none, hash, keys, both] = credential_states();
+    let mut new_password = keys.1.clone();
+    let alice = &mut new_password.users_groups.as_mut().expect("users").users[0];
+    alice["password_choice"] = serde_json::json!("new");
+    alice["password_hash"] = serde_json::json!(NEW_HASH);
+    let mut refused = keys.1.clone();
+    set_keys(&mut refused, "alice", &["", "ssh-ed25519 AAAA...test\nx"]);
+    let provisioning = delivered(&both.1, LocalUserDelivery::Provisioning);
+    let credentials = |hashes, keys| users::CredentialsInImage { hashes, keys };
+    let rows = [
+        none,
+        hash,
+        keys,
+        both,
+        (
+            "refine-set password with kept keys",
+            new_password,
+            credentials(false, true),
+        ),
+        ("every key refused", refused, credentials(false, false)),
+        ("provisioning", provisioning, credentials(false, false)),
+    ];
+    for (case, snap, expected) in rows {
+        assert_eq!(users::credentials_in_image(&snap), expected, "{case}");
+    }
+}
+
+/// § 5: each flag draws its own sentence in the Markdown audit and the
+/// HTML report, once, the hash one first.
+#[test]
+fn audit_and_report_credentials_notices() {
+    for (case, snap, expected) in credential_states() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
+            .expect("render");
+        for report in ["audit-report.md", "audit-report.html"] {
+            let audit = std::fs::read_to_string(dir.path().join(report)).expect("read");
+            assert_eq!(
+                audit.matches(HASH_NOTICE).count(),
+                usize::from(expected.hashes),
+                "{case}, {report}: {audit}"
+            );
+            assert_eq!(
+                audit.matches(users::KEPT_KEYS_NOTICE).count(),
+                usize::from(expected.keys),
+                "{case}, {report}: {audit}"
+            );
+            if let (Some(hash), Some(keys)) =
+                (audit.find(HASH_NOTICE), audit.find(users::KEPT_KEYS_NOTICE))
+            {
+                assert!(hash < keys, "{case}, {report}: {audit}");
+            }
+        }
+    }
 }
 
 /// The kickstart's comment for alice when the image holds her keys.

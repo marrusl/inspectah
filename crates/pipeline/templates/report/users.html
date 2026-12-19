@@ -54,5 +54,8 @@
 {%- if preserved_hash_notice %}
 <p class="preserved-hash-notice"><strong>Warning:</strong> {{ preserved_hash_notice }}</p>
 {% endif %}
+{%- if kept_keys_notice %}
+<p class="kept-keys-notice"><strong>Warning:</strong> {{ kept_keys_notice }}</p>
+{% endif %}
 
 {% endcall %}

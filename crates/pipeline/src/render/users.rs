@@ -8,7 +8,7 @@ use inspectah_core::types::users::{
     AccountChange, AccountField, LocalUserDelivery, UserPasswordChoice,
 };
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -1253,15 +1253,34 @@ pub(crate) const PRESERVED_HASH_NOTICE: &str = "Local user delivery is set to Im
      who can pull the image can read it. Deliver users at provisioning to keep \
      hashes out of the image.";
 
-/// Whether the export writes a password hash kept with `preserve` into an
-/// image layer: delivery is `Image` and the users plan accepts at least
-/// one user with a preserved crypt hash. The one source for the notice in
-/// both audit reports and in refine, so a refused user, or one with no
-/// crypt hash, never draws it.
-pub fn preserved_hash_in_image(snap: &InspectionSnapshot) -> bool {
+/// The audit report's notice when kept SSH keys go into the image: said
+/// once, whichever users they are for.
+pub const KEPT_KEYS_NOTICE: &str = "Local user delivery is set to Image, so the image \
+     contains SSH keys kept by this scan: their holders can log in to every machine \
+     built from it. Build only test machines from this image.";
+
+/// What the Image-delivery users block writes into the image that a scan
+/// kept with Preserve. Derived from emitted plan entries; the one source
+/// for the audit, HTML report, ownership and refine notices.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CredentialsInImage {
+    /// A preserved crypt hash goes on the `chpasswd` line. A password set
+    /// in refine does not set this.
+    pub hashes: bool,
+    /// Some user's `keys_in_image` holds: a kept key goes on an `f` line.
+    pub keys: bool,
+}
+
+/// What the export writes into an image layer that the scan kept with
+/// Preserve: delivery is `Image` and the users plan accepts a user with a
+/// preserved crypt hash, or writes some user's kept keys. The one source
+/// for the notices in both audit reports and in refine, so a refused
+/// user, a user with no crypt hash, or a user whose every key is refused
+/// never draws them.
+pub fn credentials_in_image(snap: &InspectionSnapshot) -> CredentialsInImage {
     // With no uploads: a user a package installed from an upload creates,
     // which the users block then does not create, still counts here.
-    ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new()).writes_preserved_hash()
+    ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new()).credentials_in_image()
 }
 
 /// The next lines of the block: what happens to these accounts on a host
@@ -1721,6 +1740,15 @@ impl ContainerfileUserPlan {
         self.accepted
             .iter()
             .any(|u| u.preserved && matches!(u.password, PlannedPassword::Hash(_)))
+    }
+
+    /// What this plan writes into the image that the scan kept with
+    /// Preserve.
+    pub(crate) fn credentials_in_image(&self) -> CredentialsInImage {
+        CredentialsInImage {
+            hashes: self.writes_preserved_hash(),
+            keys: self.users_with_keys_in_image() > 0,
+        }
     }
 
     /// The section's body, without its header. `listed` holds a fleet's
