@@ -201,8 +201,11 @@ users, groups and homes in the image. They need podman, a
 `registry.redhat.io` login, and for the two `httpd` cases a build that
 reaches the RHEL repos, which needs entitled repo access. On 2026-12-18
 the Mac's podman machine did not have that: `dnf` inside it got 403 from
-the RHEL CDN, so the two `httpd` cases could not run. Run them
-once per base, using the bases the run's scans targeted:
+the RHEL CDN, so the two `httpd` cases could not run. A subscribed RHEL
+guest does have it: cross-build the test binary and run it there with
+rootless podman, as in
+[§ Measured, 2026-12-19](#measured-2026-12-19-the-httpd-users-build-cases-on-the-rhel-guests).
+Run them once per base, using the bases the run's scans targeted:
 
 ```
 INSPECTAH_BUILD_TEST_BASE=registry.redhat.io/rhel10/rhel-bootc:10.2 \
@@ -2804,6 +2807,45 @@ the new deployment's `/var` held `cache`, `lib`, `log`, `roothome`,
 on first boot came from the image's tmpfiles lines; that does not show
 the broader claim that `/var` starts empty. Not exercised: OpenSSH
 reading a last line with no newline, and a second boot.
+
+### Measured, 2026-12-19: the `httpd` users build cases on the RHEL guests
+
+At `2fde99c1f`, the two cases the 2026-12-18 run could not run,
+`b1_missing_name_occupied_gid` and `b1_same_name_different_gid`, run on
+the RHEL 9.8 and 10.2 guests instead of the Mac's podman machine. Both
+guests reverted to their clean snapshot before and after; no code
+changed. **Both cases pass on both bases, and so does the whole file.**
+
+- **Route.** From a detached worktree at the commit, `cargo zigbuild -p
+  inspectah-pipeline --test integration --target
+  aarch64-unknown-linux-musl` builds the test binary (55 s, a static
+  debug ELF of about 400 MB); cargo's JSON output names its path. Copy
+  it to the guest and run it there as the login user:
+  `INSPECTAH_BUILD_TEST_BASE=<base> ./integration --ignored
+  --test-threads=1 --exact users_build_test::<case> ...`. The two
+  `httpd` cases read nothing from the checkout. The other four read the
+  `testdata/fixtures/users-block` files at the absolute path of the
+  checkout that built the binary (`env!("CARGO_MANIFEST_DIR")`), so for
+  a whole-file run, copy that directory to the same path on the guest.
+- **Entitled repo access, rootless.** Both guests are registered with
+  Simple Content Access, and `dnf -q repolist` on each lists the BaseOS
+  and AppStream repos. Podman's `mounts.conf` maps
+  `/usr/share/rhel/secrets` to `/run/secrets`, and the entitlement
+  certificates in `/etc/pki/entitlement` are mode `0644`, so a rootless
+  container of the base gets them: `dnf repolist` in it lists the same
+  two repos, `dnf -y install httpd` exits 0, and `apache` is gid 48 on
+  both bases. Rootless podman, the way the test calls it, was the first
+  choice and worked, so the run did not try root. Both accounts already
+  had a `registry.redhat.io` login.
+- **Bases.** `rhel-bootc:latest` resolved to 9.9
+  (`sha256:40c492d6c97b...`, `systemd-252-79.el9_9.1`, `dnf-4.14.0`) and
+  10.3 (`sha256:c74344437dd1...`, `systemd-257-33.el10`, `dnf-4.20.0`),
+  the same digests as the 2026-12-18 run.
+- **Results.** The two `httpd` cases: `2 passed` on 9.9 (136 s) and on 10.3
+  (66 s), the base already pulled into the user's storage. The whole file, run after them:
+  `6 passed` on 9.9 (121 s) and on 10.3 (64 s). Each `httpd` case
+  reads `apache`'s gid only after `dnf -y install httpd` succeeds, so a
+  pass cannot come from a skipped install.
 
 ## A redaction test that checks for the secret proves nothing about the file
 
