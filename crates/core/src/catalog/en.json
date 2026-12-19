@@ -361,6 +361,10 @@
     "label": "Typed in refine",
     "sentence": "This value was typed in refine. No host holds it."
   },
+  "image_holds_kept_ssh_keys": {
+    "label": "SSH keys in the image",
+    "sentence": "The image contains SSH keys kept by this scan for {users} of its local users: their holders can log in to every machine built from it. Build only test machines from this image."
+  },
   "redaction_state_differs": {
     "label": "Redaction differs across hosts",
     "sentence": "Scanned with redaction off: {raw_hosts}. Scanned with it on: {redacted_hosts}. A file can differ between these hosts only because one copy has its secrets replaced."

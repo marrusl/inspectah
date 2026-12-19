@@ -4520,9 +4520,10 @@ mod tests {
         assert!(
             notice
                 .text()
+                .expect("a text entry")
                 .contains("3 tmpfiles.d lines naming an account that falls back to root"),
             "{}",
-            notice.text()
+            notice.text().expect("a text entry")
         );
     }
 
@@ -4988,7 +4989,7 @@ mod tests {
             crate::export_warning::ExportWarningKind::Notice
         );
         assert_eq!(
-            notice.text(),
+            notice.text().expect("a text entry"),
             "Carried file ownership: 1 path falling back to root for an owner or group; \
              1 tmpfiles.d line naming an account that falls back to root; \
              2 accounts declared in sysusers/ because nothing creates them; \

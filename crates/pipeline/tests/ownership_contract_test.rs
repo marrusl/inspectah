@@ -923,7 +923,7 @@ fn t19(m: &Matrix) {
     let warnings: String = e
         .warnings
         .iter()
-        .map(|w| format!("{}\n", w.text()))
+        .map(|w| format!("{}\n", w.text().expect("a text entry")))
         .collect();
     assert_eq!(
         e.warnings

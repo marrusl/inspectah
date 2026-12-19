@@ -2,13 +2,16 @@
 //!
 //! Every entry carries a [`ExportWarningKind`], so a consumer never infers
 //! severity from the wording. The fields are private, and producers build
-//! entries through the two constructors, [`ExportWarning::failure`] and
-//! [`ExportWarning::notice`], each of which names the kind. `Deserialize`
-//! is derived so a test can parse the header back, which is the one other
-//! way to make an entry.
+//! entries through the three constructors, [`ExportWarning::failure`],
+//! [`ExportWarning::notice`] and [`ExportWarning::notice_message`], each of
+//! which names the kind. `Deserialize` is derived so a test can parse the
+//! header back, which is the one other way to make an entry.
 //!
 //! The web route serializes the list into the `x-export-warnings` response
-//! header as `[{"kind":"failure","text":"..."}, ...]`.
+//! header as `[{"kind":"failure","text":"..."}, ...]`. An entry built from
+//! an [`ExportMessage`] has no `text`: its catalog key and typed fields sit
+//! flat beside `kind`, as in
+//! `{"kind":"notice","key":"image_holds_kept_ssh_keys","users":2}`.
 
 use serde::{Deserialize, Serialize};
 
@@ -36,11 +39,33 @@ impl ExportWarningKind {
     }
 }
 
+/// An export warning whose sentence is in the catalog: `key` picks the
+/// entry, the fields fill it. Serialized flat beside `kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "key")]
+pub enum ExportMessage {
+    /// The image holds kept SSH keys for `users` local users.
+    #[serde(rename = "image_holds_kept_ssh_keys")]
+    ImageHoldsKeptSshKeys {
+        /// How many local users' kept keys the image writes.
+        users: usize,
+    },
+}
+
+/// What an entry says: English text, or a catalog message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum WarningBody {
+    Text { text: String },
+    Message(ExportMessage),
+}
+
 /// One entry of an export's warnings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportWarning {
     kind: ExportWarningKind,
-    text: String,
+    #[serde(flatten)]
+    body: WarningBody,
 }
 
 impl ExportWarning {
@@ -48,7 +73,7 @@ impl ExportWarning {
     pub fn failure(text: impl Into<String>) -> Self {
         Self {
             kind: ExportWarningKind::Failure,
-            text: text.into(),
+            body: WarningBody::Text { text: text.into() },
         }
     }
 
@@ -56,7 +81,15 @@ impl ExportWarning {
     pub fn notice(text: impl Into<String>) -> Self {
         Self {
             kind: ExportWarningKind::Notice,
-            text: text.into(),
+            body: WarningBody::Text { text: text.into() },
+        }
+    }
+
+    /// A notice whose sentence is the catalog's for `message`.
+    pub fn notice_message(message: ExportMessage) -> Self {
+        Self {
+            kind: ExportWarningKind::Notice,
+            body: WarningBody::Message(message),
         }
     }
 
@@ -65,17 +98,37 @@ impl ExportWarning {
         self.kind
     }
 
-    /// This entry's text, for display.
-    pub fn text(&self) -> &str {
-        &self.text
+    /// This entry's text, for display; `None` for a catalog message.
+    pub fn text(&self) -> Option<&str> {
+        match &self.body {
+            WarningBody::Text { text } => Some(text),
+            WarningBody::Message(_) => None,
+        }
+    }
+
+    /// This entry's catalog message; `None` for a text entry.
+    pub fn message(&self) -> Option<&ExportMessage> {
+        match &self.body {
+            WarningBody::Text { .. } => None,
+            WarningBody::Message(message) => Some(message),
+        }
     }
 }
 
 /// `Notice: <text>` or `Failure: <text>`, as the CLI prints an entry on
-/// stderr. The label comes from the kind, never from the text.
+/// stderr, with a catalog message's sentence as its text. The label comes
+/// from the kind, never from the text.
 impl std::fmt::Display for ExportWarning {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.kind.label(), self.text)
+        match &self.body {
+            WarningBody::Text { text } => write!(f, "{}: {text}", self.kind.label()),
+            WarningBody::Message(message) => write!(
+                f,
+                "{}: {}",
+                self.kind.label(),
+                inspectah_core::catalog::sentence(message)
+            ),
+        }
     }
 }
 
@@ -150,6 +203,79 @@ mod tests {
             ExportWarning::failure("Notice: b").to_string(),
             "Failure: Notice: b"
         );
+    }
+
+    /// The render fixture the core catalog tests and the UI both read.
+    const RENDER_FIXTURE: &str =
+        include_str!("../../web/ui/src/__tests__/fixtures/contract/catalog-render.json");
+
+    /// The one keyed message, with the count the fixture uses.
+    const KEPT_KEYS: ExportMessage = ExportMessage::ImageHoldsKeptSshKeys { users: 2 };
+
+    /// The message's `key` is its catalog key, and the catalog has a
+    /// label for it.
+    #[test]
+    fn export_message_key_is_the_catalog_key() {
+        let value = serde_json::to_value(KEPT_KEYS).expect("serializes");
+        assert_eq!(value["key"], "image_holds_kept_ssh_keys");
+        assert!(inspectah_core::catalog::label("image_holds_kept_ssh_keys").is_some());
+    }
+
+    /// The fixture's case is this message as serialized, and the catalog
+    /// renders the variant to the fixture's sentence.
+    #[test]
+    fn export_message_matches_the_render_fixture() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(RENDER_FIXTURE).expect("the fixture parses");
+        let case = fixture["sentences"]
+            .as_array()
+            .expect("a sentences list")
+            .iter()
+            .find(|c| c["message"]["key"] == "image_holds_kept_ssh_keys")
+            .expect("a fixture case for image_holds_kept_ssh_keys");
+        assert_eq!(
+            serde_json::to_value(KEPT_KEYS).expect("serializes"),
+            case["message"]
+        );
+        assert_eq!(
+            inspectah_core::catalog::sentence(&KEPT_KEYS),
+            case["sentence"].as_str().expect("a sentence")
+        );
+    }
+
+    /// A keyed entry is flat beside `kind`, carries no `text`, parses
+    /// back equal, and prints its catalog sentence.
+    #[test]
+    fn keyed_entry_serializes_flat() {
+        let entry = ExportWarning::notice_message(KEPT_KEYS);
+        let json = serde_json::to_string(&entry).expect("serializes");
+        assert_eq!(
+            json,
+            r#"{"kind":"notice","key":"image_holds_kept_ssh_keys","users":2}"#
+        );
+        let back: ExportWarning = serde_json::from_str(&json).expect("parses");
+        assert_eq!(back, entry);
+        assert_eq!(back.message(), Some(&KEPT_KEYS));
+        assert_eq!(back.text(), None);
+        assert_eq!(
+            entry.to_string(),
+            format!("Notice: {}", inspectah_core::catalog::sentence(&KEPT_KEYS))
+        );
+        assert_eq!(
+            entry.to_string(),
+            "Notice: The image contains SSH keys kept by this scan for 2 of its local \
+             users: their holders can log in to every machine built from it. Build only \
+             test machines from this image."
+        );
+
+        // A text entry is unchanged on the wire and has no message.
+        let text = ExportWarning::notice("a");
+        assert_eq!(
+            serde_json::to_string(&text).expect("serializes"),
+            r#"{"kind":"notice","text":"a"}"#
+        );
+        assert_eq!(text.text(), Some("a"));
+        assert_eq!(text.message(), None);
     }
 
     /// A path keeps its slashes; control and non-ASCII characters become

@@ -3678,7 +3678,7 @@ mod tests {
             let warnings: Vec<String> =
                 export_warnings(&OwnershipPlan::from_snapshot(&snap, &Default::default()))
                     .iter()
-                    .map(|w| w.text().to_string())
+                    .map(|w| w.text().expect("a text entry").to_string())
                     .collect();
             let warnings = warnings.join("\n");
             for (surface, text) in [

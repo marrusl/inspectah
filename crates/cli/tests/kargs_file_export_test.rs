@@ -124,7 +124,7 @@ fn both_export_paths_write_bootc_kargs_and_name_the_redacted_one() {
 
     let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
         .iter()
-        .map(|n| n.text().to_owned())
+        .map(|n| n.text().expect("a text entry").to_owned())
         .collect();
     assert!(
         notices.contains(
@@ -214,7 +214,7 @@ fn quoted_kernel_arguments_are_read_as_the_kernel_reads_them() {
         let json = serde_json::to_string(&snap).expect("the snapshot serializes");
         let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
             .iter()
-            .map(|n| n.text().to_owned())
+            .map(|n| n.text().expect("a text entry").to_owned())
             .collect();
         for word in PASSWORD_WORDS {
             assert!(!json.contains(word), "{label}: the snapshot holds {word:?}");
@@ -328,7 +328,7 @@ fn nss_pam_and_comment_exemptions_do_not_apply_to_kernel_arguments() {
         assert_no_exempt_word_secret(label, "the snapshot", &json);
         let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
             .iter()
-            .map(|n| n.text().to_owned())
+            .map(|n| n.text().expect("a text entry").to_owned())
             .collect();
         for notice in &notices {
             assert_no_exempt_word_secret(label, "a notice", notice);
@@ -451,7 +451,7 @@ fn credential_kernel_arguments_are_redacted_by_name() {
         );
         let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
             .iter()
-            .map(|n| n.text().to_owned())
+            .map(|n| n.text().expect("a text entry").to_owned())
             .collect();
         assert!(
             notices.iter().all(|n| !n.contains(host.secret)),
@@ -599,7 +599,7 @@ fn an_empty_credential_value_does_not_hide_the_next_argument() {
         );
         let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
             .iter()
-            .map(|n| n.text().to_owned())
+            .map(|n| n.text().expect("a text entry").to_owned())
             .collect();
         assert!(
             notices.iter().all(|n| !n.contains(host.secret)),
@@ -638,7 +638,7 @@ fn selinux_kernel_arguments_are_never_carried() {
     let snap = reload(&scan(host));
     let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
         .iter()
-        .map(|n| n.text().to_owned())
+        .map(|n| n.text().expect("a text entry").to_owned())
         .collect();
     assert!(
         notices.iter().all(|n| !n.contains("kernel argument")),
@@ -807,7 +807,7 @@ fn dracut_credential_forms_are_redacted_and_owed() {
         let json = serde_json::to_string(&snap).expect("the snapshot serializes");
         let notices: Vec<String> = inspectah_pipeline::render::machine_state::export_notices(&snap)
             .iter()
-            .map(|n| n.text().to_owned())
+            .map(|n| n.text().expect("a text entry").to_owned())
             .collect();
         for secret in host.secrets {
             assert!(

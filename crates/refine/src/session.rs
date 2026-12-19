@@ -6012,7 +6012,8 @@ pub(crate) fn render_refine_export_with_limits(
     }
     // The ownership notice (§ 5.8), from the plan the Containerfile's
     // ownership lines and the staged modes come from, follows it: its
-    // counts and the after-deployment text, two entries at most.
+    // counts, the after-deployment text and the kept SSH keys entry,
+    // three entries at most.
     let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snap, &verified);
     let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(&plan);
     let after_ownership = after_redaction + ownership.len();
@@ -7439,7 +7440,7 @@ mod tests {
         .unwrap();
         let failed: Vec<&ExportWarning> = warnings
             .iter()
-            .filter(|w| w.text() == RPM_VA_FAILED_WARNING)
+            .filter(|w| w.text().expect("a text entry") == RPM_VA_FAILED_WARNING)
             .collect();
         assert_eq!(failed.len(), 1, "{warnings:?}");
         assert_eq!(
@@ -7458,7 +7459,9 @@ mod tests {
         )
         .unwrap();
         assert!(
-            clean.iter().all(|w| w.text() != RPM_VA_FAILED_WARNING),
+            clean
+                .iter()
+                .all(|w| w.text().expect("a text entry") != RPM_VA_FAILED_WARNING),
             "{clean:?}"
         );
     }
@@ -9493,11 +9496,12 @@ mod tests {
         let suffix = ": staged RPM not verified, not exported";
         let id = failure
             .text()
+            .expect("a text entry")
             .strip_suffix(suffix)
             .expect("the fixed suffix");
         assert_eq!(id.len(), NOT_VERIFIED_ID_MAX, "{id}");
         assert!(id.starts_with("evil____aaa") && id.ends_with("..."), "{id}");
-        assert!(failure.text().is_ascii());
+        assert!(failure.text().expect("a text entry").is_ascii());
 
         // An ordinary id is untouched.
         let pkg = PackageEntry {
@@ -9506,7 +9510,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            not_verified_warning(&pkg).text(),
+            not_verified_warning(&pkg).text().expect("a text entry"),
             "epel-release.noarch: staged RPM not verified, not exported"
         );
 

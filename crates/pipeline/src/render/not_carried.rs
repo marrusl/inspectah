@@ -1445,12 +1445,12 @@ mod tests {
         let notice = not_carried_notice(&excluded, &Default::default())
             .expect("an excluded owner gives a notice");
         assert!(
-            notice.text().starts_with(
+            notice.text().expect("a text entry").starts_with(
                 "2 packages that own a unit enabled on the source host are not carried: \
                  firewalld, python3-firewall."
             ),
             "{}",
-            notice.text()
+            notice
         );
     }
 
@@ -1620,10 +1620,18 @@ mod tests {
                 not_carried_notice(&snap, &Default::default()).expect("other owners give a notice");
             if named {
                 assert_eq!(cups_libs.enabled_units, ["cups-lpd.socket"], "{state:?}");
-                assert!(notice.text().contains("cups-libs"), "{}", notice.text());
+                assert!(
+                    notice.text().expect("a text entry").contains("cups-libs"),
+                    "{}",
+                    notice.text().expect("a text entry")
+                );
             } else {
                 assert!(cups_libs.enabled_units.is_empty(), "{state:?}");
-                assert!(!notice.text().contains("cups-libs"), "{}", notice.text());
+                assert!(
+                    !notice.text().expect("a text entry").contains("cups-libs"),
+                    "{}",
+                    notice.text().expect("a text entry")
+                );
             }
         }
     }
@@ -1813,7 +1821,8 @@ mod tests {
         assert_eq!(
             not_carried_notice(&snap, &Default::default())
                 .expect("a fleet notice")
-                .text(),
+                .text()
+                .expect("a text entry"),
             "2 packages that own a unit enabled on the source host are not carried: \
              cronie, firewalld. See the Not carried table in audit-report.md \
              and the # Not carried block in the Containerfile."
@@ -2191,7 +2200,11 @@ mod tests {
             let notice =
                 not_carried_notice_for_owners(&names(owners)).expect("owners give a notice");
             assert_eq!(notice.kind(), ExportWarningKind::Notice);
-            assert_eq!(notice.text(), format!("{lead}{TAIL}"), "{owners:?}");
+            assert_eq!(
+                notice.text().expect("a text entry"),
+                format!("{lead}{TAIL}"),
+                "{owners:?}"
+            );
         }
 
         // A held owner carries its reason after its name.
@@ -2202,7 +2215,7 @@ mod tests {
         ])
         .expect("owners give a notice");
         assert_eq!(
-            notice.text(),
+            notice.text().expect("a text entry"),
             format!(
                 "3 packages that own a unit enabled on the source host are not carried: \
                  agent (needs a repo disabled on the host), cronie, \
@@ -2218,7 +2231,7 @@ mod tests {
             held(hostile),
         ])
         .unwrap();
-        let text = notice.text();
+        let text = notice.text().expect("a text entry");
         assert!(text.contains("evil__X-Evil__1__aaa"), "{text}");
         assert!(text.len() < 512, "{} bytes", text.len());
         assert!(text.is_ascii() && !text.chars().any(|c| c.is_ascii_control()));

@@ -1101,10 +1101,17 @@ fn print_export_notices(
         let _ = writeln!(stderr, "{notice}");
     }
     // The ownership notice's counts, from the plan the export renders
-    // (spec § 5.8); the audit report lists each row.
-    if let Some(notice) =
-        inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snapshot, &no_uploads)
-            .export_notice()
+    // (spec § 5.8); the audit report lists each row. Right after them,
+    // the ownership entries that carry a catalog message: the kept SSH
+    // keys the image holds.
+    let ownership =
+        inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snapshot, &no_uploads);
+    if let Some(notice) = ownership.export_notice() {
+        let _ = writeln!(stderr, "{notice}");
+    }
+    for notice in inspectah_pipeline::render::ownership_notice::export_warnings(&ownership)
+        .iter()
+        .filter(|w| w.message().is_some())
     {
         let _ = writeln!(stderr, "{notice}");
     }
@@ -2705,6 +2712,69 @@ VARIANT_ID="workstation"
             print_export_notices(&snap, &mut err);
             let err = String::from_utf8(err).unwrap();
             assert_eq!(err.lines().collect::<Vec<_>>(), expected, "{name}");
+        }
+
+        // Kept SSH keys in the image: the catalog sentence, once, on the
+        // line right after the ownership counts line; none under
+        // Provisioning or when the scan kept no keys.
+        use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
+        let users = |delivery: LocalUserDelivery, keys: &[&str]| {
+            let mut snap = inspectah_core::snapshot::InspectionSnapshot::new();
+            snap.preserved_ssh_keys = !keys.is_empty();
+            snap.users_groups = Some(UserGroupSection {
+                users: vec![serde_json::json!({
+                    "name": "alice",
+                    "uid": 1001,
+                    "gid": 1001,
+                    "home": "/home/alice",
+                    "shell": "/bin/bash",
+                    "primary_group": "alice",
+                    "group_gids": {"alice": 1001},
+                    "ssh_key_count": keys.len(),
+                    "ssh_keys": keys
+                })],
+                local_user_delivery: delivery,
+                ..Default::default()
+            });
+            snap
+        };
+        let kept_keys = format!(
+            "Notice: {}",
+            inspectah_core::catalog::sentence(&serde_json::json!({
+                "key": "image_holds_kept_ssh_keys",
+                "users": 1
+            }))
+        );
+        assert!(
+            kept_keys.contains("for 1 of its local users"),
+            "{kept_keys}"
+        );
+        let key = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly alice@laptop"];
+        let printed = |snap: &inspectah_core::snapshot::InspectionSnapshot| {
+            let mut err = Vec::new();
+            print_export_notices(snap, &mut err);
+            String::from_utf8(err).unwrap()
+        };
+
+        let err = printed(&users(LocalUserDelivery::Image, &key));
+        let lines: Vec<&str> = err.lines().collect();
+        assert_eq!(
+            lines.iter().filter(|l| **l == kept_keys).count(),
+            1,
+            "{err}"
+        );
+        let at = lines.iter().position(|l| *l == kept_keys).expect("printed");
+        assert!(
+            at > 0 && lines[at - 1].starts_with("Notice: Carried file ownership: "),
+            "{err}"
+        );
+
+        for (name, snap) in [
+            ("provisioning", users(LocalUserDelivery::Provisioning, &key)),
+            ("no kept keys", users(LocalUserDelivery::Image, &[])),
+        ] {
+            let err = printed(&snap);
+            assert!(!err.contains("SSH keys"), "{name}: {err}");
         }
     }
 

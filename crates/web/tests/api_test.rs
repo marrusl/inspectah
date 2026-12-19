@@ -6677,14 +6677,17 @@ async fn export_header_carries_the_fleet_host_changes_line() {
     let header: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap();
     let lines: Vec<&serde_json::Value> = header
         .iter()
-        .filter(|w| w["text"] == expected[0].text())
+        .filter(|w| w["text"] == expected[0].text().expect("a text entry"))
         .collect();
     assert_eq!(lines.len(), 1, "{header:#?}");
     assert_eq!(lines[0]["kind"], "notice");
     assert!(
-        expected[0].text().contains("/etc/only-web-1.conf"),
+        expected[0]
+            .text()
+            .expect("a text entry")
+            .contains("/etc/only-web-1.conf"),
         "{}",
-        expected[0].text()
+        expected[0].text().expect("a text entry")
     );
 }
 
@@ -7017,6 +7020,76 @@ async fn local_user_delivery_route_sets_the_section_switch() {
     let (_, view) = get_json(&app, "/api/view").await;
     assert_eq!(view["local_user_delivery"], "provisioning");
     assert_eq!(view["preserved_hash_in_image"], false);
+}
+
+/// The header names kept SSH keys in the image by catalog key: under
+/// Image delivery, a session whose snapshot kept keys for one user sends
+/// the keyed entry exactly, with no `text`, and no text entry mentions
+/// the keys; the same session under Provisioning sends no keyed entry.
+#[tokio::test]
+async fn export_header_names_kept_keys_by_key() {
+    let mut snap = InspectionSnapshot::new();
+    snap.baseline = empty_baseline();
+    snap.preserved_ssh_keys = true;
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![serde_json::json!({
+            "name": "alice",
+            "uid": 1001,
+            "gid": 1001,
+            "home": "/home/alice",
+            "shell": "/bin/bash",
+            "primary_group": "alice",
+            "group_gids": {"alice": 1001},
+            "ssh_key_count": 1,
+            "ssh_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly alice@laptop"]
+        })],
+        ..Default::default()
+    });
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    }));
+    let header = |headers: &axum::http::HeaderMap| -> Vec<serde_json::Value> {
+        serde_json::from_str(headers["x-export-warnings"].to_str().unwrap()).unwrap()
+    };
+    let keyed = |entries: &[serde_json::Value]| -> Vec<serde_json::Value> {
+        entries
+            .iter()
+            .filter(|w| w.get("key").is_some())
+            .cloned()
+            .collect()
+    };
+
+    let (status, headers, _) = post_tarball(&app).await;
+    assert_eq!(status, StatusCode::OK);
+    let provisioning = header(&headers);
+    assert_eq!(keyed(&provisioning), Vec::<serde_json::Value>::new());
+
+    let (status, view) = post_json(
+        &app,
+        "/api/local-user-delivery",
+        serde_json::json!({"delivery": "image"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let (status, headers, _) = post_tarball(&app).await;
+    assert_eq!(status, StatusCode::OK);
+    let image = header(&headers);
+    assert_eq!(
+        keyed(&image),
+        vec![serde_json::json!({
+            "kind": "notice",
+            "key": "image_holds_kept_ssh_keys",
+            "users": 1
+        })],
+        "{image:#?}"
+    );
+    assert!(
+        image
+            .iter()
+            .filter_map(|w| w["text"].as_str())
+            .all(|t| !t.contains("SSH")),
+        "{image:#?}"
+    );
 }
 
 // ── Language packages view: one predicate with the export ──────────

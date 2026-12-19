@@ -265,7 +265,13 @@ fn an_enabled_instance_carries_its_templates_owner() {
         .not_carried_notice
         .clone()
         .expect("an excluded owner gives a notice");
-    assert!(notice.text().contains(TEMPLATE_OWNER), "{notice:?}");
+    assert!(
+        notice
+            .text()
+            .expect("a text entry")
+            .contains(TEMPLATE_OWNER),
+        "{notice:?}"
+    );
     set_package(&mut session, TEMPLATE_OWNER, "x86_64", true);
     assert_eq!(surfaces_of(&session).containerfile, before.containerfile);
 }
@@ -403,9 +409,9 @@ fn an_owner_needing_a_repo_the_image_does_not_enable_is_not_carried_by_default()
         let notice =
             not_carried_notice(&scanned, &Default::default()).expect("the scan notices agent");
         assert!(
-            notice.text().contains(&notice_entry),
+            notice.text().expect("a text entry").contains(&notice_entry),
             "{case}: {}",
-            notice.text()
+            notice.text().expect("a text entry")
         );
         let warnings = export_warnings(&RefineSession::new(as_scanned(run.snapshot.clone())));
         assert_eq!(warnings, vec![notice], "{case}: refine notices agent alike");
@@ -698,7 +704,9 @@ fn excluding_the_repo_holds_the_owner(path: &str, content: &str, repo: &str) {
         }
         let warnings = export_warnings(&session);
         assert!(
-            warnings.iter().any(|w| w.text().contains(&notice_entry)),
+            warnings
+                .iter()
+                .any(|w| w.text().expect("a text entry").contains(&notice_entry)),
             "{opened}: {warnings:?}"
         );
 
@@ -718,7 +726,7 @@ fn excluding_the_repo_holds_the_owner(path: &str, content: &str, repo: &str) {
         assert!(
             !export_warnings(&session)
                 .iter()
-                .any(|w| w.text().contains(REPO_EXCLUDED_HOLD)),
+                .any(|w| w.text().expect("a text entry").contains(REPO_EXCLUDED_HOLD)),
             "{opened}"
         );
     }
@@ -2027,7 +2035,7 @@ fn fleet_with(hosts: Vec<(&str, UnitHost)>, edit: impl FnOnce(&mut RefineSession
     edit(&mut session);
     let refine_warnings = export_warnings(&session)
         .iter()
-        .map(|w| w.text().to_owned())
+        .map(|w| w.text().expect("a text entry").to_owned())
         .collect();
     let refine_dir = dir.path().join("refine");
     std::fs::create_dir_all(&refine_dir).expect("mkdir");

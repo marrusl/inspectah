@@ -49,7 +49,9 @@ const RENDER_FIXTURE: &str =
 /// `warn_rows_left_unchanged`, `batch_not_accepted`,
 /// `bulk_include_not_accepted` and the `kernel_argument_*` keys are the
 /// refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`);
-/// `typed_value` is `inspectah_web::web_types::ValueOrigin::TypedValue`.
+/// `typed_value` is `inspectah_web::web_types::ValueOrigin::TypedValue`;
+/// `image_holds_kept_ssh_keys` is
+/// `inspectah_pipeline::export_warning::ExportMessage::ImageHoldsKeptSshKeys`.
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "unresolved_redaction_hint",
     "row_locked",
@@ -66,6 +68,7 @@ const KEYS_OUTSIDE_CORE: &[&str] = &[
     "kernel_argument_value_unwritable",
     "kernel_argument_discard_unwritable",
     "typed_value",
+    "image_holds_kept_ssh_keys",
 ];
 
 /// The typed fields of a key outside core that has any, with an example
@@ -79,15 +82,36 @@ const OUTSIDE_CORE_FIELDS: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
-/// The message for each key outside core, as the catalog reads it: a
-/// reason tagged `kind` with its example fields from
-/// [`OUTSIDE_CORE_FIELDS`], or none. The placeholder test holds each
-/// sentence to that field set, and the render fixture must have a case
-/// for each.
+/// The whole serialized message, as JSON text, of each key outside core
+/// whose owning type tags it with `key` or gives it a field that is not a
+/// string, which [`OUTSIDE_CORE_FIELDS`] cannot write. Each is exactly
+/// what the owning type serializes, so the render fixture's case for it
+/// matches: `image_holds_kept_ssh_keys` is the serialized
+/// `inspectah_pipeline::export_warning::ExportMessage`.
+const OUTSIDE_CORE_MESSAGES: &[&str] = &[r#"{"key":"image_holds_kept_ssh_keys","users":2}"#];
+
+/// The message for each key outside core, as the catalog reads it: its
+/// entry in [`OUTSIDE_CORE_MESSAGES`], or else a reason tagged `kind`
+/// with its example fields from [`OUTSIDE_CORE_FIELDS`], or none. The
+/// placeholder test holds each sentence to that field set, and the
+/// render fixture must have a case for each.
 fn outside_core_messages() -> Vec<Value> {
+    let typed: Vec<Value> = OUTSIDE_CORE_MESSAGES
+        .iter()
+        .map(|text| serde_json::from_str(text).expect("an outside-core message parses"))
+        .collect();
+    for message in &typed {
+        assert!(
+            KEYS_OUTSIDE_CORE.iter().any(|k| message["key"] == *k),
+            "{message} is not a key in KEYS_OUTSIDE_CORE"
+        );
+    }
     KEYS_OUTSIDE_CORE
         .iter()
         .map(|key| {
+            if let Some(message) = typed.iter().find(|m| m["key"] == *key) {
+                return message.clone();
+            }
             let mut message = serde_json::json!({ "kind": key });
             let fields = OUTSIDE_CORE_FIELDS
                 .iter()

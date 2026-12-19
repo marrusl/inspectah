@@ -3043,7 +3043,7 @@ mod ownership {
         let notice = plan.export_notice().expect("the fixture's plan has notes");
         assert_eq!(notice.kind(), ExportWarningKind::Notice);
         assert_eq!(
-            notice.text(),
+            notice.text().expect("a text entry"),
             "Carried file ownership: 1 account declared in sysusers/ because nothing creates it; \
              1 world-writable path narrowed under /etc. See audit-report.md."
         );

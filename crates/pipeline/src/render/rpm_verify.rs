@@ -48,7 +48,7 @@ mod tests {
         ]);
         let notice = rpm_va_failed_notice(&snap).expect("rpm -Va failed");
         assert_eq!(notice.kind(), ExportWarningKind::Failure);
-        assert_eq!(notice.text(), RPM_VA_FAILED_WARNING);
+        assert_eq!(notice.text().expect("a text entry"), RPM_VA_FAILED_WARNING);
     }
 
     /// The code, not the prose, identifies the warning: a reworded

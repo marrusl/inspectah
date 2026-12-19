@@ -303,6 +303,7 @@ mod tests {
         let redacted = vec![file.path.clone()];
         let text = no_owner_notice(&file, OwnedKind::RepoFile, &redacted)
             .text()
+            .expect("a text entry")
             .to_owned();
         assert_eq!(
             text,
@@ -313,6 +314,7 @@ mod tests {
         assert!(!text.contains("gpgkey"));
         let unexplained = no_owner_notice(&file, OwnedKind::RepoFile, &[])
             .text()
+            .expect("a text entry")
             .to_owned();
         assert!(unexplained.contains("its [section] headers were changed after the scan"));
     }

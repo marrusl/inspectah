@@ -2284,7 +2284,7 @@ mod tests {
             assert_eq!(notice.is_some(), *left_out > 0, "{cmdline}");
             if let Some(notice) = notice {
                 assert_eq!(
-                    notice.text(),
+                    notice.text().expect("a text entry"),
                     format!(
                         "1 kernel argument left out: {}",
                         inspectah_core::catalog::sentence(

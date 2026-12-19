@@ -1768,6 +1768,42 @@ mod tests {
         );
     }
 
+    /// A keyed entry rides among text entries: it round-trips whole, and
+    /// the size cap counts its serialized bytes, so a text entry after it
+    /// that fills the header to the byte fits, and one byte more does not.
+    #[test]
+    fn warnings_header_value_carries_keyed_entries() {
+        use inspectah_pipeline::export_warning::ExportMessage;
+        let keyed =
+            ExportWarning::notice_message(ExportMessage::ImageHoldsKeptSshKeys { users: 2 });
+        let mixed = vec![
+            ExportWarning::notice("counts"),
+            keyed.clone(),
+            ExportWarning::notice("after"),
+        ];
+        let rendered = warnings_header_value(&mixed);
+        assert!(
+            rendered.contains(r#"{"kind":"notice","key":"image_holds_kept_ssh_keys","users":2}"#),
+            "{rendered}"
+        );
+        assert_eq!(parse_header(&rendered), mixed);
+
+        // `[`, the keyed entry and its comma, the filler and its comma.
+        let keyed_bytes = serde_json::to_string(&keyed).unwrap().len() + 1;
+        let empty_bytes = serde_json::to_string(&ExportWarning::notice(""))
+            .unwrap()
+            .len()
+            + 1;
+        let room = MAX_HEADER_BYTES - 2 - keyed_bytes - empty_bytes;
+        let fits = vec![keyed.clone(), ExportWarning::notice("x".repeat(room))];
+        assert_eq!(parse_header(&warnings_header_value(&fits)), fits);
+        let over = vec![keyed.clone(), ExportWarning::notice("x".repeat(room + 1))];
+        assert_eq!(
+            parse_header(&warnings_header_value(&over)),
+            vec![keyed, ExportWarning::notice("...and 1 more")]
+        );
+    }
+
     /// Exactly which layer closes which byte.
     ///
     /// The doc on [`EXPORT_WARNINGS_HEADER`] first credited
@@ -1790,7 +1826,10 @@ mod tests {
             "{rendered}"
         );
         assert!(rendered.contains("\\r\\n"), "{rendered}");
-        assert_eq!(parse_header(&rendered)[0].text(), "a\r\nX-Evil: 1");
+        assert_eq!(
+            parse_header(&rendered)[0].text().expect("a text entry"),
+            "a\r\nX-Evil: 1"
+        );
 
         // The half it does not own. If this ever starts failing,
         // serde_json got stricter and the note above needs revising --

@@ -785,6 +785,13 @@
     },
     {
       "message": {
+        "key": "image_holds_kept_ssh_keys",
+        "users": 2
+      },
+      "sentence": "The image contains SSH keys kept by this scan for 2 of its local users: their holders can log in to every machine built from it. Build only test machines from this image."
+    },
+    {
+      "message": {
         "kind": "redaction_state_differs",
         "raw_hosts": [
           "db-1",

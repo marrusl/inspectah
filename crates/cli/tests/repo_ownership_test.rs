@@ -1128,9 +1128,10 @@ fn t5_one_file_with_mixed_toggles_ships_whole_and_says_so() {
         .render(&packed.path().join("x.tar.gz"))
         .unwrap();
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.text().starts_with(&format!("{AB} also defines repo a"))),
+        warnings.iter().any(|w| w
+            .text()
+            .expect("a text entry")
+            .starts_with(&format!("{AB} also defines repo a"))),
         "{warnings:?}"
     );
     s.apply(set_repo("b", false)).unwrap();
@@ -2372,7 +2373,7 @@ fn t7_a_key_no_copied_version_names_is_left_out_and_named() {
         .render(&packed.path().join("x.tar.gz"))
         .unwrap();
     assert!(
-        warnings.iter().any(|w| w.text()
+        warnings.iter().any(|w| w.text().expect("a text entry")
             == format!(
                 "{B} is not copied: no version of a repo file that the export copies names it. \
                  h1, h2, h3 have it because a different version of a repo file names it there."
@@ -2805,7 +2806,9 @@ fn t10_a_key_whose_reference_redaction_rewrote_is_left_out_and_named() {
          restore it and add the key to the image yourself."
     );
     assert!(
-        warnings.iter().any(|w| w.text() == expected),
+        warnings
+            .iter()
+            .any(|w| w.text().expect("a text entry") == expected),
         "{warnings:?}"
     );
 
@@ -2836,7 +2839,9 @@ fn t10_a_key_whose_reference_redaction_rewrote_is_left_out_and_named() {
     );
     let warnings = export_warnings(&s);
     assert!(
-        warnings.iter().any(|w| w.text() == combined),
+        warnings
+            .iter()
+            .any(|w| w.text().expect("a text entry") == combined),
         "{warnings:?}"
     );
 

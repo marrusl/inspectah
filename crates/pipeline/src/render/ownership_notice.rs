@@ -30,7 +30,7 @@ use super::ownership::{
 use super::safety::ExportPath;
 use super::sysusers::{SYSUSERS_DIR, sysusers_files};
 use super::users::DeliveryGap;
-use crate::export_warning::ExportWarning;
+use crate::export_warning::{ExportMessage, ExportWarning};
 
 /// The audit report's heading for the notice, and the HTML section's
 /// title.
@@ -260,12 +260,22 @@ pub fn after_deployment_notice() -> ExportWarning {
 }
 
 /// The ownership entries of an export's warnings: the counts, then the
-/// after-deployment text; empty when the plan reports nothing.
+/// after-deployment text, then the keyed entry naming how many users'
+/// kept SSH keys the image holds when it holds any; empty when the plan
+/// reports nothing.
 pub fn export_warnings(plan: &OwnershipPlan) -> Vec<ExportWarning> {
-    match plan.export_notice() {
-        Some(counts) => vec![counts, after_deployment_notice()],
-        None => Vec::new(),
+    let Some(counts) = plan.export_notice() else {
+        return Vec::new();
+    };
+    let mut warnings = vec![counts, after_deployment_notice()];
+    if let Some(users) = plan.image_users.filter(|u| u.credentials.keys) {
+        warnings.push(ExportWarning::notice_message(
+            ExportMessage::ImageHoldsKeptSshKeys {
+                users: users.users_with_keys,
+            },
+        ));
     }
+    warnings
 }
 
 fn markdown(row: &Row) -> String {
@@ -1370,7 +1380,10 @@ mod tests {
             ..OwnershipPlan::default()
         };
         let warnings = export_warnings(&plan);
-        let texts: Vec<&str> = warnings.iter().map(ExportWarning::text).collect();
+        let texts: Vec<&str> = warnings
+            .iter()
+            .map(|w| w.text().expect("a text entry"))
+            .collect();
         assert_eq!(
             texts[0],
             "Carried file ownership: 1 world-writable path carried. See audit-report.md."
@@ -1547,7 +1560,7 @@ mod tests {
         );
         let warnings = export_warnings(&plan);
         assert_eq!(
-            warnings[0].text(),
+            warnings[0].text().expect("a text entry"),
             "Carried file ownership: getfacl is not installed, so ACLs were not checked; \
              getcap is not installed, so capabilities were not checked. See audit-report.md."
         );

@@ -478,7 +478,10 @@ mod tests {
         assert_eq!(automatic_count(&snap), 2);
         assert_eq!(left_out_count(&snap), 5);
         assert_eq!(
-            left_out_notice(&snap).unwrap().text(),
+            left_out_notice(&snap)
+                .unwrap()
+                .text()
+                .expect("a text entry"),
             "5 machine-state files left out. At provisioning: realm join, insights-client \
              --register."
         );
@@ -501,7 +504,7 @@ mod tests {
         let notices = warn_override_notices(&snap);
         assert_eq!(notices.len(), 1);
         assert_eq!(
-            notices[0].text(),
+            notices[0].text().expect("a text entry"),
             "Host identity included in the image: /etc/iscsi/initiatorname.iscsi"
         );
     }
@@ -540,7 +543,7 @@ mod tests {
         assert_eq!(cf[1], owed_line);
         let notices: Vec<String> = export_notices(&alone)
             .iter()
-            .map(|n| n.text().to_owned())
+            .map(|n| n.text().expect("a text entry").to_owned())
             .collect();
         assert_eq!(notices, vec![notice.to_owned()]);
 
@@ -555,7 +558,7 @@ mod tests {
         assert_eq!(cf.last().map(String::as_str), Some(owed_line), "{cf:?}");
         let notices: Vec<String> = export_notices(&both)
             .iter()
-            .map(|n| n.text().to_owned())
+            .map(|n| n.text().expect("a text entry").to_owned())
             .collect();
         assert_eq!(notices.len(), 2, "{notices:?}");
         assert_eq!(notices[1], notice);
@@ -644,12 +647,12 @@ mod tests {
         );
         let notice = left_out_notice(&snap).unwrap();
         assert!(
-            notice.text().ends_with(
+            notice.text().expect("a text entry").ends_with(
                 "insights-client --register, nvme gen-hostnqn > /etc/nvme/hostnqn and its UUID \
                  to /etc/nvme/hostid."
             ),
             "{}",
-            notice.text()
+            notice
         );
         assert!(table_row(&snap, "/etc/machine-id").contains("recreated at first boot"));
     }

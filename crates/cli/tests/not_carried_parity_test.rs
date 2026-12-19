@@ -878,7 +878,7 @@ fn the_export_notices_unit_owners_the_operator_excludes() {
             vec![ExportWarning::notice(OWNERS_NOTICE)],
             "{label}"
         );
-        let text = warnings[0].text();
+        let text = warnings[0].text().expect("a text entry");
         assert!(!text.contains("httpd"), "{label}: {text}");
         assert!(!text.contains("python3-firewall"), "{label}: {text}");
     }
@@ -933,11 +933,14 @@ fn the_notice_leads_a_failure_from_the_same_export() {
             "{label}: {warnings:?}"
         );
         assert!(
-            warnings[0].text().contains("firewalld, rhc"),
+            warnings[0]
+                .text()
+                .expect("a text entry")
+                .contains("firewalld, rhc"),
             "{label}: {warnings:?}"
         );
         assert_eq!(
-            warnings[1].text(),
+            warnings[1].text().expect("a text entry"),
             format!("{REPOLESS_PACKAGE}.x86_64: staged RPM not verified, not exported"),
             "{label}"
         );
@@ -1108,11 +1111,15 @@ fn the_projections_unit_owners_are_the_ones_the_notice_names() {
         assert!(
             notice
                 .text()
+                .expect("a text entry")
                 .starts_with(&format!("{} packages", owners.len())),
             "{label}: {notice:?}"
         );
         for owner in &owners {
-            assert!(notice.text().contains(owner), "{label}: {notice:?}");
+            assert!(
+                notice.text().expect("a text entry").contains(owner),
+                "{label}: {notice:?}"
+            );
         }
         assert_eq!(export_warnings(&session), vec![notice], "{label}");
     }
@@ -1163,7 +1170,10 @@ fn excluding_a_unit_owner_lists_it_and_including_it_restores_the_default() {
                 .not_carried_notice
                 .clone()
                 .unwrap_or_else(|| panic!("{ctx}: an excluded owner gives a notice"));
-            assert!(notice.text().contains(name), "{ctx}: {notice:?}");
+            assert!(
+                notice.text().expect("a text entry").contains(name),
+                "{ctx}: {notice:?}"
+            );
             assert_eq!(export_warnings(&session), vec![notice], "{ctx}");
 
             if *name == "rhc" {
@@ -1316,7 +1326,10 @@ fn excluding_the_leaf_keeps_the_unit_owner_it_pulled_in() {
             .not_carried_notice
             .clone()
             .unwrap_or_else(|| panic!("{ctx}: an excluded owner gives a notice"));
-        assert!(notice.text().contains(owner), "{ctx}: {notice:?}");
+        assert!(
+            notice.text().expect("a text entry").contains(owner),
+            "{ctx}: {notice:?}"
+        );
 
         set_package(&mut session, LEAF, "x86_64", true);
         set_package(&mut session, owner, owner_arch, true);
@@ -1459,7 +1472,7 @@ fn a_fleet_of_identical_hosts_carries_its_unit_owners() {
     assert!(
         !all_export_warnings(&session)
             .iter()
-            .any(|w| w.text().contains("not carried")),
+            .any(|w| w.text().expect("a text entry").contains("not carried")),
         "the refine export of the aggregate sends no not-carried notice"
     );
     let refine_dir = dir.path().join("refine");

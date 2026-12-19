@@ -202,7 +202,7 @@ fn aggregate_command_and_export_print_the_fleet_notices() {
         .expect("the export writes");
     let exported: Vec<&str> = warnings
         .iter()
-        .map(|w| w.text())
+        .map(|w| w.text().expect("a text entry"))
         .filter(|t| t.contains("has different ids") || t.starts_with("The image leaves out"))
         .collect();
     let from_cli: Vec<&str> = printed

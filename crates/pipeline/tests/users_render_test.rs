@@ -32,6 +32,7 @@ use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_pipeline::collect::finish_ownership;
+use inspectah_pipeline::export_warning::{ExportMessage, ExportWarning};
 use inspectah_pipeline::render::ownership::OwnershipPlan;
 use inspectah_pipeline::render::users;
 
@@ -1975,10 +1976,15 @@ fn mixed_users() {
             keys: true,
         }
     );
-    let image_users = OwnershipPlan::from_snapshot(&snap, &Default::default())
-        .image_users
-        .expect("local users in the image");
+    let plan = OwnershipPlan::from_snapshot(&snap, &Default::default());
+    let image_users = plan.image_users.expect("local users in the image");
     assert_eq!(image_users.users_with_keys, 1);
+    assert_eq!(
+        inspectah_pipeline::render::ownership_notice::export_warnings(&plan).last(),
+        Some(&ExportWarning::notice_message(
+            ExportMessage::ImageHoldsKeptSshKeys { users: 1 }
+        ))
+    );
     let dir = tempfile::tempdir().expect("tempdir");
     inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
         .expect("render");

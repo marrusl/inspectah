@@ -1320,7 +1320,7 @@ mod tests {
         for (items, want) in cases {
             let snap = test_snapshot_with_unmanaged(items);
             let notice = unmanaged_redaction_notice(&snap);
-            assert_eq!(notice.as_ref().map(ExportWarning::text), want);
+            assert_eq!(notice.as_ref().and_then(ExportWarning::text), want);
             if let Some(n) = notice {
                 assert_eq!(n.kind(), crate::export_warning::ExportWarningKind::Notice);
             }

@@ -491,7 +491,11 @@ fn account_listing_on_every_surface() {
     let warnings = export_warnings(&snap);
     let user_lines: Vec<String> = warnings
         .iter()
-        .filter(|w| w.text().starts_with("The user appsvc has different ids"))
+        .filter(|w| {
+            w.text()
+                .expect("a text entry")
+                .starts_with("The user appsvc has different ids")
+        })
         .map(|w| w.to_string())
         .collect();
     assert_eq!(user_lines.len(), 1, "one line for the user: {warnings:?}");
@@ -540,7 +544,7 @@ fn account_warnings_name_every_account() {
     let warnings = export_warnings(&snap);
     let accounts: Vec<&str> = warnings
         .iter()
-        .map(|w| w.text())
+        .map(|w| w.text().expect("a text entry"))
         .filter(|t| t.contains("has different ids"))
         .collect();
     assert_eq!(accounts.len(), names.len() * 2, "{warnings:?}");
@@ -557,7 +561,7 @@ fn account_warnings_name_every_account() {
     assert!(
         warnings
             .iter()
-            .all(|w| !w.text().contains(" more accounts")),
+            .all(|w| !w.text().expect("a text entry").contains(" more accounts")),
         "no line stands in for others: {warnings:?}"
     );
     let audit = audit_of(&snap);
@@ -589,12 +593,13 @@ fn host_changes_not_carried_warning() {
         .iter()
         .find(|w| {
             w.text()
+                .expect("a text entry")
                 .starts_with("The image leaves out content some hosts changed.")
         })
         .unwrap_or_else(|| panic!("the host changes line: {warnings:?}"));
     assert_eq!(line.kind(), ExportWarningKind::Notice);
     assert_eq!(
-        line.text(),
+        line.text().expect("a text entry"),
         "The image leaves out content some hosts changed. Rows by reason: content differs per \
          host, 0; not on every host, 1; not included on every host, 0; another variant selected, \
          1. Among them: /etc/differs.conf and /etc/only-web-1.conf. inspectah cannot tell which \
@@ -631,7 +636,7 @@ fn fleet_warning_values_are_header_safe() {
     ]);
     let warnings = export_warnings(&snap);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    let text = warnings[0].text();
+    let text = warnings[0].text().expect("a text entry");
     assert!(text.bytes().all(|b| (0x20..0x7f).contains(&b)), "{text}");
     assert!(text.len() < 600, "{} bytes: {text}", text.len());
 }
@@ -824,7 +829,7 @@ fn directory_account_listing_says_the_image_does_not_create_it() {
         let warnings = export_warnings(snap);
         let line = warnings
             .iter()
-            .map(|w| w.text())
+            .map(|w| w.text().expect("a text entry"))
             .find(|t| t.contains(&format!("directory user {account} ")))
             .unwrap_or_else(|| panic!("{account}'s line: {warnings:?}"));
         assert!(line.starts_with(lead), "{lead:?}\nin {line}");
@@ -921,7 +926,7 @@ fn account_creation_honors_the_pinned_id_with_a_minority_first_host() {
     let image = delivered(fleet_of(), LocalUserDelivery::Image);
     let listing = export_warnings(&image)
         .into_iter()
-        .map(|w| w.text().to_string())
+        .map(|w| w.text().expect("a text entry").to_string())
         .find(|t| t.starts_with("The user appsvc has different ids"))
         .expect("the user's line");
     assert!(listing.contains("it gets id 1001"), "{listing}");
@@ -1007,7 +1012,7 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
     let image = delivered(fleet_of(), LocalUserDelivery::Image);
     let listing = export_warnings(&image)
         .into_iter()
-        .map(|w| w.text().to_string())
+        .map(|w| w.text().expect("a text entry").to_string())
         .find(|t| t.starts_with("No id was left to pin the user svc-a"))
         .expect("svc-a's line");
     assert!(!listing.contains("3001;"), "{listing}");
@@ -1291,7 +1296,7 @@ fn provisioning_writes_fixed_ids_and_promises_no_order() {
     let listing = |snap: &InspectionSnapshot, lead: &str| {
         export_warnings(snap)
             .into_iter()
-            .map(|w| w.text().to_string())
+            .map(|w| w.text().expect("a text entry").to_string())
             .find(|t| t.starts_with(lead))
             .unwrap_or_else(|| panic!("{lead:?} line"))
     };

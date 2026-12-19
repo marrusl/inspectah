@@ -229,7 +229,10 @@ fn ownership_parity_every_matrix_snapshot() {
             1,
             "{name}: {warnings:?}"
         );
-        let text: String = warnings.iter().map(|w| format!("{}\n", w.text())).collect();
+        let text: String = warnings
+            .iter()
+            .map(|w| format!("{}\n", w.text().expect("a text entry")))
+            .collect();
         for item in AFTER_DEPLOYMENT_ITEMS {
             assert_eq!(text.matches(item).count(), 1, "{name}: {item:?}");
         }
