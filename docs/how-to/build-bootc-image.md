@@ -110,8 +110,9 @@ are needed:
 - **Building on macOS, Fedora, or CI:** mounts subscription material from
   the tarball's `subscription/` directory. This requires a scan made with
   `--preserve subscription`. A refine export carries `subscription/` when
-  the scan was taken with `--preserve subscription`, and only then; the Export dialog then asks you to acknowledge the
-  sensitive data. For example, to build the scan tarball:
+  the scan was taken with `--preserve subscription`, and only then; the
+  Export dialog then asks you to acknowledge the sensitive data. For
+  example, to build the scan tarball:
 
 ```bash
 # On the RHEL host: preserve subscription material
