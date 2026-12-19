@@ -18,7 +18,14 @@ The value is a JSON array of objects, never a bare string:
   A failure is something the operator asked for that is not in the
   export. A notice is worth knowing about an export that is otherwise as
   asked. A client styles by `kind` and never infers severity from `text`.
-- `text` is display text, printable ASCII.
+- `text` is display text, printable ASCII. A keyed entry has no `text`:
+  it carries a catalog `key` and typed fields flat beside `kind`, such as
+  `{"kind":"notice","key":"image_holds_kept_ssh_keys","users":2}`
+  (`ExportWarning::notice_message`, `ExportMessage` in
+  `crates/pipeline/src/export_warning.rs`). `ExportWarning::text()` is
+  `None` for it; a caller that needs the display form uses `Display`,
+  which prints the catalog sentence. Keyed entries count toward the entry
+  and byte caps like any other.
 - At most 20 entries (`MAX_HEADER_WARNINGS`) and 7 KB
   (`MAX_HEADER_BYTES`, the tail included): the leading run of whole
   entries that fits both, then one more, `"...and N more"`, counting
@@ -58,14 +65,18 @@ back). `render_refine_export` in `crates/refine/src/session.rs` returns:
 - `ownership_notice::export_warnings`
   (`crates/pipeline/src/render/ownership_notice.rs`): two notices, right
   after the unmanaged redaction notice, when the render's ownership plan
-  reports anything (§ 5.8 of the carried-file ownership spec):
+  reports anything (§ 5.8 of the carried-file ownership spec), then a keyed
+  third, `image_holds_kept_ssh_keys`, when the Image-delivery block writes
+  kept SSH keys (`users` is how many users' keys the image holds, from
+  `keys_in_image`). The two:
   `OwnershipPlan::export_notice`, the counts of fallbacks, created and
   provisioned accounts, sysusers.d overrides, special bits, world-writable
   and refused paths, ACL and capability findings and gaps, and `Image`
   users, pointing at `audit-report.md`; then the fixed after-deployment
   text. Neither holds host text, and both come from the same plan as the
   Containerfile's ownership lines and the staged modes. The scan prints
-  the counts entry alone on stderr.
+  the counts entry on stderr, then the keyed entry's catalog sentence
+  when there is one.
   A hand-made fixture whose carried files have no `ownership.paths`
   record falls back on every one and so gets this notice; record the
   paths when a test means to assert `[]`.
@@ -120,7 +131,12 @@ and it never throws, because the tarball is already downloaded when it runs:
 - A missing header is `[]`.
 - A header that is not JSON, or not an array, becomes one `failure` entry
   saying the warnings could not be read. Entries without a string `text`
-  are dropped and replaced by that same entry, once, at the end.
+  and without a known catalog `key` are dropped and replaced by that same
+  entry, once, at the end.
+- A keyed entry is rendered from the client's catalog
+  (`crates/web/ui/src/catalog/en.json`) into its sentence. An unknown key,
+  or a catalog render error, is the same unreadable failure, never a
+  thrown error.
 - An unknown `kind` is shown as a `failure`, never hidden and never
   downgraded to a notice.
 - A list longer than `MAX_CLIENT_WARNINGS` (21: the server's

@@ -612,10 +612,18 @@ Blueprint TOML artifacts. The section has one switch for all of them:
   every local user in the Containerfile, for testing; it is not recommended
   for production, and a hash kept with "Keep existing password" is then
   written into an image layer. The image gets each account and no home
-  content: the home directory is created at first boot, and the user's SSH
-  keys are not part of the image. Provision them at install time, for
-  example with the `sshkey` lines in the Kickstart artifact, cloud-init or
-  a systemd credential. The Containerfile names the key file the host had.
+  content: the home directory is created at first boot. SSH keys kept
+  with `--preserve ssh-keys` go into the image: the first boot creates
+  each user's `~/.ssh/authorized_keys` from them, and only if the file does
+  not exist yet, so a file an installer or a user already wrote is never
+  overwritten. The Kickstart and Blueprint TOML then carry no key for those
+  users, only a comment that the image holds them. Anyone holding a kept
+  key can log in to every machine built from the image, so build only test
+  machines from it. Keys the image does not hold, because the scan redacted
+  them, the user's home is not created by the image, or a key was refused
+  for a control character, stay a provisioning matter: use the `sshkey`
+  lines in the Kickstart artifact, cloud-init or a systemd credential, and
+  the Containerfile names the key file the host had.
   With Image, a carried file a local user owns is owned by name. With
   Provisioning, it is owned by the id the Kickstart or blueprint gives the
   user, behind a build guard; a file owned by a user neither creates falls
@@ -627,6 +635,12 @@ Each user card also has:
   only when the scan preserved the user's hash, and then selected at
   first), or "Set new password", which you type and confirm in the
   browser. The export writes a hash only for the last two.
+
+Under Image, a user with no password and no SSH key in the image cannot
+log in to a machine built from it, and the card says so. Set a password
+for the user here, or scan again with
+`--preserve password-hashes,ssh-keys` so the scan keeps what the image
+needs.
 
 The Users & Groups view produces Kickstart and Blueprint TOML artifacts for
 the output tarball, and the artifact preview shows how each user will appear

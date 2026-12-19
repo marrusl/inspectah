@@ -84,8 +84,12 @@ account data, and the six ignored tests that need real input are run.
 Users in the image are of little use without their passwords and keys,
 so a scan that redacted them cannot test the feature end to end. Keep
 the main scan redacted: that is the default most operators run, and the
-rest of the check is about it. Scan the same guest a second time with
-the two users items preserved:
+rest of the check is about it. Before the second scan, generate a key
+pair on the Mac for the run and add its public key to `appuser`'s
+`authorized_keys` beside driftify's planted line. Add a second generated
+public key with the option `command="echo a\nb"` (a literal backslash
+and `n`) and a `%` in its comment. Then scan the same guest a second
+time with the two users items preserved:
 
 ```
 sudo ./inspectah scan -y --progress flat \
@@ -114,15 +118,47 @@ planted `authorized_keys` line. Check:
   report carries the warning that begins "Local user delivery is set to
   Image, so each password hash kept with Preserve is written into an
   image layer".
-- **Keys do not go into the image.** The export delivers them at
-  provisioning only. The users block ends with the comment that SSH
-  keys are not part of the image, the line `# inspectah-users.ks has the
-  sshkey lines for the keys this scan kept.`, and one line per user
-  saying how many keys it had. `inspectah-users.ks` has an
-  `sshkey --username=appuser "..."` line and `inspectah-users.toml` a
-  `key = ` line for it. The image holds no `authorized_keys` for any
-  user: homes are made at boot by tmpfiles, and nothing is written under
-  `/home` or `/var` at build time.
+- **Keys go into the image.** The users block has the `COPY` of
+  `config/usr/lib/tmpfiles.d/inspectah-users.conf` and no "not in this
+  image" comment for `appuser`. The staged file has a `d` line for
+  `/var/home/appuser/.ssh` and an `f` line for `authorized_keys` carrying
+  both keys. `inspectah-users.ks` and `inspectah-users.toml` have the
+  comment that `appuser`'s SSH keys are in the image and no `sshkey` or
+  `key =` line for it.
+
+Install by two routes, each booted:
+
+- `bootc install to-existing-root`, the route this skill already boots.
+  The new deployment's `/var` starts empty, so only the image supplies
+  `appuser`'s keys.
+- A bootc-image-builder disk built with `inspectah-users.toml`, attached
+  to the guest as a second disk or made into a new VM, and booted. With no
+  `key =` line for `appuser`, tmpfiles writes both keys, as on the first
+  route. That attachment is the one VM configuration change this check
+  makes beyond start, stop and revert (Mark Russell, 2026-12-18). After
+  the first-boot checks, detach the disk or delete the VM made for it,
+  and confirm it: the guest's configuration lists only the disks it had
+  before the run, and the hypervisor lists no VM made for this check.
+  Then revert the guest's snapshot. The run record states both.
+
+On first boot of each route, on RHEL 9 and RHEL 10:
+
+1. Log in with the generated key and nothing else, so a fallback cannot
+   hide a failure:
+   `ssh -o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -i <generated key> appuser@<vm>`.
+   `appuser` has no password. On failure, read `sshd -T` (`usepam`,
+   `authorizedkeysfile`) and `chage -l appuser` before changing anything.
+2. `systemctl show -p After sshd.service` and the boot journal show sshd
+   starting after `systemd-tmpfiles-setup.service` finished.
+3. `stat -c '%a %U %G'` on `/var/home/appuser`, `.ssh` and
+   `authorized_keys` gives `700`, `700`, `600`, owner `appuser` and group
+   `id -gn appuser`; `cmp` of `authorized_keys` with the expected bytes
+   passes: both keys as kept, each followed by one newline.
+4. Before any relabel, `matchpathcon /home/appuser/.ssh /var/home/appuser/.ssh`
+   and `ls -Zd /var/home/appuser/.ssh /var/home/appuser/.ssh/authorized_keys`
+   show `ssh_home_t`.
+
+Put no key material or hash in the run's notes.
 
 The preserved tarball, its export and the image hold the guest
 account's real password hash. Keep them on the guest and the Mac, and

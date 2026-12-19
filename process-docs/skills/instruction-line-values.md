@@ -129,10 +129,18 @@ it. Enumerate every interpolation on a line before calling it closed.
 ## Out of Scope
 
 Verbatim snapshot file contents are copied, not built: config files,
-repo files, drop-ins, quadlet and timer units, manifests, env files and
-the `authorized_keys` content. A snapshot that controls them controls
+repo files, drop-ins, quadlet and timer units, manifests and env files.
+A snapshot that controls them controls
 those files outright, so line structure inside them is not this rule's
 concern. The Markdown and HTML reports are display only.
+
+`authorized_keys` content is not on that list. Under Image delivery each
+kept key is built onto a tmpfiles `f` line (`TmpfilesKey` in
+`crates/pipeline/src/render/users.rs`): `\` and `%` are escaped, and a key
+holding a line terminator or any control character, C1, U+2028 and U+2029
+included, or an empty one, is refused with a FIXME and writes no line. The
+ignored build test (`users_build_test.rs`) proves the bytes that reach
+`authorized_keys` on each release's own `systemd-tmpfiles`.
 
 **Sysctl keys and values are trusted host configuration** (Mark,
 2026-11-11), the same trust boundary as the verbatim files above. They

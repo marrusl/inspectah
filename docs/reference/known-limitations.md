@@ -28,8 +28,11 @@ or group it names is missing from the host's files.
 
 **Workarounds.** Make account changes on the deployed host the same way the
 image would, or reconcile `/etc/passwd` and `/etc/group` there after the
-update. SSH keys are not in the image: provision them at install time with
-kickstart (`sshkey`), cloud-init or a systemd credential.
+update. SSH keys are in the image only when local user delivery is Image
+and the scan kept them with `--preserve ssh-keys`; with Provisioning,
+provision them at install time with kickstart (`sshkey`), cloud-init or a
+systemd credential. The blueprint's one-key limit applies to Provisioning
+only.
 
 **Status.** By design for this release.
 

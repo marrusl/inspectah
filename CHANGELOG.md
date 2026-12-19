@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Breaking: kept SSH keys go into the image under Image delivery**: With Local user delivery set to Image, SSH keys kept with `--preserve ssh-keys` go into the image: each user's `authorized_keys` is created on the first boot, and `inspectah-users.ks` and `inspectah-users.toml` no longer carry those keys. Export again to get the new users block, kickstart and blueprint.
+
 ## [0.9.1-beta.3] - 2026-12-17
 
 ### Changed
