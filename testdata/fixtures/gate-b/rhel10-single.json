@@ -1,5 +1,5 @@
 {
- "schema_version": 41,
+ "schema_version": 42,
  "meta": {"hostname": "example-host", "scan_roots": ["/opt", "/srv", "/usr/local", "/var/www"], "timestamp": "2026-12-04T13:26:06.776641986+00:00", "scan_home_users": [], "inspectah_version": "0.9.0-beta.8", "scan_extra_paths": [], "hostname_source": "/etc/hostname"},
  "os_release": {"name": "Red Hat Enterprise Linux", "version_id": "10.2", "version": "10.2 (Coughlan)", "id": "rhel", "id_like": "centos fedora", "pretty_name": "Red Hat Enterprise Linux 10.2 (Coughlan)", "variant_id": ""},
  "system_type": "package-mode",

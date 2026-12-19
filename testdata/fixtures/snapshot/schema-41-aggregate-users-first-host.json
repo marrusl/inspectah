@@ -1,0 +1,33 @@
+{
+  "schema_version": 41,
+  "aggregate_meta": {
+    "label": "fleet",
+    "host_count": 2,
+    "hostnames": ["host-a", "host-b"],
+    "merged_at": "2026-12-18T00:00:00Z"
+  },
+  "preserved_credentials": true,
+  "sensitive_snapshot": true,
+  "users_groups": {
+    "users": [
+      {
+        "name": "alice",
+        "uid": 1001,
+        "gid": 1001,
+        "home": "/home/alice",
+        "shell": "/bin/bash",
+        "source": "custom",
+        "primary_group": "alice",
+        "group_gids": {"alice": 1001},
+        "password_status": "hash",
+        "password_choice": "preserve",
+        "password_hash": "$6$hosta$madeupmadeupmadeupmadeup",
+        "ssh_keys": ["ssh-ed25519 AAAAC3NzaMadeUpKeyOfHostA alice@host-a"],
+        "ssh_key_count": 1
+      }
+    ],
+    "groups": [],
+    "system_users": [],
+    "system_groups": []
+  }
+}

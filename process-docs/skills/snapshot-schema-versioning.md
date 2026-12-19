@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 41;
+pub const SCHEMA_VERSION: u32 = 42;
 
 // ...
 
-const MIN_SCHEMA: u32 = 41;
+const MIN_SCHEMA: u32 = 42;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 41). Only `schema_version == 41` loads; any other value is
+(both 42). Only `schema_version == 42` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -33,7 +33,7 @@ Bumping `SCHEMA_VERSION` alone widens the window: 30 with `MIN_SCHEMA`
 still 29 accepts both. Ask what the prior version *is* before leaving it
 accepted, and derive the answer rather than reusing the last one.
 
-Seventeen bumps, two different arguments, all landing on "reject":
+Nineteen bumps, two different arguments, all landing on "reject":
 
 - 23 -> 24 added a cross-inspector annotation written once, at collect
   time, so a schema-23 snapshot is by definition one collected before
@@ -297,6 +297,19 @@ Seventeen bumps, two different arguments, all landing on "reject":
   the RPM section's copies of the snapshot's `baseline` and
   `target_image`; readers take those. A schema-40 payload still
   deserializes, but the rule that a type change is a new schema holds.
+- 41 -> 42 settled each fleet user's password, shell, home, sudo flag
+  and SSH keys across the hosts that have the user: a field they agree
+  on keeps its value, one they disagree on takes the value that grants
+  least, and `users_groups.fleet_fields_differ` records it for the
+  fleet notices. That field defaults to empty, so a schema-41 aggregate
+  parses, with each user's first-host password hash and kept keys
+  intact and no notice; loading never reruns the merge. **Semantic
+  staleness**, with a credential cost. The refusal tests
+  (`schema_41_is_refused` in all three loaders) read
+  `testdata/fixtures/snapshot/schema-41-aggregate-users-first-host.json`;
+  the core test also loads it at the current version, where the hash
+  and key load intact with no notice, so the version gate is what
+  refuses it.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

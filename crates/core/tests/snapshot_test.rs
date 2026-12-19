@@ -1358,15 +1358,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 41 and the key sets of the package
+/// The snapshot format guard: schema 42 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_41_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 41);
+fn schema_42_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 42);
 
     let package = PackageEntry {
         acknowledged: true,
@@ -1480,6 +1480,42 @@ fn schema_38_is_refused() {
     ]);
     InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
         .expect("the rows load at the current version");
+}
+
+/// A schema-41 aggregate: its local user holds the first host's password
+/// hash and kept SSH key whole, as the users merge of that version wrote
+/// it, with no record of the fields the hosts disagreed on. The other
+/// production loaders' refusal tests read the same fixture file with
+/// `include_str!`.
+const SCHEMA_41_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-41-aggregate-users-first-host.json");
+
+/// Schema 41 is the last version whose users merge took a fleet user's
+/// password, shell, home, sudo flag and keys from the first host. Its
+/// payload parses at the current version with the hash and key intact
+/// and no disagreement recorded, so it would export one host's
+/// credentials for every host without a notice; loading never reruns the
+/// merge. The version gate is what refuses it.
+#[test]
+fn schema_41_is_refused() {
+    match InspectionSnapshot::load(&crate::own_base::own_base_json(SCHEMA_41_SNAPSHOT)) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 41),
+        other => panic!("expected UnsupportedVersion(41), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_41_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    let loaded = InspectionSnapshot::load(&crate::own_base::own_base_json(&current.to_string()))
+        .expect("the same payload loads at the current version");
+    let users = loaded.users_groups.as_ref().expect("users");
+    assert!(
+        users.users[0]["password_hash"].is_string() && users.users[0]["ssh_keys"].is_array(),
+        "the first host's credentials load intact"
+    );
+    assert!(
+        inspectah_core::aggregate::notices::user_fields_differ(&loaded).is_empty(),
+        "and no notice says the hosts disagreed"
+    );
 }
 
 /// One host's tally of `value` on `web01`, observed and selected.

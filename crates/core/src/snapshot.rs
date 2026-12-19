@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 41;
+pub const SCHEMA_VERSION: u32 = 42;
 
 /// `meta["hostname_source"]` on a snapshot whose name was set by the
 /// `INSPECTAH_HOSTNAME` override rather than read from the host. The
@@ -294,7 +294,15 @@ impl InspectionSnapshot {
     /// `rpm.baseline_package_names` and `rpm.base_image`: readers take the
     /// snapshot's `baseline` and `target_image`. A schema-40 payload would
     /// still deserialize, but the bump keeps the same rule.
-    const MIN_SCHEMA: u32 = 41;
+    ///
+    /// Schema 42 settles each fleet user's password, shell, home, sudo
+    /// flag and SSH keys across the hosts that have the user, recording
+    /// the fields they disagree on in `users_groups.fleet_fields_differ`.
+    /// A schema-41 aggregate parses at this version, but its users hold
+    /// the first host's values, credentials included, with no record of a
+    /// disagreement, and loading never reruns the merge: only
+    /// re-aggregating settles them.
+    const MIN_SCHEMA: u32 = 42;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -586,7 +594,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 41, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 43, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

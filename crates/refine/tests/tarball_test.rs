@@ -446,6 +446,27 @@ fn schema_38_is_refused() {
     }
 }
 
+/// A schema-41 aggregate's user holds the first host's password hash and
+/// kept key, with no record that the hosts disagreed. Refine refuses to
+/// open it by version.
+#[test]
+fn schema_41_is_refused() {
+    let dir = tempdir().unwrap();
+    let snap_json = include_str!(
+        "../../../testdata/fixtures/snapshot/schema-41-aggregate-users-first-host.json"
+    );
+    let tarball = write_prefixed_tarball(dir.path(), snap_json);
+
+    match inspectah_refine::tarball::from_tarball(&tarball) {
+        Err(RefineError::SnapshotLoad(msg)) => assert!(
+            msg.contains("unsupported schema version: 41"),
+            "expected the schema refusal, got: {msg}"
+        ),
+        Err(other) => panic!("expected SnapshotLoad, got: {other:?}"),
+        Ok(_) => panic!("a schema-41 snapshot must not open in refine"),
+    }
+}
+
 /// A schema-27 snapshot holds services only, under `services`: every
 /// socket and timer state the host had is absent from it with nothing to
 /// say so. Refine refuses to open it. The same section under `units` at
