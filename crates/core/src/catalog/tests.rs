@@ -27,7 +27,7 @@ use crate::types::ownership::{AccountRef, AccountSource, Mode};
 use crate::types::rpm::{CommandFailure, DnfMetadataQuery, DnfMetadataWarning, QueryFailure};
 use crate::types::units::UnitAction;
 use crate::types::units::UnitState;
-use crate::types::users::{AccountChange, AccountField};
+use crate::types::users::{AccountChange, AccountField, UserField};
 
 /// The UI's copy of the catalog, held byte-equal to the core copy.
 const UI_CATALOG: &str = include_str!("../../../web/ui/src/catalog/en.json");
@@ -621,13 +621,15 @@ fn fleet_notice_variant(n: &FleetNotice) -> (&'static str, &'static [&'static st
         FleetNotice {
             AccountIdsDiffer,
             DirectoryAccountIdsDiffer,
+            UserFieldDiffers,
             HostChangesNotCarried
         }
     )
 }
 
 /// Every `FleetNotice` variant: a local and a directory account, each
-/// pinned and not, with and without directories, and both namespaces.
+/// pinned and not, with and without directories, and both namespaces;
+/// a user field notice for every field.
 fn fleet_notice_examples() -> Vec<FleetNotice> {
     let ids = |list: &[(u32, &[&str])]| -> Vec<IdHosts> {
         list.iter()
@@ -652,7 +654,7 @@ fn fleet_notice_examples() -> Vec<FleetNotice> {
             other_ids: ids(&[(7002, &["db-3"])]),
             directories: hosts(directories),
         };
-    vec![
+    let mut out = vec![
         account(AccountNamespace::User, Some(1001), &["/var/lib/appsvc"]),
         account(AccountNamespace::Group, Some(1001), &[]),
         account(AccountNamespace::User, None, &["/var/lib/appsvc"]),
@@ -661,16 +663,29 @@ fn fleet_notice_examples() -> Vec<FleetNotice> {
         directory(AccountNamespace::Group, Some(7001), &[]),
         directory(AccountNamespace::User, None, &["/var/lib/ldapsvc"]),
         directory(AccountNamespace::Group, None, &[]),
-        FleetNotice::HostChangesNotCarried {
-            counts_by_reason: ReasonCounts {
-                per_host_content: 1,
-                not_on_every_host: 2,
-                not_included_on_every_host: 0,
-                other_variant_selected: 3,
-            },
-            first_paths: hosts(&["/etc/a.conf", "/etc/b.conf", "/etc/c.conf"]),
+    ];
+    for field in every_unit_variant!(UserField {
+        Password,
+        Shell,
+        Home,
+        Sudo,
+        SshKeys
+    }) {
+        out.push(FleetNotice::UserFieldDiffers {
+            name: name("alice"),
+            field,
+        });
+    }
+    out.push(FleetNotice::HostChangesNotCarried {
+        counts_by_reason: ReasonCounts {
+            per_host_content: 1,
+            not_on_every_host: 2,
+            not_included_on_every_host: 0,
+            other_variant_selected: 3,
         },
-    ]
+        first_paths: hosts(&["/etc/a.conf", "/etc/b.conf", "/etc/c.conf"]),
+    });
+    out
 }
 
 fn fleet_counts_variant(c: &FleetCounts) -> (&'static str, &'static [&'static str]) {

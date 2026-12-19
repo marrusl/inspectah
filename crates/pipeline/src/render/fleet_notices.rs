@@ -1,8 +1,9 @@
 //! The fleet notices on each surface (spec § 10): every fleet advisory,
 //! the items', the ownership ones and the accounts', in both reports; the
 //! accounts whose ids differ (audit report, Containerfile comment, warning
-//! line); and the hosts' own changes the image does not carry (warning
-//! line, audit report).
+//! line); the local users whose other fields differ (audit report,
+//! warning line); and the hosts' own changes the image does not carry
+//! (warning line, audit report).
 //!
 //! Every sentence comes from the catalog, rendered from the typed values
 //! in [`inspectah_core::aggregate::notices`], with each host value escaped
@@ -31,11 +32,16 @@ const HEADER_VALUE_MAX: usize = 64;
 /// listing.
 const FLEET_TITLE: &str = "Fleet Advisories and Accounts";
 
+/// The audit report's heading for the local users whose other fields
+/// differ across the hosts.
+const USER_FIELDS_TITLE: &str = "Users Whose Settings Differ";
+
 /// The audit report's heading for the host changes left out.
 const HOST_CHANGES_TITLE: &str = "Host Changes Not Carried";
 
 /// The warning lines, in this order: the host changes notice (at most
-/// one), then one line per account whose ids differ, every one. The
+/// one), then one line per account whose ids differ and per user field
+/// the hosts disagree on, every one ([`account_warnings`]). The
 /// aggregate command prints them all. Refine's export sends the same
 /// lines ([`host_changes_warning`], [`account_warnings`]); only its
 /// response header bounds how many bytes of them it carries.
@@ -55,10 +61,12 @@ pub fn host_changes_warning(snap: &InspectionSnapshot) -> Option<ExportWarning> 
 }
 
 /// One warning line per account whose ids differ across the hosts, users
-/// then groups, every one.
+/// then groups, then one per local user field the hosts disagree on,
+/// every one.
 pub fn account_warnings(snap: &InspectionSnapshot) -> Vec<ExportWarning> {
     notices::account_ids_differ(snap)
         .iter()
+        .chain(&notices::user_fields_differ(snap))
         .map(header_line)
         .collect()
 }
@@ -101,7 +109,9 @@ pub fn account_comments(snap: &InspectionSnapshot) -> Vec<AccountComment> {
                     catalog::sentence_with(&notice, &|v| escape_comment_text(v))
                 ),
             }),
-            FleetNotice::HostChangesNotCarried { .. } => None,
+            FleetNotice::UserFieldDiffers { .. } | FleetNotice::HostChangesNotCarried { .. } => {
+                None
+            }
         })
         .collect()
 }
@@ -164,14 +174,16 @@ pub fn fleet_advisories(snap: &InspectionSnapshot) -> Vec<FleetAdvisory> {
     items.chain(ownership).collect()
 }
 
-/// The audit report's sections: the fleet's advisories and its accounts
-/// whose ids differ, then every host change left out with its hosts.
-/// Empty for a single host and for a fleet whose hosts agree.
+/// The audit report's sections: the fleet's advisories, its accounts
+/// whose ids differ and its users whose other fields differ, then every
+/// host change left out with its hosts. Empty for a single host and for
+/// a fleet whose hosts agree.
 pub fn audit_lines(snap: &InspectionSnapshot) -> Vec<String> {
     let mut lines = Vec::new();
     let advisories = fleet_advisories(snap);
     let accounts = notices::account_ids_differ(snap);
-    if !advisories.is_empty() || !accounts.is_empty() {
+    let user_fields = notices::user_fields_differ(snap);
+    if !advisories.is_empty() || !accounts.is_empty() || !user_fields.is_empty() {
         lines.push(format!("## {FLEET_TITLE}"));
         lines.push(String::new());
         if !advisories.is_empty() {
@@ -191,6 +203,14 @@ pub fn audit_lines(snap: &InspectionSnapshot) -> Vec<String> {
             lines.push("### Accounts Whose Ids Differ".into());
             lines.push(String::new());
             for notice in &accounts {
+                lines.push(format!("- {}", catalog::sentence_with(notice, &md_code)));
+            }
+            lines.push(String::new());
+        }
+        if !user_fields.is_empty() {
+            lines.push(format!("### {USER_FIELDS_TITLE}"));
+            lines.push(String::new());
+            for notice in &user_fields {
                 lines.push(format!("- {}", catalog::sentence_with(notice, &md_code)));
             }
             lines.push(String::new());

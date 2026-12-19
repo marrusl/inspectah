@@ -1770,7 +1770,7 @@ use crate::types::units::{
     AlsoMember, CarriedUnit, DefaultTarget, MemberLinks, UnitFragment, UnitInventoryEntry,
     UnitName, UnitSection, UnitState, UnitStateHosts, UnitSubject, VendorOwner,
 };
-use crate::types::users::{LocalUserDelivery, UserGroupSection};
+use crate::types::users::{LocalUserDelivery, UserField, UserGroupSection, UserPasswordChoice};
 
 /// Pick an optional scalar value from a specific host index.
 /// Falls back to `None` if the host has no section or the field is empty.
@@ -3804,6 +3804,12 @@ pub fn merge_ownership_sections(
 /// membership lists are merged (union). For groups, member lists are
 /// merged (union).
 ///
+/// A user's other fields are the first host's only where every host that
+/// has the user agrees. Where they disagree on a [`UserField`], the
+/// merged entry takes that field's conservative value
+/// ([`settle_user_fields`]) and the section records the field in
+/// `fleet_fields_differ`, which the fleet notices read.
+///
 /// A user or group name the merged `ownership` resolves as a directory
 /// account is left out (convergence spec § 6.12's exception): a fleet
 /// never creates an account any host resolves from a directory.
@@ -3822,14 +3828,18 @@ pub fn merge_usersgroups_sections(
     // `uid` and `gid`. A host whose group has another gid is not
     // reconciled here: the Containerfile refuses a user whose group's gid
     // disagrees with an earlier user's.
-    let users = merge_json_by_name(
-        sections
-            .iter()
-            .filter_map(|s| s.as_ref().map(|s| &s.users))
-            .collect(),
-        &["supplementary_groups"],
-        &["group_gids"],
-    );
+    let user_lists: Vec<&Vec<serde_json::Value>> = sections
+        .iter()
+        .filter_map(|s| s.as_ref().map(|s| &s.users))
+        .collect();
+    let mut fleet_fields_differ = user_fields_differ(&user_lists);
+    let mut users = merge_json_by_name(user_lists, &["supplementary_groups"], &["group_gids"]);
+    for user in &mut users {
+        let name = user.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        if let Some(fields) = fleet_fields_differ.get(name) {
+            settle_user_fields(user, fields);
+        }
+    }
     let groups = merge_json_by_name(
         sections
             .iter()
@@ -3857,6 +3867,7 @@ pub fn merge_usersgroups_sections(
         .into_iter()
         .filter(|u| !named_in(&directory_users, u))
         .collect();
+    fleet_fields_differ.retain(|name, _| !directory_users.contains(name.as_str()));
     let groups = groups
         .into_iter()
         .filter(|g| !named_in(&directory_groups, g))
@@ -3896,7 +3907,121 @@ pub fn merge_usersgroups_sections(
         // have no one value to carry, so each is scanned on its own.
         system_users: Vec::new(),
         system_groups: Vec::new(),
+        fleet_fields_differ,
     })
+}
+
+/// The shell a fleet user gets when its hosts' shells differ: no login.
+const DIFFERING_SHELL: &str = "/usr/sbin/nologin";
+
+/// The classification that goes with [`DIFFERING_SHELL`], as the
+/// collector classifies a nologin shell.
+const DIFFERING_CLASSIFICATION: &str = "non-interactive";
+
+/// The directory a fleet user's home goes under when its hosts' homes
+/// differ: `useradd`'s default.
+const DEFAULT_HOME_ROOT: &str = "/home";
+
+/// Each user name whose hosts disagree on a [`UserField`], with the
+/// fields they disagree on. A user only one host has disagrees on
+/// nothing, so a single host records none.
+fn user_fields_differ(lists: &[&Vec<serde_json::Value>]) -> BTreeMap<String, BTreeSet<UserField>> {
+    let mut by_name: BTreeMap<&str, Vec<&serde_json::Value>> = BTreeMap::new();
+    for user in lists.iter().flat_map(|list| list.iter()) {
+        let name = user.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        by_name.entry(name).or_default().push(user);
+    }
+    by_name
+        .into_iter()
+        .filter_map(|(name, entries)| {
+            let (first, rest) = entries.split_first()?;
+            let fields: BTreeSet<UserField> = UserField::ALL
+                .into_iter()
+                .filter(|&field| {
+                    let value = field_value(first, field);
+                    rest.iter().any(|other| field_value(other, field) != value)
+                })
+                .collect();
+            (!fields.is_empty()).then(|| (name.to_string(), fields))
+        })
+        .collect()
+}
+
+/// The value `field` compares on one host's entry: each of its keys, a
+/// missing key read as what the collector means by leaving it out (no
+/// sudo, no keys, otherwise null), and the kept SSH keys in sorted order,
+/// since the order of `authorized_keys` lines grants nothing.
+fn field_value(user: &serde_json::Value, field: UserField) -> Vec<serde_json::Value> {
+    field
+        .keys()
+        .iter()
+        .map(|&key| {
+            let missing = match key {
+                "has_sudo" => serde_json::Value::Bool(false),
+                "ssh_key_count" => serde_json::Value::from(0),
+                "ssh_keys" => serde_json::Value::Array(Vec::new()),
+                _ => serde_json::Value::Null,
+            };
+            let mut value = user.get(key).cloned().unwrap_or(missing);
+            if let serde_json::Value::Array(items) = &mut value {
+                items.sort_by_key(|item| item.to_string());
+            }
+            value
+        })
+        .collect()
+}
+
+/// Give a merged user entry the conservative value of each field its
+/// hosts disagree on, the value that grants least:
+///
+/// - password: no hash and the choice `none`, so no host's hash ships for
+///   every host's user, and no status the hosts did not share;
+/// - shell: [`DIFFERING_SHELL`], classified [`DIFFERING_CLASSIFICATION`];
+/// - home: `/home/<name>`, where `useradd` would put it;
+/// - sudo: `has_sudo` false;
+/// - SSH keys: no kept keys and a count of 0.
+///
+/// The collector's `classification_rationale` describes one host's
+/// account, so it is dropped once any field differs.
+fn settle_user_fields(user: &mut serde_json::Value, fields: &BTreeSet<UserField>) {
+    let Some(entry) = user.as_object_mut() else {
+        return;
+    };
+    let name = entry
+        .get("name")
+        .and_then(|n| n.as_str())
+        .unwrap_or("")
+        .to_string();
+    for field in fields {
+        match field {
+            UserField::Password => {
+                entry.remove("password_hash");
+                entry.remove("password_status");
+                entry.insert(
+                    "password_choice".into(),
+                    serde_json::to_value(UserPasswordChoice::None)
+                        .expect("a unit variant serializes"),
+                );
+            }
+            UserField::Shell => {
+                entry.insert("shell".into(), DIFFERING_SHELL.into());
+                entry.insert("classification".into(), DIFFERING_CLASSIFICATION.into());
+            }
+            UserField::Home => {
+                entry.insert("home".into(), format!("{DEFAULT_HOME_ROOT}/{name}").into());
+            }
+            UserField::Sudo => {
+                entry.insert("has_sudo".into(), false.into());
+            }
+            UserField::SshKeys => {
+                entry.remove("ssh_keys");
+                entry.insert("ssh_key_count".into(), 0.into());
+            }
+        }
+    }
+    if !fields.is_empty() {
+        entry.remove("classification_rationale");
+    }
 }
 
 /// Merge JSON objects by their `"name"` field, union-merging array fields
@@ -5245,5 +5370,238 @@ mod tests {
             2,
             "non-language items with different metadata must not collapse"
         );
+    }
+
+    /// One host's local user `alice`, as the collector writes the entry,
+    /// with `edits` applied: a value sets the key, `None` removes it.
+    fn alice(edits: &[(&str, Option<serde_json::Value>)]) -> serde_json::Value {
+        let mut user = serde_json::json!({
+            "name": "alice",
+            "uid": 1000,
+            "gid": 1000,
+            "shell": "/bin/bash",
+            "home": "/home/alice",
+            "include": true,
+            "classification": "interactive",
+            "classification_rationale": "shell=bash, home=/home/alice",
+            "password_status": "password_set",
+            "password_choice": "none",
+            "has_sudo": true,
+            "has_subuid": false,
+            "ssh_key_count": 1,
+            "supplementary_groups": [],
+            "primary_group": "alice",
+            "group_gids": {"alice": 1000},
+        });
+        let map = user.as_object_mut().expect("an object");
+        for (key, value) in edits {
+            match value {
+                Some(value) => map.insert((*key).to_string(), value.clone()),
+                None => map.remove(*key),
+            };
+        }
+        user
+    }
+
+    /// The users section of hosts holding these entries, merged in order.
+    fn merge_users(hosts: Vec<serde_json::Value>) -> UserGroupSection {
+        let names: Vec<String> = (0..hosts.len()).map(|i| format!("host{i}")).collect();
+        let sections = hosts
+            .into_iter()
+            .map(|user| {
+                Some(UserGroupSection {
+                    users: vec![user],
+                    ..Default::default()
+                })
+            })
+            .collect();
+        merge_usersgroups_sections(sections, names.len(), &names, None).expect("a merged section")
+    }
+
+    /// Each field the users merge compares: hosts that agree keep their
+    /// value; hosts that disagree get the value that grants least,
+    /// whichever host sorts first, and the field is recorded for the
+    /// fleet notice. A user one host has, or a fleet of one, records
+    /// nothing.
+    #[test]
+    fn users_merge_settles_each_field_its_hosts_disagree_on() {
+        use crate::types::users::UserField::{self, Home, Password, Shell, SshKeys, Sudo};
+        use serde_json::json;
+        type Edits = Vec<(&'static str, Option<serde_json::Value>)>;
+        const H1: &str = "$6$one$aaaa";
+        const H2: &str = "$6$two$bbbb";
+        const K1: &str = "ssh-ed25519 AAAAone alice@a";
+        const K2: &str = "ssh-ed25519 AAAAtwo alice@b";
+        let set = |key: &'static str, value: serde_json::Value| (key, Some(value));
+        let hash = |h: &str| -> Edits {
+            vec![
+                set("password_hash", json!(h)),
+                set("password_choice", json!("preserve")),
+            ]
+        };
+        let locked: Edits = vec![set("password_status", json!("locked"))];
+        let no_password: Edits = vec![
+            set("password_choice", json!("none")),
+            ("password_hash", None),
+            ("password_status", None),
+        ];
+        let no_keys: Edits = vec![set("ssh_key_count", json!(0)), ("ssh_keys", None)];
+        let cases: Vec<(&str, Vec<Edits>, Vec<UserField>, Edits)> = vec![
+            (
+                "every field agrees",
+                vec![vec![], vec![]],
+                vec![],
+                vec![
+                    set("shell", json!("/bin/bash")),
+                    set(
+                        "classification_rationale",
+                        json!("shell=bash, home=/home/alice"),
+                    ),
+                ],
+            ),
+            (
+                "one hash on both hosts",
+                vec![hash(H1), hash(H1)],
+                vec![],
+                hash(H1),
+            ),
+            (
+                "locked, then a hash",
+                vec![locked.clone(), hash(H1)],
+                vec![Password],
+                no_password.clone(),
+            ),
+            (
+                "a hash, then locked",
+                vec![hash(H1), locked.clone()],
+                vec![Password],
+                no_password.clone(),
+            ),
+            (
+                "two different hashes",
+                vec![hash(H1), hash(H2)],
+                vec![Password],
+                no_password.clone(),
+            ),
+            (
+                "shell",
+                vec![vec![], vec![set("shell", json!("/bin/zsh"))]],
+                vec![Shell],
+                vec![
+                    set("shell", json!("/usr/sbin/nologin")),
+                    set("classification", json!("non-interactive")),
+                    ("classification_rationale", None),
+                ],
+            ),
+            (
+                "home, neither host's the default",
+                vec![
+                    vec![set("home", json!("/opt/alice"))],
+                    vec![set("home", json!("/srv/alice"))],
+                ],
+                vec![Home],
+                vec![set("home", json!("/home/alice"))],
+            ),
+            (
+                "sudo",
+                vec![vec![], vec![set("has_sudo", json!(false))]],
+                vec![Sudo],
+                vec![set("has_sudo", json!(false))],
+            ),
+            (
+                "key count",
+                vec![vec![], vec![set("ssh_key_count", json!(2))]],
+                vec![SshKeys],
+                no_keys.clone(),
+            ),
+            (
+                "kept keys",
+                vec![
+                    vec![set("ssh_keys", json!([K1]))],
+                    vec![set("ssh_keys", json!([K2]))],
+                ],
+                vec![SshKeys],
+                no_keys.clone(),
+            ),
+            (
+                "keys kept on one host only",
+                vec![vec![set("ssh_keys", json!([K1]))], vec![]],
+                vec![SshKeys],
+                no_keys.clone(),
+            ),
+            (
+                "the same kept keys in another order",
+                vec![
+                    vec![
+                        set("ssh_key_count", json!(2)),
+                        set("ssh_keys", json!([K1, K2])),
+                    ],
+                    vec![
+                        set("ssh_key_count", json!(2)),
+                        set("ssh_keys", json!([K2, K1])),
+                    ],
+                ],
+                vec![],
+                vec![set("ssh_keys", json!([K1, K2]))],
+            ),
+            (
+                "no authorized_keys file, and one with no keys",
+                vec![
+                    vec![("ssh_key_count", None)],
+                    vec![set("ssh_key_count", json!(0))],
+                ],
+                vec![],
+                vec![],
+            ),
+            (
+                "several fields at once",
+                vec![
+                    vec![
+                        set("shell", json!("/bin/zsh")),
+                        set("has_sudo", json!(false)),
+                    ],
+                    hash(H1),
+                ],
+                vec![Password, Shell, Sudo],
+                vec![
+                    ("password_hash", None),
+                    set("shell", json!("/usr/sbin/nologin")),
+                    set("has_sudo", json!(false)),
+                    set("uid", json!(1000)),
+                ],
+            ),
+            ("a fleet of one", vec![hash(H1)], vec![], hash(H1)),
+        ];
+        for (case, hosts, differ, expect) in &cases {
+            let merged = merge_users(hosts.iter().map(|edits| alice(edits)).collect());
+            let recorded: Vec<UserField> = merged
+                .fleet_fields_differ
+                .get("alice")
+                .map(|fields| fields.iter().copied().collect())
+                .unwrap_or_default();
+            assert_eq!(&recorded, differ, "{case}");
+            assert_eq!(merged.users.len(), 1, "{case}");
+            for (key, value) in expect {
+                assert_eq!(merged.users[0].get(*key), value.as_ref(), "{case}: {key}");
+            }
+        }
+
+        // A user only one of two hosts has disagrees with no one.
+        let names = ["host0".to_string(), "host1".to_string()];
+        let only_one = merge_usersgroups_sections(
+            vec![
+                Some(UserGroupSection {
+                    users: vec![alice(&hash(H1))],
+                    ..Default::default()
+                }),
+                Some(UserGroupSection::default()),
+            ],
+            2,
+            &names,
+            None,
+        )
+        .expect("a merged section");
+        assert!(only_one.fleet_fields_differ.is_empty());
+        assert_eq!(only_one.users[0]["password_hash"], json!(H1));
     }
 }

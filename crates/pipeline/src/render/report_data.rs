@@ -421,6 +421,7 @@ mod tests {
             subgid_entries: vec![],
             system_users: vec![],
             system_groups: vec![],
+            fleet_fields_differ: Default::default(),
         });
 
         let filter = build_filter_data(&snap);

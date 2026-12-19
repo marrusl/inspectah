@@ -1068,6 +1068,46 @@
     },
     {
       "message": {
+        "kind": "user_field_differs",
+        "name": "alice",
+        "field": "password"
+      },
+      "sentence": "The user alice differs across hosts in its password: the export sets no password for it. inspectah cannot tell which host is right, so it takes the value that grants least. If the image needs another value, set it in the exported files."
+    },
+    {
+      "message": {
+        "kind": "user_field_differs",
+        "name": "alice",
+        "field": "shell"
+      },
+      "sentence": "The user alice differs across hosts in its login shell: the export gives it /usr/sbin/nologin. inspectah cannot tell which host is right, so it takes the value that grants least. If the image needs another value, set it in the exported files."
+    },
+    {
+      "message": {
+        "kind": "user_field_differs",
+        "name": "alice",
+        "field": "home"
+      },
+      "sentence": "The user alice differs across hosts in its home directory: the export puts it under /home with the user's name. inspectah cannot tell which host is right, so it takes the value that grants least. If the image needs another value, set it in the exported files."
+    },
+    {
+      "message": {
+        "kind": "user_field_differs",
+        "name": "alice",
+        "field": "sudo"
+      },
+      "sentence": "The user alice differs across hosts in whether a sudoers rule names it: the reports list it without sudo, which changes no sudoers file. inspectah cannot tell which host is right, so it takes the value that grants least. If the image needs another value, set it in the exported files."
+    },
+    {
+      "message": {
+        "kind": "user_field_differs",
+        "name": "alice",
+        "field": "ssh_keys"
+      },
+      "sentence": "The user alice differs across hosts in its SSH authorized keys: the export writes none for it. inspectah cannot tell which host is right, so it takes the value that grants least. If the image needs another value, set it in the exported files."
+    },
+    {
+      "message": {
         "kind": "host_changes_not_carried",
         "per_host_content": 1,
         "not_on_every_host": 2,

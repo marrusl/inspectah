@@ -2,6 +2,7 @@ use super::account_name::AccountName;
 use super::finding::Disposition;
 use crate::aggregate::notices::AccountNamespace;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the export creates the host's local users. The kickstart and
 /// blueprint always carry every local user; this picks whether the
@@ -94,6 +95,56 @@ pub struct UserGroupSection {
     /// Every group of the host's `/etc/group` outside the local range
     /// (gid 1000 to 59999), in file order.
     pub system_groups: Vec<SystemGroup>,
+    /// Fleet aggregate only: each local user, by name, whose hosts
+    /// disagree on a [`UserField`], with the fields they disagree on. The
+    /// merged entry holds that field's conservative value, and the fleet
+    /// notices name each one. Empty on a single host.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fleet_fields_differ: BTreeMap<String, BTreeSet<UserField>>,
+}
+
+/// A part of a local user entry that a fleet merge compares across the
+/// hosts that have the user. When the hosts disagree, the merged entry
+/// takes the value that grants least (`aggregate::merge`), not the first
+/// host's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserField {
+    /// `password_status`, `password_hash` and `password_choice`. Merged:
+    /// no hash and the choice `none`.
+    Password,
+    /// `shell`, and the `classification` read from it. Merged:
+    /// `/usr/sbin/nologin`, `non-interactive`.
+    Shell,
+    /// `home`. Merged: `/home/<name>`.
+    Home,
+    /// `has_sudo`. Merged: `false`.
+    Sudo,
+    /// `ssh_key_count`, and the keys kept with `--preserve ssh-keys`.
+    /// Merged: no keys, a count of 0.
+    SshKeys,
+}
+
+impl UserField {
+    /// Every field, in the order the merge compares them.
+    pub const ALL: [UserField; 5] = [
+        UserField::Password,
+        UserField::Shell,
+        UserField::Home,
+        UserField::Sudo,
+        UserField::SshKeys,
+    ];
+
+    /// The user entry's keys this field compares, as one value.
+    pub fn keys(self) -> &'static [&'static str] {
+        match self {
+            UserField::Password => &["password_status", "password_hash", "password_choice"],
+            UserField::Shell => &["shell", "classification"],
+            UserField::Home => &["home"],
+            UserField::Sudo => &["has_sudo"],
+            UserField::SshKeys => &["ssh_key_count", "ssh_keys"],
+        }
+    }
 }
 
 /// A host user outside the local range, as the host's `/etc/passwd` and
@@ -325,9 +376,17 @@ mod tests {
                 gshadow_members: Some(vec!["testuser".to_string()]),
                 password_set: false,
             }],
+            fleet_fields_differ: BTreeMap::from([(
+                "testuser".to_string(),
+                BTreeSet::from([UserField::Password, UserField::SshKeys]),
+            )]),
         };
 
         let json = serde_json::to_string(&section).unwrap();
+        assert!(
+            json.contains(r#""fleet_fields_differ":{"testuser":["password","ssh_keys"]}"#),
+            "{json}"
+        );
         let parsed: UserGroupSection = serde_json::from_str(&json).unwrap();
         assert_eq!(section, parsed);
     }

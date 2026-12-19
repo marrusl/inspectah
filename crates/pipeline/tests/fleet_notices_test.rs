@@ -217,6 +217,17 @@ impl Host {
         self
     }
 
+    /// Set `key` on the local user `n` already in the users section.
+    fn user_field(mut self, n: &str, key: &str, value: serde_json::Value) -> Self {
+        let users = &mut self.0.users_groups.as_mut().expect("users").users;
+        let user = users
+            .iter_mut()
+            .find(|u| u["name"] == n)
+            .expect("the user is in the section");
+        user[key] = value;
+        self
+    }
+
     /// A config file whose content the scan could not read.
     fn unread_config(mut self, path: &str) -> Self {
         let files = &mut self.0.config.as_mut().expect("config").files;
@@ -623,6 +634,53 @@ fn host_changes_not_carried_warning() {
     ]);
     assert!(export_warnings(&agreeing).is_empty());
     assert!(!audit_of(&agreeing).contains("## Host Changes Not Carried"));
+}
+
+/// A local user whose hosts disagree on its shell and its sudo flag gets
+/// the conservative values and one warning line per field, which the
+/// audit report lists under its own heading; the kickstart writes the
+/// conservative shell. A fleet whose hosts agree says nothing of it.
+#[test]
+fn user_fields_that_differ_are_noticed_on_every_surface() {
+    let host = |label: &str| Host::new(label).local_user_ids("appsvc", 1001, 1001);
+    let snap = fleet(vec![
+        host("web-1").user_field("appsvc", "has_sudo", serde_json::json!(true)),
+        host("web-2").user_field("appsvc", "shell", serde_json::json!("/bin/bash")),
+    ]);
+    let shell = "The user appsvc differs across hosts in its login shell: the export gives \
+         it /usr/sbin/nologin. inspectah cannot tell which host is right, so it takes the value \
+         that grants least. If the image needs another value, set it in the exported files.";
+    let sudo = "The user appsvc differs across hosts in whether a sudoers rule names it: the \
+         reports list it without sudo, which changes no sudoers file. inspectah cannot tell \
+         which host is right, so it takes the value that grants least. If the image needs \
+         another value, set it in the exported files.";
+    let warnings: Vec<String> = export_warnings(&snap)
+        .iter()
+        .map(|w| w.text().expect("a text entry").to_owned())
+        .collect();
+    assert_eq!(warnings, [shell, sudo]);
+
+    let audit = audit_of(&snap);
+    let fleet_section = audit_section(&audit, FLEET_SECTION).join("\n");
+    let listed = audit_section(&fleet_section, "### Users Whose Settings Differ");
+    assert!(
+        listed.contains(
+            &"- The user `appsvc` differs across hosts in its login shell: the export gives it \
+              /usr/sbin/nologin. inspectah cannot tell which host is right, so it takes the \
+              value that grants least. If the image needs another value, set it in the \
+              exported files."
+        ),
+        "{audit}"
+    );
+    assert!(
+        render_kickstart(&snap).contains("--shell=/usr/sbin/nologin"),
+        "{}",
+        render_kickstart(&snap)
+    );
+
+    let agreeing = fleet(vec![host("web-1"), host("web-2")]);
+    assert!(export_warnings(&agreeing).is_empty());
+    assert!(!audit_of(&agreeing).contains("### Users Whose Settings Differ"));
 }
 
 /// Every host value a warning line holds is bounded and printable, since

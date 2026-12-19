@@ -178,8 +178,21 @@ users keep their own policy (kickstart `--iscrypted`, blueprint
 `password_choice` is `preserve` or `new` (`render/users.rs`, `chosen_hash`):
 a hash beside `none` never ships. The scan sets `preserve` on each user whose
 hash `--preserve password-hashes` kept and `none` on the rest, so refine's
-label, the export and the image-layer notice agree. A fleet merge keeps the
-first host's user entry whole, choice and hash together.
+label, the export and the image-layer notice agree.
+
+A fleet merge (`merge_usersgroups_sections`) keeps a user's fields only
+where every host that has the user agrees. Each `UserField` (password:
+status, hash and choice together; shell with its classification; home;
+`has_sudo`; SSH keys: count and kept keys, order ignored) that the hosts
+disagree on gets the value that grants least, never the first host's: no
+hash at `none`, `/usr/sbin/nologin` and `non-interactive`,
+`/home/<name>`, no sudo, no keys at a count of 0. The section records the
+field in `fleet_fields_differ`, and `notices::user_fields_differ` turns
+each record into a `user_field_differs` notice, one per user and field
+(a catalog list names at most three items), on the warning lines and in
+the audit report. Ids are not among the fields: the ownership tally pins
+them. The merged entry's `classification_rationale` is dropped once any
+field differs.
 
 ## Subordinate ids and group administrators
 

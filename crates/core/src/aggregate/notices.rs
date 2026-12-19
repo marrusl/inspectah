@@ -1,11 +1,12 @@
 //! The fleet notices (spec § 10): accounts whose ids differ across a
-//! fleet's hosts, and the hosts' own changes the image does not carry.
+//! fleet's hosts, local users whose other fields differ, and the hosts'
+//! own changes the image does not carry.
 //!
 //! Each is a typed value the catalog words (§ 3.5), so the audit report,
 //! the Containerfile and the warning lines render one sentence from one
 //! value. Computed from a decided fleet snapshot, never stored: the
-//! account tallies come from the ownership merge (§ 6.10), and the
-//! dropped host changes from each item's dispositions and variant hosts.
+//! account tallies come from the ownership merge (§ 6.10), the user
+//! fields from the users merge, and the dropped host changes from each item's dispositions and variant hosts.
 //! A single host has neither.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +22,7 @@ use crate::types::ownership::{
     AccountRef, AccountSource, AccountTally, GroupLookup, Ownership, OwnershipSection, PathRecord,
     UserLookup,
 };
+use crate::types::users::UserField;
 
 use super::advisories::ItemTally;
 use super::facts::{RowKind, RowVisitor, visit_rows};
@@ -71,6 +73,11 @@ pub enum FleetNotice {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         directories: Vec<String>,
     },
+    /// A local user whose hosts disagree on one [`UserField`]: the export
+    /// gives the user that field's conservative value, not any one host's.
+    /// One notice per field, so each says what the export did; the
+    /// catalog's lists name at most three items.
+    UserFieldDiffers { name: AccountName, field: UserField },
     /// Rows where at least one host's own content is not in the image, by
     /// reason, with the first few paths (§ 10, "Host changes not
     /// carried").
@@ -178,6 +185,29 @@ pub fn account_ids_differ(snap: &InspectionSnapshot) -> Vec<FleetNotice> {
                             directories,
                         }
                     }
+                })
+        })
+        .collect()
+}
+
+/// One [`FleetNotice::UserFieldDiffers`] per local user and field the
+/// hosts disagree on, users by name, then fields in [`UserField`] order.
+/// Empty for a single host. A name `AccountName` refuses has no notice:
+/// the export refuses that user whole.
+pub fn user_fields_differ(snap: &InspectionSnapshot) -> Vec<FleetNotice> {
+    let Some(users) = snap.users_groups.as_ref() else {
+        return Vec::new();
+    };
+    users
+        .fleet_fields_differ
+        .iter()
+        .filter_map(|(name, fields)| Some((AccountName::parse(name).ok()?, fields)))
+        .flat_map(|(name, fields)| {
+            fields
+                .iter()
+                .map(move |&field| FleetNotice::UserFieldDiffers {
+                    name: name.clone(),
+                    field,
                 })
         })
         .collect()
@@ -419,6 +449,45 @@ mod tests {
                     "/etc/c.conf".into()
                 ],
             })
+        );
+    }
+
+    /// One notice per user and field the merge recorded, users by name
+    /// and fields in order; a name `AccountName` refuses has none, and a
+    /// snapshot with no record has none.
+    #[test]
+    fn user_field_notices_follow_the_merge_record() {
+        use crate::types::users::{UserField, UserGroupSection};
+        let mut snap = InspectionSnapshot::new();
+        assert!(user_fields_differ(&snap).is_empty());
+        snap.users_groups = Some(UserGroupSection {
+            fleet_fields_differ: BTreeMap::from([
+                (
+                    "bob".to_string(),
+                    BTreeSet::from([UserField::SshKeys, UserField::Password]),
+                ),
+                ("alice".to_string(), BTreeSet::from([UserField::Shell])),
+                ("-bad".to_string(), BTreeSet::from([UserField::Home])),
+            ]),
+            ..Default::default()
+        });
+        let name = |n: &str| AccountName::parse(n).expect("an account name");
+        assert_eq!(
+            user_fields_differ(&snap),
+            vec![
+                FleetNotice::UserFieldDiffers {
+                    name: name("alice"),
+                    field: UserField::Shell,
+                },
+                FleetNotice::UserFieldDiffers {
+                    name: name("bob"),
+                    field: UserField::Password,
+                },
+                FleetNotice::UserFieldDiffers {
+                    name: name("bob"),
+                    field: UserField::SshKeys,
+                },
+            ]
         );
     }
 }

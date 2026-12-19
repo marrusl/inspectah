@@ -682,13 +682,14 @@ mod tests {
             ssh_authorized_keys_refs: _, // user, key count, path
             // a passwd line: GECOS cannot hold `:`, so no URL credential
             passwd_entries: _,
-            shadow_entries: _,  // scrubbed: the shadow pass, unless preserved
-            group_entries: _,   // name, id, members
-            gshadow_entries: _, // written with `!` for the password
-            subuid_entries: _,  // name and id ranges
-            subgid_entries: _,  // name and id ranges
-            system_users: _,    // names, ids, shell, home; whether a hash is set, never the hash
-            system_groups: _,   // names, ids, members, administrators; never the hash
+            shadow_entries: _,      // scrubbed: the shadow pass, unless preserved
+            group_entries: _,       // name, id, members
+            gshadow_entries: _,     // written with `!` for the password
+            subuid_entries: _,      // name and id ranges
+            subgid_entries: _,      // name and id ranges
+            system_users: _, // names, ids, shell, home; whether a hash is set, never the hash
+            system_groups: _, // names, ids, members, administrators; never the hash
+            fleet_fields_differ: _, // user names and field names, never a value
         } = UserGroupSection::default();
 
         // `ownership`: no file content is read into it.

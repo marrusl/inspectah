@@ -1020,7 +1020,10 @@ fn build_fleet_accounts(snap: &InspectionSnapshot) -> Vec<FleetAccountDto> {
                     other_ids,
                     directories,
                 ),
-                FleetNotice::HostChangesNotCarried { .. } => return None,
+                FleetNotice::UserFieldDiffers { .. }
+                | FleetNotice::HostChangesNotCarried { .. } => {
+                    return None;
+                }
             };
             Some(FleetAccountDto {
                 namespace,
