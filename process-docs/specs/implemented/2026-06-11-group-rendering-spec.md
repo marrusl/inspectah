@@ -412,6 +412,7 @@ RUN dnf group install -y \
     && rm -rf \
         /var/cache/dnf \
         /var/lib/dnf/history* \
+        /var/lib/rhsm \
         /var/log/dnf* \
         /var/log/hawkey.log \
         /var/log/rhsm
@@ -443,6 +444,7 @@ RUN dnf install -y \
     && rm -rf \
         /var/cache/dnf \
         /var/lib/dnf/history* \
+        /var/lib/rhsm \
         /var/log/dnf* \
         /var/log/hawkey.log \
         /var/log/rhsm

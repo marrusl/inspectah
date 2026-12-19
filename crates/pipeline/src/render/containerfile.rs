@@ -608,7 +608,11 @@ const BUILD_REMOVED_VAR_PATHS: &[&str] = &["/var/log/dnf*", "/var/log/hawkey.log
 /// The cleanup that follows the install `RUN`'s dnf commands, each line
 /// but the last continued.
 fn dnf_cleanup_lines() -> Vec<String> {
-    let mut paths = vec!["/var/cache/dnf", "/var/lib/dnf/history*"];
+    // `/var/lib/rhsm` holds what subscription-manager's dnf plugins write
+    // during the build. Its `repo_server_val/redhat.repo` names the build
+    // host's entitlement serial, and the base image has no `/var/lib/rhsm`
+    // at all; its tmpfiles entries recreate the directories at boot.
+    let mut paths = vec!["/var/cache/dnf", "/var/lib/dnf/history*", "/var/lib/rhsm"];
     paths.extend(BUILD_REMOVED_VAR_PATHS);
     let mut lines = vec![
         "    && dnf clean all \\".to_string(),

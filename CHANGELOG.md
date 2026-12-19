@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: scans and aggregates from earlier releases no longer load**: Snapshots move to schema 42, because an older aggregate gave each fleet user the first host's password and SSH keys, and loading cannot correct that. Re-scan the hosts and aggregate again.
 
 ### Fixed
+- **Images no longer carry the build host's Red Hat repo list**: the generated Containerfile's install step now also removes `/var/lib/rhsm`, where a build on an entitled host left a copy of that host's repository definitions naming its entitlement certificate. Export again to get it.
 - **A mount unit under `/srv` now mounts in the image**: the base image links `/srv` into `/var`, and systemd refuses a mount point that passes through a link. A mount unit such as `srv.mount` is now copied as `var-srv.mount` with `Where=/var/srv`, and enabled if it was enabled on the host. When unsure, the export keeps the old name and the advice to rename it. See [Mount findings](docs/reference/inspector-coverage.md#mount-findings). Export again to get it.
 - **Fleet users no longer take one host's password, shell, home, sudo or keys**: Where the hosts disagree on one of these for a local user, the aggregate gives the user no password, `/usr/sbin/nologin`, `/home/<name>`, no sudo flag or no SSH keys, and says so in a warning line and the audit report, in place of the first host's value.
 
