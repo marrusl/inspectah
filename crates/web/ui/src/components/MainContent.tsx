@@ -1227,7 +1227,9 @@ export function MainContent({
       <UsersGroupsSection
         users={userDecisions}
         localUserDelivery={viewData?.local_user_delivery ?? "provisioning"}
-        preservedHashInImage={viewData?.credentials_in_image.hashes ?? false}
+        credentialsInImage={
+          viewData?.credentials_in_image ?? { hashes: false, keys: false }
+        }
         sessionIsSensitive={viewData?.session_is_sensitive ?? false}
         onViewUpdate={onViewUpdate}
         pendingGuard={usersGuard}

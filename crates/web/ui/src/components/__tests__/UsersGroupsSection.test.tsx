@@ -51,12 +51,12 @@ const DELIVERY_FAILURE =
 function view(
   delivery: LocalUserDelivery,
   users: UserDecision[] = [ALICE, BOB],
-  preservedHashInImage = false,
+  hashesInImage = false,
 ): ViewResponse {
   return emptyView({
     users_groups_decisions: users,
     local_user_delivery: delivery,
-    credentials_in_image: { hashes: preservedHashInImage, keys: false },
+    credentials_in_image: { hashes: hashesInImage, keys: false },
   });
 }
 

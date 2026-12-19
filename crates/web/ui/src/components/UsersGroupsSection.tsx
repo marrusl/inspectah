@@ -12,6 +12,7 @@ import {
   Radio,
 } from "@patternfly/react-core";
 import type {
+  CredentialsInImage,
   LocalUserDelivery,
   UserDecision,
   ViewResponse,
@@ -30,11 +31,11 @@ export interface UsersGroupsSectionProps {
   /** The section's delivery switch, from the view. */
   localUserDelivery: LocalUserDelivery;
   /**
-   * Whether the export writes a preserved password hash into an image
-   * layer, from the view: the users plan decides, not the password
-   * choices, so a refused user or one with no crypt hash does not count.
+   * What the export writes into the image that the scan kept, from the
+   * view: the users plan decides, not the password choices, so a refused
+   * user or one with no crypt hash does not set `hashes`.
    */
-  preservedHashInImage: boolean;
+  credentialsInImage: CredentialsInImage;
   sessionIsSensitive: boolean;
   onViewUpdate: (view: ViewResponse) => void;
   /**
@@ -85,7 +86,7 @@ const NEW_PASSWORD_FAILURE: UserFailure = {
 export function UsersGroupsSection({
   users,
   localUserDelivery,
-  preservedHashInImage,
+  credentialsInImage,
   sessionIsSensitive,
   onViewUpdate,
   pendingGuard,
@@ -257,7 +258,7 @@ export function UsersGroupsSection({
         )}
         {/* A hash kept with "Keep existing password" goes into an image
             layer (spec § 0). Said once, whichever users it is for. */}
-        {preservedHashInImage && (
+        {credentialsInImage.hashes && (
           <Alert
             variant="warning"
             isInline
