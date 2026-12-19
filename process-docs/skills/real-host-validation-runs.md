@@ -201,9 +201,9 @@ users, groups and homes in the image. They need podman, a
 `registry.redhat.io` login, and for the two `httpd` cases a build that
 reaches the RHEL repos, which needs entitled repo access. On 2026-12-18
 the Mac's podman machine did not have that: `dnf` inside it got 403 from
-the RHEL CDN, so the two `httpd` cases could not run. A subscribed RHEL
-guest does have it: cross-build the test binary and run it there with
-rootless podman, as in
+the RHEL CDN, so the two `httpd` cases could not run. On 2026-12-19
+the `rhel9` and `rhel10` test guests gave rootless builds entitled repo
+access, and the cases ran there from a cross-built test binary, as in
 [§ Measured, 2026-12-19](#measured-2026-12-19-the-httpd-users-build-cases-on-the-rhel-guests).
 Run them once per base, using the bases the run's scans targeted:
 
@@ -2816,27 +2816,50 @@ the RHEL 9.8 and 10.2 guests instead of the Mac's podman machine. Both
 guests reverted to their clean snapshot before and after; no code
 changed. **Both cases pass on both bases, and so does the whole file.**
 
-- **Route.** From a detached worktree at the commit, `cargo zigbuild -p
-  inspectah-pipeline --test integration --target
-  aarch64-unknown-linux-musl` builds the test binary (55 s, a static
-  debug ELF of about 400 MB); cargo's JSON output names its path. Copy
-  it to the guest and run it there as the login user:
+- **Route.** From a detached worktree at the commit, build the test
+  binary and print its path:
+
+  ```
+  cargo zigbuild -p inspectah-pipeline --test integration \
+    --target aarch64-unknown-linux-musl --message-format=json-render-diagnostics
+  ```
+
+  Of the `compiler-artifact` messages on stdout, take the `executable`
+  field of the one whose `target.name` is `integration` (55 s, a static
+  debug ELF of about 400 MB). Copy it to the guest and run it there as
+  the login user, not with `sudo`:
   `INSPECTAH_BUILD_TEST_BASE=<base> ./integration --ignored
   --test-threads=1 --exact users_build_test::<case> ...`. The two
-  `httpd` cases read nothing from the checkout. The other four read the
-  `testdata/fixtures/users-block` files at the absolute path of the
-  checkout that built the binary (`env!("CARGO_MANIFEST_DIR")`), so for
-  a whole-file run, copy that directory to the same path on the guest.
-- **Entitled repo access, rootless.** Both guests are registered with
-  Simple Content Access, and `dnf -q repolist` on each lists the BaseOS
-  and AppStream repos. Podman's `mounts.conf` maps
-  `/usr/share/rhel/secrets` to `/run/secrets`, and the entitlement
-  certificates in `/etc/pki/entitlement` are mode `0644`, so a rootless
-  container of the base gets them: `dnf repolist` in it lists the same
-  two repos, `dnf -y install httpd` exits 0, and `apache` is gid 48 on
-  both bases. Rootless podman, the way the test calls it, was the first
-  choice and worked, so the run did not try root. Both accounts already
-  had a `registry.redhat.io` login.
+  `httpd` cases read nothing from the checkout.
+- **Fixtures for a whole-file run.** The other four cases read
+  `testdata/fixtures/users-block` through a path compiled in from
+  `env!("CARGO_MANIFEST_DIR")`:
+  `<checkout>/crates/pipeline/../../testdata/fixtures/users-block`, where
+  `<checkout>` is the absolute path of the worktree that built the
+  binary. The path is not normalized, so on the guest
+  `<checkout>/crates/pipeline` must exist as well, or the four cases
+  fail with `ENOENT`. On each guest the run did:
+  `sudo mkdir -p <checkout>/crates/pipeline <checkout>/testdata/fixtures`,
+  `sudo chown -R mrussell: /Users` (the top of `<checkout>`, so the
+  login user owns the whole tree), then, as the login user, extracted a
+  tar of the Mac's `users-block` directory into
+  `<checkout>/testdata/fixtures`. The revert removes it.
+- **Entitled repo access, rootless, as observed.** These two guests gave
+  rootless builds entitled repo access; this is what was seen, not a
+  rule for every RHEL host. `subscription-manager status` printed
+  `Overall Status: Registered` on both; on `rhel9` it also printed that
+  Content Access Mode is Simple Content Access, and on `rhel10` it
+  printed no content access line. `dnf -q repolist` on each listed its
+  BaseOS and AppStream repos. Also observed on both: podman's
+  `/usr/share/containers/mounts.conf` holds
+  `/usr/share/rhel/secrets:/run/secrets`; the certificate and key in
+  `/etc/pki/entitlement` are mode `0644`, owner root. In a rootless
+  container of each base, `/run/secrets` held `etc-pki-entitlement`,
+  `redhat.repo` and `rhsm`, `dnf repolist` listed the same two repos,
+  `dnf -y install httpd` exited 0, and `apache` was gid 48. Rootless
+  podman, the way the test calls it, was the first choice and worked, so
+  the run did not try root. Both accounts already had a
+  `registry.redhat.io` login.
 - **Bases.** `rhel-bootc:latest` resolved to 9.9
   (`sha256:40c492d6c97b...`, `systemd-252-79.el9_9.1`, `dnf-4.14.0`) and
   10.3 (`sha256:c74344437dd1...`, `systemd-257-33.el10`, `dnf-4.20.0`),
