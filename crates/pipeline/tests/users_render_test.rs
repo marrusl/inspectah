@@ -1804,6 +1804,12 @@ fn refused_key_fixme() {
     );
     assert!(!out.contains(KEYS_NOT_IN_IMAGE[0]), "{out}");
     assert!(!out.contains("# alice had"), "{out}");
+    for text in [
+        users::render_kickstart(&snap),
+        users::render_blueprint_toml(&snap),
+    ] {
+        assert!(!text.contains("ssh-ed25519"), "{text}");
+    }
 
     set_keys(
         &mut snap,
@@ -1899,7 +1905,7 @@ fn mixed_users_snapshot() -> InspectionSnapshot {
 const MIXED_REFUSED_KEY: &str = "ssh-ed25519 AAAA...test alice@desk\u{2028}extra";
 
 /// § 8, mixed users: every surface reads the one predicate. Here, the
-/// Containerfile and the staged file.
+/// Containerfile, the staged file, the kickstart and the blueprint.
 #[test]
 fn mixed_users() {
     let snap = mixed_users_snapshot();
@@ -1919,6 +1925,174 @@ fn mixed_users() {
         "{out}"
     );
     assert_eq!(staged_conf(&snap), Some(alice_conf(&ALICE_KEYS[..1])));
+
+    let ks = users::render_kickstart(&snap);
+    let sshkeys = |name: &str| {
+        ks.lines()
+            .filter(|l| l.starts_with(&format!("sshkey --username={name} ")))
+            .count()
+    };
+    assert_eq!(sshkeys("bob"), 2, "{ks}");
+    assert_eq!(sshkeys("alice"), 0, "{ks}");
+    assert!(ks.lines().any(|l| l == KICKSTART_KEYS_IN_IMAGE), "{ks}");
+
+    let toml = users::render_blueprint_toml(&snap);
+    let alice = toml_block(&toml, "customizations.user", "alice");
+    let bob = toml_block(&toml, "customizations.user", "bob");
+    assert!(
+        alice.lines().any(|l| l == BLUEPRINT_KEYS_IN_IMAGE),
+        "{toml}"
+    );
+    assert!(!alice.contains("key ="), "{toml}");
+    assert!(
+        bob.lines()
+            .any(|l| l == "key = \"ssh-ed25519 AAAA...test bob@laptop\""),
+        "{toml}"
+    );
+}
+
+/// The kickstart's comment for alice when the image holds her keys.
+const KICKSTART_KEYS_IN_IMAGE: &str = "# SSH keys for user alice are in the image.";
+
+/// The blueprint's comment for alice when the image holds her keys.
+const BLUEPRINT_KEYS_IN_IMAGE: &str = "# SSH keys for alice are in the image.";
+
+/// `text` with `line` added after its one line starting `prefix`.
+fn with_line_after(text: &str, prefix: &str, line: &str) -> String {
+    let anchor = line_starting(text, prefix);
+    text.replacen(&format!("{anchor}\n"), &format!("{anchor}\n{line}\n"), 1)
+}
+
+/// `snap` with its users delivered by `delivery`.
+fn delivered(snap: &InspectionSnapshot, delivery: LocalUserDelivery) -> InspectionSnapshot {
+    let mut snap = snap.clone();
+    snap.users_groups
+        .as_mut()
+        .expect("users")
+        .local_user_delivery = delivery;
+    snap
+}
+
+/// § 6: for a user whose keys the image holds, the kickstart and the
+/// blueprint each write one comment in place of the keys and are
+/// otherwise what they are with no keys: the `user` line and its
+/// password, the groups, the blueprint's gid workaround. Any other
+/// user, and Provisioning, keeps today's lines: the kickstart is the
+/// same under both deliveries and has a line per key, and the blueprint
+/// has its one `key =`.
+///
+/// Rows: (case, snapshot, user, keys in the image).
+#[test]
+fn kickstart_and_blueprint_follow_keys_in_image() {
+    let mut accepted = useradd_kept(&spec_host(), &["alice"]);
+    let alice = &mut accepted.users_groups.as_mut().expect("users").users[0];
+    alice["password_choice"] = serde_json::json!("preserve");
+    alice["password_hash"] = serde_json::json!(ALICE_HASH);
+    let mut refused = accepted.clone();
+    set_keys(
+        &mut refused,
+        "alice",
+        &[
+            "ssh-ed25519 AAAA...test\tx",
+            "ssh-ed25519 AAAA...test\u{2029}x",
+        ],
+    );
+    let not_created = useradd_kept(&host_with_uncreated_homes(), &["bob"]);
+    let provisioning = delivered(&accepted, LocalUserDelivery::Provisioning);
+    let rows = [
+        ("accepted key", accepted, "alice", true),
+        ("every key refused", refused, "alice", false),
+        ("home not created", not_created, "bob", false),
+        ("Provisioning", provisioning.clone(), "alice", false),
+    ];
+    for (case, snap, name, in_image) in rows {
+        let ks = users::render_kickstart(&snap);
+        let toml = users::render_blueprint_toml(&snap);
+        if in_image {
+            let mut keyless = snap.clone();
+            set_keys(&mut keyless, name, &[]);
+            assert_eq!(
+                ks,
+                with_line_after(
+                    &users::render_kickstart(&keyless),
+                    &format!("user --name={name} "),
+                    KICKSTART_KEYS_IN_IMAGE,
+                ),
+                "{case}"
+            );
+            assert_eq!(
+                toml,
+                with_line_after(
+                    &users::render_blueprint_toml(&keyless),
+                    "password = ",
+                    BLUEPRINT_KEYS_IN_IMAGE,
+                ),
+                "{case}"
+            );
+            assert!(
+                line_starting(&ks, &format!("user --name={name} "))
+                    .ends_with(&format!(" --iscrypted --password={ALICE_HASH}")),
+                "{case}: {ks}"
+            );
+            let block = toml_block(&toml, "customizations.user", name);
+            assert!(
+                block.contains(&format!("# No gid: the image already has {name} ")),
+                "{case}: {toml}"
+            );
+            assert!(block.contains("password = "), "{case}: {toml}");
+            continue;
+        }
+        assert_eq!(
+            ks,
+            users::render_kickstart(&delivered(&snap, LocalUserDelivery::Provisioning)),
+            "{case}"
+        );
+        let key_lines = ks
+            .lines()
+            .filter(|l| {
+                l.starts_with(&format!("sshkey --username={name} "))
+                    || l.starts_with(&format!("# FIXME: SSH key for user {name} "))
+            })
+            .count();
+        assert_eq!(key_lines, 2, "{case}: {ks}");
+        let block = toml_block(&toml, "customizations.user", name);
+        assert_eq!(
+            block.lines().filter(|l| l.starts_with("key = ")).count(),
+            1,
+            "{case}: {toml}"
+        );
+        for text in [&ks, &toml] {
+            assert!(!text.contains("are in the image"), "{case}: {text}");
+        }
+    }
+
+    // Provisioning, byte for byte.
+    assert_eq!(
+        users::render_kickstart(&provisioning),
+        format!(
+            "group --name=appgrp --gid=1001\n\
+             group --name=dave --gid=1003\n\
+             group --name=erin --gid=1004\n\
+             user --name=alice --uid=1001 --gid=1001 --shell=/bin/bash --homedir=/home/alice \
+             --groups=wheel --iscrypted --password={ALICE_HASH}\n\
+             sshkey --username=alice \"{}\"\n\
+             sshkey --username=alice \"{}\"\n",
+            ALICE_KEYS[0], ALICE_KEYS[1]
+        )
+    );
+    assert_eq!(
+        users::render_blueprint_toml(&provisioning),
+        format!(
+            "[[customizations.group]]\nname = \"appgrp\"\ngid = 1001\n\n\
+             [[customizations.group]]\nname = \"dave\"\ngid = 1003\n\n\
+             [[customizations.group]]\nname = \"erin\"\ngid = 1004\n\n\
+             [[customizations.user]]\nname = \"alice\"\nuid = 1001\ngid = 1001\n\
+             home = \"/home/alice\"\nshell = \"/bin/bash\"\ngroups = [\"wheel\"]\n\
+             password = \"{ALICE_HASH}\"\nkey = \"{}\"\n\
+             # NOTE: 1 additional SSH key(s) cannot be expressed in blueprint TOML (single key only)\n",
+            ALICE_KEYS[0]
+        )
+    );
 }
 
 /// § 4, Fleet: when the accounts phase creates the users before the

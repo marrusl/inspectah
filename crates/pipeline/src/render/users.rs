@@ -932,6 +932,8 @@ impl<'a> ProvisioningDelivery<'a> {
 ///
 /// Emits custom groups first, then user directives with `--uid`, `--gid`,
 /// `--groups`, and conditional `--iscrypted --password=` and `sshkey` lines.
+/// A user whose keys the image writes gets a comment instead of `sshkey`
+/// lines.
 pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
     let mut lines: Vec<String> = Vec::new();
 
@@ -939,6 +941,9 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
     if !delivery.listed {
         return String::new();
     }
+
+    // With no uploads, as the blueprint plans the image's users.
+    let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
 
     // Groups first, then users, in the walk's order. Every value on a
     // kickstart directive line is proved, as on the Containerfile's
@@ -1015,19 +1020,26 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
         lines.push(opts);
         lines.extend(pw_fixme);
 
-        // SSH keys: inside double quotes, so only what ends or acts there
-        // is refused; a key's spaces are legitimate.
-        let keys = ssh_keys(u);
-        for key in &keys {
-            match double_quoted_word_refusal(key) {
-                None => {
-                    lines.extend(hidden_characters_note_for(key));
-                    lines.push(format!("sshkey --username={name} \"{key}\""));
+        // SSH keys. When the image writes the user's `authorized_keys`,
+        // it is the only writer: tmpfiles creates the file only when it
+        // is missing, so a file the installer wrote first would keep the
+        // image's keys out.
+        if in_image.keys_in_image(name) {
+            lines.push(format!("# SSH keys for user {name} are in the image."));
+        } else {
+            // Inside double quotes, so only what ends or acts there is
+            // refused; a key's spaces are legitimate.
+            for key in &ssh_keys(u) {
+                match double_quoted_word_refusal(key) {
+                    None => {
+                        lines.extend(hidden_characters_note_for(key));
+                        lines.push(format!("sshkey --username={name} \"{key}\""));
+                    }
+                    Some(why) => lines.push(format!(
+                        "# FIXME: SSH key for user {name} not written: the key {why}: {}",
+                        sanitize_for_comment(key)
+                    )),
                 }
-                Some(why) => lines.push(format!(
-                    "# FIXME: SSH key for user {name} not written: the key {why}: {}",
-                    sanitize_for_comment(key)
-                )),
             }
         }
     }
@@ -1059,6 +1071,7 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
 /// A group, user or password the kickstart refuses gets the same `# FIXME`
 /// here and is left out, so the two fragments carry the same accounts.
 /// Single `key` field for the first SSH key; emits a comment when > 1 key.
+/// A user whose keys the image writes gets a comment instead of `key`.
 pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
     let mut lines: Vec<String> = Vec::new();
 
@@ -1166,9 +1179,13 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
             }
         }
 
-        // SSH key — blueprint supports a single `key` field
+        // SSH key: the image is the only writer when it writes the
+        // user's keys, as in the kickstart. Otherwise the blueprint
+        // supports a single `key` field.
         let keys = ssh_keys(u);
-        if let Some(first_key) = keys.first() {
+        if in_image.keys_in_image(name) {
+            lines.push(format!("# SSH keys for {name} are in the image."));
+        } else if let Some(first_key) = keys.first() {
             lines.push(format!("key = {}", toml_string(first_key)));
             if keys.len() > 1 {
                 lines.push(format!(
@@ -2237,10 +2254,12 @@ mod tests {
             ks.contains("--iscrypted --password="),
             "password flag missing"
         );
+        // Delivered to the image, which writes alice's key.
         assert!(
-            ks.contains("sshkey --username=alice"),
-            "sshkey line missing"
+            ks.contains("# SSH keys for user alice are in the image."),
+            "keys comment missing"
         );
+        assert!(!ks.contains("sshkey"), "the kickstart writes a key: {ks}");
     }
 
     #[test]
