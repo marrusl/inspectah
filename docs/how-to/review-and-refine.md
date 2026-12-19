@@ -623,7 +623,10 @@ Blueprint TOML artifacts. The section has one switch for all of them:
   them, the user's home is not created by the image, or a key was refused
   for a control character, stay a provisioning matter: use the `sshkey`
   lines in the Kickstart artifact, cloud-init or a systemd credential, and
-  the Containerfile names the key file the host had.
+  the Containerfile names the key file the host had. The rule is per user:
+  if the image supplies any of a user's keys, the Kickstart and Blueprint
+  TOML supply none of that user's keys, so a refused key for that user is
+  in neither. Correct the key and rescan, or add it by hand.
   With Image, a carried file a local user owns is owned by name. With
   Provisioning, it is owned by the id the Kickstart or blueprint gives the
   user, behind a build guard; a file owned by a user neither creates falls

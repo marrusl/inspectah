@@ -13,8 +13,8 @@ aggregate (`aggregate_meta` set) still honours it. A preserved password hash
 under `Image` goes into an image layer, and the Markdown audit, the HTML
 report and refine (the view's `credentials_in_image`) each say so once,
 all from `users::credentials_in_image`, whose two flags are independent:
-`hashes` is set by an accepted user with a crypt hash, and `keys` by a
-user whose `keys_in_image` holds. The hash notice therefore needs a hash
+`hashes` is set by an accepted user with a preserved crypt hash (a password set in refine is not preserved), and `keys` by a
+user whose `keys_in_image` holds. The hash notice therefore needs a preserved hash
 and ignores keys, the keys notice needs a key the image writes and
 ignores hashes, and a refused user, or one with neither, sets neither.
 Ask the plan, never a per-user field or the password choices alone.

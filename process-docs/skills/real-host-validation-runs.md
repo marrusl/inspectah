@@ -129,8 +129,11 @@ planted `authorized_keys` line. Check:
 Install by two routes, each booted:
 
 - `bootc install to-existing-root`, the route this skill already boots.
-  The new deployment's `/var` starts empty, so only the image supplies
-  `appuser`'s keys.
+  Before the reboot, check that `/var/home/appuser` (at least its
+  `.ssh/authorized_keys`) does not exist in the new deployment, so the
+  keys on first boot can only come from the image. Do not assume `/var`
+  is empty: on 2026-12-18 it held `cache lib log roothome spool tmp www`
+  and no `home`.
 - A bootc-image-builder disk built with `inspectah-users.toml`, attached
   to the guest as a second disk or made into a new VM, and booted. With no
   `key =` line for `appuser`, tmpfiles writes both keys, as on the first
@@ -196,7 +199,9 @@ tests take seconds.
 build it `FROM` a real `rhel-bootc` base with podman, then check the
 users, groups and homes in the image. They need podman, a
 `registry.redhat.io` login, and for the two `httpd` cases a build that
-reaches the RHEL repos. The Mac's podman machine has all three. Run them
+reaches the RHEL repos, which needs entitled repo access. On 2026-12-18
+the Mac's podman machine did not have that: `dnf` inside it got 403 from
+the RHEL CDN, so the two `httpd` cases could not run. Run them
 once per base, using the bases the run's scans targeted:
 
 ```
@@ -498,8 +503,14 @@ inspectah refine <tarball> --port 8642 --open false --fresh
 curl -s localhost:8642/api/snapshot/sections
 curl -s -X POST localhost:8642/api/op -H 'content-type: application/json' \
   -d '{"kind":"Op","op":"SetInclude","target":{"item_id":{"kind":"Package","key":{"name":"nginx","arch":"aarch64"}},"include":false}}'
-curl -s -X POST localhost:8642/api/tarball -H 'content-type: application/json' -d '{"generation":N}' -o export.tar.gz
+curl -f -X POST localhost:8642/api/tarball -H 'content-type: application/json' -H 'x-ack-sensitive: true' -d '{"generation":N}' -o export.tar.gz
 ```
+
+A session that kept credentials (a kept SSH key or password hash) is
+sensitive: without the `x-ack-sensitive: true` header the export answers
+`428` with a JSON error, and `curl -s ... -o` would save that error as the
+tarball. `-f` makes curl fail on the HTTP error instead. Drop the header
+for a session with nothing kept.
 
 `TimelineEntry` is internally tagged on `kind`; `RefinementOp` uses
 `tag = "op", content = "target"`; `ItemId` uses `tag = "kind", content = "key"`.
