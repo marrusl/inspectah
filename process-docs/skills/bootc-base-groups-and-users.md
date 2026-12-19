@@ -194,6 +194,16 @@ the audit report. Ids are not among the fields: the ownership tally pins
 them. The merged entry's `classification_rationale` is dropped once any
 field differs.
 
+The notices are built from the stored record, never from the projected
+state, so each sentence must stay true after refine edits the user. Refine
+can set a new password on a merged user (`/api/user-password`), so the
+password variant says what the merge did ("took neither host's"), not
+what the export writes. The other fields have no refine edit, so their
+variants may name the export's value. A new refine edit on one of them
+means rewording its variant the same way. Changing what the merge writes
+for any field changes what an older aggregate's values mean: bump the
+schema (41 -> 42 in `snapshot-schema-versioning.md`).
+
 ## Subordinate ids and group administrators
 
 The collector keeps every `/etc/subuid` and `/etc/subgid` line. A local

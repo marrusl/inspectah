@@ -1072,7 +1072,7 @@
         "name": "alice",
         "field": "password"
       },
-      "sentence": "The user alice differs across hosts in its password: the export sets no password for it. inspectah cannot tell which host is right, so it takes the value that grants least. If the image needs another value, set it in the exported files."
+      "sentence": "The user alice differs across hosts in its password: the merge took neither host's and left it with none. inspectah cannot tell which host is right, so it takes the value that grants least. If the image needs another value, set it in the exported files."
     },
     {
       "message": {

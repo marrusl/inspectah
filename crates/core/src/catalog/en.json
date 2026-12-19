@@ -463,7 +463,7 @@
     "sentence": "The user {name} differs across hosts in {field}. inspectah cannot tell which host is right, so it takes the value that grants least. If the image needs another value, set it in the exported files.",
     "variants": {
       "field": {
-        "password": "its password: the export sets no password for it",
+        "password": "its password: the merge took neither host's and left it with none",
         "shell": "its login shell: the export gives it /usr/sbin/nologin",
         "home": "its home directory: the export puts it under /home with the user's name",
         "sudo": "whether a sudoers rule names it: the reports list it without sudo, which changes no sudoers file",

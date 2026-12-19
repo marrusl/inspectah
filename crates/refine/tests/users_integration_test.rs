@@ -435,6 +435,87 @@ fn preserved_hash_disclosure_agrees_across_refine_and_both_audits() {
     agree(&session, true, "after undo");
 }
 
+/// A fleet whose hosts hold different hashes for alice: the merge keeps
+/// neither, and its password notice states that as what the merge did.
+/// A password set in refine then reaches the kickstart, and the notice,
+/// which still rides every export, stays true beside it; undo takes the
+/// password back out. Neither host's hash is ever written.
+#[test]
+fn password_notice_stays_true_after_a_password_edit() {
+    const HOST_A_HASH: &str = "$6$hosta$madeupmadeupmadeup";
+    const HOST_B_HASH: &str = "$6$hostb$madeupmadeupmadeup";
+    const TYPED_HASH: &str = "$6$typed$madeupmadeupmadeup";
+    const NOTICE: &str = "The user alice differs across hosts in its password: the merge took \
+         neither host's and left it with none. inspectah cannot tell which host is right, so it \
+         takes the value that grants least. If the image needs another value, set it in the \
+         exported files.";
+    let host = |name: &str, hash: &str| {
+        let mut snap = fleet_host(name);
+        snap.preserved_credentials = true;
+        let alice = &mut snap.users_groups.as_mut().expect("users").users[0];
+        alice["password_status"] = serde_json::json!("hash");
+        alice["password_choice"] = serde_json::json!("preserve");
+        alice["password_hash"] = serde_json::json!(hash);
+        snap
+    };
+    let (facts, _) = inspectah_pipeline::defaults::merge_fleet(
+        vec![host("web-01", HOST_A_HASH), host("web-02", HOST_B_HASH)],
+        None,
+        None,
+    )
+    .expect("the hosts merge");
+    let mut session = RefineSession::new(inspectah_pipeline::defaults::decide_fleet(facts));
+
+    // The kickstart and the warning lines of the session's export.
+    let export = |session: &RefineSession, step: &str| {
+        let tempdir = tempfile::tempdir().unwrap();
+        let tarball_path = tempdir.path().join("output.tar.gz");
+        let warnings: Vec<String> = session
+            .export_plan(session.generation())
+            .expect("the generation matches")
+            .render(&tarball_path)
+            .unwrap()
+            .iter()
+            .filter_map(|w| w.text().map(str::to_owned))
+            .collect();
+        let kickstart = read_tarball_file(&tarball_path, "output/inspectah-users.ks");
+        assert!(
+            warnings.iter().any(|w| w == NOTICE),
+            "{step}: the notice rides the export: {warnings:?}"
+        );
+        assert!(
+            !warnings.iter().any(|w| w.contains("sets no password")),
+            "{step}: no line claims the export sets no password: {warnings:?}"
+        );
+        for hash in [HOST_A_HASH, HOST_B_HASH] {
+            assert!(!kickstart.contains(hash), "{step}: {hash}:\n{kickstart}");
+        }
+        kickstart
+    };
+
+    let kickstart = export(&session, "merged");
+    assert!(!kickstart.contains("--password="), "merged:\n{kickstart}");
+
+    session
+        .apply(RefinementOp::UserPassword(UserPasswordOp::New {
+            username: "alice".into(),
+            hash: Some(TYPED_HASH.into()),
+        }))
+        .unwrap();
+    let kickstart = export(&session, "new password");
+    assert!(
+        kickstart.contains(&format!("--iscrypted --password={TYPED_HASH}")),
+        "new password:\n{kickstart}"
+    );
+
+    session.undo().unwrap();
+    let kickstart = export(&session, "after undo");
+    assert!(
+        !kickstart.contains("--password="),
+        "after undo:\n{kickstart}"
+    );
+}
+
 /// The view's credential fields under Image delivery: alice's preserved
 /// hash and kept key go into the image, and bob, with neither a password
 /// nor a key, is the one user who cannot log in. The serialized view has
