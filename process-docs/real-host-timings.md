@@ -138,3 +138,9 @@ rows. How to take a time and what each row needs is in
 | 2026-12-17 | `cc14b431a` | release, native macOS | macOS 27.2, arm64, 12 CPU, 36 GB | `refine startup` | 0.35 | The RHEL 10.2 scan above, a new session, to the first `200` from `/api/view` (50 ms poll). |
 | 2026-12-17 | `cc14b431a` | release, native macOS | macOS 27.2, arm64, 12 CPU, 36 GB | `refine operation` | 0.14 | RHEL 10.2 scan: `SetPackagePin` of one npm global package. `SetLocalUserDelivery` and including `dos2unix` with acknowledgement took 0.13 each. |
 | 2026-12-17 | `cc14b431a` | release, native macOS | macOS 27.2, arm64, 12 CPU, 36 GB | `export download` | 0.29 | RHEL 10.2 scan, untouched export. Edited exports 0.28 and 0.28. |
+| 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 94 | `/srv` mount unit check: no drift profile, one hand-written tmpfs mount unit. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:latest` (9.9). Both test guests scanned at the same time on one Mac. |
+| 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 56 | Same check and conditions, pulling `rhel10/rhel-bootc:latest` (10.3). |
+| 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `podman build` | 106 | Untouched refine export of that scan, as root, base already in root's storage, no earlier build. Both guests building at the same time. |
+| 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `podman build` | 73 | Same. |
+| 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `to-existing-root` | 64 | The image above, with `--root-ssh-authorized-keys`. Both guests installing at the same time. |
+| 2026-12-19 | `6f968dced` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `to-existing-root` | 48 | Same. |

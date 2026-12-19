@@ -2880,6 +2880,41 @@ changed. **Both cases pass on both bases, and so does the whole file.**
   reads `apache`'s gid only after `dnf -y install httpd` succeeds, so a
   pass cannot come from a skipped install.
 
+### Measured, 2026-12-19: a /srv mount unit renamed and booted
+
+At `6f968dced` on the RHEL 9.8 and 10.2 guests, each reverted before and
+after. A single-unit check, not a release check: no drift profile, only
+a hand-written tmpfs unit, `/etc/systemd/system/srv.mount`
+(`Where=/srv`, `WantedBy=local-fs.target`), enabled and mounted on the
+package-mode host. Scan with the default base (`rhel-bootc:latest`, 9.9
+and 10.3), untouched refine export, `podman build` as root,
+`to-existing-root` with `--root-ssh-authorized-keys`, two reboots.
+**Passed on both releases.**
+
+- **The export.** `config/etc/systemd/system/var-srv.mount` differs from
+  the source file only in `Where=/var/srv`; no `srv.mount` is staged.
+  The `Systemd Unit State` block has `systemctl enable --` naming
+  `var-srv.mount` and the advisory saying the image enables it under
+  that name. The scan tarball carries the same rename; refine is not
+  needed to see it. The build's `RUN` made
+  `local-fs.target.wants/var-srv.mount`.
+- **Before the first boot** the new deployment's `/var` had no `srv`, so
+  the mount point did not come from the install. The image also ships
+  `d /var/srv` in `/usr/lib/tmpfiles.d/var.conf`.
+- **Booted, both releases, both boots.** `var-srv.mount` `enabled` and
+  `active (mounted)`, `findmnt /var/srv` a 16 MiB tmpfs, `/srv` the
+  base's link to `var/srv` (`findmnt /srv` reports `/var/srv`), a file
+  written under `/srv/` read back from the tmpfs at `/var/srv`,
+  `systemctl --failed` empty, `is-system-running` `running`. systemd
+  adds `Requires=` and `After=var.mount` from the path on its own. The
+  journal has only the `Mounting` and `Mounted` lines for the unit.
+- **Root ssh and an address on every boot of both releases**, about
+  25 s per reboot.
+- **`pkill -f "inspectah refine"` inside the same `ssh` command kills
+  that remote shell**, because its own command line holds the pattern,
+  so nothing after it runs. Stop the server in an `ssh` call of its own,
+  or by its pid.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
