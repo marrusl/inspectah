@@ -2708,7 +2708,11 @@ repo-less `dos2unix` plant. What a later run needs to know:
 At `c6fb5ba00` on the RHEL 9.8 and 10.2 guests, standard drift, both
 guests reverted before and after. The check of
 [The users-in-image image comes from a scan that keeps hashes and keys](#the-users-in-image-image-comes-from-a-scan-that-keeps-hashes-and-keys),
-run as written there. **It passed on both releases and both routes.**
+run as written there. **The export and the first-boot checks passed on
+both releases and both routes. The users build tests are incomplete:**
+`keys_create` and `keys_existing_file` pass on both bases, which settles
+the build claims for kept keys, but the two `httpd` cases could not run
+(below), so the whole-file build test step did not pass.
 `rhel-bootc:latest` resolved to 9.9 (`systemd-252-79.el9_9.1`) and 10.3
 (`systemd-257-33.el10`), the bases the scans targeted, so the users
 build tests ran on `:latest` rather than the `9.8` and `10.2` tags the
@@ -2716,10 +2720,12 @@ commands above name.
 
 - **Users build tests, Mac podman machine.** `keys_create`,
   `keys_existing_file`, both `b1_positive_*` cases pass on each base
-  (296 s on 9.9, 402 s on 10.3). The two `httpd` cases fail on both
-  before their build: `dnf` in the podman machine got `403` from the
-  RHEL CDN, so the machine no longer reaches the RHEL repos as the
-  section above says. Not a product failure; not re-run elsewhere.
+  (296 s on 9.9, 402 s on 10.3). The two `httpd` cases could not run
+  on either base: they stop in setup, before their build, because `dnf`
+  in the podman machine got `403` from the RHEL CDN, so the machine no
+  longer reaches the RHEL repos as the section above says. That is the
+  environment, not a result on their merits; they were not run
+  elsewhere.
 - **What the key cases print when they pass.** A logging `podman` shim
   first on `PATH` kept every call. Each keyed and keyless build log has
   its `RUN : <case> <pid>` line, full lint output and `Checks passed:
@@ -2779,9 +2785,12 @@ tmpfiles setup runs before `sysinit.target` and so before sshd (booted
 ordering); no new lint warning (the build tests' comparison); the policy
 labels `/var/home/<u>/.ssh` `ssh_home_t` like `/home` (booted labels);
 StrictModes passes on the canonical path for `700`, `700`, `600` (the
-login). From § 8, a new deployment's `/var` starts empty (route 1) and a
-passwordless user logs in by key alone. Not exercised: OpenSSH reading a
-last line with no newline, and a second boot.
+login). From § 8, a passwordless user logs in by key alone. On route 1
+the new deployment's `/var` held `cache`, `lib`, `log`, `roothome`,
+`spool`, `tmp` and `www` but no `home` before the reboot, so the keys
+on first boot came from the image's tmpfiles lines; that does not show
+the broader claim that `/var` starts empty. Not exercised: OpenSSH
+reading a last line with no newline, and a second boot.
 
 ## A redaction test that checks for the secret proves nothing about the file
 
