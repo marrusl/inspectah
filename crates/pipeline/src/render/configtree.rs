@@ -1112,11 +1112,12 @@ fn generated_name_collisions(
 ///    unit is a mask, and is withheld as `ZeroLengthUnitFile` whichever
 ///    section offered it (§ 10.2 rule 1).
 ///
-/// After 2, a config entry that is a mount or automount unit whose mount
-/// point passes through a base link into `/var` is offered at the name
-/// the resolved mount point needs, each offer with its own `Where=`
-/// rewritten, unless the source host already has a unit of that name or
-/// the export cannot be sure the rename is right ([`mount_renames`]). Every
+/// After 2, a config entry that is a mount unit whose mount point passes
+/// through a base link into `/var` is offered at the name the resolved
+/// mount point needs, each offer with its own `Where=` rewritten, unless
+/// the source host already has a unit of that name, the unit is one of an
+/// automount pair, or the export cannot be sure the rename is right
+/// ([`mount_renames`]). Every
 /// rule after that one reads the renamed offer, so copies that differ
 /// meet the conflict rule at the new name.
 ///

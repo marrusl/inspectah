@@ -1,6 +1,7 @@
-//! The rename of an administrator's mount or automount unit whose mount
-//! point passes through a directory the base image holds as a link into
-//! `/var`.
+//! The rename of an administrator's mount unit whose mount point passes
+//! through a directory the base image holds as a link into `/var`. An
+//! automount and a mount unit it pairs with are not renamed
+//! ([`KeptWhy::AutomountPair`]).
 //!
 //! systemd refuses a mount point that passes through a link: on both RHEL
 //! bootc bases `srv.mount` with `Where=/srv` fails, because `/srv` is a
@@ -68,7 +69,7 @@ pub enum MountDecision {
     Kept(KeptWhy),
 }
 
-/// The rename a mount or automount unit file needs on the target.
+/// The rename a mount unit file needs on the target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountRename {
     /// The name systemd requires on the target: the resolved mount point,
@@ -99,13 +100,12 @@ pub enum KeptWhy {
     /// The included copies at its path do not read as one rename: they
     /// differ in `Where=` or `Also=`.
     CopiesDiffer,
-    /// The unit it pairs with by name is carried and not renamed with it:
-    /// an automount's mount unit, or a mount unit's automount. systemd
-    /// pairs the two by name (systemd.automount(5)).
-    Companion {
-        /// The unit of the pair that is not renamed.
-        unit: UnitName,
-    },
+    /// It is an automount, or a mount unit with an automount of the same
+    /// stem on the source host in any state. systemd pairs the two by name
+    /// (systemd.automount(5)), and the export renames neither: such pairs
+    /// are rare for these paths, and the operator renames the pair by hand
+    /// from the advisory.
+    AutomountPair,
 }
 
 impl MountRename {
@@ -134,15 +134,12 @@ impl MountRename {
 /// [`KeptWhy::CopiesDiffer`]. Copies that agree and differ elsewhere each
 /// keep their own bytes, so the stager's conflict rule withholds them as it
 /// would without the rename.
-///
-/// An automount and its mount unit of the same name are renamed together
-/// or not at all ([`pair_automounts`]).
 pub(crate) fn mount_renames(snap: &InspectionSnapshot) -> BTreeMap<Destination, MountDecision> {
     let Some(config) = &snap.config else {
         return BTreeMap::new();
     };
     let taken = source_unit_names(snap);
-    let mut copies: BTreeMap<Destination, Vec<Copy<'_>>> = BTreeMap::new();
+    let mut copies: BTreeMap<Destination, Vec<Option<MountDecision>>> = BTreeMap::new();
     for file in config.files.iter().filter(|f| f.disposition.is_included()) {
         let Ok(dest) = Destination::new(&file.path) else {
             continue;
@@ -150,92 +147,43 @@ pub(crate) fn mount_renames(snap: &InspectionSnapshot) -> BTreeMap<Destination, 
         let Some(kind) = mount_kind(&dest) else {
             continue;
         };
-        copies.entry(dest).or_default().push(Copy {
-            decision: decide(&snap.baseline.paths, kind, &file.content, &taken),
-            content: &file.content,
-        });
+        let paired = in_automount_pair(&dest, kind, &taken);
+        let decision = decide(&snap.baseline.paths, kind, paired, &file.content, &taken);
+        copies.entry(dest).or_default().push(decision);
     }
-    let mut decisions = copies
-        .iter()
-        .filter_map(|(dest, copies)| Some((dest.clone(), agreed(copies)?)))
-        .collect();
-    pair_automounts(&mut decisions, &copies);
-    decisions
-}
-
-/// One included copy of a mount or automount unit file, and what it needs
-/// read on its own.
-struct Copy<'c> {
-    decision: Option<MountDecision>,
-    content: &'c str,
+    copies
+        .into_iter()
+        .filter_map(|(dest, copies)| Some((dest, agreed(&copies)?)))
+        .collect()
 }
 
 /// The one decision `copies` agree on. `None` when none needs one, and
 /// [`KeptWhy::CopiesDiffer`] when they disagree.
-fn agreed(copies: &[Copy<'_>]) -> Option<MountDecision> {
-    let first = copies.first()?.decision.clone();
-    if copies.iter().all(|copy| copy.decision == first) {
+fn agreed(copies: &[Option<MountDecision>]) -> Option<MountDecision> {
+    let first = copies.first()?.clone();
+    if copies.iter().all(|copy| *copy == first) {
         first
     } else {
         Some(MountDecision::Kept(KeptWhy::CopiesDiffer))
     }
 }
 
-/// An automount is renamed only when its mount unit (same directory, same
-/// stem) is renamed to the same mount point and its included copies are
-/// one content, so the stager writes it. A mount unit is renamed only when
-/// its automount, if one is included, is renamed. Otherwise the unit is
-/// [`KeptWhy::Companion`]: a renamed automount activates the mount unit of
-/// its new name, and an automount left under its old name activates the
-/// mount unit of the old one.
-fn pair_automounts(
-    decisions: &mut BTreeMap<Destination, MountDecision>,
-    copies: &BTreeMap<Destination, Vec<Copy<'_>>>,
-) {
-    let renamed = |decisions: &BTreeMap<Destination, MountDecision>, kind: StorageKind| {
-        decisions
-            .iter()
-            .filter_map(|(dest, decision)| match decision {
-                MountDecision::Renamed(r) if mount_kind(dest) == Some(kind) => {
-                    Some((dest.clone(), r.mount_point.clone()))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    for (dest, mount_point) in renamed(decisions, StorageKind::Automount) {
-        let Some((path, unit)) = companion(&dest, StorageKind::Mount) else {
-            continue;
-        };
-        let one_content = copies
-            .get(&path)
-            .is_some_and(|c| c.iter().all(|copy| copy.content == c[0].content));
-        let paired = one_content
-            && matches!(decisions.get(&path),
-                Some(MountDecision::Renamed(r)) if r.mount_point == mount_point);
-        if !paired {
-            decisions.insert(dest, MountDecision::Kept(KeptWhy::Companion { unit }));
-        }
+/// Whether the unit file at `dest`, of `kind`, is one of an automount
+/// pair ([`KeptWhy::AutomountPair`]): an automount, or a mount unit whose
+/// stem the source host also gives an automount, in any state (`taken`).
+fn in_automount_pair(dest: &Destination, kind: StorageKind, taken: &BTreeSet<String>) -> bool {
+    let suffix = |kind| format!(".{}", UnitKind::Storage(kind).suffix());
+    match kind {
+        StorageKind::Automount => true,
+        StorageKind::Mount => dest
+            .as_str()
+            .rsplit_once('/')
+            .and_then(|(_, file)| file.strip_suffix(&suffix(StorageKind::Mount)))
+            .is_some_and(|stem| {
+                taken.contains(&format!("{stem}{}", suffix(StorageKind::Automount)))
+            }),
+        StorageKind::Swap => false,
     }
-    for (dest, _) in renamed(decisions, StorageKind::Mount) {
-        let Some((path, unit)) = companion(&dest, StorageKind::Automount) else {
-            continue;
-        };
-        let carried = copies.contains_key(&path);
-        if carried && !matches!(decisions.get(&path), Some(MountDecision::Renamed(_))) {
-            decisions.insert(dest, MountDecision::Kept(KeptWhy::Companion { unit }));
-        }
-    }
-}
-
-/// The path and name of the unit of `kind` with `dest`'s stem in its
-/// directory: `srv.automount`'s mount unit is `srv.mount`.
-fn companion(dest: &Destination, kind: StorageKind) -> Option<(Destination, UnitName)> {
-    let (dir, file) = dest.as_str().rsplit_once('/')?;
-    let (stem, _) = file.rsplit_once('.')?;
-    let unit = UnitName::try_from(format!("{stem}.{}", UnitKind::Storage(kind).suffix())).ok()?;
-    let path = Destination::new(&format!("{dir}/{}", unit.as_str())).ok()?;
-    Some((path, unit))
 }
 
 /// The kind of a unit file directly in `/etc/systemd/system` named as a
@@ -285,10 +233,12 @@ fn source_unit_names(snap: &InspectionSnapshot) -> BTreeSet<String> {
 }
 
 /// The decision one copy of a unit file of `kind` holding `content` needs
-/// on its own, if any.
+/// on its own, if any. `paired` when the file is one of an automount pair
+/// ([`in_automount_pair`]).
 fn decide(
     base: &BTreeMap<Destination, BasePath>,
     kind: StorageKind,
+    paired: bool,
     content: &str,
     taken: &BTreeSet<String>,
 ) -> Option<MountDecision> {
@@ -301,6 +251,9 @@ fn decide(
     }
     let written = Destination::new(read.value).ok()?;
     let (link, link_target, mount_point) = through_var_link(base, &written)?;
+    if paired {
+        return Some(MountDecision::Kept(KeptWhy::AutomountPair));
+    }
     let unit = path_unit_name(&mount_point, kind)?;
     let destination = Destination::new(&format!("{ETC_UNIT_DIR}/{}", unit.as_str())).ok()?;
     let rename = MountRename {

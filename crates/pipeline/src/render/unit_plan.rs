@@ -2122,11 +2122,9 @@ fn kept_line(why: &KeptWhy) -> String {
         KeptWhy::CopiesDiffer => {
             "the included copies of its unit file differ in Where= or Also=".to_owned()
         }
-        KeptWhy::Companion { unit } => format!(
-            "{} is not renamed with it, and systemd pairs an automount with the mount unit of \
-             the same name",
-            unit.as_str()
-        ),
+        KeptWhy::AutomountPair => {
+            "an automount and its mount unit are renamed by hand, as a pair".to_owned()
+        }
     };
     format!("#   The export does not rename it: {reason}.")
 }
