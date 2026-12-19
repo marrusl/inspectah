@@ -54,8 +54,9 @@ mod manifest_parity {
         render::links_tar::UNMANAGED_LINKS_LIST,
     ];
     /// Every member under each is compared byte for byte.
-    const COMPARED_DIRS: [&str; 15] = [
+    const COMPARED_DIRS: [&str; 16] = [
         "config",
+        "subscription",
         render::sysusers::SYSUSERS_DIR,
         render::configtree::BASE_LINKS_DIR,
         "drop-ins",
@@ -493,6 +494,139 @@ mod manifest_parity {
                 );
             }
             assert_parity(built.name, &scan, &export);
+        }
+    }
+
+    /// Each file a `--preserve subscription` scan stages under
+    /// `subscription/`, by its path there: the host path the snapshot
+    /// records, the base64 the snapshot holds, and the bytes it decodes
+    /// to. Made-up material, never a real certificate or key.
+    const SUBSCRIPTION_FILES: [(&str, &str, &str, &[u8]); 5] = [
+        (
+            "subscription/entitlement/1234.pem",
+            "/etc/pki/entitlement/1234.pem",
+            "bWFkZS11cCBjZXJ0aWZpY2F0ZSBmb3IgYSB0ZXN0Cg==",
+            b"made-up certificate for a test\n",
+        ),
+        (
+            "subscription/entitlement/1234-key.pem",
+            "/etc/pki/entitlement/1234-key.pem",
+            "bWFkZS11cCBrZXkgZm9yIGEgdGVzdAo=",
+            b"made-up key for a test\n",
+        ),
+        (
+            "subscription/rhsm/ca/redhat-uep.pem",
+            "/etc/rhsm/ca/redhat-uep.pem",
+            "bWFkZS11cCBDQSBmb3IgYSB0ZXN0Cg==",
+            b"made-up CA for a test\n",
+        ),
+        (
+            "subscription/rhsm/rhsm.conf",
+            "/etc/rhsm/rhsm.conf",
+            "W3Joc21dCm1hZGUtdXAgcmhzbS5jb25mCg==",
+            b"[rhsm]\nmade-up rhsm.conf\n",
+        ),
+        (
+            "subscription/redhat.repo",
+            "/etc/yum.repos.d/redhat.repo",
+            "W21hZGUtdXAtcmVwb10KZW5hYmxlZD0xCg==",
+            b"[made-up-repo]\nenabled=1\n",
+        ),
+    ];
+
+    /// `snap` as `inspectah scan --preserve subscription` records it, with
+    /// [`SUBSCRIPTION_FILES`] as the host's subscription material.
+    fn preserve_subscription(snap: &mut InspectionSnapshot) {
+        use inspectah_core::types::subscription::{SubscriptionFile, SubscriptionSection};
+        let file = |host_path: &str, content: &str, bytes: &[u8]| SubscriptionFile {
+            path: host_path.into(),
+            content: content.into(),
+            size_bytes: bytes.len() as u64,
+            cert_expiry: None,
+        };
+        let [cert, key, ca, conf, repo] = SUBSCRIPTION_FILES.map(|(_, p, c, b)| file(p, c, b));
+        snap.preserved_subscription = true;
+        snap.sensitive_snapshot = true;
+        snap.subscription = Some(SubscriptionSection {
+            entitlement_certs: vec![cert, key],
+            ca_certs: vec![ca],
+            config_files: vec![conf, repo],
+            ..Default::default()
+        });
+    }
+
+    /// The text of the regular file `path` in `members`.
+    fn text(members: &BTreeMap<String, Member>, path: &str) -> String {
+        match members.get(path) {
+            Some(Member::File { bytes, .. }) => String::from_utf8_lossy(bytes).into_owned(),
+            other => panic!("{path}: not a file ({})", describe(other)),
+        }
+    }
+
+    /// An untouched export carries `subscription/` exactly when the scan
+    /// tarball has it, with the same names and bytes, and tells the
+    /// operator to mount it only then. The secrets review of a carrying
+    /// export names the private key it holds.
+    #[test]
+    fn export_carries_subscription_exactly_when_the_scan_has_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+
+        let (mut snap, _cache) = defaults_scan();
+        preserve_subscription(&mut snap);
+        let case = dir.path().join("preserved");
+        std::fs::create_dir_all(&case).expect("case dir");
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, &case);
+        let export = export_untouched(&open(&scan), &case);
+        let (scan_members, export_members) = (members(&scan), members(&export));
+        for (path, _, _, bytes) in SUBSCRIPTION_FILES {
+            match scan_members.get(path) {
+                Some(Member::File { bytes: got, .. }) => {
+                    assert_eq!(got.as_slice(), bytes, "{path} in the scan tarball")
+                }
+                other => panic!("{path}: the scan tarball has {}", describe(other)),
+            }
+        }
+        let subscription_paths = |m: &BTreeMap<String, Member>| -> Vec<String> {
+            m.keys()
+                .filter(|p| p.starts_with("subscription/"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(
+            subscription_paths(&export_members),
+            subscription_paths(&scan_members),
+            "the export's subscription/ names"
+        );
+        assert_parity("preserved subscription", &scan, &export);
+        let containerfile = text(&export_members, "Containerfile");
+        assert!(
+            containerfile.contains("$(pwd)/subscription/entitlement:"),
+            "{containerfile}"
+        );
+        let review = text(&export_members, "secrets-review.md");
+        assert!(
+            review.contains("$(pwd)/subscription/entitlement:"),
+            "{review}"
+        );
+        assert!(review.contains("private key"), "{review}");
+
+        let (mut snap, _cache) = defaults_scan();
+        let case = dir.path().join("not-preserved");
+        std::fs::create_dir_all(&case).expect("case dir");
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, &case);
+        let export = export_untouched(&open(&scan), &case);
+        let export_members = members(&export);
+        assert_eq!(
+            subscription_paths(&export_members),
+            Vec::<String>::new(),
+            "an export of a scan without --preserve subscription"
+        );
+        assert!(!export_members.contains_key("subscription"));
+        for file in ["Containerfile", "secrets-review.md"] {
+            let body = text(&export_members, file);
+            assert!(!body.contains("subscription/"), "{file}:\n{body}");
         }
     }
 

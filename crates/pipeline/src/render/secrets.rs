@@ -523,6 +523,14 @@ pub fn render_secrets_review(snap: &InspectionSnapshot) -> String {
         );
         lines.push(String::new());
         lines.push(
+            "**Sensitive:** `subscription/entitlement/` holds the source host's entitlement \
+             certificate and its private key, and `inspection-snapshot.json` holds the same \
+             material. Anyone with this tarball can use that subscription: share it only with \
+             people you would give the key to."
+                .into(),
+        );
+        lines.push(String::new());
+        lines.push(
             "**Action:** Mount these directories at build time (do NOT copy into the image):"
                 .into(),
         );
@@ -755,6 +763,12 @@ mod tests {
             "mount sources must be absolute: {md}"
         );
         assert!(!md.contains("-v ./"), "{md}");
+        // A refine export carries `subscription/` too, and an export may
+        // travel further than the scan: the review says what it holds.
+        assert!(
+            md.contains("certificate and its private key"),
+            "the entitlement key must be named as sensitive: {md}"
+        );
     }
 
     fn finding(path: &str, source: &str, kind: RedactionKind) -> RedactionFinding {

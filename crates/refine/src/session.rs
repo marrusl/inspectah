@@ -5805,7 +5805,9 @@ pub fn should_include_in_containerfile(disposition: &Disposition) -> bool {
 /// Conditional: config/ (when snapshot has included config files),
 ///              env-files/ (when snapshot has env-file data),
 ///              compose/ (when snapshot has included compose files with
-///              captured content, `render::compose`)
+///              captured content, `render::compose`),
+///              subscription/ (when the scan preserved subscription
+///              material, as the scan tarball has it)
 /// Excluded: report.html, README.md, kickstart-suggestion.ks,
 ///           original-inspection-snapshot.json
 ///
@@ -6077,8 +6079,14 @@ pub(crate) fn render_refine_export_with_limits(
     //     `COPY quadlet/ /etc/containers/systemd/`, and this step deleted
     //     the directory between them. `copy_source_exists_test.rs` holds
     //     the invariant.
+    //
+    //     `subscription/` is the one name no `COPY` reads: the build
+    //     mounts it. `write_config_tree` stages it only for a
+    //     `--preserve subscription` snapshot, so the export carries it
+    //     exactly when the scan tarball has it (Mark Russell, 2026-12-19).
     let allowed_top_level: std::collections::HashSet<&str> = [
         "config",
+        "subscription",
         "drop-ins",
         "quadlet",
         "flatpak",
