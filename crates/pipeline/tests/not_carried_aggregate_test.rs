@@ -251,6 +251,17 @@ const RHSM_REWRITE_ONLY: &str = "[server]\nhostname = subscription.example.test\
 const RHSM_REWRITE_AND_SATELLITE: &str =
     "[server]\nhostname = satellite.example.test\nproxy_port =-1\n";
 
+/// What the bulk file-ownership query reports for [`RHSM_CONF`].
+#[derive(Clone, Copy, Debug)]
+enum RhsmOwnership {
+    /// The query succeeds and lists the file under its owner.
+    Listed,
+    /// The query fails.
+    Failed,
+    /// The query succeeds but lists only another file of the owner.
+    Omitted,
+}
+
 /// How the host's `rhsm.conf` is found and verified.
 struct RhsmHost {
     /// What the file holds.
@@ -261,6 +272,8 @@ struct RhsmHost {
     digest_query: bool,
     /// A path outside /etc the file is a link to, holding `content`.
     link_to: Option<&'static str>,
+    /// What the file-ownership query reports for it.
+    ownership: RhsmOwnership,
 }
 
 impl RhsmHost {
@@ -270,6 +283,7 @@ impl RhsmHost {
             flags: CONTENT_CHANGED,
             digest_query: true,
             link_to: None,
+            ownership: RhsmOwnership::Listed,
         }
     }
 }
@@ -293,7 +307,13 @@ fn collect_rhsm(host: &RhsmHost) -> (InspectionSnapshot, MockExecutor) {
         )
         .with_command(
             "rpm -qa --queryformat @@%{NAME}\\n[%{FILENAMES}\\n]",
-            ok(format!("@@{RHSM_OWNER}\n{RHSM_CONF}\n"), 0),
+            match host.ownership {
+                RhsmOwnership::Listed => ok(format!("@@{RHSM_OWNER}\n{RHSM_CONF}\n"), 0),
+                RhsmOwnership::Failed => ok(String::new(), 1),
+                RhsmOwnership::Omitted => {
+                    ok(format!("@@{RHSM_OWNER}\n/etc/rhsm/logging.conf\n"), 0)
+                }
+            },
         )
         .with_command("rpm -Va", ok(format!("{}  c {RHSM_CONF}\n", host.flags), 1))
         // The file-flags query, so the config section is not degraded.
@@ -302,7 +322,10 @@ fn collect_rhsm(host: &RhsmHost) -> (InspectionSnapshot, MockExecutor) {
             ok(format!("{RHSM_OWNER} c '{RHSM_CONF}'\n"), 0),
         )
         .with_command("dnf history list --reverse", ok(String::new(), 1))
-        .with_dir("/etc", vec![]);
+        // The /etc walk finds the file, so a file the rpm records do not
+        // account for would be collected as unowned.
+        .with_dir("/etc", vec!["rhsm"])
+        .with_dir("/etc/rhsm", vec!["rhsm.conf"]);
     if host.digest_query {
         exec = exec.with_command(
             &format!("rpm -qf --queryformat [%{{FILENAMES}}\\t%{{FILEDIGESTS}}\\n] {RHSM_CONF}"),
@@ -482,4 +505,37 @@ fn registration_rewrite_alone_is_no_changed_file_in_a_fleet() {
     ]);
     assert!(!rhsm_recorded(&clean), "no host recorded a change");
     assert_eq!(notability(&clean, RHSM_OWNER), (false, false));
+}
+
+/// When file ownership does not list `rhsm.conf`, because the query
+/// failed or left it out, the /etc walk would collect the file as
+/// unowned if its row were dropped. The row stays, so the file stays a
+/// modified package file and is not carried as an unowned one.
+#[test]
+fn an_unlisted_rhsm_conf_keeps_its_row() {
+    for ownership in [RhsmOwnership::Failed, RhsmOwnership::Omitted] {
+        let (snap, _) = collect_rhsm(&RhsmHost {
+            ownership,
+            ..RhsmHost::rewrite(RHSM_REWRITE_ONLY)
+        });
+        assert!(
+            snap.rpm
+                .iter()
+                .flat_map(|rpm| &rpm.rpm_va)
+                .any(|va| va.path == RHSM_CONF),
+            "{ownership:?}: the rpm -Va row stays"
+        );
+        let kinds: Vec<&ConfigFileKind> = snap
+            .config
+            .iter()
+            .flat_map(|config| &config.files)
+            .filter(|f| f.path == RHSM_CONF)
+            .map(|f| &f.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [&ConfigFileKind::RpmOwnedModified],
+            "{ownership:?}: one config row, as a modified package file"
+        );
+    }
 }

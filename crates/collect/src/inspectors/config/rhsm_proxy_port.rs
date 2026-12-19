@@ -23,7 +23,7 @@
 
 use super::admit;
 use inspectah_core::traits::executor::Executor;
-use inspectah_core::types::rpm::{RpmVaEntry, rpm_va_content_changed};
+use inspectah_core::types::rpm::{FileOwnershipEntry, RpmVaEntry, rpm_va_content_changed};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -68,12 +68,29 @@ const FLAG_UNCHANGED: u8 = b'.';
 /// difference from the package is registration's `proxy_port` rewrite.
 /// The row is kept when rpm reports any flag but size, digest and mtime,
 /// or when [`is_registration_rewrite_only`] does not prove the rewrite.
-pub(crate) fn drop_registration_rewrite(exec: &dyn Executor, entries: &mut Vec<RpmVaEntry>) {
+///
+/// It is also kept when `file_ownership` does not list the file, as when
+/// the ownership query failed. The config section's /etc walk skips only
+/// listed files and those with a row, so a dropped row for an unlisted
+/// file would be collected as unowned and carried, rewrite and all.
+pub(crate) fn drop_registration_rewrite(
+    exec: &dyn Executor,
+    file_ownership: &[FileOwnershipEntry],
+    entries: &mut Vec<RpmVaEntry>,
+) {
     entries.retain(|entry| {
         !(entry.path == RHSM_CONF
             && changes_only_content_and_mtime(&entry.flags)
+            && is_listed(file_ownership, &entry.path)
             && is_registration_rewrite_only(exec, &entry.path))
     });
+}
+
+/// Whether `file_ownership` lists `path` under any package.
+fn is_listed(file_ownership: &[FileOwnershipEntry], path: &str) -> bool {
+    file_ownership
+        .iter()
+        .any(|entry| entry.paths.iter().any(|p| p == path))
 }
 
 /// Whether `flags` report a content change and nothing but size, digest
@@ -212,6 +229,14 @@ baseurl = https://cdn.example.test
         )
     }
 
+    /// File ownership listing `path` under its owner.
+    fn owning(path: &str) -> Vec<FileOwnershipEntry> {
+        vec![FileOwnershipEntry {
+            package_name: "subscription-manager".into(),
+            paths: vec![path.into()],
+        }]
+    }
+
     fn exec_with(path: &str, content: &str) -> MockExecutor {
         MockExecutor::new().with_file(path, content).with_command(
             &query_key(path),
@@ -316,8 +341,29 @@ baseurl = https://cdn.example.test
                 flags: (*flags).into(),
                 package: Some("subscription-manager".into()),
             }];
-            drop_registration_rewrite(&exec, &mut entries);
+            drop_registration_rewrite(&exec, &owning(path), &mut entries);
             assert_eq!(entries.is_empty(), *dropped, "{name}");
+        }
+    }
+
+    /// A proven rewrite keeps its row when file ownership does not list
+    /// the file: the /etc walk would otherwise collect it as unowned.
+    #[test]
+    fn an_unlisted_file_keeps_its_row() {
+        let content = PACKAGED.replace("proxy_port =\n", "proxy_port =-1\n");
+        let cases: &[(&str, Vec<FileOwnershipEntry>)] = &[
+            ("ownership query failed", Vec::new()),
+            ("listed without rhsm.conf", owning("/etc/rhsm/logging.conf")),
+        ];
+        for (name, ownership) in cases {
+            let exec = exec_with(RHSM_CONF, &content);
+            let mut entries = vec![RpmVaEntry {
+                path: RHSM_CONF.into(),
+                flags: "S.5....T.".into(),
+                package: Some("subscription-manager".into()),
+            }];
+            drop_registration_rewrite(&exec, ownership, &mut entries);
+            assert_eq!(entries.len(), 1, "{name}");
         }
     }
 
@@ -344,7 +390,7 @@ baseurl = https://cdn.example.test
             flags: "S.5....T.".into(),
             package: Some("subscription-manager".into()),
         }];
-        drop_registration_rewrite(&exec, &mut entries);
+        drop_registration_rewrite(&exec, &owning(RHSM_CONF), &mut entries);
         assert_eq!(entries.len(), 1, "the row stays");
         assert!(!exec.was_read(RHSM_CONF), "the link is not read");
         assert!(!exec.was_read(OUTSIDE), "its target is not read");

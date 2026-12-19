@@ -129,6 +129,11 @@ stays, and the config row with it.
   config collection uses: an `rhsm.conf` linked out of `/etc` or to
   another section's file is never opened, stays modified, and gets the
   config section's usual withheld-link warning.
+- The row is dropped only when the collected file ownership lists
+  `rhsm.conf`. The config section's `/etc` walk skips only listed files
+  and files with a row, so with the ownership query failed (or leaving
+  the file out) a dropped row would turn the file into an `Unowned`
+  config row and carry the rewrite into the image.
 - A line with leading whitespace never matches: in the INI syntax
   subscription-manager reads, it continues the previous value.
 - A package with a non-SHA-256 digest never matches, so the file stays

@@ -311,7 +311,7 @@ impl RpmInspector {
                     // difference from the package (Mark Russell,
                     // 2026-12-19). Dropped here, so the config section
                     // and every changed-file report see the same rows.
-                    rhsm_proxy_port::drop_registration_rewrite(exec, &mut entries);
+                    rhsm_proxy_port::drop_registration_rewrite(exec, file_ownership, &mut entries);
                     Some(entries)
                 }
                 _ => None,
