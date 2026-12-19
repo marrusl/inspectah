@@ -1976,15 +1976,18 @@ fn delivered(snap: &InspectionSnapshot, delivery: LocalUserDelivery) -> Inspecti
 /// § 6: for a user whose keys the image holds, the kickstart and the
 /// blueprint each write one comment in place of the keys and are
 /// otherwise what they are with no keys: the `user` line and its
-/// password, the groups, the blueprint's gid workaround. Any other
-/// user, and Provisioning, keeps today's lines: the kickstart is the
-/// same under both deliveries and has a line per key, and the blueprint
-/// has its one `key =`.
+/// password, the groups, the blueprint's gid workaround, and the group
+/// administrators, which under Image the users block sets and the
+/// kickstart's `%post` does not. Any other user, and Provisioning, keeps
+/// today's lines: the kickstart has the key lines it has under
+/// Provisioning, one per key, and the blueprint its one `key =`.
+/// Provisioning, `%post` included, is pinned byte for byte.
 ///
 /// Rows: (case, snapshot, user, keys in the image).
 #[test]
 fn kickstart_and_blueprint_follow_keys_in_image() {
-    let mut accepted = useradd_kept(&spec_host(), &["alice"]);
+    let host = spec_host().with_file("/etc/gshadow", "appgrp:!:alice:\n");
+    let mut accepted = useradd_kept(&host, &["alice"]);
     let alice = &mut accepted.users_groups.as_mut().expect("users").users[0];
     alice["password_choice"] = serde_json::json!("preserve");
     alice["password_hash"] = serde_json::json!(ALICE_HASH);
@@ -2040,21 +2043,26 @@ fn kickstart_and_blueprint_follow_keys_in_image() {
                 "{case}: {toml}"
             );
             assert!(block.contains("password = "), "{case}: {toml}");
+            assert!(
+                active(&section(&snap)).contains(&"RUN gpasswd -A alice appgrp"),
+                "{case}: {}",
+                section(&snap)
+            );
             continue;
         }
-        assert_eq!(
-            ks,
-            users::render_kickstart(&delivered(&snap, LocalUserDelivery::Provisioning)),
-            "{case}"
-        );
-        let key_lines = ks
-            .lines()
-            .filter(|l| {
-                l.starts_with(&format!("sshkey --username={name} "))
-                    || l.starts_with(&format!("# FIXME: SSH key for user {name} "))
-            })
-            .count();
-        assert_eq!(key_lines, 2, "{case}: {ks}");
+        let key_lines = |ks: &str| -> Vec<String> {
+            ks.lines()
+                .filter(|l| {
+                    l.starts_with(&format!("sshkey --username={name} "))
+                        || l.starts_with(&format!("# FIXME: SSH key for user {name} "))
+                })
+                .map(String::from)
+                .collect()
+        };
+        let provisioned =
+            users::render_kickstart(&delivered(&snap, LocalUserDelivery::Provisioning));
+        assert_eq!(key_lines(&ks), key_lines(&provisioned), "{case}");
+        assert_eq!(key_lines(&ks).len(), 2, "{case}: {ks}");
         let block = toml_block(&toml, "customizations.user", name);
         assert_eq!(
             block.lines().filter(|l| l.starts_with("key = ")).count(),
@@ -2076,7 +2084,11 @@ fn kickstart_and_blueprint_follow_keys_in_image() {
              user --name=alice --uid=1001 --gid=1001 --shell=/bin/bash --homedir=/home/alice \
              --groups=wheel --iscrypted --password={ALICE_HASH}\n\
              sshkey --username=alice \"{}\"\n\
-             sshkey --username=alice \"{}\"\n",
+             sshkey --username=alice \"{}\"\n\
+             # Give these groups the host's administrators.\n\
+             %post\n\
+             gpasswd -A alice appgrp\n\
+             %end\n",
             ALICE_KEYS[0], ALICE_KEYS[1]
         )
     );
@@ -2089,7 +2101,8 @@ fn kickstart_and_blueprint_follow_keys_in_image() {
              [[customizations.user]]\nname = \"alice\"\nuid = 1001\ngid = 1001\n\
              home = \"/home/alice\"\nshell = \"/bin/bash\"\ngroups = [\"wheel\"]\n\
              password = \"{ALICE_HASH}\"\nkey = \"{}\"\n\
-             # NOTE: 1 additional SSH key(s) cannot be expressed in blueprint TOML (single key only)\n",
+             # NOTE: 1 additional SSH key(s) cannot be expressed in blueprint TOML (single key only)\n\n\
+             # NOTE: a blueprint cannot set the administrators of group appgrp; inspectah-users.ks does.",
             ALICE_KEYS[0]
         )
     );
