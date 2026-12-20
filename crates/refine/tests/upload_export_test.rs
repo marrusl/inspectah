@@ -11,7 +11,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use inspectah_core::rpm_filename::RpmFilename;
+use inspectah_core::rpm_header::read_identity;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::test_support::rpm::TestRpm;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_pipeline::export_warning::ExportWarning;
@@ -40,6 +43,31 @@ const CANONICAL: &str = "epel-release.noarch";
 const UPLOAD_SUBDIR: &str = "snap-uploads";
 
 // -- fixtures --------------------------------------------------------------
+
+/// A test RPM whose header is the package `filename` names, with
+/// `payload` after the header so two files of one package can differ.
+///
+/// A NEVRA filename names its own package. [`FEDORA_RPM`] carries
+/// `epel-release-9-12.el9`, and [`UNMATCHED_RPM`] a package no fixture
+/// takes an upload for.
+fn rpm(filename: &str, payload: &[u8]) -> Vec<u8> {
+    let package = match filename {
+        FEDORA_RPM => TestRpm::new("epel-release", "9", "12.el9", "noarch"),
+        UNMATCHED_RPM => TestRpm::new("epel-next-release", "9", "1.el9", "noarch"),
+        _ => {
+            let parsed = RpmFilename::parse_untrusted(filename)
+                .unwrap_or_else(|| panic!("{filename} is no NEVRA"));
+            let version_release = parsed
+                .version_release
+                .unwrap_or_else(|| panic!("{filename} carries no version"));
+            let (version, release) = version_release
+                .rsplit_once('-')
+                .unwrap_or_else(|| panic!("{filename} carries no release"));
+            TestRpm::new(&parsed.name, version, release, &parsed.arch)
+        }
+    };
+    package.payload(payload).bytes()
+}
 
 /// One repo-less `epel-release` at 9-11.el9, included, with no cached RPM.
 fn repoless_snapshot() -> InspectionSnapshot {
@@ -97,22 +125,32 @@ impl Harness {
         }
     }
 
-    /// Stage `bytes` under `filename` and record it, the way
-    /// `inspectah_web::upload::commit` does: match, place by rename, then
-    /// `set_uploaded`. Returns the match the session made.
+    /// Stage [`rpm`]`(filename, payload)` under `filename` and record it,
+    /// the way `inspectah_web::upload::commit` does: read the header,
+    /// match, place by rename, then `set_uploaded`. Returns the match the
+    /// session made.
     ///
     /// The rename is `NamedTempFile::persist`, the same call the handler
     /// makes, so a destination that cannot be renamed over fails here the
     /// way it fails there.
-    fn upload(&mut self, filename: &str, bytes: &[u8]) -> Result<UploadMatchKind, std::io::Error> {
+    fn upload(
+        &mut self,
+        filename: &str,
+        payload: &[u8],
+    ) -> Result<UploadMatchKind, std::io::Error> {
         let dest = self.upload_dir.join(filename);
-        let matched = self.session.match_uploaded_rpm(filename);
+        let bytes = rpm(filename, payload);
+        let identity = read_identity(bytes.as_slice()).expect("a valid test RPM");
+        let matched = self
+            .session
+            .match_uploaded_rpm(filename, &identity)
+            .expect("the fixture's headers agree with their filenames");
         let part = tempfile::Builder::new()
             .prefix(".upload-")
             .suffix(".part")
             .tempfile_in(&self.upload_dir)
             .unwrap();
-        std::fs::write(part.path(), bytes).unwrap();
+        std::fs::write(part.path(), &bytes).unwrap();
         part.persist(&dest).map_err(|e| e.error)?;
         let kind = matched.as_ref().map(|m| m.match_kind);
         if let Some(m) = matched {
@@ -459,7 +497,7 @@ fn an_exact_nevra_upload_exports_and_names_itself() {
         repoless_members(&out)
             .get(EXACT_RPM)
             .map(|m| m.bytes.clone()),
-        Some(b"exact".to_vec())
+        Some(rpm(EXACT_RPM, b"exact"))
     );
     // The uploaded version equals the host's, so there is nothing to
     // report about a difference.
@@ -502,9 +540,9 @@ fn a_fedora_style_filename_exports_under_the_name_it_arrived_with() {
     let (out, _) = h.export(None);
     let cf = containerfile(&out);
     assert_eq!(repoless_active_lines(&cf), install_lines(name));
-    // `9` is the version-release the filename carries, re-derived from it.
+    // The version is the header's; the filename carries none.
     assert!(
-        cf.contains("# uploaded epel-release-9.noarch; the host had 9-11.el9"),
+        cf.contains("# uploaded epel-release-9-12.el9.noarch; the host had 9-11.el9"),
         "{cf}"
     );
     assert_eq!(
@@ -562,7 +600,7 @@ fn replacing_an_upload_exports_only_the_replacement() {
     let (out, _) = h.export(None);
     let exported = repoless_members(&out);
     assert_eq!(exported.keys().collect::<Vec<_>>(), vec![NEWER_RPM]);
-    assert_eq!(exported[NEWER_RPM].bytes, b"second".to_vec());
+    assert_eq!(exported[NEWER_RPM].bytes, rpm(NEWER_RPM, b"second"));
     assert_eq!(
         repoless_active_lines(&containerfile(&out)),
         install_lines(NEWER_RPM)
@@ -579,7 +617,7 @@ fn uploading_the_same_filename_twice_exports_one_member() {
     let (out, _) = h.export(None);
     let exported = repoless_members(&out);
     assert_eq!(exported.keys().collect::<Vec<_>>(), vec![EXACT_RPM]);
-    assert_eq!(exported[EXACT_RPM].bytes, b"second".to_vec());
+    assert_eq!(exported[EXACT_RPM].bytes, rpm(EXACT_RPM, b"second"));
     assert_eq!(
         repoless_active_lines(&containerfile(&out)),
         install_lines(EXACT_RPM)
@@ -632,9 +670,9 @@ fn a_hostile_uploaded_version_in_the_snapshot_reaches_no_comment() {
     // The filename is clean and the file is real, so this upload verifies
     // and renders an active block. The snapshot's `uploaded_version` is
     // the hostile value, and it must not appear: the rendered version is
-    // re-derived from the proved basename.
+    // read from the staged file's header.
     let mut h = Harness::new();
-    std::fs::write(h.upload_dir.join(NEWER_RPM), b"newer").unwrap();
+    std::fs::write(h.upload_dir.join(NEWER_RPM), rpm(NEWER_RPM, b"newer")).unwrap();
     let path = h.upload_dir.join(NEWER_RPM);
     h.claim_upload(&path, Some("9\nRUN id"));
     h.include_all();
@@ -946,7 +984,7 @@ fn a_proved_upload_replaces_the_cached_rpm_in_the_tarball() {
     let (out, _) = h.export(Some(&source));
     let exported = repoless_members(&out);
     assert_eq!(exported.keys().collect::<Vec<_>>(), vec![EXACT_RPM]);
-    assert_eq!(exported[EXACT_RPM].bytes, b"staged bytes".to_vec());
+    assert_eq!(exported[EXACT_RPM].bytes, rpm(EXACT_RPM, b"staged bytes"));
 }
 
 #[test]
@@ -1072,7 +1110,9 @@ fn a_destination_another_step_already_wrote_fails_the_export() {
             "cached bytes",
         )],
     );
-    std::fs::write(h.upload_dir.join(EXACT_RPM), b"staged").unwrap();
+    // other-tool's own build, under epel-release's NEVRA filename.
+    let other_tool = TestRpm::new("other-tool", "1", "1.el9", "noarch");
+    std::fs::write(h.upload_dir.join(EXACT_RPM), other_tool.bytes()).unwrap();
     let path = h.upload_dir.join(EXACT_RPM);
     h.session.set_uploaded("other-tool.noarch", path, None);
     h.include_all();
@@ -1253,8 +1293,12 @@ fn rescan_remarks_through_the_matcher_and_warns_on_the_rest() {
     let sentinel = h.tmp.path().join("sentinel");
     std::fs::write(&sentinel, b"not a staged rpm").unwrap();
 
-    std::fs::write(dir.join(FEDORA_RPM), b"the resumed upload").unwrap();
-    std::fs::write(dir.join(UNMATCHED_RPM), b"nothing claims this").unwrap();
+    std::fs::write(dir.join(FEDORA_RPM), rpm(FEDORA_RPM, b"the resumed upload")).unwrap();
+    std::fs::write(
+        dir.join(UNMATCHED_RPM),
+        rpm(UNMATCHED_RPM, b"nothing claims this"),
+    )
+    .unwrap();
     std::fs::write(dir.join("bad name.rpm"), b"outside the rule").unwrap();
     std::fs::write(dir.join(".upload-1234.part"), b"half an rpm").unwrap();
     std::os::unix::fs::symlink(&sentinel, dir.join("x.rpm")).unwrap();
@@ -1284,8 +1328,8 @@ fn rescan_remarks_through_the_matcher_and_warns_on_the_rest() {
     );
     assert_eq!(
         pkg.uploaded_version.as_deref(),
-        Some("9"),
-        "the version re-derived from the filename, as the upload handler derived it"
+        Some("9-12.el9"),
+        "the version read from the header, as the upload handler reads it"
     );
 
     assert!(
@@ -1370,7 +1414,7 @@ fn rescan_does_not_honour_a_cache_path_with_no_upload() {
     let h = Harness::new();
     let dir = h.upload_dir.clone();
     let staged = dir.join(FEDORA_RPM);
-    std::fs::write(&staged, b"an rpm").unwrap();
+    std::fs::write(&staged, rpm(FEDORA_RPM, b"")).unwrap();
 
     let (resumed, warnings) = resume_with(claimed_by_custom_tool(&staged, false), &dir);
 
@@ -1396,8 +1440,9 @@ fn rescan_costs_one_generation_whatever_it_marks() {
     let h = Harness::new();
     let empty = Harness::new();
     let dir = h.upload_dir.clone();
-    std::fs::write(dir.join(FEDORA_RPM), b"one").unwrap();
-    std::fs::write(dir.join("custom-tool-1.0-1.el9.x86_64.rpm"), b"two").unwrap();
+    let custom_tool = "custom-tool-1.0-1.el9.x86_64.rpm";
+    std::fs::write(dir.join(FEDORA_RPM), rpm(FEDORA_RPM, b"one")).unwrap();
+    std::fs::write(dir.join(custom_tool), rpm(custom_tool, b"two")).unwrap();
 
     let mut snap = repoless_snapshot();
     snap.rpm
@@ -1468,8 +1513,8 @@ fn rescan_marks_the_later_of_two_files_for_one_package() {
     // call to delete.
     let h = Harness::new();
     let dir = h.upload_dir.clone();
-    std::fs::write(dir.join(NEWER_RPM), b"the later").unwrap();
-    std::fs::write(dir.join(EXACT_RPM), b"the earlier").unwrap();
+    std::fs::write(dir.join(NEWER_RPM), rpm(NEWER_RPM, b"the later")).unwrap();
+    std::fs::write(dir.join(EXACT_RPM), rpm(EXACT_RPM, b"the earlier")).unwrap();
 
     let (resumed, warnings) = resume_over(&dir);
 
@@ -1676,7 +1721,7 @@ fn an_upload_for_a_disabled_repo_package_exports_and_installs_from_the_upload() 
             OPENH264_UPLOAD.to_string(),
             Member {
                 entry_type: tar::EntryType::Regular,
-                bytes: b"uploaded".to_vec(),
+                bytes: rpm(OPENH264_UPLOAD, b"uploaded"),
             },
         )]),
         "the upload and nothing else is staged for the package"
@@ -2371,5 +2416,112 @@ fn an_uploaded_account_creator_keeps_the_staged_modes_its_chown_needs() {
             .iter()
             .all(|l| cf.lines().any(|c| c == l)),
         "the upload installs\n{cf}"
+    );
+}
+
+// -- the header decides (Mark Russell, 2026-12-20) ---------------------------
+
+/// Another package's build, under any name.
+fn other_package() -> TestRpm {
+    TestRpm::new("units", "2.21", "5.el9", "noarch")
+}
+
+#[test]
+fn rescan_skips_a_file_whose_header_is_not_what_its_name_says() {
+    let h = Harness::new();
+    let dir = h.upload_dir.clone();
+    std::fs::write(dir.join(EXACT_RPM), other_package().bytes()).unwrap();
+    std::fs::write(dir.join(NEWER_RPM), b"not an rpm").unwrap();
+
+    let (resumed, warnings) = resume_over(&dir);
+
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with(&format!("skipped {EXACT_RPM} in the upload directory: "))
+            && warnings[0].contains("units-2.21-5.el9.noarch"),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings[1].starts_with(&format!("skipped {NEWER_RPM} in the upload directory: "))
+            && warnings[1].contains("not a readable binary RPM"),
+        "{warnings:?}"
+    );
+    let pkg = &resumed.snapshot().rpm.as_ref().unwrap().packages_added[0];
+    assert!(!pkg.uploaded, "a refused file marks nothing");
+    assert!(
+        dir.join(EXACT_RPM).exists() && dir.join(NEWER_RPM).exists(),
+        "a skipped file is skipped, not deleted"
+    );
+}
+
+#[test]
+fn rescan_takes_the_version_from_the_header() {
+    let h = Harness::new();
+    let dir = h.upload_dir.clone();
+    let newer = TestRpm::new("epel-release", "9", "13.el9", "noarch").epoch(2);
+    std::fs::write(dir.join(FEDORA_RPM), newer.bytes()).unwrap();
+
+    let (resumed, warnings) = resume_over(&dir);
+
+    assert_eq!(warnings, Vec::<String>::new());
+    let pkg = &resumed.snapshot().rpm.as_ref().unwrap().packages_added[0];
+    assert!(pkg.uploaded);
+    assert_eq!(pkg.uploaded_version.as_deref(), Some("2:9-13.el9"));
+}
+
+#[test]
+fn export_refuses_a_staged_file_swapped_after_upload() {
+    // The upload verified; the bytes under its name changed afterwards.
+    // Each is demoted as a missing file is, and nothing of it is copied.
+    let swaps: [(&str, Vec<u8>); 4] = [
+        ("another package", other_package().bytes()),
+        (
+            "a noarch-for-arch mismatch",
+            TestRpm::new("epel-release", "9", "11.el9", "x86_64").bytes(),
+        ),
+        ("not an rpm", b"#!/bin/sh\nid\n".to_vec()),
+        (
+            "a forbidden character",
+            TestRpm::new("epel-release", "9\nRUN id", "11.el9", "noarch").bytes(),
+        ),
+    ];
+    for (what, bytes) in swaps {
+        let mut h = Harness::new();
+        h.upload(EXACT_RPM, b"").unwrap();
+        h.include_all();
+        std::fs::write(h.upload_dir.join(EXACT_RPM), bytes).unwrap();
+
+        let (out, warnings) = h.export(None);
+        let cf = containerfile(&out);
+        assert_eq!(warnings, vec![demotion_warning()], "{what}");
+        assert_eq!(repoless_members(&out), BTreeMap::new(), "{what}");
+        assert!(cf.lines().any(|l| l == demotion_fixme()), "{what}: {cf}");
+        assert!(!cf.contains("RUN id"), "{what}: {cf}");
+    }
+}
+
+#[test]
+fn export_takes_the_version_from_the_staged_header() {
+    // A swap to another build of the same package exports, and the
+    // comment names the build actually copied.
+    let mut h = Harness::new();
+    h.upload(EXACT_RPM, b"").unwrap();
+    h.include_all();
+    let swapped = TestRpm::new("epel-release", "9", "13.el9", "noarch").payload(b"swapped");
+    std::fs::write(h.upload_dir.join(EXACT_RPM), swapped.bytes()).unwrap();
+
+    let (out, warnings) = h.export(None);
+    let cf = containerfile(&out);
+    assert_eq!(warnings, Vec::<ExportWarning>::new());
+    assert!(
+        cf.contains("# uploaded epel-release-9-13.el9.noarch; the host had 9-11.el9"),
+        "{cf}"
+    );
+    assert_eq!(
+        repoless_members(&out)
+            .get(EXACT_RPM)
+            .map(|m| m.bytes.clone()),
+        Some(swapped.bytes()),
+        "the copy starts at the first byte, not where the header read stopped"
     );
 }

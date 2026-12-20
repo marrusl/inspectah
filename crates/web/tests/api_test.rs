@@ -5,6 +5,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::test_support::rpm::TestRpm;
 use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
 };
@@ -4071,6 +4072,28 @@ fn file_part(name: &str, content: &[u8]) -> MultipartPart {
     )
 }
 
+/// A test RPM whose header is the package `filename` names, with
+/// `payload` after the header so two uploads of one package can differ.
+/// A NEVRA filename names its own package; the permalink filename
+/// `epel-release-latest-9.noarch.rpm`, in either case, carries
+/// `epel-release-9-12.el9`.
+fn rpm(filename: &str, payload: &[u8]) -> Vec<u8> {
+    let package = if filename.eq_ignore_ascii_case("epel-release-latest-9.noarch.rpm") {
+        TestRpm::new("epel-release", "9", "12.el9", "noarch")
+    } else {
+        let parsed = inspectah_core::rpm_filename::RpmFilename::parse_untrusted(filename)
+            .unwrap_or_else(|| panic!("{filename} is no NEVRA"));
+        let version_release = parsed
+            .version_release
+            .unwrap_or_else(|| panic!("{filename} carries no version"));
+        let (version, release) = version_release
+            .rsplit_once('-')
+            .unwrap_or_else(|| panic!("{filename} carries no release"));
+        TestRpm::new(&parsed.name, version, release, &parsed.arch)
+    };
+    package.payload(payload).bytes()
+}
+
 fn multipart_body(parts: &[MultipartPart]) -> Vec<u8> {
     let mut body = Vec::new();
     for (disposition, content) in parts {
@@ -4211,8 +4234,14 @@ async fn upload_filename_rule_at_the_handler() {
         (
             "two fields",
             vec![
-                file_part("epel-release-9-12.el9.noarch.rpm", b"first"),
-                file_part("epel-release-latest-9.noarch.rpm", b"second"),
+                file_part(
+                    "epel-release-9-12.el9.noarch.rpm",
+                    &rpm("epel-release-9-12.el9.noarch.rpm", b"first"),
+                ),
+                file_part(
+                    "epel-release-latest-9.noarch.rpm",
+                    &rpm("epel-release-latest-9.noarch.rpm", b"second"),
+                ),
             ],
         ),
         (
@@ -4256,8 +4285,15 @@ async fn upload_filename_rule_at_the_handler() {
         let (state, tmp) = upload_state();
         let dir = tmp.path().join(UPLOAD_SUBDIR);
         let app = app(state);
+        // A name that names a package carries that package; the rest
+        // carry one no fixture package is.
+        let bytes = if name.starts_with("epel-release") {
+            rpm("epel-release-latest-9.noarch.rpm", b"")
+        } else {
+            TestRpm::new("units", "2.21", "5.el9", "noarch").bytes()
+        };
 
-        let (status, body) = post_upload(&app, &[file_part(name, b"an rpm")]).await;
+        let (status, body) = post_upload(&app, &[file_part(name, &bytes)]).await;
 
         assert_eq!(status, StatusCode::OK, "{name}: {body}");
         assert_eq!(body["staged_as"], name, "{name}");
@@ -4321,7 +4357,10 @@ async fn rejected_name_reaches_neither_the_filesystem_nor_the_containerfile() {
     let app = app(state);
     let (status, _) = post_upload(
         &app,
-        &[file_part("epel-release-9-12.el9.noarch.rpm", b"an rpm")],
+        &[file_part(
+            "epel-release-9-12.el9.noarch.rpm",
+            &rpm("epel-release-9-12.el9.noarch.rpm", b"an rpm"),
+        )],
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4350,6 +4389,241 @@ async fn rejected_name_reaches_neither_the_filesystem_nor_the_containerfile() {
             .any(|l| l == "COPY repoless-packages/epel-release-9-12.el9.noarch.rpm /tmp/"),
         "{preview}"
     );
+}
+
+// -- upload header check ---------------------------------------------------
+//
+// The header, not the filename, says what an upload is (Mark Russell,
+// 2026-12-20). `upload_state` holds `epel-release-9-11.el9.noarch` and
+// `custom-tool-1.0-1.el9.x86_64`, both repo-less.
+
+/// The preview's comment line for an uploaded package's version.
+fn uploaded_version_line(preview: &str) -> Option<&str> {
+    preview.lines().find(|l| l.starts_with("# uploaded "))
+}
+
+#[tokio::test]
+async fn an_upload_whose_header_contradicts_its_filename_is_refused() {
+    // The measured case: the right filename carrying another package.
+    // Each is 422, nothing is staged, and the target shows no upload.
+    let cases: [(&str, TestRpm, &str); 3] = [
+        (
+            "custom-tool-1.0-1.el9.x86_64.rpm",
+            TestRpm::new("units", "2.21", "5.el9", "x86_64"),
+            "units-2.21-5.el9.x86_64",
+        ),
+        (
+            // Another target's bytes under this target's name.
+            "epel-release-9-11.el9.noarch.rpm",
+            TestRpm::new("custom-tool", "1.0", "1.el9", "x86_64"),
+            "custom-tool-1.0-1.el9.x86_64",
+        ),
+        (
+            // A noarch build does not satisfy an arch-specific target.
+            "custom-tool-1.0-1.el9.x86_64.rpm",
+            TestRpm::new("custom-tool", "1.0", "1.el9", "noarch"),
+            "custom-tool-1.0-1.el9.noarch",
+        ),
+    ];
+    for (filename, rpm, found) in cases {
+        let (state, tmp) = upload_state();
+        let dir = tmp.path().join(UPLOAD_SUBDIR);
+        let app = app(state);
+
+        let (status, body) = post_upload(&app, &[file_part(filename, &rpm.bytes())]).await;
+
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{filename}: {body}"
+        );
+        let error = body["error"].as_str().unwrap();
+        assert!(error.contains(found), "{filename}: {error}");
+        assert_eq!(dir_entries(&dir), Vec::<String>::new(), "{filename}");
+        let view = view(&app).await;
+        for name in ["epel-release", "custom-tool"] {
+            assert_ne!(view_package(&view, name)["uploaded"], true, "{filename}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_upload_that_is_not_a_binary_rpm_is_refused() {
+    let source = TestRpm::new("custom-tool", "1.0", "1.el9", "x86_64").source();
+    let cases: [(&str, Vec<u8>, &str); 3] = [
+        (
+            "custom-tool-1.0-1.el9.x86_64.rpm",
+            b"an rpm".to_vec(),
+            "not a readable binary RPM",
+        ),
+        (
+            "custom-tool-1.0-1.el9.src.rpm",
+            source.bytes(),
+            "source RPM",
+        ),
+        // Unmatched by name too: an unreadable file is never staged.
+        (
+            "whatever-1-1.noarch.rpm",
+            Vec::new(),
+            "not a readable binary RPM",
+        ),
+    ];
+    for (filename, bytes, says) in cases {
+        let (state, tmp) = upload_state();
+        let dir = tmp.path().join(UPLOAD_SUBDIR);
+        let app = app(state);
+
+        let (status, body) = post_upload(&app, &[file_part(filename, &bytes)]).await;
+
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{filename}: {body}"
+        );
+        let error = body["error"].as_str().unwrap();
+        assert!(error.contains(says), "{filename}: {error}");
+        assert_eq!(dir_entries(&dir), Vec::<String>::new(), "{filename}");
+    }
+}
+
+#[tokio::test]
+async fn the_uploaded_version_comes_from_the_header() {
+    // (filename, header, uploaded_version, the preview's comment line).
+    // The filename may name any version, or none; the header's is the one
+    // reported and rendered, with the epoch only when it is not 0.
+    let cases: [(&str, TestRpm, Option<&str>, Option<&str>); 4] = [
+        (
+            "epel-release-latest-9.noarch.rpm",
+            TestRpm::new("epel-release", "9", "12.el9", "noarch"),
+            Some("9-12.el9"),
+            Some("# uploaded epel-release-9-12.el9.noarch; the host had 9-11.el9"),
+        ),
+        (
+            "epel-release-9-12.el9.noarch.rpm",
+            TestRpm::new("epel-release", "9", "13.el9", "noarch"),
+            Some("9-13.el9"),
+            Some("# uploaded epel-release-9-13.el9.noarch; the host had 9-11.el9"),
+        ),
+        (
+            "epel-release-9-11.el9.noarch.rpm",
+            TestRpm::new("epel-release", "9", "11.el9", "noarch").epoch(1),
+            Some("1:9-11.el9"),
+            Some("# uploaded epel-release-1:9-11.el9.noarch; the host had 9-11.el9"),
+        ),
+        (
+            "epel-release-9-12.el9.noarch.rpm",
+            TestRpm::new("epel-release", "9", "11.el9", "noarch").epoch(0),
+            None,
+            None,
+        ),
+    ];
+    for (filename, rpm, uploaded_version, line) in cases {
+        let (state, _tmp) = upload_state();
+        let app = app(state);
+
+        let (status, body) = post_upload(&app, &[file_part(filename, &rpm.bytes())]).await;
+
+        assert_eq!(status, StatusCode::OK, "{filename}: {body}");
+        assert_eq!(body["status"], "matched", "{filename}: {body}");
+        assert_eq!(body["matched"], "epel-release.noarch", "{filename}");
+        assert_eq!(
+            body["match_kind"],
+            if uploaded_version.is_some() {
+                "version_differs"
+            } else {
+                "exact"
+            },
+            "{filename}"
+        );
+        assert_eq!(
+            body["uploaded_version"].as_str(),
+            uploaded_version,
+            "{filename}"
+        );
+
+        include_package(&app, "epel-release", "noarch").await;
+        let after = view(&app).await;
+        let preview = after["containerfile_preview"].as_str().unwrap();
+        assert!(
+            preview
+                .lines()
+                .any(|l| l == format!("COPY repoless-packages/{filename} /tmp/")),
+            "{filename}: {preview}"
+        );
+        assert_eq!(
+            uploaded_version_line(preview),
+            line,
+            "{filename}: {preview}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_header_names_its_target_when_the_filename_names_none() {
+    let (state, tmp) = upload_state();
+    let dir = tmp.path().join(UPLOAD_SUBDIR);
+    let app = app(state);
+
+    let rpm = TestRpm::new("custom-tool", "1.0", "1.el9", "x86_64");
+    let (status, body) = post_upload(&app, &[file_part("tool.x86_64.rpm", &rpm.bytes())]).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "matched", "{body}");
+    assert_eq!(body["matched"], "custom-tool.x86_64");
+    assert_eq!(dir_entries(&dir), vec!["tool.x86_64.rpm".to_string()]);
+}
+
+#[tokio::test]
+async fn a_package_no_target_names_is_still_staged_unmatched() {
+    // Neither the header nor the filename names a target. A noarch build
+    // of a target named as noarch is no target either: custom-tool is
+    // x86_64.
+    let cases = [
+        TestRpm::new("units", "2.21", "5.el9", "x86_64"),
+        TestRpm::new("custom-tool", "1.0", "1.el9", "noarch"),
+    ];
+    for rpm in cases {
+        let (state, tmp) = upload_state();
+        let dir = tmp.path().join(UPLOAD_SUBDIR);
+        let app = app(state);
+        let filename = rpm.filename();
+
+        let (status, body) = post_upload(&app, &[file_part(&filename, &rpm.bytes())]).await;
+
+        assert_eq!(status, StatusCode::OK, "{filename}: {body}");
+        assert_eq!(body["status"], "unmatched", "{filename}: {body}");
+        assert_eq!(dir_entries(&dir), vec![filename.clone()]);
+        let view = view(&app).await;
+        assert_ne!(
+            view_package(&view, "custom-tool")["uploaded"],
+            true,
+            "{filename}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_forbidden_character_in_a_version_never_reaches_the_containerfile() {
+    let (state, tmp) = upload_state();
+    let dir = tmp.path().join(UPLOAD_SUBDIR);
+    let app = app(state);
+
+    let hostile = TestRpm::new("epel-release", "9\nRUN id", "12.el9", "noarch");
+    let (status, body) = post_upload(
+        &app,
+        &[file_part(
+            "epel-release-9-12.el9.noarch.rpm",
+            &hostile.bytes(),
+        )],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(dir_entries(&dir), Vec::<String>::new());
+    include_package(&app, "epel-release", "noarch").await;
+    let after = view(&app).await;
+    let preview = after["containerfile_preview"].as_str().unwrap();
+    assert!(!preview.contains("RUN id"), "{preview}");
 }
 
 /// Include a repo-less package, which refine pre-excludes.
@@ -4383,7 +4657,7 @@ async fn export_copies_a_staged_upload_from_the_canonical_directory() {
     let app = app(state);
 
     let name = "epel-release-9-12.el9.noarch.rpm";
-    let (status, _) = post_upload(&app, &[file_part(name, b"staged rpm bytes")]).await;
+    let (status, _) = post_upload(&app, &[file_part(name, &rpm(name, b"staged rpm bytes"))]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(dir_entries(&dir), vec![name.to_string()]);
     include_package(&app, "epel-release", "noarch").await;
@@ -4399,7 +4673,7 @@ async fn export_copies_a_staged_upload_from_the_canonical_directory() {
 
     let member = tarball_member(&body, &format!("repoless-packages/{name}"))
         .expect("the staged upload must be in the export");
-    assert_eq!(member, b"staged rpm bytes".to_vec());
+    assert_eq!(member, rpm(name, b"staged rpm bytes"));
 
     // And the Containerfile in the same tarball names it as a build
     // step, by full line: the pre-excluded form of this package renders
@@ -4424,7 +4698,7 @@ async fn export_warns_when_a_staged_upload_cannot_be_verified() {
     let app = app(state);
 
     let name = "epel-release-9-12.el9.noarch.rpm";
-    let (status, _) = post_upload(&app, &[file_part(name, b"staged rpm bytes")]).await;
+    let (status, _) = post_upload(&app, &[file_part(name, &rpm(name, b"staged rpm bytes"))]).await;
     assert_eq!(status, StatusCode::OK);
     include_package(&app, "epel-release", "noarch").await;
     std::fs::remove_file(dir.join(name)).unwrap();
@@ -4493,7 +4767,10 @@ async fn upload_response_carries_the_server_verdict() {
 
     let (status, body) = post_upload(
         &app,
-        &[file_part("epel-release-latest-9.noarch.RPM", b"an rpm")],
+        &[file_part(
+            "epel-release-latest-9.noarch.RPM",
+            &rpm("epel-release-latest-9.noarch.RPM", b"an rpm"),
+        )],
     )
     .await;
 
@@ -4502,7 +4779,8 @@ async fn upload_response_carries_the_server_verdict() {
     assert_eq!(body["matched"], "epel-release.noarch");
     assert_eq!(body["match_kind"], "version_differs");
     assert_eq!(body["host_version"], "9-11.el9");
-    assert_eq!(body["uploaded_version"], "9");
+    // The header's version; `parsed` is still the filename's.
+    assert_eq!(body["uploaded_version"], "9-12.el9");
     assert_eq!(body["parsed"]["name"], "epel-release-latest");
     assert_eq!(body["parsed"]["arch"], "noarch");
     assert_eq!(body["parsed"]["version_release"], "9");
@@ -4514,7 +4792,7 @@ async fn upload_response_carries_the_server_verdict() {
     );
     assert_eq!(
         std::fs::read(dir.join("epel-release-latest-9.noarch.RPM")).unwrap(),
-        b"an rpm".as_slice()
+        rpm("epel-release-latest-9.noarch.RPM", b"an rpm")
     );
 }
 
@@ -4525,8 +4803,14 @@ async fn unmatched_upload_is_staged_and_changes_no_package() {
     let app = app(state);
     let before = view(&app).await;
 
-    let (status, body) =
-        post_upload(&app, &[file_part("nginx-1.0-1.el9.x86_64.rpm", b"an rpm")]).await;
+    let (status, body) = post_upload(
+        &app,
+        &[file_part(
+            "nginx-1.0-1.el9.x86_64.rpm",
+            &rpm("nginx-1.0-1.el9.x86_64.rpm", b"an rpm"),
+        )],
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "unmatched");
@@ -4568,7 +4852,7 @@ async fn upload_refuses_a_filename_another_package_has_staged() {
         &app,
         &[file_part(
             "epel-release-9-12.el9.noarch.rpm",
-            b"epel's file",
+            &rpm("epel-release-9-12.el9.noarch.rpm", b"epel's file"),
         )],
     )
     .await;
@@ -4605,7 +4889,8 @@ async fn upload_replacing_an_upload_removes_the_superseded_file() {
         "epel-release-9-12.el9.noarch.rpm",
         "epel-release-9-13.el9.noarch.rpm",
     ] {
-        let (status, body) = post_upload(&app, &[file_part(name, name.as_bytes())]).await;
+        let (status, body) =
+            post_upload(&app, &[file_part(name, &rpm(name, name.as_bytes()))]).await;
         assert_eq!(status, StatusCode::OK, "{name}: {body}");
     }
 
@@ -4669,7 +4954,14 @@ async fn upload_does_not_unlink_a_snapshot_supplied_path_outside_the_upload_dire
         }),
     ));
 
-    let (status, body) = post_upload(&app, &[file_part("foo-1-1.noarch.rpm", b"an rpm")]).await;
+    let (status, body) = post_upload(
+        &app,
+        &[file_part(
+            "foo-1-1.noarch.rpm",
+            &rpm("foo-1-1.noarch.rpm", b"an rpm"),
+        )],
+    )
+    .await;
 
     assert!(
         outside.exists(),
@@ -4718,7 +5010,10 @@ async fn first_upload_for_a_dnf_cached_package_keeps_the_host_rpm() {
 
     let (status, body) = post_upload(
         &app,
-        &[file_part("epel-release-9-12.el9.noarch.rpm", b"an rpm")],
+        &[file_part(
+            "epel-release-9-12.el9.noarch.rpm",
+            &rpm("epel-release-9-12.el9.noarch.rpm", b"an rpm"),
+        )],
     )
     .await;
 
@@ -4802,7 +5097,8 @@ async fn upload_refuses_a_filename_a_cached_package_already_owns() {
         &app,
         &[file_part(
             "epel-release-extras-9-11.el9.noarch.rpm",
-            b"an rpm",
+            // epel-release's own build: the name is the one that collides.
+            &rpm("epel-release-9-11.el9.noarch.rpm", b"an rpm"),
         )],
     )
     .await;
@@ -4831,7 +5127,10 @@ async fn upload_refuses_a_filename_a_cached_package_already_owns() {
     // refusal is about the name and not about the pair of packages.
     let (status, body) = post_upload(
         &app,
-        &[file_part("epel-release-9-12.el9.noarch.rpm", b"an rpm")],
+        &[file_part(
+            "epel-release-9-12.el9.noarch.rpm",
+            &rpm("epel-release-9-12.el9.noarch.rpm", b"an rpm"),
+        )],
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -4856,7 +5155,8 @@ async fn a_nevra_whose_owner_is_itself_an_upload_is_not_a_collision() {
         &app,
         &[file_part(
             "epel-release-extras-9-11.el9.noarch.rpm",
-            b"an rpm",
+            // epel-release's own build: the name is the one that collides.
+            &rpm("epel-release-9-11.el9.noarch.rpm", b"an rpm"),
         )],
     )
     .await;
@@ -4930,7 +5230,7 @@ async fn upload_refuses_a_contested_name_through_a_symlinked_directory() {
         &app,
         &[file_part(
             "epel-release-9-12.el9.noarch.rpm",
-            b"epel's file",
+            &rpm("epel-release-9-12.el9.noarch.rpm", b"epel's file"),
         )],
     )
     .await;
@@ -4968,13 +5268,17 @@ async fn replacing_an_upload_recorded_under_another_spelling_keeps_the_file() {
     }
     let app = app(state);
 
-    let (status, body) = post_upload(&app, &[file_part(FILENAME, b"the replacement")]).await;
+    let (status, body) = post_upload(
+        &app,
+        &[file_part(FILENAME, &rpm(FILENAME, b"the replacement"))],
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["matched"], "epel-release.noarch");
     assert_eq!(
         std::fs::read(&staged).expect("the file the response says is staged exists"),
-        b"the replacement".as_slice()
+        rpm(FILENAME, b"the replacement")
     );
     assert_eq!(dir_entries(&dir), vec![FILENAME.to_string()]);
 }
@@ -5130,8 +5434,8 @@ async fn overlapping_uploads_are_decided_by_the_last_commit() {
         {
             state.session.lock().unwrap().ensure_upload_dir().unwrap();
         }
-        let a = stage_part(&dir, FILENAME, first).await;
-        let b = stage_part(&dir, FILENAME, second).await;
+        let a = stage_part(&dir, FILENAME, &rpm(FILENAME, first)).await;
+        let b = stage_part(&dir, FILENAME, &rpm(FILENAME, second)).await;
         assert_eq!(
             part_files(&dir).len(),
             2,
@@ -5141,14 +5445,15 @@ async fn overlapping_uploads_are_decided_by_the_last_commit() {
         let name = inspectah_core::rpm_filename::StagedName::parse(FILENAME).unwrap();
         {
             let mut session = state.session.lock().unwrap();
-            inspectah_web::upload::commit(&mut session, a, &name).unwrap();
-            inspectah_web::upload::commit(&mut session, b, &name).unwrap();
+            let (ia, ib) = (a.identity().unwrap(), b.identity().unwrap());
+            inspectah_web::upload::commit(&mut session, a, &name, &ia).unwrap();
+            inspectah_web::upload::commit(&mut session, b, &name, &ib).unwrap();
         }
 
         assert_eq!(dir_entries(&dir), vec![FILENAME.to_string()]);
         assert_eq!(
             std::fs::read(dir.join(FILENAME)).unwrap(),
-            second,
+            rpm(FILENAME, second),
             "the commit that ran last wins"
         );
     }
@@ -5160,19 +5465,20 @@ async fn overlapping_uploads_are_decided_by_the_last_commit() {
     {
         state.session.lock().unwrap().ensure_upload_dir().unwrap();
     }
-    let a = stage_part(&dir, FILENAME, b"AAAA").await;
-    let b = stage_part(&dir, FILENAME, b"BBBB").await;
+    let a = stage_part(&dir, FILENAME, &rpm(FILENAME, b"AAAA")).await;
+    let b = stage_part(&dir, FILENAME, &rpm(FILENAME, b"BBBB")).await;
     drop(a);
     assert_eq!(part_files(&dir).len(), 1, "only A's part file is gone");
     let name = inspectah_core::rpm_filename::StagedName::parse(FILENAME).unwrap();
     {
         let mut session = state.session.lock().unwrap();
-        inspectah_web::upload::commit(&mut session, b, &name).unwrap();
+        let ib = b.identity().unwrap();
+        inspectah_web::upload::commit(&mut session, b, &name, &ib).unwrap();
     }
     assert_eq!(dir_entries(&dir), vec![FILENAME.to_string()]);
     assert_eq!(
         std::fs::read(dir.join(FILENAME)).unwrap(),
-        b"BBBB".as_slice()
+        rpm(FILENAME, b"BBBB")
     );
 }
 
@@ -5238,7 +5544,10 @@ async fn upload_over_the_route_limit_is_413_and_leaves_no_part_file() {
         &app,
         &[file_part(
             "epel-release-9-12.el9.noarch.rpm",
-            &vec![b'x'; 2 * TEST_CHUNK_BYTES],
+            &rpm(
+                "epel-release-9-12.el9.noarch.rpm",
+                &vec![b'x'; 2 * TEST_CHUNK_BYTES],
+            ),
         )],
     )
     .await;
@@ -5295,18 +5604,23 @@ async fn upload_over_the_route_limit_is_413_and_leaves_no_part_file() {
     );
 }
 
-/// A complete one-file multipart body whose RPM is `size` bytes, streamed
-/// a chunk at a time.
+/// A complete one-file multipart body whose RPM is `size` bytes: the
+/// header of the package `filename` names, then filler, streamed a chunk
+/// at a time.
 fn complete_upload_body(filename: &str, size: usize) -> Body {
-    let header = format!(
+    let rpm_header = rpm(filename, b"");
+    let filler = size - rpm_header.len();
+    let mut prologue = format!(
         "--{UPLOAD_BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
          filename=\"{filename}\"\r\n\r\n"
-    );
+    )
+    .into_bytes();
+    prologue.extend_from_slice(&rpm_header);
     Body::from_stream(ChunkStream {
-        prologue: Some(axum::body::Bytes::from(header)),
+        prologue: Some(axum::body::Bytes::from(prologue)),
         chunk: axum::body::Bytes::from(vec![b'x'; TEST_CHUNK_BYTES]),
-        full: size / TEST_CHUNK_BYTES,
-        rest: size % TEST_CHUNK_BYTES,
+        full: filler / TEST_CHUNK_BYTES,
+        rest: filler % TEST_CHUNK_BYTES,
         epilogue: Some(axum::body::Bytes::from(format!(
             "\r\n--{UPLOAD_BOUNDARY}--\r\n"
         ))),
@@ -5429,7 +5743,10 @@ async fn a_stalled_upload_does_not_block_another_request() {
         UPLOAD_WAIT,
         post_upload(
             &app,
-            &[file_part("epel-release-9-12.el9.noarch.rpm", b"an rpm")],
+            &[file_part(
+                "epel-release-9-12.el9.noarch.rpm",
+                &rpm("epel-release-9-12.el9.noarch.rpm", b"an rpm"),
+            )],
         ),
     )
     .await
@@ -5454,7 +5771,10 @@ async fn upload_directory_is_swept_of_dead_part_files_on_first_open() {
 
     let (status, body) = post_upload(
         &app,
-        &[file_part("epel-release-9-12.el9.noarch.rpm", b"an rpm")],
+        &[file_part(
+            "epel-release-9-12.el9.noarch.rpm",
+            &rpm("epel-release-9-12.el9.noarch.rpm", b"an rpm"),
+        )],
     )
     .await;
 
@@ -8668,7 +8988,10 @@ async fn acknowledgement_request_table_upload_and_removal() {
 
     let (status, body) = post_upload(
         &api,
-        &[file_part("epel-release-9-11.el9.noarch.rpm", b"an rpm")],
+        &[file_part(
+            "epel-release-9-11.el9.noarch.rpm",
+            &rpm("epel-release-9-11.el9.noarch.rpm", b"an rpm"),
+        )],
     )
     .await;
     assert_eq!(status, StatusCode::OK, "upload: {body}");

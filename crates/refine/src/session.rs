@@ -38,6 +38,7 @@ use crate::types::{
     RepoControl, RepoEffective, RepoState, SectionChangeSummary, SectionKind, SectionStats,
     TimelineEntry, UserPasswordOp, ViewDirective,
 };
+use inspectah_core::rpm_header::{RpmIdentity, epoch_number, read_identity, scanned_evr};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::machine_state::OverrideLevel;
 use inspectah_core::types::nonrpm::{NonRpmIdentity, NonRpmItem};
@@ -135,7 +136,8 @@ pub enum RemovalOutcome {
     NotFound,
 }
 
-/// Whether an uploaded filename's version-release matches the host's.
+/// Whether an upload's header names the host's epoch, version and
+/// release.
 ///
 /// inspectah does not compare RPM versions: `VersionDiffers` says the
 /// uploaded version is not the one the host had, and nothing about which
@@ -147,7 +149,7 @@ pub enum UploadMatchKind {
     VersionDiffers,
 }
 
-/// The package an uploaded filename matched, and how.
+/// The package an upload matched, and how.
 ///
 /// Produced by [`RefineSession::match_uploaded_rpm`], which mutates
 /// nothing: the caller decides whether to record it with
@@ -157,11 +159,88 @@ pub struct UploadMatch {
     /// `name.arch` of the matched package.
     pub canonical: String,
     pub match_kind: UploadMatchKind,
-    /// `version-release` of the entry on the host.
+    /// `[E:]V-R` of the entry on the host, the epoch only when not 0.
     pub host_version: String,
-    /// `version-release` parsed out of the uploaded filename, when it
-    /// differs from `host_version`.
+    /// `[E:]V-R` from the upload's RPM header, when it differs from the
+    /// host's.
     pub uploaded_version: Option<String>,
+}
+
+/// An upload whose filename names one package the session takes an
+/// upload for, and whose header says it is something else.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the filename names {named}, but the file is {found}")]
+pub struct HeaderContradiction {
+    /// `name.arch` of the package the filename names.
+    pub named: String,
+    /// The header's `name-[E:]V-R.arch`.
+    pub found: String,
+}
+
+/// The header's `[E:]V-R` when it is not the host's. A different epoch
+/// is a different version.
+fn uploaded_version_of(pkg: &PackageEntry, identity: &RpmIdentity) -> Option<String> {
+    let same = epoch_number(&pkg.epoch) == Some(identity.epoch())
+        && pkg.version == identity.version()
+        && pkg.release == identity.release();
+    (!same).then(|| identity.evr())
+}
+
+/// The package among `targets` an upload's filename names, if any. It
+/// chooses which package the header is checked against, nothing more.
+///
+/// Matching strategy:
+/// 1. Try exact NEVRA filename (`name-version-release.arch.rpm`)
+/// 2. Fall back to name+arch extraction: arch is the segment before `.rpm`,
+///    name is everything before the first `-\d` (version start) or before
+///    the arch suffix.
+fn filename_target<'a>(targets: &[&'a PackageEntry], filename: &str) -> Option<&'a PackageEntry> {
+    if let Some(pkg) = targets.iter().copied().find(|pkg| {
+        filename
+            == format!(
+                "{}-{}-{}.{}.rpm",
+                pkg.name, pkg.version, pkg.release, pkg.arch
+            )
+    }) {
+        return Some(pkg);
+    }
+
+    // Relaxed match: extract arch and candidate names from filename.
+    // Try progressively shorter name prefixes to handle non-NEVRA
+    // filenames like "epel-release-latest-10.noarch.rpm" where the
+    // heuristic name ("epel-release-latest") doesn't match the real
+    // package name ("epel-release").
+    let parsed = inspectah_core::rpm_filename::RpmFilename::parse_untrusted(filename)?;
+    let mut candidate = parsed.name.as_str();
+    loop {
+        if let Some(pkg) = targets
+            .iter()
+            .copied()
+            .find(|pkg| pkg.name == candidate && pkg.arch == parsed.arch)
+        {
+            return Some(pkg);
+        }
+        match candidate.rfind('-') {
+            Some(pos) if pos > 0 => candidate = &candidate[..pos],
+            _ => return None,
+        }
+    }
+}
+
+/// The identity in a staged file's RPM header, for the rescan: opened
+/// only once it is proved the regular file `symlink_metadata` saw, so a
+/// replacement between the two is refused rather than read.
+fn read_staged_identity(path: &Path) -> Result<RpmIdentity, String> {
+    let before = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !before.file_type().is_file() {
+        return Err("not a regular file".into());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let opened = file.metadata().map_err(|e| e.to_string())?;
+    if !is_same_regular_file(&before, &opened) {
+        return Err("replaced while it was read".into());
+    }
+    read_identity(&file).map_err(|e| format!("not a readable binary RPM: {e}"))
 }
 
 /// Filename prefix of an in-flight upload's part file. The staging
@@ -1392,8 +1471,20 @@ impl RefineSession {
             let owner = match spoken_for.get(&name) {
                 Some(canonical) => canonical.clone(),
                 None => {
-                    let Some(matched) = self.match_uploaded_rpm(&name) else {
-                        continue;
+                    let identity = match read_staged_identity(&canon.join(&name)) {
+                        Ok(identity) => identity,
+                        Err(why) => {
+                            skip(why);
+                            continue;
+                        }
+                    };
+                    let matched = match self.match_uploaded_rpm(&name, &identity) {
+                        Ok(Some(matched)) => matched,
+                        Ok(None) => continue,
+                        Err(contradiction) => {
+                            skip(contradiction.to_string());
+                            continue;
+                        }
                     };
                     let canonical = matched.canonical.clone();
                     self.record_uploaded(
@@ -1483,92 +1574,67 @@ impl RefineSession {
         self.tarball_path.as_deref()
     }
 
-    /// Find the repo-less PackageEntry an uploaded filename belongs to.
+    /// Find the package that takes an upload whose header is `identity`.
     ///
-    /// Matching strategy:
-    /// 1. Try exact NEVRA filename (`name-version-release.arch.rpm`)
-    /// 2. Fall back to name+arch extraction: arch is the segment before `.rpm`,
-    ///    name is everything before the first `-\d` (version start) or before
-    ///    the arch suffix.
+    /// The header decides (Mark Russell, 2026-12-20). The filename only
+    /// chooses which package to check: when it names one that takes an
+    /// upload, the header's name and arch must be that package's, or the
+    /// upload is a [`HeaderContradiction`]. When it names none, the
+    /// package with the header's `name.arch` is the match, and with no
+    /// such package the upload matches nothing. A noarch build never
+    /// matches an arch-specific package. The version is the header's.
     ///
     /// Mutates nothing: the caller places the file and then records the
     /// result with [`RefineSession::set_uploaded`], so a match that is never
     /// placed leaves the session exactly as it was.
-    pub fn match_uploaded_rpm(&self, filename: &str) -> Option<UploadMatch> {
+    pub fn match_uploaded_rpm(
+        &self,
+        filename: &str,
+        identity: &RpmIdentity,
+    ) -> Result<Option<UploadMatch>, HeaderContradiction> {
         // Match against the projection, not the scan: a repo-enabling
         // package whose serving repo this export no longer carries is
         // demoted there, and its FIXME asks for exactly this upload. A
         // package takes an upload when its route is not an install by name.
         let projected = self.snapshot_projected();
-        let rpm = projected.rpm.as_ref()?;
+        let Some(rpm) = projected.rpm.as_ref() else {
+            return Ok(None);
+        };
         // The route before this upload: none is proved yet.
         let repos = InstallRepos::of(&projected, &VerifiedUploads::new());
-        let takes_upload = |pkg: &PackageEntry| route_for(rpm, &repos, pkg) != PackageRoute::ByName;
+        let targets: Vec<&PackageEntry> = rpm
+            .packages_added
+            .iter()
+            .filter(|pkg| route_for(rpm, &repos, pkg) != PackageRoute::ByName)
+            .collect();
 
-        // Try exact NEVRA match first (backwards compat)
-        for pkg in &rpm.packages_added {
-            if !takes_upload(pkg) {
-                continue;
-            }
-            let expected = format!(
-                "{}-{}-{}.{}.rpm",
-                pkg.name, pkg.version, pkg.release, pkg.arch
-            );
-            if filename == expected {
-                return Some(UploadMatch {
-                    canonical: canonical_package_id(&pkg.name, &pkg.arch),
-                    match_kind: UploadMatchKind::Exact,
-                    host_version: format!("{}-{}", pkg.version, pkg.release),
-                    uploaded_version: None,
+        let header_names =
+            |pkg: &PackageEntry| pkg.name == identity.name() && pkg.arch == identity.arch();
+        let pkg = match filename_target(&targets, filename) {
+            Some(pkg) if header_names(pkg) => pkg,
+            Some(pkg) => {
+                return Err(HeaderContradiction {
+                    named: canonical_package_id(&pkg.name, &pkg.arch),
+                    found: identity.to_string(),
                 });
             }
-        }
+            None => match targets.iter().copied().find(|pkg| header_names(pkg)) {
+                Some(pkg) => pkg,
+                None => return Ok(None),
+            },
+        };
 
-        // Relaxed match: extract arch and candidate names from filename.
-        // Try progressively shorter name prefixes to handle non-NEVRA
-        // filenames like "epel-release-latest-10.noarch.rpm" where the
-        // heuristic name ("epel-release-latest") doesn't match the real
-        // package name ("epel-release").
-        let inspectah_core::rpm_filename::RpmFilename {
-            name: extracted_name,
-            arch: extracted_arch,
-            version_release: extracted_ver,
-        } = inspectah_core::rpm_filename::RpmFilename::parse_untrusted(filename)?;
-
-        // Build candidate names: full extracted name, then progressively
-        // shorter prefixes by stripping trailing `-segment` pieces.
-        let mut candidates = vec![extracted_name.clone()];
-        let mut remaining = extracted_name.as_str();
-        while let Some(pos) = remaining.rfind('-') {
-            remaining = &remaining[..pos];
-            if !remaining.is_empty() {
-                candidates.push(remaining.to_string());
-            }
-        }
-
-        for candidate in &candidates {
-            for pkg in &rpm.packages_added {
-                if !takes_upload(pkg) {
-                    continue;
-                }
-                if pkg.name == *candidate && pkg.arch == extracted_arch {
-                    let host_version = format!("{}-{}", pkg.version, pkg.release);
-                    let differs = extracted_ver.as_ref().is_some_and(|v| *v != host_version);
-                    return Some(UploadMatch {
-                        canonical: canonical_package_id(&pkg.name, &pkg.arch),
-                        match_kind: if differs {
-                            UploadMatchKind::VersionDiffers
-                        } else {
-                            UploadMatchKind::Exact
-                        },
-                        host_version,
-                        uploaded_version: if differs { extracted_ver.clone() } else { None },
-                    });
-                }
-            }
-        }
-
-        None
+        let uploaded_version = uploaded_version_of(pkg, identity);
+        Ok(Some(UploadMatch {
+            canonical: canonical_package_id(&pkg.name, &pkg.arch),
+            match_kind: if uploaded_version.is_some() {
+                UploadMatchKind::VersionDiffers
+            } else {
+                UploadMatchKind::Exact
+            },
+            host_version: scanned_evr(&pkg.epoch, &pkg.version, &pkg.release),
+            uploaded_version,
+        }))
     }
 
     /// Record a staged upload against the package `match_uploaded_rpm`
@@ -5570,6 +5636,10 @@ pub enum Refusal {
     Replaced,
     #[error("the staged file could not be read")]
     Unreadable,
+    #[error("the staged file is not a readable binary RPM")]
+    NotBinaryRpm,
+    #[error("the staged file's RPM header names another package")]
+    OtherPackage,
 }
 
 /// A staged upload proved fit to export, with the handle the copy reads.
@@ -5612,7 +5682,12 @@ fn is_same_regular_file(before: &std::fs::Metadata, opened: &std::fs::Metadata) 
 ///    and `symlink_metadata` must report a regular file there;
 /// 5. the file is opened and the *handle* is `fstat`ed: same `(dev, ino)`
 ///    as step 4 and still a regular file, which is what closes the
-///    check-to-copy race on the final component.
+///    check-to-copy race on the final component;
+/// 6. the RPM header is read through that handle and must name the
+///    package's `name.arch`, and the handle is rewound for the copy. The
+///    upload handler checked the same at staging; this catches a file
+///    changed since, and its header gives the version the Containerfile
+///    names.
 ///
 /// **Step 3's `canonicalize` result is never used as a path.** It is a
 /// predicate and nothing else: the path steps 4 and 5 act on is rebuilt
@@ -5679,14 +5754,15 @@ fn verify_staged_upload(
         return Err(Refusal::Replaced);
     }
 
-    // Re-derived from the proved basename, never read from the snapshot's
+    // Read from the staged file's header, never from the snapshot's
     // `uploaded_version`, which arrives from the scanned host and is not
     // evidence of what the staged file actually is.
-    let host_version = format!("{}-{}", pkg.version, pkg.release);
-    let uploaded_version =
-        inspectah_core::rpm_filename::RpmFilename::parse_untrusted(basename.as_str())
-            .and_then(|parsed| parsed.version_release)
-            .filter(|v| *v != host_version);
+    let identity = read_identity(&file).map_err(|_| Refusal::NotBinaryRpm)?;
+    if identity.name() != pkg.name || identity.arch() != pkg.arch {
+        return Err(Refusal::OtherPackage);
+    }
+    std::io::Seek::rewind(&mut &file).map_err(|_| Refusal::Unreadable)?;
+    let uploaded_version = uploaded_version_of(pkg, &identity);
 
     Ok(ProvedUpload {
         upload: VerifiedUpload {
@@ -6273,6 +6349,7 @@ mod tests {
 
     use super::*;
     use crate::types::UserPasswordOp;
+    use inspectah_core::test_support::rpm::TestRpm;
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
     use inspectah_core::types::users::LocalUserDelivery;
     use inspectah_core::types::users::UserGroupSection;
@@ -9594,9 +9671,12 @@ mod tests {
         std::fs::create_dir(&outside).unwrap();
         let sub = canon.join("sub");
         std::fs::create_dir(&sub).unwrap();
-        std::fs::write(canon.join("good-1-1.noarch.rpm"), b"ok").unwrap();
+        let good = TestRpm::new("good", "1", "1", "noarch").payload(b"ok");
+        std::fs::write(canon.join("good-1-1.noarch.rpm"), good.bytes()).unwrap();
         std::fs::write(outside.join("good-1-1.noarch.rpm"), b"elsewhere").unwrap();
         std::fs::write(sub.join("good-1-1.noarch.rpm"), b"nested").unwrap();
+        std::fs::write(canon.join("junk-1-1.noarch.rpm"), b"not an rpm").unwrap();
+        std::fs::write(canon.join("other-1-1.noarch.rpm"), good.bytes()).unwrap();
         std::os::unix::fs::symlink(
             outside.join("good-1-1.noarch.rpm"),
             canon.join("link-1-1.noarch.rpm"),
@@ -9671,6 +9751,16 @@ mod tests {
                 Some(canon.join("adir-1-1.noarch.rpm")),
                 Refusal::NotRegularFile,
             ),
+            (
+                "a file that is not an RPM",
+                Some(canon.join("junk-1-1.noarch.rpm")),
+                Refusal::NotBinaryRpm,
+            ),
+            (
+                "another package's RPM under this package's name",
+                Some(canon.join("other-1-1.noarch.rpm")),
+                Refusal::OtherPackage,
+            ),
         ];
 
         for (label, cache_path, want) in cases {
@@ -9684,6 +9774,10 @@ mod tests {
                     pkg.name = "adir".into();
                 } else if cp.ends_with("absent-1-1.noarch.rpm") {
                     pkg.name = "absent".into();
+                } else if cp.ends_with("junk-1-1.noarch.rpm") {
+                    pkg.name = "junk".into();
+                } else if cp.ends_with("other-1-1.noarch.rpm") {
+                    pkg.name = "other".into();
                 }
             }
             let got = verify_staged_upload(&canon, &pkg).err();
@@ -9692,128 +9786,210 @@ mod tests {
 
         // And the one input that is not a refusal, so the table above
         // cannot be satisfied by a function that refuses everything.
-        let ok = verify_staged_upload(&canon, &entry(Some(canon.join("good-1-1.noarch.rpm"))))
+        let mut ok = verify_staged_upload(&canon, &entry(Some(canon.join("good-1-1.noarch.rpm"))))
             .expect("a regular file in the upload directory under a valid name");
         assert_eq!(ok.upload.basename.as_str(), "good-1-1.noarch.rpm");
         assert_eq!(ok.upload.canonical, "good.noarch");
-        // The filename's version-release equals the host's, so there is
+        // The header's version-release equals the host's, so there is
         // no difference to report.
         assert_eq!(ok.upload.uploaded_version, None);
+        // The header was read through the handle the copy uses, and the
+        // handle is back at the first byte.
+        let mut copied = Vec::new();
+        std::io::Read::read_to_end(&mut ok.file, &mut copied).unwrap();
+        assert_eq!(copied, good.bytes());
+
+        // A different build of the package verifies, and names its own
+        // version.
+        let newer = TestRpm::new("good", "1", "2", "noarch").epoch(3);
+        std::fs::write(canon.join("good-1-1.noarch.rpm"), newer.bytes()).unwrap();
+        let ok = verify_staged_upload(&canon, &entry(Some(canon.join("good-1-1.noarch.rpm"))))
+            .expect("another build of the same package");
+        assert_eq!(ok.upload.uploaded_version.as_deref(), Some("3:1-2"));
     }
 
     #[test]
     fn match_uploaded_rpm_table() {
-        // (package name, version, release, arch, uploaded filename) against
-        // (canonical, kind, host_version, uploaded_version).
-        type Expected<'a> = Option<(&'a str, UploadMatchKind, &'a str, Option<&'a str>)>;
-        let cases: &[(&str, &str, &str, &str, &str, Expected)] = &[
-            // Exact NEVRA, the first branch.
+        // (the host's package as name, epoch, version, release, arch; the
+        // uploaded filename; its header) against the match as (canonical,
+        // kind, host_version, uploaded_version), or the header's identity
+        // when the filename names a package the header contradicts.
+        type Matched<'a> = (&'a str, UploadMatchKind, &'a str, Option<&'a str>);
+        type Expected<'a> = Result<Option<Matched<'a>>, &'a str>;
+        type HostPackage<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str);
+        let httpd = ("httpd", "", "2.4.57", "5.el9", "x86_64");
+        let epel = ("epel-release", "", "9", "11.el9", "noarch");
+        let tool = ("custom-tool", "", "1.0.0", "1.el9", "x86_64");
+        let cases: Vec<(HostPackage, &str, TestRpm, Expected)> = vec![
+            // Exact NEVRA, the first branch of the filename lookup.
             (
-                "httpd",
-                "2.4.57",
-                "5.el9",
-                "x86_64",
+                httpd,
                 "httpd-2.4.57-5.el9.x86_64.rpm",
-                Some(("httpd.x86_64", UploadMatchKind::Exact, "2.4.57-5.el9", None)),
+                TestRpm::new("httpd", "2.4.57", "5.el9", "x86_64"),
+                Ok(Some((
+                    "httpd.x86_64",
+                    UploadMatchKind::Exact,
+                    "2.4.57-5.el9",
+                    None,
+                ))),
             ),
             (
-                "google-chrome-stable",
-                "126.0",
-                "1",
-                "x86_64",
+                ("google-chrome-stable", "", "126.0", "1", "x86_64"),
                 "google-chrome-stable-126.0-1.x86_64.rpm",
-                Some((
+                TestRpm::new("google-chrome-stable", "126.0", "1", "x86_64"),
+                Ok(Some((
                     "google-chrome-stable.x86_64",
                     UploadMatchKind::Exact,
                     "126.0-1",
                     None,
-                )),
+                ))),
             ),
             // The Fedora permalink filename: the heuristic name
             // "epel-release-latest" is not the package name, and a
-            // progressively shorter prefix finds it.
+            // progressively shorter prefix finds it. The version is the
+            // header's.
             (
-                "epel-release",
-                "9",
-                "11.el9",
-                "noarch",
+                epel,
                 "epel-release-latest-9.noarch.rpm",
-                Some((
+                TestRpm::new("epel-release", "9", "12.el9", "noarch"),
+                Ok(Some((
                     "epel-release.noarch",
                     UploadMatchKind::VersionDiffers,
                     "9-11.el9",
-                    Some("9"),
-                )),
+                    Some("9-12.el9"),
+                ))),
             ),
-            // Relaxed branch with the host's own version-release: the kind
-            // is computed from the comparison, not from which branch
-            // matched.
             (
-                "epel-release",
-                "9",
-                "11.el9",
-                "noarch",
-                "epel-release-latest-9-11.el9.noarch.rpm",
-                Some((
-                    "epel-release.noarch",
-                    UploadMatchKind::Exact,
-                    "9-11.el9",
-                    None,
-                )),
-            ),
-            // Relaxed branch with no version in the filename at all.
-            (
-                "epel-release",
-                "9",
-                "11.el9",
-                "noarch",
+                epel,
                 "epel-release.noarch.rpm",
-                Some((
+                TestRpm::new("epel-release", "9", "11.el9", "noarch"),
+                Ok(Some((
                     "epel-release.noarch",
                     UploadMatchKind::Exact,
                     "9-11.el9",
                     None,
-                )),
+                ))),
             ),
-            // A different version of the same package.
+            // The filename's version is not evidence: the header's is
+            // the one compared, either way round.
             (
-                "custom-tool",
-                "1.0.0",
-                "1.el9",
-                "x86_64",
+                tool,
                 "custom-tool-2.0.0-1.el9.x86_64.rpm",
-                Some((
+                TestRpm::new("custom-tool", "1.0.0", "1.el9", "x86_64"),
+                Ok(Some((
+                    "custom-tool.x86_64",
+                    UploadMatchKind::Exact,
+                    "1.0.0-1.el9",
+                    None,
+                ))),
+            ),
+            (
+                tool,
+                "custom-tool-1.0.0-1.el9.x86_64.rpm",
+                TestRpm::new("custom-tool", "2.0.0", "1.el9", "x86_64"),
+                Ok(Some((
                     "custom-tool.x86_64",
                     UploadMatchKind::VersionDiffers,
                     "1.0.0-1.el9",
                     Some("2.0.0-1.el9"),
-                )),
+                ))),
             ),
-            // Another package's RPM matches nothing.
+            // A different epoch is a different version, and each side
+            // names its epoch only when it is not 0.
             (
-                "httpd",
-                "2.4.57",
-                "5.el9",
-                "x86_64",
-                "nginx-1.0-1.el9.x86_64.rpm",
-                None,
+                tool,
+                "custom-tool-1.0.0-1.el9.x86_64.rpm",
+                TestRpm::new("custom-tool", "1.0.0", "1.el9", "x86_64").epoch(1),
+                Ok(Some((
+                    "custom-tool.x86_64",
+                    UploadMatchKind::VersionDiffers,
+                    "1.0.0-1.el9",
+                    Some("1:1.0.0-1.el9"),
+                ))),
             ),
-            // Unparseable: no arch, so no relaxed match either.
-            ("httpd", "2.4.57", "5.el9", "x86_64", "(1).rpm", None),
+            (
+                ("custom-tool", "2", "1.0.0", "1.el9", "x86_64"),
+                "custom-tool-1.0.0-1.el9.x86_64.rpm",
+                TestRpm::new("custom-tool", "1.0.0", "1.el9", "x86_64").epoch(2),
+                Ok(Some((
+                    "custom-tool.x86_64",
+                    UploadMatchKind::Exact,
+                    "2:1.0.0-1.el9",
+                    None,
+                ))),
+            ),
+            (
+                ("custom-tool", "0", "1.0.0", "1.el9", "x86_64"),
+                "custom-tool-1.0.0-1.el9.x86_64.rpm",
+                TestRpm::new("custom-tool", "1.0.0", "1.el9", "x86_64"),
+                Ok(Some((
+                    "custom-tool.x86_64",
+                    UploadMatchKind::Exact,
+                    "1.0.0-1.el9",
+                    None,
+                ))),
+            ),
+            // A filename naming no package: the header names it.
+            (
+                httpd,
+                "(1).rpm",
+                TestRpm::new("httpd", "2.4.57", "5.el9", "x86_64"),
+                Ok(Some((
+                    "httpd.x86_64",
+                    UploadMatchKind::Exact,
+                    "2.4.57-5.el9",
+                    None,
+                ))),
+            ),
+            // Another package's RPM under its own name matches nothing.
+            (
+                httpd,
+                "nginx-1.0-1.el9.x86_64.rpm",
+                TestRpm::new("nginx", "1.0", "1.el9", "x86_64"),
+                Ok(None),
+            ),
+            (
+                httpd,
+                "(1).rpm",
+                TestRpm::new("nginx", "1.0", "1.el9", "x86_64"),
+                Ok(None),
+            ),
+            // A filename naming a package the header contradicts, by name
+            // or by arch: a noarch build is not an x86_64 package.
+            (
+                httpd,
+                "httpd-2.4.57-5.el9.x86_64.rpm",
+                TestRpm::new("nginx", "1.0", "1.el9", "x86_64"),
+                Err("nginx-1.0-1.el9.x86_64"),
+            ),
+            (
+                httpd,
+                "httpd-2.4.57-5.el9.x86_64.rpm",
+                TestRpm::new("httpd", "2.4.57", "5.el9", "noarch"),
+                Err("httpd-2.4.57-5.el9.noarch"),
+            ),
         ];
 
-        for (name, ver, rel, arch, filename, want) in cases {
-            let session = RefineSession::new(snapshot_with_repoless(name, ver, rel, arch));
-            let got = session.match_uploaded_rpm(filename);
-            let got = got.as_ref().map(|m| {
-                (
-                    m.canonical.as_str(),
-                    m.match_kind,
-                    m.host_version.as_str(),
-                    m.uploaded_version.as_deref(),
-                )
-            });
-            assert_eq!(got, *want, "{filename}");
+        for ((name, epoch, ver, rel, arch), filename, header, want) in cases {
+            let mut snap = snapshot_with_repoless(name, ver, rel, arch);
+            snap.rpm.as_mut().unwrap().packages_added[0].epoch = epoch.into();
+            let session = RefineSession::new(snap);
+            let got = session.match_uploaded_rpm(filename, &header.identity());
+            let got = match &got {
+                Ok(m) => Ok(m.as_ref().map(|m| {
+                    (
+                        m.canonical.as_str(),
+                        m.match_kind,
+                        m.host_version.as_str(),
+                        m.uploaded_version.as_deref(),
+                    )
+                })),
+                Err(contradiction) => {
+                    assert_eq!(contradiction.named, format!("{name}.{arch}"), "{filename}");
+                    Err(contradiction.found.as_str())
+                }
+            };
+            assert_eq!(got, want, "{filename} carrying {header:?}");
         }
     }
 
@@ -9829,8 +10005,10 @@ mod tests {
             "noarch",
         ));
         let generation_before = session.generation();
+        let header = TestRpm::new("epel-release", "9", "12.el9", "noarch").identity();
         let matched = session
-            .match_uploaded_rpm("epel-release-latest-9.noarch.rpm")
+            .match_uploaded_rpm("epel-release-latest-9.noarch.rpm", &header)
+            .expect("the header agrees with the filename")
             .expect("the permalink filename matches epel-release");
         assert_eq!(matched.canonical, "epel-release.noarch");
 
@@ -9863,9 +10041,10 @@ mod tests {
             ..Default::default()
         };
         let session = RefineSession::new(snap);
+        let header = TestRpm::new("httpd", "2.4.57", "5.el9", "x86_64").identity();
         assert_eq!(
-            session.match_uploaded_rpm("httpd-2.4.57-5.el9.x86_64.rpm"),
-            None
+            session.match_uploaded_rpm("httpd-2.4.57-5.el9.x86_64.rpm", &header),
+            Ok(None)
         );
     }
 
@@ -10015,7 +10194,11 @@ mod tests {
         let dir = tmp.path().join("snap-uploads");
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join(".upload-dead.part"), b"half an rpm").unwrap();
-        std::fs::write(dir.join("epel-release-9-11.el9.noarch.rpm"), b"an rpm").unwrap();
+        std::fs::write(
+            dir.join("epel-release-9-11.el9.noarch.rpm"),
+            TestRpm::new("epel-release", "9", "11.el9", "noarch").bytes(),
+        )
+        .unwrap();
         let mut session = session_over_upload_dir(&dir);
 
         session.ensure_upload_dir().expect("existing directory");

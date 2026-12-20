@@ -826,14 +826,20 @@ fn uploaded_rpm(pkg: &PackageEntry, upload: &VerifiedUpload) -> LocalRpm {
     let mut notes = provenance_lines(pkg, "uploaded RPM");
     notes.push("# It was uploaded in refine. Updates must be managed manually.".into());
     if let Some(uploaded_version) = &upload.uploaded_version {
-        // `uploaded_version` is re-derived from the proved basename, so it
-        // needs no sanitizing; the other three operands come from the
-        // snapshot and do.
+        // `uploaded_version` comes from the staged file's RPM header, and
+        // the reader refuses characters rpm does not allow, but a header
+        // is file content the operator supplied, not a name the allowlist
+        // proved, so it is sanitized like the snapshot's three operands.
         notes.push(format!(
-            "# uploaded {}-{uploaded_version}.{}; the host had {}",
+            "# uploaded {}-{}.{}; the host had {}",
             sanitize_for_comment(&pkg.name),
+            sanitize_for_comment(uploaded_version),
             sanitize_for_comment(&pkg.arch),
-            sanitize_for_comment(&format!("{}-{}", pkg.version, pkg.release)),
+            sanitize_for_comment(&inspectah_core::rpm_header::scanned_evr(
+                &pkg.epoch,
+                &pkg.version,
+                &pkg.release,
+            )),
         ));
     }
     LocalRpm {
@@ -907,6 +913,43 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_uploaded_version_comment_is_sanitized() {
+        // The reader refuses these characters in a header; the renderer
+        // does not rely on that. The host's epoch shows when it is not 0.
+        let mut pkg = PackageEntry {
+            name: "custom-tool".into(),
+            epoch: "1".into(),
+            version: "1.2.3".into(),
+            release: "1.el9".into(),
+            arch: "x86_64".into(),
+            ..Default::default()
+        };
+        let upload = VerifiedUpload {
+            canonical: "custom-tool.x86_64".into(),
+            basename: StagedName::parse("custom-tool-1.2.4-1.el9.x86_64.rpm").unwrap(),
+            uploaded_version: Some("2:1.2.4\nRUN id".into()),
+        };
+        let notes = uploaded_rpm(&pkg, &upload).notes;
+        assert!(
+            notes.contains(
+                &"# uploaded custom-tool-2:1.2.4\\nRUN id.x86_64; the host had 1:1.2.3-1.el9"
+                    .to_string()
+            ),
+            "{notes:?}"
+        );
+        assert!(notes.iter().all(|n| !n.contains('\n')), "{notes:?}");
+
+        pkg.epoch = String::new();
+        let notes = uploaded_rpm(&pkg, &upload).notes;
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.ends_with("; the host had 1.2.3-1.el9")),
+            "{notes:?}"
+        );
     }
 
     #[test]

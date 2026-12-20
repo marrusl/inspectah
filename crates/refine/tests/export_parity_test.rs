@@ -2047,9 +2047,17 @@ mod manifest_parity {
             .upload_dir_canon()
             .expect("prepared")
             .join(UPLOADED_RPM);
-        std::fs::write(&staged, b"uploaded RPM bytes\n").expect("the upload");
+        let rpm = inspectah_core::test_support::rpm::TestRpm::new(
+            UPLOADED_REPOLESS,
+            "1.0",
+            "1.el9",
+            "x86_64",
+        );
+        assert_eq!(rpm.filename(), UPLOADED_RPM);
+        std::fs::write(&staged, rpm.bytes()).expect("the upload");
         let matched = session
-            .match_uploaded_rpm(UPLOADED_RPM)
+            .match_uploaded_rpm(UPLOADED_RPM, &rpm.identity())
+            .expect("the header agrees with the filename")
             .expect("the upload matches the repo-less package");
         assert_eq!(matched.canonical, format!("{UPLOADED_REPOLESS}.x86_64"));
         session.set_uploaded(&matched.canonical, staged, matched.uploaded_version.clone());

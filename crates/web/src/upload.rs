@@ -3,6 +3,7 @@ use axum::extract::{Multipart, Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use inspectah_core::rpm_filename::{RpmFilename, StagedName};
+use inspectah_core::rpm_header::{RpmHeaderError, RpmIdentity, read_identity};
 use inspectah_refine::session::{
     RefineSession, RemovalOutcome, UPLOAD_PART_PREFIX, UPLOAD_PART_RAND_BYTES, UPLOAD_PART_SUFFIX,
     UploadMatch,
@@ -67,6 +68,20 @@ impl IntoResponse for UploadError {
 /// behind.
 pub struct StagedPart {
     file: tempfile::NamedTempFile,
+}
+
+impl StagedPart {
+    /// The identity in the part's RPM header, read through the handle
+    /// [`stage`] wrote it with.
+    ///
+    /// Called before the session lock is taken: the read is bounded
+    /// ([`inspectah_core::rpm_header::MAX_READ_BYTES`]) but it is still
+    /// file I/O, and [`commit`] holds the lock for its whole body.
+    pub fn identity(&self) -> Result<RpmIdentity, RpmHeaderError> {
+        let mut file = self.file.as_file();
+        std::io::Seek::rewind(&mut file)?;
+        read_identity(file)
+    }
 }
 
 /// What the upload did, as the response reports it.
@@ -140,8 +155,9 @@ pub async fn stage(upload_dir: &Path, field: &mut Field<'_>) -> Result<StagedPar
 /// Place a staged part under its real name and record it, in one hold of
 /// the session lock.
 ///
-/// In order: match, the 409 check, the rename, the record, then the
-/// deletion of a file this upload superseded. Taking a [`StagedName`]
+/// In order: match by `identity` (422 when the filename names a package
+/// the header contradicts), the 409 check, the rename, the record, then
+/// the deletion of a file this upload superseded. Taking a [`StagedName`]
 /// rather than a `&str` is what keeps an unvalidated name out of the
 /// rename: there is no other way into this function.
 ///
@@ -156,6 +172,7 @@ pub fn commit(
     session: &mut RefineSession,
     part: StagedPart,
     name: &StagedName,
+    identity: &RpmIdentity,
 ) -> Result<UploadOutcome, UploadError> {
     let dest = {
         let (upload_dir, _) = session.ensure_upload_dir()?;
@@ -164,7 +181,14 @@ pub fn commit(
 
     // Under the same hold as the rename below, so the match cannot go
     // stale between deciding and placing.
-    let matched = session.match_uploaded_rpm(name.as_str());
+    let matched = session
+        .match_uploaded_rpm(name.as_str(), identity)
+        .map_err(|contradiction| {
+            UploadError::Client(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("{}: {contradiction}; nothing was staged", name.as_str()),
+            )
+        })?;
     let matched_canonical = matched.as_ref().map(|m| m.canonical.as_str());
 
     // No rename ever replaces a file that is another package's
@@ -397,9 +421,14 @@ fn names_one_file(a: Option<&Path>, b: Option<&Path>) -> bool {
 /// recorded in one hold of the session lock. Export merges staged files
 /// into repoless-packages/ alongside cached RPMs from the source tarball.
 ///
+/// The file's RPM header decides what it is (Mark Russell, 2026-12-20):
+/// a file that is not a readable binary RPM, or whose filename names a
+/// package its header contradicts, is 422 and nothing is staged.
+///
 /// Returns match status: `"matched"` with the canonical `name.arch` when
-/// the upload matched a repo-less package, or `"unmatched"` when no match
-/// was found (the file is still staged for manual use).
+/// the upload matched a repo-less package, or `"unmatched"` when neither
+/// the header nor the filename names one (the file is still staged for
+/// manual use).
 pub async fn upload_rpm(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
@@ -462,9 +491,19 @@ pub async fn upload_rpm(
         ));
     }
 
+    let identity = part.identity().map_err(|e| {
+        UploadError::Client(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "{} is not a readable binary RPM: {e}; nothing was staged",
+                staged_name.as_str()
+            ),
+        )
+    })?;
+
     let outcome = {
         let mut session = state.session.lock().unwrap();
-        commit(&mut session, part, &staged_name)?
+        commit(&mut session, part, &staged_name, &identity)?
     };
 
     Ok(Json(outcome.to_json()))

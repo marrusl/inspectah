@@ -589,12 +589,14 @@ fn a_repoless_disabled_repo_package_has_a_row_that_takes_an_upload() {
             assert!(openh264_row_offers_upload(&session), "{case}: no row");
             assert_eq!(session.repo_effective(&repo).unlisted, 0, "{case}");
 
-            let filename = "openh264-2.4.1-1.el9.x86_64.rpm";
+            let rpm = openh264_rpm();
+            let filename = rpm.filename();
             let matched = session
-                .match_uploaded_rpm(filename)
+                .match_uploaded_rpm(&filename, &rpm.identity())
+                .expect("the header agrees with the filename")
                 .unwrap_or_else(|| panic!("{case}: the upload route takes it"));
-            let dest = session.upload_dir_canon().expect("canon").join(filename);
-            std::fs::write(&dest, b"rpm").expect("stage");
+            let dest = session.upload_dir_canon().expect("canon").join(&filename);
+            std::fs::write(&dest, rpm.bytes()).expect("stage");
             session.set_uploaded(&matched.canonical, dest, None);
             assert!(
                 openh264_row_offers_upload(&session),
@@ -615,15 +617,22 @@ fn a_disabled_repo_dependency_installed_from_its_repo_stays_unlisted() {
     assert!(!openh264_row_offers_upload(&session));
 }
 
+/// The `openh264` build the upload tests stage.
+fn openh264_rpm() -> inspectah_core::test_support::rpm::TestRpm {
+    inspectah_core::test_support::rpm::TestRpm::new("openh264", "2.4.1", "1.el9", "x86_64")
+}
+
 /// Stage `openh264`'s RPM in `session`'s upload directory and record it,
 /// as the upload route does.
 fn stage_openh264_upload(session: &mut RefineSession) {
-    let filename = "openh264-2.4.1-1.el9.x86_64.rpm";
+    let rpm = openh264_rpm();
+    let filename = rpm.filename();
     let matched = session
-        .match_uploaded_rpm(filename)
+        .match_uploaded_rpm(&filename, &rpm.identity())
+        .expect("the header agrees with the filename")
         .expect("the upload route takes it");
-    let dest = session.upload_dir_canon().expect("canon").join(filename);
-    std::fs::write(&dest, b"rpm").expect("stage");
+    let dest = session.upload_dir_canon().expect("canon").join(&filename);
+    std::fs::write(&dest, rpm.bytes()).expect("stage");
     session.set_uploaded(&matched.canonical, dest, None);
 }
 

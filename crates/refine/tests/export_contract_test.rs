@@ -1,5 +1,6 @@
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::test_support::rpm::rpm_bytes;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
@@ -1533,7 +1534,7 @@ fn export_includes_uploaded_rpms() {
     let upload_dir = upload_dir.as_path();
     std::fs::write(
         upload_dir.join("uploaded-tool-2.0.0-1.el9.x86_64.rpm"),
-        b"uploaded rpm data",
+        rpm_bytes("uploaded-tool", "2.0.0", "1.el9", "x86_64"),
     )
     .unwrap();
 
@@ -1625,7 +1626,7 @@ fn export_merges_cached_and_uploaded_rpms() {
     let upload_dir = upload_dir.as_path();
     std::fs::write(
         upload_dir.join("uploaded-tool-2.0.0-1.el9.x86_64.rpm"),
-        b"uploaded rpm data",
+        rpm_bytes("uploaded-tool", "2.0.0", "1.el9", "x86_64"),
     )
     .unwrap();
 

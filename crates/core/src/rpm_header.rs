@@ -228,6 +228,25 @@ impl RpmIdentity {
     }
 }
 
+/// A scanned package's epoch as rpm counts it: `""` and `(none)` both
+/// mean 0 (see `rpm-epoch-normalization`). `None` for a value that is no
+/// number, which then equals no header's epoch.
+pub fn epoch_number(epoch: &str) -> Option<u32> {
+    match epoch {
+        "" | "(none)" => Some(0),
+        e => e.parse().ok(),
+    }
+}
+
+/// A scanned package's `[E:]V-R`, the epoch only when it is not 0, as
+/// [`RpmIdentity::evr`] writes a header's.
+pub fn scanned_evr(epoch: &str, version: &str, release: &str) -> String {
+    match epoch_number(epoch) {
+        Some(0) => format!("{version}-{release}"),
+        _ => format!("{epoch}:{version}-{release}"),
+    }
+}
+
 /// `name-[E:]V-R.arch`.
 impl fmt::Display for RpmIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -540,6 +559,21 @@ mod tests {
             read(&package().epoch(0).bytes()).unwrap().evr(),
             "2.4.1-3.el9"
         );
+    }
+
+    #[test]
+    fn a_scanned_epoch_reads_as_rpm_counts_it() {
+        let cases = [
+            ("", Some(0), "1.0-1"),
+            ("(none)", Some(0), "1.0-1"),
+            ("0", Some(0), "1.0-1"),
+            ("2", Some(2), "2:1.0-1"),
+            ("x", None, "x:1.0-1"),
+        ];
+        for (epoch, number, evr) in cases {
+            assert_eq!(epoch_number(epoch), number, "{epoch:?}");
+            assert_eq!(scanned_evr(epoch, "1.0", "1"), evr, "{epoch:?}");
+        }
     }
 
     #[test]

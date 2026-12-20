@@ -26,7 +26,7 @@ pub struct VerifiedUpload {
     /// The proved basename, the only name the export writes and the
     /// renderer names.
     pub basename: StagedName,
-    /// The version-release re-derived from `basename`, when it differs from
+    /// The `[E:]V-R` in the staged file's RPM header, when it differs from
     /// the version the host reported. Never read from the snapshot's
     /// `uploaded_version` field, which a scan supplies.
     pub uploaded_version: Option<String>,
