@@ -588,11 +588,20 @@ change of this kind must check them:
   `options` line or a dracut `kernel_cmdline+=" ... "` string puts more
   after the value than a comment, so the end-of-line rule left a fully
   replaced value unresolved. It is checked at the settings
-  `key_setting_values` reads, as `kernel_key_hints` read them (non-comment
-  lines, the name whole, then `=`): every value, to the next whitespace,
-  must be one issued token, inside quotes or before the quote that closes
-  an outer string. Anything else after the token, or an opening quote not
-  closed before whitespace, keeps it unresolved.
+  `key_setting_value_starts` finds, as `kernel_key_hints` read them
+  (non-comment lines, the name whole, then `=`), and the rule
+  (`kernel_key_value_is_issued_token`) is conservative on purpose: every
+  value must be exactly one issued token followed by an end no reading
+  can extend. That end is the end of the line, an ASCII space or tab, or
+  the quote that was open before the value (the `"` of
+  `kernel_cmdline+="`, or one opening the value itself) followed by one
+  of those; a space inside the value's own quotes does not end it. A
+  quote after the token that closes nothing (`luks_key=TOKEN" rest"`
+  continues the shell word), non-ASCII whitespace (U+2003 is not a kernel
+  separator), any other character, a backslash anywhere before the end,
+  or a quote left open on an earlier non-comment line keeps it
+  unresolved. Do not widen this into a shell parser: an uncertain end
+  must stay unresolved.
 - **Tokens are keyed by the secret's text**, so the same value under two
   keys gets one token, as `CounterRegistry` intends.
 

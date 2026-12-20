@@ -10,19 +10,18 @@
 //! fully redacted over it unless a pattern replaced the value.
 //!
 //! The hint is High confidence: `redact()` clears it when every value of
-//! its key ([`key_setting_values`]) is a token the run issued, and reports
+//! its key ([`key_setting_value_starts`]) is a token the run issued, and reports
 //! it unresolved otherwise. A Medium hint could never clear.
 
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use regex::Regex;
 use std::collections::BTreeSet;
-use std::ops::Range;
 use std::sync::LazyLock;
 
 /// What every reason [`kernel_key_hints`] writes starts with; the key name
 /// follows it. `redact()` reads a hint whose reason starts with this as
-/// one of these, and resolves it against [`key_setting_values`].
+/// one of these, and resolves it against [`key_setting_value_starts`].
 pub const KERNEL_KEY_HINT_REASON: &str =
     "kernel module or initramfs setting may reference a key, sensitive parameter: ";
 
@@ -87,14 +86,14 @@ fn unpatterned_key_names(content: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Where each value of the setting `name` is in `content`: at every place
-/// [`kernel_key_hints`] reads a key name from (a line that is not a comment,
-/// the whole run of name characters, then `=`) whose name is `name`
-/// exactly. A value starts past the `=` and any spaces or tabs and runs to
-/// the next whitespace, so it holds any quotes written around or after it;
-/// an empty value is an empty range.
-pub fn key_setting_values(content: &str, name: &str) -> Vec<Range<usize>> {
-    let mut values = Vec::new();
+/// Where each value of the setting `name` starts in `content`: at every
+/// place [`kernel_key_hints`] reads a key name from (a line that is not a
+/// comment, the whole run of name characters, then `=`) whose name is
+/// `name` exactly, the byte offset past the `=` and any spaces or tabs.
+/// Where the value ends is left to the reader: `redact()` decides it, and
+/// resolves the hint only when that end is unambiguous.
+pub fn key_setting_value_starts(content: &str, name: &str) -> Vec<usize> {
+    let mut starts = Vec::new();
     let mut offset = 0;
     for line in content.split_inclusive('\n') {
         if !line.trim_start().starts_with('#') {
@@ -107,15 +106,12 @@ pub fn key_setting_values(content: &str, name: &str) -> Vec<Range<usize>> {
                 }
                 let rest = &line[whole.end()..];
                 let start = whole.end() + (rest.len() - rest.trim_start_matches([' ', '\t']).len());
-                let end = line[start..]
-                    .find(char::is_whitespace)
-                    .map_or(line.len(), |i| start + i);
-                values.push(offset + start..offset + end);
+                starts.push(offset + start);
             }
         }
         offset += line.len();
     }
-    values
+    starts
 }
 
 /// Whether `name`, which ends in `key`, is bare `key` or a `_key` or
@@ -180,16 +176,16 @@ mod tests {
         }
     }
 
-    /// Each non-comment setting of the name, and only that name, gives its
-    /// value up to the next whitespace, quotes included.
+    /// Each non-comment setting of the name, and only that name, gives the
+    /// offset its value starts at; shown here as the rest of its line.
     #[test]
-    fn key_setting_values_find_each_setting_of_the_name() {
+    fn key_setting_value_starts_find_each_setting_of_the_name() {
         let cases: &[(&str, &str, &[&str])] = &[
-            ("options m key=abc debug=1\n", "key", &["abc"]),
+            ("options m key=abc debug=1\n", "key", &["abc debug=1"]),
             (
                 "kernel_cmdline+=\" rd.luks.key=abc \"\n",
                 "rd.luks.key",
-                &["abc"],
+                &["abc \""],
             ),
             (
                 "kernel_cmdline+=\"rd.luks.key=abc\"\n",
@@ -199,13 +195,13 @@ mod tests {
             ("# key for m\noptions m key=abc\n", "key", &["abc"]),
             ("options m hotkey=1 key = abc\n", "key", &["abc"]),
             ("options m key=\noptions n key=b\n", "key", &["", "b"]),
-            ("options m key=\"a b\"\n", "key", &["\"a"]),
+            ("options m key=\"a b\"\n", "key", &["\"a b\""]),
             ("options m KEY=abc\n", "key", &[]),
         ];
         for &(content, name, want) in cases {
-            let got: Vec<&str> = key_setting_values(content, name)
+            let got: Vec<&str> = key_setting_value_starts(content, name)
                 .into_iter()
-                .map(|r| &content[r])
+                .map(|start| content[start..].lines().next().unwrap_or(""))
                 .collect();
             assert_eq!(got, want, "{content:?}");
         }
