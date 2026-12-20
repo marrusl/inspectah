@@ -1571,6 +1571,86 @@ fn unowned_depmod_files_are_config_entries() {
     }
 }
 
+/// `UNOWNED_EXCLUDE_GLOBS` and `UNOWNED_EXCLUDE_EXACT` used to drop each
+/// of these paths. A read-only rpm check on clean RHEL 10.2 and 9.8 hosts
+/// (2026-12-19) found every distro file under them to be a regular
+/// package-owned file, which the lists never see, so an unowned file there
+/// is the admin's or a third-party package's. A sleep.conf.d drop-in is
+/// the one that changes behaviour: dropping it lets the image suspend
+/// where the host does not. Every unowned file here is a config entry;
+/// this is the guard against the entries coming back.
+#[test]
+fn unowned_admin_files_the_exclusion_lists_used_to_drop_are_config_entries() {
+    // (directory, file name, content)
+    let files: &[(&str, &str, &str)] = &[
+        (
+            "/etc/systemd/sleep.conf.d",
+            "90-nosuspend.conf",
+            "[Sleep]\nAllowSuspend=no\n",
+        ),
+        ("/etc/dnf/protected.d", "local.conf", "myapp\n"),
+        ("/etc/profile.d", "gnupg2.sh", "export GPG_TTY=$(tty)\n"),
+        (
+            "/etc/logrotate.d",
+            "kvm_stat",
+            "/var/log/kvm_stat.csv {\n}\n",
+        ),
+        (
+            "/etc/sysconfig/network-scripts",
+            "readme-ifcfg-rh.txt",
+            "Site notes: eth0 is the storage network.\n",
+        ),
+        (
+            "/etc/sysconfig/network-scripts",
+            "readme-site.txt",
+            "Site notes.\n",
+        ),
+    ];
+    let mut exec = MockExecutor::new()
+        .with_dir(
+            "/etc",
+            vec!["systemd", "dnf", "profile.d", "logrotate.d", "sysconfig"],
+        )
+        .with_dir("/etc/systemd", vec!["sleep.conf.d"])
+        .with_dir("/etc/dnf", vec!["protected.d"])
+        .with_dir("/etc/sysconfig", vec!["network-scripts"]);
+    let mut listings: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    for (dir, name, content) in files {
+        listings.entry(dir).or_default().push(name);
+        exec = exec.with_file(&format!("{dir}/{name}"), content);
+    }
+    for (dir, names) in listings {
+        exec = exec.with_dir(dir, names);
+    }
+
+    let source = pkg_source();
+    let rpm_state = RpmState::default();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        rpm_state: Some(&rpm_state),
+        baseline_data: &inspectah_core::test_support::test_base(),
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+
+    let output = ConfigInspector::new()
+        .inspect(&ctx, &NullProgress)
+        .expect("inspector should succeed");
+    let section = match &output.section {
+        SectionData::Config(s) => s,
+        other => panic!("expected SectionData::Config, got {:?}", other),
+    };
+    for (dir, name, _) in files {
+        let path = format!("{dir}/{name}");
+        assert!(
+            section.files.iter().any(|f| f.path == path),
+            "{path} is unowned, so the admin's own, and must be a config entry; got {:?}",
+            section.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// § 5.1's RPM-owned mask rule. RPM verifies a non-regular file through
 /// the readLink column only, so `rpm -Va` reports a package symlink an
 /// admin re-pointed to `/dev/null` as `....L....` and nothing else. Such a

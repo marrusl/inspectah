@@ -42,11 +42,26 @@ list. When removing an entry, leave a comment at the removal site and an
 inspector-level test that an unowned file matching the old pattern is a
 config entry, so the pattern is not re-added.
 
-## Entries kept on an unverified claim
+## Entries checked on real hosts
 
-`/etc/profile.d/gnupg2.*`, `/etc/logrotate.d/kvm_stat`,
-`/etc/dconf/db/distro.d/*` (and `locks/*`) and `/etc/dnf/protected.d/*`
-came in with a claim that RHEL 10 ships them unowned. No fixture shows
-it. `rpm -qf` on a RHEL 10 host would settle each one: an owned file
-there means the entry only ever drops admin files and should go the way
-of the depmod and blacklist globs.
+A read-only rpm check on clean RHEL 10.2 and RHEL 9.8 hosts
+(2026-12-19, both reverted to their clean snapshots afterwards) settled
+the entries that had come in on a claim that RHEL 10 ships them unowned:
+
+| Entry | What the hosts had | Result |
+|---|---|---|
+| `/etc/dnf/protected.d/*` | regular files owned by grub2, redhat-release, setup, shim, sudo, systemd, yum, dnf-data and selinux-policy-targeted on both; no `%ghost` | removed |
+| `/etc/profile.d/gnupg2.*` | regular gnupg2 files on RHEL 10; absent on RHEL 9 | removed |
+| `/etc/logrotate.d/kvm_stat` | a regular kernel-tools file (flags `cn`) on both | removed |
+| `/etc/sysconfig/network-scripts/readme-*` and the exact `readme-ifcfg-rh.txt` | `readme-ifcfg-rh.txt` only, on RHEL 9, a regular NetworkManager file | removed |
+| `/etc/dconf/db/distro.d/*` and `locks/*` | on RHEL 10, `20-authselect`, an unowned link to `/etc/authselect/dconf-db` that authselect writes | kept, authselect named beside it |
+
+`/etc/systemd/sleep.conf.d/*` was removed in the same change. It came in
+as noise seen on one live run, which names no generator, and what it
+dropped was an admin's `[Sleep]` drop-in such as `AllowSuspend=no`, so
+the image could suspend where the host did not. A file seen on a live
+host is not a reason either: find what wrote it.
+
+`unowned_admin_files_the_exclusion_lists_used_to_drop_are_config_entries`
+in `crates/collect/tests/config_test.rs` holds one unowned file for each
+removed entry.

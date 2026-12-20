@@ -81,7 +81,6 @@ pub(crate) const UNOWNED_EXCLUDE_EXACT: &[&str] = &[
     "/etc/sysconfig/kernel",
     "/etc/sysconfig/network",
     "/etc/sysconfig/selinux",
-    "/etc/sysconfig/network-scripts/readme-ifcfg-rh.txt",
     // Bootloader / kernel
     "/etc/kernel/cmdline",
     // systemd standard targets
@@ -145,11 +144,21 @@ pub(crate) const UNOWNED_EXCLUDE_GLOBS: &[&str] = &[
     // dropped depmod.d file changes which module wins a name collision,
     // so both patterns are gone. Do not add a pattern here for "the
     // distro files"; name the generator that writes unowned files there.
+    //
+    // Gone for the same reason, after a read-only rpm check on clean
+    // RHEL 10.2 and 9.8 hosts (2026-12-19): `/etc/dnf/protected.d/*`,
+    // `/etc/profile.d/gnupg2.*`, `/etc/logrotate.d/kvm_stat` and
+    // `/etc/sysconfig/network-scripts/readme-*` (with its exact twin in
+    // `UNOWNED_EXCLUDE_EXACT`) held only regular package-owned files on
+    // both, so the entries could drop nothing but an admin's file, and
+    // `/etc/systemd/sleep.conf.d/*`, which dropped an admin's
+    // `AllowSuspend=no` override and changed suspend behaviour in the
+    // image.
+    //
+    // authselect writes `20-authselect` here, an unowned link to
+    // `/etc/authselect/dconf-db` (RHEL 10.2, 2026-12-19).
     "/etc/dconf/db/distro.d/*",
     "/etc/dconf/db/distro.d/locks/*",
-    "/etc/dnf/protected.d/*",
-    "/etc/profile.d/gnupg2.*",
-    "/etc/logrotate.d/kvm_stat",
     "/etc/systemd/system/*.wants/*",
     "/etc/systemd/system/*.requires/*",
     // An `.upholds` link is a unit-state finding, never configuration: the
@@ -161,13 +170,11 @@ pub(crate) const UNOWNED_EXCLUDE_GLOBS: &[&str] = &[
     // NOTE: Drop-in overrides (*.service.d/*.conf, *.timer.d/*.conf,
     // *.socket.d/*.conf) are intentionally NOT excluded — they are
     // user-created config that is migration-relevant.
-    "/etc/systemd/sleep.conf.d/*",
     "/etc/lvm/archive/*",
     "/etc/lvm/backup/*",
     "/etc/firewalld/zones/*.xml.old",
     "/etc/firewalld/*.xml.old",
     "/etc/NetworkManager/system-connections/*.nmconnection.bak",
-    "/etc/sysconfig/network-scripts/readme-*",
     "/etc/pm/sleep.d/*",
 ];
 
