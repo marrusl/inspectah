@@ -128,6 +128,22 @@ describe("Repositories rows from the recorded scan", () => {
     // Nothing a row already lists.
     expect(within(unlisted).queryByText(/custom\.repo/)).toBeNull();
   });
+
+  // jsdom maps any ul to a list, so only the attribute shows that WebKit,
+  // which drops list semantics on a ul without markers, keeps it.
+  it("gives each owned-files list an explicit list role", () => {
+    renderBody(scanned);
+    expect(
+      screen.getByRole("list", { name: "Files and keys of repo custom" }),
+    ).toHaveAttribute("role", "list");
+  });
+
+  it("gives the unlisted files list an explicit list role", () => {
+    renderBody(scanned);
+    expect(
+      screen.getByRole("list", { name: "Files and keys no repo switch decides" }),
+    ).toHaveAttribute("role", "list");
+  });
 });
 
 describe("Repositories rows after excluding custom, a and baseos", () => {

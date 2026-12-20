@@ -131,8 +131,10 @@ function OwnsLine({
   const idPrefix = useId();
   if (repo.owns.length === 0) return null;
   return (
+    // role="list": see the Repositories list below for why.
     <ul
       className="inspectah-repo-bar__owns"
+      role="list"
       aria-label={`Files and keys of repo ${repo.section_id}`}
     >
       {repo.owns.map((destination, i) => {
@@ -446,7 +448,8 @@ export function RepoBar({
           <div className="inspectah-repo-bar__unlisted-title" id="repo-bar-unlisted-title">
             Files and keys no repo switch decides
           </div>
-          <ul aria-labelledby="repo-bar-unlisted-title">
+          {/* role="list": see the Repositories list above for why. */}
+          <ul role="list" aria-labelledby="repo-bar-unlisted-title">
             {unlisted.map((entry) => {
               const word = ownedStateWord(entry);
               return (
