@@ -20,6 +20,7 @@ use inspectah_core::util::{
 };
 
 use crate::archive::is_single_normal_component;
+use crate::redaction::patterns::SCHEME_SEPARATOR_RE;
 
 use super::comment::{LINE_TERMINATORS, escape_comment_text};
 use super::safety::shell_word;
@@ -845,7 +846,9 @@ const AUTHORITY_TERMINATORS: [char; 3] = ['/', '?', '#'];
 /// Replaces `://user:pass@host` with `://REDACTED@host` and
 /// `://token@host` with `://REDACTED@host`, for each `://` in `text`: one
 /// argument can hold several URLs (`https://u:a@h1/,https://v:b@h2/`),
-/// and scrubbing only the first shipped the rest.
+/// and scrubbing only the first shipped the rest. A JSON-escaped
+/// separator (`https:\/\/user@host`) counts as `://`
+/// ([`SCHEME_SEPARATOR_RE`]), and its escapes are kept.
 ///
 /// Also returns where each `REDACTED` was written, as byte ranges of the
 /// result, including one written over a user information that already
@@ -857,8 +860,8 @@ pub(crate) fn scrub_url_auth(text: &str) -> (String, Vec<Range<usize>>) {
     let mut written = Vec::new();
     let mut copied = 0;
     let mut search = 0;
-    while let Some(found) = text[search..].find("://") {
-        let authority_start = search + found + 3;
+    while let Some(found) = SCHEME_SEPARATOR_RE.find_at(text, search) {
+        let authority_start = found.end();
         let rest = &text[authority_start..];
         // RFC 3986: userinfo runs to the LAST `@` before the authority
         // ends. A password may legitimately contain an `@`, and real
@@ -1215,13 +1218,13 @@ fn url_spans(line: &str) -> Vec<std::ops::Range<usize>> {
     let mut start = 0usize;
     for (i, c) in line.char_indices() {
         if is_delimiter(c) {
-            if start < i && line[start..i].contains("://") {
+            if start < i && SCHEME_SEPARATOR_RE.is_match(&line[start..i]) {
                 spans.push(start..i);
             }
             start = i + c.len_utf8();
         }
     }
-    if start < line.len() && line[start..].contains("://") {
+    if start < line.len() && SCHEME_SEPARATOR_RE.is_match(&line[start..]) {
         spans.push(start..line.len());
     }
     spans

@@ -126,6 +126,21 @@ finding, so the payload merge reports one row per credential. Test a
 masker with two and three credentials on a line, the same one repeated,
 and mixed forms.
 
+**Find the scheme separator with `SCHEME_SEPARATOR`, never a literal
+`://`.** JSON may escape a slash, so `{"url":"https:\/\/abc123@host/r"}`
+is valid JSON for `https://abc123@host/r`, and every matcher that looked
+for `://` shipped its credential. The fragment and its compiled form
+`SCHEME_SEPARATOR_RE` (`crates/pipeline/src/redaction/patterns.rs`) read
+`://` with a backslash before either slash. The URL regexes in
+`engine.rs`, the PostgreSQL, MongoDB, Redis and JDBC patterns,
+`user_name_before_password`, the manifest marker count and
+`scrub_url_auth` and `url_spans` in `language_packages.rs` all key on it,
+and a new URL credential matcher must too. Only the credential changes;
+the escapes stay. Decoding the string is format-aware redaction, design
+only (Mark Russell, 2026-11-21). Core's repo-URL and compose scrubbers
+keep `://`: dnf reads `\/` as two characters, and a compose file takes the
+engine's URL pass before its own.
+
 **A URL's userinfo runs to the last `@` of the authority.** A password
 may hold an `@` (`deploy:p@s3cret@host`), and a masker that stops at the
 first `@` ships the tail; no generic pattern covers an https password,

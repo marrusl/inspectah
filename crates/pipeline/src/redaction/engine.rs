@@ -17,8 +17,8 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use crate::redaction::patterns::{
-    GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SECRET_GROUP, SecretPattern, is_credential_name,
-    scan_shadow, value_runs_to_line_end,
+    GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
+    SECRET_GROUP, SecretPattern, is_credential_name, scan_shadow, value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
@@ -35,9 +35,16 @@ const REDACTION_ALLOWLIST: &[&str] = &["etc/pam.d/"];
 /// What `render::language_packages::scrub_url_auth` leaves in place of an
 /// authority-embedded credential. Used to tell a real scrub apart from the
 /// incidental reformatting the manifest scrubbers also do. Built from
-/// core's placeholder so the two cannot drift apart.
-static URL_AUTH_REDACTED_MARKER: LazyLock<String> =
-    LazyLock::new(|| format!("://{URL_USERINFO_PLACEHOLDER}@"));
+/// core's placeholder so the two cannot drift apart. The separator is
+/// any spelling [`SCHEME_SEPARATOR`] reads, so a JSON-escaped registry URL
+/// the scrubber masked is counted too.
+static URL_AUTH_REDACTED_MARKER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        "{SCHEME_SEPARATOR}{}@",
+        regex::escape(URL_USERINFO_PLACEHOLDER)
+    ))
+    .expect("URL auth redacted marker regex")
+});
 
 /// What `inspectah_core::redaction::scrub_compose_secrets` leaves in place
 /// of a secret value. Same job as `URL_AUTH_REDACTED_MARKER`: that scrubber
@@ -163,8 +170,12 @@ fn is_allowlisted_path(path: &str) -> bool {
 /// or `#` (`https://u?name:pw@host`): such a URL is malformed, but its
 /// password is still a password, and excluding those characters from the
 /// user name once left it unmasked.
-static PROXY_CRED_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(://[^:/@\s]*:)([^/?#\s]+|[^@\s]+)(@)").expect("proxy regex"));
+static PROXY_CRED_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"({SCHEME_SEPARATOR}[^:/@\s]*:)([^/?#\s]+|[^@\s]+)(@)"
+    ))
+    .expect("proxy regex")
+});
 
 /// Compiled regex for bare `proxy_password=VALUE` lines in DNF/Yum configs.
 /// Spacing around `=` is `[ \t]*`, not `\s*`, so an empty value never takes
@@ -230,7 +241,7 @@ const NETWORK_PATH_CONTEXT: &str = r#"(^|=[ \t]*|:[ \t]+|["'])"#;
 /// bracket or whitespace, is never taken for userinfo.
 static URL_USER_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(://)([^:{USER_NAME_STOP}]+(?:@[^{USER_NAME_STOP}]*)*)(@)"
+        r"({SCHEME_SEPARATOR})([^:{USER_NAME_STOP}]+(?:@[^{USER_NAME_STOP}]*)*)(@)"
     ))
     .expect("URL user name regex")
 });
@@ -266,14 +277,18 @@ static NETWORK_PATH_USER_INFO_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// last `@`, or to the line's first, so a host name before a port
 /// (`://host:8081/`) with no `@` after it is not taken for a user name.
 static URL_USER_NAME_WITH_PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(://)([^:/@\s]+)(:(?:[^/?#\s]*|[^@\s]*)@)")
-        .expect("URL user name with password regex")
+    Regex::new(&format!(
+        r"({SCHEME_SEPARATOR})([^:/@\s]+)(:(?:[^/?#\s]*|[^@\s]*)@)"
+    ))
+    .expect("URL user name with password regex")
 });
 
 /// A value that is one URL and nothing else: a scheme, `://` and no
 /// whitespace.
-static URL_VALUE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.\-]*://\S*$").expect("URL value regex"));
+static URL_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^[A-Za-z][A-Za-z0-9+.\-]*{SCHEME_SEPARATOR}\S*$"))
+        .expect("URL value regex")
+});
 
 /// Options controlling redaction sensitivity.
 #[derive(Debug, Clone)]
@@ -1832,7 +1847,7 @@ fn url_user_name_edits(line: &str, source_path: &str, content_start: bool) -> Ve
     // A password the URL patterns read with a space or tab in it
     // (`postgres://abc123:two words@db`), which the regexes above stop
     // short of: its user name is masked all the same.
-    if line.contains("://") {
+    if SCHEME_SEPARATOR_RE.is_match(line) {
         for pat in PATTERNS.iter().filter(|p| is_url_password_pattern(p)) {
             for caps in pat.regex.captures_iter(line) {
                 let (Some(whole), Some(secret)) = (caps.get(0), caps.name(SECRET_GROUP)) else {
@@ -1892,7 +1907,11 @@ fn user_name_before_password(line: &str, from: usize, password: usize) -> Option
     if line.as_bytes().get(colon) != Some(&b':') {
         return None;
     }
-    let start = from + line.get(from..colon)?.rfind("://")? + "://".len();
+    let start = from
+        + SCHEME_SEPARATOR_RE
+            .find_iter(line.get(from..colon)?)
+            .last()?
+            .end();
     let name = &line[start..colon];
     let is_name = !name.is_empty()
         && !name.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#'));
@@ -3473,11 +3492,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // exactly "scrub_url_auth fired at least once." It is
                 // not on its own a guarantee the manifest is clean; the
                 // unlocatable report below is what covers the rest.
-                if outcome
-                    .content
-                    .matches(URL_AUTH_REDACTED_MARKER.as_str())
-                    .count()
-                    > content.matches(URL_AUTH_REDACTED_MARKER.as_str()).count()
+                if URL_AUTH_REDACTED_MARKER.find_iter(&outcome.content).count()
+                    > URL_AUTH_REDACTED_MARKER.find_iter(content).count()
                 {
                     all_findings.push(RedactionFinding {
                         path: manifest_path.clone(),
@@ -10095,5 +10111,79 @@ PORT=8080
         let found = dracut_credential_matches(&many);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].1.secret(&many), "Canary7k");
+    }
+
+    /// A JSON-escaped scheme separator (`https:\/\/`) spells the same URL
+    /// as `https://`, in a config file and in a `package.json` registry
+    /// value alike: its user name and password are masked as the plain
+    /// form's are, every URL on the line, and the escapes stay as written.
+    /// The plain form is in the table to show it reads the same.
+    #[test]
+    fn test_json_escaped_urls_mask_their_credentials() {
+        let config_cases: &[(&str, &str)] = &[
+            (
+                r#"{"url":"https:\/\/abc123@host\/r"}"#,
+                r#"{"url":"https:\/\/[REDACTED]@host\/r"}"#,
+            ),
+            (
+                r#"{"url":"https://abc123@host/r"}"#,
+                r#"{"url":"https://[REDACTED]@host/r"}"#,
+            ),
+            (
+                r#"{"url":"https:\/\/deploy:s3cret@host\/r"}"#,
+                r#"{"url":"https:\/\/[REDACTED]:[REDACTED]@host\/r"}"#,
+            ),
+            (
+                r#"{"a":"https:\/\/u1:pw1@h1","b":"https:\/\/tok2@h2"}"#,
+                r#"{"a":"https:\/\/[REDACTED]:[REDACTED]@h1","b":"https:\/\/[REDACTED]@h2"}"#,
+            ),
+            (
+                r#"{"url":"https:/\/abc123@host"}"#,
+                r#"{"url":"https:/\/[REDACTED]@host"}"#,
+            ),
+            (
+                r#"{"db":"postgres:\/\/app:two words@db\/app"}"#,
+                r#"{"db":"postgres:\/\/[REDACTED]:REDACTED_POSTGRESPASSWORD_1@db\/app"}"#,
+            ),
+        ];
+        for &(input, want) in config_cases {
+            let mut snap = config_snapshot("/etc/app/config.json", &format!("{input}\n"));
+            redact(&mut snap, &RedactOptions::default());
+            let out = &snap.config.as_ref().unwrap().files[0].content;
+            assert_eq!(out, &format!("{want}\n"), "{input}");
+        }
+
+        let manifest_cases: &[(&str, &str)] = &[
+            (
+                "{\n  \"registry\": \"https:\\/\\/abc123@npm.example\\/r\"\n}\n",
+                "{\n  \"registry\": \"https:\\/\\/REDACTED@npm.example\\/r\"\n}\n",
+            ),
+            (
+                "{\n  \"registry\": \"https://abc123@npm.example/r\"\n}\n",
+                "{\n  \"registry\": \"https://REDACTED@npm.example/r\"\n}\n",
+            ),
+        ];
+        for &(input, want) in manifest_cases {
+            let mut manifest_files = HashMap::new();
+            manifest_files.insert("package.json".to_string(), input.to_string());
+            let mut snap = InspectionSnapshot::new();
+            snap.non_rpm_software = Some(NonRpmSoftwareSection {
+                items: vec![NonRpmItem {
+                    path: "/srv/web".into(),
+                    manifest_files,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            redact(&mut snap, &RedactOptions::default());
+            let item = &snap.non_rpm_software.as_ref().unwrap().items[0];
+            assert_eq!(item.manifest_files["package.json"], want, "{input}");
+            let manifest_findings = snap
+                .redactions
+                .iter()
+                .filter(|f| f.source == "manifest_auth")
+                .count();
+            assert_eq!(manifest_findings, 1, "{input}: {:#?}", snap.redactions);
+        }
     }
 }
