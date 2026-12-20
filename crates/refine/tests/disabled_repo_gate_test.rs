@@ -537,3 +537,80 @@ fn the_trust_gate_reads_the_config_defaults_refine_settles() {
         );
     }
 }
+
+/// Whether the view lists `openh264` with its repo-less annotation, which
+/// is what gives the row its upload button in the UI.
+fn openh264_row_offers_upload(session: &RefineSession) -> bool {
+    session
+        .view()
+        .packages
+        .iter()
+        .find(|p| p.entry.name == "openh264")
+        .is_some_and(|p| !p.entry.repoless_annotation.is_empty())
+}
+
+/// A repo-less package from a repo the host disables, which the export
+/// cannot install from that repo, gets a row as an `@commandline` package
+/// does, leaf or not: the upload route accepts an RPM for it, and without
+/// a row the operator has no button to send one from, nor a way to see or
+/// include it. The row stays once an upload is staged, so the upload can
+/// be removed. The repo's count no longer reports it as not listed.
+#[test]
+fn a_repoless_disabled_repo_package_has_a_row_that_takes_an_upload() {
+    let cases = [
+        ("repo file absent", snapshot(REPO_ID, None)),
+        (
+            "repo file excluded",
+            snapshot(REPO_ID, Some((DISABLED_WITH_SOURCE, false))),
+        ),
+        (
+            "disabled section with no source",
+            snapshot(REPO_ID, Some((DISABLED_NO_SOURCE, true))),
+        ),
+    ];
+    let repo = inspectah_core::types::repo::RepoId::new(REPO_ID);
+    for (name, snap) in cases {
+        for leaf in [None, Some(true), Some(false)] {
+            let mut snap = snap.clone();
+            if let Some(is_leaf) = leaf {
+                snap.rpm.as_mut().expect("rpm section").leaf_packages = Some(if is_leaf {
+                    vec!["openh264.x86_64".into()]
+                } else {
+                    vec![]
+                });
+            }
+            let case = format!("{name}, leaf {leaf:?}");
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let mut session = RefineSession::new(scanned(snap));
+            session.set_upload_dir(tmp.path().join("uploads"));
+            session.ensure_upload_dir().expect("upload dir");
+
+            assert!(!openh264_included(&session), "{case}: behind the gate");
+            assert!(openh264_row_offers_upload(&session), "{case}: no row");
+            assert_eq!(session.repo_effective(&repo).unlisted, 0, "{case}");
+
+            let filename = "openh264-2.4.1-1.el9.x86_64.rpm";
+            let matched = session
+                .match_uploaded_rpm(filename)
+                .unwrap_or_else(|| panic!("{case}: the upload route takes it"));
+            let dest = session.upload_dir_canon().expect("canon").join(filename);
+            std::fs::write(&dest, b"rpm").expect("stage");
+            session.set_uploaded(&matched.canonical, dest, None);
+            assert!(
+                openh264_row_offers_upload(&session),
+                "{case}: the row went away once uploaded"
+            );
+        }
+    }
+}
+
+/// The row is for packages that take an upload. A dependency the export
+/// installs from its shipped disabled repo is not one, and stays out of
+/// the list like any other dependency nothing included pulls in.
+#[test]
+fn a_disabled_repo_dependency_installed_from_its_repo_stays_unlisted() {
+    let mut snap = snapshot(REPO_ID, Some((DISABLED_WITH_SOURCE, true)));
+    snap.rpm.as_mut().expect("rpm section").leaf_packages = Some(vec![]);
+    let session = RefineSession::new(scanned(snap));
+    assert!(!openh264_row_offers_upload(&session));
+}

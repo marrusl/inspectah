@@ -4781,6 +4781,39 @@ impl RefineSession {
         // should remain visible but unchecked. The merge layer tags them with
         // aggregate prevalence data, so we can distinguish them from normalized deps.
         let is_aggregate = matches!(self.refine_mode, RefineMode::Aggregate(_));
+        // A repo-less package whose RPM the build needs from the operator,
+        // or already has from them, keeps its row through both filters
+        // below, whatever its default and leaf status: the row carries the
+        // upload button, and without one an upload the server accepts has
+        // nowhere to be sent from. `@commandline` packages are listed
+        // anyway, as Investigate; this covers the ones the classifier
+        // files by their repo name, a repo the host keeps disabled whose
+        // `.repo` file the export cannot install from. Only a repo-less
+        // package can take either route, and building the routes parses
+        // every repo file, so a host with none skips it.
+        let takes_upload: HashSet<String> = projected
+            .rpm
+            .as_ref()
+            .filter(|rpm| {
+                rpm.packages_added
+                    .iter()
+                    .any(|pkg| !pkg.repoless_annotation.is_empty())
+            })
+            .map(|rpm| {
+                let repos = InstallRepos::of(&projected, &verified);
+                rpm.packages_added
+                    .iter()
+                    .filter(|pkg| {
+                        !pkg.repoless_annotation.is_empty()
+                            && matches!(
+                                route_for(rpm, &repos, pkg),
+                                PackageRoute::Repoless | PackageRoute::Upload(_)
+                            )
+                    })
+                    .map(|pkg| canonical_package_id(&pkg.name, &pkg.arch))
+                    .collect()
+            })
+            .unwrap_or_default();
         let hidden_deps: HashSet<(&str, &str)> = self
             .original
             .rpm
@@ -4870,6 +4903,7 @@ impl RefineSession {
                 if !p.entry.disposition.is_included()
                     && hidden_deps.contains(&(p.entry.name.as_str(), p.entry.arch.as_str()))
                     && p.triage.bucket() != TriageBucket::Investigate
+                    && !takes_upload.contains(&canonical_package_id(&p.entry.name, &p.entry.arch))
                 {
                     return false;
                 }
@@ -4944,6 +4978,7 @@ impl RefineSession {
 
                         leaf_set.contains(package_id.as_str())
                             || unit_owners.contains(&package_id)
+                            || takes_upload.contains(&package_id)
                             || pkg.triage.bucket() == TriageBucket::Investigate
                             || pkg.entry.disposition.is_included() != original_include
                             || ungrouped_member_names.contains(pkg.entry.name.as_str())
