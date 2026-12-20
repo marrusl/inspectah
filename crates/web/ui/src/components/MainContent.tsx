@@ -37,6 +37,7 @@ import { usePendingGuard } from "../hooks/usePendingGuard";
 import { useItemFailures } from "../hooks/useItemFailures";
 import { useKernelArgumentControls } from "../hooks/useKernelArgumentControls";
 import { DecisionList } from "./DecisionList";
+import { configSearchText } from "./configSearchText";
 import type { DecisionItemKind } from "./DecisionItem";
 import { ContextList } from "./ContextList";
 import { VersionChangesTable } from "./VersionChangesTable";
@@ -494,10 +495,7 @@ export function MainContent({
     const q = filterText.toLowerCase();
     return configItems.filter((item) => {
       if (item.type !== "config") return false;
-      const e = item.data.entry;
-      const text =
-        `${e.path} ${e.kind} ${e.category} ${e.package ?? ""}`.toLowerCase();
-      return text.includes(q);
+      return configSearchText(item.data).includes(q);
     });
   }, [configItems, filterText]);
 

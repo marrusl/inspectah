@@ -1,6 +1,7 @@
 import { recordedConfig, recordedBaselineSummary } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MainContent } from "../MainContent";
 import type {
   Disposition,
@@ -142,5 +143,38 @@ describe("config advisories in the refine web UI", () => {
       />,
     );
     expect(screen.getByTestId("config-all-excluded")).toBeInTheDocument();
+  });
+
+  it("matches the section search against the advisory text a row shows", async () => {
+    const user = userEvent.setup();
+    const carry = {
+      ...makeConfig("/etc/link.conf", { kind: "decided", include: true, edited: false }),
+      advisories: [{ key: "cross_tree_symlink" }],
+    };
+    render(
+      <MainContent
+        {...props}
+        sectionSearchOpen={true}
+        viewData={view([makeConfig(ADVISORY_PATH, ADVISORY), makeConfig(PLAIN_PATH, { kind: "decided", include: true, edited: false }), carry])}
+      />,
+    );
+    const input = screen.getByLabelText("Filter section items");
+
+    // The informational advisory's label.
+    await user.type(input, "modernization");
+    expect(screen.getByTestId(`decision-item-configs:${ADVISORY_PATH}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`decision-item-configs:${PLAIN_PATH}`)).toBeNull();
+    expect(screen.queryByTestId("decision-item-configs:/etc/link.conf")).toBeNull();
+
+    // A carry advisory's catalog label, then a fragment of its sentence.
+    await user.clear(input);
+    await user.type(input, "cross-tree");
+    expect(screen.getByTestId("decision-item-configs:/etc/link.conf")).toBeInTheDocument();
+    expect(screen.queryByTestId(`decision-item-configs:${ADVISORY_PATH}`)).toBeNull();
+
+    await user.clear(input);
+    await user.type(input, "points into another tree");
+    expect(screen.getByTestId("decision-item-configs:/etc/link.conf")).toBeInTheDocument();
+    expect(screen.queryByTestId(`decision-item-configs:${PLAIN_PATH}`)).toBeNull();
   });
 });

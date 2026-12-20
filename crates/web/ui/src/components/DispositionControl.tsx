@@ -32,8 +32,9 @@ import type {
   ItemId,
   OverrideLevel,
 } from "../api/types";
-import { advisoryOf, isIncluded } from "../api/disposition";
+import { isIncluded } from "../api/disposition";
 import { catalogLabel, catalogSentence, isCatalogKey } from "../catalog/catalog";
+import { advisoryEntries } from "./advisoryEntries";
 import {
   usePrevalenceDisplay,
   type PrevalenceDisplayMode,
@@ -176,27 +177,6 @@ function reasonOf(disposition: Disposition): DispositionReason | null {
     case "informational":
       return null;
   }
-}
-
-/** One entry of the advisory list: its key, its label and its text. */
-interface AdvisoryEntry {
-  key: string;
-  text: string;
-}
-
-/**
- * The advisory list: an informational row's stored advisory, with its
- * stored rationale, then the carry advisories, each with its sentence.
- */
-function advisoryEntries(
-  disposition: Disposition,
-  advisories: readonly CarryAdvisory[],
-): AdvisoryEntry[] {
-  const report = advisoryOf(disposition);
-  return [
-    ...(report === null ? [] : [{ key: report.advisory_type, text: report.rationale }]),
-    ...advisories.map((a) => ({ key: a.key, text: catalogSentence(a) })),
-  ];
 }
 
 /** True when the control draws notes: a reason or an advisory. */

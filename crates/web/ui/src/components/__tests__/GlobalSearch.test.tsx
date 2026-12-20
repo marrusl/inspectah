@@ -416,3 +416,22 @@ describe("GlobalSearch units scoping by mode (§ 6.12, § 6.15)", () => {
     expect(onNavigate).toHaveBeenCalledWith("units", JSON.stringify(["unit_state", "chronyd.service"]));
   });
 });
+
+describe("GlobalSearch config advisories", () => {
+  it("finds a config row by the advisory text it shows", async () => {
+    const plain = makeConfigItem("/etc/plain.conf");
+    const linked = makeConfigItem("/etc/linked.conf");
+    if (linked.type !== "config") throw new Error("expected a config item");
+    linked.data = { ...linked.data, advisories: [{ key: "cross_tree_symlink" }] };
+    renderGlobalSearch({ packageItems: [], configItems: [plain, linked], contextSections: [] });
+
+    const input = screen.getByLabelText("Search all sections");
+    await userEvent.type(input, "cross-tree");
+
+    const results = screen.getByTestId("global-search-results");
+    const options = within(results).getAllByRole("option");
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent("/etc/linked.conf");
+  });
+});
+

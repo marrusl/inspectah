@@ -24,6 +24,7 @@ import type {
   UserDecision,
 } from "../api/types";
 import { unitSearchEntries } from "./unitOutcome";
+import { configSearchText } from "./configSearchText";
 import { sectionName, subsectionName } from "../catalog/sectionText";
 import {
   machineStateItemId,
@@ -141,11 +142,7 @@ function itemSearchText(item: DecisionItemKind): string {
       .join(" ");
     return `${e.name} ${e.arch} ${e.version} ${e.source_repo} ${reasons}`.toLowerCase();
   }
-  const e = item.data.entry;
-  const reasons = (item.data.attention ?? [])
-    .map((a) => a.detail ?? "")
-    .join(" ");
-  return `${e.path} ${e.kind} ${e.category} ${e.package ?? ""} ${reasons}`.toLowerCase();
+  return configSearchText(item.data);
 }
 
 /**
