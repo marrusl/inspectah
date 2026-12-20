@@ -279,15 +279,29 @@ code is unchanged.
 
   The same message form carries the reason for a file that does not start
   with an RPM lead, one cut off inside its header, or one with a malformed
-  header. It also covers header fields outside what rpm allows: a name,
-  version, release or architecture that is empty, has a character rpm does
-  not allow, or is longer than its limit (256 bytes for name, version and
-  release, 64 for architecture). The reasons read, for example, `its
-  header's name has a character rpm does not allow` and `its header's
-  version is longer than 256 bytes`. Name characters are letters, digits
-  and `._+-`; version and release characters are letters, digits and
-  `._+~^`; none may contain `..`; architecture is letters, digits and `_`.
-  A `%`, `{` or `}` is refused as well.
+  header. It also covers header fields that fail inspectah's own checks: a
+  name, version, release or architecture that is empty, has a character
+  the check does not allow, or is longer than its limit. The reasons read,
+  for example, `its header's name has a character rpm does not allow` and
+  `its header's version is longer than 256 bytes`. These are inspectah's
+  checks, not proof that the RPM is malformed, and the limits are not
+  rpm's:
+
+  - The length limits are inspectah's. rpm sets no length limit on these
+    fields; inspectah caps name, version and release at 256 bytes and
+    architecture at 64 so that every message that echoes a header stays
+    short.
+  - The character rules are ASCII only. A name is letters, digits and
+    `._+-`, and its first character must be a letter, digit or `_`.
+    Version and release are letters, digits and `._+~^`. None may
+    contain `..`. rpmbuild applies this character rule too, so a header
+    that fails it is unusual.
+  - Refusing `%`, `{` and `}` is inspectah's policy. rpmbuild accepts
+    them in a name, version or release with only a warning that they may
+    be an unexpanded macro; inspectah refuses them because a field that
+    carries one is almost surely a packaging mistake.
+  - The architecture rule, letters, digits and `_`, is inspectah's too.
+    rpmbuild does not check the architecture field at all.
 
   A file whose header names a different package from the one its filename
   names. The message names the file, the package the filename names, and
@@ -301,9 +315,11 @@ code is unchanged.
   filename names the arch-specific package, such as
   `units-2.21-4.el9.aarch64.rpm` carrying a noarch `units` build: the
   message ends `but the file is units-2.21-4.el9.noarch; nothing was
-  staged`. These two example messages are the source's message format filled
-  in with this page's example packages; the tests assert their wording, not
-  these strings.
+  staged`. These example messages, and the source RPM message above, are
+  the source's message formats filled in with this page's example
+  packages. The tests cover the outcomes (the status code, that nothing is
+  staged, that the header's identity appears in the error) and selected
+  fragments of the wording, not these full strings.
 
 - **A header that names no package that takes an upload: accepted, not
   refused.** The server answers 200 with `"status":"unmatched"`, keeps the
