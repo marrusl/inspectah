@@ -78,16 +78,27 @@ bytes, a STRING of count 1, numeric data that fits, `count` strings each
 NUL-terminated inside the store, and data starting no earlier than the
 previous entry's ends. The first entry is exempt from that ordering when
 it is the `HEADERIMMUTABLE` region entry (tag 63), whose data is the
-region trailer at the store's end, as rpm exempts it. rpm's alignment
-check, its million-item array cap, its tag-number floor and its region
-trailer checks are not mirrored: none changes what the reader decodes or
-how much it scans.
+region trailer at the store's end, as rpm exempts it.
+
+The region entry must be BIN with count 16 and its 16-byte trailer must
+lie inside the store (`BadRegion`, or `OutOfBounds` for tag 63), and no
+ordinary entry's data may intersect the trailer (`RegionTrailer`), as
+rpm's `hdrblobVerifyRegion` and `hdrblobVerifyInfo` require. The
+intersection check is not optional: without it a string whose own NUL is
+gone ends at the first zero byte of the trailer, and the reader returns
+an identity from a header rpm refuses
+(`strings_cannot_terminate_in_the_region_trailer`). The trailer's
+contents (its tag, type, count and negative offset) are not checked, and
+neither are rpm's alignment check, its million-item array cap or its
+tag-number floor: none changes what the reader decodes or how much it
+scans.
 
 The ordering rule is also what bounds the work. Strings are measured by
 scanning for NULs, and the start is checked against the previous entry's
-end before any scan, so successful scans cover disjoint ranges and a
-failed one ends the read. With the exempt region entry, no store byte is
-scanned more than three times.
+end before any scan, so successful scans cover disjoint ranges, and a
+failed scan, or one whose entry reaches the trailer, ends the read. The
+region entry is BIN and never scanned, so no store byte is scanned more
+than twice.
 
 Its limits, all checked before anything is read or allocated:
 

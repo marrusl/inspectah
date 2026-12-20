@@ -209,6 +209,10 @@ pub enum RpmHeaderError {
     BadCount { tag: i32, count: u32 },
     #[error("its header entry for tag {tag} overlaps the entry before it")]
     Overlap { tag: i32 },
+    #[error("its header's region entry is not stored the way rpm stores it")]
+    BadRegion,
+    #[error("its header entry for tag {tag} overlaps the region trailer")]
+    RegionTrailer { tag: i32 },
     #[error("its header entry for tag {tag} has a string with no terminator inside the header")]
     Unterminated { tag: i32 },
     #[error("its header carries the {0} twice")]
@@ -386,6 +390,11 @@ fn read_bounded<R: Read>(r: &mut R, len: u64) -> Result<Vec<u8>, RpmHeaderError>
 /// the first entry its data is the region trailer at the end of the store,
 /// so rpm's `hdrblobVerifyInfo` leaves it out of the ordering check.
 const TAG_HEADERIMMUTABLE: i32 = 63;
+/// The region entry's type and count as rpm requires them
+/// (`hdrblobVerifyRegion` in rpm's `lib/header.c`): its data is one
+/// 16-byte trailer, the length of an index entry.
+const REGION_TAG_TYPE: u32 = TYPE_BIN;
+const REGION_TRAILER_LEN: usize = INDEX_ENTRY_LEN as usize;
 
 /// One index entry, held to the store: `data` is exactly its bytes, the
 /// NULs of its strings included.
@@ -394,7 +403,8 @@ struct Entry<'a> {
     kind: u32,
     count: u32,
     data: &'a [u8],
-    /// Where its data ends in the store.
+    /// Where its data starts and ends in the store.
+    start: usize,
     end: usize,
 }
 
@@ -403,32 +413,49 @@ struct Entry<'a> {
 /// Every entry is checked as rpm's `hdrblobVerifyInfo` checks it, not
 /// only the tags read here: a known type, a count of at least 1 and no
 /// more than the store's bytes, a STRING of count 1, its data inside the
-/// store, strings terminated inside it, and its data starting no earlier
-/// than the previous entry's ends.
+/// store, strings terminated inside it, its data starting no earlier
+/// than the previous entry's ends, and, when the header opens with the
+/// region entry, its data clear of the region trailer. The region entry
+/// itself is held only to what places the trailer: rpm's type and count,
+/// and 16 bytes inside the store.
 ///
-/// That last rule is also what bounds the work. A string is found by
+/// The ordering rule is also what bounds the work. A string is found by
 /// scanning for its NULs, and each scan starts at or after the end of the
-/// one before, so successful scans visit disjoint ranges; a failed scan
-/// ends the read. With the region entry, which is exempt, each store byte
-/// is scanned at most three times.
+/// one before, so successful scans visit disjoint ranges; a failed scan,
+/// or one whose entry reaches the trailer, ends the read. The region
+/// entry is binary and never scanned, so each store byte is scanned at
+/// most twice.
 fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
     let mut found: [Option<Entry<'_>>; Tag::ALL.len()] = [None; Tag::ALL.len()];
     let mut next_free = 0usize;
     let (rows, _) = index.as_chunks::<{ INDEX_ENTRY_LEN as usize }>();
-    for (i, raw) in rows.iter().enumerate() {
+    let trailer = match rows.first() {
+        Some(raw) if be_u32(raw, 0) as i32 == TAG_HEADERIMMUTABLE => {
+            Some(region_trailer(raw, store)?)
+        }
+        _ => None,
+    };
+    let ordinary = &rows[usize::from(trailer.is_some())..];
+    for raw in ordinary {
         let tag = be_u32(raw, 0) as i32;
-        let is_region = i == 0 && tag == TAG_HEADERIMMUTABLE;
         let entry = checked_entry(
             tag,
             be_u32(raw, 4),
             be_u32(raw, 8) as i32,
             be_u32(raw, 12),
             store,
-            if is_region { 0 } else { next_free },
+            next_free,
         )?;
-        if !is_region {
-            next_free = entry.end;
+        // rpm refuses any entry whose data reaches into the trailer
+        // (`hdrblobVerifyInfo`); without this a string could end at a
+        // zero byte of the trailer.
+        if let Some(trailer) = &trailer
+            && entry.start < trailer.end
+            && trailer.start < entry.end
+        {
+            return Err(RpmHeaderError::RegionTrailer { tag });
         }
+        next_free = entry.end;
         if let Some(known) = Tag::from_number(tag) {
             let slot = &mut found[known.slot()];
             if slot.is_some() {
@@ -483,6 +510,25 @@ fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
     })
 }
 
+/// Where the region entry's trailer lies in the store, once the entry has
+/// rpm's type and count and the trailer fits inside the store. Nothing in
+/// the trailer is read.
+fn region_trailer(raw: &[u8], store: &[u8]) -> Result<std::ops::Range<usize>, RpmHeaderError> {
+    let (kind, offset, count) = (be_u32(raw, 4), be_u32(raw, 8) as i32, be_u32(raw, 12));
+    if kind != REGION_TAG_TYPE || count as usize != REGION_TRAILER_LEN {
+        return Err(RpmHeaderError::BadRegion);
+    }
+    let out_of_bounds = RpmHeaderError::OutOfBounds {
+        tag: TAG_HEADERIMMUTABLE,
+    };
+    let start = usize::try_from(offset).map_err(|_| out_of_bounds)?;
+    let end = start
+        .checked_add(REGION_TRAILER_LEN)
+        .filter(|end| *end <= store.len())
+        .ok_or(out_of_bounds)?;
+    Ok(start..end)
+}
+
 /// An index entry whose data lies inside the store and starts no earlier
 /// than `min_start`, with rpm's rules on type and count. The order of the
 /// checks matters: the start is held to `min_start` before any string is
@@ -528,6 +574,7 @@ fn checked_entry(
         kind,
         count,
         data: &rest[..len],
+        start,
         end: start + len,
     })
 }
@@ -1055,6 +1102,70 @@ mod tests {
         let at = field_of(&bytes, UNUSED_TAG, 3);
         put_u32(&mut bytes, at, 2);
         assert_eq!(read(&bytes), Err(RpmHeaderError::Overlap { tag: NEXT_TAG }));
+    }
+
+    #[test]
+    fn strings_cannot_terminate_in_the_region_trailer() {
+        for value in [
+            TestValue::Str("tail".into()),
+            TestValue::StrArray(vec!["tail".into()]),
+        ] {
+            let mut bytes = package().entry(UNUSED_TAG, value).bytes();
+            assert!(read(&bytes).is_ok());
+
+            let main = main_header_at(&bytes);
+            let data = main
+                + HEADER_INTRO_LEN as usize
+                + get_u32(&bytes, main + 8) as usize * INDEX_ENTRY_LEN as usize;
+            let trailer = get_u32(&bytes, field_of(&bytes, TAG_HEADERIMMUTABLE, 2)) as usize;
+            bytes[data + trailer - 1] = b'x';
+
+            assert!(read(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn the_region_entry_places_its_trailer_as_rpm_requires() {
+        let region = |field: usize, value: u32| {
+            let mut bytes = package().bytes();
+            let at = field_of(&bytes, TAG_HEADERIMMUTABLE, field);
+            put_u32(&mut bytes, at, value);
+            bytes
+        };
+        let store = store_len(&package().bytes());
+        let region_out = RpmHeaderError::OutOfBounds {
+            tag: TAG_HEADERIMMUTABLE,
+        };
+        let cases = [
+            (
+                "a type other than binary",
+                region(1, TYPE_INT32),
+                RpmHeaderError::BadRegion,
+            ),
+            (
+                "a count other than 16",
+                region(3, 15),
+                RpmHeaderError::BadRegion,
+            ),
+            (
+                "a trailer running past the store",
+                region(2, store - 15),
+                region_out,
+            ),
+            ("a negative offset", region(2, (-16i32) as u32), region_out),
+            // The trailer moved back one byte takes in SOURCERPM's NUL,
+            // the last byte before it.
+            (
+                "a trailer over an entry's data",
+                region(2, store - 17),
+                RpmHeaderError::RegionTrailer {
+                    tag: Tag::SourceRpm.number(),
+                },
+            ),
+        ];
+        for (label, bytes, want) in cases {
+            assert_eq!(read(&bytes), Err(want), "{label}");
+        }
     }
 
     #[test]
