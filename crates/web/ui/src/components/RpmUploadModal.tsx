@@ -17,6 +17,11 @@ import {
   ExclamationCircleIcon,
 } from "@patternfly/react-icons";
 import type { UploadMatchResult } from "../hooks/useRpmUpload";
+import {
+  hasRpmSuffix,
+  namesPackage,
+  parseRpmFilename,
+} from "../utils/rpmFilename";
 
 export interface RpmUploadModalProps {
   isOpen: boolean;
@@ -29,60 +34,6 @@ export interface RpmUploadModalProps {
   onClose: () => void;
   /** Ref to the trigger element for focus return on close. */
   triggerRef: React.RefObject<HTMLElement | null>;
-}
-
-/**
- * Architectures the server's filename parser recognises, in its order
- * (`KNOWN_ARCHES` in `crates/core/src/rpm_filename.rs`).
- */
-const KNOWN_ARCHES = [
-  "x86_64",
-  "aarch64",
-  "ppc64le",
-  "s390x",
-  "i686",
-  "i386",
-  "armv7hl",
-  "noarch",
-  "src",
-];
-
-const RPM_SUFFIX = ".rpm";
-
-/**
- * Split an RPM filename into the name and arch the server reads from it,
- * as `RpmFilename::parse_untrusted` does: a case-insensitive `.rpm`, a
- * known arch after `.` or `_`, and the name before the first `-<digit>`
- * (the whole stem when there is none). `null` when no arch is recognised.
- */
-function parseRpmFilename(
-  filename: string,
-): { name: string; arch: string; hasVersion: boolean } | null {
-  const stem = filename.slice(0, -RPM_SUFFIX.length);
-  const arch = KNOWN_ARCHES.find(
-    (a) => stem.endsWith(`.${a}`) || stem.endsWith(`_${a}`),
-  );
-  if (!arch) return null;
-  const beforeArch = stem.slice(0, stem.length - arch.length - 1);
-  if (!beforeArch) return null;
-  const versionStart = beforeArch.search(/-\d/);
-  const name = versionStart === -1 ? beforeArch : beforeArch.slice(0, versionStart);
-  return name ? { name, arch, hasVersion: versionStart !== -1 } : null;
-}
-
-/**
- * Whether the filename's name names `packageName`, trying progressively
- * shorter `-` prefixes as the server's relaxed match does, so
- * `epel-release-latest-9.noarch.rpm` names `epel-release`.
- */
-function namesPackage(parsedName: string, packageName: string): boolean {
-  let candidate = parsedName;
-  for (;;) {
-    if (candidate === packageName) return true;
-    const dash = candidate.lastIndexOf("-");
-    if (dash <= 0) return false;
-    candidate = candidate.slice(0, dash);
-  }
 }
 
 /**
@@ -103,7 +54,7 @@ export function validateRpmFile(
   arch: string,
   filename: string,
 ): { valid: boolean; error?: string } {
-  if (!filename.toLowerCase().endsWith(RPM_SUFFIX)) {
+  if (!hasRpmSuffix(filename)) {
     return { valid: false, error: "File must be an .rpm package" };
   }
   const parsed = parseRpmFilename(filename);

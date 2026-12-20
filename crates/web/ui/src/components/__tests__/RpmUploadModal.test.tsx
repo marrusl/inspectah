@@ -5,6 +5,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpmUploadModal, validateRpmFile } from "../RpmUploadModal";
@@ -392,6 +393,52 @@ describe("RpmBatchUploadModal", () => {
     });
     // No conflict alerts
     expect(screen.queryByText(/Conflicting uploads/)).not.toBeInTheDocument();
+  });
+
+  // The server picks the package from the filename the way
+  // RpmFilename::parse_untrusted and filename_target read it, and a noarch
+  // build never matches an arch-specific package. The batch keying must
+  // agree: key every file the server would match to the package it would
+  // match, and leave a file the filename shows is another build unmatched.
+  describe("keys files the way the server matches them", () => {
+    function dropOne(needsUploadPackages: string[], filename: string) {
+      render(
+        <RpmBatchUploadModal
+          isOpen={true}
+          needsUploadPackages={needsUploadPackages}
+          onBatchUpload={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      const input = document.getElementById("rpm-batch-file-input")!;
+      fireEvent.change(input, {
+        target: {
+          files: [new File(["rpm"], filename, { type: "application/x-rpm" })],
+        },
+      });
+    }
+
+    it.each([
+      ["a filename with no version part", ["units.aarch64"], "units.aarch64.rpm", "units.aarch64"],
+      ["a shortened-prefix name", ["epel-release.noarch"], "epel-release-latest-9.noarch.rpm", "epel-release.noarch"],
+      ["a vendor underscore name", ["google-chrome-stable.x86_64"], "google-chrome-stable_current_x86_64.rpm", "google-chrome-stable.x86_64"],
+      ["an upper-case .RPM suffix", ["units.aarch64"], "units-2.21-4.el9.aarch64.RPM", "units.aarch64"],
+    ])("matches %s", async (_label, needs, filename, key) => {
+      dropOne(needs, filename);
+      const list = await screen.findByRole("list", { name: "Matched RPMs" });
+      expect(within(list).getByText(key)).toBeInTheDocument();
+      expect(within(list).getByText(filename)).toBeInTheDocument();
+    });
+
+    it.each([
+      ["a noarch file for an arch-specific package", "units-2.21-4.el9.noarch.rpm"],
+      ["a file built for another architecture", "units-2.21-4.el9.x86_64.rpm"],
+    ])("leaves %s unmatched", async (_label, filename) => {
+      dropOne(["units.aarch64"], filename);
+      await screen.findByText(/0 of 1 RPMs matched/);
+      expect(screen.getByText("Unmatched Files")).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "Matched RPMs" })).toBeNull();
+    });
   });
 });
 

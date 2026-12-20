@@ -19,45 +19,7 @@ import {
   ExclamationTriangleIcon,
 } from "@patternfly/react-icons";
 import type { BatchUploadFailure } from "../hooks/useRpmUpload";
-
-/** Extract the package name prefix from an RPM filename. */
-function extractPackageName(filename: string): string | null {
-  const match = filename.match(/^(.+?)-\d/);
-  return match ? match[1] : null;
-}
-
-/**
- * Extract the canonical "name.arch" from an RPM filename.
- * RPM filenames follow the NEVRA pattern: name-version-release.arch.rpm
- */
-function extractCanonicalKey(filename: string): string | null {
-  const match = filename.match(/^(.+?)-\d.*\.(\w+)\.rpm$/);
-  if (!match) return null;
-  return `${match[1]}.${match[2]}`;
-}
-
-/**
- * Extract the bare package name from a canonical "name.arch" key.
- * Falls back to the full string when no recognised arch suffix is found.
- */
-const KNOWN_ARCHES = new Set([
-  "x86_64",
-  "noarch",
-  "i686",
-  "aarch64",
-  "s390x",
-  "ppc64le",
-  "src",
-]);
-
-function bareNameFromCanonical(canonicalKey: string): string {
-  const dotIdx = canonicalKey.lastIndexOf(".");
-  if (dotIdx === -1) return canonicalKey;
-  const suffix = canonicalKey.slice(dotIdx + 1);
-  return KNOWN_ARCHES.has(suffix)
-    ? canonicalKey.slice(0, dotIdx)
-    : canonicalKey;
-}
+import { packageKeyForFilename } from "../utils/rpmFilename";
 
 interface MatchResult {
   matched: Array<{ packageName: string; file: File }>;
@@ -95,55 +57,15 @@ export function RpmBatchUploadModal({
     failed: BatchUploadFailure[];
   } | null>(null);
 
-  // Build a set of canonical keys for quick lookup, plus a map from bare name
-  // to canonical keys to handle matching when canonical extraction fails.
-  const canonicalSet = useMemo(
-    () => new Set(needsUploadPackages),
-    [needsUploadPackages],
-  );
-  const bareNameToCanonicals = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const key of needsUploadPackages) {
-      const bare = bareNameFromCanonical(key);
-      const existing = map.get(bare);
-      if (existing) {
-        existing.push(key);
-      } else {
-        map.set(bare, [key]);
-      }
-    }
-    return map;
-  }, [needsUploadPackages]);
-
   const matchResult: MatchResult = useMemo(() => {
     const matched: MatchResult["matched"] = [];
     const unmatched: File[] = [];
     const conflictMap = new Map<string, File[]>();
 
     for (const file of files) {
-      if (!file.name.endsWith(".rpm")) {
-        unmatched.push(file);
-        continue;
-      }
-
-      // Try canonical name.arch extraction first (disambiguates multilib)
-      let key: string | null = null;
-      const canonical = extractCanonicalKey(file.name);
-      if (canonical && canonicalSet.has(canonical)) {
-        key = canonical;
-      } else {
-        // Fall back to bare name match
-        const bareName = extractPackageName(file.name);
-        if (bareName) {
-          const candidates = bareNameToCanonicals.get(bareName);
-          if (candidates && candidates.length === 1) {
-            key = candidates[0];
-          }
-          // If multiple candidates (multilib), canonical extraction should
-          // have resolved it. If it didn't, leave unmatched.
-        }
-      }
-
+      // The package the server would check this file against, read from
+      // the filename as the server reads it; none leaves it unmatched.
+      const key = packageKeyForFilename(file.name, needsUploadPackages);
       if (!key) {
         unmatched.push(file);
         continue;
@@ -171,7 +93,7 @@ export function RpmBatchUploadModal({
         }),
       ),
     };
-  }, [files, canonicalSet, bareNameToCanonicals]);
+  }, [files, needsUploadPackages]);
 
   const handleDragEnter = useCallback(
     (e: React.DragEvent) => {
