@@ -46,7 +46,6 @@ pub const MAX_READ_BYTES: u64 = LEAD_LEN as u64
     + 2 * (HEADER_INTRO_LEN + MAX_ENTRIES as u64 * INDEX_ENTRY_LEN + MAX_STORE_BYTES as u64)
     + SIGNATURE_ALIGN;
 
-const TYPE_NULL: u32 = 0;
 const TYPE_CHAR: u32 = 1;
 const TYPE_INT8: u32 = 2;
 const TYPE_INT16: u32 = 3;
@@ -166,14 +165,18 @@ pub enum RpmHeaderError {
     UnknownType { tag: i32, kind: u32 },
     #[error("its header entry for tag {tag} points outside the header")]
     OutOfBounds { tag: i32 },
+    #[error("its header entry for tag {tag} claims {count} items, which rpm does not accept")]
+    BadCount { tag: i32, count: u32 },
+    #[error("its header entry for tag {tag} overlaps the entry before it")]
+    Overlap { tag: i32 },
+    #[error("its header entry for tag {tag} has a string with no terminator inside the header")]
+    Unterminated { tag: i32 },
     #[error("its header carries the {0} twice")]
     DuplicateTag(Tag),
     #[error("its header has no {0}")]
     MissingTag(Tag),
     #[error("its header's {0} is not stored the way rpm stores it")]
     WrongType(Tag),
-    #[error("its header's {0} is not terminated")]
-    Unterminated(Tag),
     #[error("its header's {0} is empty")]
     Empty(Tag),
     #[error("its header's {0} has a character rpm does not allow")]
@@ -337,27 +340,53 @@ fn read_bounded<R: Read>(r: &mut R, len: u64) -> Result<Vec<u8>, RpmHeaderError>
     Ok(buf)
 }
 
-/// One index entry, its offset and count already held to the store.
+/// rpm's region tag for a package's main header, `HEADERIMMUTABLE`. As
+/// the first entry its data is the region trailer at the end of the store,
+/// so rpm's `hdrblobVerifyInfo` leaves it out of the ordering check.
+const TAG_HEADERIMMUTABLE: i32 = 63;
+
+/// One index entry, held to the store: `data` is exactly its bytes, the
+/// NULs of its strings included.
 #[derive(Clone, Copy)]
-struct Entry {
+struct Entry<'a> {
     kind: u32,
-    offset: usize,
     count: u32,
+    data: &'a [u8],
+    /// Where its data ends in the store.
+    end: usize,
 }
 
 /// The identity from a main header's index and store.
+///
+/// Every entry is checked as rpm's `hdrblobVerifyInfo` checks it, not
+/// only the tags read here: a known type, a count of at least 1 and no
+/// more than the store's bytes, a STRING of count 1, its data inside the
+/// store, strings terminated inside it, and its data starting no earlier
+/// than the previous entry's ends.
+///
+/// That last rule is also what bounds the work. A string is found by
+/// scanning for its NULs, and each scan starts at or after the end of the
+/// one before, so successful scans visit disjoint ranges; a failed scan
+/// ends the read. With the region entry, which is exempt, each store byte
+/// is scanned at most three times.
 fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
-    let mut found: [Option<Entry>; Tag::ALL.len()] = [None; Tag::ALL.len()];
+    let mut found: [Option<Entry<'_>>; Tag::ALL.len()] = [None; Tag::ALL.len()];
+    let mut next_free = 0usize;
     let (rows, _) = index.as_chunks::<{ INDEX_ENTRY_LEN as usize }>();
-    for raw in rows {
+    for (i, raw) in rows.iter().enumerate() {
         let tag = be_u32(raw, 0) as i32;
+        let is_region = i == 0 && tag == TAG_HEADERIMMUTABLE;
         let entry = checked_entry(
             tag,
             be_u32(raw, 4),
             be_u32(raw, 8) as i32,
             be_u32(raw, 12),
             store,
+            if is_region { 0 } else { next_free },
         )?;
+        if !is_region {
+            next_free = entry.end;
+        }
         if let Some(known) = Tag::from_number(tag) {
             let slot = &mut found[known.slot()];
             if slot.is_some() {
@@ -375,20 +404,20 @@ fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
     if get(Tag::SourcePackage).is_some() || get(Tag::SourceRpm).is_none() {
         return Err(RpmHeaderError::SourcePackage);
     }
-    string(get(Tag::SourceRpm), Tag::SourceRpm, store)?;
+    string(get(Tag::SourceRpm), Tag::SourceRpm)?;
 
-    let name = string(get(Tag::Name), Tag::Name, store)?;
+    let name = string(get(Tag::Name), Tag::Name)?;
     check_chars(Tag::Name, name, is_name_byte, true)?;
-    let version = string(get(Tag::Version), Tag::Version, store)?;
+    let version = string(get(Tag::Version), Tag::Version)?;
     check_chars(Tag::Version, version, is_verrel_byte, false)?;
-    let release = string(get(Tag::Release), Tag::Release, store)?;
+    let release = string(get(Tag::Release), Tag::Release)?;
     check_chars(Tag::Release, release, is_verrel_byte, false)?;
     let epoch = match get(Tag::Epoch) {
         None => 0,
-        Some(e) if e.kind == TYPE_INT32 && e.count == 1 => be_u32(store, e.offset),
+        Some(e) if e.kind == TYPE_INT32 && e.count == 1 => be_u32(e.data, 0),
         Some(_) => return Err(RpmHeaderError::WrongType(Tag::Epoch)),
     };
-    let arch = string(get(Tag::Arch), Tag::Arch, store)?;
+    let arch = string(get(Tag::Arch), Tag::Arch)?;
     check_chars(Tag::Arch, arch, is_arch_byte, false)?;
 
     Ok(RpmIdentity {
@@ -400,64 +429,77 @@ fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
     })
 }
 
-/// An index entry whose data lies inside the store. A fixed-size value
-/// must fit whole; a string's start must be inside, and the string is
-/// held to its terminator when it is read.
+/// An index entry whose data lies inside the store and starts no earlier
+/// than `min_start`, with rpm's rules on type and count. The order of the
+/// checks matters: the start is held to `min_start` before any string is
+/// scanned, which is what bounds the scanning (see [`decode`]).
 fn checked_entry(
     tag: i32,
     kind: u32,
     offset: i32,
     count: u32,
     store: &[u8],
-) -> Result<Entry, RpmHeaderError> {
+    min_start: usize,
+) -> Result<Entry<'_>, RpmHeaderError> {
     let out_of_bounds = RpmHeaderError::OutOfBounds { tag };
-    let start = usize::try_from(offset).map_err(|_| out_of_bounds)?;
-    let width: u64 = match kind {
-        TYPE_NULL => 0,
-        TYPE_CHAR | TYPE_INT8 | TYPE_BIN => 1,
-        TYPE_INT16 => 2,
-        TYPE_INT32 => 4,
-        TYPE_INT64 => 8,
-        TYPE_STRING | TYPE_STRING_ARRAY | TYPE_I18NSTRING => {
-            if start >= store.len() {
-                return Err(out_of_bounds);
-            }
-            return Ok(Entry {
-                kind,
-                offset: start,
-                count,
-            });
-        }
+    // `None` for the string types, whose length is found by scanning.
+    let width: Option<u64> = match kind {
+        TYPE_CHAR | TYPE_INT8 | TYPE_BIN => Some(1),
+        TYPE_INT16 => Some(2),
+        TYPE_INT32 => Some(4),
+        TYPE_INT64 => Some(8),
+        TYPE_STRING | TYPE_STRING_ARRAY | TYPE_I18NSTRING => None,
         _ => return Err(RpmHeaderError::UnknownType { tag, kind }),
     };
-    let end = u64::from(count)
-        .checked_mul(width)
-        .and_then(|len| len.checked_add(start as u64))
-        .ok_or(out_of_bounds)?;
-    if end > store.len() as u64 {
-        return Err(out_of_bounds);
+    // rpm's `hdrchkCount`, and a STRING is always exactly one.
+    if count == 0 || u64::from(count) > store.len() as u64 || (kind == TYPE_STRING && count != 1) {
+        return Err(RpmHeaderError::BadCount { tag, count });
     }
+    let start = usize::try_from(offset).map_err(|_| out_of_bounds)?;
+    let rest = store.get(start..).ok_or(out_of_bounds)?;
+    if start < min_start {
+        return Err(RpmHeaderError::Overlap { tag });
+    }
+    let len = match width {
+        Some(width) => {
+            let len = u64::from(count) * width;
+            if len > rest.len() as u64 {
+                return Err(out_of_bounds);
+            }
+            len as usize
+        }
+        None => strings_len(rest, count).ok_or(RpmHeaderError::Unterminated { tag })?,
+    };
     Ok(Entry {
         kind,
-        offset: start,
         count,
+        data: &rest[..len],
+        end: start + len,
     })
 }
 
-/// A STRING tag's value, up to its NUL inside the store.
-fn string(entry: Option<Entry>, tag: Tag, store: &[u8]) -> Result<&str, RpmHeaderError> {
+/// The length of `count` NUL-terminated strings at the start of `bytes`,
+/// NULs included, or `None` when `bytes` ends first. Visits each byte of
+/// the result once, and on `None` each byte of `bytes` once.
+fn strings_len(bytes: &[u8], count: u32) -> Option<usize> {
+    let mut len = 0usize;
+    for _ in 0..count {
+        let nul = bytes.get(len..)?.iter().position(|b| *b == 0)?;
+        len += nul + 1;
+    }
+    Some(len)
+}
+
+/// A STRING tag's value, without its NUL.
+fn string(entry: Option<Entry<'_>>, tag: Tag) -> Result<&str, RpmHeaderError> {
     let entry = entry.ok_or(RpmHeaderError::MissingTag(tag))?;
-    if entry.kind != TYPE_STRING || entry.count != 1 {
+    if entry.kind != TYPE_STRING {
         return Err(RpmHeaderError::WrongType(tag));
     }
-    let rest = store
-        .get(entry.offset..)
-        .ok_or(RpmHeaderError::Unterminated(tag))?;
-    let len = rest
-        .iter()
-        .position(|b| *b == 0)
-        .ok_or(RpmHeaderError::Unterminated(tag))?;
-    std::str::from_utf8(&rest[..len]).map_err(|_| RpmHeaderError::ForbiddenCharacter(tag))
+    // A STRING's data is one string ending at its NUL, as
+    // [`checked_entry`] measured it.
+    let value = entry.data.strip_suffix(&[0]).unwrap_or(entry.data);
+    std::str::from_utf8(value).map_err(|_| RpmHeaderError::ForbiddenCharacter(tag))
 }
 
 /// rpm's character rules: rpmbuild refuses a name, version or release
@@ -518,7 +560,7 @@ fn be_u32(bytes: &[u8], at: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::rpm::TestRpm;
+    use crate::test_support::rpm::{TestRpm, TestValue};
 
     fn read(bytes: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
         read_identity(bytes)
@@ -539,11 +581,29 @@ mod tests {
         bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
     }
 
-    /// The byte offset of index entry `n`'s field `field` (0 tag, 1 type,
-    /// 2 offset, 3 count) in the main header.
-    fn entry_field_at(bytes: &[u8], n: usize, field: usize) -> usize {
-        main_header_at(bytes) + HEADER_INTRO_LEN as usize + n * INDEX_ENTRY_LEN as usize + field * 4
+    fn get_u32(bytes: &[u8], at: usize) -> u32 {
+        u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
     }
+
+    /// The byte offset of field `field` (0 tag, 1 type, 2 offset, 3
+    /// count) of the main header's index entry for `tag`.
+    fn field_of(bytes: &[u8], tag: i32, field: usize) -> usize {
+        let main = main_header_at(bytes);
+        let first = main + HEADER_INTRO_LEN as usize;
+        (0..get_u32(bytes, main + 8) as usize)
+            .map(|n| first + n * INDEX_ENTRY_LEN as usize)
+            .find(|at| bytes[*at..*at + 4] == tag.to_be_bytes())
+            .map(|at| at + field * 4)
+            .expect("an entry for the tag")
+    }
+
+    /// The main header's store size.
+    fn store_len(bytes: &[u8]) -> u32 {
+        get_u32(bytes, main_header_at(bytes) + 12)
+    }
+
+    /// A tag no part of the reader decodes.
+    const UNUSED_TAG: i32 = 5000;
 
     fn package() -> TestRpm {
         TestRpm::new("frobnicate", "2.4.1", "3.el9", "x86_64")
@@ -713,9 +773,8 @@ mod tests {
     #[test]
     fn entries_pointing_outside_the_store_are_refused() {
         let name_tag = Tag::Name.number();
-        // Entry 0 is NAME, a string.
         let mut past = package().bytes();
-        let at = entry_field_at(&past, 0, 2);
+        let at = field_of(&past, name_tag, 2);
         put_u32(&mut past, at, 10_000);
         assert_eq!(
             read(&past),
@@ -723,40 +782,49 @@ mod tests {
         );
 
         let mut negative = package().bytes();
-        let at = entry_field_at(&negative, 0, 2);
+        let at = field_of(&negative, name_tag, 2);
         put_u32(&mut negative, at, (-4i32) as u32);
         assert_eq!(
             read(&negative),
             Err(RpmHeaderError::OutOfBounds { tag: name_tag })
         );
 
-        // EPOCH is entry 3 when present, an INT32: a count that runs past
-        // the store, and one whose byte length overflows.
+        // EPOCH is an INT32: a count no larger than the store whose bytes
+        // still run past it, and one larger than the store, which rpm
+        // refuses before looking at the data.
         let epoch_tag = Tag::Epoch.number();
-        for count in [1_000_000, u32::MAX] {
-            let mut bytes = package().epoch(1).bytes();
-            let at = entry_field_at(&bytes, 3, 3);
-            put_u32(&mut bytes, at, count);
-            assert_eq!(
-                read(&bytes),
-                Err(RpmHeaderError::OutOfBounds { tag: epoch_tag }),
-                "count {count}"
-            );
-        }
+        let mut bytes = package().epoch(1).bytes();
+        let count = store_len(&bytes);
+        let at = field_of(&bytes, epoch_tag, 3);
+        put_u32(&mut bytes, at, count);
+        assert_eq!(
+            read(&bytes),
+            Err(RpmHeaderError::OutOfBounds { tag: epoch_tag })
+        );
+        let mut bytes = package().epoch(1).bytes();
+        let at = field_of(&bytes, epoch_tag, 3);
+        put_u32(&mut bytes, at, u32::MAX);
+        assert_eq!(
+            read(&bytes),
+            Err(RpmHeaderError::BadCount {
+                tag: epoch_tag,
+                count: u32::MAX
+            })
+        );
 
         // An entry this does not decode is still held to the store.
         let mut unknown = package().bytes();
-        let at = entry_field_at(&unknown, 0, 0);
-        put_u32(&mut unknown, at, 5000);
-        let at = entry_field_at(&unknown, 0, 2);
+        let at = field_of(&unknown, name_tag, 0);
+        put_u32(&mut unknown, at, UNUSED_TAG as u32);
+        let at = field_of(&unknown, UNUSED_TAG, 2);
         put_u32(&mut unknown, at, 10_000);
         assert_eq!(
             read(&unknown),
-            Err(RpmHeaderError::OutOfBounds { tag: 5000 })
+            Err(RpmHeaderError::OutOfBounds { tag: UNUSED_TAG })
         );
 
         let mut kind = package().bytes();
-        let at = entry_field_at(&kind, 0, 1);
+        let at = field_of(&kind, name_tag, 1);
         put_u32(&mut kind, at, 42);
         assert_eq!(
             read(&kind),
@@ -767,31 +835,38 @@ mod tests {
         );
     }
 
-    #[test]
-    fn malformed_tags_are_refused() {
-        // The last string in the store is SOURCERPM; drop its NUL by
-        // shrinking the store over it and the file with it.
-        let mut bytes = package().bytes();
-        let main = main_header_at(&bytes);
-        let size_at = main + 12;
-        let size = u32::from_be_bytes(bytes[size_at..size_at + 4].try_into().unwrap());
+    /// Drop the last byte of the main header's store, and the file's last
+    /// byte with it: the NUL of the store's last string when the header
+    /// has no region.
+    fn cut_last_store_byte(mut bytes: Vec<u8>) -> Vec<u8> {
+        let size_at = main_header_at(&bytes) + 12;
+        let size = get_u32(&bytes, size_at);
         put_u32(&mut bytes, size_at, size - 1);
         bytes.pop();
+        bytes
+    }
+
+    #[test]
+    fn malformed_tags_are_refused() {
+        // Without a region the last string in the store is SOURCERPM.
+        let bytes = cut_last_store_byte(package().without_region().bytes());
         assert_eq!(
             read(&bytes),
-            Err(RpmHeaderError::Unterminated(Tag::SourceRpm))
+            Err(RpmHeaderError::Unterminated {
+                tag: Tag::SourceRpm.number()
+            })
         );
 
         let mut missing = package().bytes();
-        let at = entry_field_at(&missing, 2, 0);
-        put_u32(&mut missing, at, 5000);
+        let at = field_of(&missing, Tag::Release.number(), 0);
+        put_u32(&mut missing, at, UNUSED_TAG as u32);
         assert_eq!(
             read(&missing),
             Err(RpmHeaderError::MissingTag(Tag::Release))
         );
 
         let mut twice = package().bytes();
-        let at = entry_field_at(&twice, 2, 0);
+        let at = field_of(&twice, Tag::Release.number(), 0);
         put_u32(&mut twice, at, Tag::Version.number() as u32);
         assert_eq!(
             read(&twice),
@@ -799,9 +874,108 @@ mod tests {
         );
 
         let mut wrong = package().bytes();
-        let at = entry_field_at(&wrong, 0, 1);
+        let at = field_of(&wrong, Tag::Name.number(), 1);
         put_u32(&mut wrong, at, TYPE_BIN);
         assert_eq!(read(&wrong), Err(RpmHeaderError::WrongType(Tag::Name)));
+    }
+
+    #[test]
+    fn every_entry_is_checked_as_rpm_checks_it() {
+        // Entries this does not decode are held to the rules rpm's
+        // `hdrblobVerifyInfo` applies to every entry, so a header rpm
+        // refuses is not read here.
+        let array = || {
+            package().entry(
+                UNUSED_TAG,
+                TestValue::StrArray(vec!["one".into(), "two".into()]),
+            )
+        };
+        let string = || package().entry(UNUSED_TAG, TestValue::Str("tail".into()));
+        assert!(read(&array().bytes()).is_ok());
+        assert!(read(&string().bytes()).is_ok());
+        assert!(read(&string().without_region().bytes()).is_ok());
+
+        let edit = |rpm: TestRpm, field: usize, value: u32| {
+            let mut bytes = rpm.bytes();
+            let at = field_of(&bytes, UNUSED_TAG, field);
+            put_u32(&mut bytes, at, value);
+            bytes
+        };
+        let array_store = store_len(&array().bytes());
+        let cases: Vec<(&str, Vec<u8>, RpmHeaderError)> = vec![
+            (
+                "an array count no store could hold",
+                edit(array(), 3, u32::MAX),
+                RpmHeaderError::BadCount {
+                    tag: UNUSED_TAG,
+                    count: u32::MAX,
+                },
+            ),
+            (
+                "an array count past the strings the store holds",
+                edit(array(), 3, array_store),
+                RpmHeaderError::Unterminated { tag: UNUSED_TAG },
+            ),
+            (
+                "an array of no strings",
+                edit(array(), 3, 0),
+                RpmHeaderError::BadCount {
+                    tag: UNUSED_TAG,
+                    count: 0,
+                },
+            ),
+            (
+                "an unterminated string",
+                cut_last_store_byte(string().without_region().bytes()),
+                RpmHeaderError::Unterminated { tag: UNUSED_TAG },
+            ),
+            (
+                "a string with a count other than 1",
+                edit(string(), 3, 2),
+                RpmHeaderError::BadCount {
+                    tag: UNUSED_TAG,
+                    count: 2,
+                },
+            ),
+            (
+                "the NULL type, which rpm does not accept",
+                edit(string(), 1, 0),
+                RpmHeaderError::UnknownType {
+                    tag: UNUSED_TAG,
+                    kind: 0,
+                },
+            ),
+        ];
+        for (label, bytes, want) in cases {
+            assert_eq!(read(&bytes), Err(want), "{label}");
+        }
+    }
+
+    #[test]
+    fn entries_must_not_overlap() {
+        // rpm requires each entry's data to start at or after the end of
+        // the entry before it, the region entry aside.
+        let mut bytes = package().bytes();
+        let name_offset = get_u32(&bytes, field_of(&bytes, Tag::Name.number(), 2));
+        let at = field_of(&bytes, Tag::Version.number(), 2);
+        put_u32(&mut bytes, at, name_offset);
+        assert_eq!(
+            read(&bytes),
+            Err(RpmHeaderError::Overlap {
+                tag: Tag::Version.number()
+            })
+        );
+
+        // An array claiming one string more than it has runs into the
+        // next entry's string, and the next entry is refused.
+        const NEXT_TAG: i32 = UNUSED_TAG + 1;
+        let mut bytes = package()
+            .entry(UNUSED_TAG, TestValue::StrArray(vec!["one".into()]))
+            .entry(NEXT_TAG, TestValue::Str("two".into()))
+            .bytes();
+        let at = field_of(&bytes, UNUSED_TAG, 3);
+        put_u32(&mut bytes, at, 2);
+        assert_eq!(read(&bytes), Err(RpmHeaderError::Overlap { tag: NEXT_TAG }));
     }
 
     #[test]

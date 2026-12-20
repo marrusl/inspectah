@@ -1,7 +1,9 @@
 //! Minimal RPM files for tests: a lead, a signature header with one
-//! entry, and a main header carrying only the tags
-//! [`crate::rpm_header::read_identity`] decodes. Nothing here validates
-//! what it is given, so a test can write a header the reader must refuse.
+//! entry, and a main header carrying the tags
+//! [`crate::rpm_header::read_identity`] decodes inside an immutable
+//! region, as rpmbuild writes it, plus any extra entries a test adds.
+//! Nothing here validates what it is given, so a test can write a header
+//! the reader must refuse.
 //!
 //! Every package these build is made up.
 
@@ -16,6 +18,14 @@ const LEAD_TYPE_SOURCE: u16 = 1;
 
 const TYPE_INT32: u32 = 4;
 const TYPE_STRING: u32 = 6;
+const TYPE_BIN: u32 = 7;
+const TYPE_STRING_ARRAY: u32 = 8;
+
+/// `RPMTAG_HEADERIMMUTABLE`, the region tag of a package's main header.
+const TAG_HEADERIMMUTABLE: i32 = 63;
+/// An index entry's length, which is also the region entry's count and
+/// its trailer's length.
+const INDEX_ENTRY_LEN: usize = 16;
 
 const TAG_NAME: i32 = 1000;
 const TAG_VERSION: i32 = 1001;
@@ -39,8 +49,20 @@ pub struct TestRpm {
     arch: String,
     source_rpm: Option<String>,
     source_package_marker: bool,
+    extra: Vec<(i32, TestValue)>,
+    region: bool,
     lead_type: u16,
     payload: Vec<u8>,
+}
+
+/// The value of an extra main-header entry, see [`TestRpm::entry`]. Each
+/// string is written with its NUL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestValue {
+    /// A STRING entry.
+    Str(String),
+    /// A STRING_ARRAY entry, its count the number of strings.
+    StrArray(Vec<String>),
 }
 
 impl TestRpm {
@@ -55,6 +77,8 @@ impl TestRpm {
             arch: arch.into(),
             source_rpm: Some(format!("{name}-{version}-{release}.src.rpm")),
             source_package_marker: false,
+            extra: Vec::new(),
+            region: true,
             lead_type: LEAD_TYPE_BINARY,
             payload: Vec::new(),
         }
@@ -85,6 +109,21 @@ impl TestRpm {
     /// the header a source package.
     pub fn source_package_marker(mut self) -> Self {
         self.source_package_marker = true;
+        self
+    }
+
+    /// The same package with one more main-header entry, after the
+    /// identity tags, in the order added.
+    pub fn entry(mut self, tag: i32, value: TestValue) -> Self {
+        self.extra.push((tag, value));
+        self
+    }
+
+    /// The same package with no immutable region in its main header, the
+    /// layout of headers written before rpm had regions: the index is the
+    /// identity tags alone and the last string ends the store.
+    pub fn without_region(mut self) -> Self {
+        self.region = false;
         self
     }
 
@@ -120,7 +159,7 @@ impl TestRpm {
         out.extend_from_slice(&[0u8; 16]);
 
         let digest = format!("{}\0", "0".repeat(64));
-        let signature = header(&[(SIGTAG_SHA256, Value::Str(&digest))]);
+        let signature = header(&[(SIGTAG_SHA256, Value::Str(&digest))], false);
         out.extend_from_slice(&signature);
         let pad = (8 - signature.len() % 8) % 8;
         out.extend(std::iter::repeat_n(0u8, pad));
@@ -145,7 +184,22 @@ impl TestRpm {
         if self.source_package_marker {
             entries.push((TAG_SOURCEPACKAGE, Value::Int32(1)));
         }
-        out.extend_from_slice(&header(&entries));
+        let extra_data: Vec<String> = self
+            .extra
+            .iter()
+            .map(|(_, value)| match value {
+                TestValue::Str(s) => format!("{s}\0"),
+                TestValue::StrArray(strings) => strings.iter().map(|s| format!("{s}\0")).collect(),
+            })
+            .collect();
+        for ((tag, value), data) in self.extra.iter().zip(&extra_data) {
+            let value = match value {
+                TestValue::Str(_) => Value::Str(data),
+                TestValue::StrArray(strings) => Value::StrArray(strings.len() as u32, data),
+            };
+            entries.push((*tag, value));
+        }
+        out.extend_from_slice(&header(&entries, self.region));
         out.extend_from_slice(&self.payload);
         out
     }
@@ -163,23 +217,32 @@ pub fn rpm_bytes(name: &str, version: &str, release: &str, arch: &str) -> Vec<u8
 }
 
 /// A value in a test header's store. A string carries its own NUL, so a
-/// test can leave it off.
+/// test can leave it off; a string array is its strings, NULs included,
+/// with their count.
 enum Value<'a> {
     Str(&'a str),
+    StrArray(u32, &'a str),
     Int32(u32),
 }
 
 /// A header: intro, index, store. Store offsets follow entry order, with
-/// an INT32 aligned to 4 as rpm aligns it.
-fn header(entries: &[(i32, Value<'_>)]) -> Vec<u8> {
+/// an INT32 aligned to 4 as rpm aligns it. With `region`, the index opens
+/// with rpm's immutable region entry, whose data is a trailer at the end
+/// of the store, as rpmbuild writes a package's main header.
+fn header(entries: &[(i32, Value<'_>)], region: bool) -> Vec<u8> {
     let mut index = Vec::new();
     let mut store: Vec<u8> = Vec::new();
     for (tag, value) in entries {
-        let (kind, offset) = match value {
+        let (kind, offset, count) = match value {
             Value::Str(s) => {
                 let offset = store.len();
                 store.extend_from_slice(s.as_bytes());
-                (TYPE_STRING, offset)
+                (TYPE_STRING, offset, 1)
+            }
+            Value::StrArray(count, s) => {
+                let offset = store.len();
+                store.extend_from_slice(s.as_bytes());
+                (TYPE_STRING_ARRAY, offset, *count)
             }
             Value::Int32(n) => {
                 while !store.len().is_multiple_of(4) {
@@ -187,20 +250,50 @@ fn header(entries: &[(i32, Value<'_>)]) -> Vec<u8> {
                 }
                 let offset = store.len();
                 store.extend_from_slice(&n.to_be_bytes());
-                (TYPE_INT32, offset)
+                (TYPE_INT32, offset, 1)
             }
         };
-        index.extend_from_slice(&tag.to_be_bytes());
-        index.extend_from_slice(&kind.to_be_bytes());
-        index.extend_from_slice(&(offset as i32).to_be_bytes());
-        index.extend_from_slice(&1u32.to_be_bytes());
+        index.extend_from_slice(&entry_bytes(*tag, kind, offset as i32, count));
+    }
+    let mut entry_count = entries.len();
+    if region {
+        // The region entry points at the trailer; the trailer's offset is
+        // minus the length of the index it covers, itself included.
+        entry_count += 1;
+        let covered = -((entry_count * INDEX_ENTRY_LEN) as i32);
+        let trailer = entry_bytes(
+            TAG_HEADERIMMUTABLE,
+            TYPE_BIN,
+            covered,
+            INDEX_ENTRY_LEN as u32,
+        );
+        let mut with_region = entry_bytes(
+            TAG_HEADERIMMUTABLE,
+            TYPE_BIN,
+            store.len() as i32,
+            INDEX_ENTRY_LEN as u32,
+        )
+        .to_vec();
+        with_region.extend_from_slice(&index);
+        index = with_region;
+        store.extend_from_slice(&trailer);
     }
     let mut out = Vec::new();
     out.extend_from_slice(&HEADER_MAGIC);
     out.extend_from_slice(&[0u8; 4]);
-    out.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+    out.extend_from_slice(&(entry_count as u32).to_be_bytes());
     out.extend_from_slice(&(store.len() as u32).to_be_bytes());
     out.extend_from_slice(&index);
     out.extend_from_slice(&store);
+    out
+}
+
+/// One index entry: tag, type, offset, count.
+fn entry_bytes(tag: i32, kind: u32, offset: i32, count: u32) -> [u8; INDEX_ENTRY_LEN] {
+    let mut out = [0u8; INDEX_ENTRY_LEN];
+    out[..4].copy_from_slice(&tag.to_be_bytes());
+    out[4..8].copy_from_slice(&kind.to_be_bytes());
+    out[8..12].copy_from_slice(&offset.to_be_bytes());
+    out[12..].copy_from_slice(&count.to_be_bytes());
     out
 }
