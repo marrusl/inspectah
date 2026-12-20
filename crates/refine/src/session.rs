@@ -9677,6 +9677,13 @@ mod tests {
         std::fs::write(sub.join("good-1-1.noarch.rpm"), b"nested").unwrap();
         std::fs::write(canon.join("junk-1-1.noarch.rpm"), b"not an rpm").unwrap();
         std::fs::write(canon.join("other-1-1.noarch.rpm"), good.bytes()).unwrap();
+        std::fs::write(
+            canon.join("marked-1-1.noarch.rpm"),
+            TestRpm::new("marked", "1", "1", "noarch")
+                .source_package_marker()
+                .bytes(),
+        )
+        .unwrap();
         std::os::unix::fs::symlink(
             outside.join("good-1-1.noarch.rpm"),
             canon.join("link-1-1.noarch.rpm"),
@@ -9757,6 +9764,11 @@ mod tests {
                 Refusal::NotBinaryRpm,
             ),
             (
+                "a binary RPM carrying rpm's source package marker",
+                Some(canon.join("marked-1-1.noarch.rpm")),
+                Refusal::NotBinaryRpm,
+            ),
+            (
                 "another package's RPM under this package's name",
                 Some(canon.join("other-1-1.noarch.rpm")),
                 Refusal::OtherPackage,
@@ -9778,6 +9790,8 @@ mod tests {
                     pkg.name = "junk".into();
                 } else if cp.ends_with("other-1-1.noarch.rpm") {
                     pkg.name = "other".into();
+                } else if cp.ends_with("marked-1-1.noarch.rpm") {
+                    pkg.name = "marked".into();
                 }
             }
             let got = verify_staged_upload(&canon, &pkg).err();

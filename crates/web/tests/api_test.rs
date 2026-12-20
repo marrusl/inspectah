@@ -4450,7 +4450,9 @@ async fn an_upload_whose_header_contradicts_its_filename_is_refused() {
 #[tokio::test]
 async fn an_upload_that_is_not_a_binary_rpm_is_refused() {
     let source = TestRpm::new("custom-tool", "1.0", "1.el9", "x86_64").source();
-    let cases: [(&str, Vec<u8>, &str); 3] = [
+    // A binary lead and SOURCERPM, but rpm reads the marker first.
+    let marked = TestRpm::new("custom-tool", "1.0", "1.el9", "x86_64").source_package_marker();
+    let cases: [(&str, Vec<u8>, &str); 4] = [
         (
             "custom-tool-1.0-1.el9.x86_64.rpm",
             b"an rpm".to_vec(),
@@ -4459,6 +4461,11 @@ async fn an_upload_that_is_not_a_binary_rpm_is_refused() {
         (
             "custom-tool-1.0-1.el9.src.rpm",
             source.bytes(),
+            "source RPM",
+        ),
+        (
+            "custom-tool-1.0-1.el9.x86_64.rpm",
+            marked.bytes(),
             "source RPM",
         ),
         // Unmatched by name too: an unreadable file is never staged.

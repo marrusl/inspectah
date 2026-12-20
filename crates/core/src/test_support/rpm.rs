@@ -23,6 +23,7 @@ const TAG_RELEASE: i32 = 1002;
 const TAG_EPOCH: i32 = 1003;
 const TAG_ARCH: i32 = 1022;
 const TAG_SOURCERPM: i32 = 1044;
+const TAG_SOURCEPACKAGE: i32 = 1106;
 /// `RPMSIGTAG_SHA256`, a string tag: its 65-byte value leaves the
 /// signature store unaligned, so the reader has to skip padding.
 const SIGTAG_SHA256: i32 = 273;
@@ -37,6 +38,7 @@ pub struct TestRpm {
     release: String,
     arch: String,
     source_rpm: Option<String>,
+    source_package_marker: bool,
     lead_type: u16,
     payload: Vec<u8>,
 }
@@ -52,6 +54,7 @@ impl TestRpm {
             release: release.into(),
             arch: arch.into(),
             source_rpm: Some(format!("{name}-{version}-{release}.src.rpm")),
+            source_package_marker: false,
             lead_type: LEAD_TYPE_BINARY,
             payload: Vec::new(),
         }
@@ -74,6 +77,14 @@ impl TestRpm {
     /// package.
     pub fn without_source_rpm(mut self) -> Self {
         self.source_rpm = None;
+        self
+    }
+
+    /// The same package with rpm's SOURCEPACKAGE marker added, keeping
+    /// the binary lead and SOURCERPM. rpm reads the marker first and calls
+    /// the header a source package.
+    pub fn source_package_marker(mut self) -> Self {
+        self.source_package_marker = true;
         self
     }
 
@@ -130,6 +141,9 @@ impl TestRpm {
         entries.push((TAG_ARCH, Value::Str(&arch)));
         if let Some(source_rpm) = &source_rpm {
             entries.push((TAG_SOURCERPM, Value::Str(source_rpm)));
+        }
+        if self.source_package_marker {
+            entries.push((TAG_SOURCEPACKAGE, Value::Int32(1)));
         }
         out.extend_from_slice(&header(&entries));
         out.extend_from_slice(&self.payload);

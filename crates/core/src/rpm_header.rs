@@ -66,16 +66,20 @@ pub enum Tag {
     Epoch,
     Arch,
     SourceRpm,
+    /// rpm's SOURCEPACKAGE marker. Its presence alone makes a source
+    /// package.
+    SourcePackage,
 }
 
 impl Tag {
-    const ALL: [Tag; 6] = [
+    const ALL: [Tag; 7] = [
         Tag::Name,
         Tag::Version,
         Tag::Release,
         Tag::Epoch,
         Tag::Arch,
         Tag::SourceRpm,
+        Tag::SourcePackage,
     ];
 
     /// rpm's number for the tag.
@@ -87,6 +91,7 @@ impl Tag {
             Tag::Epoch => 1003,
             Tag::Arch => 1022,
             Tag::SourceRpm => 1044,
+            Tag::SourcePackage => 1106,
         }
     }
 
@@ -99,6 +104,7 @@ impl Tag {
             Tag::Epoch => 3,
             Tag::Arch => 4,
             Tag::SourceRpm => 5,
+            Tag::SourcePackage => 6,
         }
     }
 
@@ -116,6 +122,7 @@ impl fmt::Display for Tag {
             Tag::Epoch => "epoch",
             Tag::Arch => "arch",
             Tag::SourceRpm => "source RPM name",
+            Tag::SourcePackage => "source package marker",
         })
     }
 }
@@ -338,7 +345,7 @@ struct Entry {
     count: u32,
 }
 
-/// The six tags from a main header's index and store.
+/// The identity from a main header's index and store.
 fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
     let mut found: [Option<Entry>; Tag::ALL.len()] = [None; Tag::ALL.len()];
     let (rows, _) = index.as_chunks::<{ INDEX_ENTRY_LEN as usize }>();
@@ -361,6 +368,15 @@ fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
     }
     let get = |tag: Tag| found[tag.slot()];
 
+    // Whether this is a source package is decided first, as rpm's
+    // `headerIsSource` decides it: the SOURCEPACKAGE marker makes one
+    // whatever else the header says, and without it a header with no
+    // SOURCERPM is one.
+    if get(Tag::SourcePackage).is_some() || get(Tag::SourceRpm).is_none() {
+        return Err(RpmHeaderError::SourcePackage);
+    }
+    string(get(Tag::SourceRpm), Tag::SourceRpm, store)?;
+
     let name = string(get(Tag::Name), Tag::Name, store)?;
     check_chars(Tag::Name, name, is_name_byte, true)?;
     let version = string(get(Tag::Version), Tag::Version, store)?;
@@ -374,11 +390,6 @@ fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
     };
     let arch = string(get(Tag::Arch), Tag::Arch, store)?;
     check_chars(Tag::Arch, arch, is_arch_byte, false)?;
-    // rpm calls a header with no SOURCERPM a source package.
-    if get(Tag::SourceRpm).is_none() {
-        return Err(RpmHeaderError::SourcePackage);
-    }
-    string(get(Tag::SourceRpm), Tag::SourceRpm, store)?;
 
     Ok(RpmIdentity {
         name: name.to_string(),
@@ -592,6 +603,12 @@ mod tests {
         );
         assert_eq!(
             read(&package().without_source_rpm().bytes()),
+            Err(RpmHeaderError::SourcePackage)
+        );
+        // rpm gives the SOURCEPACKAGE marker precedence over a binary lead
+        // and a SOURCERPM.
+        assert_eq!(
+            read(&package().source_package_marker().bytes()),
             Err(RpmHeaderError::SourcePackage)
         );
     }
