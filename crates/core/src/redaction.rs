@@ -284,8 +284,8 @@ pub fn scrub_compose_secrets(content: &str) -> String {
     /// (e.g., `postgres://user:pass@host/db`).
     fn has_url_credentials(value: &str) -> bool {
         // Look for scheme://...:...@ pattern
-        if let Some(scheme_end) = value.find("://") {
-            let after_scheme = &value[scheme_end + 3..];
+        if let Some(sep) = find_scheme_separator(value, 0) {
+            let after_scheme = &value[sep.end..];
             // Must have user:pass@host pattern
             if let Some(at_pos) = userinfo_end(after_scheme) {
                 let userinfo = &after_scheme[..at_pos];
@@ -298,9 +298,9 @@ pub fn scrub_compose_secrets(content: &str) -> String {
     /// Scrub URL-embedded credentials: replace `user:pass` with
     /// `<REDACTED>:<REDACTED>` in `scheme://user:pass@host` patterns.
     fn scrub_url_credentials(value: &str) -> String {
-        if let Some(scheme_end) = value.find("://") {
-            let scheme = &value[..scheme_end + 3];
-            let after_scheme = &value[scheme_end + 3..];
+        if let Some(sep) = find_scheme_separator(value, 0) {
+            let scheme = &value[..sep.end];
+            let after_scheme = &value[sep.end..];
             if let Some(at_pos) = userinfo_end(after_scheme) {
                 let after_at = &after_scheme[at_pos..];
                 return format!("{scheme}<REDACTED>:<REDACTED>{after_at}");
@@ -376,6 +376,36 @@ pub fn scrub_compose_secrets(content: &str) -> String {
     result
 }
 
+/// Every spelling of a URL's scheme separator: `://`, and JSON's escaped
+/// `:\/\/`, where either slash may carry the backslash on its own.
+/// `{"url":"https:\/\/abc123@host/r"}` is valid JSON for
+/// `https://abc123@host/r`, and every scrubber that looked for a literal
+/// `://` shipped its credential: the pipeline's URL matchers kept it in the
+/// file, and core's reference scrubber kept it in a diagnostic, which the
+/// snapshot and the audit report copy without another redaction pass.
+///
+/// The one definition: core's scrubbers find a separator with
+/// [`find_scheme_separator`], and the pipeline builds its regex fragment
+/// from this list. Only the credential is masked; the escapes stay as
+/// written. Decoding the string instead is format-aware redaction, which
+/// stays design only (Mark Russell, 2026-11-21). No spelling is a prefix of
+/// another, so the order does not matter.
+pub const SCHEME_SEPARATORS: [&str; 4] = ["://", r":\/\/", r":/\/", r":\//"];
+
+/// Where the first scheme separator ([`SCHEME_SEPARATORS`]) at or after
+/// byte `from` of `text` is, as a byte range, or `None` when there is
+/// none.
+pub fn find_scheme_separator(text: &str, from: usize) -> Option<Range<usize>> {
+    let rest = text.get(from..)?;
+    rest.match_indices(':').find_map(|(i, _)| {
+        let at = from + i;
+        SCHEME_SEPARATORS
+            .iter()
+            .find(|sep| text[at..].starts_with(*sep))
+            .map(|sep| at..at + sep.len())
+    })
+}
+
 /// What replaces the userinfo of a URL whose credential is scrubbed:
 /// `https://REDACTED@host/`, the place an operator supplies the
 /// credential at build time.
@@ -391,8 +421,10 @@ const AUTHORITY_END: [char; 3] = ['/', '?', '#'];
 /// `https://token@host/` both become `https://REDACTED@host/`. Borrowed
 /// when no URL carries userinfo.
 ///
-/// A URL begins at each `scheme://` on a line, and its authority runs to
-/// the first `/`, `?` or `#` after it or to the end of the line. Nothing
+/// A URL begins at each `scheme://` on a line, the separator spelled any
+/// way [`SCHEME_SEPARATORS`] lists, so the JSON-escaped `https:\/\/` is one
+/// too, and its authority runs to the first `/`, `?` or `#` after it or to
+/// the end of the line. Nothing
 /// else ends it: RFC 3986 allows commas, semicolons, `=`, `!`, `$`, `&`,
 /// quotes and parentheses in userinfo, so `https://build:orchid,92@host/`
 /// is one URL whose userinfo is `build:orchid,92`. That one rule serves
@@ -494,8 +526,8 @@ fn continues_value(text: &str, at: usize) -> bool {
 fn userinfo_spans(text: &str, rule: AuthorityRule) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut pos = 0;
-    while let Some(found) = text[pos..].find("://") {
-        let sep = pos + found;
+    while let Some(found) = find_scheme_separator(text, pos) {
+        let sep = found.start;
         let line_start = text[..sep].rfind('\n').map_or(0, |i| i + 1);
         let scheme_start = text[line_start..sep]
             .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
@@ -504,7 +536,7 @@ fn userinfo_spans(text: &str, rule: AuthorityRule) -> Vec<Range<usize>> {
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic());
-        let authority = sep + 3;
+        let authority = found.end;
         let end = authority_end(text, authority, rule);
         if is_url && let Some(at) = text[authority..end].rfind('@') {
             spans.push(authority..authority + at);
@@ -549,7 +581,11 @@ fn authority_end(text: &str, from: usize, rule: AuthorityRule) -> usize {
 }
 
 /// One repo or key reference, as a diagnostic may name it, with any
-/// credential in it replaced ([`scrub_url_userinfo`]). A `file://` value
+/// credential in it replaced ([`scrub_url_userinfo`]). A reference that
+/// holds a scheme separator in any spelling of [`SCHEME_SEPARATORS`] is a
+/// URL here: dnf reads `gpgkey=https:\/\/user:pass@host/KEY` as a path, the
+/// key read fails, and the warning that names it must not carry the
+/// password. A `file://` value
 /// is also named with `file://` removed, so a reference written
 /// `file://keys:pass@host/KEY` reaches a message as `keys:pass@host/KEY`:
 /// a relative value whose first component holds an `@` has that
@@ -561,7 +597,7 @@ fn authority_end(text: &str, from: usize, rule: AuthorityRule) -> usize {
 /// other text is built from it: a diagnostic is copied into the snapshot
 /// at collection, before redaction, and redaction does not read it.
 pub fn scrub_reference_userinfo(reference: &str) -> Cow<'_, str> {
-    if reference.contains("://") {
+    if find_scheme_separator(reference, 0).is_some() {
         return scrub_url_userinfo(reference);
     }
     if reference.starts_with('/') {
@@ -848,6 +884,14 @@ mod tests {
                 "[copr:copr.fedorainfracloud.org:token:vendor]",
             ),
             ("note: see ://u:p@x", "note: see ://u:p@x"),
+            (
+                r#"{"url":"https:\/\/u:orchid92@a.example\/r","alt":"https:\/\/v:tulip17@b.example\/r"}"#,
+                r#"{"url":"https:\/\/REDACTED@a.example\/r","alt":"https:\/\/REDACTED@b.example\/r"}"#,
+            ),
+            (
+                r"x=https:/\/u:orchid92@a.example/ y=https:\//v:tulip17@b.example/",
+                r"x=https:/\/REDACTED@a.example/ y=https:\//REDACTED@b.example/",
+            ),
         ];
         for (input, want) in cases {
             assert_eq!(scrub_url_userinfo(input), want, "{input}");
@@ -954,9 +998,67 @@ mod tests {
             ),
             ("/etc/pki/rpm-gpg/a@b", "/etc/pki/rpm-gpg/a@b"),
             ("RPM-GPG-KEY-x", "RPM-GPG-KEY-x"),
+            (
+                r"https:\/\/build:CanaryRepoCredential@keys.example.invalid/KEY",
+                r"https:\/\/REDACTED@keys.example.invalid/KEY",
+            ),
+            (
+                r"https:\/\/a:orchid92@h.example\/K,https:/\/b:tulip17@h.example\/K",
+                r"https:\/\/REDACTED@h.example\/K,https:/\/REDACTED@h.example\/K",
+            ),
         ] {
             assert_eq!(scrub_reference_userinfo(input), want, "{input}");
         }
+    }
+
+    /// The finder reads every spelling the list holds, at the first
+    /// place one starts, and nothing that only resembles one.
+    #[test]
+    fn find_scheme_separator_reads_every_spelling() {
+        // (text, where the first separator is)
+        let cases: &[(&str, Option<std::ops::Range<usize>>)] = &[
+            ("https://h", Some(5..8)),
+            (r"https:\/\/h", Some(5..10)),
+            (r"https:/\/h", Some(5..9)),
+            (r"https:\//h", Some(5..9)),
+            ("a:b https://h", Some(9..12)),
+            (r"https:\/h", None),
+            ("https:/h", None),
+            (r"https:\\//h", None),
+            ("", None),
+        ];
+        for (text, want) in cases {
+            assert_eq!(find_scheme_separator(text, 0), *want, "{text}");
+        }
+        assert_eq!(find_scheme_separator("a://b c://d", 2), Some(7..10));
+        assert_eq!(find_scheme_separator("a://b", 99), None);
+    }
+
+    /// A `.repo` value written with JSON's escaped separator has its
+    /// userinfo replaced as the plain one does, and so does each piece a
+    /// key reference names.
+    #[test]
+    fn an_escaped_separator_starts_a_repo_value_credential() {
+        let content = "gpgkey=https:\\/\\/build:orchid92@keys.example.invalid/K\n";
+        assert_eq!(
+            scrub_repo_credentials(content),
+            "gpgkey=https:\\/\\/REDACTED@keys.example.invalid/K\n"
+        );
+        let spans = repo_credential_spans(content);
+        let piece = &content["gpgkey=".len()..content.len() - 1];
+        assert_eq!(
+            without_repo_credentials(piece, "gpgkey=".len(), &spans),
+            "https:\\/\\/REDACTED@keys.example.invalid/K"
+        );
+    }
+
+    /// The compose scrubber reads an escaped separator as the plain one.
+    #[test]
+    fn scrub_compose_secrets_reads_an_escaped_separator() {
+        assert_eq!(
+            scrub_compose_secrets("    DATABASE_URL=postgres:\\/\\/u:orchid92@db/app\n"),
+            "    DATABASE_URL=postgres:\\/\\/<REDACTED>:<REDACTED>@db/app\n"
+        );
     }
 
     #[test]

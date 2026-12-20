@@ -785,6 +785,65 @@ fn t6_a_failed_key_reference_is_named_without_its_credential() {
     }
 }
 
+/// A `gpgkey=` reference written with JSON's escaped separator,
+/// `https:\/\/user:pass@host/KEY`, is a path to dnf, so the key read fails
+/// and the scan warns. The warning, copied into the snapshot before
+/// redaction runs, names it with its userinfo replaced, as the plain
+/// spelling is, and so do the carried repo file, the audit report and
+/// every other file of the scan tree, and refine's view and export.
+#[test]
+fn t6_an_escaped_key_reference_is_named_without_its_credential() {
+    const CRED: &str = "/etc/yum.repos.d/cred.repo";
+    const SECRET: &str = "CanaryRepoCredential";
+    let host = base_host()
+        .file(
+            CRED,
+            "[cred]\nname=Credentialed\nbaseurl=https://repo.example.invalid/rpm/\nenabled=1\n\
+             gpgkey=https:\\/\\/build:CanaryRepoCredential@keys.example.invalid/KEY\n",
+        )
+        .package_from("cred-tool", "cred");
+    let snap = scan_finished(host);
+    let warned: Vec<&str> = snap
+        .warnings
+        .iter()
+        .filter(|w| w.message.contains(&format!("named in {CRED} ")))
+        .map(|w| w.message.as_str())
+        .collect();
+    // The message prints the reference with `escape_debug`, so each
+    // backslash reads doubled.
+    assert!(
+        warned.len() == 1
+            && warned[0]
+                .starts_with("GPG key https:\\\\/\\\\/REDACTED@keys.example.invalid/KEY named in "),
+        "{warned:?}"
+    );
+    let carried = "[cred]\nname=Credentialed\nbaseurl=https://repo.example.invalid/rpm/\n\
+                   enabled=1\ngpgkey=https:\\/\\/REDACTED@keys.example.invalid/KEY\n";
+    let repo = rpm(&snap)
+        .repo_files
+        .iter()
+        .find(|f| f.path == CRED)
+        .unwrap();
+    assert_eq!(repo.content, carried);
+
+    let loaded = reload(&snap);
+    let tree = render_export(&loaded);
+    assert_eq!(staged(tree.path(), CRED).as_deref(), Some(carried));
+    let audit = std::fs::read_to_string(tree.path().join("audit-report.md"))
+        .expect("the scan tree has an audit report");
+    assert!(
+        audit.contains("REDACTED@keys.example.invalid/KEY named in "),
+        "the audit report lists the warning"
+    );
+    let mut all = vec![(
+        "snapshot".to_string(),
+        serde_json::to_vec(&snap).expect("the snapshot serializes"),
+    )];
+    all.extend(tree_files(tree.path()));
+    all.extend(refine_artifacts(&session(&loaded)));
+    assert_absent_from(SECRET, &all);
+}
+
 /// A password cut by the parser before anything names it leaks no piece.
 /// The parser cuts a `gpgkey=` value at a trailing `#` or `;` comment,
 /// splits it at commas and whitespace, and starts a new piece at each

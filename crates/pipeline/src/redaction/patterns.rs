@@ -1,23 +1,26 @@
+use inspectah_core::redaction::SCHEME_SEPARATORS;
 use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionKind,
 };
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
-/// A URL's scheme separator as a regex fragment: `://`, or JSON's
-/// escaped spelling `:\/\/`, where either slash may carry the backslash
-/// on its own. `{"url":"https:\/\/abc123@host/r"}` is valid JSON for
-/// `https://abc123@host/r`, and matching only the literal `://` shipped
-/// its credential. Every URL credential matcher keys on this, so the
+/// A URL's scheme separator as a regex fragment: any spelling core's
+/// [`SCHEME_SEPARATORS`] lists, `://` or JSON's escaped `:\/\/` with a
+/// backslash before either slash, as one non-capturing group. Built from
+/// that list, so the pipeline's matchers and core's scrubbers cannot read
+/// different spellings. Every URL credential matcher keys on this, so the
 /// escaped form is masked as the plain one is; the escapes themselves are
-/// kept. Decoding the string instead is format-aware redaction, which
-/// stays design only (Mark Russell, 2026-11-21).
-pub(crate) const SCHEME_SEPARATOR: &str = r":\\?/\\?/";
+/// kept.
+pub(crate) static SCHEME_SEPARATOR: LazyLock<String> = LazyLock::new(|| {
+    let spellings: Vec<String> = SCHEME_SEPARATORS.iter().map(|s| regex::escape(s)).collect();
+    format!("(?:{})", spellings.join("|"))
+});
 
 /// [`SCHEME_SEPARATOR`], compiled, for code that finds a separator
 /// without a larger pattern around it.
 pub(crate) static SCHEME_SEPARATOR_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(SCHEME_SEPARATOR).expect("scheme separator regex"));
+    LazyLock::new(|| Regex::new(&SCHEME_SEPARATOR).expect("scheme separator regex"));
 
 /// A compiled pattern with its metadata for secret detection.
 pub(crate) struct SecretPattern {
@@ -129,6 +132,7 @@ pub(crate) static GENERIC_CREDENTIAL_PATTERN: LazyLock<usize> = LazyLock::new(||
 
 /// All compiled patterns. `LazyLock` ensures they compile exactly once.
 pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
+    let sep = SCHEME_SEPARATOR.as_str();
     vec![
         // PEM private key blocks (full BEGIN...END matching with dotall).
         // Any label ending in PRIVATE KEY, as the machine-state class's
@@ -248,7 +252,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // with no credential cannot pair with an `@` on a later line; spaces
         // and tabs are allowed, as a host's malformed URL can hold them.
         SecretPattern {
-            regex: Regex::new(&format!(r"jdbc:[a-z]+{SCHEME_SEPARATOR}(?P<secret>[^\r\n]*(?:@|password=[^&\s])\S*)")).unwrap(),
+            regex: Regex::new(&format!(r"jdbc:[a-z]+{sep}(?P<secret>[^\r\n]*(?:@|password=[^&\s])\S*)")).unwrap(),
             finding_kind: FindingKind::JdbcPassword,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
@@ -275,7 +279,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // `postgres://host:5432/db?u=a@b` the port, path and query up to
         // the `@` are taken as the password. The two read the same.
         SecretPattern {
-            regex: Regex::new(&format!(r"postgres(?:ql)?{SCHEME_SEPARATOR}[^:\r\n]+:(?P<secret>[^/?#\s]+|[^@\r\n]+)@")).unwrap(),
+            regex: Regex::new(&format!(r"postgres(?:ql)?{sep}[^:\r\n]+:(?P<secret>[^/?#\s]+|[^@\r\n]+)@")).unwrap(),
             finding_kind: FindingKind::PostgresPassword,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
@@ -289,7 +293,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // MongoDB connection URI with password; one line, and to the
         // authority's last `@`, as Postgres.
         SecretPattern {
-            regex: Regex::new(&format!(r"mongodb(?:\+srv)?{SCHEME_SEPARATOR}[^:\r\n]+:(?P<secret>[^/?#\s]+|[^@\r\n]+)@")).unwrap(),
+            regex: Regex::new(&format!(r"mongodb(?:\+srv)?{sep}[^:\r\n]+:(?P<secret>[^/?#\s]+|[^@\r\n]+)@")).unwrap(),
             finding_kind: FindingKind::MongodbPassword,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
@@ -303,7 +307,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // Redis connection URI with password; one line, and to the
         // authority's last `@`, as Postgres.
         SecretPattern {
-            regex: Regex::new(&format!(r"redis{SCHEME_SEPARATOR}:(?P<secret>[^/?#\s]+|[^@\r\n]+)@")).unwrap(),
+            regex: Regex::new(&format!(r"redis{sep}:(?P<secret>[^/?#\s]+|[^@\r\n]+)@")).unwrap(),
             finding_kind: FindingKind::RedisPassword,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,

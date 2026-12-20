@@ -39,8 +39,9 @@ const REDACTION_ALLOWLIST: &[&str] = &["etc/pam.d/"];
 /// any spelling [`SCHEME_SEPARATOR`] reads, so a JSON-escaped registry URL
 /// the scrubber masked is counted too.
 static URL_AUTH_REDACTED_MARKER: LazyLock<Regex> = LazyLock::new(|| {
+    let sep = SCHEME_SEPARATOR.as_str();
     Regex::new(&format!(
-        "{SCHEME_SEPARATOR}{}@",
+        "{sep}{}@",
         regex::escape(URL_USERINFO_PLACEHOLDER)
     ))
     .expect("URL auth redacted marker regex")
@@ -171,10 +172,8 @@ fn is_allowlisted_path(path: &str) -> bool {
 /// password is still a password, and excluding those characters from the
 /// user name once left it unmasked.
 static PROXY_CRED_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r"({SCHEME_SEPARATOR}[^:/@\s]*:)([^/?#\s]+|[^@\s]+)(@)"
-    ))
-    .expect("proxy regex")
+    let sep = SCHEME_SEPARATOR.as_str();
+    Regex::new(&format!(r"({sep}[^:/@\s]*:)([^/?#\s]+|[^@\s]+)(@)")).expect("proxy regex")
 });
 
 /// Compiled regex for bare `proxy_password=VALUE` lines in DNF/Yum configs.
@@ -240,8 +239,9 @@ const NETWORK_PATH_CONTEXT: &str = r#"(^|=[ \t]*|:[ \t]+|["'])"#;
 /// or query (`https://host/a@b`), or in a value after a double quote, a
 /// bracket or whitespace, is never taken for userinfo.
 static URL_USER_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    let sep = SCHEME_SEPARATOR.as_str();
     Regex::new(&format!(
-        r"({SCHEME_SEPARATOR})([^:{USER_NAME_STOP}]+(?:@[^{USER_NAME_STOP}]*)*)(@)"
+        r"({sep})([^:{USER_NAME_STOP}]+(?:@[^{USER_NAME_STOP}]*)*)(@)"
     ))
     .expect("URL user name regex")
 });
@@ -277,17 +277,16 @@ static NETWORK_PATH_USER_INFO_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// last `@`, or to the line's first, so a host name before a port
 /// (`://host:8081/`) with no `@` after it is not taken for a user name.
 static URL_USER_NAME_WITH_PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r"({SCHEME_SEPARATOR})([^:/@\s]+)(:(?:[^/?#\s]*|[^@\s]*)@)"
-    ))
-    .expect("URL user name with password regex")
+    let sep = SCHEME_SEPARATOR.as_str();
+    Regex::new(&format!(r"({sep})([^:/@\s]+)(:(?:[^/?#\s]*|[^@\s]*)@)"))
+        .expect("URL user name with password regex")
 });
 
 /// A value that is one URL and nothing else: a scheme, `://` and no
 /// whitespace.
 static URL_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"^[A-Za-z][A-Za-z0-9+.\-]*{SCHEME_SEPARATOR}\S*$"))
-        .expect("URL value regex")
+    let sep = SCHEME_SEPARATOR.as_str();
+    Regex::new(&format!(r"^[A-Za-z][A-Za-z0-9+.\-]*{sep}\S*$")).expect("URL value regex")
 });
 
 /// Options controlling redaction sensitivity.
