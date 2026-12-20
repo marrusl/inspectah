@@ -189,6 +189,28 @@ describe("a refused Exclude all", () => {
     );
   });
 
+  // The server refuses a batch that resolves no row with the 422 it sends
+  // for an op on an advisory row: shown on the page as that refusal is,
+  // and never announced as an exclusion.
+  it("shows a batch with no row to exclude as the row-level refusal", async () => {
+    batchRefusal = {
+      status: 422,
+      body: { error: "advisory finding is not toggleable: no row in packages-group takes a decision" },
+    };
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open navigation" }),
+    );
+    await excludeAllPackages();
+    await act(async () => settleBatch());
+
+    const alert = await screen.findByTestId("op-failure");
+    expect(alert).toHaveTextContent(OP_FAILURE_TITLE);
+    expect(alert).toHaveTextContent("no row in packages-group takes a decision");
+    await waitFor(() => expect(kebab()).toBeEnabled());
+    expect(screen.getByTestId("batch-toggle-announce")).toHaveTextContent(/^$/);
+  });
+
   it("says nothing on the page when there was nothing to change", async () => {
     batchRefusal = {
       status: 422,

@@ -904,6 +904,12 @@ pub struct ViewResponse {
     pub machine_state_steps: Vec<ProvisioningStepDto>,
     /// The class entries the next export's `x-export-warnings` carries.
     pub machine_state_notices: Vec<ExportWarning>,
+    /// Every slug `POST /api/batch-toggle/{slug}` accepts (each group with
+    /// actionable sections and each triage section of one), with the
+    /// number of rows its "Exclude all" would exclude. The sidebar offers
+    /// the action only where it is above zero; the handler refuses a slug
+    /// at zero with 422.
+    pub batch_exclude_targets: std::collections::BTreeMap<String, usize>,
 }
 
 /// The `/api/op` answer: the view after the op, and the `warn` rows a

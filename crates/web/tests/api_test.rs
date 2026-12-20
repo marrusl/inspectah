@@ -1718,6 +1718,68 @@ async fn set_include_on_advisory_returns_422() {
     );
 }
 
+/// "Exclude all" on a section whose every row is advisory resolves no
+/// target. It is refused with 422, as the row-level advisory op is, and
+/// records nothing: a 200 here would let the sidebar announce an exclusion
+/// that never happened.
+#[tokio::test]
+async fn batch_exclude_with_no_decided_row_returns_422() {
+    let state = advisory_state();
+    let api = app(state.clone());
+    for slug in ["config", "system-config"] {
+        let (status, json) = post_json(
+            &api,
+            &format!("/api/batch-toggle/{slug}"),
+            serde_json::json!({"include": false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}: {json}");
+        let message = json["error"]
+            .as_str()
+            .expect("error body carries a message");
+        assert!(message.contains("advisory"), "{slug}: {message}");
+        assert!(
+            message.contains(slug),
+            "the refusal names the slug: {message}"
+        );
+    }
+    assert_eq!(ops_len(&api).await, 0, "nothing is recorded");
+    let generation = state.session.lock().unwrap().generation();
+    assert_eq!(generation, 0, "the session is unchanged");
+}
+
+/// The view sends, for every slug "Exclude all" accepts, how many rows it
+/// would exclude, so the sidebar offers the action only where a row can
+/// move. Reference-only groups and non-triage sections are not listed.
+#[tokio::test]
+async fn view_counts_the_rows_each_exclude_all_would_exclude() {
+    let (status, view) = get_json(&app(advisory_state()), "/api/view").await;
+    assert_eq!(status, StatusCode::OK);
+    let targets = view["batch_exclude_targets"]
+        .as_object()
+        .expect("the view lists the batch targets");
+    assert_eq!(
+        targets["config"], 0,
+        "an advisory row is no target: {targets:?}"
+    );
+    assert_eq!(targets["system-config"], 0, "{targets:?}");
+    assert!(targets.contains_key("packages-group"), "{targets:?}");
+    assert_eq!(
+        targets["kernel_boot"], 0,
+        "Kernel & Boot holds no decision row"
+    );
+    for absent in ["network-group", "storage-group", "secrets", "network"] {
+        assert!(!targets.contains_key(absent), "{absent}: {targets:?}");
+    }
+
+    let (status, view) = get_json(&app(test_state()), "/api/view").await;
+    assert_eq!(status, StatusCode::OK);
+    let config = view["batch_exclude_targets"]["config"]
+        .as_u64()
+        .expect("a count for config");
+    assert!(config > 0, "a decided config row is a target: {view}");
+}
+
 #[tokio::test]
 async fn set_include_on_inventory_returns_422() {
     let app = app(test_state());
@@ -5518,6 +5580,8 @@ async fn batch_toggle_system_tuning_produces_exactly_the_tuned_op() {
 
 #[tokio::test]
 async fn batch_toggle_kernel_boot_no_longer_reaches_the_tuned_row() {
+    // Kernel & Boot holds no decision row, so its batch has no target and
+    // is refused; the tuned row belongs to system_tuning.
     let state = tuned_state();
     let (status, body) = post_json(
         &app(state.clone()),
@@ -5525,7 +5589,7 @@ async fn batch_toggle_kernel_boot_no_longer_reaches_the_tuned_row() {
         serde_json::json!({"include": false}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(
         !timeline_items(&state).contains(&tuned_item()),
         "the tuned row belongs to system_tuning"

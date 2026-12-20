@@ -83,6 +83,7 @@ const MOCK_VIEW = {
   local_user_delivery: "provisioning",
   package_groups: [],
   session_is_sensitive: false,
+  batch_exclude_targets: {},
 };
 
 const MOCK_SECTIONS = [

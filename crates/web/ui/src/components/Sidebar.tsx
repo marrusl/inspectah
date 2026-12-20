@@ -101,6 +101,16 @@ function batchScope(slug: string, viewData?: ViewResponse | null): string {
 }
 
 /**
+ * Whether "Exclude all" on `slug` has a row to exclude in the live view.
+ * The server counts the rows its batch would exclude, so an all-advisory
+ * section, or one with no decision row at all, offers no action that
+ * would change nothing; before the view loads, nothing is offered.
+ */
+function hasExcludeTarget(slug: string, viewData?: ViewResponse | null): boolean {
+  return (viewData?.batch_exclude_targets[slug] ?? 0) > 0;
+}
+
+/**
  * A triage section's decision count as badge text, "..." while its data
  * loads, or `null` for a section this sidebar does not count. That is a
  * section with no rule to count it (Kernel & Boot, Security & Access
@@ -417,9 +427,10 @@ export function Sidebar({
    *  group label -> kebab menu (if present) -> no more stops.
    *  ArrowDown moves into children; ArrowUp on first child returns to heading.
    *
-   *  Ctrl+Shift+X (or Cmd+Shift+X): "Exclude all" when a triage group
-   *  heading or singleton triage NavItem has focus. No-op on reference-only
-   *  groups. There is no include shortcut: "Include all" was removed
+   *  Ctrl+Shift+X (or Cmd+Shift+X): "Exclude all" when a section that
+   *  offers it has focus: only those render the actionable wrapper, so it
+   *  is a no-op on reference-only groups and on a section the live view
+   *  gives nothing to exclude. There is no include shortcut: "Include all" was removed
    *  (spec § 9.1). */
   const handleSidebarKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -603,7 +614,7 @@ export function Sidebar({
           </>
         );
 
-        if (hasKebab) {
+        if (hasKebab && hasExcludeTarget(group.slug, viewData)) {
           return (
             <NavItemWithKebab
               key={sec.id}
@@ -646,7 +657,9 @@ export function Sidebar({
 
       /** Build a per-section kebab for a triage section inside a multi-section group. */
       const sectionKebab = (sec: { id: string; label: string; is_triage: boolean }) => {
-        if (!sec.is_triage || !onBatchToggle) return null;
+        if (!sec.is_triage || !onBatchToggle || !hasExcludeTarget(sec.id, viewData)) {
+          return null;
+        }
         const secMenuOpen = openMenuSlug === sec.id;
         const secPending = batchPending.has(sec.id);
         return (

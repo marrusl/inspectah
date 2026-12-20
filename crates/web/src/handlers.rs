@@ -798,18 +798,19 @@ pub struct BatchTogglePayload {
     pub include: bool,
 }
 
-/// Batch-toggle all actionable items in a named section group.
+/// Exclude every decided row of a named section group, or of one triage
+/// section, as one batch: "Exclude all" (spec § 9.1, decision 46).
 ///
-/// Advisory items are left unchanged. Returns the updated view response.
-/// Route parameter is a `SectionGroup::slug()` value. Reference-only groups
-/// (network, storage, secrets) return 404 — no batch operations allowed.
+/// Locked and informational rows get no op. A slug that resolves to no op
+/// is refused with 422, as an op on an advisory row is: there is nothing
+/// to exclude, so success would announce a change that did not happen.
+/// Returns the updated view response. Reference-only groups (network,
+/// storage, secrets) return 404: no batch operations allowed.
 pub async fn batch_toggle_group(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(group_slug): axum::extract::Path<String>,
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, AppError> {
-    use inspectah_pipeline::section_group::SectionGroup;
-
     let payload: BatchTogglePayload = serde_json::from_slice(&body).map_err(|e| {
         AppError(inspectah_refine::types::RefineError::BadRequest(format!(
             "invalid batch toggle payload: {e}"
@@ -824,6 +825,61 @@ pub async fn batch_toggle_group(
             inspectah_refine::types::RefineError::BulkIncludeNotAccepted,
         ));
     }
+
+    let mut session = state.session.lock().unwrap();
+    let ops = batch_exclude_ops(session.snapshot(), &group_slug).map_err(AppError)?;
+    if ops.is_empty() {
+        return Err(AppError(
+            inspectah_refine::types::RefineError::AdvisoryNotToggleable(format!(
+                "no row in {group_slug} takes a decision"
+            )),
+        ));
+    }
+
+    // Apply all ops as a single batch so undo reverses the entire operation.
+    session.apply_batch(ops).map_err(AppError)?;
+
+    Ok(Json(
+        serde_json::to_value(crate::adapter::build_web_view(&session)).unwrap(),
+    ))
+}
+
+/// Every slug "Exclude all" accepts, with the number of rows it would
+/// exclude: each group with actionable sections, and each triage section
+/// of one. The view sends it so the sidebar offers the action only where
+/// it has a row to exclude; a count is the length of the batch
+/// [`batch_exclude_ops`] builds, so the menu and the handler cannot
+/// disagree.
+pub(crate) fn batch_exclude_targets(
+    snap: &inspectah_core::snapshot::InspectionSnapshot,
+) -> std::collections::BTreeMap<String, usize> {
+    use inspectah_pipeline::section_group::SectionGroup;
+    SectionGroup::all_in_order()
+        .iter()
+        .filter(|g| g.has_actionable_sections())
+        .flat_map(|g| {
+            std::iter::once(g.slug().to_string()).chain(
+                g.member_sections()
+                    .iter()
+                    .filter(|s| s.is_triage)
+                    .map(|s| s.id.to_string()),
+            )
+        })
+        .map(|slug| {
+            let count = batch_exclude_ops(snap, &slug).map_or(0, |ops| ops.len());
+            (slug, count)
+        })
+        .collect()
+}
+
+/// The exclusions "Exclude all" on `group_slug` records: one per decided
+/// row of the group, or of the triage section the slug names. An unknown
+/// slug and a reference-only group are refused with `NotFound`.
+pub(crate) fn batch_exclude_ops(
+    snap: &inspectah_core::snapshot::InspectionSnapshot,
+    group_slug: &str,
+) -> Result<Vec<inspectah_refine::types::RefinementOp>, inspectah_refine::types::RefineError> {
+    use inspectah_pipeline::section_group::SectionGroup;
 
     // Lookup by group slug first, then fall back to per-section ID.
     // Per-section slugs (e.g. "config") let the sidebar anchor the batch
@@ -842,7 +898,7 @@ pub async fn batch_toggle_group(
                     .any(|s| s.id == group_slug && s.is_triage)
         });
         if is_known_section {
-            Some(group_slug.as_str())
+            Some(group_slug)
         } else {
             None
         }
@@ -851,8 +907,8 @@ pub async fn batch_toggle_group(
     };
 
     if group.is_none() && section_only.is_none() {
-        return Err(AppError(inspectah_refine::types::RefineError::NotFound(
-            format!("unknown batch toggle group: {group_slug}"),
+        return Err(inspectah_refine::types::RefineError::NotFound(format!(
+            "unknown batch toggle group: {group_slug}"
         )));
     }
 
@@ -860,13 +916,10 @@ pub async fn batch_toggle_group(
     if let Some(g) = group
         && !g.has_actionable_sections()
     {
-        return Err(AppError(inspectah_refine::types::RefineError::NotFound(
-            format!("batch toggle not supported for reference-only group: {group_slug}"),
+        return Err(inspectah_refine::types::RefineError::NotFound(format!(
+            "batch toggle not supported for reference-only group: {group_slug}"
         )));
     }
-
-    let mut session = state.session.lock().unwrap();
-    let snap = session.snapshot().clone();
 
     // An exclusion of every decided row in the group: a locked or
     // informational row offers no decision, so it gets no op.
@@ -1139,12 +1192,7 @@ pub async fn batch_toggle_group(
         }
     }
 
-    // Apply all ops as a single batch so undo reverses the entire operation.
-    session.apply_batch(ops).map_err(AppError)?;
-
-    Ok(Json(
-        serde_json::to_value(crate::adapter::build_web_view(&session)).unwrap(),
-    ))
+    Ok(ops)
 }
 
 // -- Group metadata endpoint ----------------------------------------------
@@ -1997,7 +2045,10 @@ mod tests {
     // -- Batch toggle handler slug migration tests ---------------------------
 
     #[tokio::test]
-    async fn batch_toggle_actionable_groups_return_200() {
+    async fn batch_toggle_actionable_groups_are_recognized() {
+        // Every actionable slug is looked up and its batch built; on an
+        // empty snapshot each has no target, so each is the zero-target
+        // refusal, never `NotFound`.
         use inspectah_pipeline::section_group::SectionGroup;
 
         let snap = empty_snapshot();
@@ -2023,8 +2074,13 @@ mod tests {
             )
             .await;
             assert!(
-                result.is_ok(),
-                "actionable group slug {slug} should return 200"
+                matches!(
+                    result,
+                    Err(AppError(
+                        inspectah_refine::types::RefineError::AdvisoryNotToggleable(_)
+                    ))
+                ),
+                "actionable group slug {slug} should be found and have no target"
             );
         }
     }
@@ -2100,8 +2156,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn batch_toggle_zero_actionable_items_returns_200() {
-        // Empty snapshot → zero items to toggle, but not an error
+    async fn batch_toggle_zero_actionable_items_is_refused() {
+        // Empty snapshot → zero items to toggle: refused, as an op on an
+        // advisory row is, so nothing claims an exclusion happened.
         let snap = empty_snapshot();
         let session = RefineSession::new(snap);
         let state = Arc::new(AppState {
@@ -2118,8 +2175,13 @@ mod tests {
         )
         .await;
         assert!(
-            result.is_ok(),
-            "batch toggle with zero actionable items should return 200"
+            matches!(
+                result,
+                Err(AppError(
+                    inspectah_refine::types::RefineError::AdvisoryNotToggleable(_)
+                ))
+            ),
+            "batch toggle with zero actionable items should be refused"
         );
     }
 

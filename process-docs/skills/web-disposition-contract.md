@@ -120,6 +120,21 @@ copy for machine-state rows). Where the UI says anything about it, it
 words it as a statement, never as "failed" or "not saved"; every other
 error keeps its failure wording.
 
+**An Exclude all with no target is refused, not a no-op.** A batch
+whose rows are all already excluded is the `nothing to change:` no-op
+above. A batch that resolves no row at all (every row informational or
+locked, or a section with no decision row, such as Kernel & Boot) is a
+422 `advisory finding is not toggleable: no row in <slug> takes a
+decision`, the refusal an op on an advisory row gets: a 200 there let the
+sidebar announce an exclusion that never happened. The UI must not offer
+it in the first place: the view's `batch_exclude_targets` maps every
+slug `/api/batch-toggle` accepts to the length of the batch
+`batch_exclude_ops` (`handlers.rs`) would build, and `Sidebar` renders a
+section's kebab, and with it the Ctrl+Shift+X wrapper, only where that
+count is above zero. Build the count from the same function as the
+handler; a client-side count of view rows misses sections the view does
+not carry (SELinux, non-RPM software).
+
 **The `warn` acknowledgement** (convergence spec § 9.1, decision 33).
 `SetInclude` and the three variant ops carry `acknowledged: bool`,
 default `false`. `RefineSession::check_acknowledgement` refuses, with

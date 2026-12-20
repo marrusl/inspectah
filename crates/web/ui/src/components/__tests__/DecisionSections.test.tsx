@@ -144,6 +144,7 @@ const MOCK_VIEW: ViewResponse = {
   machine_state: [],
   machine_state_steps: [],
   machine_state_notices: [],
+  batch_exclude_targets: {},
 };
 
 /** The recorded package row, with the fields these tests read. */
@@ -232,6 +233,7 @@ function makeViewResponse(
     machine_state: [],
     machine_state_steps: [],
     machine_state_notices: [],
+    batch_exclude_targets: {},
   };
 }
 

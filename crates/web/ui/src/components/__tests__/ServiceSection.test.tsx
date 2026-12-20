@@ -106,6 +106,7 @@ const MOCK_VIEW: ViewResponse = {
   machine_state: [],
   machine_state_steps: [],
   machine_state_notices: [],
+  batch_exclude_targets: {},
 };
 
 const defaultProps = {

@@ -159,6 +159,20 @@ const MOCK_VIEW_DATA: ViewResponse = {
   machine_state: [],
   machine_state_steps: [],
   machine_state_notices: [],
+  batch_exclude_targets: {
+    "packages-group": 2,
+    packages: 2,
+    "system-config": 3,
+    config: 3,
+    "services-scheduling": 2,
+    units: 1,
+    containers: 1,
+    identity: 0,
+    users_groups: 0,
+    software: 2,
+    non_rpm_software: 1,
+    unmanaged_files: 1,
+  },
 };
 
 const MOCK_HEALTH: HealthResponse = {
@@ -1476,6 +1490,13 @@ describe("Sidebar", () => {
         error: new ApiError(422, { error: "unknown target: config" }),
         text: "",
       },
+      {
+        name: "a batch with no row to exclude is left to the owner",
+        error: new ApiError(422, {
+          error: "advisory finding is not toggleable: no row in config takes a decision",
+        }),
+        text: "",
+      },
     ])("$name", async ({ error, text }) => {
       const refused = vi.fn(() => Promise.reject(error));
       render(
@@ -1921,3 +1942,81 @@ describe("Sidebar batch toggle pending guard", () => {
     expect(onBatchToggle).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("Exclude all follows the live view's targets", () => {
+  const onBatchToggle = vi.fn(() => Promise.resolve());
+
+  beforeEach(() => {
+    onBatchToggle.mockClear();
+  });
+
+  /** The mock view with `slug`'s Exclude all reaching no row. */
+  function viewWithNoTarget(...slugs: string[]): ViewResponse {
+    const targets = { ...MOCK_VIEW_DATA.batch_exclude_targets };
+    for (const slug of slugs) targets[slug] = 0;
+    return { ...MOCK_VIEW_DATA, batch_exclude_targets: targets };
+  }
+
+  function renderSidebar(viewData: ViewResponse | null) {
+    return render(
+      <Sidebar
+        activeSection="config"
+        onSelect={vi.fn()}
+        sections={MOCK_SECTIONS}
+        health={MOCK_HEALTH}
+        viewData={viewData}
+        groups={MOCK_GROUPS}
+        onBatchToggle={onBatchToggle}
+      />,
+    );
+  }
+
+  it("offers no Exclude all on a section whose rows are all advisory", () => {
+    renderSidebar(viewWithNoTarget("config"));
+    expect(screen.queryByTestId("kebab-config")).not.toBeInTheDocument();
+    // A section with a target keeps its menu.
+    expect(screen.getByTestId("kebab-units")).toBeInTheDocument();
+  });
+
+  it("offers no Exclude all on a singleton group with nothing to exclude", () => {
+    renderSidebar(viewWithNoTarget("packages-group"));
+    expect(screen.queryByTestId("kebab-packages-group")).not.toBeInTheDocument();
+    // The section is still a link.
+    expect(screen.getByText("Packages").closest("a")).toBeTruthy();
+  });
+
+  it("offers no Exclude all before the view has loaded", () => {
+    renderSidebar(null);
+    expect(screen.queryByTestId("kebab-config")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kebab-packages-group")).not.toBeInTheDocument();
+  });
+
+  it("ignores Ctrl+Shift+X on a section with nothing to exclude", () => {
+    renderSidebar(viewWithNoTarget("config"));
+    const configLink = screen.getByText("Configuration Files").closest("a");
+    expect(configLink).toBeTruthy();
+    configLink!.focus();
+    fireEvent.keyDown(configLink!, { key: "x", ctrlKey: true, shiftKey: true });
+    expect(onBatchToggle).not.toHaveBeenCalled();
+    // No announcement claims an exclusion.
+    expect(screen.queryByText(/excluded from Configuration Files/)).not.toBeInTheDocument();
+  });
+
+  it("drops the menu when a new view leaves the section with nothing to exclude", () => {
+    const { rerender } = renderSidebar(MOCK_VIEW_DATA);
+    expect(screen.getByTestId("kebab-config")).toBeInTheDocument();
+    rerender(
+      <Sidebar
+        activeSection="config"
+        onSelect={vi.fn()}
+        sections={MOCK_SECTIONS}
+        health={MOCK_HEALTH}
+        viewData={viewWithNoTarget("config")}
+        groups={MOCK_GROUPS}
+        onBatchToggle={onBatchToggle}
+      />,
+    );
+    expect(screen.queryByTestId("kebab-config")).not.toBeInTheDocument();
+  });
+});
+

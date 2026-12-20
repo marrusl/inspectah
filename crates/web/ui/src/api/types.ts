@@ -1409,6 +1409,13 @@ export interface ViewResponse extends RefinedView {
    * for byte. Always present.
    */
   machine_state_notices: ExportWarning[];
+  /**
+   * Every slug `POST /api/batch-toggle/{slug}` accepts, with the number
+   * of rows its "Exclude all" would exclude. The sidebar offers the action
+   * only where it is above zero; the server refuses a slug at zero with
+   * 422 (Rust: `ViewResponse::batch_exclude_targets`).
+   */
+  batch_exclude_targets: Record<string, number>;
 }
 
 /**

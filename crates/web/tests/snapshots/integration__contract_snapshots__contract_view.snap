@@ -14,6 +14,25 @@ expression: json
     "strategy": "os-release",
     "user_added_count": 0
   },
+  "batch_exclude_targets": {
+    "config": 5,
+    "containers": 1,
+    "identity": 0,
+    "kernel_boot": 0,
+    "language_packages": 1,
+    "non_rpm_software": 0,
+    "packages": 1,
+    "packages-group": 1,
+    "scheduled_tasks": 0,
+    "selinux": 0,
+    "services-scheduling": 2,
+    "software": 1,
+    "system-config": 5,
+    "system_tuning": 0,
+    "units": 1,
+    "unmanaged_files": 0,
+    "users_groups": 0
+  },
   "config_files": [
     {
       "advisories": [],

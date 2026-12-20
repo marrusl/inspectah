@@ -71,6 +71,7 @@ function view(config_files: RefinedConfig[]): ViewResponse {
     machine_state: [],
     machine_state_steps: [],
     machine_state_notices: [],
+    batch_exclude_targets: {},
   };
 }
 

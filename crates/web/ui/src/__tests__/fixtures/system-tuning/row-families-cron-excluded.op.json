@@ -10,6 +10,25 @@
     "strategy": "os-release",
     "user_added_count": 1
   },
+  "batch_exclude_targets": {
+    "config": 1,
+    "containers": 2,
+    "identity": 0,
+    "kernel_boot": 0,
+    "language_packages": 1,
+    "non_rpm_software": 0,
+    "packages": 2,
+    "packages-group": 2,
+    "scheduled_tasks": 2,
+    "selinux": 0,
+    "services-scheduling": 7,
+    "software": 2,
+    "system-config": 2,
+    "system_tuning": 1,
+    "units": 3,
+    "unmanaged_files": 1,
+    "users_groups": 0
+  },
   "config_files": [
     {
       "advisories": [],

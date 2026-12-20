@@ -674,6 +674,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(
             &projected,
         ),
+        batch_exclude_targets: crate::handlers::batch_exclude_targets(session.snapshot()),
     }
 }
 

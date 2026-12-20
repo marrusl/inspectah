@@ -3478,11 +3478,11 @@ async fn system_tuning_toggle_without_a_tuned_profile_records_nothing_groups() {
     let before = history(&state);
     assert!(before.2, "the setup leaves a pending redo");
 
-    // "Exclude all" is accepted and records nothing; an include is
-    // refused outright (spec § 9.1), and records nothing either.
+    // "Exclude all" has no row to exclude, so it is refused with 422; an
+    // include is refused outright (spec § 9.1). Neither records anything.
     for (include, status) in [
         (true, axum::http::StatusCode::BAD_REQUEST),
-        (false, axum::http::StatusCode::OK),
+        (false, axum::http::StatusCode::UNPROCESSABLE_ENTITY),
     ] {
         let body = serde_json::to_vec(&serde_json::json!({ "include": include })).unwrap();
         let response = inspectah_web::handlers::batch_toggle_group(

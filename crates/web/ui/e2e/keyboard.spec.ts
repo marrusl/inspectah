@@ -151,6 +151,21 @@ test.describe("Bulk shortcuts", () => {
     expect(batchBodies[0]).toEqual({ slug: "config", body: { include: false } });
   });
 
+  // The recorded view gives Kernel & Boot no row to exclude (its loaded
+  // modules are inventory), so it offers no Exclude all, by menu or key.
+  test("a section with nothing to exclude offers no Exclude all", async ({ page }) => {
+    const sidebar = page.locator(".inspectah-layout__sidebar");
+    await expect(sidebar.getByTestId("kebab-config")).toBeVisible();
+    await expect(sidebar.getByTestId("kebab-kernel_boot")).toHaveCount(0);
+    const entry = sidebarLink(sidebar, "Kernel & Boot");
+    await entry.focus();
+    await page.keyboard.press("Control+Shift+X");
+    // Give a stray request time to arrive before asserting none did.
+    await page.waitForTimeout(300);
+    expect(batchBodies).toEqual([]);
+    await expect(page.getByTestId("batch-toggle-announce")).toHaveText("");
+  });
+
   test("Shift and X on Packages asks first, then excludes", async ({ page }) => {
     const entry = sidebarLink(page.locator(".inspectah-layout__sidebar"), "Packages");
     await entry.focus();
