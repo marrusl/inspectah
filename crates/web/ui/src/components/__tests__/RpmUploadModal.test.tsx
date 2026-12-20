@@ -7,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { RpmUploadModal } from "../RpmUploadModal";
+import { RpmUploadModal, validateRpmFile } from "../RpmUploadModal";
 import { RpmBatchUploadModal } from "../RpmBatchUploadModal";
 import type { UploadMatchResult } from "../../hooks/useRpmUpload";
 
@@ -392,5 +392,56 @@ describe("RpmBatchUploadModal", () => {
     });
     // No conflict alerts
     expect(screen.queryByText(/Conflicting uploads/)).not.toBeInTheDocument();
+  });
+});
+
+// The server decides the match from the RPM header; the filename only picks
+// which package to check (match_uploaded_rpm in crates/refine). The modal
+// must never refuse a file the server would accept, and refuses early only
+// what the filename shows can never match this package.
+describe("validateRpmFile", () => {
+  it.each([
+    ["full NEVRA filename", "units", "aarch64", "units-2.21-4.el9.aarch64.rpm"],
+    ["noarch package with a noarch file", "epel-release", "noarch", "epel-release-9-7.el9.noarch.rpm"],
+    ["filename with no version part", "units", "aarch64", "units.aarch64.rpm"],
+    ["no-version filename whose name is not the package's", "units", "aarch64", "units-snapshot.aarch64.rpm"],
+    ["vendor underscore arch suffix", "google-chrome-stable", "x86_64", "google-chrome-stable_current_x86_64.rpm"],
+    ["shortened-prefix name the server matches", "epel-release", "noarch", "epel-release-latest-9.noarch.rpm"],
+    ["uppercase .RPM suffix the server allows", "units", "aarch64", "units-2.21-4.el9.aarch64.RPM"],
+    ["filename with no recognised arch, left to the header", "units", "aarch64", "units-latest.rpm"],
+  ])("accepts %s", (_label, name, arch, filename) => {
+    expect(validateRpmFile(name, arch, filename)).toEqual({ valid: true });
+  });
+
+  it("refuses a noarch file for an arch-specific package", () => {
+    const result = validateRpmFile("units", "aarch64", "units-2.21-4.el9.noarch.rpm");
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/Expected architecture "aarch64"/);
+    expect(result.error).not.toMatch(/or "noarch"/);
+  });
+
+  it("refuses a file built for another architecture", () => {
+    const result = validateRpmFile("units", "aarch64", "units-2.21-4.el9.x86_64.rpm");
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/Expected architecture "aarch64"/);
+  });
+
+  it("refuses a file whose name names another package", () => {
+    const result = validateRpmFile("units", "aarch64", "gnu-units-2.21-4.el9.aarch64.rpm");
+    expect(result).toEqual({
+      valid: false,
+      error: 'Expected package "units", filename suggests "gnu-units"',
+    });
+  });
+
+  it("refuses a no-version filename for another architecture", () => {
+    expect(validateRpmFile("units", "aarch64", "units.noarch.rpm").valid).toBe(false);
+  });
+
+  it("refuses a file that is not an .rpm", () => {
+    expect(validateRpmFile("units", "aarch64", "units-2.21-4.el9.aarch64.tar.gz")).toEqual({
+      valid: false,
+      error: "File must be an .rpm package",
+    });
   });
 });

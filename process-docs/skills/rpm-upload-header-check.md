@@ -45,6 +45,15 @@ Where each path applies them:
   `OtherPackage` (demoted and warned as a missing file is), then rewinds
   the handle. Forgetting the rewind copies the file from the end of its
   header; `export_takes_the_version_from_the_staged_header` pins it.
+- **Upload dialog** (`validateRpmFile` in
+  `crates/web/ui/src/components/RpmUploadModal.tsx`): a pre-check only,
+  and it must never refuse a file the server would match. It copies
+  `RpmFilename::parse_untrusted` and its `KNOWN_ARCHES` list and the
+  shortened-prefix name match, so a change to either side needs the
+  other. It refuses a different arch (a noarch file for an arch-specific
+  package included) and a different name only in a
+  `name-version-release` filename; anything it cannot read is left to
+  the header.
 
 What the retained handle buys, and what it does not: a rename or a new
 file at the staged name cannot redirect the header read or the copy. A
