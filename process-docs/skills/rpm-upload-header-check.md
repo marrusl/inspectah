@@ -54,7 +54,7 @@ checked. The staged file's permissions decide who can; nothing here
 adds protection against it.
 
 The renderer sanitizes `uploaded_version` before the Containerfile comment
-even though the reader refuses characters rpm does not allow: it is file
+even though the reader refuses characters outside its own rules: it is file
 content, not a name the staged-name allowlist proved.
 
 ## The reader

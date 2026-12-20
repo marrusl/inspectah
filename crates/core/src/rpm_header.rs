@@ -223,7 +223,7 @@ pub enum RpmHeaderError {
     WrongType(Tag),
     #[error("its header's {0} is empty")]
     Empty(Tag),
-    #[error("its header's {0} has a character rpm does not allow")]
+    #[error("its header's {0} has a character inspectah does not accept")]
     ForbiddenCharacter(Tag),
     #[error("its header's {tag} is longer than {max} bytes")]
     TooLong { tag: Tag, max: usize },

@@ -827,9 +827,10 @@ fn uploaded_rpm(pkg: &PackageEntry, upload: &VerifiedUpload) -> LocalRpm {
     notes.push("# It was uploaded in refine. Updates must be managed manually.".into());
     if let Some(uploaded_version) = &upload.uploaded_version {
         // `uploaded_version` comes from the staged file's RPM header, and
-        // the reader refuses characters rpm does not allow, but a header
-        // is file content the operator supplied, not a name the allowlist
-        // proved, so it is sanitized like the snapshot's three operands.
+        // the reader refuses characters outside its name, version and arch
+        // rules (rpmbuild's set, made stricter), but a header is file
+        // content the operator supplied, not a name the allowlist proved,
+        // so it is sanitized like the snapshot's three operands.
         notes.push(format!(
             "# uploaded {}-{}.{}; the host had {}",
             sanitize_for_comment(&pkg.name),
