@@ -2021,6 +2021,78 @@ fn t5_a_missing_key_costs_a_route_by_the_build_dnfs_signature_options() {
     }
 }
 
+/// An AlmaLinux or Rocky Linux host builds with dnf 4 on either base it
+/// can be scanned against: its own distro's bootc base, whose
+/// `/etc/os-release` names `rhel` in `ID_LIKE`, or a RHEL one. A repo
+/// that sets `gpgcheck=0` and `pkg_gpgcheck=1` needs no key under dnf 4,
+/// so with its key missing `site-tool` still installs, on both exports.
+#[test]
+fn t5_an_el_rebuild_host_keeps_a_route_dnf_4_installs_without_its_key() {
+    use inspectah_core::types::os::OsRelease;
+    const SITE: &str = "/etc/yum.repos.d/site.repo";
+    const CONTENT: &str = "[site]\nname=Site\nbaseurl=https://site.example/rpm/\nenabled=1\n\
+         gpgcheck=0\npkg_gpgcheck=1\nrepo_gpgcheck=0\n\
+         gpgkey=file:///etc/pki/rpm-gpg/retired-key\n";
+    let release = |id: &str, version: &str, id_like: &str| OsRelease {
+        id: id.into(),
+        version_id: version.into(),
+        id_like: id_like.into(),
+        ..Default::default()
+    };
+    let rebuild = "rhel centos fedora";
+    let cases = [
+        (
+            "AlmaLinux 9 on its own base",
+            release("almalinux", "9.6", rebuild),
+            "quay.io/almalinuxorg/almalinux-bootc:9",
+            release("almalinux", "9.6", rebuild),
+        ),
+        (
+            "AlmaLinux 10 on its own base",
+            release("almalinux", "10.0", rebuild),
+            "quay.io/almalinuxorg/almalinux-bootc:10",
+            release("almalinux", "10.0", rebuild),
+        ),
+        (
+            "Rocky Linux 9 on its own base",
+            release("rocky", "9.6", rebuild),
+            "quay.io/rockylinux/rockylinux-bootc:9",
+            release("rocky", "9.6", rebuild),
+        ),
+        (
+            "Rocky Linux 10 on its own base",
+            release("rocky", "10.0", rebuild),
+            "quay.io/rockylinux/rockylinux-bootc:10",
+            release("rocky", "10.0", rebuild),
+        ),
+        (
+            "Rocky Linux 9 on a RHEL 9 base",
+            release("rocky", "9.6", rebuild),
+            "registry.redhat.io/rhel9/rhel-bootc:latest",
+            release("rhel", "9.6", "fedora"),
+        ),
+    ];
+    for (what, host_os, image, base_os) in cases {
+        let host = UnitHost::new()
+            .os_release(host_os)
+            .base_image(image, base_os)
+            .base_package("bash")
+            .file(SITE, CONTENT)
+            .package_from("site-tool", "site")
+            .enabled_repos(&["site"]);
+        let snap = reload(&scan_finished(host));
+        for (via, file) in both_containerfiles(&snap) {
+            assert!(installs(&file, "site-tool"), "{what}, {via}:\n{file}");
+            assert!(
+                !file
+                    .lines()
+                    .any(|l| l == unrestorable_fixme("site-tool", "site")),
+                "{what}, {via}:\n{file}"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------
 // T6. CLI export.
 // ---------------------------------------------------------------------

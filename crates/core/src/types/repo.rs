@@ -373,7 +373,9 @@ pub struct RepoSectionDef {
 /// options read ([`SignatureOptions::checks`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BuildDnf {
-    /// dnf 4 (libdnf): RHEL 9 and 10, CentOS Stream 9 and 10.
+    /// dnf 4 (libdnf): RHEL 9 and 10 (10 ships dnf 4.20), CentOS Stream 9
+    /// and 10, and the EL rebuilds that follow RHEL (AlmaLinux, Rocky
+    /// Linux).
     Dnf4,
     /// dnf 5 (libdnf5): Fedora 41 and later.
     Dnf5,
@@ -385,14 +387,21 @@ pub enum BuildDnf {
 impl BuildDnf {
     /// The dnf of the base image the export builds on, from the base's
     /// own `/etc/os-release` (`snapshot.baseline.release`). A RHEL or
-    /// CentOS bootc base runs dnf 4; a Fedora base is
+    /// CentOS bootc base runs dnf 4, and so does a base whose `ID_LIKE`
+    /// names either: the EL rebuilds (AlmaLinux and Rocky Linux write
+    /// `ID_LIKE="rhel centos fedora"`) follow RHEL, and dnf 5 is Fedora
+    /// only (Mark Russell, 2026-11-11). A Fedora base is
     /// [`crate::baseline::FEDORA_BOOTC_MIN`] (41) or later, since the scan
-    /// refuses older ones, and Fedora's dnf is dnf 5 from 41 on. Any other
-    /// distro is [`BuildDnf::Unknown`].
+    /// refuses older ones, and Fedora's dnf is dnf 5 from 41 on. `ID_LIKE`
+    /// naming only `fedora` says nothing about dnf (Oracle Linux writes
+    /// that and runs dnf 4), so that base, like any other distro, is
+    /// [`BuildDnf::Unknown`].
     pub fn for_base(base: &crate::types::os::OsRelease) -> BuildDnf {
+        let el = |id: &str| matches!(id, "rhel" | "centos");
         match base.id.as_str() {
-            "rhel" | "centos" => BuildDnf::Dnf4,
+            id if el(id) => BuildDnf::Dnf4,
             "fedora" => BuildDnf::Dnf5,
+            _ if base.id_like.split_whitespace().any(el) => BuildDnf::Dnf4,
             _ => BuildDnf::Unknown,
         }
     }
@@ -1463,6 +1472,73 @@ enabled=1
                     }
                 }
             }
+        }
+    }
+
+    /// The build's dnf from the base's `/etc/os-release`, as the scan
+    /// parses it. RHEL, CentOS Stream and the EL rebuilds that name RHEL
+    /// or CentOS in `ID_LIKE` (AlmaLinux, Rocky Linux) run dnf 4 at 9 and
+    /// 10; Fedora runs dnf 5. A distro that names neither, or only
+    /// Fedora (Oracle Linux does, and runs dnf 4), stays unknown.
+    #[test]
+    fn build_dnf_follows_the_bases_os_release() {
+        use crate::types::os::OsRelease;
+        let cases = [
+            (
+                "RHEL 9",
+                "ID=\"rhel\"\nID_LIKE=\"fedora\"\nVERSION_ID=\"9.6\"\n",
+                BuildDnf::Dnf4,
+            ),
+            (
+                "RHEL 10",
+                "ID=\"rhel\"\nID_LIKE=\"centos fedora\"\nVERSION_ID=\"10.0\"\n",
+                BuildDnf::Dnf4,
+            ),
+            (
+                "AlmaLinux 9",
+                "ID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"9.6\"\n",
+                BuildDnf::Dnf4,
+            ),
+            (
+                "AlmaLinux 10",
+                "ID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"10.0\"\n",
+                BuildDnf::Dnf4,
+            ),
+            (
+                "Rocky Linux 9",
+                "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"9.6\"\n",
+                BuildDnf::Dnf4,
+            ),
+            (
+                "Rocky Linux 10",
+                "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"10.0\"\n",
+                BuildDnf::Dnf4,
+            ),
+            (
+                "CentOS Stream 9",
+                "ID=\"centos\"\nID_LIKE=\"rhel fedora\"\nVERSION_ID=\"9\"\n",
+                BuildDnf::Dnf4,
+            ),
+            (
+                "CentOS Stream 10",
+                "ID=\"centos\"\nID_LIKE=\"rhel fedora\"\nVERSION_ID=\"10\"\n",
+                BuildDnf::Dnf4,
+            ),
+            ("Fedora", "ID=fedora\nVERSION_ID=43\n", BuildDnf::Dnf5),
+            (
+                "Fedora-like only",
+                "ID=\"ol\"\nID_LIKE=\"fedora\"\nVERSION_ID=\"9.6\"\n",
+                BuildDnf::Unknown,
+            ),
+            ("unknown distro", "ID=arch\n", BuildDnf::Unknown),
+            ("no os-release", "", BuildDnf::Unknown),
+        ];
+        for (what, content, dnf) in cases {
+            assert_eq!(
+                BuildDnf::for_base(&OsRelease::parse(content)),
+                dnf,
+                "{what}"
+            );
         }
     }
 

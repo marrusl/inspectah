@@ -64,6 +64,15 @@ libdnf `conf/Const.hpp` and `conf/ConfigParser.cpp`; libdnf5
   does an installed `/usr/bin/dnf5` decide. The binary alone would be
   wrong on a host carrying dnf5 beside the dnf4 that `dnf` runs (dnf5 is
   not installable on RHEL 9.8 from BaseOS, AppStream or EPEL 9).
+- **The build's dnf is the base's, not the host's.** Which signature
+  options decide a repo key's need (`SignatureOptions::checks`) follows
+  `BuildDnf::for_base`, read from the base image's `/etc/os-release`
+  (`snapshot.baseline.release`): `rhel` or `centos` as `ID`, or named in
+  `ID_LIKE`, is dnf4; `fedora` as `ID` is dnf5; anything else is
+  `Unknown`, which needs a key when either dnf would check. dnf5 is Fedora
+  only (Mark Russell, 2026-11-11), so the EL rebuilds (AlmaLinux and Rocky
+  Linux write `ID_LIKE="rhel centos fedora"`) are dnf4. `ID_LIKE` naming
+  only `fedora` is not dnf5: Oracle Linux writes that and runs dnf4.
 - **Vars files.** A file in a vars directory defines a variable named after
   the file; its value is the first line. dnf4 reads `/etc/yum/vars` then
   `/etc/dnf/vars`. dnf5 reads `/usr/share/dnf5/vars.d` then

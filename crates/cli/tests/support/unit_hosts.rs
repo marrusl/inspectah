@@ -157,6 +157,9 @@ pub struct UnitHost {
     available: Vec<(String, String)>,
     /// The host's `/etc/os-release`, when not RHEL 9.4.
     os_release: Option<OsRelease>,
+    /// The base image the scan was pointed at with `--base-image` and its
+    /// `/etc/os-release`, when not the one the host's release resolves to.
+    base: Option<(String, OsRelease)>,
     /// Other commands, each by its full key, with what it prints.
     commands: Vec<(String, String)>,
 }
@@ -301,6 +304,20 @@ impl UnitHost {
         self
     }
 
+    /// The host's `/etc/os-release` is `os`, `ID_LIKE` and all.
+    pub fn os_release(mut self, os: OsRelease) -> Self {
+        self.os_release = Some(os);
+        self
+    }
+
+    /// The scan runs with `--base-image image_ref`, a base whose
+    /// `/etc/os-release` is `release`: how a host whose distro has no
+    /// mapped bootc base (an EL rebuild) is scanned.
+    pub fn base_image(mut self, image_ref: &str, release: OsRelease) -> Self {
+        self.base = Some((image_ref.into(), release));
+        self
+    }
+
     /// `dnf repoquery --available` lists `name` as served by `repo`.
     pub fn available(mut self, name: &str, repo: &str) -> Self {
         self.available.push((name.into(), repo.into()));
@@ -369,8 +386,15 @@ impl UnitHost {
         self
     }
 
-    /// The target the scan resolves from the host's `/etc/os-release`.
+    /// The target the scan resolves from the host's `/etc/os-release`,
+    /// or the [`base_image`](UnitHost::base_image) it was given.
     pub fn target(&self) -> inspectah_core::baseline::TargetImageIdentity {
+        if let Some((image_ref, _)) = &self.base {
+            return inspectah_core::baseline::TargetImageIdentity {
+                image_ref: image_ref.clone(),
+                strategy: inspectah_core::baseline::ResolutionStrategy::CliOverride,
+            };
+        }
         inspectah_core::test_support::target_for(
             &self.os_release.clone().unwrap_or_else(base_release),
         )
@@ -419,8 +443,14 @@ impl UnitHost {
                 })
                 .collect(),
             extracted_at: "2026-11-14T00:00:00Z".into(),
-            // A base of the host's own release, as the scan requires.
-            release: self.os_release.clone().unwrap_or_else(base_release),
+            // The base given, else one of the host's own release, as the
+            // scan requires.
+            release: self
+                .base
+                .as_ref()
+                .map(|(_, release)| release.clone())
+                .or_else(|| self.os_release.clone())
+                .unwrap_or_else(base_release),
             accounts: Default::default(),
             paths: Default::default(),
             installs_weak_deps: true,
