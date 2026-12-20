@@ -4493,6 +4493,52 @@ async fn an_upload_that_is_not_a_binary_rpm_is_refused() {
     }
 }
 
+/// Ample for any refusal of an upload: its filename is at most
+/// `MAX_UPLOAD_FILENAME_LEN` bytes and the header identity it may echo at
+/// most `MAX_IDENTITY_DISPLAY_LEN`.
+const REFUSAL_BOUND: usize = 2048;
+
+#[tokio::test]
+async fn a_refusal_echoing_the_header_stays_short() {
+    // A filename naming a target, and a header naming another package
+    // whose version is megabytes of characters rpm allows. The refusal
+    // must not echo it whole.
+    let huge = TestRpm::new("units", &"1".repeat(2 << 20), "5.el9", "x86_64");
+    let at_limits = TestRpm::new(
+        &"u".repeat(inspectah_core::rpm_header::MAX_NAME_LEN),
+        &"1".repeat(inspectah_core::rpm_header::MAX_VERSION_LEN),
+        &"1".repeat(inspectah_core::rpm_header::MAX_RELEASE_LEN),
+        "x86_64",
+    )
+    .epoch(u32::MAX);
+    for (label, rpm, says) in [
+        ("an oversized version", huge, "longer than"),
+        ("every field at its limit", at_limits, "but the file is"),
+    ] {
+        let (state, tmp) = upload_state();
+        let dir = tmp.path().join(UPLOAD_SUBDIR);
+        let app = app(state);
+
+        let (status, body) = post_upload(
+            &app,
+            &[file_part("custom-tool-1.0-1.el9.x86_64.rpm", &rpm.bytes())],
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{label}");
+        let error = body["error"].as_str().unwrap();
+        // Shown cut, since the failure this guards against is megabytes.
+        let shown = &error[..error.len().min(300)];
+        assert!(error.contains(says), "{label}: {shown}");
+        assert!(
+            error.len() <= REFUSAL_BOUND,
+            "{label}: a {}-byte refusal",
+            error.len()
+        );
+        assert_eq!(dir_entries(&dir), Vec::<String>::new(), "{label}");
+    }
+}
+
 #[tokio::test]
 async fn the_uploaded_version_comes_from_the_header() {
     // (filename, header, uploaded_version, the preview's comment line).

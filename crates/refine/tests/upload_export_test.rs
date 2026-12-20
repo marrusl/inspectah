@@ -2455,6 +2455,35 @@ fn rescan_skips_a_file_whose_header_is_not_what_its_name_says() {
 }
 
 #[test]
+fn a_rescan_warning_echoing_the_header_stays_short() {
+    // The filename names a target and the header another package whose
+    // version is megabytes of characters rpm allows.
+    let h = Harness::new();
+    let dir = h.upload_dir.clone();
+    let huge = TestRpm::new("units", &"1".repeat(2 << 20), "5.el9", "noarch");
+    std::fs::write(dir.join(EXACT_RPM), huge.bytes()).unwrap();
+
+    let (resumed, warnings) = resume_over(&dir);
+
+    assert_eq!(warnings.len(), 1, "{} warnings", warnings.len());
+    assert!(
+        warnings[0].starts_with(&format!("skipped {EXACT_RPM} in the upload directory: "))
+            && warnings[0].contains("longer than"),
+        "{}",
+        &warnings[0][..warnings[0].len().min(300)]
+    );
+    // Ample for the staged name, at most `MAX_UPLOAD_FILENAME_LEN`, and
+    // a header identity, at most `MAX_IDENTITY_DISPLAY_LEN`.
+    assert!(
+        warnings[0].len() <= 2048,
+        "a {}-byte warning",
+        warnings[0].len()
+    );
+    let pkg = &resumed.snapshot().rpm.as_ref().unwrap().packages_added[0];
+    assert!(!pkg.uploaded, "a refused file marks nothing");
+}
+
+#[test]
 fn rescan_takes_the_version_from_the_header() {
     let h = Harness::new();
     let dir = h.upload_dir.clone();

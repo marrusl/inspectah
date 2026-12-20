@@ -53,6 +53,20 @@ pub const MAX_READ_BYTES: u64 = LEAD_LEN as u64
     + (MAX_SIGNATURE_ENTRIES as u64 + MAX_ENTRIES as u64) * INDEX_ENTRY_LEN
     + SIGNATURE_ALIGN;
 
+/// Longest name the reader accepts, in bytes, and likewise for version,
+/// release and arch. rpm sets no limit. Real names reach about 100 bytes
+/// and real versions and releases about 50, and rpm's arch names are a
+/// dozen at most, so these leave headroom while keeping every message,
+/// session field and Containerfile comment that echoes an identity short.
+pub const MAX_NAME_LEN: usize = 256;
+pub const MAX_VERSION_LEN: usize = 256;
+pub const MAX_RELEASE_LEN: usize = 256;
+pub const MAX_ARCH_LEN: usize = 64;
+/// Longest `name-[E:]V-R.arch` an [`RpmIdentity`] displays: every field
+/// at its limit and a ten-digit epoch.
+pub const MAX_IDENTITY_DISPLAY_LEN: usize =
+    MAX_NAME_LEN + 1 + 10 + 1 + MAX_VERSION_LEN + 1 + MAX_RELEASE_LEN + 1 + MAX_ARCH_LEN;
+
 const TYPE_CHAR: u32 = 1;
 const TYPE_INT8: u32 = 2;
 const TYPE_INT16: u32 = 3;
@@ -198,6 +212,8 @@ pub enum RpmHeaderError {
     Empty(Tag),
     #[error("its header's {0} has a character rpm does not allow")]
     ForbiddenCharacter(Tag),
+    #[error("its header's {tag} is longer than {max} bytes")]
+    TooLong { tag: Tag, max: usize },
 }
 
 impl From<std::io::Error> for RpmHeaderError {
@@ -424,18 +440,30 @@ fn decode(index: &[u8], store: &[u8]) -> Result<RpmIdentity, RpmHeaderError> {
     string(get(Tag::SourceRpm), Tag::SourceRpm)?;
 
     let name = string(get(Tag::Name), Tag::Name)?;
-    check_chars(Tag::Name, name, is_name_byte, true)?;
+    check_field(Tag::Name, name, MAX_NAME_LEN, is_name_byte, true)?;
     let version = string(get(Tag::Version), Tag::Version)?;
-    check_chars(Tag::Version, version, is_verrel_byte, false)?;
+    check_field(
+        Tag::Version,
+        version,
+        MAX_VERSION_LEN,
+        is_verrel_byte,
+        false,
+    )?;
     let release = string(get(Tag::Release), Tag::Release)?;
-    check_chars(Tag::Release, release, is_verrel_byte, false)?;
+    check_field(
+        Tag::Release,
+        release,
+        MAX_RELEASE_LEN,
+        is_verrel_byte,
+        false,
+    )?;
     let epoch = match get(Tag::Epoch) {
         None => 0,
         Some(e) if e.kind == TYPE_INT32 && e.count == 1 => be_u32(e.data, 0),
         Some(_) => return Err(RpmHeaderError::WrongType(Tag::Epoch)),
     };
     let arch = string(get(Tag::Arch), Tag::Arch)?;
-    check_chars(Tag::Arch, arch, is_arch_byte, false)?;
+    check_field(Tag::Arch, arch, MAX_ARCH_LEN, is_arch_byte, false)?;
 
     Ok(RpmIdentity {
         name: name.to_string(),
@@ -524,12 +552,19 @@ fn string(entry: Option<Entry<'_>>, tag: Tag) -> Result<&str, RpmHeaderError> {
 /// start with a letter, a digit or `_`. Arch names are letters, digits
 /// and `_`. rpmbuild also admits `%{}` for unexpanded macros; no built
 /// package carries them, so they are refused here.
-fn check_chars(
+///
+/// The length is checked first, against `max`, so nothing over a limit
+/// is scanned further or copied.
+fn check_field(
     tag: Tag,
     value: &str,
+    max: usize,
     allowed: fn(u8) -> bool,
     is_name: bool,
 ) -> Result<(), RpmHeaderError> {
+    if value.len() > max {
+        return Err(RpmHeaderError::TooLong { tag, max });
+    }
     let bytes = value.as_bytes();
     let Some(first) = bytes.first() else {
         return Err(RpmHeaderError::Empty(tag));
@@ -1066,6 +1101,54 @@ mod tests {
             read(&allowed.bytes()).unwrap().to_string(),
             "libfoo_bar-c++.devel-1.2~rc1^git3+x-0.1_2.el9.x86_64"
         );
+    }
+
+    #[test]
+    fn fields_over_their_limits_are_refused() {
+        let name = "n".repeat(MAX_NAME_LEN);
+        let version = "1".repeat(MAX_VERSION_LEN);
+        let release = "1".repeat(MAX_RELEASE_LEN);
+        let arch = "a".repeat(MAX_ARCH_LEN);
+        let at_limits = TestRpm::new(&name, &version, &release, &arch).epoch(u32::MAX);
+        let got = read(&at_limits.bytes()).expect("every field at its limit");
+        assert_eq!(got.to_string().len(), MAX_IDENTITY_DISPLAY_LEN);
+
+        let over = |s: &str| format!("{s}x");
+        let cases = [
+            (
+                TestRpm::new(&over(&name), "1", "1", "x86_64"),
+                Tag::Name,
+                MAX_NAME_LEN,
+            ),
+            (
+                TestRpm::new("n", &over(&version), "1", "x86_64"),
+                Tag::Version,
+                MAX_VERSION_LEN,
+            ),
+            (
+                TestRpm::new("n", "1", &over(&release), "x86_64"),
+                Tag::Release,
+                MAX_RELEASE_LEN,
+            ),
+            (
+                TestRpm::new("n", "1", "1", &over(&arch)),
+                Tag::Arch,
+                MAX_ARCH_LEN,
+            ),
+            // Every character allowed, and megabytes of it.
+            (
+                TestRpm::new("n", &"1".repeat(2 << 20), "1", "x86_64"),
+                Tag::Version,
+                MAX_VERSION_LEN,
+            ),
+        ];
+        for (rpm, tag, max) in cases {
+            assert_eq!(
+                read(&rpm.bytes()),
+                Err(RpmHeaderError::TooLong { tag, max }),
+                "{tag}"
+            );
+        }
     }
 
     proptest::proptest! {

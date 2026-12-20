@@ -173,7 +173,10 @@ pub struct UploadMatch {
 pub struct HeaderContradiction {
     /// `name.arch` of the package the filename names.
     pub named: String,
-    /// The header's `name-[E:]V-R.arch`.
+    /// The header's `name-[E:]V-R.arch`: file content, but at most
+    /// [`inspectah_core::rpm_header::MAX_IDENTITY_DISPLAY_LEN`] bytes,
+    /// since the reader refuses longer fields, so the 422 and the rescan
+    /// warning that echo it stay short.
     pub found: String,
 }
 
