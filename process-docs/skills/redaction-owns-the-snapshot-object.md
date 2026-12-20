@@ -582,6 +582,17 @@ change of this kind must check them:
   `DB_KEY=REDACTED_PASSWORD_1 still-secret` is a `.env` value of two
   words, the second one never replaced. Add a path to the whitespace
   side only when its parser is known to end a value there.
+  A kernel module or initramfs key hint (reason starting
+  `KERNEL_KEY_HINT_REASON`) skips the keyword scan. Its name is a short
+  word (`key`) that turns up in comments and longer names, and a modprobe
+  `options` line or a dracut `kernel_cmdline+=" ... "` string puts more
+  after the value than a comment, so the end-of-line rule left a fully
+  replaced value unresolved. It is checked at the settings
+  `key_setting_values` reads, as `kernel_key_hints` read them (non-comment
+  lines, the name whole, then `=`): every value, to the next whitespace,
+  must be one issued token, inside quotes or before the quote that closes
+  an outer string. Anything else after the token, or an opening quote not
+  closed before whitespace, keeps it unresolved.
 - **Tokens are keyed by the secret's text**, so the same value under two
   keys gets one token, as `CounterRegistry` intends.
 

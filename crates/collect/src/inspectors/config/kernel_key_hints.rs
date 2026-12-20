@@ -9,15 +9,22 @@
 //! there that sets one gets a hint, and the snapshot is not labelled
 //! fully redacted over it unless a pattern replaced the value.
 //!
-//! The hint is High confidence: `redact()` clears a High hint when every
-//! value of its key is a token the run issued, and reports it unresolved
-//! otherwise. A Medium hint could never clear.
+//! The hint is High confidence: `redact()` clears it when every value of
+//! its key ([`key_setting_values`]) is a token the run issued, and reports
+//! it unresolved otherwise. A Medium hint could never clear.
 
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use regex::Regex;
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::LazyLock;
+
+/// What every reason [`kernel_key_hints`] writes starts with; the key name
+/// follows it. `redact()` reads a hint whose reason starts with this as
+/// one of these, and resolves it against [`key_setting_values`].
+pub const KERNEL_KEY_HINT_REASON: &str =
+    "kernel module or initramfs setting may reference a key, sensitive parameter: ";
 
 /// The `*_key` names the generic credential pattern already reads, so a
 /// setting of one is redacted and needs no hint. They are the `_key`
@@ -59,10 +66,7 @@ pub fn kernel_key_hints(files: &[ConfigFileEntry]) -> Vec<RedactionHint> {
                 .into_iter()
                 .map(|name| RedactionHint {
                     path: f.path.clone(),
-                    reason: format!(
-                        "kernel module or initramfs setting may reference a key, \
-                         sensitive parameter: {name}"
-                    ),
+                    reason: format!("{KERNEL_KEY_HINT_REASON}{name}"),
                     confidence: Some(Confidence::High),
                 })
         })
@@ -81,6 +85,37 @@ fn unpatterned_key_names(content: &str) -> BTreeSet<String> {
         .filter_map(|caps| caps.get(1).map(|m| m.as_str().to_owned()))
         .filter(|name| is_unpatterned_key_name(name))
         .collect()
+}
+
+/// Where each value of the setting `name` is in `content`: at every place
+/// [`kernel_key_hints`] reads a key name from (a line that is not a comment,
+/// the whole run of name characters, then `=`) whose name is `name`
+/// exactly. A value starts past the `=` and any spaces or tabs and runs to
+/// the next whitespace, so it holds any quotes written around or after it;
+/// an empty value is an empty range.
+pub fn key_setting_values(content: &str, name: &str) -> Vec<Range<usize>> {
+    let mut values = Vec::new();
+    let mut offset = 0;
+    for line in content.split_inclusive('\n') {
+        if !line.trim_start().starts_with('#') {
+            for caps in KEY_SETTING_RE.captures_iter(line) {
+                let (Some(whole), Some(found)) = (caps.get(0), caps.get(1)) else {
+                    continue;
+                };
+                if found.as_str() != name {
+                    continue;
+                }
+                let rest = &line[whole.end()..];
+                let start = whole.end() + (rest.len() - rest.trim_start_matches([' ', '\t']).len());
+                let end = line[start..]
+                    .find(char::is_whitespace)
+                    .map_or(line.len(), |i| start + i);
+                values.push(offset + start..offset + end);
+            }
+        }
+        offset += line.len();
+    }
+    values
 }
 
 /// Whether `name`, which ends in `key`, is bare `key` or a `_key` or
@@ -141,6 +176,37 @@ mod tests {
             let got: Vec<String> = unpatterned_key_names(content).into_iter().collect();
             let mut want: Vec<String> = want.iter().map(|s| s.to_string()).collect();
             want.sort();
+            assert_eq!(got, want, "{content:?}");
+        }
+    }
+
+    /// Each non-comment setting of the name, and only that name, gives its
+    /// value up to the next whitespace, quotes included.
+    #[test]
+    fn key_setting_values_find_each_setting_of_the_name() {
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("options m key=abc debug=1\n", "key", &["abc"]),
+            (
+                "kernel_cmdline+=\" rd.luks.key=abc \"\n",
+                "rd.luks.key",
+                &["abc"],
+            ),
+            (
+                "kernel_cmdline+=\"rd.luks.key=abc\"\n",
+                "rd.luks.key",
+                &["abc\""],
+            ),
+            ("# key for m\noptions m key=abc\n", "key", &["abc"]),
+            ("options m hotkey=1 key = abc\n", "key", &["abc"]),
+            ("options m key=\noptions n key=b\n", "key", &["", "b"]),
+            ("options m key=\"a b\"\n", "key", &["\"a"]),
+            ("options m KEY=abc\n", "key", &[]),
+        ];
+        for &(content, name, want) in cases {
+            let got: Vec<&str> = key_setting_values(content, name)
+                .into_iter()
+                .map(|r| &content[r])
+                .collect();
             assert_eq!(got, want, "{content:?}");
         }
     }

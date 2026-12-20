@@ -22,6 +22,9 @@ use crate::redaction::patterns::{
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
+use inspectah_collect::inspectors::config::kernel_key_hints::{
+    KERNEL_KEY_HINT_REASON, key_setting_values,
+};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::repo::{SectionId, is_repo_id, parse_repo_sections};
 
@@ -1624,6 +1627,34 @@ fn keyword_survives_with_its_value(
             }
         }
     })
+}
+
+/// Whether a kernel module or initramfs key hint for the setting `name`
+/// is handled in `content`, its file's redacted text: the file still sets
+/// `name` ([`key_setting_values`] reads each setting as the hint did, on
+/// lines that are not comments, the name whole), and every value is one
+/// token this run issued, which is what a replacement over the whole value
+/// leaves. A value may sit inside quotes or end at the quote that closes
+/// an outer quoted string (`kernel_cmdline+=" rd.luks.key=TOKEN"`); a
+/// value with anything else after the token, an opening quote with no
+/// closing one before whitespace (`key="TOKEN rest"`), or a path that no
+/// pattern replaced (`rd.luks.key=/keyfile`) is the host's, and leaves the
+/// hint unresolved. So does a file that no longer sets `name`, since no
+/// value can be checked.
+fn kernel_key_hint_resolved(content: &str, name: &str, issued: &HashSet<String>) -> bool {
+    let values = key_setting_values(content, name);
+    !values.is_empty()
+        && values.iter().all(|value| {
+            let value = &content[value.clone()];
+            let bare = ['"', '\'']
+                .iter()
+                .find_map(|&quote| {
+                    let inner = value.strip_suffix(quote)?;
+                    Some(inner.strip_prefix(quote).unwrap_or(inner))
+                })
+                .unwrap_or(value);
+            issued.contains(bare)
+        })
 }
 
 /// One credential a URL credential masker found in a line: the bytes of
@@ -3843,7 +3874,12 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // check if it still appears in the post-redaction content.
                 // If the keyword survives → hint unresolved.
                 let keyword = extract_hint_keyword(&hint.reason);
-                if let Some(ref kw) = keyword {
+                if let Some(name) = hint.reason.strip_prefix(KERNEL_KEY_HINT_REASON) {
+                    // A kernel module or initramfs key hint is checked at
+                    // the settings it was raised for, not at every place
+                    // its name appears.
+                    kernel_key_hint_resolved(content, name, &registry.issued)
+                } else if let Some(ref kw) = keyword {
                     // Every place the hint's keyword appears now carries,
                     // as its whole value, a token this run issued → the
                     // regex pass handled it.
@@ -10190,34 +10226,87 @@ PORT=8080
     /// leaves alone is hinted at High confidence. Its value is not
     /// replaced, so the hint is unresolved: a Medium finding, flagged for
     /// review, and the snapshot is only partly redacted. When a pattern
-    /// replaced the value (a GitHub token), the hint clears and the
-    /// snapshot stays fully redacted.
+    /// replaced the whole value (a made-up GitHub token), the hint clears
+    /// and the snapshot stays fully redacted, wherever the setting sits on
+    /// its line: before another option, inside a quoted dracut string, or
+    /// below a comment that mentions the key. A value the pattern replaced
+    /// only part of stays unresolved.
     #[test]
     fn test_kernel_config_key_hint_resolves_only_when_its_value_was_replaced() {
         use inspectah_collect::inspectors::config::kernel_key_hints::kernel_key_hints;
         use inspectah_core::types::config::ConfigCategory;
 
+        const DRACUT: &str = "/etc/dracut.conf.d/90-luks.conf";
+        const MODPROBE: &str = "/etc/modprobe.d/mymod.conf";
         let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
         let cases = [
             (
-                "/etc/dracut.conf.d/90-luks.conf",
+                DRACUT,
                 ConfigCategory::Initramfs,
                 "kernel_cmdline+=\" rd.luks.key=/keyfile \"\n".to_string(),
                 Some(Confidence::Medium),
             ),
             (
-                "/etc/modprobe.d/mymod.conf",
+                MODPROBE,
                 ConfigCategory::KernelModule,
                 format!("options mymod key={token}\n"),
                 Some(Confidence::High),
+            ),
+            (
+                MODPROBE,
+                ConfigCategory::KernelModule,
+                format!("options mymod key={token} debug=1\n"),
+                Some(Confidence::High),
+            ),
+            (
+                DRACUT,
+                ConfigCategory::Initramfs,
+                format!("kernel_cmdline+=\" rd.luks.key={token} \"\n"),
+                Some(Confidence::High),
+            ),
+            (
+                DRACUT,
+                ConfigCategory::Initramfs,
+                format!("kernel_cmdline+=\"rd.luks.key={token}\"\n"),
+                Some(Confidence::High),
+            ),
+            (
+                MODPROBE,
+                ConfigCategory::KernelModule,
+                format!("# the key for mymod\noptions mymod key={token}\n"),
+                Some(Confidence::High),
+            ),
+            (
+                MODPROBE,
+                ConfigCategory::KernelModule,
+                format!("options mymod key=\"{token} 0xdeadbeef\"\n"),
+                Some(Confidence::Medium),
+            ),
+            (
+                MODPROBE,
+                ConfigCategory::KernelModule,
+                format!("options mymod key={token},0xdeadbeef\n"),
+                Some(Confidence::Medium),
+            ),
+            (
+                MODPROBE,
+                ConfigCategory::KernelModule,
+                format!("options mymod key={token}\noptions other key=0xdeadbeef\n"),
+                Some(Confidence::Medium),
             ),
         ];
         for (path, category, content, want) in cases {
             let mut snap = config_snapshot(path, &content);
             snap.config.as_mut().unwrap().files[0].category = category;
             snap.redaction_hints = kernel_key_hints(&snap.config.as_ref().unwrap().files);
-            assert_eq!(snap.redaction_hints.len(), 1, "{path}");
+            assert_eq!(snap.redaction_hints.len(), 1, "{content:?}");
             redact(&mut snap, &RedactOptions::default());
+            assert!(
+                !snap.config.as_ref().unwrap().files[0]
+                    .content
+                    .contains(&token),
+                "{content:?}: the token is replaced"
+            );
 
             let hint_findings: Vec<&RedactionFinding> = snap
                 .redactions
@@ -10225,10 +10314,10 @@ PORT=8080
                 .filter(|f| f.source == "inspector_hint")
                 .collect();
             let [finding] = hint_findings.as_slice() else {
-                panic!("{path}: one hint finding: {:#?}", snap.redactions);
+                panic!("{content:?}: one hint finding: {:#?}", snap.redactions);
             };
-            assert_eq!(finding.kind, RedactionKind::Flagged, "{path}");
-            assert_eq!(finding.confidence, want, "{path}");
+            assert_eq!(finding.kind, RedactionKind::Flagged, "{content:?}");
+            assert_eq!(finding.confidence, want, "{content:?}");
             let partial = matches!(
                 snap.redaction_state,
                 Some(RedactionState::PartiallyRedacted { .. })
@@ -10236,7 +10325,7 @@ PORT=8080
             assert_eq!(
                 partial,
                 want == Some(Confidence::Medium),
-                "{path}: {:?}",
+                "{content:?}: {:?}",
                 snap.redaction_state
             );
         }
