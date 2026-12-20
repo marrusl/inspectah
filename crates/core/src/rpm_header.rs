@@ -35,15 +35,22 @@ const INDEX_ENTRY_LEN: u64 = 16;
 /// The signature header's store is padded to this boundary.
 const SIGNATURE_ALIGN: u64 = 8;
 
-/// Most entries one header may carry: rpm's own limit.
+/// Most entries the main header may carry: rpm's own limit
+/// (`HEADER_TAGS_MAX` in rpm's `lib/header.c`).
 pub const MAX_ENTRIES: u32 = 0xffff;
-/// Largest data store one header may carry. Real headers are a few MiB,
-/// file lists included.
+/// Most entries the signature header may carry: rpm's own, lower limit
+/// for it (`hdrblobVerifyLengths` in rpm's `lib/header.c`).
+pub const MAX_SIGNATURE_ENTRIES: u32 = 32;
+/// Largest data store either header may carry. For the signature header
+/// this is rpm's own limit. For the main header rpm allows 256 MiB; 64
+/// MiB is inspectah's resource limit, with headroom over real headers,
+/// which are a few MiB with their file lists.
 pub const MAX_STORE_BYTES: u32 = 64 * 1024 * 1024;
 /// Most bytes one read takes from the file: the lead and two headers at
 /// their caps, with the signature's padding.
 pub const MAX_READ_BYTES: u64 = LEAD_LEN as u64
-    + 2 * (HEADER_INTRO_LEN + MAX_ENTRIES as u64 * INDEX_ENTRY_LEN + MAX_STORE_BYTES as u64)
+    + 2 * (HEADER_INTRO_LEN + MAX_STORE_BYTES as u64)
+    + (MAX_SIGNATURE_ENTRIES as u64 + MAX_ENTRIES as u64) * INDEX_ENTRY_LEN
     + SIGNATURE_ALIGN;
 
 const TYPE_CHAR: u32 = 1;
@@ -133,6 +140,16 @@ pub enum Section {
     Main,
 }
 
+impl Section {
+    /// Most entries rpm accepts in this header.
+    fn max_entries(self) -> u32 {
+        match self {
+            Section::Signature => MAX_SIGNATURE_ENTRIES,
+            Section::Main => MAX_ENTRIES,
+        }
+    }
+}
+
 impl fmt::Display for Section {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -157,7 +174,7 @@ pub enum RpmHeaderError {
     UnsupportedSignature(u16),
     #[error("its {0} header does not start with the RPM header magic")]
     BadHeaderMagic(Section),
-    #[error("its {section} header claims {count} entries, more than {MAX_ENTRIES}")]
+    #[error("its {section} header claims {count} entries, more than {max}", max = .section.max_entries())]
     TooManyEntries { section: Section, count: u32 },
     #[error("its {section} header claims a {size}-byte store, more than {MAX_STORE_BYTES}")]
     StoreTooLarge { section: Section, size: u32 },
@@ -319,7 +336,7 @@ fn read_intro<R: Read>(r: &mut R, section: Section) -> Result<(u32, u32), RpmHea
         return Err(RpmHeaderError::BadHeaderMagic(section));
     }
     let count = be_u32(&intro, 8);
-    if count > MAX_ENTRIES {
+    if count > section.max_entries() {
         return Err(RpmHeaderError::TooManyEntries { section, count });
     }
     let size = be_u32(&intro, 12);
@@ -721,7 +738,16 @@ mod tests {
     fn absurd_counts_and_sizes_are_refused_before_anything_is_read() {
         // Each is refused by its cap, not by running out of bytes: the
         // file is the size it was.
-        let cases: [(Section, usize, u32, RpmHeaderError); 4] = [
+        let cases: [(Section, usize, u32, RpmHeaderError); 5] = [
+            (
+                Section::Signature,
+                8,
+                MAX_SIGNATURE_ENTRIES + 1,
+                RpmHeaderError::TooManyEntries {
+                    section: Section::Signature,
+                    count: MAX_SIGNATURE_ENTRIES + 1,
+                },
+            ),
             (
                 Section::Signature,
                 8,
