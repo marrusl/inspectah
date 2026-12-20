@@ -324,7 +324,14 @@ export function RepoBar({
         Repositories
       </div>
 
-      <ul className="inspectah-repo-bar__repos" aria-labelledby={listLabelId}>
+      {/* The role is not redundant: WebKit drops list semantics from a ul
+          styled with list-style: none, so VoiceOver would not read it as a
+          list without it. */}
+      <ul
+        className="inspectah-repo-bar__repos"
+        role="list"
+        aria-labelledby={listLabelId}
+      >
         {[...distroRepos, ...noControlRepos, ...switchRepos].map((repo, index) => {
           const failure = failures.get(repo.section_id);
           const hasSwitch = hasRepoSwitch(repo);

@@ -656,5 +656,11 @@ describe("RepoBar row names and descriptions", () => {
       .filter((li) => li.parentElement === list);
     expect(rowsInList).toHaveLength(5);
   });
+
+  it("gives the Repositories list an explicit list role", () => {
+    // jsdom maps any ul to a list, so only the attribute shows that WebKit,
+    // which drops list semantics on a ul without markers, keeps it.
+    expect(rows()).toHaveAttribute("role", "list");
+  });
 });
 
