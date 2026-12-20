@@ -186,9 +186,10 @@ Re-including a repository also re-includes its packages, which the
 comment says. Refine has no control for a `.repo` file or a key on its
 own, so the comment never asks you to include one. When no repository
 refine can re-include would serve the package, the comment offers only
-the upload. This page does not show the demotion output: the host used
-for the examples had no way to reach that state, so the description above
-rests on the source and its tests.
+the upload. This page does not show the demotion output: the description
+above rests on the source and its tests, not on a run of the example host.
+A demoted package is repo-less in refine's view, so it gets the upload
+row described under [Single upload](#single-upload).
 
 If the source host had a CodeReady Builder repository enabled (a section
 whose id starts with `codeready-builder-`, other than its debug and
@@ -211,15 +212,44 @@ in place of its checkbox and an "RPM needed" label. The button opens the
 upload modal, titled "Upload RPM for" followed by the package name. Drag
 and drop the `.rpm` file, or choose it with the browse button.
 
+Every package that takes an upload gets this row, whether or not it is a
+leaf package. That covers a package with no source repository or installed
+from a local file, and a package whose repository the export cannot install
+from: one the host keeps disabled whose `.repo` file is absent, excluded or
+defines no `baseurl`, `metalink` or `mirrorlist`, or whose repository text
+refine lost, for example because source redaction removed it. A package the
+export installs from its disabled repository takes no upload row, and
+neither does a package on a lost repository that has no repo-less
+annotation, such as an excluded dependency. This rests on `recompute_view`
+in `crates/refine/src/session.rs` and the tests in
+`crates/refine/tests/disabled_repo_gate_test.rs`, not on a run of the
+refine UI.
+
 The modal checks the filename before it enables the Upload button. The
 name before the first `-<digit>` must equal the package name, and the
 file must end in `.<arch>.rpm` for the package's architecture or in
 `.noarch.rpm`. A file that fails shows a message such as
 `Expected package "units", filename suggests "gnu-units"`. The modal
-also shows the expected pattern, `<name>-*-*.<arch>.rpm`.
+also shows the expected pattern, `<name>-*-*.<arch>.rpm`. The check reads
+only the filename. The modal's `.noarch.rpm` allowance applies to every
+package, though the server does not accept a noarch build for an
+arch-specific package (see below), so a file the modal lets through can
+still be refused or staged unmatched.
 
-The server then applies its own checks. These are the three outcomes,
-measured with the refine API:
+The server does not trust the filename. It reads the package's name,
+epoch, version, release and architecture from the RPM header, and the
+header decides the match and the version shown. The filename only picks
+which package the header is checked against: when it names a package that
+takes an upload, the header must name that same `name.arch`. When it names
+none, the package with the header's `name.arch` is the match, so a file
+with a non-NEVRA name such as `units.aarch64.rpm` still matches if its
+header says it is `units` for `aarch64`. The refusals and outcomes below
+come from `crates/web/src/upload.rs`, `match_uploaded_rpm` in
+`crates/refine/src/session.rs` and their tests (`crates/web/tests/api_test.rs`).
+They rest on the source and its tests: this page's header-check text was
+not measured against a running refine. The 400 and 413 outcomes were
+measured with the refine API before the header check was added, and their
+code is unchanged.
 
 - **Filename outside the allowlist: refused with HTTP 400.** The
   filename must start with a letter or digit, use only the permitted
@@ -231,26 +261,77 @@ measured with the refine API:
 {"error":"filename rejected: staged filename does not end in .rpm"}
 ```
 
-- **A `name.arch` that matches no repo-less package: accepted, not
-  refused.** The server answers 200 with `"status":"unmatched"`, keeps the
-  file in the session's uploads directory, and never exports it. The
-  modal shows "No matching package". A non-NEVRA filename is accepted as
-  long as its name and architecture match a package, for example
-  `units.aarch64.rpm`. The response for a file named for the wrong
-  architecture:
-
-```json
-{"host_version":null,"match_kind":null,"matched":null,"parsed":{"arch":"x86_64","name":"units","version_release":"2.21-4.el9"},"staged_as":"units-2.21-4.el9.x86_64.rpm","status":"unmatched","uploaded":1,"uploaded_version":null}
-```
-
 - **An RPM over 256 MiB: refused with HTTP 413.**
 
 ```json
 {"error":"the RPM is larger than the 256 MiB upload limit"}
 ```
 
-Matching is by filename. inspectah does not read the RPM header, so a
-file renamed to match another package is treated as that package's RPM.
+- **A file the header refuses: HTTP 422, nothing staged.** The body is
+  `{"error":"<message>"}`. Three kinds of file get it:
+
+  A file that is not a readable binary RPM, which includes a source RPM.
+  The message names the file and the reason. For a source RPM:
+
+  ```text
+  units-2.21-4.el9.src.rpm is not a readable binary RPM: it is a source RPM; upload the binary RPM; nothing was staged
+  ```
+
+  The same message form carries the reason for a file that does not start
+  with an RPM lead, one cut off inside its header, or one with a malformed
+  header. It also covers header fields outside what rpm allows: a name,
+  version, release or architecture that is empty, has a character rpm does
+  not allow, or is longer than its limit (256 bytes for name, version and
+  release, 64 for architecture). The reasons read, for example, `its
+  header's name has a character rpm does not allow` and `its header's
+  version is longer than 256 bytes`. Name characters are letters, digits
+  and `._+-`; version and release characters are letters, digits and
+  `._+~^`; none may contain `..`; architecture is letters, digits and `_`.
+  A `%`, `{` or `}` is refused as well.
+
+  A file whose header names a different package from the one its filename
+  names. The message names the file, the package the filename names, and
+  what the header says:
+
+  ```text
+  units-2.21-4.el9.aarch64.rpm: the filename names units.aarch64, but the file is dos2unix-7.4.2-4.el9.aarch64; nothing was staged
+  ```
+
+  A noarch file for an arch-specific package is the same refusal when the
+  filename names the arch-specific package, such as
+  `units-2.21-4.el9.aarch64.rpm` carrying a noarch `units` build: the
+  message ends `but the file is units-2.21-4.el9.noarch; nothing was
+  staged`. These two example messages are the source's message format filled
+  in with this page's example packages; the tests assert their wording, not
+  these strings.
+
+- **A header that names no package that takes an upload: accepted, not
+  refused.** The server answers 200 with `"status":"unmatched"`, keeps the
+  file in the session's uploads directory under the name you sent, and
+  never exports it. The modal shows "No matching package". This is what
+  a different package's own RPM gets, and what a noarch build gets when
+  its filename also says noarch and the package is arch-specific, such as
+  `units-2.21-4.el9.noarch.rpm` for the aarch64 `units`. The response
+  carries `matched`, `match_kind`, `host_version` and `uploaded_version`
+  as null, `uploaded` as 1, the filename as parsed, and `staged_as`. An
+  upload is unmatched only when the header is a readable binary RPM: a
+  placeholder file named for another architecture is a 422, not an
+  unmatched upload.
+
+- **A matched upload whose version differs from the host's: still
+  accepted.** The response says `"match_kind":"version_differs"` and
+  carries `uploaded_version` and `host_version` read from the header and
+  the scan. Each is written `E:V-R`, with the `E:` only when the epoch is
+  not 0. Once the package is included, the Containerfile preview shows a
+  comment with both. This is the line `an_upload_rpmbuild_wrote_is_accepted_with_its_header_version`
+  asserts for an epoch 7 package:
+
+  ```dockerfile
+  # uploaded inspectah-fixture-7:1.2.3-4.aarch64; the host had 7:1.2.3-3
+  ```
+
+  An upload whose version equals the host's is `"match_kind":"exact"` and
+  has no such comment.
 
 After a successful upload the package changes from "RPM needed" to
 "RPM provided", and the Containerfile preview shows the `COPY` and the
@@ -283,17 +364,17 @@ the batch modal, titled "Upload RPMs (N packages need RPMs)". It has:
   matched packages are green.
 - A drop zone, "Drag and drop RPM files here or browse", accepting `.rpm`
   files, several at once.
-- A count of matched files and a "Matched RPMs" list. inspectah matches
-  each file to its package by `name.arch`, reading both from a NEVRA
-  filename.
+- A count of matched files and a "Matched RPMs" list. The modal
+  matches each file to its package by `name.arch`, reading both from the
+  filename; the server then checks each file against its own header.
 - A "Conflicting uploads" warning when files do not resolve to one
   package each. The Upload button stays disabled while a conflict is
   listed.
 
 When you press Upload, the files upload one after another and the file
-list is locked until they finish. A file the server refuses is reported
-in the dialog, for example "1 of 3 uploads failed", with the reason for
-each. The failed files stay listed so you can retry them or remove them;
+list is locked until they finish. A file the server refuses, including a 422 from the header check, is
+reported in the dialog, for example "1 of 3 uploads failed", with the
+reason for each. The failed files stay listed so you can retry them or remove them;
 the files that uploaded are dropped from the list. When every file
 uploads, the dialog closes.
 
@@ -352,14 +433,17 @@ way: it is not pre-excluded, so an untouched export installs it exactly
 as the scan tarball does.
 
 When the export does not carry the `.repo` file or a key it names,
-because it was never captured or it was excluded, the package is handled like any other
-repo-less package: it appears only in the repo-less block, and refine
-starts it excluded.
+because it was never captured or it was excluded, or the repository
+defines no source, the package is handled like any other repo-less
+package: it appears only in the repo-less block, refine starts it
+excluded, and it has a row with an upload button (see
+[Single upload](#single-upload)).
 
-The package still has no row of its own in the refine package list, so
-you cannot see or exclude it there. The upload route accepts a file for
-it by name and architecture, and an upload the export verifies takes
-precedence: the package then installs from the uploaded RPM in the
+While the export installs the package from its repository, it takes no
+upload row, and a dependency in that state is not listed in the refine
+package list, so you cannot see or exclude it there. The upload route
+still accepts a file for it, matched by the RPM header's name and
+architecture, and an upload the export verifies takes precedence: the package then installs from the uploaded RPM in the
 repo-less block instead of from its repository. An RPM the scan found in
 the dnf cache does not take precedence, and while the package installs
 from its repository, neither the scan tarball nor the refine export
