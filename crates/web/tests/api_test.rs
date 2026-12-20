@@ -4021,28 +4021,33 @@ const UPLOAD_SUBDIR: &str = "snap-uploads";
 /// One repo-less `epel-release` at 9-11.el9 and one repo-less
 /// `custom-tool`, staging into a directory that does not exist yet.
 fn upload_state() -> (Arc<AppState>, tempfile::TempDir) {
+    upload_state_for(vec![
+        PackageEntry {
+            name: "epel-release".into(),
+            version: "9".into(),
+            release: "11.el9".into(),
+            arch: "noarch".into(),
+            disposition: Disposition::included(),
+            repoless_annotation: "No repo source".into(),
+            ..Default::default()
+        },
+        PackageEntry {
+            name: "custom-tool".into(),
+            version: "1.0".into(),
+            release: "1.el9".into(),
+            arch: "x86_64".into(),
+            disposition: Disposition::included(),
+            repoless_annotation: "No repo source".into(),
+            ..Default::default()
+        },
+    ])
+}
+
+/// `packages_added`, staging into a directory that does not exist yet.
+fn upload_state_for(packages_added: Vec<PackageEntry>) -> (Arc<AppState>, tempfile::TempDir) {
     let mut snap = InspectionSnapshot::new();
     snap.rpm = Some(RpmSection {
-        packages_added: vec![
-            PackageEntry {
-                name: "epel-release".into(),
-                version: "9".into(),
-                release: "11.el9".into(),
-                arch: "noarch".into(),
-                disposition: Disposition::included(),
-                repoless_annotation: "No repo source".into(),
-                ..Default::default()
-            },
-            PackageEntry {
-                name: "custom-tool".into(),
-                version: "1.0".into(),
-                release: "1.el9".into(),
-                arch: "x86_64".into(),
-                disposition: Disposition::included(),
-                repoless_annotation: "No repo source".into(),
-                ..Default::default()
-            },
-        ],
+        packages_added,
         ..Default::default()
     });
     let tmp = tempfile::tempdir().unwrap();
@@ -4609,6 +4614,42 @@ async fn the_uploaded_version_comes_from_the_header() {
             "{filename}: {preview}"
         );
     }
+}
+
+#[tokio::test]
+async fn an_upload_rpmbuild_wrote_is_accepted_with_its_header_version() {
+    // A package rpmbuild wrote, not the test builder: its epoch-7
+    // header, against a repo-less host package one release behind.
+    const FILENAME: &str = "inspectah-fixture-1.2.3-4.aarch64.rpm";
+    let rpm = include_bytes!("../../core/testdata/rpm/inspectah-fixture-1.2.3-4.aarch64.rpm");
+    let (state, _tmp) = upload_state_for(vec![PackageEntry {
+        name: "inspectah-fixture".into(),
+        epoch: "7".into(),
+        version: "1.2.3".into(),
+        release: "3".into(),
+        arch: "aarch64".into(),
+        disposition: Disposition::included(),
+        repoless_annotation: "No repo source".into(),
+        ..Default::default()
+    }]);
+    let app = app(state);
+
+    let (status, body) = post_upload(&app, &[file_part(FILENAME, rpm)]).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "matched", "{body}");
+    assert_eq!(body["matched"], "inspectah-fixture.aarch64");
+    assert_eq!(body["match_kind"], "version_differs");
+    assert_eq!(body["uploaded_version"], "7:1.2.3-4");
+
+    include_package(&app, "inspectah-fixture", "aarch64").await;
+    let after = view(&app).await;
+    let preview = after["containerfile_preview"].as_str().unwrap();
+    assert_eq!(
+        uploaded_version_line(preview),
+        Some("# uploaded inspectah-fixture-7:1.2.3-4.aarch64; the host had 7:1.2.3-3"),
+        "{preview}"
+    );
 }
 
 #[tokio::test]

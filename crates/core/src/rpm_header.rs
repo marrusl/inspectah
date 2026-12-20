@@ -749,6 +749,43 @@ mod tests {
         );
     }
 
+    /// Packages rpmbuild wrote, independent of `test_support::rpm` (see
+    /// `testdata/rpm/README`), with the identity `rpm -qp` recorded.
+    const RPMBUILD_NOARCH: &[u8] =
+        include_bytes!("../testdata/rpm/inspectah-fixture-noarch-1.2.3-4.noarch.rpm");
+    const RPMBUILD_EPOCH: &[u8] =
+        include_bytes!("../testdata/rpm/inspectah-fixture-1.2.3-4.aarch64.rpm");
+    const RPMBUILD_SOURCE: &[u8] =
+        include_bytes!("../testdata/rpm/inspectah-fixture-1.2.3-4.src.rpm");
+
+    #[test]
+    fn packages_rpmbuild_wrote_read_as_rpm_reads_them() {
+        let cases = [
+            (
+                RPMBUILD_NOARCH,
+                ("inspectah-fixture-noarch", 0, "1.2.3", "4", "noarch"),
+            ),
+            (
+                RPMBUILD_EPOCH,
+                ("inspectah-fixture", 7, "1.2.3", "4", "aarch64"),
+            ),
+        ];
+        for (bytes, (name, epoch, version, release, arch)) in cases {
+            let got = read(bytes).unwrap();
+            assert_eq!(
+                (
+                    got.name(),
+                    got.epoch(),
+                    got.version(),
+                    got.release(),
+                    got.arch()
+                ),
+                (name, epoch, version, release, arch)
+            );
+        }
+        assert_eq!(read(RPMBUILD_SOURCE), Err(RpmHeaderError::SourcePackage));
+    }
+
     #[test]
     fn a_scanned_epoch_reads_as_rpm_counts_it() {
         let cases = [

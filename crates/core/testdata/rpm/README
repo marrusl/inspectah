@@ -1,0 +1,37 @@
+RPMs written by rpmbuild, for the RPM header reader (`rpm_header`) and
+the refine upload tests. They test the reader against rpm's own output
+rather than against `test_support::rpm`, which the same code base wrote.
+The package is made up: one 58-byte text file, License MIT, unsigned.
+
+inspectah-fixture-noarch-1.2.3-4.noarch.rpm  7007 bytes, noarch, EPOCH 0
+inspectah-fixture-1.2.3-4.aarch64.rpm        7091 bytes, aarch64, EPOCH 7
+inspectah-fixture-1.2.3-4.src.rpm            6989 bytes, the source RPM
+
+Made on 2026-12-20 from inspectah-fixture.spec and inspectah-fixture.txt
+by build.sh, in a container of registry.access.redhat.com/ubi9/ubi
+(arm64 image sha256:7c19509c9e836782135850980eac1abad6d845ac6b3c80b945599665556e02d1,
+also listed as sha256:35c93b76060e80aa3c44d2581b35e8d8bc1273e49af5fcb26de3ddf0c8d2c61c)
+with rpm-build-4.16.1.3-45.el9_9.aarch64 from UBI's public repos. No
+subscription or registry login is needed.
+
+What rpm reads from each, recorded in that container with
+rpm -qp --qf '%{NAME}|%{EPOCH}|%{VERSION}|%{RELEASE}|%{ARCH}|%{SOURCERPM}\n':
+
+inspectah-fixture-1.2.3-4.aarch64.rpm: inspectah-fixture|7|1.2.3|4|aarch64|inspectah-fixture-1.2.3-4.src.rpm
+inspectah-fixture-1.2.3-4.src.rpm: inspectah-fixture|7|1.2.3|4|aarch64|(none)
+inspectah-fixture-noarch-1.2.3-4.noarch.rpm: inspectah-fixture-noarch|0|1.2.3|4|noarch|inspectah-fixture-1.2.3-4.src.rpm
+
+The source RPM has no SOURCERPM and carries SOURCEPACKAGE 1, so rpm
+reads it as a source package; the reader refuses it. The noarch
+subpackage sets `Epoch: 0`, so its header has an EPOCH tag of 0 rather
+than none.
+
+To rebuild, from this directory:
+
+    podman run --rm -v "$PWD:/fixture:Z" registry.access.redhat.com/ubi9/ubi sh /fixture/build.sh
+
+It overwrites the three RPMs and prints the rpm -qp lines. On another
+host arch the arch-specific RPM is named for that arch; rename the
+tests' paths and expected arch to match, or keep these files. A newer
+rpm-build writes different bytes: update the version above, and the
+tests if rpm reads anything different.

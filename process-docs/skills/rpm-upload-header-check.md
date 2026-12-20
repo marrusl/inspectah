@@ -1,6 +1,6 @@
 ---
 name: rpm-upload-header-check
-description: An RPM uploaded in refine is identified by its header, never by its filename. The upload handler, the upload-directory rescan and the export check all read it with `inspectah_core::rpm_header::read_identity`, and tests stage real headers with `test_support::rpm::TestRpm`.
+description: An RPM uploaded in refine is identified by its header, never by its filename. The upload handler, the upload-directory rescan and the export check all read it with `inspectah_core::rpm_header::read_identity`, tests stage real headers with `test_support::rpm::TestRpm`, and rpmbuild-written fixtures live in `crates/core/testdata/rpm/`.
 ---
 
 # Uploads are verified by RPM header
@@ -152,3 +152,25 @@ Placeholder bytes such as `b"an rpm"` are now refused at upload and at
 export; use the builder for any staged file a test expects to match or
 export. The refine and web upload tests each have an `rpm(filename,
 payload)` helper that builds the package a NEVRA filename names.
+
+## Fixtures rpmbuild wrote
+
+The builder and the reader come from one code base and can share a
+mistake, so `crates/core/testdata/rpm/` holds packages rpmbuild wrote:
+a noarch binary RPM, an aarch64 binary RPM with `Epoch: 7`, and their
+source RPM, built from `inspectah-fixture.spec` in a UBI 9 container.
+`packages_rpmbuild_wrote_read_as_rpm_reads_them` holds the reader to the
+`rpm -qp` identities the README records and to refusing the source RPM;
+`an_upload_rpmbuild_wrote_is_accepted_with_its_header_version`
+(`crates/web/tests/api_test.rs`, through `upload_state_for`) uploads
+the epoch fixture end to end.
+
+To regenerate, run the `podman run` line in that directory's README. It
+needs no subscription. A newer rpm-build writes different bytes: record
+its version and the new `rpm -qp` lines in the README. On an x86_64
+host the arch RPM comes out as `x86_64`; the tests name `aarch64`.
+
+Real signed UBI 9 packages (`bash`, `tar` at epoch 2, `tzdata` noarch)
+read the same as `rpm -qp` on 2026-12-20; they are not committed. To
+check new rpm output the same way, `dnf download` packages in a UBI
+container into a scratch directory and point a throwaway test at them.
