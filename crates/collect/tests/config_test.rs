@@ -1475,6 +1475,57 @@ fn kernel_module_and_initramfs_directories_are_config_entries() {
     );
 }
 
+/// A `key=` setting in kernel module or initramfs config is a redaction
+/// hint, which the generic pattern's deliberate blindness to bare `key=`
+/// would otherwise leave with no signal: `rd.luks.key=` in dracut config
+/// is flagged as it is on the kernel command line. The same line in any
+/// other config file, and a commented one, are not.
+#[test]
+fn kernel_config_key_settings_raise_a_redaction_hint() {
+    let exec = MockExecutor::new()
+        .with_dir("/etc", vec!["dracut.conf.d", "modprobe.d", "myapp"])
+        .with_dir("/etc/dracut.conf.d", vec!["90-luks.conf"])
+        .with_dir("/etc/modprobe.d", vec!["mymod.conf"])
+        .with_dir("/etc/myapp", vec!["app.conf"])
+        .with_file(
+            "/etc/dracut.conf.d/90-luks.conf",
+            "kernel_cmdline+=\" rd.luks.key=/keyfile \"\n",
+        )
+        .with_file(
+            "/etc/modprobe.d/mymod.conf",
+            "# options mymod key=0xdeadbeef\noptions mymod debug=1\n",
+        )
+        .with_file("/etc/myapp/app.conf", "rd.luks.key=/keyfile\n");
+
+    let source = pkg_source();
+    let rpm_state = RpmState::default();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        rpm_state: Some(&rpm_state),
+        baseline_data: &inspectah_core::test_support::test_base(),
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+
+    let output = ConfigInspector::new()
+        .inspect(&ctx, &NullProgress)
+        .expect("inspector should succeed");
+    let hinted: Vec<&str> = output
+        .redaction_hints
+        .iter()
+        .map(|h| h.path.as_str())
+        .collect();
+    assert_eq!(hinted, ["/etc/dracut.conf.d/90-luks.conf"]);
+    assert!(
+        output.redaction_hints[0]
+            .reason
+            .ends_with("sensitive parameter: rd.luks.key"),
+        "{:?}",
+        output.redaction_hints[0]
+    );
+}
+
 /// `UNOWNED_EXCLUDE_GLOBS` used to carry `/etc/depmod.d/*-dist.conf`.
 /// The list sees unowned and `%ghost` files only, so a distro-shipped
 /// `*-dist.conf`, a regular package file, never reached it, and the only

@@ -1009,4 +1009,22 @@ mod tests {
             "credential=... must match the expanded pattern"
         );
     }
+
+    /// The config inspector hints kernel module and initramfs `*_key=`
+    /// settings the generic pattern does not read, from its own copy of
+    /// the `*_key` names: the copy is the `_key` entries of
+    /// `credential_keys!`, so a name added here is not hinted as well.
+    #[test]
+    fn the_config_hint_list_holds_the_generic_key_names() {
+        let mut ours: Vec<&str> = credential_keys!()
+            .split('|')
+            .filter(|name| name.ends_with("_key"))
+            .collect();
+        let mut theirs: Vec<&str> =
+            inspectah_collect::inspectors::config::kernel_key_hints::GENERIC_PATTERN_KEY_NAMES
+                .to_vec();
+        ours.sort_unstable();
+        theirs.sort_unstable();
+        assert_eq!(ours, theirs);
+    }
 }

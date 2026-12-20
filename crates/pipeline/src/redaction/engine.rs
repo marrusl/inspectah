@@ -10186,4 +10186,60 @@ PORT=8080
             assert_eq!(manifest_findings, 1, "{input}: {:#?}", snap.redactions);
         }
     }
+
+    /// A kernel module or initramfs `key=` setting the generic pattern
+    /// leaves alone is hinted at High confidence. Its value is not
+    /// replaced, so the hint is unresolved: a Medium finding, flagged for
+    /// review, and the snapshot is only partly redacted. When a pattern
+    /// replaced the value (a GitHub token), the hint clears and the
+    /// snapshot stays fully redacted.
+    #[test]
+    fn test_kernel_config_key_hint_resolves_only_when_its_value_was_replaced() {
+        use inspectah_collect::inspectors::config::kernel_key_hints::kernel_key_hints;
+        use inspectah_core::types::config::ConfigCategory;
+
+        let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
+        let cases = [
+            (
+                "/etc/dracut.conf.d/90-luks.conf",
+                ConfigCategory::Initramfs,
+                "kernel_cmdline+=\" rd.luks.key=/keyfile \"\n".to_string(),
+                Some(Confidence::Medium),
+            ),
+            (
+                "/etc/modprobe.d/mymod.conf",
+                ConfigCategory::KernelModule,
+                format!("options mymod key={token}\n"),
+                Some(Confidence::High),
+            ),
+        ];
+        for (path, category, content, want) in cases {
+            let mut snap = config_snapshot(path, &content);
+            snap.config.as_mut().unwrap().files[0].category = category;
+            snap.redaction_hints = kernel_key_hints(&snap.config.as_ref().unwrap().files);
+            assert_eq!(snap.redaction_hints.len(), 1, "{path}");
+            redact(&mut snap, &RedactOptions::default());
+
+            let hint_findings: Vec<&RedactionFinding> = snap
+                .redactions
+                .iter()
+                .filter(|f| f.source == "inspector_hint")
+                .collect();
+            let [finding] = hint_findings.as_slice() else {
+                panic!("{path}: one hint finding: {:#?}", snap.redactions);
+            };
+            assert_eq!(finding.kind, RedactionKind::Flagged, "{path}");
+            assert_eq!(finding.confidence, want, "{path}");
+            let partial = matches!(
+                snap.redaction_state,
+                Some(RedactionState::PartiallyRedacted { .. })
+            );
+            assert_eq!(
+                partial,
+                want == Some(Confidence::Medium),
+                "{path}: {:?}",
+                snap.redaction_state
+            );
+        }
+    }
 }

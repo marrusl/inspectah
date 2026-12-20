@@ -5,6 +5,7 @@ mod audit_rules;
 pub mod classify;
 mod collector;
 pub(crate) mod ghost;
+pub mod kernel_key_hints;
 pub(crate) mod rhsm_proxy_port;
 pub mod rpmva;
 pub mod walk;
@@ -17,7 +18,6 @@ use inspectah_core::traits::inspector::{
 use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
-use inspectah_core::types::redaction::RedactionHint;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::Warning;
 use std::collections::HashSet;
@@ -86,13 +86,13 @@ impl Inspector for ConfigInspector {
         let exec = ctx.executor;
         let inspector_id = InspectorId::Config;
         let mut warnings: Vec<Warning> = Vec::new();
-        let hints: Vec<RedactionHint> = Vec::new();
         let mut collector = ConfigCollector::new(exec, ctx.ownership);
 
         // Branch for ostree/bootc systems
         if is_ostree_system(ctx.source_system) {
             run_ostree_config(exec, &mut collector);
             let (section, degraded_reasons) = collector.into_parts();
+            let hints = kernel_key_hints::kernel_key_hints(&section.files);
             let output = InspectorOutput {
                 section: SectionData::Config(section),
                 warnings,
@@ -112,7 +112,7 @@ impl Inspector for ConfigInspector {
             return Ok(InspectorOutput {
                 section: SectionData::Config(ConfigSection::default()),
                 warnings,
-                redaction_hints: hints,
+                redaction_hints: Vec::new(),
             });
         }
 
@@ -405,6 +405,7 @@ impl Inspector for ConfigInspector {
         }));
 
         let (section, degraded_reasons) = collector.into_parts();
+        let hints = kernel_key_hints::kernel_key_hints(&section.files);
 
         // Emit count of all config files found (modified + unowned + orphaned)
         progress.emit(ProgressEvent::Metric {
