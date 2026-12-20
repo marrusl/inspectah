@@ -614,3 +614,127 @@ fn a_disabled_repo_dependency_installed_from_its_repo_stays_unlisted() {
     let session = RefineSession::new(scanned(snap));
     assert!(!openh264_row_offers_upload(&session));
 }
+
+/// Stage `openh264`'s RPM in `session`'s upload directory and record it,
+/// as the upload route does.
+fn stage_openh264_upload(session: &mut RefineSession) {
+    let filename = "openh264-2.4.1-1.el9.x86_64.rpm";
+    let matched = session
+        .match_uploaded_rpm(filename)
+        .expect("the upload route takes it");
+    let dest = session.upload_dir_canon().expect("canon").join(filename);
+    std::fs::write(&dest, b"rpm").expect("stage");
+    session.set_uploaded(&matched.canonical, dest, None);
+}
+
+/// `openh264`'s route in `session`'s projection, with no upload proved.
+fn openh264_route_is_lost(session: &RefineSession) -> bool {
+    use inspectah_core::types::verified_upload::VerifiedUploads;
+    use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
+    let projected = session.snapshot_projected();
+    let rpm = projected.rpm.as_ref().expect("rpm section");
+    let repos = InstallRepos::of(&projected, &VerifiedUploads::new());
+    let pkg = rpm
+        .packages_added
+        .iter()
+        .find(|p| p.name == "openh264")
+        .expect("openh264");
+    matches!(route_for(rpm, &repos, pkg), PackageRoute::LostRepo(_))
+}
+
+/// A disabled repo whose source redaction removed is lost: the scrubbed
+/// text says nothing about what the host read, so the repo-less package
+/// routes to the lost repo rather than as plain repo-less. The upload
+/// route still takes its RPM, so it gets the row and button the other
+/// repo-less packages have, as a non-leaf dependency too.
+#[test]
+fn a_repoless_package_on_a_redacted_lost_repo_has_a_row_that_takes_an_upload() {
+    let mut snap = snapshot(REPO_ID, Some((DISABLED_NO_SOURCE, true)));
+    let rpm = snap.rpm.as_mut().expect("rpm section");
+    rpm.repo_files[0]
+        .redaction_changed
+        .insert(inspectah_core::types::repo::SectionId::new(REPO_ID));
+    rpm.leaf_packages = Some(vec![]);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut session = RefineSession::new(scanned(snap));
+    session.set_upload_dir(tmp.path().join("uploads"));
+    session.ensure_upload_dir().expect("upload dir");
+
+    assert!(openh264_route_is_lost(&session), "the repo is lost");
+    assert!(!openh264_included(&session), "excluded by default");
+    assert!(openh264_row_offers_upload(&session), "no row");
+    let repo = inspectah_core::types::repo::RepoId::new(REPO_ID);
+    assert_eq!(session.repo_effective(&repo).unlisted, 0);
+
+    stage_openh264_upload(&mut session);
+    assert!(
+        openh264_row_offers_upload(&session),
+        "the row went away once uploaded"
+    );
+}
+
+/// The row is for packages with a repo-less annotation. A package the
+/// host's dnf installed by name from an enabled repo whose file the export
+/// drops is lost too, but nothing annotates it while it stays excluded:
+/// a dependency nothing included pulls in, it stays unlisted.
+#[test]
+fn an_unannotated_dependency_on_a_lost_repo_stays_unlisted() {
+    const ENABLED_WITH_SOURCE: &str = "[epel-cisco-openh264]\n\
+         name=openh264\n\
+         metalink=https://example.invalid/metalink\n\
+         enabled=1\n";
+    let mut snap = snapshot(REPO_ID, Some((ENABLED_WITH_SOURCE, false)));
+    let rpm = snap.rpm.as_mut().expect("rpm section");
+    rpm.packages_added[0].repoless_annotation = String::new();
+    rpm.leaf_packages = Some(vec![]);
+    let session = RefineSession::new(scanned(snap));
+
+    assert!(openh264_route_is_lost(&session), "the repo is lost");
+    assert!(!openh264_included(&session), "excluded by default");
+    assert!(
+        session
+            .view()
+            .packages
+            .iter()
+            .all(|p| p.entry.name != "openh264"),
+        "no row"
+    );
+}
+
+/// Once an upload is proved, the route is the upload, and the row stays
+/// for an included non-leaf package whose inclusion the operator did not
+/// change in this session: reopened from an export that includes it, the
+/// view has no other reason to list it.
+#[test]
+fn an_included_repoless_dependency_keeps_its_row_once_uploaded() {
+    let mut snap = snapshot(REPO_ID, None);
+    snap.rpm.as_mut().expect("rpm section").leaf_packages = Some(vec![]);
+    let mut first = RefineSession::new(scanned(snap));
+    first
+        .apply(RefinementOp::SetInclude {
+            item_id: ItemId::Package {
+                name: "openh264".into(),
+                arch: "x86_64".into(),
+            },
+            include: true,
+            acknowledged: true,
+        })
+        .expect("the package can be included");
+    let exported = first
+        .export_plan(first.generation())
+        .expect("the generation matches")
+        .projected()
+        .clone();
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut session = RefineSession::new(exported);
+    session.set_upload_dir(tmp.path().join("uploads"));
+    session.ensure_upload_dir().expect("upload dir");
+    assert!(openh264_included(&session), "reopened included");
+
+    stage_openh264_upload(&mut session);
+    assert!(
+        openh264_row_offers_upload(&session),
+        "the row went away once the upload was proved"
+    );
+}

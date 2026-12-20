@@ -138,15 +138,22 @@ pull nothing in, and can move their dependencies from `installed_with` to
   operator includes the package; the scan's own Containerfile does not.
   An aggregate tarball carries its inputs' cached RPMs the same way
   (`export-paths-stage-different-trees.md`).
-- **Refine lists every package that takes an upload**: a package routed
-  `Repoless` or `Upload` (`route_for`) keeps its row through the view's
-  hidden-dependency and leaf filters (`takes_upload` in
-  `recompute_view`), whatever its default. The classifier files only an
-  empty or `@commandline` source as investigate, so a package from a
-  disabled repo the export cannot install from was excluded as
-  `unknown_provenance` and hidden, with no row for the UI's upload
-  button, which keys on `repoless_annotation` alone
-  (`a_repoless_disabled_repo_package_has_a_row_that_takes_an_upload`).
+- **Refine lists every package that takes an upload**: a package with a
+  `repoless_annotation` routed `Repoless`, `Upload` or `LostRepo`
+  (`route_for`) keeps its row through the view's hidden-dependency and
+  leaf filters (`takes_upload` in `recompute_view`), whatever its
+  default. The classifier files only an empty or `@commandline` source
+  as investigate, so a package from a disabled repo the export cannot
+  install from was excluded as `unknown_provenance` and hidden, with no
+  row for the UI's upload button, which keys on `repoless_annotation`
+  alone (`a_repoless_disabled_repo_package_has_a_row_that_takes_an_upload`).
+  `LostRepo` is in the set because a disabled section whose source
+  redaction removed routes there, not to `Repoless`
+  (`a_repoless_package_on_a_redacted_lost_repo_has_a_row_that_takes_an_upload`).
+  The annotation is required: an excluded package on a lost repo that the
+  host installed by name carries none, and stays an unlisted dependency
+  (`an_unannotated_dependency_on_a_lost_repo_stays_unlisted`).
+  `DisabledRepo` is left out: the export installs it from its repo.
 - **Scan test helpers must run `decide_host`** before a snapshot is
   written or reloaded: machine-state validation refuses a member path
   whose row does not name its member.

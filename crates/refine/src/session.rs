@@ -4788,9 +4788,13 @@ impl RefineSession {
         // nowhere to be sent from. `@commandline` packages are listed
         // anyway, as Investigate; this covers the ones the classifier
         // files by their repo name, a repo the host keeps disabled whose
-        // `.repo` file the export cannot install from. Only a repo-less
-        // package can take either route, and building the routes parses
-        // every repo file, so a host with none skips it.
+        // `.repo` file the export cannot install from, or a lost repo,
+        // such as one whose source redaction removed. The annotation is
+        // the condition: a package on a lost repo that nothing annotated
+        // installed by name on the host, and an excluded one stays a
+        // dependency like any other. A disabled repo the export installs
+        // from takes no upload. Building the routes parses every repo
+        // file, so a host with no annotated package skips it.
         let takes_upload: HashSet<String> = projected
             .rpm
             .as_ref()
@@ -4807,7 +4811,9 @@ impl RefineSession {
                         !pkg.repoless_annotation.is_empty()
                             && matches!(
                                 route_for(rpm, &repos, pkg),
-                                PackageRoute::Repoless | PackageRoute::Upload(_)
+                                PackageRoute::Repoless
+                                    | PackageRoute::Upload(_)
+                                    | PackageRoute::LostRepo(_)
                             )
                     })
                     .map(|pkg| canonical_package_id(&pkg.name, &pkg.arch))
