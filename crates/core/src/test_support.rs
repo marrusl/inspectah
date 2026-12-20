@@ -3,6 +3,8 @@
 //! `Default` holds. Built for this crate's tests and for the
 //! `test-support` feature, which other crates enable as a dev-dependency.
 
+pub mod rpm;
+
 use crate::baseline::{
     BaselineData, BaselinePackageEntry, ResolutionStrategy, TargetImageIdentity,
 };

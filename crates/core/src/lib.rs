@@ -12,6 +12,7 @@ pub mod pipeline;
 pub mod redaction;
 pub mod repo_ownership;
 pub mod rpm_filename;
+pub mod rpm_header;
 pub mod selinux_config;
 pub mod snapshot;
 #[cfg(any(test, feature = "test-support"))]
