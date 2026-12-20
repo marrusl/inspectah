@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, within } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { RepoBar } from "../RepoBar";
 import { ANNOUNCEMENT_CLEAR_MS } from "../../hooks/useLiveAnnouncement";
@@ -589,3 +589,72 @@ describe("RepoBar", () => {
     ).toBeInTheDocument();
   });
 });
+
+// A row with no switch states its repo's condition in text beside the
+// name. That text is the row's description, so a screen reader that lands
+// on the row hears the subject and its state together. Queried by
+// accessible name and description, not by role alone.
+describe("RepoBar row names and descriptions", () => {
+  const noSwitch = (section_id: string, provenance: RepoGroupInfo["provenance"]) =>
+    repo({
+      section_id,
+      provenance,
+      control: "none",
+      effective_member_count: 0,
+      effective_included: 0,
+    });
+
+  function rows(onRepoFilterChange?: (id: string | null) => void) {
+    render(
+      <RepoBar
+        repos={[
+          mockRepos[0],
+          noSwitch("legacy", "disabled"),
+          noSwitch("gone", "stale"),
+          noSwitch("@commandline", "unknown"),
+          repo({ section_id: "epel" }),
+        ]}
+        onToggle={vi.fn()}
+        onRepoFilterChange={onRepoFilterChange}
+      />,
+    );
+    return screen.getByRole("list", { name: "Repositories" });
+  }
+
+  it.each([
+    ["baseos", "always included"],
+    ["legacy", "disabled on host"],
+    ["gone", "repo id not found in any .repo file"],
+    ["Local / Manual installs", "installed outside any repo"],
+  ])("names the row %s and describes it by its state", (name, description) => {
+    const list = rows();
+    expect(within(list).getByRole("listitem", { name, description })).toBeInTheDocument();
+  });
+
+  it("keeps the row's name when its repo name is a filter button", () => {
+    const list = rows(vi.fn());
+    const row = within(list).getByRole("listitem", {
+      name: "legacy",
+      description: "disabled on host",
+    });
+    // The button keeps its own name for the filter action.
+    expect(
+      within(row).getByRole("button", { name: "Show only packages from legacy" }),
+    ).toBeInTheDocument();
+  });
+
+  it("gives a row with a switch and no badge no description", () => {
+    const list = rows();
+    const row = within(list).getByRole("listitem", { name: "epel" });
+    expect(row).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("puts every repo row in the Repositories list", () => {
+    const list = rows();
+    const rowsInList = within(list)
+      .getAllByRole("listitem")
+      .filter((li) => li.parentElement === list);
+    expect(rowsInList).toHaveLength(5);
+  });
+});
+

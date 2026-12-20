@@ -25,6 +25,33 @@ test.describe("Repo surfaces on Packages page", () => {
     await expect(repoBar.getByText("Repositories")).toBeVisible();
   });
 
+  // A row with no switch is a list item named by its repo and described
+  // by the state text beside the name, so the two are read together.
+  test("a repo row with no switch is named by its repo and described by its state", async ({
+    page,
+  }) => {
+    const list = page
+      .getByTestId("repo-bar")
+      .getByRole("list", { name: "Repositories", exact: true });
+    const unknown = list.getByRole("listitem", { name: "Unknown repository", exact: true });
+    await expect(unknown).toHaveAccessibleDescription("installed outside any repo");
+    const distro = list.getByRole("listitem", {
+      name: "rhel-9-for-x86_64-baseos-rpms",
+      exact: true,
+    });
+    await expect(distro).toHaveAccessibleDescription("always included");
+
+    const results = await new AxeBuilder({ page })
+      .include('[data-testid="repo-bar"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(
+      results.violations.flatMap((v) =>
+        v.nodes.map((n) => `${v.id}: ${n.target.join(" ")}: ${n.failureSummary}`),
+      ),
+    ).toEqual([]);
+  });
+
   test("package rows show repo context", async ({ page }) => {
     // Wait for package rows to render
     const packageRows = page.locator('[data-testid^="package-row-"]');

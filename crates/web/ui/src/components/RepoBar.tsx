@@ -196,16 +196,23 @@ export const PRESSED_REPO_FILTER_SELECTOR =
  */
 function RepoName({
   repo,
+  nameId,
   color,
   repoFilter,
   onRepoFilterChange,
 }: {
   repo: RepoGroupInfo;
+  /** The name's id: the repo row takes its accessible name from it. */
+  nameId: string;
   color: string;
   repoFilter: string | null;
   onRepoFilterChange?: (sectionId: string | null) => void;
 }) {
-  const name = <span style={{ color }}>{displayName(repo)}</span>;
+  const name = (
+    <span id={nameId} style={{ color }}>
+      {displayName(repo)}
+    </span>
+  );
   if (!onRepoFilterChange || repo.package_count === 0 || repo.section_id === "") {
     return name;
   }
@@ -277,6 +284,8 @@ export function RepoBar({
   }, [repoOwned, repos]);
 
   const visibleConflicts = (conflictCount ?? 0) - (dismissedCount ?? 0);
+  const idPrefix = useId();
+  const listLabelId = `${idPrefix}-label`;
 
   // Screen reader announcement for dismiss/restore actions
   const [announcement, announce] = useLiveAnnouncement();
@@ -311,101 +320,114 @@ export function RepoBar({
 
   return (
     <div className="inspectah-repo-bar" data-testid="repo-bar">
-      <div className="inspectah-repo-bar__label">Repositories</div>
+      <div className="inspectah-repo-bar__label" id={listLabelId}>
+        Repositories
+      </div>
 
-      {[...distroRepos, ...noControlRepos, ...switchRepos].map((repo) => {
-        const failure = failures.get(repo.section_id);
-        const hasSwitch = hasRepoSwitch(repo);
-        const badge = hasSwitch
-          ? carriageOnlyBadge(repo)
-          : repoNoControlText(repo);
-        const isChecked = repoSwitchChecked(repo);
-        const countText = repoCountText(repo);
-        const carriageOnly = repo.control === "carriage_only";
-        return (
-          <div
-            key={repo.section_id}
-            className="inspectah-repo-bar__repo"
-            data-testid={`${REPO_ROW_TESTID_PREFIX}${repo.section_id}`}
-            tabIndex={-1}
-          >
-            <div className="inspectah-repo-bar__row">
-              <div className="inspectah-repo-bar__name">
-                <RepoName
-                  repo={repo}
-                  color={
-                    hasSwitch
-                      ? (tierColors[repo.tier] ?? tierColors.distro)
-                      : tierColors.distro
-                  }
-                  repoFilter={repoFilter}
-                  onRepoFilterChange={onRepoFilterChange}
-                />
-                {(!hasSwitch || repo.is_distro) && (
-                  <span className="inspectah-repo-bar__count">
-                    {repo.package_count}
+      <ul className="inspectah-repo-bar__repos" aria-labelledby={listLabelId}>
+        {[...distroRepos, ...noControlRepos, ...switchRepos].map((repo, index) => {
+          const failure = failures.get(repo.section_id);
+          const hasSwitch = hasRepoSwitch(repo);
+          const badge = hasSwitch
+            ? carriageOnlyBadge(repo)
+            : repoNoControlText(repo);
+          const isChecked = repoSwitchChecked(repo);
+          const countText = repoCountText(repo);
+          const carriageOnly = repo.control === "carriage_only";
+          // The row is named by its repo and described by its badge, the
+          // state text a row with no switch shows ("disabled on host"), so
+          // the subject and its state are read together. Ids are by
+          // position: a repo id may hold characters an id list cannot.
+          const nameId = `${idPrefix}-repo-${index}-name`;
+          const badgeId = `${idPrefix}-repo-${index}-state`;
+          return (
+            <li
+              key={repo.section_id}
+              className="inspectah-repo-bar__repo"
+              data-testid={`${REPO_ROW_TESTID_PREFIX}${repo.section_id}`}
+              tabIndex={-1}
+              aria-labelledby={nameId}
+              aria-describedby={badge ? badgeId : undefined}
+            >
+              <div className="inspectah-repo-bar__row">
+                <div className="inspectah-repo-bar__name">
+                  <RepoName
+                    repo={repo}
+                    nameId={nameId}
+                    color={
+                      hasSwitch
+                        ? (tierColors[repo.tier] ?? tierColors.distro)
+                        : tierColors.distro
+                    }
+                    repoFilter={repoFilter}
+                    onRepoFilterChange={onRepoFilterChange}
+                  />
+                  {(!hasSwitch || repo.is_distro) && (
+                    <span className="inspectah-repo-bar__count">
+                      {repo.package_count}
+                    </span>
+                  )}
+                </div>
+                {hasSwitch && repo.provenance === "incomplete" && (
+                  <span className="inspectah-repo-bar__incomplete">
+                    repo definition incomplete
                   </span>
                 )}
+                {badge && (
+                  <span id={badgeId} className="inspectah-repo-bar__always">
+                    {badge}
+                  </span>
+                )}
+                {carriageOnly && (
+                  <span className="inspectah-repo-bar__carriage-note">
+                    {CARRIAGE_ONLY_NOTE}
+                  </span>
+                )}
+                {hasSwitch && (
+                  <Switch
+                    id={`repo-toggle-${repo.section_id}`}
+                    label={countText}
+                    // aria-label overrides the visible repo name, so the id
+                    // has to be in here too: two repos with equal counts
+                    // would otherwise announce identically. A carriage-only
+                    // switch says it leaves the packages alone.
+                    aria-label={
+                      carriageOnly
+                        ? `${repo.section_id}: ${countText}; ${CARRIAGE_ONLY_NOTE}, packages unchanged`
+                        : `${repo.section_id}: ${countText}`
+                    }
+                    isChecked={isChecked}
+                    isDisabled={pendingKeys?.has(repo.section_id)}
+                    onChange={() => onToggle(repo.section_id, !isChecked)}
+                    isReversed
+                  />
+                )}
               </div>
-              {hasSwitch && repo.provenance === "incomplete" && (
-                <span className="inspectah-repo-bar__incomplete">
-                  repo definition incomplete
-                </span>
-              )}
-              {badge && (
-                // No aria-describedby on a row with no switch: the row is a
-                // bare div with no role, so the attribute would be inert.
-                <span className="inspectah-repo-bar__always">{badge}</span>
-              )}
-              {carriageOnly && (
-                <span className="inspectah-repo-bar__carriage-note">
-                  {CARRIAGE_ONLY_NOTE}
-                </span>
-              )}
-              {hasSwitch && (
-                <Switch
-                  id={`repo-toggle-${repo.section_id}`}
-                  label={countText}
-                  // aria-label overrides the visible repo name, so the id
-                  // has to be in here too: two repos with equal counts
-                  // would otherwise announce identically. A carriage-only
-                  // switch says it leaves the packages alone.
-                  aria-label={
-                    carriageOnly
-                      ? `${repo.section_id}: ${countText}; ${CARRIAGE_ONLY_NOTE}, packages unchanged`
-                      : `${repo.section_id}: ${countText}`
-                  }
-                  isChecked={isChecked}
-                  isDisabled={pendingKeys?.has(repo.section_id)}
-                  onChange={() => onToggle(repo.section_id, !isChecked)}
-                  isReversed
-                />
-              )}
-            </div>
-            <OwnsLine repo={repo} owned={owned} />
-            {renderRepoDetail?.(repo)}
-            <div aria-live="polite" className="inspectah-repo-bar__failure">
-              {failure && (
-                <Alert
-                  variant={failure.kind === "failed" ? "warning" : "info"}
-                  isInline
-                  isPlain
-                  title={failure.text}
-                  data-testid={`repo-failure-${repo.section_id}`}
-                  actionClose={
-                    onDismissFailure ? (
-                      <AlertActionCloseButton
-                        aria-label={`Dismiss the message for repo ${repo.section_id}`}
-                        onClose={() => onDismissFailure(repo.section_id)}
-                      />
-                    ) : undefined
-                  }
-                />
-              )}
-            </div>
-          </div>
-        );
-      })}
+              <OwnsLine repo={repo} owned={owned} />
+              {renderRepoDetail?.(repo)}
+              <div aria-live="polite" className="inspectah-repo-bar__failure">
+                {failure && (
+                  <Alert
+                    variant={failure.kind === "failed" ? "warning" : "info"}
+                    isInline
+                    isPlain
+                    title={failure.text}
+                    data-testid={`repo-failure-${repo.section_id}`}
+                    actionClose={
+                      onDismissFailure ? (
+                        <AlertActionCloseButton
+                          aria-label={`Dismiss the message for repo ${repo.section_id}`}
+                          onClose={() => onDismissFailure(repo.section_id)}
+                        />
+                      ) : undefined
+                    }
+                  />
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
 
       {unownedDetail}
 

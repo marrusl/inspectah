@@ -403,6 +403,12 @@ body,
 }
 
 /* One repo: its row, the files and keys it owns, and its last failure. */
+.inspectah-repo-bar__repos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .inspectah-repo-bar__repo {
   padding: 2px 0;
 }
