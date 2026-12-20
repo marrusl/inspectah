@@ -1475,6 +1475,51 @@ fn kernel_module_and_initramfs_directories_are_config_entries() {
     );
 }
 
+/// `UNOWNED_EXCLUDE_GLOBS` used to carry `/etc/depmod.d/*-dist.conf`.
+/// The list sees unowned and `%ghost` files only, so a distro-shipped
+/// `*-dist.conf`, a regular package file, never reached it, and the only
+/// files it dropped were ones the admin or a third-party package wrote.
+/// A dropped depmod.d file changes which module wins a name collision in
+/// the image. Both unowned files here are config entries; this is the
+/// guard against the pattern coming back.
+#[test]
+fn unowned_depmod_files_are_config_entries() {
+    let exec = MockExecutor::new()
+        .with_dir("/etc", vec!["depmod.d"])
+        .with_dir("/etc/depmod.d", vec!["99-local.conf", "foo-dist.conf"])
+        .with_file("/etc/depmod.d/99-local.conf", "override e1000 * extra\n")
+        .with_file(
+            "/etc/depmod.d/foo-dist.conf",
+            "search updates extra built-in\n",
+        );
+
+    let source = pkg_source();
+    let rpm_state = RpmState::default();
+    let ctx = InspectionContext {
+        source_system: &source,
+        executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        rpm_state: Some(&rpm_state),
+        baseline_data: &inspectah_core::test_support::test_base(),
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+    };
+
+    let output = ConfigInspector::new()
+        .inspect(&ctx, &NullProgress)
+        .expect("inspector should succeed");
+    let section = match &output.section {
+        SectionData::Config(s) => s,
+        other => panic!("expected SectionData::Config, got {:?}", other),
+    };
+    for path in ["/etc/depmod.d/99-local.conf", "/etc/depmod.d/foo-dist.conf"] {
+        assert!(
+            section.files.iter().any(|f| f.path == path),
+            "{path} is unowned, so the admin's own, and must be a config entry; got {:?}",
+            section.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// § 5.1's RPM-owned mask rule. RPM verifies a non-regular file through
 /// the readLink column only, so `rpm -Va` reports a package symlink an
 /// admin re-pointed to `/dev/null` as `....L....` and nothing else. Such a

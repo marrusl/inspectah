@@ -133,14 +133,18 @@ pub(crate) const UNOWNED_EXCLUDE_GLOBS: &[&str] = &[
     "/etc/pki/tls/cert.pem",
     "/etc/pki/tls/certs/ca-bundle.crt",
     "/etc/pki/tls/certs/ca-bundle.trust.crt",
-    "/etc/depmod.d/*-dist.conf",
-    // NOTE: `/etc/modprobe.d/*-blacklist.conf` was here, "for the distro
-    // files". This list is consulted only in the unowned branch of the
-    // walk, after is_rpm_owned() and is_rpm_owned_via_symlink(), and not
-    // at all in the rpm -Va branch — so a distro-shipped blacklist never
-    // reached it and the only files it could drop were ones the admin
-    // wrote. Dropping a module blacklist silently changes which driver
-    // binds in the migrated image, so the pattern is gone.
+    // NOTE: `/etc/depmod.d/*-dist.conf` and
+    // `/etc/modprobe.d/*-blacklist.conf` were here, "for the distro
+    // files". This list is consulted for unowned files, after
+    // is_rpm_owned() and is_rpm_owned_via_symlink(), and for %ghost files,
+    // never for a file a package ships as a regular file: a distro-shipped
+    // blacklist or `*-dist.conf` never reached it (no package on RHEL 9.8
+    // or 10.2 ghosts either), and the only files the patterns could drop
+    // were ones the admin or a third-party scriptlet wrote. A dropped
+    // blacklist changes which driver binds in the migrated image, a
+    // dropped depmod.d file changes which module wins a name collision,
+    // so both patterns are gone. Do not add a pattern here for "the
+    // distro files"; name the generator that writes unowned files there.
     "/etc/dconf/db/distro.d/*",
     "/etc/dconf/db/distro.d/locks/*",
     "/etc/dnf/protected.d/*",
