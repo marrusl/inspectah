@@ -1,9 +1,9 @@
 //! Minimal RPM files for tests: a lead, a signature header with one
 //! entry, and a main header carrying the tags
-//! [`crate::rpm_header::read_identity`] decodes inside an immutable
-//! region, as rpmbuild writes it, plus any extra entries a test adds.
-//! Nothing here validates what it is given, so a test can write a header
-//! the reader must refuse.
+//! [`crate::rpm_header::read_identity`] decodes inside rpm's
+//! `HEADERIMMUTABLE` region, as rpmbuild writes it, plus any extra
+//! entries a test adds. Nothing here validates what it is given, so a
+//! test can write a header the reader must refuse.
 //!
 //! Every package these build is made up.
 
@@ -119,7 +119,7 @@ impl TestRpm {
         self
     }
 
-    /// The same package with no immutable region in its main header, the
+    /// The same package with no `HEADERIMMUTABLE` region in its main header, the
     /// layout of headers written before rpm had regions: the index is the
     /// identity tags alone and the last string ends the store.
     pub fn without_region(mut self) -> Self {
@@ -227,7 +227,7 @@ enum Value<'a> {
 
 /// A header: intro, index, store. Store offsets follow entry order, with
 /// an INT32 aligned to 4 as rpm aligns it. With `region`, the index opens
-/// with rpm's immutable region entry, whose data is a trailer at the end
+/// with rpm's `HEADERIMMUTABLE` region entry, whose data is a trailer at the end
 /// of the store, as rpmbuild writes a package's main header.
 fn header(entries: &[(i32, Value<'_>)], region: bool) -> Vec<u8> {
     let mut index = Vec::new();

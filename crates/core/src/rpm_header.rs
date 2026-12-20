@@ -10,9 +10,18 @@
 //! sizes and offsets from the file.
 //!
 //! The file is untrusted. Every count and offset is checked before use,
-//! all arithmetic is checked, no allocation is sized from a field, and the
-//! total read is capped, so no input makes this panic or allocate more
-//! than the bytes it actually read.
+//! all arithmetic is checked or bounded by a value already checked, no
+//! allocation is sized from a field, and the total read is capped, so no
+//! input makes this panic or allocate more than the bytes it actually
+//! read.
+//!
+//! Every main-header entry is held to the rules rpm applies to every
+//! entry, not only the tags read here, and the scanning those rules need
+//! is bounded by the store's size (see `decode`). The entry caps are
+//! rpm's. The 64 MiB store cap is rpm's for the signature header and
+//! inspectah's own resource limit for the main header, where rpm allows
+//! 256 MiB. The identity fields have length limits rpm does not have, so
+//! that what this returns is always short enough to echo.
 
 use std::fmt;
 use std::io::Read;
@@ -54,10 +63,10 @@ pub const MAX_READ_BYTES: u64 = LEAD_LEN as u64
     + SIGNATURE_ALIGN;
 
 /// Longest name the reader accepts, in bytes, and likewise for version,
-/// release and arch. rpm sets no limit. Real names reach about 100 bytes
-/// and real versions and releases about 50, and rpm's arch names are a
-/// dozen at most, so these leave headroom while keeping every message,
-/// session field and Containerfile comment that echoes an identity short.
+/// release and arch. rpm sets no limit. Real names, versions and releases
+/// are far shorter than 256 bytes, and rpm's own arch names are under 20,
+/// so these leave wide headroom while keeping every message, session
+/// field and Containerfile comment that echoes an identity short.
 pub const MAX_NAME_LEN: usize = 256;
 pub const MAX_VERSION_LEN: usize = 256;
 pub const MAX_RELEASE_LEN: usize = 256;
@@ -547,11 +556,20 @@ fn string(entry: Option<Entry<'_>>, tag: Tag) -> Result<&str, RpmHeaderError> {
     std::str::from_utf8(value).map_err(|_| RpmHeaderError::ForbiddenCharacter(tag))
 }
 
-/// rpm's character rules: rpmbuild refuses a name, version or release
-/// with any other byte, or with `..` in it, and a name that does not
-/// start with a letter, a digit or `_`. Arch names are letters, digits
-/// and `_`. rpmbuild also admits `%{}` for unexpanded macros; no built
-/// package carries them, so they are refused here.
+/// rpmbuild's character rules (`rpmCharCheck` in rpm's
+/// `build/parsePreamble.cc`): a name, version or release with any other
+/// byte, or with `..` in it, is refused, and so is a name that does not
+/// start with a letter, a digit or `_`.
+///
+/// Two rules here are inspectah's stricter policy, not rpm's. rpmbuild
+/// also permits `%`, `{` and `}` in all three, warning only that they may
+/// be an unexpanded macro; they are refused here, since a version that
+/// carries one is almost surely a packaging mistake and these characters
+/// mean something to a shell and to rpm's own macro expansion. And
+/// rpmbuild does not check arch at all; it takes the arch from rpm's
+/// configuration, whose names are letters, digits and `_` (the obsolete
+/// `hppa1.0` to `hppa2.0` aside), so that is the rule here, which also
+/// keeps the `.` in `name.arch` unambiguous.
 ///
 /// The length is checked first, against `max`, so nothing over a limit
 /// is scanned further or copied.

@@ -5689,8 +5689,15 @@ fn is_same_regular_file(before: &std::fs::Metadata, opened: &std::fs::Metadata) 
 /// 6. the RPM header is read through that handle and must name the
 ///    package's `name.arch`, and the handle is rewound for the copy. The
 ///    upload handler checked the same at staging; this catches a file
-///    changed since, and its header gives the version the Containerfile
-///    names.
+///    changed between staging and this read, and its header gives the
+///    version the Containerfile names.
+///
+/// What the handle does and does not do: it stops a rename or a new file
+/// at the staged name from redirecting the header read or the copy to
+/// other content. It does not stop a process with write access to the
+/// staged file from rewriting that same file in place after step 6, so
+/// the bytes copied can differ from the header read. Who can do that is
+/// set by the staged file's own permissions, not by anything here.
 ///
 /// **Step 3's `canonicalize` result is never used as a path.** It is a
 /// predicate and nothing else: the path steps 4 and 5 act on is rebuilt
@@ -5856,7 +5863,9 @@ fn verified_uploads(proved: &[ProvedUpload]) -> VerifiedUploads {
 /// The source is the handle [`verify_staged_upload`] proved, not a path,
 /// so there is no second resolution for a rename to win -- which is also
 /// why this does not use `fs::copy`, whose source open follows symlinks
-/// where step 4 refused them.
+/// where step 4 refused them. The handle does not freeze the file's
+/// content: a writer with access to the staged file can still change it
+/// in place before or during this copy.
 fn copy_proved_uploads(proved: Vec<ProvedUpload>, out: &Path) -> Result<(), RefineError> {
     if proved.is_empty() {
         return Ok(());

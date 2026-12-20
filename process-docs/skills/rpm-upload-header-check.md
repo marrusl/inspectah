@@ -46,6 +46,13 @@ Where each path applies them:
   the handle. Forgetting the rewind copies the file from the end of its
   header; `export_takes_the_version_from_the_staged_header` pins it.
 
+What the retained handle buys, and what it does not: a rename or a new
+file at the staged name cannot redirect the header read or the copy. A
+process that can write the staged file can still rewrite it in place
+after the header read, so the bytes copied can differ from the header
+checked. The staged file's permissions decide who can; nothing here
+adds protection against it.
+
 The renderer sanitizes `uploaded_version` before the Containerfile comment
 even though the reader refuses characters rpm does not allow: it is file
 content, not a name the staged-name allowlist proved.
@@ -56,26 +63,62 @@ content, not a name the staged-name allowlist proved.
 `rpm` crate (18 more lockfile entries, and its parser sizes and slices
 from header fields unchecked). It reads the 96-byte lead (binary type,
 header-style signature), skips the signature header and its padding to 8
-bytes, and decodes NAME, VERSION, RELEASE, EPOCH, ARCH and SOURCERPM from
-the main header. A missing SOURCERPM means a source package, as rpm reads
-it.
+bytes, and decodes NAME, VERSION, RELEASE, EPOCH, ARCH, SOURCERPM and
+SOURCEPACKAGE from the main header.
+
+Source or binary is decided first, as rpm's `headerIsSource`
+(`lib/headerutil.cc`) decides it: a SOURCEPACKAGE entry (tag 1106) makes
+a source package whatever its type or value, even with a binary lead and
+a SOURCERPM; without it, a missing SOURCERPM does.
+
+Every main-header entry, not only the decoded ones, meets rpm's
+per-entry rules (`hdrblobVerifyInfo` in `lib/header.c`): type 1 to 9 (the
+NULL type 0 is refused), a count of at least 1 and at most the store's
+bytes, a STRING of count 1, numeric data that fits, `count` strings each
+NUL-terminated inside the store, and data starting no earlier than the
+previous entry's ends. The first entry is exempt from that ordering when
+it is the `HEADERIMMUTABLE` region entry (tag 63), whose data is the
+region trailer at the store's end, as rpm exempts it. rpm's alignment
+check, its million-item array cap, its tag-number floor and its region
+trailer checks are not mirrored: none changes what the reader decodes or
+how much it scans.
+
+The ordering rule is also what bounds the work. Strings are measured by
+scanning for NULs, and the start is checked against the previous entry's
+end before any scan, so successful scans cover disjoint ranges and a
+failed one ends the read. With the exempt region entry, no store byte is
+scanned more than three times.
 
 Its limits, all checked before anything is read or allocated:
 
-- `MAX_ENTRIES` 65535 per header (rpm's own limit);
-- `MAX_STORE_BYTES` 64 MiB per data store;
+- `MAX_ENTRIES` 65535 for the main header and `MAX_SIGNATURE_ENTRIES` 32
+  for the signature header, both rpm's own (`hdrblobVerifyLengths`);
+- `MAX_STORE_BYTES` 64 MiB per data store: rpm's own for the signature
+  header, inspectah's resource limit for the main header, where rpm
+  allows 256 MiB;
 - `MAX_READ_BYTES`, the lead plus both headers at those caps, enforced with
   `Read::take`;
 - buffers grow only as bytes arrive (`take(n).read_to_end`), so a size the
-  file claims but does not carry allocates nothing;
-- every index entry's offset and extent is held to the store, strings to a
-  NUL inside it.
+  file claims but does not carry allocates nothing.
 
-Character rules, as rpmbuild applies them: name is letters, digits and
-`._+-`, starting with a letter, digit or `_`; version and release are
-letters, digits and `._+~^`; arch is letters, digits and `_`; none may
-contain `..` or be empty. rpmbuild also admits `%{}` for unexpanded macros;
-no built package carries them, so the reader refuses them.
+Field limits, inspectah's own (rpm has none), checked before a field is
+scanned for characters or copied: `MAX_NAME_LEN`, `MAX_VERSION_LEN` and
+`MAX_RELEASE_LEN` 256 bytes, `MAX_ARCH_LEN` 64, with wide headroom over
+real packages (rpm's own arch names are under 20 bytes). Every message that echoes file
+content (the 422 body, the rescan warning, `HeaderContradiction`) echoes
+these fields, so `MAX_IDENTITY_DISPLAY_LEN` (846) bounds what it can
+carry; `a_refusal_echoing_the_header_stays_short` and
+`a_rescan_warning_echoing_the_header_stays_short` pin it.
+
+Character rules. From rpmbuild's `rpmCharCheck`
+(`build/parsePreamble.cc`): name is letters, digits and `._+-`, starting
+with a letter, digit or `_`; version and release are letters, digits and
+`._+~^`; none may contain `..` or be empty. Two rules are inspectah's
+stricter policy: rpmbuild also permits `%`, `{` and `}` in all three and
+only warns that they may be an unexpanded macro, and the reader refuses
+them; and rpmbuild does not check arch, which comes from rpm's
+configuration, so the reader's rule (letters, digits and `_`) is the set
+those names use, the obsolete `hppa1.0` to `hppa2.0` aside.
 
 `RpmIdentity` has private fields and only `read_identity` makes one, so a
 value cannot be a source RPM or lack a tag. `no_input_panics` is a
@@ -84,10 +127,15 @@ value cannot be a source RPM or lack a tag. `no_input_panics` is a
 ## Tests stage real headers
 
 `inspectah_core::test_support::rpm` (the `test-support` feature) writes
-minimal valid RPMs: `TestRpm::new(name, version, release, arch)` with
-`.epoch()`, `.source()`, `.without_source_rpm()` and `.payload()` (bytes
-after the header, so two uploads of one package differ), `.bytes()`,
-`.filename()` and `.identity()`; `rpm_bytes(...)` is the short form. It
+minimal valid RPMs whose main header opens with the `HEADERIMMUTABLE`
+region rpmbuild writes: `TestRpm::new(name, version, release, arch)` with
+`.epoch()`, `.source()`, `.without_source_rpm()`,
+`.source_package_marker()`, `.entry(tag, TestValue)` (an extra STRING or
+STRING_ARRAY entry after the identity tags), `.without_region()` (the
+pre-region layout, where the last string ends the store, for cutting its
+NUL) and `.payload()` (bytes after the header, so two uploads of one
+package differ), `.bytes()`, `.filename()` and `.identity()`;
+`rpm_bytes(...)` is the short form. It
 validates nothing, so a test can build a header the reader must refuse.
 Placeholder bytes such as `b"an rpm"` are now refused at upload and at
 export; use the builder for any staged file a test expects to match or
