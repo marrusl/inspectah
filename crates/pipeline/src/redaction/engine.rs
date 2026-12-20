@@ -22,9 +22,6 @@ use crate::redaction::patterns::{
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
-use inspectah_collect::inspectors::config::kernel_key_hints::{
-    KERNEL_KEY_HINT_REASON, key_setting_value_starts,
-};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::repo::{SectionId, is_repo_id, parse_repo_sections};
 
@@ -1627,116 +1624,6 @@ fn keyword_survives_with_its_value(
             }
         }
     })
-}
-
-/// Whether a kernel module or initramfs key hint for the setting `name`
-/// is handled in `content`, its file's redacted text: the file still sets
-/// `name` ([`key_setting_value_starts`] finds each setting as the hint
-/// did, on lines that are not comments, the name whole), and every value
-/// is exactly one token this run issued
-/// ([`kernel_key_value_is_issued_token`]). A file that no longer sets
-/// `name` leaves the hint unresolved, since no value can be checked.
-fn kernel_key_hint_resolved(content: &str, name: &str, issued: &HashSet<String>) -> bool {
-    let starts = key_setting_value_starts(content, name);
-    !starts.is_empty()
-        && starts
-            .into_iter()
-            .all(|start| kernel_key_value_is_issued_token(content, start, issued))
-}
-
-/// The quote left open at the end of a piece of a kernel module or
-/// initramfs config line, read with no escapes: outside a quote `"` or
-/// `'` opens one, and inside a quote only the same character closes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KernelQuote {
-    /// No quote is open.
-    Closed,
-    /// The quote opened by this character is still open.
-    Open(char),
-    /// The text holds a backslash, which may escape a quote or continue
-    /// the line; this reading does not model either, so the quote state
-    /// is unknown.
-    Unknown,
-}
-
-impl KernelQuote {
-    /// The state at the end of `text`, read from no open quote.
-    fn after(text: &str) -> Self {
-        if text.contains('\\') {
-            return Self::Unknown;
-        }
-        text.chars()
-            .fold(Self::Closed, |state, c| match (state, c) {
-                (Self::Closed, '"' | '\'') => Self::Open(c),
-                (Self::Open(q), c) if c == q => Self::Closed,
-                (state, _) => state,
-            })
-    }
-}
-
-/// Whether the setting value starting at `start` in `content` is exactly
-/// one token this run issued, followed by an end of the value that no
-/// reading of the line can extend. The rule is conservative on purpose:
-/// anything uncertain leaves the hint unresolved.
-///
-/// - Every earlier non-comment line must close its quotes and hold no
-///   backslash, and so must the line up to the value, so the quote state
-///   at the value is known.
-/// - A quote may open the value itself (`key="TOKEN"`) only outside a
-///   quote. Then the token must be followed by the same quote, and that by
-///   the end of the line, a space or a tab.
-/// - Otherwise the token must be followed by the end of the line, a space
-///   or a tab, or by the quote that was open before the value
-///   (`kernel_cmdline+="rd.luks.key=TOKEN"`) and that by the end of the
-///   line, a space or a tab. Inside such an outer string a space ends the
-///   value (`kernel_cmdline+=" rd.luks.key=TOKEN "`).
-///
-/// Anything else after the token keeps the value the host's: a quote that
-/// closes nothing opened before it (`luks_key=TOKEN" rest"`, which
-/// continues the shell word), a space inside the value's own quotes
-/// (`key="TOKEN rest"`), non-ASCII whitespace, a backslash, or any other
-/// character (`key=TOKEN,rest`, `rd.luks.key=/keyfile`).
-fn kernel_key_value_is_issued_token(content: &str, start: usize, issued: &HashSet<String>) -> bool {
-    let line_start = content[..start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = content[start..]
-        .find('\n')
-        .map_or(content.len(), |i| start + i);
-    let earlier_lines_closed = content[..line_start]
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .all(|line| KernelQuote::after(line) == KernelQuote::Closed);
-    if !earlier_lines_closed {
-        return false;
-    }
-    let outer = match KernelQuote::after(&content[line_start..start]) {
-        KernelQuote::Closed => None,
-        KernelQuote::Open(q) => Some(q),
-        KernelQuote::Unknown => return false,
-    };
-    let rest = &content[start..line_end];
-    let rest = rest.strip_suffix('\r').unwrap_or(rest);
-    let (value_quote, rest) = match (outer, rest.chars().next()) {
-        (None, Some(q @ ('"' | '\''))) => (Some(q), &rest[q.len_utf8()..]),
-        _ => (None, rest),
-    };
-    // The longest issued token the value starts with: one issued token
-    // may be the start of another (`_1`, `_12`).
-    let Some(token_len) = issued
-        .iter()
-        .filter(|token| !token.is_empty() && rest.starts_with(token.as_str()))
-        .map(String::len)
-        .max()
-    else {
-        return false;
-    };
-    let mut after = rest[token_len..].chars();
-    match after.next() {
-        None | Some(' ' | '\t') => value_quote.is_none(),
-        Some(q) if Some(q) == value_quote.or(outer) => {
-            matches!(after.next(), None | Some(' ' | '\t'))
-        }
-        _ => false,
-    }
 }
 
 /// One credential a URL credential masker found in a line: the bytes of
@@ -3956,12 +3843,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // check if it still appears in the post-redaction content.
                 // If the keyword survives → hint unresolved.
                 let keyword = extract_hint_keyword(&hint.reason);
-                if let Some(name) = hint.reason.strip_prefix(KERNEL_KEY_HINT_REASON) {
-                    // A kernel module or initramfs key hint is checked at
-                    // the settings it was raised for, not at every place
-                    // its name appears.
-                    kernel_key_hint_resolved(content, name, &registry.issued)
-                } else if let Some(ref kw) = keyword {
+                if let Some(ref kw) = keyword {
                     // Every place the hint's keyword appears now carries,
                     // as its whole value, a token this run issued → the
                     // regex pass handled it.
@@ -10305,20 +10187,15 @@ PORT=8080
     }
 
     /// A kernel module or initramfs `key=` setting the generic pattern
-    /// leaves alone is hinted at High confidence. Its value is not
-    /// replaced, so the hint is unresolved: a Medium finding, flagged for
-    /// review, and the snapshot is only partly redacted. When a pattern
-    /// replaced the whole value (a made-up GitHub token), the hint clears
-    /// and the snapshot stays fully redacted, wherever the setting sits on
-    /// its line: before another option, inside a quoted dracut string, or
-    /// below a comment that mentions the key. A value the pattern replaced
-    /// only part of stays unresolved, and so does one whose end is not
-    /// certain: a quote after the token that closes nothing opened before
-    /// it continues the shell word, non-ASCII whitespace is not a kernel
-    /// separator, a backslash may continue the line, and a quote left open
-    /// on an earlier line changes what the setting's line means.
+    /// leaves alone is hinted at Medium confidence, so the hint never
+    /// clears on its own: every case is a flagged finding and the snapshot
+    /// is only partly redacted, including a value a pattern replaced whole
+    /// (a made-up GitHub token) mid-line, quoted or as the final setting,
+    /// one followed by more of the same shell word, and a key path. The
+    /// hint stays out of the Containerfile, which lists file findings only.
     #[test]
-    fn test_kernel_config_key_hint_resolves_only_when_its_value_was_replaced() {
+    fn test_kernel_config_key_hint_never_resolves() {
+        use crate::render::containerfile::render_containerfile;
         use inspectah_collect::inspectors::config::kernel_key_hints::kernel_key_hints;
         use inspectah_core::types::config::ConfigCategory;
 
@@ -10326,92 +10203,26 @@ PORT=8080
         const MODPROBE: &str = "/etc/modprobe.d/mymod.conf";
         let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
         let cases = [
+            (MODPROBE, format!("options mymod key={token} debug=1\n")),
+            (MODPROBE, format!("options mymod key=\"{token}\" debug=1\n")),
             (
                 DRACUT,
-                ConfigCategory::Initramfs,
-                "kernel_cmdline+=\" rd.luks.key=/keyfile \"\n".to_string(),
-                Some(Confidence::Medium),
-            ),
-            (
-                MODPROBE,
-                ConfigCategory::KernelModule,
-                format!("options mymod key={token}\n"),
-                Some(Confidence::High),
-            ),
-            (
-                MODPROBE,
-                ConfigCategory::KernelModule,
-                format!("options mymod key={token} debug=1\n"),
-                Some(Confidence::High),
-            ),
-            (
-                DRACUT,
-                ConfigCategory::Initramfs,
                 format!("kernel_cmdline+=\" rd.luks.key={token} \"\n"),
-                Some(Confidence::High),
             ),
+            (MODPROBE, format!("options mymod key={token}\n")),
+            (DRACUT, format!("export \"luks_key={token} 0xdeadbeef\"\n")),
+            (DRACUT, format!("luks_key={token}\" 0xdeadbeef\"\n")),
             (
                 DRACUT,
-                ConfigCategory::Initramfs,
-                format!("kernel_cmdline+=\"rd.luks.key={token}\"\n"),
-                Some(Confidence::High),
-            ),
-            (
-                MODPROBE,
-                ConfigCategory::KernelModule,
-                format!("# the key for mymod\noptions mymod key={token}\n"),
-                Some(Confidence::High),
-            ),
-            (
-                MODPROBE,
-                ConfigCategory::KernelModule,
-                format!("options mymod key=\"{token} 0xdeadbeef\"\n"),
-                Some(Confidence::Medium),
-            ),
-            (
-                MODPROBE,
-                ConfigCategory::KernelModule,
-                format!("options mymod key={token},0xdeadbeef\n"),
-                Some(Confidence::Medium),
-            ),
-            (
-                MODPROBE,
-                ConfigCategory::KernelModule,
-                format!("options mymod key=\"{token}\" debug=1\n"),
-                Some(Confidence::High),
-            ),
-            (
-                DRACUT,
-                ConfigCategory::Initramfs,
-                format!("luks_key={token}\" 0xdeadbeef\"\n"),
-                Some(Confidence::Medium),
-            ),
-            (
-                MODPROBE,
-                ConfigCategory::KernelModule,
-                format!("options mymod key={token}\u{2003}0xdeadbeef\n"),
-                Some(Confidence::Medium),
-            ),
-            (
-                DRACUT,
-                ConfigCategory::Initramfs,
-                format!("luks_key={token}\\\n0xdeadbeef\n"),
-                Some(Confidence::Medium),
-            ),
-            (
-                DRACUT,
-                ConfigCategory::Initramfs,
-                format!("omit_drivers=\"a\nb\" luks_key={token}\" 0xdeadbeef\"\n"),
-                Some(Confidence::Medium),
-            ),
-            (
-                MODPROBE,
-                ConfigCategory::KernelModule,
-                format!("options mymod key={token}\noptions other key=0xdeadbeef\n"),
-                Some(Confidence::Medium),
+                "kernel_cmdline+=\" rd.luks.key=/keyfile \"\n".to_string(),
             ),
         ];
-        for (path, category, content, want) in cases {
+        for (path, content) in cases {
+            let category = if path == DRACUT {
+                ConfigCategory::Initramfs
+            } else {
+                ConfigCategory::KernelModule
+            };
             let mut snap = config_snapshot(path, &content);
             snap.config.as_mut().unwrap().files[0].category = category;
             snap.redaction_hints = kernel_key_hints(&snap.config.as_ref().unwrap().files);
@@ -10433,16 +10244,21 @@ PORT=8080
                 panic!("{content:?}: one hint finding: {:#?}", snap.redactions);
             };
             assert_eq!(finding.kind, RedactionKind::Flagged, "{content:?}");
-            assert_eq!(finding.confidence, want, "{content:?}");
-            let partial = matches!(
-                snap.redaction_state,
-                Some(RedactionState::PartiallyRedacted { .. })
-            );
-            assert_eq!(
-                partial,
-                want == Some(Confidence::Medium),
+            assert_eq!(finding.confidence, Some(Confidence::Medium), "{content:?}");
+            assert!(
+                matches!(
+                    snap.redaction_state,
+                    Some(RedactionState::PartiallyRedacted { .. })
+                ),
                 "{content:?}: {:?}",
                 snap.redaction_state
+            );
+
+            let containerfile = render_containerfile(&snap, None, None);
+            assert!(
+                !containerfile.contains(&finding.remediation)
+                    && !containerfile.contains("Flagged for Review"),
+                "{content:?}: {containerfile}"
             );
         }
     }

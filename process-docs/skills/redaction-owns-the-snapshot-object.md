@@ -582,26 +582,14 @@ change of this kind must check them:
   `DB_KEY=REDACTED_PASSWORD_1 still-secret` is a `.env` value of two
   words, the second one never replaced. Add a path to the whitespace
   side only when its parser is known to end a value there.
-  A kernel module or initramfs key hint (reason starting
-  `KERNEL_KEY_HINT_REASON`) skips the keyword scan. Its name is a short
-  word (`key`) that turns up in comments and longer names, and a modprobe
-  `options` line or a dracut `kernel_cmdline+=" ... "` string puts more
-  after the value than a comment, so the end-of-line rule left a fully
-  replaced value unresolved. It is checked at the settings
-  `key_setting_value_starts` finds, as `kernel_key_hints` read them
-  (non-comment lines, the name whole, then `=`), and the rule
-  (`kernel_key_value_is_issued_token`) is conservative on purpose: every
-  value must be exactly one issued token followed by an end no reading
-  can extend. That end is the end of the line, an ASCII space or tab, or
-  the quote that was open before the value (the `"` of
-  `kernel_cmdline+="`, or one opening the value itself) followed by one
-  of those; a space inside the value's own quotes does not end it. A
-  quote after the token that closes nothing (`luks_key=TOKEN" rest"`
-  continues the shell word), non-ASCII whitespace (U+2003 is not a kernel
-  separator), any other character, a backslash anywhere before the end,
-  or a quote left open on an earlier non-comment line keeps it
-  unresolved. Do not widen this into a shell parser: an uncertain end
-  must stay unresolved.
+  The kernel module and initramfs key hint (`kernel_key_hints`) is
+  emitted at Medium, so it never reaches this check and never clears,
+  even over a value a pattern replaced whole. Do not raise it to High or
+  give it a resolver (Mark Russell, 2026-12-19): where a value ends in
+  those files depends on shell quoting (`export "luks_key=TOKEN rest"`,
+  `luks_key=TOKEN" rest"`), and each narrower end rule tried still
+  cleared a partly replaced value
+  (`test_kernel_config_key_hint_never_resolves`).
 - **Tokens are keyed by the secret's text**, so the same value under two
   keys gets one token, as `CounterRegistry` intends.
 

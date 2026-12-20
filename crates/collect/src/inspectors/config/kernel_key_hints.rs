@@ -6,24 +6,22 @@
 //! compounds (`api_key`, `secret_key` and the like). In `/etc/dracut.conf.d/`
 //! and `/etc/modprobe.d/` a key setting is a LUKS or module key reference
 //! as often as not (`kernel_cmdline+=" rd.luks.key=/keyfile "`), so a file
-//! there that sets one gets a hint, and the snapshot is not labelled
-//! fully redacted over it unless a pattern replaced the value.
+//! there that sets one gets a hint, and the snapshot is never labelled
+//! fully redacted over it.
 //!
-//! The hint is High confidence: `redact()` clears it when every value of
-//! its key ([`key_setting_value_starts`]) is a token the run issued, and reports
-//! it unresolved otherwise. A Medium hint could never clear.
+//! The hint is Medium confidence, which `redact()` never clears, so a
+//! file with one always leaves the snapshot partly redacted and flagged
+//! for review, even when a pattern replaced the whole value. Do not raise
+//! it to High or add a resolver for it (Mark Russell, 2026-12-19):
+//! deciding where a value ends in these files means parsing shell quoting
+//! (`export "luks_key=TOKEN rest"`), which is format-aware redaction, and
+//! each narrower resolver tried still cleared a partly replaced value.
 
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
-
-/// What every reason [`kernel_key_hints`] writes starts with; the key name
-/// follows it. `redact()` reads a hint whose reason starts with this as
-/// one of these, and resolves it against [`key_setting_value_starts`].
-pub const KERNEL_KEY_HINT_REASON: &str =
-    "kernel module or initramfs setting may reference a key, sensitive parameter: ";
 
 /// The `*_key` names the generic credential pattern already reads, so a
 /// setting of one is redacted and needs no hint. They are the `_key`
@@ -65,8 +63,12 @@ pub fn kernel_key_hints(files: &[ConfigFileEntry]) -> Vec<RedactionHint> {
                 .into_iter()
                 .map(|name| RedactionHint {
                     path: f.path.clone(),
-                    reason: format!("{KERNEL_KEY_HINT_REASON}{name}"),
-                    confidence: Some(Confidence::High),
+                    reason: format!(
+                        "kernel module or initramfs setting may reference a key, \
+                         sensitive parameter: {name}"
+                    ),
+                    // Medium, never High: see the module docs.
+                    confidence: Some(Confidence::Medium),
                 })
         })
         .collect()
@@ -84,34 +86,6 @@ fn unpatterned_key_names(content: &str) -> BTreeSet<String> {
         .filter_map(|caps| caps.get(1).map(|m| m.as_str().to_owned()))
         .filter(|name| is_unpatterned_key_name(name))
         .collect()
-}
-
-/// Where each value of the setting `name` starts in `content`: at every
-/// place [`kernel_key_hints`] reads a key name from (a line that is not a
-/// comment, the whole run of name characters, then `=`) whose name is
-/// `name` exactly, the byte offset past the `=` and any spaces or tabs.
-/// Where the value ends is left to the reader: `redact()` decides it, and
-/// resolves the hint only when that end is unambiguous.
-pub fn key_setting_value_starts(content: &str, name: &str) -> Vec<usize> {
-    let mut starts = Vec::new();
-    let mut offset = 0;
-    for line in content.split_inclusive('\n') {
-        if !line.trim_start().starts_with('#') {
-            for caps in KEY_SETTING_RE.captures_iter(line) {
-                let (Some(whole), Some(found)) = (caps.get(0), caps.get(1)) else {
-                    continue;
-                };
-                if found.as_str() != name {
-                    continue;
-                }
-                let rest = &line[whole.end()..];
-                let start = whole.end() + (rest.len() - rest.trim_start_matches([' ', '\t']).len());
-                starts.push(offset + start);
-            }
-        }
-        offset += line.len();
-    }
-    starts
 }
 
 /// Whether `name`, which ends in `key`, is bare `key` or a `_key` or
@@ -176,38 +150,7 @@ mod tests {
         }
     }
 
-    /// Each non-comment setting of the name, and only that name, gives the
-    /// offset its value starts at; shown here as the rest of its line.
-    #[test]
-    fn key_setting_value_starts_find_each_setting_of_the_name() {
-        let cases: &[(&str, &str, &[&str])] = &[
-            ("options m key=abc debug=1\n", "key", &["abc debug=1"]),
-            (
-                "kernel_cmdline+=\" rd.luks.key=abc \"\n",
-                "rd.luks.key",
-                &["abc \""],
-            ),
-            (
-                "kernel_cmdline+=\"rd.luks.key=abc\"\n",
-                "rd.luks.key",
-                &["abc\""],
-            ),
-            ("# key for m\noptions m key=abc\n", "key", &["abc"]),
-            ("options m hotkey=1 key = abc\n", "key", &["abc"]),
-            ("options m key=\noptions n key=b\n", "key", &["", "b"]),
-            ("options m key=\"a b\"\n", "key", &["\"a b\""]),
-            ("options m KEY=abc\n", "key", &[]),
-        ];
-        for &(content, name, want) in cases {
-            let got: Vec<&str> = key_setting_value_starts(content, name)
-                .into_iter()
-                .map(|start| content[start..].lines().next().unwrap_or(""))
-                .collect();
-            assert_eq!(got, want, "{content:?}");
-        }
-    }
-
-    /// Only kernel module and initramfs files are read, one High hint per
+    /// Only kernel module and initramfs files are read, one Medium hint per
     /// distinct name, and the reason names the key, never its value.
     #[test]
     fn only_kernel_module_and_initramfs_files_get_hints() {
@@ -248,7 +191,11 @@ mod tests {
                 ),
             ]
         );
-        assert!(hints.iter().all(|h| h.confidence == Some(Confidence::High)));
+        assert!(
+            hints
+                .iter()
+                .all(|h| h.confidence == Some(Confidence::Medium))
+        );
         assert!(hints.iter().all(|h| !h.reason.contains("deadbeef")));
     }
 }
