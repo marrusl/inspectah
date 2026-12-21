@@ -170,7 +170,6 @@ ADD unmanaged-links.tar /
 COPY quadlet/ /etc/containers/systemd/
 
 # === Compose Stacks (reference only) ===
-# === Compose stacks detected ===
 # The following compose stacks were running on the source host.
 # These are application workloads, not OS configuration.
 # See compose/ in the build context for the original files.

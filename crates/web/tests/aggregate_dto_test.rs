@@ -1027,7 +1027,10 @@ async fn port_and_compose_switches_change_the_export() {
         preview.contains("RUN semanage port -a -t http_port_t -p tcp 8080"),
         "{preview}"
     );
-    assert!(preview.contains("Compose stacks detected"), "{preview}");
+    assert!(
+        preview.contains("Compose Stacks (reference only)"),
+        "{preview}"
+    );
 
     let (status, body) = op(
         &app,
@@ -1054,7 +1057,10 @@ async fn port_and_compose_switches_change_the_export() {
     }
     let preview = view["containerfile_preview"].as_str().expect("a preview");
     assert!(!preview.contains("semanage port"), "{preview}");
-    assert!(!preview.contains("Compose stacks detected"), "{preview}");
+    assert!(
+        !preview.contains("Compose Stacks (reference only)"),
+        "{preview}"
+    );
 
     let dir = tempfile::tempdir().expect("tempdir");
     let tarball = dir.path().join("export.tar.gz");

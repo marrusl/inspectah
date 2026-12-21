@@ -2457,8 +2457,9 @@ fn compose_comment_lines(snap: &InspectionSnapshot) -> Vec<String> {
         return lines;
     }
 
+    // `section` writes the one banner; a second one here read as two
+    // headers back to back.
     let mut body: Vec<String> = vec![
-        "# === Compose stacks detected ===".into(),
         "# The following compose stacks were running on the source host.".into(),
         "# These are application workloads, not OS configuration.".into(),
         "# See compose/ in the build context for the original files.".into(),
@@ -8159,7 +8160,11 @@ mod tests {
         };
 
         let output = render_containerfile(&snap, None, None);
-        assert!(output.contains("Compose stacks detected"));
+        assert!(
+            output.contains(
+                "# === Compose Stacks (reference only) ===\n# The following compose stacks"
+            )
+        );
         assert!(output.contains("quadlet(5)"));
         assert!(output.contains("podman-systemd.unit.5.html"));
         assert!(output.contains("porting-containers-to-systemd-using-podman"));
@@ -8181,7 +8186,7 @@ mod tests {
         };
 
         let output = render_containerfile(&snap, None, None);
-        assert!(!output.contains("Compose stacks detected"));
+        assert!(!output.contains("Compose Stacks"));
     }
 
     #[test]
@@ -8202,7 +8207,7 @@ mod tests {
         };
 
         let output = render_containerfile(&snap, None, None);
-        assert!(!output.contains("Compose stacks detected"));
+        assert!(!output.contains("Compose Stacks"));
     }
 
     /// The active (non-comment, non-blank) lines of an artifact are the
