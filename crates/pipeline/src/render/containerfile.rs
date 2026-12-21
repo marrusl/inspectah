@@ -86,12 +86,8 @@ fn push_separator(lines: &mut Vec<String>) {
     }
 }
 
-/// Emit a section header + body only when the body is non-empty.
-///
-/// This is the **sole** place that produces `# === ... ===` banners.
-/// Individual section functions compute their body lines and pass them
-/// through here — they never format the banner themselves.  This makes
-/// it structurally impossible to emit an empty section header.
+/// Emit a section header + body only when the body is non-empty, so a
+/// section written through here never has a header with nothing under it.
 ///
 /// A trailing blank line is appended automatically after the body.
 pub(crate) fn section(header: &str, body: Vec<String>) -> Vec<String> {
