@@ -563,6 +563,15 @@ enters `config.files` or `config.withheld`: screen both spellings, then
 path as an advisory. `locate` and `readable` let a member through on
 purpose so the gate records it as a row under the alias spelling.
 
+rpm's copy of a member (`/etc/chrony.keys.rpmsave`, `/etc/hostname.rpmnew`)
+holds the member's content under a name no rule matches, so the gate
+screens a copy by its base name (`rpm_backup_base`), on the path and on
+the path a link resolves to: a withheld member's copy is withheld as the
+member, a carriable member's is `CarriableAlias`. `classify_path` itself
+does not strip the suffix, so validation and the render guard still
+match exact rule paths; a copy reaches neither from a scan, since the
+gate refuses it first. Test: `the_gate_screens_rpm_copies_as_the_file_they_copy`.
+
 ## Validation at every load and write
 
 `machine_state::validate` runs in `InspectionSnapshot::load`, in
