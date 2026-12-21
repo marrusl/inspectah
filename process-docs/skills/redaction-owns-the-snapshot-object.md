@@ -942,6 +942,40 @@ redaction, or not at all.
 answer on the mock host and checks that the host file's digest is in no
 snapshot or export file.
 
+## A hash with no prefix is found by its field
+
+`HashFormat` in `redaction/patterns.rs` lists every crypt(5) encoding
+redaction knows, and every hash regex is built from it. A format with a
+`$id$` prefix (`$1$`, `$2[abxy]$`, `$3$$`, `$5$`, `$6$`, `$y$`, `$gy$`,
+`$7$`, `$sha1$`) is matched anywhere. Traditional DES, bigcrypt and BSDI
+extended DES (`_` and 19 characters) have no prefix: they are runs of
+crypt's base64 alphabet that ordinary words and identifiers spell, so a
+free-floating matcher would redact innocent text. They are matched only
+where a password field is:
+
+- the second field of an account-file line with a third,
+  `name:HASH:...`, after a lock marker (`!`, `!!`, `*`) or not, in any
+  file the patterns scan (`ACCOUNT_FIELD_HASH`);
+- the second and last field of the line in a file whose name contains
+  `passwd` (`.htpasswd`, squid's `passwd`), htpasswd's `name:HASH`
+  (`LAST_FIELD_HASH`). Elsewhere `key:word` is too common;
+- the value of a credential key (`password=`, `"password":`), which the
+  generic credential patterns already mask whole.
+
+The field must be exactly a hash: crypt's alphabet, DES's length (13,
+or 13 plus 11 per bigcrypt block, or BSDI's 20), and each 11-character
+block ending in one of the 16 characters `.26AEIMQUYcgkosw`, because the
+last character carries only 4 bits. That last rule keeps most 13-letter
+words out (`role:administrator:rw`), and the trailing `:` keeps out
+`key:value` lines; SELinux contexts, `/etc/subuid`, `/etc/inittab` and
+`/etc/passwd`'s `x` never fit. Not covered: an unprefixed hash after any
+other key (`password_hash:`, kickstart's `rootpw --iscrypted`), or in any
+other field (`/etc/security/opasswd`'s list).
+
+The users section's shadow pass (`classify_shadow_line`) reads the same
+formats, behind a lock marker too, and keeps the marker when it replaces
+the hash, so a locked account still reads as locked.
+
 ## Testing it
 
 Assert over the **whole export directory**, not over one named file:

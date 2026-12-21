@@ -18,7 +18,8 @@ use std::sync::LazyLock;
 
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
-    SECRET_GROUP, SecretPattern, is_credential_name, scan_shadow, value_runs_to_line_end,
+    SECRET_GROUP, SecretPattern, is_credential_name, scan_shadow, split_lock_marker,
+    value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
@@ -3701,14 +3702,16 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                     if finding.confidence == Some(Confidence::High)
                         && finding.finding_kind == Some(FindingKind::ShadowHash)
                     {
-                        // Replace the hash field with a redaction token
+                        // Replace the hash with a redaction token, keeping
+                        // a lock marker before it: the account stays locked.
                         let fields: Vec<&str> = content.split(':').collect();
                         if fields.len() >= 3 {
                             let kind_label = "shadowhash";
-                            let token = registry.token_for(kind_label, fields[1]);
+                            let (marker, hash) = split_lock_marker(fields[1]);
+                            let token = registry.token_for(kind_label, hash);
                             let mut new_fields: Vec<String> =
                                 fields.iter().map(|f| f.to_string()).collect();
-                            new_fields[1] = token;
+                            new_fields[1] = format!("{marker}{token}");
                             content = new_fields.join(":");
                         }
                     }
@@ -10396,5 +10399,202 @@ PORT=8080
                 "{content:?}: {containerfile}"
             );
         }
+    }
+
+    // --- Password hash formats (crypt(5)) ---
+
+    /// Made-up hashes, one per format the redaction recognises, each
+    /// generated from a throwaway password or random bytes. The prefixed
+    /// ones carry a marker so a surviving fragment shows too.
+    const DES: &str = "Xy7G.Aadn.We.";
+    const BIGCRYPT: &str = "Xy7G.Aadn.We.Qp3rStUvWxk";
+    const BSDI: &str = "_J9..abcdwjMvxhwJUuk";
+    const PREFIXED_HASHES: [&str; 14] = [
+        "$1$c2FsdA$Zq9mk1Lp4sR8tW1yZ0abc.",
+        "$2$10$Zq9mkIrf/WJ8.i4QkYIemfXTXLjOpr8rwXccyx7wLruyrRtk7wwS4",
+        "$2a$10$Zq9mkIrf/WJ8.i4QkYIemfXTXLjOpr8rwXccyx7wLruyrRtk7wwS4",
+        "$2b$12$Zq9mkIrf/WJ8.i4QkYIemfXTXLjOpr8rwXccyx7wLruyrRtk7wwS4",
+        "$2x$10$Irf/WJ8.i4QkYIemfXTXLjOpr8rwXccyx7wLruyrRtk7wwS4vDZdU",
+        "$2y$10$Zq9mkIrf/WJ8.i4QkYIemfXTXLjOpr8rwXccyx7wLruyrRtk7wwS4",
+        "$3$$c36327906f328db9759cee0efb1f3634",
+        "$5$rounds=5000$c2FsdA$Zq9mkTW1yZ0abcdefghij",
+        "$6$c2FsdA$Zq9mkTW1yZ0abcdefghijklmnop",
+        "$y$j9T$c2FsdA$Zq9mkTW1yZ0abcdefghij",
+        "$gy$j9T$c2FsdA$Zq9mkTW1yZ0abcdefghij",
+        "$7$CU..../....c2FsdA$Zq9mkTW1yZ0abcdefghij",
+        "$sha1$40000$c2FsdA$Zq9mkTW1yZ0abcdefghij",
+        "!$6$c2FsdA$Zq9mkLockedabcdefghij",
+    ];
+
+    /// Redacts one config file through `redact()` and returns its content
+    /// and the whole snapshot as serialized.
+    fn redact_one_file(path: &str, content: &str) -> (String, String, usize) {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![ConfigFileEntry {
+                path: path.to_string(),
+                content: content.to_string(),
+                ..Default::default()
+            }],
+        });
+        redact(&mut snapshot, &RedactOptions::default());
+        let serialized = serde_json::to_string(&snapshot).expect("the snapshot serializes");
+        let findings = snapshot
+            .redactions
+            .iter()
+            .filter(|f| f.path == path)
+            .count();
+        let file = snapshot.config.unwrap().files.remove(0);
+        (file.content, serialized, findings)
+    }
+
+    /// Every hash format, in every context that marks a password field, is
+    /// gone from the whole serialized snapshot, and the text around it
+    /// survives as written.
+    #[test]
+    fn every_hash_format_is_redacted_from_the_snapshot() {
+        let mut cases: Vec<(&str, String, &str)> = Vec::new();
+        // A prefixed hash anywhere.
+        for hash in PREFIXED_HASHES {
+            cases.push(("/etc/app.conf", format!("stored {hash} here\n"), hash));
+        }
+        // An unprefixed hash in an account file's password field, bare or
+        // behind a lock marker.
+        for hash in [DES, BIGCRYPT, BSDI] {
+            for marker in ["", "!", "!!", "*"] {
+                cases.push((
+                    "/etc/shadow-",
+                    format!("alice:{marker}{hash}:19000:0:99999:7:::\n"),
+                    hash,
+                ));
+            }
+            cases.push(("/etc/gshadow", format!("wheel:{hash}::alice\n"), hash));
+            cases.push((
+                "/etc/passwd",
+                format!("root:{hash}:0:0:root:/root:/bin/bash\n"),
+                hash,
+            ));
+            // htpasswd's two-field line, in a file named for passwords.
+            cases.push(("/etc/nginx/.htpasswd", format!("web:{hash}\n"), hash));
+            cases.push(("/etc/squid/passwd", format!("web:{hash}\r\n"), hash));
+            // A credential key's value is masked whole already.
+            cases.push(("/etc/app.conf", format!("password={hash}\n"), hash));
+            cases.push((
+                "/etc/app/settings.json",
+                format!("{{\"password\": \"{hash}\" }}\n"),
+                hash,
+            ));
+        }
+        for (path, content, hash) in &cases {
+            let (redacted, serialized, findings) = redact_one_file(path, content);
+            let json_hash = serde_json::to_string(hash).unwrap();
+            let json_hash = json_hash.trim_matches('"');
+            assert!(
+                !serialized.contains(json_hash),
+                "{path}: {content:?} kept its hash in the snapshot: {redacted:?}"
+            );
+            if hash.contains("Zq9mk") {
+                assert!(!serialized.contains("Zq9mk"), "{path}: {content:?}");
+            }
+            // A quoted value's quotes may go with it.
+            let (before, after) = content.split_once(hash).unwrap();
+            let (before, after) = (before.trim_end_matches('"'), after.trim_start_matches('"'));
+            assert!(
+                redacted.starts_with(before)
+                    && redacted.ends_with(after)
+                    && redacted.contains("REDACTED_"),
+                "{path}: {content:?} lost the text around its hash: {redacted:?}"
+            );
+            assert!(findings >= 1, "{path}: {content:?} reported nothing");
+        }
+    }
+
+    /// Text an unprefixed hash could be mistaken for is left as written
+    /// and reported nowhere: no free-floating 13-character matcher, and
+    /// the account-field patterns hold only a field of exactly a hash's
+    /// length and alphabet.
+    #[test]
+    fn hash_like_text_outside_a_password_field_is_kept() {
+        let cases = [
+            // A DES-valid word, but not in a password field.
+            ("/etc/app.conf", "build_id = Kq3mNpLxRtVwA\n"),
+            ("/etc/app.conf", "Kq3mNpLxRtVwA\n"),
+            ("/etc/app.conf", "checksum = aGVsbG8gd29ybGQhIQ==\n"),
+            // A 13-letter word: its last letter cannot end a DES block.
+            ("/etc/app/roles", "role:administrator:rw\n"),
+            ("/etc/app/roles", "svc:Kq3mNpLxRtVwB:rw\n"),
+            // Two fields, outside a password file.
+            ("/etc/app/map", "key:Kq3mNpLxRtVwA\n"),
+            // Colon-separated files of other layouts.
+            (
+                "/etc/selinux/targeted/contexts/x",
+                "system_u:object_r:etc_t:s0\n",
+            ),
+            ("/etc/subuid", "alice:100000:65536\n"),
+            ("/etc/passwd", "alice:x:1000:1000::/home/alice:/bin/bash\n"),
+            ("/etc/group", "wheel:x:10:alice,bob\n"),
+            ("/etc/inittab", "id:3:initdefault:\n"),
+            ("/etc/gshadow", "wheel:!::alice\n"),
+            (
+                "/etc/shadow-",
+                "bob:!!:19000:0:99999:7:::\nnobody:*:19000::::::\n",
+            ),
+            ("/etc/nginx/.htpasswd", "# web:Kq3mNpLxRtVwA\n"),
+        ];
+        for (path, content) in cases {
+            let (redacted, _, findings) = redact_one_file(path, content);
+            assert_eq!(redacted, content, "{path}: {content:?} was changed");
+            assert_eq!(findings, 0, "{path}: {content:?} was reported");
+        }
+    }
+
+    /// The users section's shadow entries lose every hash format, a hash
+    /// behind a lock marker included, and keep the marker, so a locked
+    /// account still reads as locked. Entries with no hash are untouched.
+    #[test]
+    fn shadow_entries_lose_every_hash_format_and_keep_lock_markers() {
+        let mut hashed: Vec<(String, &str, &str)> = Vec::new();
+        for (i, hash) in [DES, BIGCRYPT, BSDI]
+            .into_iter()
+            .chain(
+                PREFIXED_HASHES
+                    .iter()
+                    .copied()
+                    .filter(|h| !h.starts_with('!')),
+            )
+            .enumerate()
+        {
+            for marker in ["", "!", "!!", "*"] {
+                hashed.push((format!("u{i}x{}", marker.len()), marker, hash));
+            }
+        }
+        let kept = ["root:!!:19000:0:99999:7:::", "nobody:*:19000:0:99999:7:::"];
+        let mut entries: Vec<String> = hashed
+            .iter()
+            .map(|(user, marker, hash)| format!("{user}:{marker}{hash}:19000:0:99999:7:::"))
+            .collect();
+        entries.extend(kept.iter().map(|e| e.to_string()));
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.users_groups = Some(UserGroupSection {
+            shadow_entries: entries,
+            ..Default::default()
+        });
+        redact(&mut snapshot, &RedactOptions::default());
+        let serialized = serde_json::to_string(&snapshot).expect("the snapshot serializes");
+        let entries = &snapshot.users_groups.as_ref().unwrap().shadow_entries;
+        for ((user, marker, hash), entry) in hashed.iter().zip(entries) {
+            let json_hash = serde_json::to_string(hash).unwrap();
+            assert!(
+                !serialized.contains(json_hash.trim_matches('"')),
+                "{user}: {hash} survived: {entry}"
+            );
+            assert!(
+                entry.starts_with(&format!("{user}:{marker}REDACTED_"))
+                    && entry.ends_with(":19000:0:99999:7:::"),
+                "{user}: lost its marker or fields: {entry}"
+            );
+        }
+        assert_eq!(&entries[hashed.len()..], kept.as_slice());
     }
 }

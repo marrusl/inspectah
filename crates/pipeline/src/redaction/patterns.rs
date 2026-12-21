@@ -172,15 +172,13 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             paths: None,
             remediation: "Review whether certificate exposure is intended; check for adjacent private keys",
         },
-        // Modular crypt password hashes ($1$, $2b$, $5$, $6$, $y$, etc.)
+        // Password hashes with a `$id$` prefix ([`HashFormat::is_prefixed`])
         // anywhere in content. Shadow files are handled separately by
         // scan_shadow, but hashes appear in htpasswd, kickstart, ansible,
-        // and other configs.
+        // and other configs. Unprefixed hashes are found by their field,
+        // in the two account-field patterns appended at the end.
         SecretPattern {
-            regex: Regex::new(
-                r"\$(?:1|2[aby]?|5|6|y|gy|7|sha1)\$(?:[A-Za-z0-9./+=]+\$){1,2}[A-Za-z0-9./+=]+",
-            )
-            .unwrap(),
+            regex: Regex::new(&PREFIXED_HASH).unwrap(),
             finding_kind: FindingKind::PasswordHash,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
@@ -505,8 +503,218 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             confidence: Confidence::High,
             remediation: "Revoke the GitHub token and supply a new one on the deployed host from a secrets manager",
         },
+        // An unprefixed password hash (DES, bigcrypt, BSDI) in the second
+        // field of an account-file line, `name:HASH:...`, after a lock
+        // marker or not ([`ACCOUNT_FIELD_HASH`]). These hashes are
+        // ordinary-looking words, so only that field marks one. Appended,
+        // so it changes no other pattern's index or its tie order.
+        SecretPattern {
+            regex: Regex::new(&ACCOUNT_FIELD_HASH).unwrap(),
+            finding_kind: FindingKind::PasswordHash,
+            filter_nss_pam_tokens: false,
+            spares_repo_id_headers: false,
+            reach: Reach::DataLines,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Confidence::High,
+            accept: None,
+            paths: None,
+            remediation: "Remove password hash or use a secrets manager",
+        },
+        // The same field as the last field of its line, in a file named for
+        // passwords ([`is_password_file`]): htpasswd's `name:HASH`. Elsewhere
+        // `name:word` is too common a line to read as an account.
+        SecretPattern {
+            regex: Regex::new(&LAST_FIELD_HASH).unwrap(),
+            finding_kind: FindingKind::PasswordHash,
+            filter_nss_pam_tokens: false,
+            spares_repo_id_headers: false,
+            reach: Reach::DataLines,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Confidence::High,
+            accept: None,
+            paths: Some(is_password_file),
+            remediation: "Remove password hash or use a secrets manager",
+        },
     ]
 });
+
+/// A password hash encoding, as crypt(5) documents it: the formats the
+/// redaction patterns and the shadow pass recognise.
+///
+/// A prefixed format starts `$id$` and is matched anywhere in content.
+/// An unprefixed one is a run of crypt's base64 alphabet that an ordinary
+/// word can spell, so it is matched only in a password field
+/// ([`ACCOUNT_FIELD_HASH`], [`classify_shadow_line`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HashFormat {
+    /// `$1$`, md5crypt.
+    Md5Crypt,
+    /// `$2$`, `$2a$`, `$2b$`, `$2x$`, `$2y$`, bcrypt.
+    Bcrypt,
+    /// `$3$$` and 32 hex digits, the NT hash.
+    NtHash,
+    /// `$5$`, sha256crypt.
+    Sha256Crypt,
+    /// `$6$`, sha512crypt.
+    Sha512Crypt,
+    /// `$y$`, yescrypt.
+    Yescrypt,
+    /// `$gy$`, gost-yescrypt.
+    GostYescrypt,
+    /// `$7$`, scrypt.
+    Scrypt,
+    /// `$sha1$`, sha1crypt.
+    Sha1Crypt,
+    /// Traditional DES: 13 characters, two of salt and one 11-character
+    /// block.
+    Des,
+    /// bigcrypt: DES's salt and 2 to 16 blocks, 24 to 178 characters.
+    BigCrypt,
+    /// BSDI extended DES: `_`, 4 count, 4 salt and one block.
+    BsdiDes,
+}
+
+/// The tail every `$id$` format but the NT hash takes: one or two `$`
+/// separated parameter and salt fields, then the hash. Looser than
+/// crypt(5)'s exact lengths on purpose, so a variant crypt(5) does not
+/// list (another `rounds=`, a longer salt) is still a hash.
+macro_rules! modular_tail {
+    () => {
+        r"\$(?:[A-Za-z0-9./+=]+\$){1,2}[A-Za-z0-9./+=]+"
+    };
+}
+
+/// Two characters of crypt's base64 alphabet, DES's salt.
+macro_rules! des_salt {
+    () => {
+        "[./0-9A-Za-z]{2}"
+    };
+}
+
+/// One DES output block: 11 characters of crypt's base64 alphabet, the
+/// last carrying 4 of its 6 bits, so it is one of the 16 characters whose
+/// index in `./0-9A-Za-z` is a multiple of 4. That last character is what
+/// keeps most 13-letter words from reading as a hash (`administrator`).
+macro_rules! des_block {
+    () => {
+        "[./0-9A-Za-z]{10}[.26AEIMQUYcgkosw]"
+    };
+}
+
+impl HashFormat {
+    /// Every format, prefixed ones first.
+    pub(crate) const ALL: [HashFormat; 12] = [
+        HashFormat::Md5Crypt,
+        HashFormat::Bcrypt,
+        HashFormat::NtHash,
+        HashFormat::Sha256Crypt,
+        HashFormat::Sha512Crypt,
+        HashFormat::Yescrypt,
+        HashFormat::GostYescrypt,
+        HashFormat::Scrypt,
+        HashFormat::Sha1Crypt,
+        HashFormat::Des,
+        HashFormat::BigCrypt,
+        HashFormat::BsdiDes,
+    ];
+
+    /// The format's regex, unanchored and without capture groups.
+    pub(crate) fn pattern(self) -> &'static str {
+        match self {
+            HashFormat::Md5Crypt => concat!(r"\$1", modular_tail!()),
+            HashFormat::Bcrypt => concat!(r"\$2[abxy]?", modular_tail!()),
+            HashFormat::NtHash => r"\$3\$\$[0-9a-fA-F]{32}",
+            HashFormat::Sha256Crypt => concat!(r"\$5", modular_tail!()),
+            HashFormat::Sha512Crypt => concat!(r"\$6", modular_tail!()),
+            HashFormat::Yescrypt => concat!(r"\$y", modular_tail!()),
+            HashFormat::GostYescrypt => concat!(r"\$gy", modular_tail!()),
+            HashFormat::Scrypt => concat!(r"\$7", modular_tail!()),
+            HashFormat::Sha1Crypt => concat!(r"\$sha1", modular_tail!()),
+            HashFormat::Des => concat!(des_salt!(), des_block!()),
+            HashFormat::BigCrypt => concat!(des_salt!(), "(?:", des_block!(), "){2,16}"),
+            HashFormat::BsdiDes => concat!("_[./0-9A-Za-z]{8}", des_block!()),
+        }
+    }
+
+    /// Whether the format starts with a `$id$` prefix, and so can be
+    /// matched anywhere without a field around it.
+    pub(crate) fn is_prefixed(self) -> bool {
+        !matches!(
+            self,
+            HashFormat::Des | HashFormat::BigCrypt | HashFormat::BsdiDes
+        )
+    }
+}
+
+/// The formats `prefixed` selects, as one non-capturing alternation.
+fn hash_alternation(prefixed: bool) -> String {
+    let formats: Vec<&str> = HashFormat::ALL
+        .iter()
+        .filter(|f| f.is_prefixed() == prefixed)
+        .map(|f| f.pattern())
+        .collect();
+    format!("(?:{})", formats.join("|"))
+}
+
+/// Every prefixed hash format, matched anywhere.
+static PREFIXED_HASH: LazyLock<String> = LazyLock::new(|| hash_alternation(true));
+
+/// The start of an account-file line up to its password field: a user
+/// name (a machine account's trailing `$`, an htpasswd e-mail address),
+/// its `:`, and a lock marker if there is one (`!`, `!!`, `*`), which is
+/// kept.
+const ACCOUNT_FIELD_START: &str = r"(?m)^[A-Za-z0-9_][A-Za-z0-9_.@-]*\$?:(?:!!?|\*)?";
+
+/// An unprefixed hash as the second field of an account-file line that
+/// has a third: `/etc/shadow-`, `/etc/gshadow`, a pre-shadow `/etc/passwd`.
+static ACCOUNT_FIELD_HASH: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{ACCOUNT_FIELD_START}(?P<{SECRET_GROUP}>{}):",
+        hash_alternation(false)
+    )
+});
+
+/// An unprefixed hash as the second and last field of its line, read only
+/// in a password file ([`is_password_file`]).
+static LAST_FIELD_HASH: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r"{ACCOUNT_FIELD_START}(?P<{SECRET_GROUP}>{})\r?$",
+        hash_alternation(false)
+    )
+});
+
+/// An unprefixed hash, the whole of a password field once its lock marker
+/// is taken off ([`classify_shadow_line`]).
+static WHOLE_FIELD_UNPREFIXED_HASH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!("^{}$", hash_alternation(false))).expect("unprefixed hash regex")
+});
+
+/// Whether the file at `path` is named for passwords (`.htpasswd`,
+/// `htpasswd.users`, squid's `passwd`), so a `name:HASH` line in it is an
+/// account even with no third field.
+pub(crate) fn is_password_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.to_ascii_lowercase().contains("passwd")
+}
+
+/// The lock markers an account's password field can start with, longest
+/// first: `!!` and `!` lock it, `*` disables it.
+const LOCK_MARKERS: [&str; 3] = ["!!", "!", "*"];
+
+/// A password field split into its lock marker (empty when there is none)
+/// and what follows it.
+pub(crate) fn split_lock_marker(field: &str) -> (&str, &str) {
+    LOCK_MARKERS
+        .iter()
+        .find_map(|m| field.strip_prefix(m).map(|rest| (*m, rest)))
+        .unwrap_or(("", field))
+}
+
+/// Whether `text` is a password hash: a `$` prefix, as the shadow pass has
+/// always read one, or an unprefixed format whole.
+fn is_password_hash(text: &str) -> bool {
+    text.starts_with('$') || WHOLE_FIELD_UNPREFIXED_HASH.is_match(text)
+}
 
 /// Returns true if `b` can continue a GitHub token's identifier, so a
 /// token-shaped run followed by it is part of a longer name, not a token.
@@ -548,13 +756,14 @@ pub(crate) fn value_runs_to_line_end(path: &str) -> bool {
 
 /// Shadow line classification result.
 pub(crate) enum ShadowClassification {
-    /// Locked account (!! prefix) — not a secret.
+    /// Locked account (`!` or `!!` with no hash behind it) — not a secret.
     Locked,
     /// Disabled account (* only) — not a secret.
     Disabled,
     /// Empty password field — security finding, low confidence.
     EmptyPassword { username: String },
-    /// Real password hash ($N$ prefix) — secret.
+    /// Real password hash, any [`HashFormat`], behind a lock marker or
+    /// not — secret.
     HasHash { username: String },
     /// Not a shadow line (too few fields, etc.).
     NotShadow,
@@ -570,16 +779,20 @@ pub(crate) fn classify_shadow_line(line: &str) -> ShadowClassification {
     let username = fields[0];
     let hash_field = fields[1];
 
-    if hash_field.starts_with("!!") || hash_field == "!" {
+    let (marker, rest) = split_lock_marker(hash_field);
+
+    if is_password_hash(rest) {
+        // A lock marker does not make the hash behind it any less a
+        // secret: `!$6$...` is the old password, one `usermod -U` away.
+        ShadowClassification::HasHash {
+            username: username.to_string(),
+        }
+    } else if marker.starts_with('!') {
         ShadowClassification::Locked
     } else if hash_field == "*" {
         ShadowClassification::Disabled
     } else if hash_field.is_empty() {
         ShadowClassification::EmptyPassword {
-            username: username.to_string(),
-        }
-    } else if hash_field.starts_with('$') {
-        ShadowClassification::HasHash {
             username: username.to_string(),
         }
     } else {
@@ -680,6 +893,98 @@ mod tests {
                 assert_eq!(username, "admin");
             }
             other => panic!("expected HasHash, got {:?}", std::mem::discriminant(&other)),
+        }
+    }
+
+    /// Every hash format is a hash to the shadow pass, behind a lock
+    /// marker or not; a marker with nothing behind it is a locked or
+    /// disabled account, and a word that is not a hash is not a shadow
+    /// line.
+    #[test]
+    fn shadow_lines_classify_every_hash_format_behind_any_lock_marker() {
+        let hashes = [
+            "Xy7G.Aadn.We.",
+            "Xy7G.Aadn.We.Qp3rStUvWxk",
+            "_J9..abcdwjMvxhwJUuk",
+            "$2x$10$Irf/WJ8.i4QkYIemfXTXLjOpr8rwXccyx7wLruyrRtk7wwS4vDZdU",
+            "$3$$c36327906f328db9759cee0efb1f3634",
+            "$6$c2FsdA$Zq9mkTW1yZ0abcdefghijklmnop",
+        ];
+        for hash in hashes {
+            for marker in ["", "!", "!!", "*"] {
+                let line = format!("alice:{marker}{hash}:19000:0:99999:7:::");
+                assert!(
+                    matches!(
+                        classify_shadow_line(&line),
+                        ShadowClassification::HasHash { .. }
+                    ),
+                    "{line}"
+                );
+            }
+        }
+        for (line, locked) in [
+            ("alice:!:19000:0:99999:7:::", true),
+            ("alice:!!:19000:0:99999:7:::", true),
+            ("alice:!!notahash:19000:0:99999:7:::", true),
+            ("alice:*:19000:0:99999:7:::", false),
+        ] {
+            let got = classify_shadow_line(line);
+            assert!(
+                if locked {
+                    matches!(got, ShadowClassification::Locked)
+                } else {
+                    matches!(got, ShadowClassification::Disabled)
+                },
+                "{line}"
+            );
+        }
+        for line in [
+            "alice:administrator:19000:0:99999:7:::",
+            "alice:Kq3mNpLxRtVwB:19000:0:99999:7:::",
+            "alice:*LK*:19000:0:99999:7:::",
+        ] {
+            assert!(
+                matches!(classify_shadow_line(line), ShadowClassification::NotShadow),
+                "{line}"
+            );
+        }
+    }
+
+    /// Each format's own regex accepts its made-up hash whole, and the
+    /// unprefixed ones reject a word one character off their layout.
+    #[test]
+    fn each_hash_format_matches_its_own_encoding() {
+        let cases = [
+            (HashFormat::Md5Crypt, "$1$c2FsdA$Zq9mk1Lp4sR8tW1yZ0abc."),
+            (
+                HashFormat::Bcrypt,
+                "$2x$10$Irf/WJ8.i4QkYIemfXTXLjOpr8rwXccyx7wLruyrRtk7wwS4vDZdU",
+            ),
+            (HashFormat::NtHash, "$3$$c36327906f328db9759cee0efb1f3634"),
+            (HashFormat::Sha256Crypt, "$5$rounds=5000$c2FsdA$Zq9mkTW1yZ0"),
+            (HashFormat::Sha512Crypt, "$6$c2FsdA$Zq9mkTW1yZ0"),
+            (HashFormat::Yescrypt, "$y$j9T$c2FsdA$Zq9mkTW1yZ0"),
+            (HashFormat::GostYescrypt, "$gy$j9T$c2FsdA$Zq9mkTW1yZ0"),
+            (HashFormat::Scrypt, "$7$CU..../....c2FsdA$Zq9mkTW1yZ0"),
+            (HashFormat::Sha1Crypt, "$sha1$40000$c2FsdA$Zq9mkTW1yZ0"),
+            (HashFormat::Des, "Xy7G.Aadn.We."),
+            (HashFormat::BigCrypt, "Xy7G.Aadn.We.Qp3rStUvWxk"),
+            (HashFormat::BsdiDes, "_J9..abcdwjMvxhwJUuk"),
+        ];
+        assert_eq!(cases.len(), HashFormat::ALL.len());
+        for (format, hash) in cases {
+            let whole = Regex::new(&format!("^(?:{})$", format.pattern())).unwrap();
+            assert!(whole.is_match(hash), "{format:?}: {hash}");
+        }
+        for (format, near_miss) in [
+            (HashFormat::Des, "Xy7G.Aadn.We"),
+            (HashFormat::Des, "Xy7G.Aadn.WeB"),
+            (HashFormat::BigCrypt, "Xy7G.Aadn.We.Qp3rStUvWx"),
+            (HashFormat::BsdiDes, "_J9..abcdwjMvxhwJUu"),
+            (HashFormat::NtHash, "$3$$c36327906f328db9759cee0efb1f363"),
+        ] {
+            let whole = Regex::new(&format!("^(?:{})$", format.pattern())).unwrap();
+            assert!(!whole.is_match(near_miss), "{format:?}: {near_miss}");
         }
     }
 
@@ -981,7 +1286,8 @@ mod tests {
     fn test_every_pattern_with_context_declares_its_secret_group() {
         // A pattern whose match is the secret alone is replaced whole; every
         // other pattern must name the secret, or the key, delimiter or URI
-        // around it is replaced too.
+        // around it is replaced too. An unprefixed hash is found by the
+        // account line around it, so its patterns name it.
         let whole_match_is_secret = [
             FindingKind::PrivateKey,
             FindingKind::Certificate,
@@ -993,9 +1299,10 @@ mod tests {
                 .capture_names()
                 .flatten()
                 .any(|n| n == SECRET_GROUP);
+            let in_account_line = pat.regex.as_str().starts_with(ACCOUNT_FIELD_START);
             assert_eq!(
                 has_group,
-                !whole_match_is_secret.contains(&pat.finding_kind),
+                in_account_line || !whole_match_is_secret.contains(&pat.finding_kind),
                 "pattern {idx} ({:?})",
                 pat.finding_kind
             );
