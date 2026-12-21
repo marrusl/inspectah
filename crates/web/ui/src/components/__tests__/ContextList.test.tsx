@@ -106,10 +106,10 @@ describe("ContextList", () => {
             {
               id: "custom-app.service",
               title: "custom-app.service",
-              subtitle:
-                "package excluded - may still be present as a dependency",
+              subtitle: "package 'custom-app': package unreachable",
               detail: null,
-              searchable_text: "custom-app",
+              searchable_text:
+                "custom-app.service advisory custom-app package unreachable",
             },
           ],
         },
