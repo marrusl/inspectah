@@ -5239,12 +5239,14 @@ impl RefineSession {
             excluded_repos: self.excluded_sections_at(&projected).into_iter().collect(),
         });
 
-        // Preview must use the SAME root derivation as export to guarantee
-        // byte-identical Containerfile output. The config tree materializer
-        // computes the actual directory structure (which includes repo files,
-        // GPG keys, firewall zones, etc. beyond config.files). We materialize
-        // to a tempdir, read the roots, render the Containerfile, then drop
-        // the tempdir.
+        // Preview must use the SAME root derivation as export, so both
+        // render from the same roots and `COPY` inputs. The Containerfiles
+        // match byte for byte only when the export also renders with this
+        // render context (`render_refine_export`). The config tree
+        // materializer computes the actual directory structure (which
+        // includes repo files, GPG keys, firewall zones, etc. beyond
+        // config.files). We materialize to a tempdir, read the roots, render
+        // the Containerfile, then drop the tempdir.
         let preview_dir = tempfile::tempdir().expect("tempdir for preview");
         let materialized_roots = inspectah_pipeline::render::configtree::write_config_tree(
             &projected,
@@ -6273,8 +6275,9 @@ pub(crate) fn render_refine_export_with_limits(
 
     // 3. Containerfile -- uses materialized_roots from the SAME config
     //    tree write that populated the tarball's config/ directory.
-    //    Preview also materializes to a tempdir for the same roots,
-    //    guaranteeing byte-identical output.
+    //    Preview also materializes to a tempdir for the same roots; the
+    //    output matches the preview byte for byte only when
+    //    `render_ctx` is the context the preview rendered with.
     //
     //    The render context the renderer sees is the caller's with the
     //    uploads 2f proved folded in, so the only names a `COPY` can carry
