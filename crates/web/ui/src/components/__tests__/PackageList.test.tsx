@@ -1021,6 +1021,35 @@ describe("PackageList", () => {
     expect(summary).toHaveTextContent("1 other package");
   });
 
+  it("summary bar counts optional members of non-renderable groups", () => {
+    const degradedWithOptional: GroupInfo = {
+      ...editorsGroup,
+      name: "degraded-editors",
+      render_state: "degraded",
+      degradation_reason: "member_excluded",
+      optional_spillover_count: 1,
+    };
+    const excludedWithOptional: GroupInfo = {
+      ...editorsGroup,
+      name: "excluded-editors",
+      render_state: "excluded",
+      optional_spillover_count: 3,
+    };
+    const pkgs = [makePkg("curl", "baseos")];
+    render(
+      <PackageList
+        mode="single"
+        packages={pkgs}
+        repoGroups={allRepos}
+        packageGroups={[editorsGroup, degradedWithOptional, excludedWithOptional]}
+        onToggle={vi.fn()}
+        onRepoToggle={vi.fn()}
+      />,
+    );
+    const summary = screen.getByTestId("package-list-summary");
+    expect(summary).toHaveTextContent("6 optional from groups");
+  });
+
   it("summary bar hides optional count when zero", () => {
     const noSpillover: GroupInfo = {
       ...coreGroup,

@@ -410,10 +410,6 @@ export function PackageList({
   }, [individualPackages, searchLower]);
 
   // Summary counts - unique packages across renderable groups (deduplicates overlaps)
-  const renderableOnly = useMemo(
-    () => visibleGroups.filter((g) => g.render_state === "renderable"),
-    [visibleGroups],
-  );
   const { newCount, baseCount } = useMemo(() => {
     const newSet = new Set<string>();
     const baseSet = new Set<string>();
@@ -437,10 +433,12 @@ export function PackageList({
       return `${newCount} ${newCount === 1 ? "package" : "packages"}`;
     return `${newCount} new, ${baseCount} from base`;
   }, [newCount, baseCount]);
+  // Each group's count is the optional members the export installs by
+  // name, whatever the group's state, so every listed group contributes.
   const optionalSpilloverCount = useMemo(
     () =>
-      renderableOnly.reduce((sum, g) => sum + g.optional_spillover_count, 0),
-    [renderableOnly],
+      visibleGroups.reduce((sum, g) => sum + g.optional_spillover_count, 0),
+    [visibleGroups],
   );
 
   // Filter groups by search: show group if its name or any member matches

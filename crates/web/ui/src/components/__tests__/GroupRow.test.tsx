@@ -377,6 +377,46 @@ describe("GroupRow", () => {
     expect(screen.getByText("3 optional still included")).toBeInTheDocument();
   });
 
+  it("degraded group shows optional count the export names", () => {
+    render(
+      <GroupRow
+        group={{ ...degradedGroup, optional_spillover_count: 1 }}
+        onToggle={vi.fn()}
+        onUngroup={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("1 optional still included")).toBeInTheDocument();
+  });
+
+  it("inert group shows optional count the export names", () => {
+    render(
+      <GroupRow
+        group={{
+          ...degradedGroup,
+          render_state: "inert",
+          degradation_reason: null,
+          optional_spillover_count: 2,
+        }}
+        onToggle={vi.fn()}
+        onUngroup={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("2 optional still included")).toBeInTheDocument();
+  });
+
+  it("renderable group hides optional count", () => {
+    render(
+      <GroupRow
+        group={{ ...mockGroup, optional_spillover_count: 2 }}
+        onToggle={vi.fn()}
+        onUngroup={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByText(/optional still included/),
+    ).not.toBeInTheDocument();
+  });
+
   it("excluded group without spillover hides optional count", () => {
     const excludedNoSpillover: GroupInfo = {
       ...excludedWithSpillover,

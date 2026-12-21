@@ -46,9 +46,11 @@ export function GroupRow({
   const expanded = localExpanded || forceExpanded;
 
   const isDegraded = group.render_state === "degraded";
-  const isExcluded = group.render_state === "excluded";
   const isInert = group.render_state === "inert";
-  const hasOptionalSpillover = group.optional_spillover_count > 0;
+  // The count is the optional members the export installs by name, so it
+  // is shown whenever the group is not installed with `dnf group install`.
+  const showOptionalCount =
+    group.render_state !== "renderable" && group.optional_spillover_count > 0;
 
   const handleExpandToggle = useCallback(() => {
     const next = !localExpanded;
@@ -143,7 +145,7 @@ export function GroupRow({
           </span>
         )}
 
-        {isExcluded && hasOptionalSpillover && (
+        {showOptionalCount && (
           <span className="inspectah-group-row__subtitle">
             {group.optional_spillover_count} optional still included
           </span>
