@@ -1160,9 +1160,7 @@ fn inspect_only_summary(
             end_state: end_state.clone(),
             version_changes: version_changes.clone(),
         });
-        if verbosity == crate::progress::Verbosity::Quiet
-            && !matches!(end_state, ScanEndState::WriteFailure { .. })
-        {
+        if verbosity == crate::progress::Verbosity::Quiet {
             print_quiet_footer(scan_start.elapsed(), end_state, None);
         }
     }
@@ -1310,7 +1308,7 @@ fn build_sensitivity_notice(
 /// - Completed: timing + report path + refine hint + sensitivity notice
 /// - InspectOnly: timing + output path (no refine hint)
 /// - InspectOnlyStdout: timing only
-/// - WriteFailure: timing + error
+/// - WriteFailure: nothing; the caller returns the error and `main` prints it
 /// - Interrupted: cancellation message only
 fn print_quiet_footer(
     elapsed: std::time::Duration,
@@ -1336,10 +1334,9 @@ fn print_quiet_footer(
         ScanEndState::InspectOnlyStdout => {
             eprintln!("Scan complete ({secs:.0}s)");
         }
-        ScanEndState::WriteFailure { error } => {
-            eprintln!("Scan complete ({secs:.0}s)");
-            eprintln!("Error: {error}");
-        }
+        // A failed write is not a completed scan: `main` prints the
+        // `error: ...` line once the error propagates, so no footer here.
+        ScanEndState::WriteFailure { .. } => {}
         ScanEndState::Interrupted { .. } => {
             eprintln!("Scan cancelled. No report written.");
         }
