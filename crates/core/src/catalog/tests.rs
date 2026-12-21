@@ -231,6 +231,7 @@ fn every_report_advisory_type() -> Vec<ReportAdvisoryType> {
         CrossTreeSymlink,
         Modernization,
         ContentNotCaptured,
+        UserUnitEnablement,
     })
 }
 

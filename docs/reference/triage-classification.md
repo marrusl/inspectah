@@ -274,7 +274,7 @@ An advisory is a message about a finding. An informational row stores one in
 its `advisory`, with a `rationale`, when the user cannot act on the finding
 through include and exclude. A row that has a decision can also list advisories
 that the refine UI computes from the row's own facts, such as "Full shadow";
-these are not stored in the snapshot and do not change the decision. Three
+these are not stored in the snapshot and do not change the decision. Four
 stored advisory types exist, in the `advisory_type` field:
 
 | Type | What triggers it |
@@ -282,6 +282,7 @@ stored advisory types exist, in the `advisory_type` field:
 | `cross_tree_symlink` | An unowned symlink under `/etc` that is broken, or that resolves under `/var` or `/usr`, unless it is a known system link (for example `/etc/localtime`, `/etc/alternatives/`, the crypto policy back-ends, `/etc/resolv.conf`). Appears as a Configuration Files row. |
 | `modernization` | A legacy artifact with a modern replacement: a SysVinit script in `/etc/init.d` with no systemd unit of the same name, or any file in `/etc/xinetd.d`. Appears as a Configuration Files row. |
 | `content_not_captured` | A config file the scan found but could not read: over 256 KiB, permission denied, or not text. The entry has no content, so neither the scan nor refine copies it into the image, and the rationale says why. A file that also matches a `modernization` pattern stays `content_not_captured`, and its rationale gives both reasons. In an aggregate, a host that could not read the file is its own entry and does not count toward any other host's copy. Add the file by hand if the image needs it. Appears as a Configuration Files row. |
+| `user_unit_enablement` | A link in `/etc/systemd/user/<unit>.wants/` or `.requires/` to an administrator's user unit file in `/etc/systemd/user/`, as `systemctl --global enable` makes it. The link is not copied: when the unit file's row is included, the Containerfile runs `systemctl --global enable` for the unit after the configuration files are copied. A link to a vendor user unit is not recorded. Appears as a Configuration Files row. |
 
 Two related reports are not advisory dispositions:
 

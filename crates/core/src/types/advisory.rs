@@ -47,6 +47,12 @@ pub enum ReportAdvisoryType {
     /// no content, so it must never be materialized; an empty copy would
     /// replace the file on the image with nothing.
     ContentNotCaptured,
+    /// A link under `/etc/systemd/user/<unit>.wants/` or `.requires/` to
+    /// an administrator's user unit in `/etc/systemd/user`: what
+    /// `systemctl --global enable` leaves. The link is recorded, never
+    /// copied; the Containerfile runs the command again when the unit file
+    /// is carried ([`crate::types::config::UserUnitEnablement`]).
+    UserUnitEnablement,
 }
 
 /// A warning about a row that has a decision. Computed, not stored: each

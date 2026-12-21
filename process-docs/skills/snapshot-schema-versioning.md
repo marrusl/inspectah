@@ -310,6 +310,9 @@ Nineteen bumps, two different arguments, all landing on "reject":
   the core test also loads it at the current version, where the hash
   and key load intact with no notice, so the version gate is what
   refuses it.
+  The `user_unit_enablement` report advisory rides the same unreleased
+  bump: no released version wrote 42, and a schema-42 snapshot from a
+  build before it simply has no enablement links.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

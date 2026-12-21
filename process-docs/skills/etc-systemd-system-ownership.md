@@ -1,6 +1,6 @@
 ---
 name: etc-systemd-system-ownership
-description: Who owns each thing under /etc/systemd/system. A mask is a state, a link is a state or a link finding, a storage unit's file and a local unit's file are config entries, a full shadow and a unit's drop-ins are drop-in rows, the default target is its own record; the config walk excludes the three dependency directories; a timer's state, file and schedule each have one control; an unmanaged file there is withheld.
+description: Who owns each thing under /etc/systemd/system. A mask is a state, a link is a state or a link finding, a storage unit's file and a local unit's file are config entries, a full shadow and a unit's drop-ins are drop-in rows, the default target is its own record; the config walk excludes the three dependency directories; a timer's state, file and schedule each have one control; an unmanaged file there is withheld. Under /etc/systemd/user, only an enablement link to a carried admin user unit is recorded.
 ---
 
 # Who owns what under `/etc/systemd/system`
@@ -128,6 +128,44 @@ An unmanaged file anywhere below the directory is withheld by one shared
 decision, `configtree::unmanaged_withheld`, before bundling, extraction and
 render ([unit-state-correctness](unit-state-correctness.md)). A unit file
 belongs to the config section; the unmanaged route never writes there.
+
+## `/etc/systemd/user`
+
+No inspector reads user unit state, so the config walk is the only
+recorder there. Unit files directly in the directory are config entries
+like any other unowned or modified file. The links in
+`*.wants/` and `*.requires/` are excluded by glob, with one rule cut out
+of the glob, by target and never by list
+(`user_unit_enablement_link` in `walk.rs`,
+`UserUnitEnablement::from_link_path` in `core::types::config`):
+
+- A link whose chain ends at the unit file its name calls for,
+  `/etc/systemd/user/<name>`, or the template's file for an instance
+  (`agent@work.service` to `agent@.service`), is held until the walk is
+  over. It is recorded only when that file is an entry the section
+  carries as a file: content captured, not an advisory. The record is an
+  `Informational` placeholder with the `user_unit_enablement` advisory, no
+  content, at the link's path. The link is read with `read_link` and
+  `resolve_final_target` and nothing is opened, so a link to a FIFO or a
+  withheld file records nothing.
+- The Containerfile's User Units section, after the configuration COPY,
+  runs `systemctl --global enable` once per unit, however many links name
+  it, when the stager writes the unit file, and writes an `# Omitted:`
+  line when it does not. The unit file's row is the one control.
+- **A link to a vendor unit (`/usr/lib/systemd/user/...`) records nothing,
+  and that is a documented limit.** Carrying it would mean evaluating the
+  user presets of the base image, which nothing does. A dangling link, a
+  link to a unit of another name and a `.upholds` link record nothing
+  either.
+- Bare names directly in the directory are not covered by any rule
+  (`is_systemd_unit_symlink` is scoped to `/etc/systemd/system`). An
+  alias to a vendor unit is skipped as package-owned through its target;
+  an alias to an admin unit is collected as a copy of that unit's content
+  under the alias name; a mask link to `/dev/null` is collected as an
+  empty file, which systemd also reads as a mask. Only `dbus.service` has
+  an exact exclusion. An admin unit's `Alias=` is written by
+  `systemctl --global enable` in the image, so no separate alias handling
+  is needed for an enabled unit.
 
 ## What this contract does not cover
 

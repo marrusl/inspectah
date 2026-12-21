@@ -17,14 +17,16 @@ use inspectah_core::traits::inspector::{
 };
 use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
-use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+use inspectah_core::types::config::{
+    ConfigFileEntry, ConfigFileKind, ConfigSection, UserUnitEnablement,
+};
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::Warning;
 use std::collections::HashSet;
 use std::path::Path;
 use walk::{
     DirectoryLink, dhcp_connection_paths, is_dev_artifact, is_excluded_unowned,
-    is_excluded_unowned_path, walk_etc_recursive, walk_etc_with_reasons,
+    is_excluded_unowned_path, user_unit_enablement_link, walk_etc_recursive, walk_etc_with_reasons,
 };
 
 /// The directory the config inspector walks.
@@ -228,6 +230,7 @@ impl Inspector for ConfigInspector {
             step: StepId::WalkingFilesystem,
         });
         let mut links = Vec::new();
+        let mut user_unit_links = Vec::new();
         match walk_etc_with_reasons(exec, "/etc", collector.degraded(), &mut links) {
             Ok(files) => {
                 for rel_path in files {
@@ -246,6 +249,14 @@ impl Inspector for ConfigInspector {
                     if rpm_va_paths.contains(&located.path)
                         || rpm_state.is_rpm_owned(Path::new(&located.path))
                     {
+                        continue;
+                    }
+                    // A `systemctl --global enable` link to an admin user
+                    // unit, kept until the walk is over and the unit
+                    // file's own entry is known. Every other link in the
+                    // user unit dependency directories is excluded below.
+                    if let Some(enablement) = user_unit_enablement_link(exec, &located.path) {
+                        user_unit_links.push((located.path, enablement));
                         continue;
                     }
                     // Also resolve symlinks: a file discovered at
@@ -359,6 +370,7 @@ impl Inspector for ConfigInspector {
             step: StepId::ClassifyingConfigs,
         });
         detect_orphaned_configs(exec, rpm_state, &rpm_va_paths, &dhcp_paths, &mut collector);
+        admit_user_unit_enablements(&mut collector, user_unit_links);
 
         // 4) Modernization advisories: upgrade existing entries or add new
         //    ones. A withheld row stays withheld, and a machine-state
@@ -591,6 +603,39 @@ fn collect_ghost_configs(
             package: Some(&ghost.package),
             ..Candidate::new(requested, ConfigFileKind::RpmOwnedModified)
         });
+    }
+}
+
+/// The rationale stored on a user unit enablement link's advisory.
+const USER_UNIT_ENABLEMENT_RATIONALE: &str = "systemctl --global enable made this link to an \
+     administrator's user unit; the image runs the same command when the unit file is carried.";
+
+/// Record each user unit enablement link whose unit file is an entry the
+/// section carries as a file: an unowned or modified admin unit in
+/// `/etc/systemd/user` whose content was captured. A link to a file the
+/// section withheld, could not read or holds only as an advisory is
+/// dropped, as the dependency directory globs drop every other link.
+/// Nothing is read here: the file's entry already decided that.
+fn admit_user_unit_enablements(
+    collector: &mut ConfigCollector<'_>,
+    links: Vec<(String, UserUnitEnablement)>,
+) {
+    for (path, enablement) in links {
+        let file_carried = collector.files().iter().any(|f| {
+            f.path == enablement.file && f.content_captured() && !f.disposition.is_advisory()
+        });
+        if !file_carried {
+            continue;
+        }
+        collector.admit_advisory(
+            Candidate::new(&path, ConfigFileKind::Unowned),
+            Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::UserUnitEnablement,
+                    USER_UNIT_ENABLEMENT_RATIONALE,
+                )),
+            },
+        );
     }
 }
 
@@ -2642,6 +2687,138 @@ mod tests {
             !section.files.iter().any(|f| f.path.contains("mod_proxy")),
             "mod_proxy.so should not appear (directory symlink outside /etc)"
         );
+    }
+
+    // ---- User unit enablement links ----
+
+    /// Only a link to an admin user unit the section carries becomes a
+    /// `UserUnitEnablement` placeholder. A vendor link, a dangling link and
+    /// a link to a FIFO leave nothing, and the FIFO is never opened
+    /// (`with_special_file` panics on a read).
+    #[test]
+    fn user_unit_links_become_placeholders_only_for_carried_admin_units() {
+        const USER: &str = "/etc/systemd/user";
+        const WANTS: &str = "/etc/systemd/user/default.target.wants";
+        const REQUIRES: &str = "/etc/systemd/user/timers.target.requires";
+        let exec = MockExecutor::new()
+            .with_dir("/etc", vec!["systemd"])
+            .with_dir("/etc/systemd", vec!["user"])
+            .with_dir(
+                USER,
+                vec![
+                    "sync.service",
+                    "fifo.service",
+                    "default.target.wants",
+                    "timers.target.requires",
+                ],
+            )
+            .with_file(
+                &format!("{USER}/sync.service"),
+                "[Install]\nWantedBy=default.target\n",
+            )
+            .with_special_file(&format!("{USER}/fifo.service"))
+            .with_dir(
+                WANTS,
+                vec![
+                    "sync.service",
+                    "pipewire.service",
+                    "gone.service",
+                    "fifo.service",
+                ],
+            )
+            .with_link(
+                &format!("{WANTS}/sync.service"),
+                &format!("{USER}/sync.service"),
+            )
+            .with_link(
+                &format!("{WANTS}/pipewire.service"),
+                "/usr/lib/systemd/user/pipewire.service",
+            )
+            .with_dangling_link(
+                &format!("{WANTS}/gone.service"),
+                &format!("{USER}/gone.service"),
+            )
+            .with_link(
+                &format!("{WANTS}/fifo.service"),
+                &format!("{USER}/fifo.service"),
+            )
+            .with_dir(REQUIRES, vec!["sync.service"])
+            .with_link(&format!("{REQUIRES}/sync.service"), "../sync.service")
+            .with_command(
+                "dnf history list --reverse",
+                ExecResult {
+                    exit_code: 1,
+                    ..Default::default()
+                },
+            );
+        let rpm_state = empty_rpm_state();
+        let source = test_source_system();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            rpm_state: Some(&rpm_state),
+            baseline_data: &inspectah_core::test_support::test_base(),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let output = ConfigInspector::new()
+            .inspect(&ctx, &NullProgress)
+            .expect("should succeed");
+        let SectionData::Config(section) = output.section else {
+            panic!("expected Config section");
+        };
+
+        let mut placeholders: Vec<(&str, String)> = section
+            .files
+            .iter()
+            .filter_map(|f| {
+                f.user_unit_enablement()
+                    .map(|e| (f.path.as_str(), e.unit.as_str().to_owned()))
+            })
+            .collect();
+        placeholders.sort();
+        assert_eq!(
+            placeholders,
+            [
+                (
+                    "/etc/systemd/user/default.target.wants/sync.service",
+                    "sync.service".to_owned()
+                ),
+                (
+                    "/etc/systemd/user/timers.target.requires/sync.service",
+                    "sync.service".to_owned()
+                ),
+            ]
+        );
+        for entry in section
+            .files
+            .iter()
+            .filter(|f| f.user_unit_enablement().is_some())
+        {
+            assert!(
+                entry.content.is_empty(),
+                "{}: a link carries no content",
+                entry.path
+            );
+            assert!(!entry.content_captured(), "{}", entry.path);
+        }
+        let unit = section
+            .files
+            .iter()
+            .find(|f| f.path == "/etc/systemd/user/sync.service")
+            .expect("the admin unit file is a config entry");
+        assert!(unit.content_captured());
+        for path in [
+            "/etc/systemd/user/default.target.wants/pipewire.service",
+            "/etc/systemd/user/default.target.wants/gone.service",
+            "/etc/systemd/user/default.target.wants/fifo.service",
+            "/etc/systemd/user/fifo.service",
+        ] {
+            assert!(
+                !section.files.iter().any(|f| f.path == path),
+                "{path} must leave no entry"
+            );
+        }
     }
 
     // ---- Cross-tree symlink advisory tests ----

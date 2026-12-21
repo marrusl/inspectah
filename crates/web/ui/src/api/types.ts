@@ -11,7 +11,8 @@ import { catalogSentence, isCatalogKey } from "../catalog/catalog";
 export type AdvisoryType =
   | "cross_tree_symlink"
   | "modernization"
-  | "content_not_captured";
+  | "content_not_captured"
+  | "user_unit_enablement";
 
 /** Rust: ReportAdvisory. The advisory an informational row carries. */
 export interface ReportAdvisory {

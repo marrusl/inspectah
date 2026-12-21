@@ -179,6 +179,10 @@
     "label": "Content not captured",
     "sentence": "inspectah found this file but could not capture its content."
   },
+  "user_unit_enablement": {
+    "label": "User unit enablement",
+    "sentence": "systemctl --global enable made this link, enabling an administrator's user unit for every user. The image runs the same command when the unit file is carried."
+  },
   "full_shadow": {
     "label": "Full shadow",
     "sentence": "This unit file in /etc/systemd/system replaces the vendor unit of the same name, so base image updates to that unit will not take effect."

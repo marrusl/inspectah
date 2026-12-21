@@ -31,7 +31,7 @@ use inspectah_core::types::ownership::AccountRef;
 use inspectah_core::types::redaction::RedactionKind;
 use inspectah_core::types::repo::{LookupFailure, RepoAttribution, parse_repo_sections};
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
-use inspectah_core::types::units::UnitAction;
+use inspectah_core::types::units::{UnitAction, UnitName};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
 
@@ -2373,6 +2373,10 @@ fn config_section_lines(
         lines.extend(section("Configuration Files", cfg_body));
     }
 
+    // User units enabled for every user: after the COPY that puts their
+    // unit files in place.
+    lines.extend(user_unit_enablement_lines(snap));
+
     // Provisioning: the steps a machine deployed from the image owes for
     // the machine-state files left out. Comments only, so it needs no COPY
     // and stands whatever else the export holds.
@@ -2405,6 +2409,59 @@ fn config_section_lines(
     lines.extend(super::authselect::authselect_lines(snap));
 
     lines
+}
+
+/// Why a user unit's `systemctl --global enable` is not run: the unit
+/// file it needs is not written, as for a system unit
+/// (`OmissionReason::UnitFileNotStaged`).
+const USER_UNIT_FILE_NOT_STAGED: &str = "its unit file is not in the export";
+
+/// The User Units section: one `systemctl --global enable` for every user
+/// unit a recorded enablement link names whose unit file the export
+/// writes, each unit once however many links name it, and an `# Omitted:`
+/// line for one whose file it does not write. Empty when no link was
+/// recorded. The command acts on the file the configuration COPY placed,
+/// and the file's own row decides whether it is there.
+fn user_unit_enablement_lines(snap: &InspectionSnapshot) -> Vec<String> {
+    let units: std::collections::BTreeMap<UnitName, String> = snap
+        .config
+        .iter()
+        .flat_map(|c| &c.files)
+        .filter_map(|f| f.user_unit_enablement())
+        .map(|e| (e.unit, e.file))
+        .collect();
+    if units.is_empty() {
+        return Vec::new();
+    }
+    let staged = staged_writes(snap);
+    let (mut enabled, omitted): (Vec<_>, Vec<_>) = units.iter().partition(|(_, file)| {
+        Destination::new(file.as_str()).is_ok_and(|d| staged.writes.contains_key(&d))
+    });
+    enabled.sort_by(|(a, _), (b, _)| (a.kind(), *a).cmp(&(b.kind(), *b)));
+
+    let mut body = vec!["# Enabled for every user on the source host".to_owned()];
+    match enabled.as_slice() {
+        [] => {}
+        [(unit, _)] => body.push(format!(
+            "RUN systemctl --global enable -- {}",
+            shell_word(unit.as_str())
+        )),
+        _ => {
+            body.push("RUN systemctl --global enable -- \\".to_owned());
+            let last = enabled.len() - 1;
+            for (i, (unit, _)) in enabled.iter().enumerate() {
+                let cont = if i == last { "" } else { " \\" };
+                body.push(format!("        {}{cont}", shell_word(unit.as_str())));
+            }
+        }
+    }
+    for (unit, _) in omitted {
+        body.push(format!(
+            "# Omitted: {} ({USER_UNIT_FILE_NOT_STAGED})",
+            unit.as_str()
+        ));
+    }
+    section("User Units", body)
 }
 
 /// The FIXME for the files carried under `link`, a directory the base
@@ -6102,6 +6159,96 @@ mod tests {
         };
         let output = render_containerfile(&snap, None, None);
         assert!(output.contains("FROM quay.io/custom/image:latest"));
+    }
+
+    /// A snapshot holding the admin user units `(name, included)` and the
+    /// enablement links `(link path)` that point at them.
+    fn user_units_snapshot(files: &[(&str, bool)], links: &[&str]) -> InspectionSnapshot {
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+        use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
+        let mut entries: Vec<ConfigFileEntry> = files
+            .iter()
+            .map(|(name, included)| ConfigFileEntry {
+                path: format!("/etc/systemd/user/{name}"),
+                content: "[Install]\nWantedBy=default.target\n".into(),
+                disposition: Disposition::from_bool(*included),
+                ..Default::default()
+            })
+            .collect();
+        entries.extend(links.iter().map(|link| ConfigFileEntry {
+            path: (*link).into(),
+            disposition: Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(AdvisoryType::UserUnitEnablement, "r")),
+            },
+            ..Default::default()
+        }));
+        let mut snap = InspectionSnapshot::new();
+        snap.config = Some(ConfigSection {
+            files: entries,
+            ..Default::default()
+        });
+        snap
+    }
+
+    /// One `systemctl --global enable` per unit however many links name
+    /// it, after the configuration COPY; an `# Omitted:` line for a unit
+    /// whose file is excluded; an instance enabled by its own name.
+    #[test]
+    fn user_unit_links_render_one_global_enable_per_unit_after_the_copy() {
+        let snap = user_units_snapshot(
+            &[
+                ("sync.service", true),
+                ("agent@.service", true),
+                ("off.service", false),
+            ],
+            &[
+                "/etc/systemd/user/default.target.wants/sync.service",
+                "/etc/systemd/user/timers.target.requires/sync.service",
+                "/etc/systemd/user/default.target.wants/agent@work.service",
+                "/etc/systemd/user/default.target.wants/off.service",
+            ],
+        );
+        let output = render_containerfile(&snap, None, None);
+        let expected = "# === User Units ===\n\
+             # Enabled for every user on the source host\n\
+             RUN systemctl --global enable -- \\\n        \
+             agent@work.service \\\n        \
+             sync.service\n\
+             # Omitted: off.service (its unit file is not in the export)\n";
+        assert!(output.contains(expected), "{output}");
+        assert_eq!(output.matches("--global enable").count(), 1, "{output}");
+        let copy = output
+            .find("COPY config/etc/ /etc/")
+            .expect("the config COPY");
+        let enable = output
+            .find("systemctl --global enable")
+            .expect("the enable");
+        assert!(copy < enable, "the enable follows the COPY:\n{output}");
+    }
+
+    /// A single unit takes the one-line form, and with no enablement link
+    /// there is no section at all, even when user unit files are carried.
+    #[test]
+    fn user_units_section_is_one_line_for_one_unit_and_absent_without_links() {
+        let one = render_containerfile(
+            &user_units_snapshot(
+                &[("sync.service", true)],
+                &["/etc/systemd/user/default.target.wants/sync.service"],
+            ),
+            None,
+            None,
+        );
+        assert!(
+            one.contains("RUN systemctl --global enable -- sync.service\n"),
+            "{one}"
+        );
+        let none = render_containerfile(
+            &user_units_snapshot(&[("sync.service", true)], &[]),
+            None,
+            None,
+        );
+        assert!(!none.contains("User Units"), "{none}");
+        assert!(!none.contains("--global"), "{none}");
     }
 
     #[test]
