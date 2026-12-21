@@ -319,6 +319,17 @@ of the two questions that ask it. Never resolve an id by walking
   budgets in `crates/web/tests/api_test.rs`, and
   `control_parses_repo_files_a_fixed_number_of_times`.
 
+- **Build `InstallRepos` once per refine projection.** Each build parses
+  every repo file, and refine projects the snapshot several times per
+  operation. `project_history` builds one set with no proved upload and
+  passes it to both `demote_lost_routes` and `hold_owners_losing_a_repo`;
+  a new projection pass that reads repo routing takes that set as a
+  parameter rather than building its own. Sharing holds only while the
+  passes before it change nothing the set reads (include decisions, repo
+  files, staging): the demotion writes only `repoless_annotation`. The
+  operation budget is the measured count with no margin and covers a
+  session with a verified upload too, so an extra build fails it.
+
 Both are exact-first and case-aware. dnf keys repos by exact spelling,
 so `[ab]` and `[AB]` are two repos, in one file or in two;
 `section_spelling` picks the section spelled as asked, falls back to a

@@ -7945,19 +7945,22 @@ async fn export_header_repeats_the_unmanaged_notice_past_a_run_of_repo_notices()
 
 /// Repo file parses one refine operation may make, end to end: the
 /// `/api/op` handler applying a package `SetInclude` and building the view
-/// it returns, on a host whose `redhat.repo` holds 500 sections.
+/// it returns, on a host whose `redhat.repo` holds 500 sections, with no
+/// upload and with a verified one.
 ///
-/// Measured at 46 on 2026-12-16: the operation builds `InstallRepos` a
-/// few times, and each build parses the host's two repo files once. The
-/// 12 measured on 2026-11-23 was on a snapshot with no base, whose
-/// packages all started excluded, so the lost-route and not-carried
-/// passes had nothing to read. The budget adds a third for margin, so an
-/// extra build or two per operation still passes, while it stays far
-/// below what a regression costs: putting
-/// the beta.7 per-candidate parse back into routing (which made each
-/// operation on a subscribed RHEL 9 host take about 13 s) measured 3078
-/// parses here. Counting parses, not time, keeps the test deterministic.
-const REPO_PARSES_PER_OP_BUDGET: usize = 62;
+/// Measured at 50 in both cases on 2026-12-21, once each refine
+/// projection built one `InstallRepos` for the lost-route demotion and
+/// the unit-owner hold together; with the hold building its own, a
+/// session with a verified upload measured 74. The operation projects the
+/// snapshot several times, and each build parses the host's repo files.
+/// The budget is the measured count with no margin, so one more build per
+/// projection fails it. The fixture has no leaf list and so no unit
+/// owner: the passes that build a set only for unit owners build none
+/// here, so it undercounts a real host. Putting the beta.7
+/// per-candidate parse back into routing (which made each operation on a
+/// subscribed RHEL 9 host take about 13 s) measured 3078 parses here.
+/// Counting parses, not time, keeps the test deterministic.
+const REPO_PARSES_PER_OP_BUDGET: usize = 50;
 
 /// Sections in each large repo file, about a subscribed RHEL 9 host's
 /// `redhat.repo`.
@@ -8029,10 +8032,13 @@ fn refine_startup_parses_repo_files_within_a_fixed_budget() {
 }
 
 /// One refine operation stays within a fixed number of repo file parses
-/// however many sections the host's repo files hold.
+/// however many sections the host's repo files hold, with no upload and
+/// with a verified one, whose `uploaded` flag sends the unit-owner hold to
+/// read package routing.
 #[tokio::test(flavor = "current_thread")]
 async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
     use inspectah_core::types::repo::{RepoAttribution, RepoId, parse_count};
+    use inspectah_refine::types::ItemId;
 
     let package = |name: &str, repo: &str| PackageEntry {
         name: name.into(),
@@ -8047,40 +8053,67 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
         disposition: Disposition::included(),
         ..Default::default()
     };
-    let mut snap = InspectionSnapshot::new();
-    snap.rpm = Some(RpmSection {
-        packages_added: vec![
+    let tool = ItemId::Package {
+        name: "custom-tool".into(),
+        arch: "x86_64".into(),
+    };
+    // Parses made by one op, after `custom-tool`'s upload when `upload`
+    // holds.
+    let measure = async |upload: bool| {
+        let mut packages_added = vec![
             package("from-rh", "rh-1"),
             package("from-rh-disabled", "rh-2"),
             package("from-custom", "custom-3"),
             package("from-gone", "gone"),
-        ],
-        repo_files: vec![
-            budget_repo_file("redhat.repo", "rh", LARGE_REPO_SECTIONS, true),
-            budget_repo_file("custom.repo", "custom", STAGED_REPO_SECTIONS, false),
-        ],
-        ..Default::default()
-    });
-    // Building the session parses too; only the operation is counted.
-    let app = app(Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(scanned(snap)))),
-    }));
+        ];
+        if upload {
+            packages_added.push(unknown_provenance_package("custom-tool"));
+        }
+        let mut snap = InspectionSnapshot::new();
+        snap.rpm = Some(RpmSection {
+            packages_added,
+            repo_files: vec![
+                budget_repo_file("redhat.repo", "rh", LARGE_REPO_SECTIONS, true),
+                budget_repo_file("custom.repo", "custom", STAGED_REPO_SECTIONS, false),
+            ],
+            ..Default::default()
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let mut session = RefineSession::new(scanned(snap));
+        session.set_upload_dir(tmp.path().join(UPLOAD_SUBDIR));
+        let state = Arc::new(AppState {
+            session: Arc::new(Mutex::new(session)),
+        });
+        let app = app(state.clone());
+        if upload {
+            upload_tool(&app).await;
+            assert!(
+                state.session.lock().unwrap().upload_settles(&tool),
+                "the upload must be verified to test anything"
+            );
+        }
 
-    // A current-thread runtime runs the handler on this thread, so the
-    // thread-local counter sees every parse it makes.
-    parse_count::reset();
-    set_package_include(&app, "from-rh", "x86_64", false).await;
-    let parses = parse_count::get();
+        // Building the session and the upload parse too; only the
+        // operation is counted. A current-thread runtime runs the handler
+        // on this thread, so the thread-local counter sees every parse it
+        // makes.
+        parse_count::reset();
+        set_package_include(&app, "from-rh", "x86_64", false).await;
+        parse_count::get()
+    };
 
-    assert!(
-        parses > 0,
-        "the operation must reach repo routing to test anything"
-    );
-    assert!(
-        parses <= REPO_PARSES_PER_OP_BUDGET,
-        "one operation parsed repo files {parses} times, over the budget of \
-         {REPO_PARSES_PER_OP_BUDGET}"
-    );
+    for (case, upload) in [("no upload", false), ("a verified upload", true)] {
+        let parses = measure(upload).await;
+        assert!(
+            parses > 0,
+            "{case}: the operation must reach repo routing to test anything"
+        );
+        assert!(
+            parses <= REPO_PARSES_PER_OP_BUDGET,
+            "{case}: one operation parsed repo files {parses} times, over the \
+             budget of {REPO_PARSES_PER_OP_BUDGET}"
+        );
+    }
 }
 
 /// An operation that follows a settlement change parses repo files no

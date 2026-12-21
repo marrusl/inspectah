@@ -585,6 +585,23 @@ pub(crate) fn unit_owner_holds(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> HashMap<String, Option<OwnerHold>> {
+    // Built only with a leaf list to read: it parses the repo files.
+    let has_leaf_data = snap
+        .rpm
+        .as_ref()
+        .is_some_and(|rpm| rpm.leaf_packages.is_some() && rpm.auto_packages.is_some());
+    if !has_leaf_data {
+        return HashMap::new();
+    }
+    unit_owner_holds_in(snap, &InstallRepos::of(snap, uploads))
+}
+
+/// [`unit_owner_holds`] against `repos`, the snapshot's [`InstallRepos`]
+/// built by the caller.
+fn unit_owner_holds_in(
+    snap: &InspectionSnapshot,
+    repos: &InstallRepos,
+) -> HashMap<String, Option<OwnerHold>> {
     let Some(rpm) = snap.rpm.as_ref() else {
         return HashMap::new();
     };
@@ -594,8 +611,7 @@ pub(crate) fn unit_owner_holds(
     };
     let leaves: HashSet<&str> = leaves.iter().map(String::as_str).collect();
     let auto: HashSet<&str> = auto.iter().map(String::as_str).collect();
-    let repos = InstallRepos::of(snap, uploads);
-    let existing = ExistingHandling::of(snap, rpm, &repos);
+    let existing = ExistingHandling::of(snap, rpm, repos);
     let owners = enabled_units_by_owner(snap);
     let fleet = snap.aggregate_meta.is_some();
     let kept = |pkg: &PackageEntry| {
@@ -616,7 +632,7 @@ pub(crate) fn unit_owner_holds(
         .map(|pkg| (format!("{}.{}", pkg.name, pkg.arch), pkg))
         .filter(|(id, _)| auto.contains(id.as_str()) && !leaves.contains(id.as_str()))
         .map(|(id, pkg)| {
-            let hold = owner_hold(rpm, &repos, &added, pkg, &id);
+            let hold = owner_hold(rpm, repos, &added, pkg, &id);
             (id, hold)
         })
         .collect()
@@ -744,30 +760,41 @@ fn loses_its_repo(rpm: &RpmSection, repos: &InstallRepos, entry: &PackageEntry) 
 /// changes nothing the export renders, so a stale one spares nothing: the
 /// owner is held like one without it, or it would be neither held nor
 /// installed while its dependencies read as carried.
-pub fn hold_owners_losing_a_repo(snap: &mut InspectionSnapshot, operator: &OperatorIncludes) {
-    // Before any proof, as the hold itself is decided.
-    let no_uploads = VerifiedUploads::new();
+///
+/// `repos` is [`InstallRepos::of`] this snapshot with no proved upload,
+/// as the hold is decided before any proof. A refine projection builds it
+/// once and shares it with
+/// [`demote_lost_routes`](super::repo_enabling::demote_lost_routes), which
+/// may run first: that pass writes only `repoless_annotation`, which the
+/// set never reads. Every read of `repos` here comes before this changes
+/// a disposition, the one input of the set it writes.
+pub fn hold_owners_losing_a_repo(
+    snap: &mut InspectionSnapshot,
+    repos: &InstallRepos,
+    operator: &OperatorIncludes,
+) {
+    debug_assert!(
+        repos.uploads().is_empty(),
+        "the hold is decided before any upload is proved"
+    );
     let mut upload_pending: HashSet<String> = HashSet::new();
     if let Some(rpm) = snap.rpm.as_ref()
         && rpm.packages_added.iter().any(|pkg| pkg.uploaded)
     {
-        // Built only when a flag is set: it parses the repo files, and
-        // this runs on every refine projection.
-        let repos = InstallRepos::of(snap, &no_uploads);
         upload_pending.extend(
             rpm.packages_added
                 .iter()
                 .filter(|pkg| pkg.uploaded)
                 .filter(|pkg| {
                     matches!(
-                        route_for(rpm, &repos, pkg),
+                        route_for(rpm, repos, pkg),
                         PackageRoute::LostRepo(_) | PackageRoute::Repoless
                     )
                 })
                 .map(|pkg| format!("{}.{}", pkg.name, pkg.arch)),
         );
     }
-    let held: HashSet<String> = unit_owner_holds(snap, &no_uploads)
+    let held: HashSet<String> = unit_owner_holds_in(snap, repos)
         .into_iter()
         .filter(|(id, hold)| {
             *hold == Some(OwnerHold::RepoExcluded)

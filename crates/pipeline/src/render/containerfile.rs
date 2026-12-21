@@ -3539,6 +3539,13 @@ mod tests {
         assert!(!output.contains("-v ./"), "{output}");
     }
 
+    /// [`super::super::repo_enabling::demote_lost_routes`] against the
+    /// snapshot's own repo set with no proved upload, as refine runs it.
+    fn demote_lost_routes(snap: &mut InspectionSnapshot) {
+        let repos = super::super::repoless::InstallRepos::of(snap, &VerifiedUploads::new());
+        super::super::repo_enabling::demote_lost_routes(snap, &repos);
+    }
+
     fn snapshot_with_packages(names: &[&str]) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
         snap.rpm = Some(RpmSection {
@@ -3620,7 +3627,7 @@ mod tests {
         let mut snap = snapshot_with_packages(&["epel-release", "htop"]);
         make_epel_repo_enabling(&mut snap, "epel-release");
         repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = Disposition::excluded();
-        super::super::repo_enabling::demote_lost_routes(&mut snap);
+        demote_lost_routes(&mut snap);
         assert!(
             !snap
                 .rpm
@@ -3711,7 +3718,7 @@ mod tests {
         // so the exclude kept it carried.
         repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = Disposition::excluded();
         let mut projected = snap.clone();
-        super::super::repo_enabling::demote_lost_routes(&mut projected);
+        demote_lost_routes(&mut projected);
 
         let output = render_containerfile(&projected, None, None);
 
@@ -3738,7 +3745,7 @@ mod tests {
 
         // Following the advice serves the package by name again.
         reinclude_repo_as_refine_does(&mut snap, "epel");
-        super::super::repo_enabling::demote_lost_routes(&mut snap);
+        demote_lost_routes(&mut snap);
         let followed = render_containerfile(&snap, None, None);
         assert!(
             followed.contains("    epel-release \\") && !followed.contains("# FIXME: re-include"),
@@ -3766,7 +3773,7 @@ mod tests {
                 repo_file(&format!("/etc/yum.repos.d/{name}"), content, *included)
             })
             .collect();
-        super::super::repo_enabling::demote_lost_routes(&mut snap);
+        demote_lost_routes(&mut snap);
         snap
     }
 
@@ -3956,7 +3963,7 @@ mod tests {
                     ..Default::default()
                 }],
             });
-            super::super::repo_enabling::demote_lost_routes(&mut snap);
+            demote_lost_routes(&mut snap);
             assert_eq!(epel_release_verdict(&snap).is_ok(), served, "{what}");
         }
     }
@@ -4032,7 +4039,7 @@ mod tests {
         ];
         for (what, files, stray, fixme) in cases {
             let mut snap = build(&files, stray);
-            super::super::repo_enabling::demote_lost_routes(&mut snap);
+            demote_lost_routes(&mut snap);
             assert_eq!(epel_release_verdict(&snap), Err(fixme.clone()), "{what}");
 
             // Follow the advice: re-include the repo it names, from the
@@ -4042,7 +4049,7 @@ mod tests {
             }
             let mut snap = build(&files, stray);
             reinclude_repo_as_refine_does(&mut snap, "epel");
-            super::super::repo_enabling::demote_lost_routes(&mut snap);
+            demote_lost_routes(&mut snap);
             assert_eq!(
                 epel_release_verdict(&snap),
                 Ok(()),
@@ -4072,7 +4079,7 @@ mod tests {
             rpm.leaf_dep_tree = serde_json::json!({ "epel-release.x86_64": ["openh264.x86_64"] });
         }
         make_disabled_repo_package(&mut snap, "openh264", DISABLED_REPO_ID);
-        super::super::repo_enabling::demote_lost_routes(&mut snap);
+        demote_lost_routes(&mut snap);
         snap.units = Some(inspectah_core::types::units::UnitSection {
             state_changes: vec![
                 inspectah_core::types::units::UnitStateChange::new(
@@ -5500,7 +5507,7 @@ mod tests {
 
             // The projection half: the annotation is what returns the
             // upload control, and what makes the repo-less block render.
-            super::super::repo_enabling::demote_lost_routes(&mut snap);
+            demote_lost_routes(&mut snap);
             let demoted = snap
                 .rpm
                 .as_ref()

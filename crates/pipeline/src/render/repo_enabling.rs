@@ -455,9 +455,19 @@ pub(crate) fn owned_repo_file_name<'a>(rpm: &'a RpmSection, pkg: &PackageEntry) 
 /// reads the annotation back ([`route_for`](super::repoless::route_for)),
 /// so a demoted package renders the same FIXME as on a path that never
 /// annotates it.
-pub fn demote_lost_routes(snap: &mut InspectionSnapshot) {
-    // Repo loss only, which no upload changes.
-    let repos = InstallRepos::of(snap, &VerifiedUploads::new());
+///
+/// `repos` is [`InstallRepos::of`] this snapshot with no proved upload:
+/// repo loss only, which no upload changes. The caller builds it so a
+/// refine projection can share one build with
+/// [`hold_owners_losing_a_repo`](super::not_carried::hold_owners_losing_a_repo).
+/// The set reads the include decisions, the repo files and the staging,
+/// never `repoless_annotation`, the one field this writes, so it stays
+/// the snapshot's after the demotion.
+pub fn demote_lost_routes(snap: &mut InspectionSnapshot, repos: &InstallRepos) {
+    debug_assert!(
+        repos.uploads().is_empty(),
+        "repo loss is decided before any upload is proved"
+    );
     let demoted: Vec<(usize, String)> = {
         let read: &InspectionSnapshot = snap;
         let Some(rpm) = read.rpm.as_ref() else {
@@ -468,7 +478,7 @@ pub fn demote_lost_routes(snap: &mut InspectionSnapshot) {
             .enumerate()
             .filter(|(_, pkg)| pkg.disposition.is_included())
             .filter_map(|(i, pkg)| {
-                let id = match repo_enabling_export(rpm, &repos, pkg) {
+                let id = match repo_enabling_export(rpm, repos, pkg) {
                     RepoEnablingExport::Lost => serving_loss(read, pkg)?.id,
                     RepoEnablingExport::Served => return None,
                     RepoEnablingExport::NotEnabling => {

@@ -4578,7 +4578,15 @@ impl RefineSession {
         // rendering. It runs here because the include decisions it reads
         // are the projection's, and because the view keys the upload
         // control off the annotation it sets.
-        inspectah_pipeline::render::repo_enabling::demote_lost_routes(&mut snap);
+        //
+        // One `InstallRepos` serves both passes, built with no proved
+        // upload as each decides before proof: it parses every repo file,
+        // and this runs on every projection. Sharing it is safe because
+        // the set reads include decisions, repo files and staging, and the
+        // demotion writes only the repo-less annotation, while the hold
+        // reads the set before it changes any include decision.
+        let repos = InstallRepos::of(&snap, &VerifiedUploads::new());
+        inspectah_pipeline::render::repo_enabling::demote_lost_routes(&mut snap, &repos);
 
         // A unit owner carried by default that may pull in a package from
         // a repo this projection excludes is held on it, and carried again
@@ -4587,6 +4595,7 @@ impl RefineSession {
         // package, its repo or a group, stands.
         inspectah_pipeline::render::not_carried::hold_owners_losing_a_repo(
             &mut snap,
+            &repos,
             &self.packages_included_explicitly_with(history, extra),
         );
 
