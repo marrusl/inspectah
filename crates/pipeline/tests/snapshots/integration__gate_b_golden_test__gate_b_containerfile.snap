@@ -15,7 +15,6 @@ COPY config/etc/yum.repos.d/ /etc/yum.repos.d/
 COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/
 # Not copied: /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release: the base image ships it (redhat-release, unmodified on the source host)
 
-
 # === Repo-less RPM packages ===
 # Repo-less package: gateb-probe (cached RPM, no repository provenance)
 # WARNING: This package has no upstream repo and no GPG verification.
