@@ -225,16 +225,13 @@ in `crates/refine/src/session.rs` and the tests in
 `crates/refine/tests/disabled_repo_gate_test.rs`, not on a run of the
 refine UI.
 
-The modal checks the filename before it enables the Upload button. The
-name before the first `-<digit>` must equal the package name, and the
-file must end in `.<arch>.rpm` for the package's architecture or in
-`.noarch.rpm`. A file that fails shows a message such as
-`Expected package "units", filename suggests "gnu-units"`. The modal
-also shows the expected pattern, `<name>-*-*.<arch>.rpm`. The check reads
-only the filename. The modal's `.noarch.rpm` allowance applies to every
-package, though the server does not accept a noarch build for an
-arch-specific package (see below), so a file the modal lets through can
-still be refused or staged unmatched.
+The modal does not judge a file by its name. It enables the Upload button
+for any file whose name ends in `.rpm`, in any case, and refuses only a
+name that does not. The modal's hint, `<name>-*-*.<arch>.rpm`, is the usual
+naming, not a rule it enforces. After the upload, the modal says which
+package the server matched. If that is a different package from the one
+the row is for, it warns with the matched package's name; if the header
+matches no package, it says "No matching package".
 
 The server does not trust the filename. It reads the package's name,
 epoch, version, release and architecture from the RPM header, and the
@@ -282,7 +279,7 @@ code is unchanged.
   header. It also covers header fields that fail inspectah's own checks: a
   name, version, release or architecture that is empty, has a character
   the check does not allow, or is longer than its limit. The reasons read,
-  for example, `its header's name has a character rpm does not allow` and
+  for example, `its header's name has a character inspectah does not accept` and
   `its header's version is longer than 256 bytes`. These are inspectah's
   checks, not proof that the RPM is malformed, and the limits are not
   rpm's:
@@ -375,24 +372,27 @@ nothing uploaded to remove; the server answers 409.
 When several repo-less packages need RPMs, the "Upload RPMs" button opens
 the batch modal, titled "Upload RPMs (N packages need RPMs)". It has:
 
-- A collapsible "Packages needing RPMs" checklist with a summary such as
-  "1 of 3 packages matched". Packages still waiting are grey labels;
-  matched packages are green.
+- A collapsible "Packages needing RPMs" checklist, one grey label per
+  package, with a note that inspectah identifies each RPM from its header.
 - A drop zone, "Drag and drop RPM files here or browse", accepting `.rpm`
   files, several at once.
-- A count of matched files and a "Matched RPMs" list. The modal
-  matches each file to its package by `name.arch`, reading both from the
-  filename; the server then checks each file against its own header.
-- A "Conflicting uploads" warning when files do not resolve to one
-  package each. The Upload button stays disabled while a conflict is
-  listed.
 
-When you press Upload, the files upload one after another and the file
-list is locked until they finish. A file the server refuses, including a 422 from the header check, is
-reported in the dialog, for example "1 of 3 uploads failed", with the
-reason for each. The failed files stay listed so you can retry them or remove them;
-the files that uploaded are dropped from the list. When every file
-uploads, the dialog closes.
+When you press Upload, the modal sends every file whose name ends in
+`.rpm`, one after another, and locks the file list until they finish. It
+does not match files to packages itself: the server reads each header and
+answers with the outcome, which the modal lists by file name:
+
+- **Matched:** the package the server matched, by `name.arch`.
+- **Staged without a match:** the file is kept but its header names no
+  package that needs an RPM.
+- **Refused:** the server's reason, including a 422 from the header check.
+
+When every file matched, the modal closes. Otherwise it stays open with a
+summary such as "1 of 3 RPMs matched a package; 1 staged without a match;
+1 failed" and the per-file list. Refused files stay in the file list so you
+can retry or remove them; matched and staged files leave it. A package's
+row shows "RPM provided" only for a package the server's response names as
+matched.
 
 ### Including cached RPMs
 
