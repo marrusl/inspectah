@@ -57,6 +57,22 @@ pub struct RpmFilename {
     pub name: String,
     pub arch: String,
     pub version_release: Option<String>,
+    /// Which split produced `name`. Not part of the upload response.
+    #[serde(skip)]
+    pub form: NameForm,
+}
+
+/// How [`RpmFilename::parse_untrusted`] found where the name ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameForm {
+    /// A standard `name-version-release.arch.rpm`: the name is complete,
+    /// as rpmbuild wrote it, so no shorter prefix of it is a package the
+    /// filename names.
+    Nevra,
+    /// Any other filename, such as the permalink
+    /// `epel-release-latest-9.noarch.rpm`: the name is a guess, and the
+    /// package may be a shorter `-` prefix of it.
+    NonStandard,
 }
 
 impl RpmFilename {
@@ -70,6 +86,8 @@ impl RpmFilename {
     ///    name that holds `-<digit>`, like `java-17-openjdk` or `foo-2`.
     /// 2. Non-standard: everything before the first `-<digit>`, so the
     ///    permalink `epel-release-latest-9` gives `epel-release-latest`.
+    ///
+    /// [`RpmFilename::form`] says which of the two applied.
     ///
     /// The `.rpm` suffix is matched case-insensitively. Returns `None` if the
     /// filename has no recognizable arch or name.
@@ -100,7 +118,10 @@ impl RpmFilename {
             return None;
         }
 
-        let name_end = nevra_name_end(before_arch).or_else(|| first_version_start(before_arch));
+        let (name_end, form) = match nevra_name_end(before_arch) {
+            Some(pos) => (Some(pos), NameForm::Nevra),
+            None => (first_version_start(before_arch), NameForm::NonStandard),
+        };
 
         match name_end {
             Some(pos) => {
@@ -113,6 +134,7 @@ impl RpmFilename {
                         name: name.to_string(),
                         arch: arch.to_string(),
                         version_release: Some(version.to_string()),
+                        form,
                     })
                 }
             }
@@ -122,6 +144,7 @@ impl RpmFilename {
                     name: before_arch.to_string(),
                     arch: arch.to_string(),
                     version_release: None,
+                    form,
                 })
             }
         }
@@ -283,9 +306,30 @@ mod tests {
                     name: name.to_string(),
                     arch: arch.to_string(),
                     version_release: Some(format!("{version}-{release}")),
+                    form: NameForm::Nevra,
                 }),
                 "{file}"
             );
+        }
+    }
+
+    #[test]
+    fn parse_untrusted_says_which_split_it_took() {
+        // A standard filename's name is complete; the matcher shortens
+        // only a name read some other way.
+        let cases = [
+            ("httpd-2.4.57-5.el9.x86_64.rpm", NameForm::Nevra),
+            ("foo-2-2-1.x86_64.rpm", NameForm::Nevra),
+            ("epel-release-latest-9.noarch.rpm", NameForm::NonStandard),
+            ("epel-release.noarch.rpm", NameForm::NonStandard),
+            (
+                "google-chrome-stable_current_x86_64.rpm",
+                NameForm::NonStandard,
+            ),
+        ];
+        for (input, want) in cases {
+            let got = RpmFilename::parse_untrusted(input).map(|r| r.form);
+            assert_eq!(got, Some(want), "{input}");
         }
     }
 

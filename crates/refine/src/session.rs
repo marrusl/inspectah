@@ -198,8 +198,13 @@ fn uploaded_version_of(pkg: &PackageEntry, identity: &RpmIdentity) -> Option<Str
 ///    reads: for a standard filename the complete name before the
 ///    second-to-last `-`, so a newer `foo-2-2-1.x86_64.rpm` names `foo-2`
 ///    and not `foo`; otherwise everything before the first `-\d`.
-/// 3. Then progressively shorter `-` prefixes of that name.
+/// 3. Only for a filename not in standard form ([`NameForm::NonStandard`]),
+///    progressively shorter `-` prefixes of that name. A standard
+///    filename's name is complete: when it is not a target, the filename
+///    names none and the header decides, so `foo-2-2-1.x86_64.rpm` holding
+///    a valid `foo-2` is staged unmatched rather than refused as `foo`.
 ///
+/// [`NameForm::NonStandard`]: inspectah_core::rpm_filename::NameForm::NonStandard
 /// [`RpmFilename::parse_untrusted`]: inspectah_core::rpm_filename::RpmFilename::parse_untrusted
 fn filename_target<'a>(targets: &[&'a PackageEntry], filename: &str) -> Option<&'a PackageEntry> {
     if let Some(pkg) = targets.iter().copied().find(|pkg| {
@@ -228,6 +233,9 @@ fn filename_target<'a>(targets: &[&'a PackageEntry], filename: &str) -> Option<&
             .find(|pkg| pkg.name == candidate && pkg.arch == parsed.arch)
         {
             return Some(pkg);
+        }
+        if parsed.form == inspectah_core::rpm_filename::NameForm::Nevra {
+            return None;
         }
         match candidate.rfind('-') {
             Some(pos) if pos > 0 => candidate = &candidate[..pos],
@@ -10064,7 +10072,29 @@ mod tests {
                 TestRpm::new("java-17-openjdk", "17.0.2", "1.el9", "x86_64"),
                 Ok(Some("java-17-openjdk.x86_64")),
             ),
+            // A standard filename's full name is the only package it
+            // names. With `foo-2` not taking an upload it names none, and
+            // the header decides: a valid `foo-2` is staged unmatched, not
+            // refused as a contradiction of `foo`.
+            (
+                vec![foo],
+                "foo-2-2-1.x86_64.rpm",
+                TestRpm::new("foo-2", "2", "1", "x86_64"),
+                Ok(None),
+            ),
+            (
+                vec![foo],
+                "foo-2-2-1.x86_64.rpm",
+                TestRpm::new("foo", "2", "1", "x86_64"),
+                Ok(Some("foo.x86_64")),
+            ),
             // A genuine contradiction keeps its refusal.
+            (
+                vec![foo],
+                "foo-2-1.x86_64.rpm",
+                TestRpm::new("bar", "2", "1", "x86_64"),
+                Err(("foo.x86_64", "bar-2-1.x86_64")),
+            ),
             (
                 vec![foo, foo2],
                 "foo-2-1.x86_64.rpm",

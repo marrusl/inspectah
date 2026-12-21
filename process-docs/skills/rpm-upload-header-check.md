@@ -17,17 +17,24 @@ decides what a staged file is now reads its header (Mark Russell,
 packages that take an upload (repo-less in the projection, route not
 `ByName`):
 
-- The filename only picks which package to check. When it names one (exact
-  NEVRA, then the name `RpmFilename::parse_untrusted` reads, then shorter
-  `-` prefixes of it), the header's `name` and `arch` must be that
-  package's, or the result is a `HeaderContradiction`, which the handler
-  answers with 422. For a standard `name-version-release.arch.rpm` the
-  parsed name is everything before the second-to-last `-` (when the
-  version starts with a digit), so a name holding `-<digit>` survives:
-  with `foo` and `foo-2` both taking an upload, `foo-2-2-1.x86_64.rpm`
-  names `foo-2`. Cutting at the first `-<digit>` named `foo` and refused a
-  valid upload. Only a filename without that form, like the permalink
-  `epel-release-latest-9.noarch.rpm`, is cut at the first `-<digit>`.
+- The filename only picks which package to check. When it names one, the
+  header's `name` and `arch` must be that package's, or the result is a
+  `HeaderContradiction`, which the handler answers with 422. It names one
+  by, in order: exact NEVRA; then the name and arch
+  `RpmFilename::parse_untrusted` reads; then, only when
+  `RpmFilename::form` is `NameForm::NonStandard`, shorter `-` prefixes of
+  that name.
+  - A standard `name-version-release.arch.rpm` (`NameForm::Nevra`) is cut
+    at its second-to-last `-` (when the version starts with a digit), and
+    that name is complete: never shorten it. If it is not a target, the
+    filename names nothing and the header decides. With `foo` and `foo-2`
+    both taking an upload, `foo-2-2-1.x86_64.rpm` names `foo-2`; with only
+    `foo`, it names nothing, and a valid `foo-2` header is staged
+    unmatched. Cutting at the first `-<digit>`, or shortening `foo-2` to
+    `foo`, refused that valid upload as a contradiction.
+  - Any other filename is cut at the first `-<digit>` and may be
+    shortened: the permalink `epel-release-latest-9.noarch.rpm` reads
+    `epel-release-latest` and reaches `epel-release` by shortening.
 - When the filename names none, the package with the header's `name.arch`
   matches; with none, the upload is `Ok(None)` and stays staged
   `"unmatched"`.
