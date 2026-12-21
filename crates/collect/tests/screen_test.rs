@@ -430,14 +430,21 @@ fn an_unreadable_carriable_member_is_withheld() {
     assert_snapshot_validates(section);
 }
 
-/// Collect case 4: the unowned walk reaches a removed package's Insights
-/// facts first, and the orphan pass does not admit it again. A keytab the
-/// silent `/etc/alternatives/*` glob keeps from the walk is kept from the
-/// orphan pass too, which applies the walk's exclusions: no row, unopened.
+/// Collect cases 4 and 5: the unowned walk reaches a removed package's
+/// Insights facts first, and the orphan pass does not admit it again. A
+/// keytab the silent `/etc/alternatives/*` glob keeps from the walk is
+/// kept from the orphan pass too, which applies the walk's exclusions: no
+/// row, unopened. rpm's copy of a keytab, which only the orphan pass
+/// admits, is withheld by the `.keytab` suffix rule on the name it is a
+/// copy of, unopened: as text it has no keytab header to refuse it by.
 #[test]
 fn the_walk_and_orphan_branches_withhold_members_once() {
     let exec = MockExecutor::new()
-        .with_dir("/etc", vec!["rhsm", "alternatives"])
+        .with_dir(
+            "/etc",
+            vec!["rhsm", "alternatives", "example.keytab.rpmsave"],
+        )
+        .with_file("/etc/example.keytab.rpmsave", "text keytab copymarker\n")
         .with_dir("/etc/rhsm", vec!["facts"])
         .with_dir("/etc/rhsm/facts", vec!["insights-client.facts"])
         .with_file("/etc/rhsm/facts/insights-client.facts", "{\"id\": 1}\n")
@@ -475,21 +482,66 @@ fn the_walk_and_orphan_branches_withhold_members_once() {
         .collect();
     assert_eq!(
         rows,
-        vec![(
-            "/etc/rhsm/facts/insights-client.facts",
-            &ConfigFileKind::Unowned,
-            None
-        )]
+        vec![
+            (
+                "/etc/example.keytab.rpmsave",
+                &ConfigFileKind::Orphaned,
+                Some("example")
+            ),
+            (
+                "/etc/rhsm/facts/insights-client.facts",
+                &ConfigFileKind::Unowned,
+                None
+            ),
+        ]
     );
-    assert!(
-        !section
-            .files
-            .iter()
-            .any(|f| f.path == "/etc/alternatives/example.keytab")
+    assert_eq!(
+        section.withheld[0].member,
+        MachineStateMember::KerberosKeytab
     );
+    assert!(section.files.iter().all(|f| {
+        f.path != "/etc/alternatives/example.keytab" && f.path != "/etc/example.keytab.rpmsave"
+    }));
     assert!(!exec.was_read("/etc/alternatives/example.keytab"));
+    assert!(!exec.was_read("/etc/example.keytab.rpmsave"));
     assert!(!exec.was_read("/etc/rhsm/facts/insights-client.facts"));
     assert_snapshot_validates(section);
+}
+
+/// rpm's copy of a member is screened as the member, by its own path or
+/// the path a link resolves to, through any number of backup suffixes: a
+/// withheld member's copy is withheld, a carriable member's is another
+/// name for it. A copy of an ordinary file, and a name that is only a
+/// suffix, are ordinary.
+#[test]
+fn the_gate_screens_rpm_copies_as_the_file_they_copy() {
+    let exec = MockExecutor::new()
+        .with_file("/etc/chrony.keys.rpmnew.rpmsave", "1 SHA1 HEX:00\n")
+        .with_file("/etc/rndc.key.rpmorig", "key \"rndc\" {};\n")
+        .with_link("/etc/myapp/rndc", "/etc/rndc.key.rpmorig")
+        .with_file("/etc/hostname.rpmsave", "host1\n")
+        .with_file("/etc/app.conf.rpmsave", "listen = 1\n")
+        .with_file("/etc/.rpmsave", "x\n");
+    let gate = ScreenedExecutor::new(&exec);
+    let cases = [
+        (
+            "/etc/chrony.keys.rpmnew.rpmsave",
+            Screened::Withheld(MachineStateMember::ServiceKey),
+        ),
+        (
+            "/etc/myapp/rndc",
+            Screened::Withheld(MachineStateMember::ServiceKey),
+        ),
+        (
+            "/etc/hostname.rpmsave",
+            Screened::CarriableAlias(CarriableMember::Hostname),
+        ),
+        ("/etc/app.conf.rpmsave", Screened::Ordinary),
+        ("/etc/.rpmsave", Screened::Ordinary),
+    ];
+    for (path, expected) in cases {
+        assert_eq!(gate.screen(path), expected, "{path}");
+    }
 }
 
 /// Eight bytes, a whole DER EC private key (`SEQUENCE { INTEGER 1,

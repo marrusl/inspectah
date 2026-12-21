@@ -137,6 +137,28 @@ pub fn classify_path(path: &str) -> Option<RuleTarget> {
         .map(|(_, target)| *target)
 }
 
+/// The suffixes rpm gives the copy it keeps beside a config file it did
+/// not overwrite: the old file on removal or upgrade (`.rpmsave`), the
+/// new default it did not install (`.rpmnew`), the file it replaced
+/// (`.rpmorig`).
+pub const RPM_BACKUP_SUFFIXES: [&str; 3] = [".rpmsave", ".rpmnew", ".rpmorig"];
+
+/// The file `path` is rpm's copy of: `path` with every rpm backup suffix
+/// ([`RPM_BACKUP_SUFFIXES`]) taken off its end, or `None` when it has
+/// none or no name is left. A copy holds what its file held, so
+/// `/etc/chrony.keys.rpmsave` holds chrony's keys, though no rule names
+/// that path.
+pub fn rpm_backup_base(path: &str) -> Option<&str> {
+    let mut base = path;
+    while let Some(stripped) = RPM_BACKUP_SUFFIXES
+        .iter()
+        .find_map(|suffix| base.strip_suffix(suffix))
+    {
+        base = stripped;
+    }
+    (base.len() < path.len() && !base.is_empty() && !base.ends_with('/')).then_some(base)
+}
+
 /// Lexical normalization: drop empty and `.` components and lead with
 /// `/`. `None` for `..`, a NUL or other control character, or a path with
 /// no component. The export's `Destination` performs the same pass, so
@@ -2466,7 +2488,9 @@ impl<'a> ScreenedExecutor<'a> {
     /// carriable member ([`Screened::CarriableAlias`]): a link to the
     /// member's own path, the file that path resolves to when it is a
     /// link, or a hard link or bind mount of the member's file
-    /// ([`CarriableIdentity`]).
+    /// ([`CarriableIdentity`]). rpm's copy of a member, by the path or the
+    /// path it resolves to ([`rpm_backup_base`]), is that member: withheld
+    /// as a withheld member, and another name for a carriable one.
     /// The member's own path stays [`Screened::Carriable`] whatever it
     /// resolves to. With a [`gap`](Self::gap), every path is withheld.
     pub fn screen(&self, path: &str) -> Screened {
@@ -2484,11 +2508,20 @@ impl<'a> ScreenedExecutor<'a> {
         if let Some(RuleTarget::Withheld(member)) = by_target {
             return Screened::Withheld(member);
         }
+        // rpm's copy of a member, by its path or the path it resolves to,
+        // holds the member's content under a name no rule matches.
+        let resolved_text = resolved.as_ref().map(|r| r.to_string_lossy());
+        let by_backup = std::iter::once(path)
+            .chain(resolved_text.as_deref())
+            .find_map(|name| rpm_backup_base(name).and_then(classify_path));
+        if let Some(RuleTarget::Withheld(member)) = by_backup {
+            return Screened::Withheld(member);
+        }
         let meta = self.inner.file_metadata(Path::new(path)).ok();
         if let Some(member) = meta.as_ref().and_then(|m| self.screen.member_by_inode(m)) {
             return Screened::Withheld(member);
         }
-        match (by_path, by_target) {
+        match (by_path, by_target.or(by_backup)) {
             (Some(RuleTarget::Carriable(member)), _) => Screened::Carriable(member),
             (_, Some(RuleTarget::Carriable(member))) => Screened::CarriableAlias(member),
             _ => self

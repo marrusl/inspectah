@@ -1,3 +1,4 @@
+use inspectah_core::machine_state::RPM_BACKUP_SUFFIXES;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::config::UserUnitEnablement;
 use inspectah_core::types::units::UNIT_TYPE_SUFFIXES;
@@ -207,16 +208,17 @@ pub(crate) const UNOWNED_EXCLUDE_PREFIX: &[&str] = &[
 ];
 
 /// Basename suffixes of the copies rpm leaves beside a config file it
-/// did not overwrite: the old file on removal or upgrade (`.rpmsave`),
-/// the new default it did not install (`.rpmnew`), the file it replaced
-/// (`.rpmorig`). The live file is the config; these are leftovers no
-/// application reads, at any depth.
+/// did not overwrite ([`RPM_BACKUP_SUFFIXES`]). The live file is the
+/// config; these are leftovers no application reads, at any depth.
 ///
 /// A discovery filter only, so not part of [`is_excluded_unowned_path`]:
 /// `classify_ghost` reads that list to decide whether a link may be read
 /// through, and a live name an admin linked to one of these copies is the
-/// config the application reads ([`is_rpm_backup_copy`]).
-pub(crate) const UNOWNED_EXCLUDE_SUFFIX: &[&str] = &[".rpmsave", ".rpmnew", ".rpmorig"];
+/// config the application reads ([`is_rpm_backup_copy`]). A copy of a
+/// file the collector protects is refused there whatever reaches it: the
+/// read gate screens a copy of a machine-state member as the member, and
+/// the collector refuses a copy of an account database.
+pub(crate) const UNOWNED_EXCLUDE_SUFFIX: &[&str] = &RPM_BACKUP_SUFFIXES;
 
 /// Returns `true` if the path should be excluded from unowned file detection.
 ///

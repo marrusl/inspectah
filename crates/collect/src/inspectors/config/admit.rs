@@ -36,6 +36,7 @@
 //! descriptor.
 
 use super::ghost::{GhostClass, classify_ghost};
+use crate::inspectors::users::holds_account_database;
 use inspectah_core::traits::executor::{Executor, FileKind};
 use std::path::Path;
 
@@ -150,12 +151,14 @@ pub(super) fn locate(exec: &dyn Executor, path: &str) -> Result<Located, Refusal
 /// Whether the section records a file at this path itself: general
 /// configuration, or a machine-state class member, which the collector
 /// withholds or records as a class entry. Another section's file, a
-/// generated file and a deferred one are not.
+/// generated file and a deferred one are not, and neither is any copy
+/// of an account database ([`holds_account_database`]), so no link or
+/// linked directory reads `/etc/shadow.rpmsave` under another name.
 fn carried_at_own_path(path: &str) -> bool {
     matches!(
         classify_ghost(path),
         GhostClass::Config | GhostClass::MachineState
-    )
+    ) && !holds_account_database(path)
 }
 
 /// What reading a located path returns.

@@ -10,6 +10,7 @@
 //! when `--preserve password-hashes` kept its hash, and the section
 //! `local_user_delivery: provisioning`; refine overrides these.
 
+use inspectah_core::machine_state::rpm_backup_base;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -55,6 +56,23 @@ pub(crate) const OWNED_ETC_FILES: &[&str] = &[
     SUBUID_PATH,
     SUBGID_PATH,
 ];
+
+/// The suffix the shadow tools give the backup they keep of an account
+/// database before rewriting it (`/etc/shadow-`).
+const ACCOUNT_BACKUP_SUFFIX: &str = "-";
+
+/// Whether `path`, normalized, holds one of the account databases this
+/// section claims ([`OWNED_ETC_FILES`]): the database, the backup the
+/// shadow tools keep of it ([`ACCOUNT_BACKUP_SUFFIX`]), or rpm's copy of
+/// either ([`rpm_backup_base`]). `/etc/shadow-` and
+/// `/etc/shadow.rpmsave` hold the host's password hashes as
+/// `/etc/shadow` does. The config collector records none of them on any
+/// branch, by any name a branch gives or a link resolves to.
+pub(crate) fn holds_account_database(path: &str) -> bool {
+    let base = rpm_backup_base(path).unwrap_or(path);
+    let base = base.strip_suffix(ACCOUNT_BACKUP_SUFFIX).unwrap_or(base);
+    OWNED_ETC_FILES.contains(&base)
+}
 
 const NON_SYSTEM_GID_MIN: u32 = 1000;
 const NON_SYSTEM_GID_MAX: u32 = 60000; // exclusive

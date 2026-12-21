@@ -1460,6 +1460,7 @@ mod tests {
     use inspectah_core::traits::executor::ExecResult;
     use inspectah_core::traits::progress::NullProgress;
     use inspectah_core::types::config::ConfigCategory;
+    use inspectah_core::types::machine_state::MachineStateMember;
     use inspectah_core::types::os::OsRelease;
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmVaEntry};
     use inspectah_core::types::system::SourceSystem;
@@ -3078,6 +3079,108 @@ mod tests {
             user_unit_placeholders(&section),
             [(USER_LINK.to_owned(), "sync.service".to_owned())]
         );
+    }
+
+    /// rpm's copies stay orphans, but a copy of a file the collector
+    /// protects is screened as that file on every route that reaches it:
+    /// the orphan pass's backup exception, and a live link the walk reads
+    /// through. A copy of a machine-state member is withheld as the
+    /// member, a copy of an account database is no row at all, and none
+    /// of them is opened.
+    #[test]
+    fn rpm_copies_of_protected_files_are_screened_as_their_file() {
+        const ORDINARY: &str = "/etc/sync.conf.rpmsave";
+        const SERVICE_KEY: &str = "/etc/chrony.keys.rpmsave";
+        const MACHINE_ID: &str = "/etc/machine-id.rpmsave";
+        const KEY_LINK: &str = "/etc/sync/peer.keys";
+        const ACCOUNT_LINK: &str = "/etc/sync/users.db";
+        const SHADOW_BACKUP_COPY: &str = "/etc/shadow-.rpmsave";
+        const HASH: &str = "$6$c29tZXNhbHQ$copymarker";
+        let accounts = [
+            SHADOW_BACKUP_COPY,
+            "/etc/shadow.rpmsave",
+            "/etc/gshadow-.rpmnew",
+        ];
+        let mut exec = MockExecutor::new().with_command(
+            "dnf history list --reverse",
+            ExecResult {
+                // The package name first, as `parse_removed_packages` reads it.
+                stdout: ["sync", "chrony", "machine", "shadow"]
+                    .map(|name| format!("{name}  Removed\n"))
+                    .concat(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        );
+        let files = [
+            (ORDINARY, "edited=yes\n".to_owned()),
+            (SERVICE_KEY, "1 SHA1 HEX:copymarker\n".to_owned()),
+            (MACHINE_ID, "copymarker\n".to_owned()),
+        ]
+        .into_iter()
+        .chain(accounts.map(|p| (p, format!("root:{HASH}:19000:0:99999:7:::\n"))));
+        for (path, content) in files {
+            let name = path.strip_prefix("/etc/").expect("under /etc");
+            exec = exec.with_dir_entry("/etc", name).with_file(path, &content);
+        }
+        exec = exec
+            .with_dir_entry("/etc", "sync")
+            .with_dir_entry("/etc/sync", "peer.keys")
+            .with_dir_entry("/etc/sync", "users.db")
+            .with_link(KEY_LINK, SERVICE_KEY)
+            .with_link(ACCOUNT_LINK, SHADOW_BACKUP_COPY);
+        let section = inspect_user_units(&exec);
+
+        let account_rows: Vec<&str> = section
+            .files
+            .iter()
+            .map(|f| f.path.as_str())
+            .chain(section.withheld.iter().map(|w| w.path.as_str()))
+            .filter(|p| accounts.contains(p) || *p == ACCOUNT_LINK)
+            .collect();
+        assert!(account_rows.is_empty(), "account copies: {account_rows:?}");
+        let withheld: Vec<(&str, MachineStateMember, &ConfigFileKind)> = section
+            .withheld
+            .iter()
+            .map(|w| (w.path.as_str(), w.member, &w.kind))
+            .collect();
+        assert_eq!(
+            withheld,
+            [
+                (
+                    SERVICE_KEY,
+                    MachineStateMember::ServiceKey,
+                    &ConfigFileKind::Orphaned
+                ),
+                (
+                    MACHINE_ID,
+                    MachineStateMember::MachineId,
+                    &ConfigFileKind::Orphaned
+                ),
+                (
+                    KEY_LINK,
+                    MachineStateMember::ServiceKey,
+                    &ConfigFileKind::Unowned
+                ),
+            ]
+        );
+        for path in accounts.iter().chain(&[SERVICE_KEY, MACHINE_ID]) {
+            assert!(!exec.was_read(path), "{path} was opened");
+        }
+        assert!(
+            !section
+                .files
+                .iter()
+                .any(|f| f.content.contains("copymarker")),
+            "a protected copy's content was recorded"
+        );
+        let orphan = section
+            .files
+            .iter()
+            .find(|f| f.path == ORDINARY)
+            .expect("an ordinary .rpmsave is still an orphan");
+        assert_eq!(orphan.kind, ConfigFileKind::Orphaned);
+        assert_eq!(orphan.content, "edited=yes\n");
     }
 
     // ---- Cross-tree symlink advisory tests ----
