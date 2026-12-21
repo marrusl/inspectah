@@ -155,7 +155,7 @@ impl Harness {
         let kind = matched.as_ref().map(|m| m.match_kind);
         if let Some(m) = matched {
             self.session
-                .set_uploaded(&m.canonical, dest, m.uploaded_version.clone());
+                .set_uploaded(&m.name, &m.arch, dest, m.uploaded_version.clone());
         }
         Ok(kind.expect("the fixture's filenames all match epel-release.noarch"))
     }
@@ -164,7 +164,8 @@ impl Harness {
     /// fields a scan can arrive with, set directly.
     fn claim_upload(&mut self, cache_path: &Path, uploaded_version: Option<&str>) {
         self.session.set_uploaded(
-            CANONICAL,
+            "epel-release",
+            "noarch",
             cache_path.to_path_buf(),
             uploaded_version.map(str::to_string),
         );
@@ -1051,8 +1052,7 @@ fn a_source_entry_that_escapes_the_payload_directory_fails_the_export() {
                 let basename = Path::new(entry).file_name().unwrap().to_string_lossy();
                 std::fs::write(h.upload_dir.join(basename.as_ref()), b"staged").unwrap();
                 let path = h.upload_dir.join(basename.as_ref());
-                h.session
-                    .set_uploaded(&format!("{name}.noarch"), path, None);
+                h.session.set_uploaded(name, "noarch", path, None);
             }
 
             h.include_all();
@@ -1114,7 +1114,7 @@ fn a_destination_another_step_already_wrote_fails_the_export() {
     let other_tool = TestRpm::new("other-tool", "1", "1.el9", "noarch");
     std::fs::write(h.upload_dir.join(EXACT_RPM), other_tool.bytes()).unwrap();
     let path = h.upload_dir.join(EXACT_RPM);
-    h.session.set_uploaded("other-tool.noarch", path, None);
+    h.session.set_uploaded("other-tool", "noarch", path, None);
     h.include_all();
 
     let err = h.export_err(Some(&source));

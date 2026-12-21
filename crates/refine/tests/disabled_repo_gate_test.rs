@@ -597,7 +597,7 @@ fn a_repoless_disabled_repo_package_has_a_row_that_takes_an_upload() {
                 .unwrap_or_else(|| panic!("{case}: the upload route takes it"));
             let dest = session.upload_dir_canon().expect("canon").join(&filename);
             std::fs::write(&dest, rpm.bytes()).expect("stage");
-            session.set_uploaded(&matched.canonical, dest, None);
+            session.set_uploaded(&matched.name, &matched.arch, dest, None);
             assert!(
                 openh264_row_offers_upload(&session),
                 "{case}: the row went away once uploaded"
@@ -633,7 +633,7 @@ fn stage_openh264_upload(session: &mut RefineSession) {
         .expect("the upload route takes it");
     let dest = session.upload_dir_canon().expect("canon").join(&filename);
     std::fs::write(&dest, rpm.bytes()).expect("stage");
-    session.set_uploaded(&matched.canonical, dest, None);
+    session.set_uploaded(&matched.name, &matched.arch, dest, None);
 }
 
 /// `openh264`'s route in `session`'s projection, with no upload proved.

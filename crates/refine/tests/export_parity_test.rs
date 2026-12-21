@@ -2059,8 +2059,13 @@ mod manifest_parity {
             .match_uploaded_rpm(UPLOADED_RPM, &rpm.identity())
             .expect("the header agrees with the filename")
             .expect("the upload matches the repo-less package");
-        assert_eq!(matched.canonical, format!("{UPLOADED_REPOLESS}.x86_64"));
-        session.set_uploaded(&matched.canonical, staged, matched.uploaded_version.clone());
+        assert_eq!(matched.canonical(), format!("{UPLOADED_REPOLESS}.x86_64"));
+        session.set_uploaded(
+            &matched.name,
+            &matched.arch,
+            staged,
+            matched.uploaded_version.clone(),
+        );
         if include {
             session
                 .apply(inspectah_refine::types::RefinementOp::SetInclude {

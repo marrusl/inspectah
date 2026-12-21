@@ -60,12 +60,16 @@ test.describe("Batch RPM upload", () => {
             ? {
                 uploaded: 1,
                 matched: "custom-agent.x86_64",
+                matched_name: "custom-agent",
+                matched_arch: "x86_64",
                 status: "matched",
                 generation: view.generation,
               }
             : {
                 uploaded: 1,
                 matched: null,
+                matched_name: null,
+                matched_arch: null,
                 status: "unmatched",
                 generation: view.generation,
               },
@@ -152,6 +156,8 @@ test.describe("Batch RPM upload", () => {
         json: {
           uploaded: 1,
           matched: "httpd.x86_64",
+          matched_name: "httpd",
+          matched_arch: "x86_64",
           status: "matched",
           generation: 0,
         },

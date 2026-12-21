@@ -19,7 +19,14 @@ interface RepolessEntry {
 /** Response from POST /api/upload-rpm after backend matching. */
 export interface UploadMatchResult {
   uploaded: number;
+  /** `name.arch` of the matched package, for display. */
   matched: string | null;
+  /**
+   * The matched package's name and arch (Rust: `UploadOutcome::to_json`).
+   * Compare these, not `matched`: two packages can join to one string.
+   */
+  matched_name: string | null;
+  matched_arch: string | null;
   status: "matched" | "unmatched";
   /** The session generation after the upload: views below it predate it. */
   generation: number;

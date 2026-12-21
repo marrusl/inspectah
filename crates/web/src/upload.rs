@@ -103,7 +103,11 @@ impl UploadOutcome {
     fn to_json(&self, generation: u64) -> serde_json::Value {
         serde_json::json!({
             "status": if self.matched.is_some() { "matched" } else { "unmatched" },
-            "matched": self.matched.as_ref().map(|m| &m.canonical),
+            // `matched` is the display string; the two fields after it
+            // are the identity, since two packages can join to one string.
+            "matched": self.matched.as_ref().map(UploadMatch::canonical),
+            "matched_name": self.matched.as_ref().map(|m| &m.name),
+            "matched_arch": self.matched.as_ref().map(|m| &m.arch),
             "match_kind": self.matched.as_ref().map(|m| m.match_kind),
             "host_version": self.matched.as_ref().map(|m| &m.host_version),
             "uploaded_version": self.matched.as_ref().and_then(|m| m.uploaded_version.as_ref()),
@@ -193,12 +197,12 @@ pub fn commit(
                 format!("{}: {contradiction}; nothing was staged", name.as_str()),
             )
         })?;
-    let matched_canonical = matched.as_ref().map(|m| m.canonical.as_str());
+    let matched_identity = matched.as_ref().map(|m| (m.name.as_str(), m.arch.as_str()));
 
     // No rename ever replaces a file that is another package's
     // `cache_path`, and no upload takes a name the export will write for
     // another package, matched or unmatched.
-    if let Some(occupant) = occupant_of(session, &dest, matched_canonical) {
+    if let Some(occupant) = occupant_of(session, &dest, matched_identity) {
         return Err(UploadError::Client(
             StatusCode::CONFLICT,
             occupant.refusal(name.as_str()),
@@ -211,14 +215,14 @@ pub fn commit(
     // operator's private key, and deleting it is not this upload's to do.
     let mut superseded = None;
     if let Some(m) = &matched
-        && let Some(previous) = superseded_upload(session, &m.canonical, &dest)
+        && let Some(previous) = superseded_upload(session, &m.name, &m.arch, &dest)
     {
         superseded = session.resolve_staged_file(&previous).map_err(|_| {
             UploadError::Client(
                 StatusCode::CONFLICT,
                 format!(
                     "{} records a staged file outside the upload directory; nothing was staged",
-                    m.canonical
+                    m.canonical()
                 ),
             )
         })?;
@@ -229,7 +233,7 @@ pub fn commit(
     })?;
 
     if let Some(m) = &matched {
-        session.set_uploaded(&m.canonical, dest, m.uploaded_version.clone());
+        session.set_uploaded(&m.name, &m.arch, dest, m.uploaded_version.clone());
     }
 
     if let Some(old) = superseded {
@@ -284,7 +288,8 @@ impl Occupant {
     }
 }
 
-/// Whoever owns `dest` already, other than `exclude`.
+/// Whoever owns `dest` already, other than the package `exclude` names
+/// by name and arch.
 ///
 /// The NEVRA arm is the one a staging-time check is easy to leave out,
 /// because the colliding package's `cache_path` points into the host's
@@ -299,15 +304,19 @@ impl Occupant {
 /// but the alternative is a refusal that appears and disappears as the
 /// operator toggles a row, and a name that is safe to upload only until
 /// someone re-includes the package that owns it.
-fn occupant_of(session: &RefineSession, dest: &Path, exclude: Option<&str>) -> Option<Occupant> {
+fn occupant_of(
+    session: &RefineSession,
+    dest: &Path,
+    exclude: Option<(&str, &str)>,
+) -> Option<Occupant> {
     let rpm = session.snapshot().rpm.as_ref()?;
     let basename = dest.file_name().and_then(|n| n.to_str());
     let mut cached_nevra = None;
     for pkg in &rpm.packages_added {
-        let canonical = format!("{}.{}", pkg.name, pkg.arch);
-        if Some(canonical.as_str()) == exclude {
+        if Some((pkg.name.as_str(), pkg.arch.as_str())) == exclude {
             continue;
         }
+        let canonical = format!("{}.{}", pkg.name, pkg.arch);
         if names_one_file(pkg.cache_path.as_deref().map(Path::new), Some(dest)) {
             return Some(Occupant::Staged(canonical));
         }
@@ -323,7 +332,8 @@ fn occupant_of(session: &RefineSession, dest: &Path, exclude: Option<&str>) -> O
     cached_nevra
 }
 
-/// The staged file a new upload for `canonical` replaces: its current
+/// The staged file a new upload for the package `name` for `arch`
+/// replaces: its current
 /// `cache_path`, when that is a different file from `dest`.
 ///
 /// "Different file" is a filesystem question, not a string one, and this
@@ -373,11 +383,16 @@ fn occupant_of(session: &RefineSession, dest: &Path, exclude: Option<&str>) -> O
 /// did not build reach a package with `uploaded == true`, invalidates
 /// the paragraph above. That is the tripwire, and it is here rather than
 /// in a review because the last one fired unnoticed.
-fn superseded_upload(session: &RefineSession, canonical: &str, dest: &Path) -> Option<PathBuf> {
+fn superseded_upload(
+    session: &RefineSession,
+    name: &str,
+    arch: &str,
+    dest: &Path,
+) -> Option<PathBuf> {
     let rpm = session.snapshot().rpm.as_ref()?;
     rpm.packages_added
         .iter()
-        .find(|pkg| format!("{}.{}", pkg.name, pkg.arch) == canonical && pkg.uploaded)
+        .find(|pkg| pkg.name == name && pkg.arch == arch && pkg.uploaded)
         .and_then(|pkg| pkg.cache_path.as_deref())
         .map(PathBuf::from)
         .filter(|previous| !names_one_file(Some(previous), Some(dest)))

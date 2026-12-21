@@ -4757,6 +4757,44 @@ async fn an_upload_settles_only_its_own_package_not_one_spelled_alike() {
     );
 }
 
+/// The upload is recorded against the package it matched, by name and
+/// arch, whichever of two packages spelled alike the snapshot lists
+/// first. Listing `custom-tool` for `x86.noarch` first once recorded a
+/// valid `custom-tool.x86` upload against it: the response said matched,
+/// and neither row settled.
+#[tokio::test]
+async fn an_upload_is_recorded_against_its_own_package_when_one_spelled_alike_comes_first() {
+    let package = |name: &str, arch: &str| PackageEntry {
+        arch: arch.into(),
+        ..unknown_provenance_package(name)
+    };
+    let (state, _tmp) = upload_state_for(vec![
+        package("custom-tool", "x86.noarch"),
+        package("custom-tool.x86", "noarch"),
+    ]);
+    let app = app(state);
+    let upload = "custom-tool.x86-1.0-1.el9.noarch.rpm";
+    let (status, body) = post_upload(&app, &[file_part(upload, &rpm(upload, b"an rpm"))]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "matched", "{body}");
+    assert_eq!(body["matched"], "custom-tool.x86.noarch", "{body}");
+
+    let view = view(&app).await;
+    let settled = package_row(&view, "custom-tool.x86");
+    assert_eq!(settled["entry"]["uploaded"], true, "{settled}");
+    assert_eq!(settled["level"], "plain", "{settled}");
+    let other = package_row(&view, "custom-tool");
+    assert_ne!(other["entry"]["uploaded"], true, "{other}");
+    assert_eq!(other["level"], "warn", "{other}");
+    assert_eq!(
+        other["entry"]["disposition"]["reason"]["kind"], "unknown_provenance",
+        "{other}"
+    );
+    // The response names the package it recorded, field by field.
+    assert_eq!(body["matched_name"], "custom-tool.x86", "{body}");
+    assert_eq!(body["matched_arch"], "noarch", "{body}");
+}
+
 /// An include the upload settled holds only while the upload does:
 /// removing the upload drops it, and so does redoing it after the
 /// upload is gone. Neither leaves `custom-tool` included at `warn`
@@ -5410,7 +5448,8 @@ async fn upload_refuses_a_filename_another_package_has_staged() {
     {
         let mut session = state.session.lock().unwrap();
         session.set_uploaded(
-            "custom-tool.x86_64",
+            "custom-tool",
+            "x86_64",
             contested.clone(),
             Some("9-12.el9".into()),
         );
@@ -5792,7 +5831,7 @@ async fn upload_refuses_a_contested_name_through_a_symlinked_directory() {
     {
         let mut session = state.session.lock().unwrap();
         let canonical = contested.canonicalize().unwrap();
-        session.set_uploaded("custom-tool.x86_64", canonical, Some("9-12.el9".into()));
+        session.set_uploaded("custom-tool", "x86_64", canonical, Some("9-12.el9".into()));
     }
     let app = app(state);
 
@@ -5834,7 +5873,7 @@ async fn replacing_an_upload_recorded_under_another_spelling_keeps_the_file() {
     {
         let mut session = state.session.lock().unwrap();
         let canonical = staged.canonicalize().unwrap();
-        session.set_uploaded("epel-release.noarch", canonical, Some("9-12.el9".into()));
+        session.set_uploaded("epel-release", "noarch", canonical, Some("9-12.el9".into()));
     }
     let app = app(state);
 

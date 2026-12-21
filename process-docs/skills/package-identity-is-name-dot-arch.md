@@ -62,9 +62,15 @@ one-to-one: `custom-tool.x86` for `noarch` and `custom-tool` for
 `x86.noarch` both spell `custom-tool.x86.noarch`. Where a lookup decides
 that a package is proved, its upload settles a warning or the export
 routes it to a staged RPM, key by the two fields: refine's
-`settled_uploads` set and core's `VerifiedUploads` map both do. The
-joined string stays fine for display and for matching scan-written
-lists such as `leaf_packages`.
+`settled_uploads` set and core's `VerifiedUploads` map both do. So does
+everything that records an upload, since a misrecorded upload is a lost
+one: `UploadMatch` carries `name` and `arch`, `set_uploaded`,
+`prior_cache` and the rescan's ownership maps take the pair, and the web
+upload's supersession and occupancy checks compare it. The upload
+response sends `matched_name` and `matched_arch` beside the display
+string `matched`, and the dialog compares those. The joined string
+stays fine for display and for matching scan-written lists such as
+`leaf_packages`.
 
 ## Evidence
 

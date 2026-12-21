@@ -215,7 +215,8 @@ export function RpmUploadModal({
         )}
         {matchResult?.matched && (
           <HelperText data-testid="upload-match-result">
-            {matchResult.matched === expectedKey ? (
+            {matchResult.matched_name === packageName &&
+            matchResult.matched_arch === packageArch ? (
               <HelperTextItem variant="success" icon={<CheckCircleIcon />}>
                 Matched to {matchResult.matched}
               </HelperTextItem>

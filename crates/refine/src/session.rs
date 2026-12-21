@@ -84,8 +84,9 @@ pub struct RefineSession {
     /// paths and the export's confinement checks compare against this.
     upload_dir_canon: Option<PathBuf>,
     /// For a package whose upload replaced a dnf-cache RPM: the cache state
-    /// the upload displaced, keyed by `name.arch`. Removal restores it.
-    prior_cache: HashMap<String, PriorCache>,
+    /// the upload displaced, keyed by name and arch as separate fields:
+    /// two packages can join to one `name.arch`. Removal restores it.
+    prior_cache: HashMap<(String, String), PriorCache>,
     /// What the upload-directory rescan skipped, in filename order, from
     /// the one pass `ensure_upload_dir` runs when it first prepares the
     /// directory. Kept on the session so every later caller is told the
@@ -164,14 +165,24 @@ pub enum UploadMatchKind {
 /// [`RefineSession::set_uploaded`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct UploadMatch {
-    /// `name.arch` of the matched package.
-    pub canonical: String,
+    /// Name of the matched package.
+    pub name: String,
+    /// Arch of the matched package. Kept apart from `name`, as every
+    /// recording step keys by the two: their join is not one-to-one.
+    pub arch: String,
     pub match_kind: UploadMatchKind,
     /// `[E:]V-R` of the entry on the host, the epoch only when not 0.
     pub host_version: String,
     /// `[E:]V-R` from the upload's RPM header, when it differs from the
     /// host's.
     pub uploaded_version: Option<String>,
+}
+
+impl UploadMatch {
+    /// `name.arch` of the matched package, for display only.
+    pub fn canonical(&self) -> String {
+        canonical_package_id(&self.name, &self.arch)
+    }
 }
 
 /// An upload whose filename names one package the session takes an
@@ -1519,7 +1530,7 @@ impl RefineSession {
         // per-entry warnings after them stay in filename order.
         let (spoken_for, mut warnings) = self.packages_staged_in(canon);
         let mut marked = 0usize;
-        let mut claimed: HashMap<String, String> = HashMap::new();
+        let mut claimed: HashMap<(String, String), String> = HashMap::new();
         for name in names {
             let mut skip = |why: String| {
                 warnings.push(format!("skipped {name} in the upload directory: {why}"))
@@ -1544,7 +1555,7 @@ impl RefineSession {
             // would hand it to whichever package its name parses to, which
             // need not be the one the operator staged it for.
             let owner = match spoken_for.get(&name) {
-                Some(canonical) => canonical.clone(),
+                Some(owner) => owner.clone(),
                 None => {
                     let identity = match read_staged_identity(&canon.join(&name)) {
                         Ok(identity) => identity,
@@ -1561,17 +1572,18 @@ impl RefineSession {
                             continue;
                         }
                     };
-                    let canonical = matched.canonical.clone();
                     self.record_uploaded(
-                        &canonical,
+                        &matched.name,
+                        &matched.arch,
                         staged_dir.join(&name),
                         matched.uploaded_version,
                     );
                     marked += 1;
-                    canonical
+                    (matched.name, matched.arch)
                 }
             };
             if let Some(earlier) = claimed.insert(owner.clone(), name.clone()) {
+                let owner = canonical_package_id(&owner.0, &owner.1);
                 warnings.push(format!(
                     "{earlier} in the upload directory also matches {owner}, \
                      which {name} now holds; it stays staged and unmarked"
@@ -1607,8 +1619,8 @@ impl RefineSession {
     /// `create_new` fails the whole export by path rather than by cause,
     /// which is the lateness the staging-time 409 exists to avoid. So it
     /// is named here instead.
-    fn packages_staged_in(&self, canon: &Path) -> (HashMap<String, String>, Vec<String>) {
-        let mut out: HashMap<String, String> = HashMap::new();
+    fn packages_staged_in(&self, canon: &Path) -> (HashMap<String, (String, String)>, Vec<String>) {
+        let mut out: HashMap<String, (String, String)> = HashMap::new();
         let mut warnings = Vec::new();
         let Some(rpm) = self.original.rpm.as_ref() else {
             return (out, warnings);
@@ -1627,8 +1639,10 @@ impl RefineSession {
             if parent.as_deref() != Some(canon) {
                 continue;
             }
-            let canonical = canonical_package_id(&pkg.name, &pkg.arch);
-            if let Some(first) = out.insert(basename.to_string(), canonical.clone()) {
+            let owner = (pkg.name.clone(), pkg.arch.clone());
+            if let Some(first) = out.insert(basename.to_string(), owner) {
+                let first = canonical_package_id(&first.0, &first.1);
+                let canonical = canonical_package_id(&pkg.name, &pkg.arch);
                 warnings.push(format!(
                     "{basename} in the upload directory is claimed by both {first} \
                      and {canonical}; the export cannot write it for both"
@@ -1701,7 +1715,8 @@ impl RefineSession {
 
         let uploaded_version = uploaded_version_of(pkg, identity);
         Ok(Some(UploadMatch {
-            canonical: canonical_package_id(&pkg.name, &pkg.arch),
+            name: pkg.name.clone(),
+            arch: pkg.arch.clone(),
             match_kind: if uploaded_version.is_some() {
                 UploadMatchKind::VersionDiffers
             } else {
@@ -1722,11 +1737,12 @@ impl RefineSession {
     /// kept in `prior_cache` for removal to restore.
     pub fn set_uploaded(
         &mut self,
-        canonical: &str,
+        name: &str,
+        arch: &str,
         staged_path: PathBuf,
         uploaded_version: Option<String>,
     ) {
-        self.record_uploaded(canonical, staged_path, uploaded_version);
+        self.record_uploaded(name, arch, staged_path, uploaded_version);
         self.invalidate_caches();
     }
 
@@ -1741,19 +1757,20 @@ impl RefineSession {
     /// property of a function short enough to read whole.
     fn record_uploaded(
         &mut self,
-        canonical: &str,
+        name: &str,
+        arch: &str,
         staged_path: PathBuf,
         uploaded_version: Option<String>,
     ) {
         let prior_cache = &mut self.prior_cache;
         if let Some(rpm) = self.original.rpm.as_mut() {
             for pkg in &mut rpm.packages_added {
-                if canonical_package_id(&pkg.name, &pkg.arch) != canonical {
+                if pkg.name != name || pkg.arch != arch {
                     continue;
                 }
                 if pkg.repoless_cached && !pkg.uploaded {
                     prior_cache.insert(
-                        canonical.to_string(),
+                        (name.to_string(), arch.to_string()),
                         PriorCache {
                             repoless_cached: pkg.repoless_cached,
                             cache_path: pkg.cache_path.clone(),
@@ -1770,9 +1787,10 @@ impl RefineSession {
         }
     }
 
-    /// The dnf-cache state an upload for `canonical` displaced, if any.
-    pub fn prior_cache(&self, canonical: &str) -> Option<&PriorCache> {
-        self.prior_cache.get(canonical)
+    /// The dnf-cache state an upload for the package `name` for `arch`
+    /// displaced, if any.
+    pub fn prior_cache(&self, name: &str, arch: &str) -> Option<&PriorCache> {
+        self.prior_cache.get(&(name.to_string(), arch.to_string()))
     }
 
     /// Invalidate cached views after a mutation.
@@ -1907,7 +1925,9 @@ impl RefineSession {
 
         // Taken, not read: the displacement is over, and a second removal
         // must not restore a cache path this one already handed back.
-        let prior = self.prior_cache.remove(&canonical_package_id(name, arch));
+        let prior = self
+            .prior_cache
+            .remove(&(name.to_string(), arch.to_string()));
         if let Some(rpm) = self.original.rpm.as_mut() {
             for pkg in &mut rpm.packages_added {
                 if pkg.name == name && pkg.arch == arch && pkg.uploaded {
@@ -10166,10 +10186,15 @@ mod tests {
             snap.rpm.as_mut().unwrap().packages_added[0].epoch = epoch.into();
             let session = RefineSession::new(snap);
             let got = session.match_uploaded_rpm(filename, &header.identity());
+            let canonical = got
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .map(UploadMatch::canonical);
             let got = match &got {
                 Ok(m) => Ok(m.as_ref().map(|m| {
                     (
-                        m.canonical.as_str(),
+                        canonical.as_deref().unwrap_or_default(),
                         m.match_kind,
                         m.host_version.as_str(),
                         m.uploaded_version.as_deref(),
@@ -10275,8 +10300,13 @@ mod tests {
                 .collect();
             let session = RefineSession::new(snap);
             let got = session.match_uploaded_rpm(filename, &header.identity());
+            let canonical = got
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .map(UploadMatch::canonical);
             let got = match &got {
-                Ok(m) => Ok(m.as_ref().map(|m| m.canonical.as_str())),
+                Ok(m) => Ok(m.as_ref().and(canonical.as_deref())),
                 Err(c) => Err((c.named.as_str(), c.found.as_str())),
             };
             assert_eq!(
@@ -10303,7 +10333,10 @@ mod tests {
             .match_uploaded_rpm("epel-release-latest-9.noarch.rpm", &header)
             .expect("the header agrees with the filename")
             .expect("the permalink filename matches epel-release");
-        assert_eq!(matched.canonical, "epel-release.noarch");
+        assert_eq!(
+            (matched.name.as_str(), matched.arch.as_str()),
+            ("epel-release", "noarch")
+        );
 
         let pkg = only_package(&session);
         assert!(!pkg.repoless_cached);
@@ -10360,13 +10393,14 @@ mod tests {
     fn set_uploaded_records_the_dnf_cache_it_displaced() {
         let mut session = session_with_dnf_cached_epel();
         session.set_uploaded(
-            "epel-release.noarch",
+            "epel-release",
+            "noarch",
             PathBuf::from(FIRST_UPLOAD_PATH),
             Some("9-12.el9".into()),
         );
 
         assert_eq!(
-            session.prior_cache("epel-release.noarch"),
+            session.prior_cache("epel-release", "noarch"),
             Some(&PriorCache {
                 repoless_cached: true,
                 cache_path: Some(DNF_CACHE_PATH.into()),
@@ -10392,12 +10426,13 @@ mod tests {
             "noarch",
         ));
         session.set_uploaded(
-            "epel-release.noarch",
+            "epel-release",
+            "noarch",
             PathBuf::from(FIRST_UPLOAD_PATH),
             Some("9-12.el9".into()),
         );
 
-        assert_eq!(session.prior_cache("epel-release.noarch"), None);
+        assert_eq!(session.prior_cache("epel-release", "noarch"), None);
         let pkg = only_package(&session);
         assert!(pkg.uploaded);
         assert!(pkg.repoless_cached);
@@ -10411,18 +10446,20 @@ mod tests {
         // staged path, or removal would restore a file it had deleted.
         let mut session = session_with_dnf_cached_epel();
         session.set_uploaded(
-            "epel-release.noarch",
+            "epel-release",
+            "noarch",
             PathBuf::from(FIRST_UPLOAD_PATH),
             Some("9-12.el9".into()),
         );
         session.set_uploaded(
-            "epel-release.noarch",
+            "epel-release",
+            "noarch",
             PathBuf::from(SECOND_UPLOAD_PATH),
             Some("9-13.el9".into()),
         );
 
         assert_eq!(
-            session.prior_cache("epel-release.noarch"),
+            session.prior_cache("epel-release", "noarch"),
             Some(&PriorCache {
                 repoless_cached: true,
                 cache_path: Some(DNF_CACHE_PATH.into()),
@@ -10434,12 +10471,69 @@ mod tests {
         assert_eq!(pkg.uploaded_version.as_deref(), Some("9-13.el9"));
     }
 
+    /// Two dnf-cached packages spelled alike, `custom-tool.x86` for
+    /// `noarch` and `custom-tool` for `x86.noarch`: each upload is
+    /// recorded against its own package and keeps that package's
+    /// displaced cache, whichever the snapshot lists first.
+    #[test]
+    fn set_uploaded_keeps_each_cache_with_its_own_package_when_two_are_spelled_alike() {
+        const FIRST_CACHE: &str = "/var/cache/dnf/a/custom-tool-1-1.el9.x86.noarch.rpm";
+        const SECOND_CACHE: &str = "/var/cache/dnf/b/custom-tool.x86-1-1.el9.noarch.rpm";
+        let cached = |name: &str, arch: &str, cache: &str| PackageEntry {
+            name: name.into(),
+            version: "1".into(),
+            release: "1.el9".into(),
+            arch: arch.into(),
+            repoless_cached: true,
+            cache_path: Some(cache.into()),
+            ..Default::default()
+        };
+        let mut snap = snapshot_with_repoless("unused", "1", "1", "noarch");
+        snap.rpm.as_mut().unwrap().packages_added = vec![
+            cached("custom-tool", "x86.noarch", FIRST_CACHE),
+            cached("custom-tool.x86", "noarch", SECOND_CACHE),
+        ];
+        let mut session = RefineSession::new(snap);
+
+        session.set_uploaded(
+            "custom-tool.x86",
+            "noarch",
+            PathBuf::from(FIRST_UPLOAD_PATH),
+            None,
+        );
+        let packages = &session.snapshot().rpm.as_ref().unwrap().packages_added;
+        assert!(!packages[0].uploaded, "{packages:#?}");
+        assert!(packages[1].uploaded, "{packages:#?}");
+        assert_eq!(session.prior_cache("custom-tool", "x86.noarch"), None);
+
+        session.set_uploaded(
+            "custom-tool",
+            "x86.noarch",
+            PathBuf::from(SECOND_UPLOAD_PATH),
+            None,
+        );
+        let cache_of = |name, arch| {
+            session
+                .prior_cache(name, arch)
+                .and_then(|p| p.cache_path.clone())
+        };
+        assert_eq!(
+            cache_of("custom-tool.x86", "noarch").as_deref(),
+            Some(SECOND_CACHE)
+        );
+        assert_eq!(
+            cache_of("custom-tool", "x86.noarch").as_deref(),
+            Some(FIRST_CACHE)
+        );
+    }
+
     #[test]
     fn set_uploaded_bumps_the_generation() {
         let mut session = session_with_dnf_cached_epel();
         let generation_before = session.generation();
         session.set_uploaded(
-            "epel-release.noarch",
+            "epel-release",
+            "noarch",
             PathBuf::from(FIRST_UPLOAD_PATH),
             None,
         );
@@ -10614,7 +10708,8 @@ mod tests {
         let staged = dir.join("epel-release-9-12.el9.noarch.rpm");
         std::fs::write(&staged, b"an rpm").unwrap();
         session.set_uploaded(
-            "epel-release.noarch",
+            "epel-release",
+            "noarch",
             staged.clone(),
             Some("9-12.el9".into()),
         );

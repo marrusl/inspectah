@@ -85,6 +85,8 @@ describe("RpmUploadModal", () => {
     const onUpload = vi.fn().mockResolvedValue({
       uploaded: 1,
       matched: "custom-agent.x86_64",
+      matched_name: "custom-agent",
+      matched_arch: "x86_64",
       status: "matched",
     });
     render(<RpmUploadModal {...defaultProps} onUpload={onUpload} />);
@@ -149,6 +151,8 @@ describe("RpmUploadModal", () => {
     const onUpload = vi.fn().mockResolvedValue({
       uploaded: 1,
       matched: "other-agent.x86_64",
+      matched_name: "other-agent",
+      matched_arch: "x86_64",
       status: "matched",
     });
     render(<RpmUploadModal {...defaultProps} onUpload={onUpload} />);
@@ -158,6 +162,35 @@ describe("RpmUploadModal", () => {
     const result = await screen.findByTestId("upload-match-result");
     expect(result).toHaveTextContent(
       "Matched to other-agent.x86_64, not custom-agent.x86_64",
+    );
+  });
+
+  // Two packages can join to one `name.arch`: `custom-agent.x86` for
+  // `noarch` and `custom-agent` for `x86.noarch`. The display string
+  // cannot tell them apart; the name and arch the server sends can.
+  it("says so when the server matched another package spelled alike", async () => {
+    const user = userEvent.setup();
+    const onUpload = vi.fn().mockResolvedValue({
+      uploaded: 1,
+      matched: "custom-agent.x86.noarch",
+      matched_name: "custom-agent",
+      matched_arch: "x86.noarch",
+      status: "matched",
+    });
+    render(
+      <RpmUploadModal
+        {...defaultProps}
+        packageName="custom-agent.x86"
+        packageArch="noarch"
+        onUpload={onUpload}
+      />,
+    );
+    chooseRpm("custom-agent.x86-1.0-1.el9.noarch.rpm");
+    await screen.findByText(/Ready to upload/);
+    await user.click(screen.getByRole("button", { name: /confirm|upload/i }));
+    const result = await screen.findByTestId("upload-match-result");
+    expect(result).toHaveTextContent(
+      "Matched to custom-agent.x86.noarch, not custom-agent.x86.noarch",
     );
   });
 
@@ -274,6 +307,8 @@ describe("RpmUploadModal", () => {
           finish({
             uploaded: 1,
             matched: "custom-agent.x86_64",
+            matched_name: "custom-agent",
+            matched_arch: "x86_64",
             status: "matched",
             generation: 1,
           }),
@@ -361,6 +396,8 @@ describe("the single-file dialog leaves identity to the server", () => {
     const onUpload = vi.fn().mockResolvedValue({
       uploaded: 1,
       matched: `${name}.${arch}`,
+      matched_name: name,
+      matched_arch: arch,
       status: "matched",
     });
     render(
