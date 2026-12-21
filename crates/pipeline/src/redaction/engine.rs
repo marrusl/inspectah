@@ -10565,37 +10565,52 @@ PORT=8080
         }
     }
 
-    /// A BSDI hash starts with `_`, a prefix crypt(5) gives it, so it is
-    /// found anywhere it stands as a whole token, as a `$id$` hash is:
-    /// after any key, kickstart's `rootpw --iscrypted` included.
+    /// An unprefixed hash, BSDI's included, is read in a credential
+    /// directive: the value of a key named for a password hash, and
+    /// kickstart's `rootpw` and `user` passwords with `--iscrypted`, the
+    /// key or value quoted or not. Only the hash is replaced.
     #[test]
-    fn bsdi_hashes_are_redacted_anywhere_as_a_whole_token() {
-        let cases = [
-            ("/etc/app.conf", format!("stored {BSDI} here\n")),
-            ("/etc/app.conf", format!("{BSDI}\n")),
-            ("/etc/app.conf", format!("password_hash: {BSDI}\n")),
-            (
-                "/etc/app/settings.json",
-                format!("{{\"hash\": \"{BSDI}\"}}\n"),
-            ),
-            (
-                "/root/anaconda-ks.cfg",
-                format!("rootpw --iscrypted {BSDI}\n"),
-            ),
-            ("/etc/app/list", format!("a,{BSDI},b\n")),
-        ];
-        for (path, content) in &cases {
-            assert_hash_redacted(path, content, BSDI);
+    fn credential_directives_lose_unprefixed_hashes() {
+        let mut cases: Vec<(&str, String, &str)> = Vec::new();
+        for hash in [DES, BIGCRYPT, BSDI] {
+            for line in [
+                format!("password_hash: {hash}\n"),
+                format!("password_hash={hash}\n"),
+                format!("  hashed_password = \"{hash}\"\n"),
+                format!("passwd_crypt '{hash}'\n"),
+                format!("PASSWORD_HASH='{hash}'\n"),
+                format!("{{\"user\": {{\"password_hash\": \"{hash}\"}}}}\n"),
+            ] {
+                cases.push(("/etc/app/settings.conf", line, hash));
+            }
+            for line in [
+                format!("rootpw --iscrypted {hash}\n"),
+                format!("rootpw --lock --iscrypted \"{hash}\"\r\n"),
+                format!("rootpw {hash} --iscrypted\n"),
+                format!("user --name=alice --iscrypted --password={hash}\n"),
+                format!("user --name=alice --password {hash} --iscrypted --groups=wheel\n"),
+            ] {
+                cases.push(("/root/anaconda-ks.cfg", line, hash));
+            }
+        }
+        for (path, content, hash) in &cases {
+            assert_hash_redacted(path, content, hash);
         }
     }
 
-    /// An identifier that starts with `_` is not a BSDI hash: one with an
-    /// `_` inside has a character no hash has, and a hash-like run with a
-    /// hash or identifier character on either side is part of a longer
-    /// word.
+    /// An identifier that starts with `_` is not a BSDI hash outside a
+    /// credential context, though a 20-character one whose last character
+    /// ends a DES block spells one (`_loadUserPreferences`, a mangled C++
+    /// name): carried code stays byte for byte as written. One with an `_`
+    /// inside has a character no hash has, and a hash-like run inside a
+    /// longer value is no whole value.
     #[test]
     fn underscore_identifiers_are_not_bsdi_hashes() {
         for content in [
+            "function _loadUserPreferences() {\n",
+            "_ZNSt6vectorIiSaIiEE\n",
+            "callback = _loadUserPreferences\n",
+            "symbols: [_ZNSt6vectorIiSaIiEE, _loadUserPreferences]\n",
             // 20-character identifiers a C header or Python module holds.
             "__init_subclass_hook\n",
             "#define _GNU_SOURCE_FEATURES 1\n",
@@ -10603,10 +10618,9 @@ PORT=8080
             // A hash-like run inside a longer word or path.
             "x = __J9..abcdwjMvxhwJUuk\n",
             "x = name_J9..abcdwjMvxhwJUuk\n",
-            "x = _J9..abcdwjMvxhwJUukA\n",
-            "x = _J9..abcdwjMvxhwJUuk_x\n",
-            "x = _J9..abcdwjMvxhwJUuk.bak\n",
-            "x = /srv/_J9..abcdwjMvxhwJUuk\n",
+            "password_hash: _J9..abcdwjMvxhwJUukA\n",
+            "password_hash: _J9..abcdwjMvxhwJUuk_x\n",
+            "password_hash_rounds = 5000\n",
         ] {
             assert_kept("/etc/app.conf", content);
         }
@@ -10642,6 +10656,60 @@ PORT=8080
                 format!("web:{hash} \t\r\n"),
                 format!("  web:{hash}\n"),
                 format!("\tweb:{hash}\t\n"),
+            ] {
+                cases.push(("/etc/httpd/.htpasswd", line, hash));
+            }
+        }
+        for (path, content, hash) in &cases {
+            assert_hash_redacted(path, content, hash);
+        }
+    }
+
+    /// A machine account's name keeps its `$`, and shadow-utils allows an
+    /// all-digit name before one, so `123$` is an account; gshadow's
+    /// administrator list may name machine accounts, so a `//`-salted
+    /// hash before `host$` is a hash, not a URL. Only the hash is
+    /// replaced, and any lock-marker run is kept.
+    #[test]
+    fn machine_account_rows_lose_their_hash() {
+        let mut cases: Vec<(&str, String, &str)> = Vec::new();
+        for marker in LOCK_MARKER_RUNS {
+            for hash in [DES, BIGCRYPT, BSDI] {
+                cases.push((
+                    "/etc/passwd.bak",
+                    format!("123$:{marker}{hash}:1500:1500::/srv:/bin/sh\n"),
+                    hash,
+                ));
+            }
+            cases.push((
+                "/etc/gshadow",
+                format!("team:{marker}{DES_SLASH_SALT}:host$:\n"),
+                DES_SLASH_SALT,
+            ));
+            cases.push((
+                "/etc/gshadow",
+                format!("team:{marker}{DES_SLASH_SALT}:host$,ops$:alice\n"),
+                DES_SLASH_SALT,
+            ));
+        }
+        for (path, content, hash) in &cases {
+            assert_hash_redacted(path, content, hash);
+        }
+    }
+
+    /// An htpasswd name is the line up to its first `:`, as Apache reads
+    /// it, so it may hold a space; and the space, tab, vertical tab and
+    /// form feed Apache trims before it do not hide the line. Only the
+    /// hash is replaced.
+    #[test]
+    fn htpasswd_names_are_read_as_apache_reads_them() {
+        let mut cases: Vec<(&str, String, &str)> = Vec::new();
+        for hash in [DES, BIGCRYPT, BSDI] {
+            for line in [
+                format!("web ops:{hash}\n"),
+                format!("\x0Bweb:{hash}\n"),
+                format!("\x0Cweb:{hash}\n"),
+                format!("\x0B\x0C web ops:{hash}\x0B\x0C\r\n"),
             ] {
                 cases.push(("/etc/httpd/.htpasswd", line, hash));
             }

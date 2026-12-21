@@ -942,7 +942,7 @@ redaction, or not at all.
 answer on the mock host and checks that the host file's digest is in no
 snapshot or export file.
 
-## A hash with no `$id$` prefix is found by its field or its boundary
+## A hash with no `$id$` prefix is found only in a credential context
 
 `HashFormat` in `redaction/patterns.rs` lists every crypt(5) encoding
 redaction knows, and every hash regex is built from it. Each format's
@@ -950,47 +950,56 @@ redaction knows, and every hash regex is built from it. Each format's
 
 - `Anywhere`: a `$id$` prefix (`$1$`, `$2[abxy]$`, `$3$$`, `$5$`, `$6$`,
   `$y$`, `$gy$`, `$7$`, `$sha1$`), matched anywhere.
-- `WholeToken`: BSDI extended DES, `_` and 19 characters. Identifiers
-  start with `_` too, so it is matched anywhere only with no byte of
-  `[./0-9A-Za-z_]` on either side (`WHOLE_TOKEN_HASH`): after any key,
-  kickstart's `rootpw --iscrypted` included. An `_` inside an identifier
-  (`__init_subclass_hook`, `_GNU_SOURCE_FEATURES`) is no hash character,
-  and a run inside a longer word or path is not a token. A standalone
-  20-character `_` identifier of letters and digits whose last character
-  ends a DES block (`_loadUserPreferences`, a mangled `_ZNSt6vector...`)
-  does read as a hash and is replaced.
-- `PasswordField`: traditional DES and bigcrypt have no prefix at all, so
-  a free-floating matcher would redact innocent words. They are matched
-  only where a password field is:
+- `CredentialContext`: traditional DES and bigcrypt have no prefix at
+  all, and BSDI extended DES's `_` is one identifiers start with too: a
+  standalone 20-character identifier whose last character ends a DES
+  block (`_loadUserPreferences`, a mangled `_ZNSt6vectorIiSaIiEE`) spells
+  a BSDI hash, and its 4/4/11 structure and count range tell it from
+  neither. A free-floating matcher would corrupt carried code, so all
+  three are matched only where a credential is:
   - the second field of an account-file line with a third,
     `name:HASH:...`, in any file the patterns scan (`ACCOUNT_FIELD_HASH`).
-    The name follows `AccountName`'s rules (a leading `.` is fine, a
-    leading `-`, `.`, `..` and an all-digit name are not) with a machine
-    account's trailing `$`. A password field starting `//` is a URL's
-    authority after `scheme:` unless the line goes on as an account row,
-    a third field of `[A-Za-z0-9._,-]` and a fourth after it
-    (`is_account_row_match`): `https://example.org:8443/` is kept,
-    `alice://Xy7GAadnWe.:19000:...` is a hash whose salt is `//`;
+    The name follows shadow-utils' rules (`is_account_file_name`):
+    `AccountName`'s (a leading `.` is fine, a leading `-`, `.`, `..` and
+    an all-digit name are not), or with a machine account's trailing `$`
+    any name not starting `-`, so `123$` is an account. A password field
+    starting `//` is a URL's authority after `scheme:` unless the line
+    goes on as an account row, a third field of `[A-Za-z0-9._,$-]` and a
+    fourth after it (`is_account_row_match`): `https://example.org:8443/`
+    is kept, `alice://Xy7GAadnWe.:19000:...` and gshadow's
+    `team://Xy7GAadnWe.:host$:` are hashes whose salt is `//`;
   - the second and last field of the line in a file whose name contains
     `passwd` (`.htpasswd`, squid's `passwd`), htpasswd's `name:HASH`
-    (`LAST_FIELD_HASH`). The name is anything without `:` or whitespace
-    that does not start a `#` comment, as Apache takes one, with the
-    whitespace Apache trims around the line allowed and kept. Elsewhere
-    `key:word` is too common. There a URL alone on a line,
-    `https://example.org`, reads as `web://HASH` does and is replaced;
+    (`LAST_FIELD_HASH`). The name is the line up to its first `:`, spaces
+    inside it included (`web ops`), not starting a `#` comment, as Apache
+    reads one, and the space, tab, vertical tab, form feed and carriage
+    return Apache trims around the line are allowed and kept; no part of
+    the match crosses a line break. Elsewhere `key:word` is too common.
+    There a URL alone on a line, `https://example.org`, reads as
+    `web://HASH` does and is replaced;
   - the value of a credential key (`password=`, `"password":`), which the
-    generic credential patterns already mask whole.
+    generic credential patterns already mask whole;
+  - the whole value of a key whose name holds `password` or `passwd` and
+    `hash` or `crypt`, in any order and case (`password_hash`,
+    `hashed_password`, `passwd_crypt`), after `=`, `:` or whitespace,
+    key and value quoted or not (`HASH_KEY_VALUE`). Only the key is
+    case-insensitive: the hash's last-character class must not be;
+  - kickstart's crypted passwords, on a line with `--iscrypted`
+    (`has_iscrypted_flag`): `rootpw`'s password argument wherever it
+    stands among the options (`KICKSTART_ROOTPW_HASH`), and `user`'s
+    `--password=HASH` or `--password HASH` (`KICKSTART_USER_HASH`).
 
-An unprefixed hash must be exactly a hash: crypt's alphabet, DES's length
-(13, or 13 plus 11 per bigcrypt block, or BSDI's 20), and each
-11-character block ending in one of the 16 characters
-`.26AEIMQUYcgkosw`, because the last character carries only 4 bits. That
-last rule keeps most 13-letter words out (`role:administrator:rw`), and
-the trailing `:` keeps out `key:value` lines; SELinux contexts,
-`/etc/subuid`, `/etc/inittab` and `/etc/passwd`'s `x` never fit. Not
-covered: a DES or bigcrypt hash after any other key (`password_hash:`,
-`rootpw --iscrypted`), or in any other field (`/etc/security/opasswd`'s
-list, smbpasswd's hash fields).
+Only the hash span is replaced in each. An unprefixed hash must be
+exactly a hash: crypt's alphabet, DES's length (13, or 13 plus 11 per
+bigcrypt block, or BSDI's 20), and each 11-character block ending in one
+of the 16 characters `.26AEIMQUYcgkosw`, because the last character
+carries only 4 bits. That last rule keeps most 13-letter words out
+(`role:administrator:rw`), and the trailing `:` keeps out `key:value`
+lines; SELinux contexts, `/etc/subuid`, `/etc/inittab` and
+`/etc/passwd`'s `x` never fit. Not covered: an unprefixed hash after any
+other key (`hash:`, `secret_digest:`) or standing alone in free text,
+the cost of not corrupting identifiers, or in any other field
+(`/etc/security/opasswd`'s list, smbpasswd's hash fields).
 
 A password field can start with a lock-marker run: `!` locks it, `*`
 disables it, and `usermod -L` adds a `!` before whatever is there, so

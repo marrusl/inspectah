@@ -177,8 +177,8 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
         // Password hashes with a `$id$` prefix ([`Detection::Anywhere`])
         // anywhere in content. Shadow files are handled separately by
         // scan_shadow, but hashes appear in htpasswd, kickstart, ansible,
-        // and other configs. BSDI's and the unprefixed hashes are found by
-        // the three hash patterns appended at the end.
+        // and other configs. The unprefixed hashes, BSDI's included, are
+        // found by the hash patterns appended at the end.
         SecretPattern {
             regex: Regex::new(&PREFIXED_HASH).unwrap(),
             finding_kind: FindingKind::PasswordHash,
@@ -505,10 +505,11 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             confidence: Confidence::High,
             remediation: "Revoke the GitHub token and supply a new one on the deployed host from a secrets manager",
         },
-        // An unprefixed password hash (DES, bigcrypt) in the second field
-        // of an account-file line, `name:HASH:...`, after a lock-marker run
-        // or not ([`ACCOUNT_FIELD_HASH`]). These hashes are ordinary-looking
-        // words, so only that field marks one. Appended, so it changes no
+        // An unprefixed password hash (DES, bigcrypt, BSDI) in the second
+        // field of an account-file line, `name:HASH:...`, after a
+        // lock-marker run or not ([`ACCOUNT_FIELD_HASH`]). These hashes
+        // are ordinary-looking words and identifiers, so only a credential
+        // context ([`Detection::CredentialContext`]) marks one. Appended, so it changes no
         // other pattern's index or its tie order.
         SecretPattern {
             regex: Regex::new(&ACCOUNT_FIELD_HASH).unwrap(),
@@ -537,26 +538,45 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             paths: Some(is_password_file),
             remediation: "Remove password hash or use a secrets manager",
         },
-        // A BSDI hash anywhere it is a whole token ([`Detection::WholeToken`]).
-        // The boundary before it is matched, as the GitHub token's is; the
-        // one after is checked by `accept`, so two hashes one byte apart
-        // are each found.
+        // An unprefixed hash as the value of a key named for a password
+        // hash ([`HASH_KEY_VALUE`]): `password_hash`, `hashed_password`.
         SecretPattern {
-            regex: Regex::new(&WHOLE_TOKEN_HASH).unwrap(),
+            regex: Regex::new(&HASH_KEY_VALUE).unwrap(),
             finding_kind: FindingKind::PasswordHash,
             filter_nss_pam_tokens: false,
             spares_repo_id_headers: false,
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: Some(|content, caps| {
-                caps.name(SECRET_GROUP).is_some_and(|hash| {
-                    !content
-                        .as_bytes()
-                        .get(hash.end())
-                        .is_some_and(|&b| is_hash_token_byte(b))
-                })
-            }),
+            accept: None,
+            paths: None,
+            remediation: "Remove password hash or use a secrets manager",
+        },
+        // An unprefixed hash as kickstart's `rootpw --iscrypted` password
+        // ([`KICKSTART_ROOTPW_HASH`]).
+        SecretPattern {
+            regex: Regex::new(&KICKSTART_ROOTPW_HASH).unwrap(),
+            finding_kind: FindingKind::PasswordHash,
+            filter_nss_pam_tokens: false,
+            spares_repo_id_headers: false,
+            reach: Reach::DataLines,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Confidence::High,
+            accept: Some(has_iscrypted_flag),
+            paths: None,
+            remediation: "Remove password hash or use a secrets manager",
+        },
+        // An unprefixed hash as kickstart's `user --iscrypted --password`
+        // value ([`KICKSTART_USER_HASH`]).
+        SecretPattern {
+            regex: Regex::new(&KICKSTART_USER_HASH).unwrap(),
+            finding_kind: FindingKind::PasswordHash,
+            filter_nss_pam_tokens: false,
+            spares_repo_id_headers: false,
+            reach: Reach::DataLines,
+            detection_method: DetectionMethod::Pattern,
+            confidence: Confidence::High,
+            accept: Some(has_iscrypted_flag),
             paths: None,
             remediation: "Remove password hash or use a secrets manager",
         },
@@ -628,14 +648,14 @@ pub(crate) enum Detection {
     /// A `$id$` prefix, which no ordinary word starts with: matched
     /// anywhere.
     Anywhere,
-    /// BSDI's `_` prefix, which identifiers start with too: matched
-    /// anywhere it is a whole token, with no character of crypt's
-    /// alphabet or an identifier's (`[./0-9A-Za-z_]`) on either side.
-    WholeToken,
-    /// No prefix, a run of crypt's alphabet an ordinary word can spell:
-    /// matched only in a password field ([`ACCOUNT_FIELD_HASH`],
-    /// [`LAST_FIELD_HASH`]).
-    PasswordField,
+    /// No prefix, or BSDI's `_`, which identifiers start with too: a run
+    /// an ordinary word or identifier can spell (`_loadUserPreferences`),
+    /// matched only where a credential is: a password field
+    /// ([`ACCOUNT_FIELD_HASH`], [`LAST_FIELD_HASH`]), a key named for a
+    /// password hash ([`HASH_KEY_VALUE`]) and kickstart's crypted password
+    /// ([`KICKSTART_ROOTPW_HASH`], [`KICKSTART_USER_HASH`]). A credential
+    /// key's value is masked whole by the credential patterns.
+    CredentialContext,
 }
 
 impl HashFormat {
@@ -676,8 +696,9 @@ impl HashFormat {
     /// Where the format is found in free text.
     pub(crate) fn detection(self) -> Detection {
         match self {
-            HashFormat::Des | HashFormat::BigCrypt => Detection::PasswordField,
-            HashFormat::BsdiDes => Detection::WholeToken,
+            HashFormat::Des | HashFormat::BigCrypt | HashFormat::BsdiDes => {
+                Detection::CredentialContext
+            }
             HashFormat::Md5Crypt
             | HashFormat::Bcrypt
             | HashFormat::NtHash
@@ -705,22 +726,62 @@ fn hash_alternation(detections: &[Detection]) -> String {
 /// Every `$id$` hash format, matched anywhere.
 static PREFIXED_HASH: LazyLock<String> = LazyLock::new(|| hash_alternation(&[Detection::Anywhere]));
 
-/// Returns true if `b` can continue a BSDI hash-like run: a character of
-/// crypt's alphabet or an identifier's, so the run is part of a longer
-/// word, path or name and not a hash.
-fn is_hash_token_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'/' | b'_')
+/// The bytes a key name in [`HASH_KEY_VALUE`] is made of.
+macro_rules! key_name_byte {
+    () => {
+        r"[A-Za-z0-9_.\-]"
+    };
 }
 
-/// A BSDI hash as a whole token: the byte before it, if any, is no
-/// [`is_hash_token_byte`]; the byte after is checked by the pattern's
-/// `accept`.
-static WHOLE_TOKEN_HASH: LazyLock<String> = LazyLock::new(|| {
+/// An unprefixed hash as the value of a key whose name holds `password`
+/// or `passwd` and `hash` or `crypt`, in either order and any case
+/// (`password_hash`, `hashed_password`, `PasswdCrypt`), after `=`, `:` or
+/// whitespace, the key and the value each quoted or not. The hash must be
+/// the whole value: the byte after it is none of crypt's alphabet or an
+/// identifier's, so `password_hash: _loadUserPreferencesX` is no hash.
+/// Only the key spells a credential here; the hash's own classes stay
+/// case-sensitive, as its last character's must.
+static HASH_KEY_VALUE: LazyLock<String> = LazyLock::new(|| {
+    let byte = key_name_byte!();
+    let pass = "(?i:password|passwd)";
+    let hash = "(?i:hash|crypt)";
     format!(
-        "(?:^|[^./0-9A-Za-z_])(?P<{SECRET_GROUP}>{})",
-        hash_alternation(&[Detection::WholeToken])
+        r#"(?m)(?:^|[^A-Za-z0-9_.\-])["']?{byte}*(?:{pass}{byte}*{hash}|{hash}{byte}*{pass}){byte}*["']?(?:[ \t]*[=:][ \t]*|[ \t]+)["']?(?P<{SECRET_GROUP}>{})(?:[^./0-9A-Za-z_]|$)"#,
+        hash_alternation(&[Detection::CredentialContext])
     )
 });
+
+/// kickstart's `rootpw` line with a whitespace-separated argument, quoted
+/// or not, that is an unprefixed hash: the password, wherever it stands
+/// among the options. Read only with `--iscrypted` on the line
+/// ([`has_iscrypted_flag`]); otherwise the password is plain text.
+static KICKSTART_ROOTPW_HASH: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r#"(?m)^[ \t]*rootpw[ \t](?:[^\r\n]*[ \t])?["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r]|$)"#,
+        hash_alternation(&[Detection::CredentialContext])
+    )
+});
+
+/// kickstart's `user` line whose `--password=` or `--password` argument
+/// is an unprefixed hash, quoted or not. Read only with `--iscrypted` on
+/// the line ([`has_iscrypted_flag`]).
+static KICKSTART_USER_HASH: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r#"(?m)^[ \t]*user[ \t][^\r\n]*?--password(?:=|[ \t]+)["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r]|$)"#,
+        hash_alternation(&[Detection::CredentialContext])
+    )
+});
+
+/// Whether the line a kickstart match starts on has the `--iscrypted`
+/// option, so its password is a hash.
+fn has_iscrypted_flag(content: &str, caps: &Captures<'_>) -> bool {
+    let Some(whole) = caps.get(0) else {
+        return false;
+    };
+    let line = &content[whole.start()..];
+    let line = line.split('\n').next().unwrap_or(line);
+    line.split_whitespace().any(|arg| arg == "--iscrypted")
+}
 
 /// A lock-marker run: `!` locks a password field and `*` disables it, and
 /// `usermod -L` adds a `!` before whatever is there, so any run of them
@@ -734,33 +795,45 @@ const NAME_GROUP: &str = "name";
 /// has a third: `/etc/shadow-`, `/etc/gshadow`, a pre-shadow `/etc/passwd`.
 /// The name takes the bytes an account name may have, and a machine
 /// account's trailing `$`; [`is_account_row_match`] holds it to
-/// [`AccountName`]'s rules and keeps URLs out.
+/// [`is_account_file_name`] and keeps URLs out.
 static ACCOUNT_FIELD_HASH: LazyLock<String> = LazyLock::new(|| {
     format!(
-        r"(?m)^(?P<{NAME_GROUP}>[A-Za-z0-9._-]+)\$?:{LOCK_MARKER_RUN}(?P<{SECRET_GROUP}>{}):",
-        hash_alternation(&[Detection::PasswordField])
+        r"(?m)^(?P<{NAME_GROUP}>[A-Za-z0-9._-]+\$?):{LOCK_MARKER_RUN}(?P<{SECRET_GROUP}>{}):",
+        hash_alternation(&[Detection::CredentialContext])
     )
 });
 
+/// Whether `name` is one an account file can hold, under shadow-utils'
+/// rules (`chkname.c`): [`AccountName`]'s, or, with a machine account's
+/// trailing `$`, any name of its bytes not starting `-`. The `$` is no
+/// digit, so `123$` is not all digits, and `.$` is not `.`.
+fn is_account_file_name(name: &str) -> bool {
+    match name.strip_suffix('$') {
+        Some(base) => !base.is_empty() && !base.starts_with('-'),
+        None => AccountName::parse(name).is_ok(),
+    }
+}
+
 /// The bytes the third field of an account row can hold when its password
-/// field starts `//`: shadow's and passwd's numbers, gshadow's names.
+/// field starts `//`: shadow's and passwd's numbers, gshadow's names, a
+/// machine account's trailing `$` included.
 fn is_account_field_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b',')
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b',' | b'$')
 }
 
 /// Whether an [`ACCOUNT_FIELD_HASH`] match is an account row: its name is
-/// one [`AccountName`] accepts, and a password field starting `//`, as a
-/// URL's authority does after `scheme:`, goes on as an account row does,
-/// with a third field of digits or names and a fourth after it. So
-/// `https://example.org:8443/` is a URL, while `alice://Xy7GAadnWe.:19000:`
-/// is a hash whose salt is `//`.
+/// one [`is_account_file_name`] accepts, and a password field starting
+/// `//`, as a URL's authority does after `scheme:`, goes on as an account
+/// row does, with a third field of digits or names and a fourth after it.
+/// So `https://example.org:8443/` is a URL, while
+/// `alice://Xy7GAadnWe.:19000:` is a hash whose salt is `//`.
 fn is_account_row_match(content: &str, caps: &Captures<'_>) -> bool {
     let (Some(name), Some(hash), Some(whole)) =
         (caps.name(NAME_GROUP), caps.name(SECRET_GROUP), caps.get(0))
     else {
         return false;
     };
-    if AccountName::parse(name.as_str()).is_err() {
+    if !is_account_file_name(name.as_str()) {
         return false;
     }
     if !hash.as_str().starts_with("//") {
@@ -772,15 +845,21 @@ fn is_account_row_match(content: &str, caps: &Captures<'_>) -> bool {
         .is_some_and(|(third, _)| third.bytes().all(is_account_field_byte))
 }
 
+/// The whitespace Apache trims from both ends of an htpasswd line
+/// (`apr_isspace` in `ap_cfg_getline`), but the line break: space, tab,
+/// vertical tab, form feed and carriage return.
+const HTPASSWD_TRIMMED: &str = r"[ \t\x0B\x0C\r]";
+
 /// An unprefixed hash as the second and last field of its line, read only
-/// in a password file ([`is_password_file`]). The name is any run of bytes
-/// without `:` or whitespace, as Apache's htpasswd takes one, not starting
-/// a `#` comment; the space and tab before it and the whitespace after the
-/// hash, which Apache trims from the line, are allowed and kept.
+/// in a password file ([`is_password_file`]). The name is what Apache's
+/// htpasswd reader takes, the line up to its first `:` once the
+/// whitespace around the line is trimmed ([`HTPASSWD_TRIMMED`]), spaces
+/// inside it included, not starting a `#` comment. The trimmed whitespace
+/// is allowed and kept, and no part of the match crosses a line break.
 static LAST_FIELD_HASH: LazyLock<String> = LazyLock::new(|| {
     format!(
-        r"(?m)^[ \t]*[^:\s#][^:\s]*:{LOCK_MARKER_RUN}(?P<{SECRET_GROUP}>{})[ \t\r\x0B\x0C]*$",
-        hash_alternation(&[Detection::PasswordField])
+        r"(?m)^{HTPASSWD_TRIMMED}*[^:\s#][^:\r\n]*:{LOCK_MARKER_RUN}(?P<{SECRET_GROUP}>{}){HTPASSWD_TRIMMED}*$",
+        hash_alternation(&[Detection::CredentialContext])
     )
 });
 
@@ -789,7 +868,7 @@ static LAST_FIELD_HASH: LazyLock<String> = LazyLock::new(|| {
 static WHOLE_FIELD_UNPREFIXED_HASH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         "^{}$",
-        hash_alternation(&[Detection::WholeToken, Detection::PasswordField])
+        hash_alternation(&[Detection::CredentialContext])
     ))
     .expect("unprefixed hash regex")
 });
