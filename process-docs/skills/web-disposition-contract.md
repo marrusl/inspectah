@@ -181,8 +181,15 @@ nothing (decision 33's test compares what ships).
 
 **When it is read again.** The set is recomputed on every
 `recompute_view`, and `revalidate_uploads` reads the disk again and
-recomputes the view when it changed: every op runs it first, and
-`GET /api/view` and the export call it. `resume_from` rescans an
+recomputes the view when it changed: `GET /api/view` and the export
+call it. An op reads the set first too, but recomputes the view for a
+change only once: its own recompute covers it when the op is recorded,
+and `apply_with_outcome` recomputes when it is refused or changes
+nothing. The checks in between read the projection, which reads the set
+itself; the repo no-op check reads the view (`repo_state`), so a repo op
+gets the recompute first. Recomputing for the change and again for the
+op parsed every repo file twice over
+(`an_op_after_a_settlement_change_parses_repo_files_no_more_than_one_without`). `resume_from` rescans an
 existing upload directory (`ensure_upload_dir`) before building the
 view, so a settled include survives a restart while its file does. A
 refused upload never sets `uploaded`, so the warning stays. A repo cascade and a group switch never

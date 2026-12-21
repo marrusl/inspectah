@@ -4795,6 +4795,43 @@ async fn an_upload_is_recorded_against_its_own_package_when_one_spelled_alike_co
     assert_eq!(body["matched_arch"], "noarch", "{body}");
 }
 
+/// An op that finds the staged file gone and then changes nothing, or is
+/// refused, still moves the view on: the deletion is a change of its own,
+/// and a client holding the older generation must see it.
+#[tokio::test]
+async fn an_op_that_records_nothing_after_a_settlement_change_still_moves_the_view_on() {
+    let refused = include_op("custom-tool", false);
+    let noop = ack_set_include(
+        serde_json::json!({"kind": "Package", "key": {"name": "custom-tool", "arch": "x86_64"}}),
+        false,
+        false,
+    );
+    for (context, op, want) in [
+        ("refused", refused, StatusCode::UNPROCESSABLE_ENTITY),
+        ("no-op", noop, StatusCode::OK),
+    ] {
+        let (state, tmp) = upload_state_for(vec![unknown_provenance_package("custom-tool")]);
+        let app = app(state.clone());
+        upload_tool(&app).await;
+        let before = state.session.lock().unwrap().generation();
+        std::fs::remove_file(tmp.path().join(UPLOAD_SUBDIR).join(TOOL_RPM)).unwrap();
+
+        let (status, body) = post_json(&app, "/api/op", op).await;
+        assert_eq!(status, want, "{context}: {body}");
+        // Read under the lock, not through `/api/view`, which reads the
+        // upload directory again itself.
+        let session = state.session.lock().unwrap();
+        assert!(session.generation() > before, "{context}");
+        assert!(
+            !session.upload_settles(&inspectah_refine::types::ItemId::Package {
+                name: "custom-tool".into(),
+                arch: "x86_64".into(),
+            }),
+            "{context}"
+        );
+    }
+}
+
 /// An include the upload settled holds only while the upload does:
 /// removing the upload drops it, and so does redoing it after the
 /// upload is gone. Neither leaves `custom-tool` included at `warn`
@@ -7942,6 +7979,90 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
         parses <= REPO_PARSES_PER_OP_BUDGET,
         "one operation parsed repo files {parses} times, over the budget of \
          {REPO_PARSES_PER_OP_BUDGET}"
+    );
+}
+
+/// An operation that follows a settlement change parses repo files no
+/// more often than the same operation with nothing changed. The op finds
+/// the staged upload deleted outside the API, and the view it recomputes
+/// for itself is the one recompute that change gets: recomputing once for
+/// the change and again for the op parsed every repo file twice over.
+#[tokio::test(flavor = "current_thread")]
+async fn an_op_after_a_settlement_change_parses_repo_files_no_more_than_one_without() {
+    use inspectah_core::types::repo::{RepoAttribution, RepoId, parse_count};
+    use inspectah_refine::types::ItemId;
+
+    let package = |name: &str, repo: &str| PackageEntry {
+        name: name.into(),
+        version: "1".into(),
+        release: "1.el9".into(),
+        arch: "x86_64".into(),
+        state: PackageState::Added,
+        source_repo: repo.into(),
+        repo_attribution: RepoAttribution::Exact {
+            id: RepoId::new(repo),
+        },
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let tool = ItemId::Package {
+        name: "custom-tool".into(),
+        arch: "x86_64".into(),
+    };
+    // Parses made by one op after `custom-tool`'s upload, with the staged
+    // file deleted first when `delete` holds, and whether the upload still
+    // settled the warning once the op returned.
+    let measure = async |delete: bool| {
+        let mut snap = InspectionSnapshot::new();
+        snap.rpm = Some(RpmSection {
+            packages_added: vec![
+                package("from-rh", "rh-1"),
+                package("from-rh-disabled", "rh-2"),
+                package("from-custom", "custom-3"),
+                package("from-gone", "gone"),
+                unknown_provenance_package("custom-tool"),
+            ],
+            repo_files: vec![
+                budget_repo_file("redhat.repo", "rh", LARGE_REPO_SECTIONS, true),
+                budget_repo_file("custom.repo", "custom", STAGED_REPO_SECTIONS, false),
+            ],
+            ..Default::default()
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let mut session = RefineSession::new(scanned(snap));
+        session.set_upload_dir(tmp.path().join(UPLOAD_SUBDIR));
+        let state = Arc::new(AppState {
+            session: Arc::new(Mutex::new(session)),
+        });
+        let app = app(state.clone());
+        upload_tool(&app).await;
+        assert!(state.session.lock().unwrap().upload_settles(&tool));
+        if delete {
+            std::fs::remove_file(tmp.path().join(UPLOAD_SUBDIR).join(TOOL_RPM)).unwrap();
+        }
+
+        // A current-thread runtime runs the handler on this thread, so the
+        // thread-local counter sees every parse it makes.
+        parse_count::reset();
+        set_package_include(&app, "from-rh", "x86_64", false).await;
+        let parses = parse_count::get();
+        // Read under the lock, not through `/api/view`, which reads the
+        // upload directory again itself.
+        let settles = state.session.lock().unwrap().upload_settles(&tool);
+        (parses, settles)
+    };
+
+    let (unchanged, settles) = measure(false).await;
+    assert!(settles, "the upload must still settle with nothing deleted");
+    let (changed, settles) = measure(true).await;
+    assert!(
+        !settles,
+        "the op must notice the deletion, or this measures nothing"
+    );
+    assert!(
+        changed <= unchanged,
+        "an op after a settlement change parsed repo files {changed} times, \
+         the same op with nothing changed {unchanged}"
     );
 }
 

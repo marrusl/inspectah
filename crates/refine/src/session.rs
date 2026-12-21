@@ -2016,9 +2016,43 @@ impl RefineSession {
     /// outcome lists the `warn` rows a repo cascade or a group switch left
     /// unchanged.
     pub fn apply_with_outcome(&mut self, op: RefinementOp) -> Result<OpOutcome, RefineError> {
-        // The checks below read the settlement, so read it from disk now.
-        self.revalidate_uploads();
+        // The checks read the settlement, so read it from disk now. When
+        // it changed, the view is recomputed once, not twice: by the op's
+        // own recompute when the op is recorded, or below when it is
+        // refused or changes nothing. Until then the checks read the
+        // projection, which reads `settled_uploads` itself. The one check
+        // that reads the view is the repo no-op check (`repo_state`), so a
+        // repo op gets the view recomputed first.
+        let settled = settled_uploads(&self.original, self.upload_dir_canon.as_deref());
+        let mut view_stale = settled != self.settled_uploads;
+        self.settled_uploads = settled;
+        if view_stale
+            && matches!(
+                op,
+                RefinementOp::SetInclude {
+                    item_id: ItemId::Repo { .. },
+                    ..
+                }
+            )
+        {
+            self.invalidate_caches();
+            view_stale = false;
+        }
+        match self.apply_checked(op) {
+            Ok(Some(outcome)) => Ok(outcome),
+            other => {
+                if view_stale {
+                    self.invalidate_caches();
+                }
+                other.map(Option::unwrap_or_default)
+            }
+        }
+    }
 
+    /// The body of [`Self::apply_with_outcome`], after the settlement is
+    /// read: `Some` when the op was recorded and the view recomputed,
+    /// `None` when it changes nothing.
+    fn apply_checked(&mut self, op: RefinementOp) -> Result<Option<OpOutcome>, RefineError> {
         // A locked row offers no decision: every op on one is refused and
         // nothing is recorded (spec § 9.1). A locked row exists, so this
         // runs before the target checks, which may refuse a variant op
@@ -2079,7 +2113,7 @@ impl RefineSession {
 
         // Check idempotency
         if self.is_op_noop(&op) {
-            return Ok(OpOutcome::default());
+            return Ok(None);
         }
 
         // A cascade that includes lists the `warn` rows it left, read
@@ -2104,7 +2138,7 @@ impl RefineSession {
         self.cached_decisions = None;
         self.recompute_view();
         self.try_autosave();
-        Ok(OpOutcome { left_unchanged })
+        Ok(Some(OpOutcome { left_unchanged }))
     }
 
     /// Apply a view-plane directive (e.g., ungroup a package group).
