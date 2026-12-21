@@ -17,7 +17,7 @@ import {
   ownedStateWord,
   repoCountText,
   repoNoControlText,
-  repoNameOrUnknown,
+  repoDisplayName,
   repoOwnedExplanation,
   repoSwitchChecked,
   type RepoFailure,
@@ -67,7 +67,7 @@ const tierColors: Record<string, string> = {
   official_optional: "var(--pf-t--global--color--status--success--default)",
   // Set per theme in App.css: no PatternFly warning text token reaches
   // 4.5:1 on the light background.
-  third_party: "var(--inspectah-repo-third-party--Color)",
+  third_party: "var(--inspectah-warning-text--Color)",
 };
 
 const NO_FAILURES: ReadonlyMap<string, RepoFailure> = new Map();
@@ -109,9 +109,7 @@ function logUnsupportedState(state: string): void {
 }
 
 function displayName(repo: RepoGroupInfo): string {
-  return repo.section_id === "@commandline"
-    ? "Local / Manual installs"
-    : repoNameOrUnknown(repo.section_id);
+  return repoDisplayName(repo.section_id);
 }
 
 /**
@@ -135,7 +133,7 @@ function OwnsLine({
     <ul
       className="inspectah-repo-bar__owns"
       role="list"
-      aria-label={`Files and keys of repo ${repo.section_id}`}
+      aria-label={`Files and keys of repo ${displayName(repo)}`}
     >
       {repo.owns.map((destination, i) => {
         const entry = owned?.get(destination);
@@ -402,8 +400,8 @@ export function RepoBar({
                     // switch says it leaves the packages alone.
                     aria-label={
                       carriageOnly
-                        ? `${repo.section_id}: ${countText}; ${CARRIAGE_ONLY_NOTE}, packages unchanged`
-                        : `${repo.section_id}: ${countText}`
+                        ? `${displayName(repo)}: ${countText}; ${CARRIAGE_ONLY_NOTE}, packages unchanged`
+                        : `${displayName(repo)}: ${countText}`
                     }
                     isChecked={isChecked}
                     isDisabled={pendingKeys?.has(repo.section_id)}
@@ -425,7 +423,7 @@ export function RepoBar({
                     actionClose={
                       onDismissFailure ? (
                         <AlertActionCloseButton
-                          aria-label={`Dismiss the message for repo ${repo.section_id}`}
+                          aria-label={`Dismiss the message for repo ${displayName(repo)}`}
                           onClose={() => onDismissFailure(repo.section_id)}
                         />
                       ) : undefined

@@ -485,17 +485,18 @@ body,
   color: var(--pf-t--global--text--color--subtle);
 }
 
-/* A third-party repo's name. PatternFly's warning text token is yellow 40
-   in the light theme, 1.97:1 on the repo bar's grey; its high-contrast
-   theme's warning text step, yellow 70, holds 7:1 there and still reads as
-   the warning colour. The dark theme keeps its own warning text token,
-   which is light on the dark background. */
+/* Warning-coloured text: a third-party repo's name and a package group's
+   locked counts. PatternFly's warning text token is yellow 40 in the light
+   theme, 1.97:1 on the repo bar's grey and 1.51:1 on white; its
+   high-contrast theme's warning text step, yellow 70, holds 7:1 there and
+   still reads as the warning colour. The dark theme keeps its own warning
+   text token, which is light on the dark background. */
 :root {
-  --inspectah-repo-third-party--Color: var(--pf-t--global--color--status--warning--500);
+  --inspectah-warning-text--Color: var(--pf-t--global--color--status--warning--500);
 }
 
 :root.pf-v6-theme-dark {
-  --inspectah-repo-third-party--Color: var(--pf-t--global--text--color--status--warning--default);
+  --inspectah-warning-text--Color: var(--pf-t--global--text--color--status--warning--default);
 }
 
 .inspectah-repo-bar__name {
@@ -1244,7 +1245,7 @@ body,
 
 .inspectah-group-row__locked-count {
   font-size: var(--pf-t--global--font--size--body--sm);
-  color: var(--pf-t--global--color--status--warning--default);
+  color: var(--inspectah-warning-text--Color);
   flex-shrink: 0;
 }
 
@@ -1281,7 +1282,7 @@ body,
   align-items: center;
   gap: 4px;
   font-size: var(--pf-t--global--font--size--body--sm);
-  color: var(--pf-t--global--color--status--warning--default);
+  color: var(--inspectah-warning-text--Color);
   flex-shrink: 0;
 }
 
@@ -1314,8 +1315,13 @@ body,
   text-decoration: underline;
 }
 
+/* A degraded group is dimmed by colour, not opacity: at 0.55 opacity its
+   name fell to 4.05:1 and its count to 2.71:1, below the 4.5:1 text needs
+   (WCAG 1.4.3). The subtle text token holds it in both themes, and the
+   locked counts keep their own colour at full strength. */
 .inspectah-group-row--degraded {
-  opacity: 0.55;
+  color: var(--pf-t--global--text--color--subtle);
+  border-left-color: var(--pf-t--global--border--color--default);
 }
 
 .inspectah-group-row__subtitle {

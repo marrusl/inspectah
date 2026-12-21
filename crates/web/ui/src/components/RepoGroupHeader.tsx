@@ -7,7 +7,7 @@ import {
   carriageOnlyBadge,
   hasRepoSwitch,
   repoCountText,
-  repoNameOrUnknown,
+  repoDisplayName,
   repoNoControlText,
   repoSwitchChecked,
 } from "./repoControl";
@@ -65,10 +65,7 @@ export function RepoGroupHeader({
   const label = classificationLabel(isDistro);
   const contentId = `repo-group-content-${sectionId}`;
   const stateTextId = `repo-state-${sectionId}`;
-  const displayName =
-    provenance === "unknown" && sectionId === "@commandline"
-      ? "Local / Manual installs"
-      : repoNameOrUnknown(sectionId);
+  const displayName = repoDisplayName(sectionId);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -153,8 +150,8 @@ export function RepoGroupHeader({
             // counts announce differently.
             aria-label={
               repo.control === "carriage_only"
-                ? `${sectionId}: ${countText}; ${CARRIAGE_ONLY_NOTE}, packages unchanged`
-                : `${sectionId}: ${countText}`
+                ? `${displayName}: ${countText}; ${CARRIAGE_ONLY_NOTE}, packages unchanged`
+                : `${displayName}: ${countText}`
             }
           />
         </span>

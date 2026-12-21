@@ -37,6 +37,24 @@ export function repoNameOrUnknown(sectionId: string): string {
   return sectionId === "" ? UNKNOWN_REPO_NAME : sectionId;
 }
 
+/** dnf's pseudo-repo id for a package installed from a local RPM file. */
+export const COMMANDLINE_REPO_ID = "@commandline";
+
+/** What the UI calls the {@link COMMANDLINE_REPO_ID} repo. */
+export const LOCAL_INSTALLS_NAME = "Local / Manual installs";
+
+/**
+ * The name every repo row, package row and spoken label shows for a repo:
+ * {@link LOCAL_INSTALLS_NAME} for `@commandline`, otherwise
+ * {@link repoNameOrUnknown}. Display only, like that function: the raw
+ * `section_id` stays the key, DOM id, test id and callback value.
+ */
+export function repoDisplayName(sectionId: string): string {
+  return sectionId === COMMANDLINE_REPO_ID
+    ? LOCAL_INSTALLS_NAME
+    : repoNameOrUnknown(sectionId);
+}
+
 /** A repo row shows a switch exactly when the server gives it a control. */
 export function hasRepoSwitch(repo: RepoGroupInfo): boolean {
   return repo.control !== "none";

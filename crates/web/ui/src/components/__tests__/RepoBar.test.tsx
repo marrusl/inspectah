@@ -664,3 +664,56 @@ describe("RepoBar row names and descriptions", () => {
   });
 });
 
+
+// A repo's spoken labels use the name its row shows: "Unknown repository"
+// for a repo the scan could not name, "Local / Manual installs" for
+// @commandline. The raw id stays the key, test id and callback value.
+describe("RepoBar labels speak the row's name", () => {
+  const owned = "/etc/yum.repos.d/unnamed.repo";
+
+  function renderUnnamed(onDismissFailure = vi.fn(), onToggle = vi.fn()) {
+    render(
+      <RepoBar
+        repos={[repo({ section_id: "", effective_included: 2, owns: [owned] })]}
+        failures={new Map([["", { kind: "failed", text: "The change was not saved: boom" }]])}
+        onDismissFailure={onDismissFailure}
+        onToggle={onToggle}
+      />,
+    );
+    return { onDismissFailure, onToggle };
+  }
+
+  it("names an unnamed repo's switch, owned-files list and dismiss button", () => {
+    const { onDismissFailure, onToggle } = renderUnnamed();
+    const sw = screen.getByRole("switch", { name: /^Unknown repository: / });
+    expect(
+      screen.getByRole("list", { name: "Files and keys of repo Unknown repository" }),
+    ).toBeInTheDocument();
+    const dismiss = screen.getByRole("button", {
+      name: "Dismiss the message for repo Unknown repository",
+    });
+    fireEvent.click(sw);
+    expect(onToggle).toHaveBeenCalledWith("", false);
+    fireEvent.click(dismiss);
+    expect(onDismissFailure).toHaveBeenCalledWith("");
+  });
+
+  it("names the @commandline repo's owned-files list by its display name", () => {
+    render(
+      <RepoBar
+        repos={[
+          repo({
+            section_id: "@commandline",
+            provenance: "unknown",
+            control: "none",
+            owns: [owned],
+          }),
+        ]}
+        onToggle={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("list", { name: "Files and keys of repo Local / Manual installs" }),
+    ).toBeInTheDocument();
+  });
+});

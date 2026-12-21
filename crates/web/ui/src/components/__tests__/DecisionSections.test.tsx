@@ -2676,6 +2676,32 @@ describe("Disabled repo behavior", () => {
 // ---- Updated RepoGroupHeader tests ----
 
 describe("RepoGroupHeader updated labels", () => {
+  it("names an unnamed repo's switch by its display name", () => {
+    render(
+      <RepoGroupHeader
+        repo={{
+          section_id: "",
+          provenance: "verified",
+          is_distro: false,
+          tier: "third_party",
+          package_count: 2,
+          effective_member_count: 2,
+          effective_included: 2,
+          effective_unlisted: 0,
+          control: "full",
+          kept: true,
+          carriage_count: 0,
+          carriage_included: 0,
+          owns: [],
+        }}
+        onToggle={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("switch", { name: /^Unknown repository: / }),
+    ).toBeInTheDocument();
+  });
+
   it("shows no label for distro repos", () => {
     render(
       <RepoGroupHeader

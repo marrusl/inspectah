@@ -872,10 +872,13 @@ A package whose repo the scan could not name gives a `RepoGroupInfo`
 with an empty `section_id` and `tier: "none"` (core's `repo_tier` also
 returns `None` for `@commandline`).
 
-- **Display only.** Show an empty id as "Unknown repository" through
-  `repoNameOrUnknown` (`components/repoControl.ts`); the repo bar, the
-  repo group header, the package list's repo column and its filter
-  summary all do. Never pass the fallback text anywhere but the screen.
+- **Display only.** Show a repo through `repoDisplayName`
+  (`components/repoControl.ts`): an empty id reads "Unknown repository"
+  (`repoNameOrUnknown`) and `@commandline` reads "Local / Manual
+  installs". The repo bar, the repo group header, the package list's repo
+  column and its filter summary all use it, in visible text and in spoken
+  labels (switch, owned-files list, dismiss button) alike. Never pass the
+  display name anywhere but the screen.
 - **The raw empty id stays the identity.** React keys, test ids
   (`repo-bar-row-`), op targets and repo filter values use `""`, so the
   fallback cannot collide with a real repo named "Unknown repository".

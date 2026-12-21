@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import * as fs from "fs";
 import {
   applyMockApi,
   clearMocks,
@@ -223,4 +225,55 @@ test.describe("Group rendering", () => {
     const ungroupBtn = groupRow.getByRole("button", { name: /ungroup/i });
     await expect(ungroupBtn).toBeFocused();
   });
+});
+
+/**
+ * A group row's header text (name, package count, locked count) holds
+ * WCAG AA contrast on the row in both themes, and so does a degraded
+ * row's, which is dimmed. The recorded groups have no locked member, so
+ * one is locked here to show the locked count.
+ */
+test.describe("Group row contrast", () => {
+  async function openLockedGroup(page: import("@playwright/test").Page, degraded: boolean) {
+    await applyGroupMock(page);
+    const view = JSON.parse(
+      fs.readFileSync(path.join(FIXTURES, "single-host", "view-with-groups.json"), "utf8"),
+    );
+    const group = view.package_groups[0];
+    group.locked_count = 1;
+    group.members[1].locked = true;
+    if (degraded) group.render_state = "degraded";
+    await page.route("**/api/view", (r) =>
+      r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(view) }),
+    );
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+  }
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  for (const dark of [false, true]) for (const degraded of [false, true]) {
+    test(`a ${degraded ? "degraded " : ""}group row with a locked count holds contrast in the ${dark ? "dark" : "light"} theme`, async ({ page }) => {
+      // Set before the page loads: toggling the class on a loaded page
+      // scans PatternFly's colour transition mid-way.
+      await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+      await openLockedGroup(page, degraded);
+      await expect(page.locator("html")).toHaveClass(
+        dark ? /pf-v6-theme-dark/ : /^(?!.*pf-v6-theme-dark)/,
+      );
+      const row = page.getByTestId("group-row-Web Server");
+      await expect(row.locator(".inspectah-group-row__locked-count")).toHaveText("1 locked");
+      const results = await new AxeBuilder({ page })
+        .withRules(["color-contrast"])
+        .include('[data-testid="group-row-Web Server"]')
+        .analyze();
+      expect(
+        results.violations.flatMap((v) =>
+          v.nodes.map((n) => `${v.id}: ${n.target.join(" ")}: ${n.any.map((c) => c.message).join("; ")}`),
+        ),
+      ).toEqual([]);
+    });
+  }
 });

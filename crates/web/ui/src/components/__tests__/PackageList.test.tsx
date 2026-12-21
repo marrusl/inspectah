@@ -431,6 +431,27 @@ describe("PackageList", () => {
     });
   });
 
+  it.each(["single", "aggregate"] as const)(
+    "names the @commandline repo as the repo bar does, in %s mode",
+    (mode) => {
+      const pkgs = [makePkg("vendor-agent", "@commandline")];
+      render(
+        <PackageList
+          mode={mode}
+          packages={pkgs}
+          repoGroups={allRepos}
+          onToggle={vi.fn()}
+          onRepoToggle={vi.fn()}
+        />,
+      );
+      const row = screen.getByTestId("package-row-vendor-agent");
+      expect(within(row).getByTestId("repo-text")).toHaveTextContent(
+        "Local / Manual installs",
+      );
+      expect(within(row).queryByText("@commandline")).toBeNull();
+    },
+  );
+
   it("renders official-optional repo with green text and dotted underline", () => {
     const pkgs = [makePkg("devel", "crb")];
     render(
@@ -2046,8 +2067,35 @@ describe("PackageList", () => {
       expect(within(row).getByText("uploaded")).toBeInTheDocument();
     });
 
-    it("shows orange 'No repo' label for cached_excluded state", () => {
-      const pkgs = [makePkg("custom-tool", "disabled-repo", false)];
+    // A cached row is a package no carried repo can install, whose RPM the
+    // host's dnf cache held at scan time. It may still name a repo (here a
+    // disabled one, which the repo column shows), so its label says where
+    // the RPM comes from, beside "RPM needed" and "RPM provided", and not
+    // that the package has no repo.
+    it.each(["cached_excluded", "cached_included"] as const)(
+      "labels the %s state by the RPM's source, the host cache",
+      (state) => {
+        const pkgs = [makePkg("custom-tool", "disabled-repo", false)];
+        render(
+          <PackageList
+            mode="single"
+            packages={pkgs}
+            repoGroups={allRepos}
+            onToggle={vi.fn()}
+            onRepoToggle={vi.fn()}
+            rpmRowStates={{ "custom-tool": state }}
+          />,
+        );
+        const row = screen.getByTestId("package-row-custom-tool");
+        expect(within(row).getByText("RPM from host cache")).toBeInTheDocument();
+        expect(within(row).queryByText("No repo")).toBeNull();
+        expect(within(row).getByTestId("repo-text")).toHaveTextContent("disabled-repo");
+        expect(within(row).getByRole("checkbox")).toBeInTheDocument();
+      },
+    );
+
+    it("names a cached @commandline package's repo as the repo bar does", () => {
+      const pkgs = [makePkg("custom-tool", "@commandline", false)];
       render(
         <PackageList
           mode="single"
@@ -2058,9 +2106,10 @@ describe("PackageList", () => {
           rpmRowStates={{ "custom-tool": "cached_excluded" }}
         />,
       );
-      expect(screen.getByText("No repo")).toBeInTheDocument();
       const row = screen.getByTestId("package-row-custom-tool");
-      expect(within(row).getByRole("checkbox")).toBeInTheDocument();
+      expect(within(row).getByTestId("repo-text")).toHaveTextContent(
+        "Local / Manual installs",
+      );
     });
 
     it("mutes row opacity for needs_upload state", () => {

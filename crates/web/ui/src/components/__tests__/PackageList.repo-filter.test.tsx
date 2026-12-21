@@ -41,6 +41,14 @@ describe("PackageList repo filter", () => {
     );
   });
 
+  it("names the @commandline filter as the repo bar does", () => {
+    const local = { ...PACKAGES[0], source_repo: "@commandline" };
+    renderList({ packages: [local], repoFilter: "@commandline", onClearRepoFilter: vi.fn() });
+    expect(screen.getByTestId("package-list-summary")).toHaveTextContent(
+      "1 package from Local / Manual installs",
+    );
+  });
+
   it("clears from a visible control", async () => {
     const onClear = vi.fn();
     renderList({ repoFilter: APPSTREAM, onClearRepoFilter: onClear });
