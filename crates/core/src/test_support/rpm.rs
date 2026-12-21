@@ -136,10 +136,7 @@ impl TestRpm {
 
     /// The NEVRA filename rpmbuild would give this package.
     pub fn filename(&self) -> String {
-        format!(
-            "{}-{}-{}.{}.rpm",
-            self.name, self.version, self.release, self.arch
-        )
+        crate::rpm_filename::nevra_filename(&self.name, &self.version, &self.release, &self.arch)
     }
 
     /// The file.

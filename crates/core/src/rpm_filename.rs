@@ -135,6 +135,18 @@ impl RpmFilename {
     }
 }
 
+/// The filename rpmbuild gives a binary package:
+/// `{name}-{version}-{release}.{arch}.rpm`, with no epoch.
+///
+/// The one place this is spelled. The scan writer, the export allowlist,
+/// the Containerfile renderer and the upload matcher must all name the same
+/// file; when each built it by hand, a drift in one would have reopened the
+/// allowlist defect. Building a name is not admitting it: pass the result to
+/// [`StagedName::parse`] before it reaches the filesystem or a `COPY`.
+pub fn nevra_filename(name: &str, version: &str, release: &str, arch: &str) -> String {
+    format!("{name}-{version}-{release}.{arch}.rpm")
+}
+
 /// Returns the bytes before a case-insensitive `.rpm` suffix, or `None` if
 /// `s` does not end with one.
 ///
@@ -234,6 +246,45 @@ impl StagedName {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nevra_filename_round_trips_through_parse_untrusted() {
+        // (name, version, release, arch)
+        let cases = [
+            ("bash", "5.2.26", "3.el10", "x86_64"),
+            ("epel-release", "9", "12.el9", "noarch"),
+            ("python3-libs", "3.12.5", "2.el10_0.1", "aarch64"),
+            ("perl-Data-Dumper", "2.183", "1.fc44", "s390x"),
+        ];
+        for (name, version, release, arch) in cases {
+            let file = nevra_filename(name, version, release, arch);
+            assert_eq!(
+                RpmFilename::parse_untrusted(&file),
+                Some(RpmFilename {
+                    name: name.to_string(),
+                    arch: arch.to_string(),
+                    version_release: Some(format!("{version}-{release}")),
+                }),
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_untrusted_splits_a_name_holding_dash_digit_at_the_first_one() {
+        // Not a round trip, and pinned so a change to it is deliberate:
+        // parse_untrusted ends the name at the first `-<digit>`, so a real
+        // name like java-17-openjdk comes back as "java". The upload
+        // matcher tries the exact nevra_filename first for this reason.
+        let file = nevra_filename("java-17-openjdk", "17.0.13.0.11", "3.el9", "x86_64");
+        assert_eq!(file, "java-17-openjdk-17.0.13.0.11-3.el9.x86_64.rpm");
+        let parsed = RpmFilename::parse_untrusted(&file).expect("arch is known");
+        assert_eq!(parsed.name, "java");
+        assert_eq!(
+            parsed.version_release.as_deref(),
+            Some("17-openjdk-17.0.13.0.11-3.el9")
+        );
+    }
 
     #[test]
     fn rpm_filename_parse_table() {

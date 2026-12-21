@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use inspectah_core::rpm_filename::StagedName;
+use inspectah_core::rpm_filename::{StagedName, nevra_filename};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::group_render::RenderContext;
 use inspectah_core::types::repo::{
@@ -103,9 +103,11 @@ pub const REPOLESS_DIR: &str = "repoless-packages";
 /// NEVRA, once [`StagedName::parse`] admits it. `None` for a NEVRA the
 /// allowlist refuses, which no writer stages and no `COPY` names.
 pub fn cached_rpm_name(pkg: &PackageEntry) -> Option<StagedName> {
-    StagedName::parse(&format!(
-        "{}-{}-{}.{}.rpm",
-        pkg.name, pkg.version, pkg.release, pkg.arch
+    StagedName::parse(&nevra_filename(
+        &pkg.name,
+        &pkg.version,
+        &pkg.release,
+        &pkg.arch,
     ))
     .ok()
 }
@@ -171,17 +173,14 @@ pub fn write_cached_rpms(
         if route_for(rpm, &repos, pkg) != PackageRoute::Repoless {
             continue;
         }
-        let nevra_filename = format!(
-            "{}-{}-{}.{}.rpm",
-            pkg.name, pkg.version, pkg.release, pkg.arch
-        );
-        let Ok(filename) = StagedName::parse(&nevra_filename) else {
+        let nevra = nevra_filename(&pkg.name, &pkg.version, &pkg.release, &pkg.arch);
+        let Ok(filename) = StagedName::parse(&nevra) else {
             // Escaped for the terminal: these fields are host-supplied.
             refused.push(format!(
                 "cached RPM for {} not bundled: its filename {} is not one \
                  the build can name; upload the RPM in refine",
                 format!("{}.{}", pkg.name, pkg.arch).escape_debug(),
-                nevra_filename.escape_debug(),
+                nevra.escape_debug(),
             ));
             continue;
         };
@@ -852,11 +851,8 @@ fn uploaded_rpm(pkg: &PackageEntry, upload: &VerifiedUpload) -> LocalRpm {
 
 /// A package the host's dnf cache supplied at scan time.
 fn plan_cached(pkg: &PackageEntry, plan: &mut RepolessPlan) {
-    let nevra_filename = format!(
-        "{}-{}-{}.{}.rpm",
-        pkg.name, pkg.version, pkg.release, pkg.arch
-    );
-    let Ok(name) = StagedName::parse(&nevra_filename) else {
+    let nevra = nevra_filename(&pkg.name, &pkg.version, &pkg.release, &pkg.arch);
+    let Ok(name) = StagedName::parse(&nevra) else {
         // Rejection is rejection: there is no sanitized form of this
         // filename that would name the right file, so the block is advice
         // rather than a `COPY` of a name nothing proved.

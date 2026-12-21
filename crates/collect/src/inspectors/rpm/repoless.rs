@@ -360,9 +360,11 @@ pub fn scan_dnf_cache_for_repoless(
 
     for target in repoless_targets {
         let pkg = &mut packages_added[target.index];
-        let expected_filename = format!(
-            "{}-{}-{}.{}.rpm",
-            pkg.name, pkg.version, pkg.release, pkg.arch
+        let expected_filename = inspectah_core::rpm_filename::nevra_filename(
+            &pkg.name,
+            &pkg.version,
+            &pkg.release,
+            &pkg.arch,
         );
 
         let cache_match = cache_files.iter().find(|f| f.ends_with(&expected_filename));

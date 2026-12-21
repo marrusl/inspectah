@@ -200,9 +200,11 @@ fn uploaded_version_of(pkg: &PackageEntry, identity: &RpmIdentity) -> Option<Str
 fn filename_target<'a>(targets: &[&'a PackageEntry], filename: &str) -> Option<&'a PackageEntry> {
     if let Some(pkg) = targets.iter().copied().find(|pkg| {
         filename
-            == format!(
-                "{}-{}-{}.{}.rpm",
-                pkg.name, pkg.version, pkg.release, pkg.arch
+            == inspectah_core::rpm_filename::nevra_filename(
+                &pkg.name,
+                &pkg.version,
+                &pkg.release,
+                &pkg.arch,
             )
     }) {
         return Some(pkg);
