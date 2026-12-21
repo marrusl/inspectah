@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Package blocks in the Containerfile are one blank line apart**: the Repo-less RPM packages block now ends with a blank line, where its last line ran into the next header or note, and the Repo-less RPM packages and Manual Follow-up Required blocks no longer start two blank lines below the header comment or the section before them. Export again to get it.
 - **Omitted services carry their reason in the sections API**: in `/api/snapshot/sections`, an Omitted Services row's `searchable_text` now includes the reason its `subtitle` gives, such as "package 'httpd' was excluded", where it held only the unit and package names. Refine's own search does not use this text for Systemd units, so only scripts reading the API see the change.
 - **A local-file install no longer reads as a disabled repo**: the scan annotated a package installed from a local RPM file "repo '@commandline' not in enabled repos", as if `@commandline` were a disabled repo. Its annotation in the scan JSON and the refine API now reads "No repo source: installed from a local file". Re-scan to get it.
+- **The semanage helper package is listed once**: when the Containerfile needs `semanage`, it no longer adds `policycoreutils-python-utils` a second time if the install list already names that package with an architecture, such as `policycoreutils-python-utils.x86_64`. Export again to get it.
 
 ## [0.9.1-beta.3] - 2026-12-17
 
