@@ -224,28 +224,67 @@ walk, orphans, authselect's edited files) runs both:
   `admit::readable` and `locate` refuse a link or linked directory
   naming one. Every branch admits through these, so `rpm -Va`,
   authselect's advisories and the ostree tiers get the same screening.
-  A copy of an ordinary config is still collected with its content.
+  A copy of an ordinary config is still collected with its content, and
+  redaction reads it in its file's format: `value_runs_to_line_end`
+  (`redaction/patterns.rs`) judges `app.ini.rpmsave` by `app.ini`, so
+  the INI end-of-line password and proxy password rules apply, while
+  findings keep the copy's own path. By its own name a copy got only
+  the generic pattern, which stops at whitespace and drops NSS and PAM
+  words such as `files`.
   **Where the orphan pass gets removed packages.** dnf 4 (4.14 on RHEL
   9, 4.20 on RHEL 10) names no package in `dnf history list`: a row is
   the numeric ID, the cut-off command line, the date, an action summary
   such as `Removed` or `Reason Change`, and a count. So `dnf_history.rs`
-  reads only the IDs from the list and passes all of them to one
-  `dnf history info <id> <id> ...`, which prints a block per transaction,
-  newest first, each with a `Packages Altered:` section of one line per
-  package: the action, the NEVRA, the repo. `Removed` and `Obsoleted`
-  count; `Upgraded`, `Downgraded`, `Reinstalled`, `Reason Change` and a
-  line marked `**` (not finished) do not. Only that section is read, as
-  the scriptlet output under it has lines like
+  reads only the IDs from the list and passes them to
+  `dnf history info <id> <id> ...`, `HISTORY_INFO_BATCH` (100) IDs per
+  call, with the subscription-manager flag on every call. It prints a
+  block per transaction, newest first, each with a `Packages Altered:`
+  section of one line per package: the action, the NEVRA, the repo.
+  `Removed` and `Obsoleted` count; `Upgraded`, `Downgraded`,
+  `Reinstalled`, `Reason Change` and a line marked `**` (not finished)
+  do not. Package names come only from that section, as the scriptlet
+  output under it has lines like
   `1 Removed "/etc/systemd/system/multi-user.target.wants/rsyslog.service"`.
   Pass the IDs one by one: a range such as `1..last` merges the
-  transactions into one block. Two processes whatever the history's
-  length, both reading only the history database. A package removed
-  with `rpm -e` is not in dnf's history, so its leftovers are not found
+  transactions into one block. Batches keep each call's arguments,
+  time and output far inside the executor's limits (30 s, 64 MiB);
+  without batches a long history could fail the one call and read as
+  no removals. A batch that fails, times out or is cut short at the
+  output cap (`ExecResult::truncated`) stops the read: the pass runs on
+  the batches before it, and the config inspector records the
+  `dnf_history_incomplete` warning (`DnfHistoryWarning`, read and total
+  transaction counts and the failure). A cut-short batch is dropped
+  whole, since its last NEVRA may be cut and read as a shorter name.
+  `LocalDnf::detect` may run `dnf --version` before the list.
+  **Which package a leftover belongs to.**
+  `RemovalHistory::package_for`, in order:
+  - rpm's own message: the scriptlet output's
+    `warning: <path> saved as <path>.rpmsave`. A transaction that
+    removed one package and installed, upgraded, downgraded or
+    reinstalled none gives that path to it; any other transaction to the
+    one of its removed packages the name rule below picks, or nobody. A
+    path rpm reported is never decided by name across transactions: the
+    latest report wins, and an unresolved one is nobody's.
+  - otherwise the file's name, less rpm's backup suffixes
+    (`rpm_backup_base`): it equals a package name or starts with it and
+    `.`, `-` or `_`; of several, the longest. Installed package names
+    compete too, so `rsyslog-gnutls.conf.rpmsave` is not a removed
+    `rsyslog`'s. A directory's name names none of its files, and a name
+    inside a word (`bind` in `rpcbind.rpmsave`) names nothing.
+  - a package installed on the host now, in any version or
+    architecture, has left nothing over, whichever rule named it.
+    `RpmState::host_package_names` holds every host package name:
+    `packages_added` and the base-image ones in `baseline_suppressed`
+    (`name.arch`). `installed_packages` is only `packages_added`.
+  The substring rule before this sent `rsyslog-logrotate.conf.rpmsave`
+  to `rsyslog` and `rpcbind.rpmsave` to `bind`. A package removed with
+  `rpm -e` is not in dnf's history, so its leftovers are not found
   (RHEL 9.8, 2026-12-21). The real output of both commands after
-  removing packages is in `testdata/fixtures/config/dnf-history/`; the
-  upgrade, downgrade and reinstall lines in the tests are hand-written,
-  because the guests' repos refused downloads. A RHEL 9.8 scan after
-  removing `rsyslog` and `chrony` with edited configs listed
+  removing packages is in `testdata/fixtures/config/dnf-history/`, with
+  the user name, a filesystem UUID and the rescue kernel's machine ID
+  replaced; the upgrade, downgrade and reinstall lines in the tests are
+  hand-written, because the guests' repos refused downloads. A RHEL 9.8
+  scan after removing `rsyslog` and `chrony` with edited configs listed
   `/etc/rsyslog.conf.rpmsave` and `/etc/chrony.conf.rpmsave` as
   `Orphaned` and withheld `/etc/chrony.keys.rpmsave` as a service key
   (2026-12-21). Package ownership and `rpm -Va` rows are not

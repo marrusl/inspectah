@@ -83,7 +83,7 @@ The modernization advisory catalog (`inspectors/modernization.rs`) is not an ins
 |:------------|:--------|
 | `rpm -Va` results (from RpmState) | RPM-owned files under `/etc` with modified content |
 | `/etc/` directory walk | Unowned configuration files |
-| `dnf history list --reverse` | Packages removed since install, to find orphaned config files left behind in `/etc` |
+| `dnf history list --reverse`, then `dnf history info` for up to 100 transactions at a time | Packages removed since install and the `.rpmsave` copies rpm kept for them, to find orphaned config files left behind in `/etc` |
 | `/etc/crypto-policies/config` | Active crypto policy |
 | `/etc/NetworkManager/system-connections/` | Connection files with `method=auto` (DHCP) are left out of the file list |
 | Path classification rules | Category assignment (network, security, auth, etc.) |
