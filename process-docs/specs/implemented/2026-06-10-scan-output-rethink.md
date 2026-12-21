@@ -223,8 +223,9 @@ reason indicates what was missed. Consumers (summary block, timing tally)
 treat degraded counts as real data, not estimates.
 
 **Interrupted** maps to the SIGINT cancellation path. During a normal
-scan, `Interrupted` only appears for wave-2 inspectors that never started
-because SIGINT arrived during wave 1. The SIGINT handler in `run_scan()`
+scan, `Interrupted` marks inspectors lacking a completion result by the
+cancellation boundary: wave-2 inspectors that never started, and any
+inspector still running when SIGINT arrived. The SIGINT handler in `run_scan()`
 already handles full-scan interruption separately — `Interrupted` in the
 receipt covers the partial case where some inspectors completed and others
 did not.
@@ -486,12 +487,18 @@ parameter but ignores it — sub-steps always print. This spec changes flat
 to respect verbosity: normal hides sub-steps, verbose shows them. This is
 a behavior change for flat mode.
 
-`--quiet` is out of scope for this feature. The `Verbosity::Quiet` enum
-variant remains in code but is not wired to the new renderers. If
-`--quiet` is passed, behavior is unchanged from pre-rethink: the enum
-variant exists, the renderer ignores it, and progress output prints
-normally. A future spec may define `--quiet` semantics; this spec
-explicitly defers it.
+`--quiet` routes to the null renderer, which swallows the progress
+checklist, the findings summary and the receipt footer. The scan then
+prints a minimal footer itself (`print_quiet_footer` in
+`crates/cli/src/commands/scan.rs`) on stderr, by end state:
+
+| End state | Output |
+|-----------|--------|
+| Completed | `Scan complete (Ns)`, `Report: <path>`, `To review: inspectah refine <path>`, then the sensitivity notice when one applies |
+| `--inspect-only` with `--output` | `Scan complete (Ns)`, `Output: <path>` |
+| `--inspect-only` without `--output` | `Scan complete (Ns)` |
+| Write failure | `Scan complete (Ns)`, `Error: <detail>` |
+| Interrupted | `Scan cancelled. No report written.` |
 
 ### 9. Scope Boundaries
 
@@ -615,11 +622,11 @@ Inspecting host rhel10...
   37 modified configs · 23 pip packages · 69 npm packages
 
   Inspected in 8.7s
+  Report: /tmp/inspectah-rhel10-20260610.tar.gz
+  To review: inspectah refine /tmp/inspectah-rhel10-20260610.tar.gz
   ⚠ This snapshot contains sensitive data:
      Preserved: subscription
      Redaction: active
-  Report: /tmp/inspectah-rhel10-20260610.tar.gz
-  To review: inspectah refine /tmp/inspectah-rhel10-20260610.tar.gz
 ```
 
 **`--inspect-only` without `--output` (JSON to stdout):**
