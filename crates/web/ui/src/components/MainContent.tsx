@@ -501,9 +501,8 @@ export function MainContent({
   }, [configItems, filterText]);
 
   // Requests in flight, by item: packages by `packagePendingKey` (the JSON
-  // [name, arch] pair on a single-host row, name.arch on a fleet row; the
-  // Not carried Include shares the package row's key), repos by section id,
-  // groups by name. Each key is the whole of its op's item_id key.
+  // [name, arch] pair; the Not carried Include shares the package row's
+  // key), repos by section id, groups by name. Each key is the whole of its op's item_id key.
   const packageGuard = usePendingGuard();
   const repoGuard = usePendingGuard();
   const groupGuard = usePendingGuard();

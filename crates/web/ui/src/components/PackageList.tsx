@@ -44,8 +44,9 @@ export interface PackageListPackage {
   /** `name.arch`. */
   name: string;
   /**
-   * The package's name and arch, on a single-host row. The RPM upload
-   * state and controls go by it: two packages can join to one `name`.
+   * The package's name and arch, on single-host and fleet rows. The
+   * row's key, pending guard, toggle and RPM upload controls go by it:
+   * two packages can join to one `name`.
    */
   identity?: PackageIdentity;
   source_repo: string;
@@ -74,8 +75,7 @@ export interface PackageListProps {
   searchQuery?: string;
   /**
    * A package's include changed. `acknowledged` is true only from the
-   * `warn` confirmation. `identity` is the row's own package, on a
-   * single-host row.
+   * `warn` confirmation. `identity` is the row's own package.
    */
   onToggle: (
     packageName: string,

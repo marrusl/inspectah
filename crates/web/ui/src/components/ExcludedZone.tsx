@@ -21,7 +21,7 @@ import {
 export interface ExcludedPackage {
   /** `name.arch`. */
   name: string;
-  /** The package's name and arch, on a single-host row; upload state goes by it. */
+  /** The package's name and arch; the row's key, guard and upload state go by it. */
   identity?: PackageIdentity;
   repo: string;
   /** The row's decision fields, as the server sends them (spec § 9.2). */
@@ -41,8 +41,7 @@ export interface ExcludedZoneProps {
   hasEverToggled: boolean;
   /**
    * A package's include changed. `acknowledged` is true only from the
-   * `warn` confirmation. `identity` is the row's own package, on a
-   * single-host row.
+   * `warn` confirmation. `identity` is the row's own package.
    */
   onToggle: (
     name: string,

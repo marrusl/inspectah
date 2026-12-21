@@ -78,6 +78,7 @@ import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
 import { FcontextRuleList } from "./aggregate/FleetLists";
 import { PACKAGE_ROW_SELECTOR, PackageList } from "./PackageList";
 import type { PackageListPackage } from "./PackageList";
+import { rpmUploadKey, type PackageIdentity } from "../hooks/useRpmUpload";
 
 /**
  * The stats `kind` the toolbar and the Export dialog look up, for the one
@@ -818,25 +819,39 @@ export function AggregateApp({
     [view],
   );
 
-  // The packages whose toggle is in flight, by `name.arch`, for the list.
+  // The packages whose toggle is in flight, by `packagePendingKey` (the
+  // name and arch pair), for the list.
   const pendingPackages: ReadonlySet<string> = useMemo(() => {
     const pkgSection = view?.sections.find((s) => s.id === "packages");
     if (!pkgSection) return new Set();
-    return new Set(
-      sectionItems(pkgSection)
-        .filter((item) => pendingKeys.has(JSON.stringify(item.item_id)))
-        .map((item) => itemDisplayName(item.item_id)),
-    );
+    const keys = new Set<string>();
+    for (const item of sectionItems(pkgSection)) {
+      if (item.item_id.kind !== "Package") continue;
+      if (!pendingKeys.has(JSON.stringify(item.item_id))) continue;
+      keys.add(rpmUploadKey(item.item_id.key));
+    }
+    return keys;
   }, [view, pendingKeys]);
 
-  // Package toggle for unified PackageList: "name.arch" string → aggregate ItemId toggle
+  // Package toggle for unified PackageList: the row's name and arch pair →
+  // aggregate ItemId toggle. Two pairs can join to one `name.arch`, so the
+  // row's identity finds its item, never the joined name.
   const handleAggregatePackageToggle = useCallback(
-    (nameArch: string, include: boolean, acknowledged: boolean) => {
-      if (!view) return;
+    (
+      _nameArch: string,
+      include: boolean,
+      acknowledged: boolean,
+      identity?: PackageIdentity,
+    ) => {
+      if (!view || !identity) return;
       const pkgSection = view.sections.find((s) => s.id === "packages");
       if (!pkgSection) return;
-      const items = sectionItems(pkgSection);
-      const item = items.find((i) => itemDisplayName(i.item_id) === nameArch);
+      const item = sectionItems(pkgSection).find(
+        (i) =>
+          i.item_id.kind === "Package" &&
+          i.item_id.key.name === identity.name &&
+          i.item_id.key.arch === identity.arch,
+      );
       if (!item) return;
       // handleToggle already calls confirmDivergent
       handleToggle(item.item_id, include, acknowledged);

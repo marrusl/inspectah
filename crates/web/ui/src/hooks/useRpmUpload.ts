@@ -23,9 +23,9 @@ export function rpmUploadKey({ name, arch }: PackageIdentity): string {
 
 /**
  * The key a package row's in-flight toggle is held under: its
- * `rpmUploadKey` on a single-host row, so two packages that join to one
- * `name.arch` never share it, and the `name.arch` on a fleet row, which
- * has no identity.
+ * `rpmUploadKey`, so two packages that join to one `name.arch` never
+ * share it. Single-host and fleet rows both carry an identity; a row
+ * without one falls back to its `name.arch`.
  */
 export function packagePendingKey(pkg: {
   name: string;
@@ -36,7 +36,7 @@ export function packagePendingKey(pkg: {
 
 /**
  * A row's upload state from `states`, which is keyed by `rpmUploadKey`.
- * A row without an identity (a fleet row) has none.
+ * A row without an identity has none. The fleet passes no states.
  */
 export function rpmRowState(
   states: Record<string, RpmUploadRowState> | undefined,
