@@ -10582,6 +10582,12 @@ PORT=8080
                 format!("PASSWORD_HASH='{hash}'\n"),
                 format!("{{\"user\": {{\"password_hash\": \"{hash}\"}}}}\n"),
                 format!("password_hash = {hash}  # rotated\n"),
+                // A delimiter that ends a value in its syntax.
+                format!("password_hash={hash};\n"),
+                format!("{{password_hash: {hash}, enabled: true}}\n"),
+                format!("{{enabled: true, password_hash: {hash}}}\n"),
+                format!("hashes: [{{password_hash: {hash}}}]\n"),
+                format!("checks: [password_hash: {hash}]\n"),
             ] {
                 cases.push(("/etc/app/settings.conf", line, hash));
             }
@@ -10594,6 +10600,12 @@ PORT=8080
                 format!("rootpw '--iscrypted' {hash}\n"),
                 format!("user --name=sample \"--iscrypted\" --password {hash}\n"),
                 format!("user --name=sample --\"iscrypted\" \"--password\" '{hash}'\n"),
+                // An unquoted `#` right after a quoted flag or the hash
+                // starts a comment and ends the argument.
+                format!("rootpw {hash} '--iscrypted'#comment\n"),
+                format!("user --name=sample --password {hash} \"--iscrypted\"#comment\n"),
+                format!("rootpw --iscrypted {hash}#comment\n"),
+                format!("user --name=sample --iscrypted --password '{hash}'#comment\n"),
             ] {
                 cases.push(("/root/anaconda-ks.cfg", line, hash));
             }
@@ -10630,6 +10642,8 @@ PORT=8080
             "password_hash_file = \"/etc/pwhashes-current\"\n",
             "password_hash_file = /etc/pwhashes-current\n",
             "password_hash = _loadUserPreferences()\n",
+            "password_hash = _loadUserPreferences();\n",
+            "{password_hash_file: /etc/pwhashes-current, mode: 0600}\n",
             "password_hash: \"_J9..abcdwjMvxhwJUuk rotated\"\n",
         ] {
             assert_kept("/etc/app.conf", content);

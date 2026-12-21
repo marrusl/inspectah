@@ -738,31 +738,39 @@ macro_rules! key_name_byte {
 const OPEN_QUOTE_GROUP: &str = "open";
 
 /// Name of the capture group holding what ends a [`HASH_KEY_VALUE`]
-/// hash: a quote, whitespace, or nothing at the end of a line.
+/// hash: a quote, whitespace, a [`BARE_VALUE_DELIMITER`], or nothing at
+/// the end of a line.
 const VALUE_END_GROUP: &str = "end";
+
+/// The characters that end a bare value in the syntaxes a hash key is
+/// written in, besides whitespace: shell's `;` (`password_hash=HASH;`),
+/// and the `,`, `}` and `]` of a YAML or JSON flow collection
+/// (`{password_hash: HASH, enabled: true}`). A character that goes on a
+/// token, such as `(`, `-`, `/` or `.`, is not one.
+const BARE_VALUE_DELIMITER: &str = r"[;,}\]]";
 
 /// An unprefixed hash as the value of a key whose name holds `password`
 /// or `passwd` and `hash` or `crypt`, in either order and any case
 /// (`password_hash`, `hashed_password`, `PasswdCrypt`), after `=`, `:` or
 /// whitespace, the key and the value each quoted or not. The hash must be
 /// the whole value ([`is_whole_key_value`]), so
-/// `password_hash_file = "/etc/pwhashes-current"` is no hash. Only the
-/// key spells a credential here; the hash's own classes stay
-/// case-sensitive, as its last character's must.
+/// `password_hash_file = "/etc/pwhashes-current"` is no hash, while
+/// `password_hash=HASH;` is. Only the key spells a credential here; the
+/// hash's own classes stay case-sensitive, as its last character's must.
 static HASH_KEY_VALUE: LazyLock<String> = LazyLock::new(|| {
     let byte = key_name_byte!();
     let pass = "(?i:password|passwd)";
     let hash = "(?i:hash|crypt)";
     format!(
-        r#"(?m)(?:^|[^A-Za-z0-9_.\-])["']?{byte}*(?:{pass}{byte}*{hash}|{hash}{byte}*{pass}){byte}*["']?(?:[ \t]*[=:][ \t]*|[ \t]+)(?P<{OPEN_QUOTE_GROUP}>["']?)(?P<{SECRET_GROUP}>{})(?P<{VALUE_END_GROUP}>["']|[ \t\r]|$)"#,
+        r#"(?m)(?:^|[^A-Za-z0-9_.\-])["']?{byte}*(?:{pass}{byte}*{hash}|{hash}{byte}*{pass}){byte}*["']?(?:[ \t]*[=:][ \t]*|[ \t]+)(?P<{OPEN_QUOTE_GROUP}>["']?)(?P<{SECRET_GROUP}>{})(?P<{VALUE_END_GROUP}>["']|[ \t\r]|{BARE_VALUE_DELIMITER}|$)"#,
         hash_alternation(&[Detection::CredentialContext])
     )
 });
 
 /// Whether a [`HASH_KEY_VALUE`] hash is the key's whole value: a quoted
 /// value's closing quote, the one that opened it, follows the hash; a
-/// bare value runs to whitespace or the end of its line, as the generic
-/// credential pattern reads one ([`GENERIC_CREDENTIAL`]).
+/// bare value runs to whitespace, the end of its line, or a delimiter
+/// that ends a value in its syntax ([`BARE_VALUE_DELIMITER`]).
 fn is_whole_key_value(_content: &str, caps: &Captures<'_>) -> bool {
     let (Some(open), Some(end)) = (caps.name(OPEN_QUOTE_GROUP), caps.name(VALUE_END_GROUP)) else {
         return false;
@@ -775,21 +783,22 @@ fn is_whole_key_value(_content: &str, caps: &Captures<'_>) -> bool {
 
 /// kickstart's `rootpw` line with a whitespace-separated argument, quoted
 /// or not, that is an unprefixed hash: the password, wherever it stands
-/// among the options. Read only with `--iscrypted` on the line
+/// among the options, a `#` comment right after it or not. Read only with `--iscrypted` on the line
 /// ([`has_iscrypted_flag`]); otherwise the password is plain text.
 static KICKSTART_ROOTPW_HASH: LazyLock<String> = LazyLock::new(|| {
     format!(
-        r#"(?m)^[ \t]*rootpw[ \t](?:[^\r\n]*[ \t])?["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r]|$)"#,
+        r#"(?m)^[ \t]*rootpw[ \t](?:[^\r\n]*[ \t])?["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r#]|$)"#,
         hash_alternation(&[Detection::CredentialContext])
     )
 });
 
 /// kickstart's `user` line whose `--password=` or `--password` argument
-/// is an unprefixed hash, the option and the hash each quoted or not.
-/// Read only with `--iscrypted` on the line ([`has_iscrypted_flag`]).
+/// is an unprefixed hash, the option and the hash each quoted or not, a
+/// `#` comment right after it or not. Read only with `--iscrypted` on
+/// the line ([`has_iscrypted_flag`]).
 static KICKSTART_USER_HASH: LazyLock<String> = LazyLock::new(|| {
     format!(
-        r#"(?m)^[ \t]*user[ \t][^\r\n]*?--password["']?(?:=|[ \t]+)["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r]|$)"#,
+        r#"(?m)^[ \t]*user[ \t][^\r\n]*?--password["']?(?:=|[ \t]+)["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r#]|$)"#,
         hash_alternation(&[Detection::CredentialContext])
     )
 });
@@ -812,16 +821,19 @@ fn has_iscrypted_flag(content: &str, caps: &Captures<'_>) -> bool {
 /// itself; elsewhere a backslash escapes any character; and quoted and
 /// bare parts next to each other are one argument (`--"iscrypted"`). An
 /// unclosed quote runs to the end of the line, where `shlex` would fail,
-/// so a malformed line still has its options read. `#` is not read as a
-/// comment, so an `--iscrypted` after one still counts: masking a
-/// plain-text password costs nothing.
+/// so a malformed line still has its options read. An unquoted,
+/// unescaped `#` starts a comment, as `shlex` with `comments=True` reads
+/// one at the start of an argument or inside it, so it ends the argument
+/// before it (`'--iscrypted'#note` is `--iscrypted`). Unlike `shlex`, the
+/// words after it are still read, so an `--iscrypted` in a comment counts:
+/// masking a plain-text password costs nothing.
 fn kickstart_args(line: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut arg: Option<String> = None;
     let mut chars = line.chars();
     while let Some(c) = chars.next() {
         match c {
-            ' ' | '\t' | '\r' => args.extend(arg.take()),
+            ' ' | '\t' | '\r' | '#' => args.extend(arg.take()),
             '\'' => {
                 let arg = arg.get_or_insert_with(String::new);
                 arg.extend(chars.by_ref().take_while(|&q| q != '\''));
@@ -1258,7 +1270,8 @@ mod tests {
     }
 
     /// A kickstart line splits into the arguments Python's `shlex.split`
-    /// gives for it.
+    /// gives for it with `comments=True`, followed by the words of any
+    /// `#` comment.
     #[test]
     fn kickstart_args_split_as_shlex_does() {
         for (line, args) in [
@@ -1274,6 +1287,26 @@ mod tests {
             ("user 'a\\b' ''", &["user", "a\\b", ""]),
             ("user \"--iscrypted", &["user", "--iscrypted"]),
             ("user '--iscrypted x'", &["user", "--iscrypted x"]),
+            // An unquoted `#` ends the argument before it, at its start or
+            // inside it, as `shlex` with `comments=True` does; the words
+            // after it are still read.
+            (
+                "rootpw X '--iscrypted'#note",
+                &["rootpw", "X", "--iscrypted", "note"],
+            ),
+            (
+                "user \"--iscrypted\"#a b",
+                &["user", "--iscrypted", "a", "b"],
+            ),
+            (
+                "rootpw --iscrypted#x X",
+                &["rootpw", "--iscrypted", "x", "X"],
+            ),
+            ("rootpw X #--iscrypted", &["rootpw", "X", "--iscrypted"]),
+            ("user ''#x", &["user", "", "x"]),
+            // A quoted or escaped `#` is literal.
+            ("user '#' \"a#b\"", &["user", "#", "a#b"]),
+            ("user \\#b --iscrypted", &["user", "#b", "--iscrypted"]),
         ] {
             assert_eq!(kickstart_args(line), args, "{line:?}");
         }

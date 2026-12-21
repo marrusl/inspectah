@@ -984,9 +984,13 @@ redaction knows, and every hash regex is built from it. Each format's
     `hashed_password`, `passwd_crypt`), after `=`, `:` or whitespace,
     key and value quoted or not (`HASH_KEY_VALUE`). The hash must be
     the whole value (`is_whole_key_value`): a quoted value's own closing
-    quote follows it, and a bare value ends at whitespace or the end of
-    the line, as the generic credential pattern's `\S+` reads one. A
-    hash-shaped prefix is not enough: `/etc/pwhashes` in
+    quote follows it, and a bare value ends at whitespace, the end of
+    the line, or a delimiter that ends a value in its syntax
+    (`BARE_VALUE_DELIMITER`): shell's `;` and a YAML or JSON flow
+    collection's `,`, `}` and `]`, so `password_hash=HASH;` and
+    `{password_hash: HASH, enabled: true}` are read. A character that
+    goes on a token (`(`, `-`, `/`, `.`) ends nothing, so a hash-shaped
+    prefix is not enough: `/etc/pwhashes` in
     `password_hash_file = "/etc/pwhashes-current"` and
     `_loadUserPreferences` before `()` both spell a hash. Only the key is
     case-insensitive: the hash's last-character class must not be;
@@ -996,6 +1000,13 @@ redaction knows, and every hash regex is built from it. Each format's
     `--"iscrypted"` count: `rootpw`'s password argument wherever it
     stands among the options (`KICKSTART_ROOTPW_HASH`), and `user`'s
     `--password=HASH` or `--password HASH` (`KICKSTART_USER_HASH`).
+    pykickstart splits with `comments=True`, so an unquoted, unescaped
+    `#` ends the argument before it, at a word's start or inside it:
+    `'--iscrypted'#note` is `--iscrypted`, and a hash with a `#` comment
+    right after it is read. A quoted or escaped `#` is literal. Unlike
+    `shlex`, the words after the `#` are still read, so an `--iscrypted`
+    in a comment still counts: masking a plain-text password costs
+    nothing, and stopping there would keep a hash-shaped one.
 
 Only the hash span is replaced in each. An unprefixed hash must be
 exactly a hash: crypt's alphabet, DES's length (13, or 13 plus 11 per
