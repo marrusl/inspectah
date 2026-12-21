@@ -1,4 +1,4 @@
-use inspectah_core::machine_state::CLOSED_KEY_MATERIAL_MIN;
+use inspectah_core::machine_state::{CLOSED_KEY_MATERIAL_MIN, rpm_backup_base};
 use inspectah_core::redaction::{
     URL_CREDENTIAL_MASK, URL_USERINFO_PLACEHOLDER, is_compose_file_name, redaction_token,
     redaction_tokens, repo_credential_spans, scrub_compose_secrets, scrub_repo_credentials,
@@ -3083,20 +3083,16 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // Taken before the config pass scrubs anything: the sysctl pass needs
     // the text as read to know whether a config entry is the same copy.
     let config_originals = config_originals_at_sysctl_paths(snapshot);
-    // A `.repo` file's Configuration row holds the same URLs as its repo
-    // inventory entry, and both reach the snapshot.
-    let repo_files: HashSet<Destination> = snapshot
-        .rpm
-        .iter()
-        .flat_map(|rpm| &rpm.repo_files)
-        .filter_map(|f| Destination::new(&f.path).ok())
-        .collect();
-
     // Scan config file contents
     if let Some(ref mut config) = snapshot.config {
         for file in &mut config.files {
             let mut written = Vec::new();
-            if Destination::new(&file.path).is_ok_and(|d| repo_files.contains(&d))
+            // A `.repo` file's Configuration row holds the same URLs as
+            // its repo inventory entry, and rpm's copy of one
+            // (`vendor.repo.rpmsave`) is in its format but in no
+            // inventory, so the file's path and not the inventory picks
+            // the scrub.
+            if is_repo_file_path(rpm_backup_base(&file.path).unwrap_or(&file.path))
                 && let Some((scrubbed, at, finding)) = scrub_repo_urls(&file.content, &file.path)
             {
                 file.content = scrubbed;
@@ -6767,6 +6763,49 @@ baseurl = https://cdn.redhat.com
         }
         let (out, _) = mask_proxy_credentials("proxy_password=delta7 echo7", PATHS[4]);
         assert_eq!(out, "proxy_password=[REDACTED]");
+    }
+
+    /// rpm's copy of a `.repo` file, with no `.repo` file at its base
+    /// name and so no repo inventory entry, takes the repo URL scrub: a
+    /// credential that runs on over a continuation line leaves no byte in
+    /// the serialized snapshot, and each finding names the copy.
+    #[test]
+    fn rpm_copies_of_repo_files_take_the_repo_url_scrub() {
+        const PATHS: [&str; 4] = [
+            "/etc/yum.repos.d/vendor.repo.rpmsave",
+            "/etc/yum.repos.d/vendor.repo.rpmnew",
+            "/etc/yum.repos.d/vendor.repo.rpmorig",
+            "/etc/yum.repos.d/vendor.repo.rpmnew.rpmsave",
+        ];
+        const CONTENT: &str =
+            "[vendor]\ngpgkey=file://keys:orchid92\n  tulip17@repo.example.invalid/K\n";
+        const SECRETS: [&str; 2] = ["orchid92", "tulip17"];
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: PATHS
+                .iter()
+                .map(|path| ConfigFileEntry {
+                    path: path.to_string(),
+                    content: CONTENT.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+        });
+        redact(&mut snapshot, &RedactOptions::default());
+        let serialized = serde_json::to_string(&snapshot).expect("the snapshot serializes");
+        for secret in SECRETS {
+            assert!(
+                !serialized.contains(secret),
+                "{secret} survives: {serialized}"
+            );
+        }
+        for path in PATHS {
+            assert!(
+                snapshot.redactions.iter().any(|f| f.path == path),
+                "no finding names {path}"
+            );
+        }
     }
 
     /// A `proxy_password=` value is read as dnf reads it: to the end of

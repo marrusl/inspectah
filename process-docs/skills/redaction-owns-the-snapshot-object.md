@@ -100,7 +100,10 @@ serialized snapshot and every exported file for it. Other
 URL forms have dedicated scrubs in `redact()`: manifests use
 `scrub_manifest_auth` first, git remotes `mask_proxy_credentials` and
 `mask_url_user_names` in turn, and `.repo`
-files and their Configuration rows `scrub_repo_urls`, which applies core's `scrub_repo_credentials`: a
+files and their Configuration rows `scrub_repo_urls` (a row is picked by
+its path, rpm's copies such as `vendor.repo.rpmsave` included through
+`rpm_backup_base`, never by the repo inventory, which holds no copy),
+which applies core's `scrub_repo_credentials`: a
 URL begins at each `scheme://`, and its credential runs to the last `@`
 before the first `/` or `?` of its option value, reading on through the
 value's continuation lines. Never cut a value at a comma, `#`, `;`,
