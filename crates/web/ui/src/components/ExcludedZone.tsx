@@ -14,6 +14,7 @@ import { packageWarnConfirmation } from "./packageConfirmation";
 import {
   packagePendingKey,
   rpmRowState,
+  rpmUploadKey,
   type PackageIdentity,
 } from "../hooks/useRpmUpload";
 
@@ -159,7 +160,11 @@ export function ExcludedZone({
           const Container = isBlocked ? "span" : "label";
           return (
             <Container
-              key={`${pkg.repo}/${pkg.name}`}
+              key={
+                pkg.identity
+                  ? rpmUploadKey(pkg.identity)
+                  : `${pkg.repo}/${pkg.name}`
+              }
               style={{
                 display: "inline-flex",
                 // The shared control's notes take a line of their own.

@@ -265,6 +265,21 @@ describe("ExcludedZone", () => {
       { name: JOINED, identity: B, repo: "epel", ...decidedRow(false) },
     ];
 
+    it("keys each row by its own package", () => {
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        render(
+          <ExcludedZone mode="single" packages={pkgs} hasEverToggled={true} onToggle={vi.fn()} />,
+        );
+        const duplicateKey = errors.mock.calls.some((args) =>
+          args.some((a) => String(a).includes("same key")),
+        );
+        expect(duplicateKey).toBe(false);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
     it("toggles and holds each row by its own package", () => {
       const onToggle = vi.fn();
       render(
