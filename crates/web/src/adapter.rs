@@ -390,17 +390,21 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             // Compute added_count
             let added_count = members.iter().filter(|m| !m.in_base_image).count();
 
-            // Optional members the export still installs: the row reads
-            // "N optional still included", so an installed optional member
-            // the operator excluded, or one not among the added packages,
-            // does not count.
+            // The optional members the export installs by name (Mark
+            // Russell, 2026-12-21), read from the packages the preview's
+            // own render names, so the row's "N optional still included"
+            // and the summary's "N optional from groups" cannot drift from
+            // the Containerfile. An excluded optional member, one not among
+            // the added packages, and an included one the export leaves to
+            // dnf (a dependency the leaf filter drops) are not counted.
+            let named = &session.view().packages_named;
             let optional_spillover_count = group
                 .optional_installed
                 .iter()
                 .filter(|name| {
-                    projected_pkgs
-                        .iter()
-                        .any(|p| p.name == **name && p.disposition.is_included())
+                    projected_pkgs.iter().any(|p| {
+                        p.name == **name && named.contains(&format!("{}.{}", p.name, p.arch))
+                    })
                 })
                 .count();
 
@@ -576,6 +580,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         repo_effective: _,
         repo_states: _,
         repo_owned,
+        packages_named: _,
         generation,
     } = view;
     // `config_withheld` holds one entry per included config row, found by
@@ -2636,6 +2641,141 @@ mod tests {
             .find(|g| g.name == "Development Tools")
             .expect("group present");
         assert_eq!(group.optional_spillover_count, 1);
+    }
+
+    /// The optional count is the optional members the export installs by
+    /// name (Mark Russell, 2026-12-21), in every state a real-host run on
+    /// RHEL 9.8 and 10.2 measured for "Container Management" and its
+    /// optional `python3-psutil`, a non-leaf dependency of `cockpit`: the
+    /// default session, `python3-psutil` included (the group degraded, as
+    /// its member `buildah` is excluded), and both included (the group
+    /// renderable). Then a case the old count, "included in the
+    /// projection", got wrong: an included optional member no repo serves,
+    /// which the export leaves to a MANUAL block rather than naming. (A
+    /// non-leaf optional member the scan left included cannot be built
+    /// here: the session excludes non-leaf dependencies when it starts.)
+    /// The `# Optional members from` comment is printed exactly when the
+    /// count is not zero.
+    #[test]
+    fn optional_count_is_the_optional_members_the_export_names() {
+        use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, PackageState, RpmSection};
+        use inspectah_refine::types::{ItemId, RefinementOp};
+
+        const COMMENT: &str = "# Optional members from \"Container Management\"";
+        let pkg = |name: &str, repo: &str| PackageEntry {
+            name: name.into(),
+            arch: "x86_64".into(),
+            state: PackageState::Added,
+            disposition: Disposition::excluded(),
+            source_repo: repo.into(),
+            ..Default::default()
+        };
+        let snapshot = |psutil_repo: &str| {
+            let mut snap = InspectionSnapshot::new();
+            snap.rpm = Some(RpmSection {
+                packages_added: vec![
+                    PackageEntry {
+                        disposition: Disposition::included(),
+                        ..pkg("cockpit", "appstream")
+                    },
+                    pkg("buildah", "appstream"),
+                    pkg("python3-psutil", psutil_repo),
+                ],
+                leaf_packages: Some(vec!["cockpit.x86_64".into(), "buildah.x86_64".into()]),
+                leaf_dep_tree: serde_json::json!({ "cockpit.x86_64": ["python3-psutil.x86_64"] }),
+                installed_groups: Some(vec![InstalledGroup {
+                    name: "Container Management".into(),
+                    members: vec!["buildah".into()],
+                    optional_installed: vec!["python3-psutil".into()],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
+                }]),
+                ..Default::default()
+            });
+            snap
+        };
+        let include = |session: &mut RefineSession, name: &str| {
+            session
+                .apply(RefinementOp::SetInclude {
+                    item_id: ItemId::Package {
+                        name: name.into(),
+                        arch: "x86_64".into(),
+                    },
+                    include: true,
+                    acknowledged: false,
+                })
+                .unwrap();
+        };
+
+        struct Case {
+            what: &'static str,
+            session: RefineSession,
+            state: &'static str,
+            count: usize,
+        }
+        let default = RefineSession::new(snapshot("appstream"));
+        let mut psutil = RefineSession::new(snapshot("appstream"));
+        include(&mut psutil, "python3-psutil");
+        let mut both = RefineSession::new(snapshot("appstream"));
+        include(&mut both, "python3-psutil");
+        include(&mut both, "buildah");
+        let mut repoless = RefineSession::new(snapshot(""));
+        include(&mut repoless, "python3-psutil");
+        include(&mut repoless, "buildah");
+        let cases = [
+            Case {
+                what: "default session",
+                session: default,
+                state: "degraded",
+                count: 0,
+            },
+            Case {
+                what: "python3-psutil included, group degraded",
+                session: psutil,
+                state: "degraded",
+                count: 1,
+            },
+            Case {
+                what: "python3-psutil and buildah included",
+                session: both,
+                state: "renderable",
+                count: 1,
+            },
+            Case {
+                what: "included optional member no repo serves",
+                session: repoless,
+                state: "renderable",
+                count: 0,
+            },
+        ];
+        for case in cases {
+            let group = build_web_view(&case.session)
+                .package_groups
+                .into_iter()
+                .find(|g| g.name == "Container Management")
+                .expect("group present");
+            assert_eq!(group.render_state, case.state, "{}", case.what);
+            let preview = &case.session.view().containerfile_preview;
+            assert_eq!(
+                group.optional_spillover_count, case.count,
+                "{}:\n{preview}",
+                case.what
+            );
+            let named = preview.contains("\n    python3-psutil \\\n");
+            assert_eq!(
+                named,
+                case.count == 1,
+                "{}: the count is what the export names:\n{preview}",
+                case.what
+            );
+            assert_eq!(
+                preview.contains(COMMENT),
+                case.count > 0,
+                "{}: the comment heads named members only:\n{preview}",
+                case.what
+            );
+        }
     }
 
     #[test]

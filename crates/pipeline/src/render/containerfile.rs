@@ -120,6 +120,33 @@ pub fn render_containerfile(
     ))
 }
 
+/// [`render_containerfile_with_originals`], and the canonical `name.arch`
+/// ids of the packages that Containerfile names in a `dnf install` list:
+/// the plain list, the disabled-repo install and the repo-enabling
+/// install. A package a renderable group installs, one installed from an
+/// RPM file, and one left to a FIXME or a MANUAL block are not among them.
+///
+/// The set is the packages section's own decision from the same render,
+/// not a second reading of the snapshot, so a view that counts from it
+/// agrees with the Containerfile by construction, at no extra cost.
+/// Refine's group row and Packages summary count a group's optional
+/// members from it: the optional count is the optional members the export
+/// installs by name (Mark Russell, 2026-12-21).
+pub fn render_containerfile_with_names(
+    snap: &InspectionSnapshot,
+    materialized_roots: Option<&[String]>,
+    original_includes: &std::collections::HashMap<String, bool>,
+    render_ctx: Option<&RenderContext>,
+) -> (String, std::collections::BTreeSet<String>) {
+    let (lines, named) = containerfile_parts(
+        snap,
+        materialized_roots,
+        Some(original_includes),
+        render_ctx,
+    );
+    (join_containerfile(&lines), named)
+}
+
 pub fn render_containerfile_with_originals(
     snap: &InspectionSnapshot,
     materialized_roots: Option<&[String]>,
@@ -188,6 +215,17 @@ fn containerfile_lines(
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
 ) -> Vec<String> {
+    containerfile_parts(snap, materialized_roots, original_includes, render_ctx).0
+}
+
+/// The Containerfile's lines, before notes and the join, and the packages
+/// it names in a `dnf install` list ([`render_containerfile_with_names`]).
+fn containerfile_parts(
+    snap: &InspectionSnapshot,
+    materialized_roots: Option<&[String]>,
+    original_includes: Option<&std::collections::HashMap<String, bool>>,
+    render_ctx: Option<&RenderContext>,
+) -> (Vec<String>, std::collections::BTreeSet<String>) {
     let base_str = base_image_from_snapshot(snap);
     let mut lines: Vec<String> = Vec::new();
     // The uploads this render proved: the only evidence that an upload
@@ -261,7 +299,11 @@ fn containerfile_lines(
     ));
     let directory_commands = install_directory_commands(&ownership);
     let package_sysusers = package_sysusers_command(snap, &ownership);
-    let (mut package_lines, installs) = packages_section_lines(
+    let PackagesSection {
+        lines: mut package_lines,
+        installs,
+        named,
+    } = packages_section_lines(
         snap,
         original_includes,
         render_ctx,
@@ -385,7 +427,7 @@ fn containerfile_lines(
     lines.extend(tmpfiles_lines());
     lines.extend(validate_lines());
 
-    lines
+    (lines, named)
 }
 
 /// Check whether a specific inspector section is degraded (not failed).
@@ -1049,6 +1091,16 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     copies
 }
 
+/// What [`packages_section_lines`] renders, and what it decided.
+struct PackagesSection {
+    lines: Vec<String>,
+    /// Whether there is a package install `RUN`.
+    installs: bool,
+    /// The canonical ids of the packages named in a `dnf install` list
+    /// ([`render_containerfile_with_names`]).
+    named: std::collections::BTreeSet<String>,
+}
+
 /// The packages sections, and whether there is a package install `RUN`.
 /// That one `RUN` holds every package transaction, then one cleanup, the
 /// `verify-base.sh` call, and `directory_commands` (spec § 7.2, § 7.4).
@@ -1058,7 +1110,7 @@ fn packages_section_lines(
     render_ctx: Option<&RenderContext>,
     package_sysusers: Option<String>,
     directory_commands: &[String],
-) -> (Vec<String>, bool) {
+) -> PackagesSection {
     let mut lines = Vec::new();
 
     // `semanage` joins the plain list when the SELinux settings need it and
@@ -1070,7 +1122,13 @@ fn packages_section_lines(
     let rpm = match &snap.rpm {
         Some(rpm) => rpm,
         None if semanage_install => &no_rpm,
-        None => return (lines, false),
+        None => {
+            return PackagesSection {
+                lines,
+                installs: false,
+                named: std::collections::BTreeSet::new(),
+            };
+        }
     };
 
     // Partial leaf authority indicator for aggregate snapshots
@@ -1293,39 +1351,9 @@ fn packages_section_lines(
         (renderable, suppressed)
     };
 
-    // Provenance comments — explain why group members appear individually.
-    // Provenance comments for groups whose members appear individually.
-    // Ungrouped groups emit NO comment — their members silently join the
-    // individual packages section (per design: ungrouping = treat as leaf).
-    // Degraded groups get an explanatory comment. Optional spillover is
-    // always noted regardless of group state. Emitted just before the
-    // group and package section, whose individual packages they explain.
-    let mut provenance_lines: Vec<String> = Vec::new();
-    if let Some(ctx) = render_ctx
-        && let Some(groups) = &rpm.installed_groups
-    {
-        // Collect by group, sorted alphabetically
-        let mut sorted_groups: Vec<&inspectah_core::types::rpm::InstalledGroup> =
-            groups.iter().collect();
-        sorted_groups.sort_by(|a, b| a.name.cmp(&b.name));
-
-        for g in &sorted_groups {
-            if let Some(GroupRenderState::Degraded { reason }) = ctx.group_states.get(&g.name) {
-                provenance_lines.push(format!(
-                    "# \"{}\" degraded ({}): members rendered individually",
-                    g.name,
-                    degradation_reason_label(reason),
-                ));
-            }
-            // Optional spillover — always emitted regardless of group state
-            if !g.optional_installed.is_empty() {
-                provenance_lines.push(format!("# Optional members from \"{}\"", g.name));
-            }
-        }
-    }
-
     // Packages
     let mut install_names = Vec::new();
+    let mut named: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut refused_packages: Vec<String> = Vec::new();
 
     let leaf_filter: Option<std::collections::HashSet<String>> = rpm
@@ -1460,13 +1488,20 @@ fn packages_section_lines(
         // proof carries the repo-less annotation `demote_lost_routes`
         // gave it, and still owes the operator the FIXME naming what to
         // re-include.
+        let id = canonical_package_id(&pkg.name, &pkg.arch);
         match super::repo_enabling::repo_enabling_export(rpm, &install_repos, pkg) {
             super::repo_enabling::RepoEnablingExport::NotEnabling => match route {
-                PackageRoute::ByName => install_names.push(install_name),
-                PackageRoute::DisabledRepo(id) => disabled_repo_installs
-                    .entry(id.as_str().to_owned())
-                    .or_default()
-                    .push(install_name),
+                PackageRoute::ByName => {
+                    named.insert(id);
+                    install_names.push(install_name);
+                }
+                PackageRoute::DisabledRepo(repo) => {
+                    named.insert(id);
+                    disabled_repo_installs
+                        .entry(repo.as_str().to_owned())
+                        .or_default()
+                        .push(install_name);
+                }
                 // Installing it by name would need a repo the export no
                 // longer carries; it gets the demotion FIXME instead.
                 PackageRoute::LostRepo(id) => lost_routes.push((pkg, id)),
@@ -1477,6 +1512,7 @@ fn packages_section_lines(
                 PackageRoute::Upload(_) | PackageRoute::Repoless => {}
             },
             super::repo_enabling::RepoEnablingExport::Served => {
+                named.insert(id);
                 repo_enabling.push((pkg, install_name))
             }
             // A demoted package the operator uploaded an RPM for installs
@@ -1488,6 +1524,45 @@ fn packages_section_lines(
                     );
                     demoted.push((pkg, loss));
                 }
+            }
+        }
+    }
+
+    // Provenance comments for groups whose members appear individually.
+    // Ungrouped groups emit NO comment — their members silently join the
+    // individual packages section (per design: ungrouping = treat as leaf).
+    // Degraded groups get an explanatory comment. A group's optional
+    // members are noted whatever its state, but only when the export
+    // names at least one of them: a heading with nothing under it explains
+    // nothing. Emitted just before the group and package section, whose
+    // individual packages they explain.
+    let named_names: std::collections::HashSet<&str> = installable_packages
+        .iter()
+        .filter(|pkg| named.contains(&canonical_package_id(&pkg.name, &pkg.arch)))
+        .map(|pkg| pkg.name.as_str())
+        .collect();
+    let mut provenance_lines: Vec<String> = Vec::new();
+    if let Some(ctx) = render_ctx
+        && let Some(groups) = &rpm.installed_groups
+    {
+        // Collect by group, sorted alphabetically
+        let mut sorted_groups: Vec<&inspectah_core::types::rpm::InstalledGroup> =
+            groups.iter().collect();
+        sorted_groups.sort_by(|a, b| a.name.cmp(&b.name));
+
+        for g in &sorted_groups {
+            if let Some(GroupRenderState::Degraded { reason }) = ctx.group_states.get(&g.name) {
+                provenance_lines.push(format!(
+                    "# \"{}\" degraded ({}): members rendered individually",
+                    g.name,
+                    degradation_reason_label(reason),
+                ));
+            }
+            if g.optional_installed
+                .iter()
+                .any(|name| named_names.contains(name.as_str()))
+            {
+                provenance_lines.push(format!("# Optional members from \"{}\"", g.name));
             }
         }
     }
@@ -1754,7 +1829,11 @@ fn packages_section_lines(
         }
     }
 
-    (lines, installs)
+    PackagesSection {
+        lines,
+        installs,
+        named,
+    }
 }
 
 /// The `# Not carried:` block: a header with the reason and the count of

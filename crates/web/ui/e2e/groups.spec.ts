@@ -120,8 +120,9 @@ test.describe("Group rendering", () => {
 
   // ── 4. Optional spillover shows provenance ────────────────────────
   test("optional spillover shows provenance", async ({ page }) => {
-    // The fixture has optional_spillover_count: 1 on the "Web Server" group.
-    // The summary line should reflect this.
+    // The fixture has optional_spillover_count: 1 on the "Web Server" group:
+    // mod_security, which the export installs by name, and not the local
+    // install custom-agent. The summary line should reflect this.
     const summary = page.getByTestId("package-list-summary");
     await expect(summary).toBeVisible();
     await expect(summary).toContainText("1 optional from groups");
@@ -201,7 +202,7 @@ test.describe("Group rendering", () => {
     });
 
     const statsBar = page.locator(".inspectah-statsbar");
-    await expect(statsBar.getByText(/Packages:\s*2 included/)).toBeVisible();
+    await expect(statsBar.getByText(/Packages:\s*3 included/)).toBeVisible();
     await groupRow.locator(".inspectah-group-row__chevron").click();
     for (const member of ["httpd", "mod_ssl"]) {
       await expect(page.getByTestId(`group-member-${member}`)).toBeVisible();

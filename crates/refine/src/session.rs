@@ -18,7 +18,7 @@ use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, STORE_FILE_MOD
 use inspectah_pipeline::render::configtree::BASE_LINKS_DIR;
 use inspectah_pipeline::render::configtree::{unmanaged_file_withheld, unmanaged_withheld};
 use inspectah_pipeline::render::containerfile::{
-    render_containerfile, render_containerfile_with_originals,
+    render_containerfile, render_containerfile_with_names, render_containerfile_with_originals,
 };
 use inspectah_pipeline::render::not_carried::{named_unit_owners, not_carried_notice};
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
@@ -5254,13 +5254,17 @@ impl RefineSession {
             &self.render_context().verified_uploads,
         )
         .unwrap_or_default();
-        let containerfile_preview = render_containerfile_with_originals(
+        let original_includes: std::collections::HashMap<String, bool> = original_package_includes
+            .iter()
+            .map(|((n, a), &inc)| (canonical_package_id(n, a), inc))
+            .collect();
+        // The packages the preview names come from the same render, so a
+        // count read from them agrees with the Containerfile the operator
+        // sees and exports.
+        let (containerfile_preview, packages_named) = render_containerfile_with_names(
             &projected,
             Some(&materialized_roots),
-            &original_package_includes
-                .iter()
-                .map(|((n, a), &inc)| (canonical_package_id(n, a), inc))
-                .collect(),
+            &original_includes,
             self.cached_render_context.as_ref(),
         );
         drop(preview_dir);
@@ -5297,6 +5301,7 @@ impl RefineSession {
             repo_effective,
             repo_states,
             repo_owned,
+            packages_named,
             generation: self.generation,
         });
 

@@ -291,17 +291,26 @@ pub fn kernel_arguments() -> InspectionSnapshot {
 }
 
 /// The `view-with-groups` preset: the single host with a renderable
-/// "Web Server" group whose members are httpd and mod_ssl, an optional
-/// member installed, and one ungrouped package.
+/// "Web Server" group whose members are httpd and mod_ssl, and two
+/// optional members installed: `mod_security`, which the export installs
+/// by name, and the local install `custom-agent`, which it does not. So
+/// the group's optional count is 1: it counts the optional members the
+/// export names, not every one the host has.
 pub fn with_groups() -> InspectionSnapshot {
     let mut snap = single_host();
     let rpm = snap.rpm.as_mut().expect("rpm");
     rpm.packages_added
         .push(package("mod_ssl", "2.4.57", "11.el9_4.1", APPSTREAM));
+    rpm.packages_added
+        .push(package("mod_security", "2.9.6", "1.el9", APPSTREAM));
+    rpm.leaf_packages
+        .as_mut()
+        .expect("the single host lists its leaves")
+        .push("mod_security.x86_64".into());
     rpm.installed_groups = Some(vec![InstalledGroup {
         name: "Web Server".into(),
         members: vec!["httpd".into(), "mod_ssl".into()],
-        optional_installed: vec!["custom-agent".into()],
+        optional_installed: vec!["mod_security".into(), "custom-agent".into()],
         membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
     }]);
     snap

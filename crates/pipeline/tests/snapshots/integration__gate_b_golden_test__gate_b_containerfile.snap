@@ -24,7 +24,6 @@ COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/
 #     && rm /tmp/gateb-probe-1.0-1.noarch.rpm
 
 # "Container Management" degraded (member excluded): members rendered individually
-# Optional members from "Container Management"
 
 # === Packages (34) ===
 COPY verify-base.sh /tmp/verify-base.sh

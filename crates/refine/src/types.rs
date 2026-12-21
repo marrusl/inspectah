@@ -611,6 +611,12 @@ pub struct RefinedView {
     /// view lists it as `repo_owned`.
     #[serde(skip)]
     pub repo_owned: Vec<RepoOwnedEntry>,
+    /// The canonical ids of the packages the preview names in a `dnf
+    /// install` list, from the same render
+    /// ([`render_containerfile_with_names`](inspectah_pipeline::render::containerfile::render_containerfile_with_names)).
+    /// Internal: the web view counts a group's optional members from it.
+    #[serde(skip)]
+    pub packages_named: std::collections::BTreeSet<String>,
     pub generation: u64,
 }
 

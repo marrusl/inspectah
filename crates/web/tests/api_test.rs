@@ -3786,12 +3786,14 @@ async fn api_view_includes_package_groups() {
                 },
                 ..Default::default()
             },
-            // An optional member the export installs, so it is counted.
+            // An optional member the export installs by name, from the
+            // repo that served it, so it is counted.
             PackageEntry {
                 name: "valgrind".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 disposition: Disposition::included(),
+                source_repo: "appstream".into(),
                 ..Default::default()
             },
         ],
@@ -3803,8 +3805,7 @@ async fn api_view_includes_package_groups() {
         }]),
         ..Default::default()
     });
-    // Default triage excludes a package with no recorded repo; include the
-    // optional member so the count has one to find.
+    // Include the optional member so the count has one to find.
     let mut session = RefineSession::new(snap);
     session
         .apply(inspectah_refine::types::RefinementOp::SetInclude {
