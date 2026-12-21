@@ -89,3 +89,86 @@ test.describe("An RPM uploaded before the page loaded", () => {
     await expect(agent).toContainText("RPM from host cache");
   });
 });
+
+// A repo-less package the defaults left out with `unknown_provenance`, its
+// RPM in the host's dnf cache: the server sends that reason at `warn` until
+// an upload matches, and with a matched upload sends the row at `plain`
+// with no reason, since the export installs it from the upload.
+function excludedRepolessView(uploaded: boolean): unknown {
+  const body = JSON.parse(fs.readFileSync(VIEW, "utf-8")) as {
+    packages: (ViewPackage & { level: string })[];
+  };
+  for (const pkg of body.packages) {
+    if (pkg.entry.name !== "custom-agent") continue;
+    pkg.entry.repoless_annotation = "No repo source: upload the RPM";
+    pkg.entry.repoless_cached = true;
+    if (uploaded) pkg.entry.uploaded = true;
+    pkg.entry.disposition = uploaded
+      ? { kind: "decided", include: false, edited: false }
+      : {
+          kind: "decided",
+          include: false,
+          edited: false,
+          reason: { kind: "unknown_provenance" },
+        };
+    pkg.level = uploaded ? "plain" : "warn";
+  }
+  return body;
+}
+
+test.describe("The provenance warning on a repo-less package", () => {
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  for (const uploaded of [false, true]) {
+    test(
+      uploaded
+        ? "a matched upload shows no warning and includes without a confirmation"
+        : "with no upload, the warning shows and an include asks first",
+      async ({ page }) => {
+        await applyMockApi(page, "single-host");
+        await page.route("**/api/view", (route) =>
+          route.request().method() === "GET"
+            ? route.fulfill({ json: excludedRepolessView(uploaded) })
+            : route.continue(),
+        );
+        const ops: unknown[] = [];
+        await page.route("**/api/op", (route) => {
+          ops.push(route.request().postDataJSON());
+          return route.fulfill({
+            json: { view: excludedRepolessView(uploaded), left_unchanged: [] },
+          });
+        });
+        await page.goto("/");
+        await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+
+        const agent = page.getByTestId("package-row-custom-agent.x86_64");
+        await expect(agent).toBeVisible();
+        if (uploaded) {
+          await expect(agent).toContainText("RPM provided");
+          await expect(agent).not.toContainText("Unknown provenance");
+          await expect(agent).not.toContainText(
+            "may not be able to install it",
+          );
+        } else {
+          await expect(agent).toContainText("RPM from host cache");
+          await expect(agent).toContainText("Unknown provenance");
+        }
+
+        await agent.getByTestId("disposition-switch").click();
+        const dialog = page.getByRole("dialog", {
+          name: "Include a package with no repo source?",
+        });
+        if (uploaded) {
+          await expect.poll(() => ops.length).toBe(1);
+          await expect(dialog).toHaveCount(0);
+          expect(JSON.stringify(ops[0])).toContain('"include":true');
+        } else {
+          await expect(dialog).toBeVisible();
+          expect(ops).toHaveLength(0);
+        }
+      },
+    );
+  }
+});

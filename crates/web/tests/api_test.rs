@@ -4491,6 +4491,91 @@ async fn an_upload_whose_header_contradicts_its_filename_is_refused() {
     }
 }
 
+/// A matched upload means the export can install the package, so the
+/// `unknown_provenance` warning no longer applies: the row is sent at
+/// `plain` with no reason, and an include needs no acknowledgement. The
+/// server records that include as acknowledged, so a resumed session,
+/// which replays before it rescans the uploads, still accepts it. A
+/// refused upload keeps the warning.
+#[tokio::test]
+async fn a_matched_upload_clears_the_unknown_provenance_warning() {
+    let (state, _tmp) = upload_state_for(vec![PackageEntry {
+        name: "custom-tool".into(),
+        version: "1.0".into(),
+        release: "1.el9".into(),
+        arch: "x86_64".into(),
+        disposition: Disposition::decided(
+            false,
+            Some(inspectah_core::defaults::reasons::DefaultReason::UnknownProvenance),
+        ),
+        repoless_annotation: "No repo source".into(),
+        ..Default::default()
+    }]);
+    let app = app(state);
+    let row = |view: &serde_json::Value| {
+        view["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["entry"]["name"] == "custom-tool")
+            .expect("custom-tool row")
+            .clone()
+    };
+    let include = ack_set_include(
+        serde_json::json!({"kind": "Package", "key": {"name": "custom-tool", "arch": "x86_64"}}),
+        true,
+        false,
+    );
+
+    // A refused upload: the header names another package.
+    let (status, _) = post_upload(
+        &app,
+        &[file_part(
+            "custom-tool-1.0-1.el9.x86_64.rpm",
+            &TestRpm::new("units", "2.21", "5.el9", "x86_64").bytes(),
+        )],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let before = row(&view(&app).await);
+    assert_eq!(before["level"], "warn", "{before}");
+    assert_eq!(
+        before["entry"]["disposition"]["reason"]["kind"], "unknown_provenance",
+        "{before}"
+    );
+    let (status, _) = post_json(&app, "/api/op", include.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A matched upload.
+    let (status, body) = post_upload(
+        &app,
+        &[file_part(
+            "custom-tool-1.0-1.el9.x86_64.rpm",
+            &rpm("custom-tool-1.0-1.el9.x86_64.rpm", b"an rpm"),
+        )],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = row(&view(&app).await);
+    assert_eq!(after["entry"]["uploaded"], true, "{after}");
+    assert_eq!(after["level"], "plain", "{after}");
+    assert!(after["entry"]["disposition"]["reason"].is_null(), "{after}");
+
+    let (status, body) = post_json(&app, "/api/op", include).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let included = row(&view(&app).await);
+    assert_eq!(
+        included["entry"]["disposition"]["include"], true,
+        "{included}"
+    );
+    let (_, ops) = get_json(&app, "/api/ops").await;
+    let recorded = ops.as_array().unwrap().last().expect("one op").clone();
+    assert!(
+        recorded.to_string().contains(r#""acknowledged":true"#),
+        "{recorded}"
+    );
+}
+
 #[tokio::test]
 async fn an_upload_that_is_not_a_binary_rpm_is_refused() {
     let source = TestRpm::new("custom-tool", "1.0", "1.el9", "x86_64").source();

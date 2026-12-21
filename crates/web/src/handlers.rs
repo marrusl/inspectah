@@ -375,6 +375,7 @@ pub async fn apply_op(
     let mut session = state.session.lock().unwrap();
     let left_unchanged = match entry {
         TimelineEntry::Op(op) => {
+            let op = crate::upload::acknowledge_settled_include(&session, op);
             session
                 .apply_with_outcome(op)
                 .map_err(AppError)?

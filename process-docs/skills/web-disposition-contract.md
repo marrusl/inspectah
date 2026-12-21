@@ -147,7 +147,14 @@ a discard of a variant that is not selected and any op on an excluded
 row pass without it. A `warn` reason is written on a package
 (`unknown_provenance`) and a config path (`machine_state`,
 `machine_state_varies`); `may_be_warn` reads the opened snapshot, since
-no op writes a reason. A repo cascade and a group switch never
+no op writes a reason. A matched upload settles `unknown_provenance`
+(`upload::upload_settles_provenance`, on `PackageEntry.uploaded`): the
+adapter sends that row without the reason, so at `plain` with no label,
+sentence or confirmation, and `apply_op` records an include of it with
+`acknowledged: true` (`acknowledge_settled_include`). The flag goes into
+the op rather than the check skipping it, because `resume_from` replays
+the timeline before any upload is rescanned, and would refuse a bare
+include. A refused upload never sets `uploaded`, so the warning stays. A repo cascade and a group switch never
 acknowledge: `cascade_include` leaves an excluded `warn` row unchanged
 and the op's `OpOutcome::left_unchanged` lists it, which `/api/op`
 returns as `left_unchanged`. A switch that would move nothing but such

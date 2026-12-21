@@ -613,10 +613,21 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         .collect();
     let packages = packages
         .into_iter()
-        .map(|row| PackageRowDto {
-            level: row.entry.disposition.level(SINGLE_HOST),
-            advisories: Vec::new(),
-            row,
+        .map(|mut row| {
+            // A matched upload settles `unknown_provenance`, so the row
+            // drops the reason and with it the `warn` level and its
+            // confirmation; the server accepts the include unacknowledged
+            // (`upload::acknowledge_settled_include`).
+            if crate::upload::upload_settles_provenance(&row.entry)
+                && let Disposition::Decided { reason, .. } = &mut row.entry.disposition
+            {
+                *reason = None;
+            }
+            PackageRowDto {
+                level: row.entry.disposition.level(SINGLE_HOST),
+                advisories: Vec::new(),
+                row,
+            }
         })
         .collect();
 

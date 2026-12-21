@@ -225,7 +225,8 @@ export interface PackageEntry {
   /**
    * True if the refine session staged an upload for this package. The
    * server sets `repoless_cached` for an upload too; this is what tells
-   * the two apart.
+   * the two apart. A matched upload settles `unknown_provenance`: the
+   * server then sends `disposition` without that reason, at `plain`.
    */
   uploaded?: boolean;
   /** Version of the uploaded RPM when it differs from the installed version. */
@@ -372,7 +373,10 @@ export interface TriageTag {
 export interface RefinedPackage {
   entry: PackageEntry;
   triage: TriageTag;
-  /** `entry.disposition`'s level (Rust: `PackageRowDto`). */
+  /**
+   * `entry.disposition`'s level (Rust: `PackageRowDto`): `plain` with no
+   * reason once a matched upload settles `unknown_provenance`.
+   */
   level: OverrideLevel;
   /** The row's carry advisories. */
   advisories: CarryAdvisory[];
@@ -472,7 +476,9 @@ export interface RefinedView {
  * `acknowledged` (default false) says the operator confirmed an include of
  * a `warn` row. The server refuses, with 422 `warn_unacknowledged`, an op
  * that starts a `warn` row shipping or changes what an included one ships
- * without it. Only a confirmation dialog sets it.
+ * without it. Only a confirmation dialog sets it. A package whose matched
+ * upload settles its warning is sent at `plain`, and the server records
+ * its include as acknowledged.
  */
 export type RefinementOp =
   | {
