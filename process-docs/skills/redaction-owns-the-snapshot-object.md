@@ -982,10 +982,18 @@ redaction knows, and every hash regex is built from it. Each format's
   - the whole value of a key whose name holds `password` or `passwd` and
     `hash` or `crypt`, in any order and case (`password_hash`,
     `hashed_password`, `passwd_crypt`), after `=`, `:` or whitespace,
-    key and value quoted or not (`HASH_KEY_VALUE`). Only the key is
+    key and value quoted or not (`HASH_KEY_VALUE`). The hash must be
+    the whole value (`is_whole_key_value`): a quoted value's own closing
+    quote follows it, and a bare value ends at whitespace or the end of
+    the line, as the generic credential pattern's `\S+` reads one. A
+    hash-shaped prefix is not enough: `/etc/pwhashes` in
+    `password_hash_file = "/etc/pwhashes-current"` and
+    `_loadUserPreferences` before `()` both spell a hash. Only the key is
     case-insensitive: the hash's last-character class must not be;
   - kickstart's crypted passwords, on a line with `--iscrypted`
-    (`has_iscrypted_flag`): `rootpw`'s password argument wherever it
+    (`has_iscrypted_flag`), the options read as pykickstart reads them,
+    with `shlex`'s quoting (`kickstart_args`), so `'--iscrypted'` and
+    `--"iscrypted"` count: `rootpw`'s password argument wherever it
     stands among the options (`KICKSTART_ROOTPW_HASH`), and `user`'s
     `--password=HASH` or `--password HASH` (`KICKSTART_USER_HASH`).
 
@@ -999,7 +1007,11 @@ lines; SELinux contexts, `/etc/subuid`, `/etc/inittab` and
 `/etc/passwd`'s `x` never fit. Not covered: an unprefixed hash after any
 other key (`hash:`, `secret_digest:`) or standing alone in free text,
 the cost of not corrupting identifiers, or in any other field
-(`/etc/security/opasswd`'s list, smbpasswd's hash fields).
+(`/etc/security/opasswd`'s list, smbpasswd's hash fields). Nor is an
+htpasswd line whose name starts with Unicode whitespace Apache does not
+trim, such as U+00A0: `LAST_FIELD_HASH` refuses any `\s` as the name's
+first character, while Apache trims only ASCII whitespace and keeps the
+rest in the name. This miss is accepted (Mark Russell, 2026-12-21).
 
 A password field can start with a lock-marker run: `!` locks it, `*`
 disables it, and `usermod -L` adds a `!` before whatever is there, so

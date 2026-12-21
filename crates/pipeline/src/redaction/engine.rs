@@ -10568,7 +10568,8 @@ PORT=8080
     /// An unprefixed hash, BSDI's included, is read in a credential
     /// directive: the value of a key named for a password hash, and
     /// kickstart's `rootpw` and `user` passwords with `--iscrypted`, the
-    /// key or value quoted or not. Only the hash is replaced.
+    /// key, value or option quoted or not, as kickstart's shell-style
+    /// reading takes a quoted option. Only the hash is replaced.
     #[test]
     fn credential_directives_lose_unprefixed_hashes() {
         let mut cases: Vec<(&str, String, &str)> = Vec::new();
@@ -10580,6 +10581,7 @@ PORT=8080
                 format!("passwd_crypt '{hash}'\n"),
                 format!("PASSWORD_HASH='{hash}'\n"),
                 format!("{{\"user\": {{\"password_hash\": \"{hash}\"}}}}\n"),
+                format!("password_hash = {hash}  # rotated\n"),
             ] {
                 cases.push(("/etc/app/settings.conf", line, hash));
             }
@@ -10589,6 +10591,9 @@ PORT=8080
                 format!("rootpw {hash} --iscrypted\n"),
                 format!("user --name=alice --iscrypted --password={hash}\n"),
                 format!("user --name=alice --password {hash} --iscrypted --groups=wheel\n"),
+                format!("rootpw '--iscrypted' {hash}\n"),
+                format!("user --name=sample \"--iscrypted\" --password {hash}\n"),
+                format!("user --name=sample --\"iscrypted\" \"--password\" '{hash}'\n"),
             ] {
                 cases.push(("/root/anaconda-ks.cfg", line, hash));
             }
@@ -10603,7 +10608,8 @@ PORT=8080
     /// ends a DES block spells one (`_loadUserPreferences`, a mangled C++
     /// name): carried code stays byte for byte as written. One with an `_`
     /// inside has a character no hash has, and a hash-like run inside a
-    /// longer value is no whole value.
+    /// longer value, quoted or bare, is no whole value, even after a key
+    /// named for a password hash.
     #[test]
     fn underscore_identifiers_are_not_bsdi_hashes() {
         for content in [
@@ -10621,6 +10627,10 @@ PORT=8080
             "password_hash: _J9..abcdwjMvxhwJUukA\n",
             "password_hash: _J9..abcdwjMvxhwJUuk_x\n",
             "password_hash_rounds = 5000\n",
+            "password_hash_file = \"/etc/pwhashes-current\"\n",
+            "password_hash_file = /etc/pwhashes-current\n",
+            "password_hash = _loadUserPreferences()\n",
+            "password_hash: \"_J9..abcdwjMvxhwJUuk rotated\"\n",
         ] {
             assert_kept("/etc/app.conf", content);
         }

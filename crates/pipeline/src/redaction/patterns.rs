@@ -548,7 +548,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: None,
+            accept: Some(is_whole_key_value),
             paths: None,
             remediation: "Remove password hash or use a secrets manager",
         },
@@ -733,23 +733,45 @@ macro_rules! key_name_byte {
     };
 }
 
+/// Name of the capture group holding the quote, if any, that opens a
+/// [`HASH_KEY_VALUE`] value.
+const OPEN_QUOTE_GROUP: &str = "open";
+
+/// Name of the capture group holding what ends a [`HASH_KEY_VALUE`]
+/// hash: a quote, whitespace, or nothing at the end of a line.
+const VALUE_END_GROUP: &str = "end";
+
 /// An unprefixed hash as the value of a key whose name holds `password`
 /// or `passwd` and `hash` or `crypt`, in either order and any case
 /// (`password_hash`, `hashed_password`, `PasswdCrypt`), after `=`, `:` or
 /// whitespace, the key and the value each quoted or not. The hash must be
-/// the whole value: the byte after it is none of crypt's alphabet or an
-/// identifier's, so `password_hash: _loadUserPreferencesX` is no hash.
-/// Only the key spells a credential here; the hash's own classes stay
+/// the whole value ([`is_whole_key_value`]), so
+/// `password_hash_file = "/etc/pwhashes-current"` is no hash. Only the
+/// key spells a credential here; the hash's own classes stay
 /// case-sensitive, as its last character's must.
 static HASH_KEY_VALUE: LazyLock<String> = LazyLock::new(|| {
     let byte = key_name_byte!();
     let pass = "(?i:password|passwd)";
     let hash = "(?i:hash|crypt)";
     format!(
-        r#"(?m)(?:^|[^A-Za-z0-9_.\-])["']?{byte}*(?:{pass}{byte}*{hash}|{hash}{byte}*{pass}){byte}*["']?(?:[ \t]*[=:][ \t]*|[ \t]+)["']?(?P<{SECRET_GROUP}>{})(?:[^./0-9A-Za-z_]|$)"#,
+        r#"(?m)(?:^|[^A-Za-z0-9_.\-])["']?{byte}*(?:{pass}{byte}*{hash}|{hash}{byte}*{pass}){byte}*["']?(?:[ \t]*[=:][ \t]*|[ \t]+)(?P<{OPEN_QUOTE_GROUP}>["']?)(?P<{SECRET_GROUP}>{})(?P<{VALUE_END_GROUP}>["']|[ \t\r]|$)"#,
         hash_alternation(&[Detection::CredentialContext])
     )
 });
+
+/// Whether a [`HASH_KEY_VALUE`] hash is the key's whole value: a quoted
+/// value's closing quote, the one that opened it, follows the hash; a
+/// bare value runs to whitespace or the end of its line, as the generic
+/// credential pattern reads one ([`GENERIC_CREDENTIAL`]).
+fn is_whole_key_value(_content: &str, caps: &Captures<'_>) -> bool {
+    let (Some(open), Some(end)) = (caps.name(OPEN_QUOTE_GROUP), caps.name(VALUE_END_GROUP)) else {
+        return false;
+    };
+    match open.as_str() {
+        "" => !matches!(end.as_str(), "\"" | "'"),
+        quote => end.as_str() == quote,
+    }
+}
 
 /// kickstart's `rootpw` line with a whitespace-separated argument, quoted
 /// or not, that is an unprefixed hash: the password, wherever it stands
@@ -763,24 +785,67 @@ static KICKSTART_ROOTPW_HASH: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// kickstart's `user` line whose `--password=` or `--password` argument
-/// is an unprefixed hash, quoted or not. Read only with `--iscrypted` on
-/// the line ([`has_iscrypted_flag`]).
+/// is an unprefixed hash, the option and the hash each quoted or not.
+/// Read only with `--iscrypted` on the line ([`has_iscrypted_flag`]).
 static KICKSTART_USER_HASH: LazyLock<String> = LazyLock::new(|| {
     format!(
-        r#"(?m)^[ \t]*user[ \t][^\r\n]*?--password(?:=|[ \t]+)["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r]|$)"#,
+        r#"(?m)^[ \t]*user[ \t][^\r\n]*?--password["']?(?:=|[ \t]+)["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r]|$)"#,
         hash_alternation(&[Detection::CredentialContext])
     )
 });
 
 /// Whether the line a kickstart match starts on has the `--iscrypted`
-/// option, so its password is a hash.
+/// option, read as kickstart reads its options ([`kickstart_args`]), so
+/// `'--iscrypted'` counts: its password is a hash.
 fn has_iscrypted_flag(content: &str, caps: &Captures<'_>) -> bool {
     let Some(whole) = caps.get(0) else {
         return false;
     };
     let line = &content[whole.start()..];
     let line = line.split('\n').next().unwrap_or(line);
-    line.split_whitespace().any(|arg| arg == "--iscrypted")
+    kickstart_args(line).iter().any(|arg| arg == "--iscrypted")
+}
+
+/// The arguments of one kickstart line as pykickstart splits them, with
+/// Python's `shlex` in POSIX mode: space, tab and carriage return separate
+/// them; `'...'` is literal; in `"..."` a backslash escapes only `"` and
+/// itself; elsewhere a backslash escapes any character; and quoted and
+/// bare parts next to each other are one argument (`--"iscrypted"`). An
+/// unclosed quote runs to the end of the line, where `shlex` would fail,
+/// so a malformed line still has its options read. `#` is not read as a
+/// comment, so an `--iscrypted` after one still counts: masking a
+/// plain-text password costs nothing.
+fn kickstart_args(line: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut arg: Option<String> = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\r' => args.extend(arg.take()),
+            '\'' => {
+                let arg = arg.get_or_insert_with(String::new);
+                arg.extend(chars.by_ref().take_while(|&q| q != '\''));
+            }
+            '"' => {
+                let arg = arg.get_or_insert_with(String::new);
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' => match chars.next() {
+                            Some(e @ ('"' | '\\')) => arg.push(e),
+                            Some(e) => arg.extend(['\\', e]),
+                            None => arg.push('\\'),
+                        },
+                        q => arg.push(q),
+                    }
+                }
+            }
+            '\\' => arg.get_or_insert_with(String::new).extend(chars.next()),
+            c => arg.get_or_insert_with(String::new).push(c),
+        }
+    }
+    args.extend(arg);
+    args
 }
 
 /// A lock-marker run: `!` locks a password field and `*` disables it, and
@@ -1189,6 +1254,28 @@ mod tests {
         ] {
             let whole = Regex::new(&format!("^(?:{})$", format.pattern())).unwrap();
             assert!(!whole.is_match(near_miss), "{format:?}: {near_miss}");
+        }
+    }
+
+    /// A kickstart line splits into the arguments Python's `shlex.split`
+    /// gives for it.
+    #[test]
+    fn kickstart_args_split_as_shlex_does() {
+        for (line, args) in [
+            ("rootpw --iscrypted X", &["rootpw", "--iscrypted", "X"][..]),
+            ("rootpw '--iscrypted'\tX\r", &["rootpw", "--iscrypted", "X"]),
+            (
+                "user \"--iscrypted\" --name=a",
+                &["user", "--iscrypted", "--name=a"],
+            ),
+            ("user --\"is\"'crypted'", &["user", "--iscrypted"]),
+            ("user \\--iscrypted", &["user", "--iscrypted"]),
+            ("user \"a\\\"b\\\\c\\d\"", &["user", "a\"b\\c\\d"]),
+            ("user 'a\\b' ''", &["user", "a\\b", ""]),
+            ("user \"--iscrypted", &["user", "--iscrypted"]),
+            ("user '--iscrypted x'", &["user", "--iscrypted x"]),
+        ] {
+            assert_eq!(kickstart_args(line), args, "{line:?}");
         }
     }
 
