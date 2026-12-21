@@ -86,7 +86,12 @@ Where each path applies them:
   view leaves the fetch error alone. So a view requested before the
   change and answering after it cannot undo the change on screen, even
   when the refetch fails; the row keeps the state the hook gave it until
-  a view at or past the floor arrives. The guarantee covers the page's
+  a view at or past the floor arrives. A batch changes a row as each file
+  is accepted, so `uploadFiles` hands each accepted file's generation to
+  `useView.raiseFloor` before sending the next file, and `App` refetches
+  once at the end; raising the floor only at the end let a late view
+  erase an earlier file's upload while a later file was pending. The
+  guarantee covers the page's
   own changes only: a change another tab or client makes still reaches
   this page through the generation order alone. A removal clears the
   stale `repoless_cached` locally until that view brings the server's

@@ -212,14 +212,17 @@ interface HeldView {
 /**
  * Serve `first` as the page's first view and hold every later view
  * request in the returned list. An upload of tool-a and its removal
- * answer at the generations given, as the server's would.
+ * answer at the generations given, as the server's would. `uploadBody`,
+ * when given, answers the nth upload (from 0) instead, and may hold it.
  */
 function serveHeld(
   first: unknown,
   generations: { upload: number; remove: number },
+  uploadBody?: (nth: number) => Promise<unknown>,
 ): HeldView[] {
   const held: HeldView[] = [];
   let firstServed = false;
+  let uploads = 0;
   const routes: Record<string, unknown> = {
     "/api/health": fixture("repos.health"),
     "/api/groups": fixture("repos.groups"),
@@ -231,16 +234,16 @@ function serveHeld(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/upload-rpm" && init?.method === "POST") {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            uploaded: 1,
-            matched: "tool-a.x86_64",
-            status: "matched",
-            generation: generations.upload,
-          }),
-        };
+        const nth = uploads++;
+        const body = uploadBody
+          ? await uploadBody(nth)
+          : {
+              uploaded: 1,
+              matched: "tool-a.x86_64",
+              status: "matched",
+              generation: generations.upload,
+            };
+        return { ok: true, status: 200, json: async () => body };
       }
       if (url.startsWith("/api/upload-rpm/") && init?.method === "DELETE") {
         return {
@@ -359,6 +362,85 @@ describe("a view requested before an RPM change answers after it", () => {
     await waitFor(() => expect(held).toHaveLength(2));
     await act(async () => held[1].fail());
     await act(async () => held[0].answer(viewWith(NOT_UPLOADED, 1)));
+
+    expect(
+      within(toolARow()).getByRole("button", {
+        name: "Remove uploaded RPM for tool-a.x86_64",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(toolARow()).queryByRole("button", {
+        name: "Upload RPM for tool-a.x86_64",
+      }),
+    ).toBeNull();
+  });
+
+  // Each file of a batch changes the row as the server accepts it, so the
+  // floor has to rise then too, not once the last file has answered.
+  it("does not take back a batch file's upload while a later file is pending", async () => {
+    let answerSecond: (body: unknown) => void = () => {};
+    const second = new Promise<unknown>((resolve) => {
+      answerSecond = resolve;
+    });
+    const held = serveHeld(
+      viewWith(UPLOADED, 0),
+      { remove: 1, upload: 2 },
+      (nth) =>
+        nth === 0
+          ? Promise.resolve({
+              uploaded: 1,
+              matched: "tool-a.x86_64",
+              status: "matched",
+              generation: 2,
+            })
+          : second,
+    );
+    render(<App />);
+    await screen.findByTestId("package-row-tool-a.x86_64");
+
+    await removeToolA();
+    await waitFor(() => expect(held).toHaveLength(1));
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Upload RPMs \(/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(dialog.querySelector('input[type="file"]')!, {
+      target: {
+        files: [
+          new File(["rpm"], "tool-a-1.0-1.el9.x86_64.rpm", {
+            type: "application/x-rpm",
+          }),
+          new File(["rpm"], "other-1.0-1.el9.x86_64.rpm", {
+            type: "application/x-rpm",
+          }),
+        ],
+      },
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Confirm upload" }),
+    );
+    // The first file is accepted and the second is still on its way.
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(([url]) => url === "/api/upload-rpm"),
+      ).toHaveLength(2),
+    );
+
+    await act(async () => held[0].answer(viewWith(NOT_UPLOADED, 1)));
+    await act(async () =>
+      answerSecond({
+        uploaded: 1,
+        matched: null,
+        status: "unmatched",
+        generation: 2,
+      }),
+    );
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held[1].fail());
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     expect(
       within(toolARow()).getByRole("button", {

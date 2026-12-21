@@ -652,13 +652,19 @@ function SingleHostApp({
     [rpmUpload, view.invalidateAt],
   );
 
+  // A batch changes a row as each file is accepted, so the floor rises
+  // with each one, before the next is sent; one refetch at the end then
+  // brings everything the batch changed.
   const handleBatchUpload = useCallback(
     async (files: File[]) => {
-      const { outcomes, generation } = await rpmUpload.uploadFiles(files);
+      const { outcomes, generation } = await rpmUpload.uploadFiles(
+        files,
+        view.raiseFloor,
+      );
       if (generation !== null) view.invalidateAt(generation);
       return outcomes;
     },
-    [rpmUpload, view.invalidateAt],
+    [rpmUpload, view.raiseFloor, view.invalidateAt],
   );
 
   const handleUploadClick = useCallback((canonicalKey: string) => {

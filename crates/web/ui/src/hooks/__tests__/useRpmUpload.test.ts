@@ -539,10 +539,17 @@ describe("useRpmUpload", () => {
       outcomes: [],
       generation: null,
     };
+    const onAccepted = vi.fn();
     await act(async () => {
-      batch = await result.current.uploadFiles([a, b, c]);
+      batch = await result.current.uploadFiles([a, b, c], onAccepted);
     });
     expect(mockFetch).toHaveBeenCalledTimes(3);
+    // Each accepted file's generation, as it answered and before the next
+    // file was sent; the refused file has none.
+    expect(onAccepted.mock.calls).toEqual([[3], [4]]);
+    expect(onAccepted.mock.invocationCallOrder[0]).toBeLessThan(
+      mockFetch.mock.invocationCallOrder[1],
+    );
     // The highest generation an accepted file answered with.
     expect(batch.generation).toBe(4);
     expect(batch.outcomes).toEqual([

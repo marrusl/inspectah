@@ -69,9 +69,14 @@ export interface UseRpmUploadResult {
   needsUploadCount: number;
   /**
    * Upload every file, in order. A refused file does not stop the rest;
-   * the result says what the server made of each file.
+   * the result says what the server made of each file. `onAccepted` gets
+   * each accepted file's generation as soon as it answers, before the next
+   * file is sent, since the file's row has already changed by then.
    */
-  uploadFiles: (files: File[]) => Promise<BatchUploadResult>;
+  uploadFiles: (
+    files: File[],
+    onAccepted?: (generation: number) => void,
+  ) => Promise<BatchUploadResult>;
   /** Get names of packages that need RPM uploads. */
   needsUploadPackages: string[];
   /** Filenames that were uploaded but did not match any package. */
@@ -252,12 +257,16 @@ export function useRpmUpload(): UseRpmUploadResult {
   }, [repolessMap, uploadedSet]);
 
   const uploadFiles = useCallback(
-    async (files: File[]): Promise<BatchUploadResult> => {
+    async (
+      files: File[],
+      onAccepted?: (generation: number) => void,
+    ): Promise<BatchUploadResult> => {
       const outcomes: BatchUploadOutcome[] = [];
       let latest: number | null = null;
       for (const file of files) {
         try {
           const { matched, generation } = await uploadRpm(file);
+          onAccepted?.(generation);
           latest = Math.max(latest ?? generation, generation);
           outcomes.push(
             matched

@@ -18,6 +18,12 @@ export interface UseViewResult {
    */
   invalidateAt: (generation: number) => void;
   /**
+   * Show no view older than `generation` from now on, as `invalidateAt`
+   * does, without refetching: for a run of changes that refetches once at
+   * the end, so each change is guarded from the moment it is accepted.
+   */
+  raiseFloor: (generation: number) => void;
+  /**
    * Show a view the caller already fetched, in the same render, without
    * another request, unless the view on screen has a newer generation.
    * Fetches still in flight are judged by generation when they answer, so
@@ -69,10 +75,17 @@ export function useView(): UseViewResult {
     setTick((t) => t + 1);
   }, []);
 
-  const invalidateAt = useCallback((generation: number) => {
+  const raiseFloor = useCallback((generation: number) => {
     floorRef.current = Math.max(floorRef.current, generation);
-    setTick((t) => t + 1);
   }, []);
+
+  const invalidateAt = useCallback(
+    (generation: number) => {
+      raiseFloor(generation);
+      setTick((t) => t + 1);
+    },
+    [raiseFloor],
+  );
 
   const publish = useCallback(
     (view: ViewResponse) => {
@@ -108,5 +121,14 @@ export function useView(): UseViewResult {
       });
   }, [tick, show]);
 
-  return { data, loading, error, refetch, invalidate, invalidateAt, publish };
+  return {
+    data,
+    loading,
+    error,
+    refetch,
+    invalidate,
+    invalidateAt,
+    raiseFloor,
+    publish,
+  };
 }
