@@ -204,8 +204,9 @@ walk, orphans, authselect's edited files) runs both:
   PAM links. The walk records every unowned path it does not refuse, so
   the orphan pass only ever sees refused paths; while it applied almost
   none of the exclusions, that was an exclusion bypass, reproduced with
-  a test fixture only (below), that brought a refused path back as an
-  `Orphaned` entry with its content. Its one exception is rpm's backup
+  a test fixture only, because the pass did not yet read dnf 4's history
+  (below), that brought a refused path back as an `Orphaned` entry with
+  its content. Its one exception is rpm's backup
   copies (`.rpmsave`, `.rpmnew`, `.rpmorig`), which the walk refuses
   beside the predicate: a `.rpmsave` is the edited config rpm kept when
   it removed the package. Add a walk exclusion to the predicate, never
@@ -224,12 +225,30 @@ walk, orphans, authselect's edited files) runs both:
   naming one. Every branch admits through these, so `rpm -Va`,
   authselect's advisories and the ostree tiers get the same screening.
   A copy of an ordinary config is still collected with its content.
-  **Known limit: the orphan pass finds nothing on a real dnf 4 host.**
-  `parse_removed_packages` takes a row's first token as the package
-  name, but `dnf history list` prints the numeric transaction ID first,
-  which the parser rejects, and a mixed-action row may carry none of
-  the action words it reads. The orphan tests feed it package-name-first
-  rows; they cover the branch, not dnf interoperability. Package ownership and `rpm -Va` rows are not
+  **Where the orphan pass gets removed packages.** dnf 4 (4.14 on RHEL
+  9, 4.20 on RHEL 10) names no package in `dnf history list`: a row is
+  the numeric ID, the cut-off command line, the date, an action summary
+  such as `Removed` or `Reason Change`, and a count. So `dnf_history.rs`
+  reads only the IDs from the list and passes all of them to one
+  `dnf history info <id> <id> ...`, which prints a block per transaction,
+  newest first, each with a `Packages Altered:` section of one line per
+  package: the action, the NEVRA, the repo. `Removed` and `Obsoleted`
+  count; `Upgraded`, `Downgraded`, `Reinstalled`, `Reason Change` and a
+  line marked `**` (not finished) do not. Only that section is read, as
+  the scriptlet output under it has lines like
+  `1 Removed "/etc/systemd/system/multi-user.target.wants/rsyslog.service"`.
+  Pass the IDs one by one: a range such as `1..last` merges the
+  transactions into one block. Two processes whatever the history's
+  length, both reading only the history database. A package removed
+  with `rpm -e` is not in dnf's history, so its leftovers are not found
+  (RHEL 9.8, 2026-12-21). The real output of both commands after
+  removing packages is in `testdata/fixtures/config/dnf-history/`; the
+  upgrade, downgrade and reinstall lines in the tests are hand-written,
+  because the guests' repos refused downloads. A RHEL 9.8 scan after
+  removing `rsyslog` and `chrony` with edited configs listed
+  `/etc/rsyslog.conf.rpmsave` and `/etc/chrony.conf.rpmsave` as
+  `Orphaned` and withheld `/etc/chrony.keys.rpmsave` as a service key
+  (2026-12-21). Package ownership and `rpm -Va` rows are not
   exclusions: the walk and the orphan scan check them on the walked
   spelling only (next bullet). With `/etc/app/state -> /etc`,
   `/etc/app/state/chrony.keys` read `/etc/chrony.keys` as `Config` before

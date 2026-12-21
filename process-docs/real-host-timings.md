@@ -163,3 +163,4 @@ rows. How to take a time and what each row needs is in
 | 2026-12-20 | `ff30ed378` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `refine operation` | 0.15 | `SetInclude` of `python3-psutil`. Including `buildah` took 0.14 and an RPM upload (`dos2unix`) 0.13. |
 | 2026-12-20 | `ff30ed378` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 0.27 | Untouched export, `x-ack-sensitive: true`. |
 | 2026-12-20 | `ff30ed378` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 0.26 | Untouched export, `x-ack-sensitive: true`. |
+| 2026-12-21 | `580190852` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 44 | Orphan detection check, no drift: `rsyslog` and `chrony` removed with edited configs. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:latest`. The CDN refused the guest's stale entitlement (403). Printed `Inspected in 7s`. |

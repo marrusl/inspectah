@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: scans and aggregates from earlier releases no longer load**: Snapshots move to schema 42, because an older aggregate gave each fleet user the first host's password and SSH keys, and loading cannot correct that. Re-scan the hosts and aggregate again.
 
 ### Fixed
+- **Orphan detection finds packages removed on RHEL**: on RHEL 9 and RHEL 10 the scan read no removed package from `dnf history`, so a config a removed package left behind, such as `/etc/rsyslog.conf.rpmsave`, was never listed as Orphaned. It now is, under the package's name, and left out of the image by default. Re-scan to get it.
 - **A file named after a removed package is left out like any other**: when a scan found a package removed in `dnf history`, a file under `/etc` whose name contained the package's name skipped the scan's exclusions, so a unit link such as `multi-user.target.wants/sync.service` became a copy of the unit file, and a file the scan never carries could be recorded. Re-scan to get it.
 - **User units enabled for every user stay enabled**: an administrator's user unit in `/etc/systemd/user/` that was enabled with `systemctl --global enable` lost its enablement in the image. The Containerfile now runs `systemctl --global enable` for it after the unit file is copied in, and the link shows as a Configuration Files advisory. Vendor user units are not covered. Re-scan to get it.
 - **A package group's optional count is what the export installs**: in Packages, "N optional still included" on a group row and "N optional from groups" in the summary now count the group's optional members that the Containerfile installs by name, for a group in any state. The Containerfile's `# Optional members from "<group>"` comment now appears only above such a member, where it could stand with nothing under it.
@@ -45,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The semanage helper package is listed once**: when the Containerfile needs `semanage`, it no longer adds `policycoreutils-python-utils` a second time if the install list already names that package with an architecture, such as `policycoreutils-python-utils.x86_64`. Export again to get it.
 
 ### Security
-- **Account backups and copies of protected files stay out of scans**: a scan could keep the password hashes in an account backup such as `/etc/shadow-` despite redaction, and the content of rpm's copy of a protected file such as `/etc/chrony.keys.rpmsave`, when a removed package's name or a link in `/etc` brought one in. A real-host trigger has not been demonstrated. Re-scan, and review scan bundles shared earlier.
+- **Account backups and copies of protected files stay out of scans**: a scan could keep the password hashes in an account backup such as `/etc/shadow-` despite redaction, and the content of rpm's copy of a protected file such as `/etc/chrony.keys.rpmsave`, when a removed package's name or a link in `/etc` brought one in. On RHEL, released versions reached one only through a link, not yet seen on a real host. Re-scan, and review scan bundles shared earlier.
 
 ## [0.9.1-beta.3] - 2026-12-17
 
