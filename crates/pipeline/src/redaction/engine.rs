@@ -6720,6 +6720,55 @@ baseurl = https://cdn.redhat.com
         }
     }
 
+    /// rpm's copy of an INI-style file (`.rpmsave`, `.rpmnew`, `.rpmorig`,
+    /// or several) is redacted in the file's format: a credential value,
+    /// a proxy password's included, runs to the end of its line, and one
+    /// that starts with an NSS or PAM word is still a secret. No secret
+    /// byte is left anywhere in the serialized snapshot, and each finding
+    /// names the copy's own path.
+    #[test]
+    fn rpm_copies_of_ini_files_are_redacted_in_the_files_format() {
+        const PATHS: [&str; 5] = [
+            "/etc/app/app.ini.rpmsave",
+            "/etc/app/app.conf.rpmnew",
+            "/etc/app/app.cnf.rpmorig",
+            "/etc/app/app.properties.rpmnew.rpmsave",
+            "/etc/dnf/dnf.conf.rpmsave",
+        ];
+        const CONTENT: &str = "[db]\npassword=alpha7 bravo7\n\
+             service_password=files charlie7\n\
+             proxy_password=delta7 echo7\n";
+        const SECRETS: [&str; 5] = ["alpha7", "bravo7", "charlie7", "delta7", "echo7"];
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: PATHS
+                .iter()
+                .map(|path| ConfigFileEntry {
+                    path: path.to_string(),
+                    content: CONTENT.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+        });
+        redact(&mut snapshot, &RedactOptions::default());
+        let serialized = serde_json::to_string(&snapshot).expect("the snapshot serializes");
+        for secret in SECRETS {
+            assert!(
+                !serialized.contains(secret),
+                "{secret} survives: {serialized}"
+            );
+        }
+        for path in PATHS {
+            assert!(
+                snapshot.redactions.iter().any(|f| f.path == path),
+                "no finding names {path}"
+            );
+        }
+        let (out, _) = mask_proxy_credentials("proxy_password=delta7 echo7", PATHS[4]);
+        assert_eq!(out, "proxy_password=[REDACTED]");
+    }
+
     /// A `proxy_password=` value is read as dnf reads it: to the end of
     /// its line when the key opens the line, whole when quoted, and to
     /// the next whitespace elsewhere.

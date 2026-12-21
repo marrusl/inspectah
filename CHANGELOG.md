@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The semanage helper package is listed once**: when the Containerfile needs `semanage`, it no longer adds `policycoreutils-python-utils` a second time if the install list already names that package with an architecture, such as `policycoreutils-python-utils.x86_64`. Export again to get it.
 
 ### Security
+- **rpm's copies of INI-style files are redacted in their format**: in rpm's copy of an INI-style config, such as `app.ini.rpmsave`, a password with a space in it kept what followed the space, and one starting with an NSS or PAM word such as `files` was kept whole, proxy passwords included. Such copies are now redacted in the format of the file they copy. Re-scan, and review scan bundles shared earlier.
 - **Account backups and copies of protected files stay out of scans**: a scan could keep the password hashes in an account backup such as `/etc/shadow-` despite redaction, and the content of rpm's copy of a protected file such as `/etc/chrony.keys.rpmsave`, when a removed package's name or a link in `/etc` brought one in. On RHEL, released versions reached one only through a link, not yet seen on a real host. Re-scan, and review scan bundles shared earlier.
 
 ## [0.9.1-beta.3] - 2026-12-17

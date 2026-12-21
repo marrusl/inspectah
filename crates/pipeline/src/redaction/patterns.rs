@@ -1,3 +1,4 @@
+use inspectah_core::machine_state::rpm_backup_base;
 use inspectah_core::redaction::SCHEME_SEPARATORS;
 use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, FindingKind, RedactionFinding, RedactionKind,
@@ -533,8 +534,13 @@ const LINE_VALUE_SUFFIXES: &[&str] = &[
 const NOT_LINE_VALUE_FILE_NAMES: &[&str] = &["nsswitch.conf"];
 
 /// Whether an assignment that opens a line in the file at `path` takes the
-/// rest of the line as its value: an INI-style file by its name.
+/// rest of the line as its value: an INI-style file by its name. rpm's
+/// copy of a file (`app.ini.rpmsave`, [`rpm_backup_base`]) is in the
+/// file's format, so it is read by the file's name: by its own, it got
+/// only the generic pattern, which stops a value at whitespace and
+/// drops NSS and PAM words, and kept the rest of a password.
 pub(crate) fn value_runs_to_line_end(path: &str) -> bool {
+    let path = rpm_backup_base(path).unwrap_or(path);
     let name = path.rsplit('/').next().unwrap_or(path);
     LINE_VALUE_SUFFIXES.iter().any(|s| name.ends_with(s))
         && !NOT_LINE_VALUE_FILE_NAMES.contains(&name)
