@@ -628,7 +628,7 @@ Scriptlet output:
   84 EFI_HOME= /boot/efi/EFI/redhat
   85 Running in chroot, ignoring command 'set-property'
   86 kdump: For kernel=/boot/vmlinuz-6.12.0-211.68.1.el10_2.aarch64, crashkernel=2G-4G:256M,4G-64G:320M,64G-:576M now. Please reboot the system for the change to take effect. Note if you don't want kdump-utils to manage the crashkernel kernel parameter, please set auto_reset_crashkernel=no in /etc/kdump.conf.
-  87 kdump: For kernel=/boot/vmlinuz-0-rescue-8adc22a526e74d8d94930de8c1132b40, crashkernel=2G-4G:256M,4G-64G:320M,64G-:576M now. Please reboot the system for the change to take effect. Note if you don't want kdump-utils to manage the crashkernel kernel parameter, please set auto_reset_crashkernel=no in /etc/kdump.conf.
+  87 kdump: For kernel=/boot/vmlinuz-0-rescue-00000000000000000000000000000000, crashkernel=2G-4G:256M,4G-64G:320M,64G-:576M now. Please reboot the system for the change to take effect. Note if you don't want kdump-utils to manage the crashkernel kernel parameter, please set auto_reset_crashkernel=no in /etc/kdump.conf.
   88 Creating group 'systemd-coredump' with GID 993.
   89 Creating user 'systemd-coredump' (systemd Core Dumper) with UID 993 and GID 993.
   90 Running in chroot, ignoring command 'daemon-reload'
