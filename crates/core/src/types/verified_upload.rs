@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use crate::rpm_filename::StagedName;
 
 /// A staged upload proved fit to export, keyed in [`VerifiedUploads`] by the
-/// package's `name.arch`.
+/// package's name and arch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedUpload {
     /// The `name.arch` of the package this upload belongs to.
@@ -32,9 +32,15 @@ pub struct VerifiedUpload {
     pub uploaded_version: Option<String>,
 }
 
-/// Every verified staged upload for one export, by `name.arch`.
+/// Every verified staged upload for one export, by the package's name and
+/// arch as separate fields.
+///
+/// Not by the joined `name.arch`: a snapshot chooses both fields, and
+/// `custom-tool.x86` for `noarch` spells the same as `custom-tool` for
+/// `x86.noarch`, so a joined key would route one package to the other's
+/// upload.
 ///
 /// The export and the Containerfile preview build this the same way, which
 /// is what keeps the preview from promising a `COPY` the export will not
 /// write.
-pub type VerifiedUploads = BTreeMap<String, VerifiedUpload>;
+pub type VerifiedUploads = BTreeMap<(String, String), VerifiedUpload>;

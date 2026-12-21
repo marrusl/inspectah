@@ -91,13 +91,13 @@ pub struct RefineSession {
     /// directory. Kept on the session so every later caller is told the
     /// same thing as the one that triggered the rescan.
     rescan_warnings: Vec<String>,
-    /// The `name.arch` of each package whose upload settles its
+    /// The name and arch of each package whose upload settles its
     /// `unknown_provenance` warning ([`settled_uploads`]), as of the last
     /// [`Self::recompute_view`]. Every projection reads this one set, so
     /// the view, the op checks and the export agree within a generation;
     /// [`Self::revalidate_uploads`] reads the upload directory again. The
     /// projection keeps the scan's reason; see [`Self::upload_settles`].
-    settled_uploads: BTreeSet<String>,
+    settled_uploads: BTreeSet<(String, String)>,
     /// Set to true when auto-save encounters a permanent I/O failure
     /// (EROFS, EACCES). Suppresses further save attempts for this session.
     durability_degraded: bool,
@@ -436,7 +436,7 @@ fn cascade_leaves_warn(disposition: &Disposition, include: bool, fleet: bool) ->
         && disposition.level(fleet) == OverrideLevel::Warn
 }
 
-/// The `name.arch` of each package whose upload settles its
+/// The name and arch of each package whose upload settles its
 /// `unknown_provenance` warning: `uploaded`, and its staged file, read
 /// now, is a regular file in the prepared upload directory whose header
 /// names the package's name and arch ([`verify_staged_upload`], the
@@ -445,10 +445,15 @@ fn cascade_leaves_warn(disposition: &Disposition, include: bool, fleet: bool) ->
 /// nothing, since it deserializes with the scan, and nothing settles
 /// before `ensure_upload_dir` has prepared the directory. A settled row
 /// is at `plain` in the view, and its include needs no acknowledgement.
+///
+/// Keyed by name and arch as separate fields, never the joined `name.arch`:
+/// a snapshot chooses both, and `custom-tool.x86` for `noarch` spells the
+/// same as `custom-tool` for `x86.noarch`, so a joined key would let one
+/// package's upload settle the other.
 fn settled_uploads(
     original: &InspectionSnapshot,
     upload_dir_canon: Option<&Path>,
-) -> BTreeSet<String> {
+) -> BTreeSet<(String, String)> {
     let (Some(canon), Some(rpm)) = (upload_dir_canon, original.rpm.as_ref()) else {
         return BTreeSet::new();
     };
@@ -456,7 +461,7 @@ fn settled_uploads(
         .iter()
         .filter(|pkg| pkg.uploaded && has_unknown_provenance(&pkg.disposition))
         .filter(|pkg| verify_staged_upload(canon, pkg).is_ok())
-        .map(|pkg| canonical_package_id(&pkg.name, &pkg.arch))
+        .map(|pkg| (pkg.name.clone(), pkg.arch.clone()))
         .collect()
 }
 
@@ -2254,9 +2259,9 @@ impl RefineSession {
     /// projection and the web view's rows all read this one answer.
     pub fn upload_settles(&self, item_id: &ItemId) -> bool {
         match item_id {
-            ItemId::Package { name, arch } => self
-                .settled_uploads
-                .contains(&canonical_package_id(name, arch)),
+            ItemId::Package { name, arch } => {
+                self.settled_uploads.contains(&(name.clone(), arch.clone()))
+            }
             _ => false,
         }
     }
@@ -4006,9 +4011,7 @@ impl RefineSession {
                                     // upload.
                                     if !*acknowledged
                                         && cascade_leaves_warn(&pkg.disposition, *include, fleet)
-                                        && !self
-                                            .settled_uploads
-                                            .contains(&canonical_package_id(name, arch))
+                                        && !self.upload_settles(item_id)
                                     {
                                         continue;
                                     }
@@ -5809,6 +5812,8 @@ pub enum Refusal {
 /// worth anything: re-opening by name at copy time would reopen whatever
 /// arrived in the gap.
 struct ProvedUpload {
+    /// The package's name and arch, its key in [`VerifiedUploads`].
+    key: (String, String),
     upload: VerifiedUpload,
     file: std::fs::File,
 }
@@ -5933,6 +5938,7 @@ fn verify_staged_upload(
     let uploaded_version = uploaded_version_of(pkg, &identity);
 
     Ok(ProvedUpload {
+        key: (pkg.name.clone(), pkg.arch.clone()),
         upload: VerifiedUpload {
             canonical: canonical_package_id(&pkg.name, &pkg.arch),
             basename,
@@ -5999,11 +6005,11 @@ fn prove_staged_uploads(
     (proved, warnings)
 }
 
-/// The map the renderer reads, keyed by `name.arch`.
+/// The map the renderer reads, keyed by name and arch.
 fn verified_uploads(proved: &[ProvedUpload]) -> VerifiedUploads {
     proved
         .iter()
-        .map(|p| (p.upload.canonical.clone(), p.upload.clone()))
+        .map(|p| (p.key.clone(), p.upload.clone()))
         .collect()
 }
 

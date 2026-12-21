@@ -157,8 +157,12 @@ package that is `uploaded`, has the reason, and whose staged file
 `verify_staged_upload` (the export's check) proves now: a regular file
 in the prepared upload directory whose header names the package's name
 and arch. It covers excluded packages too, which the export's
-verified-upload map does not. `RefineSession::upload_settles` reads that
-set, and so does everything else: the adapter sends a settled row
+verified-upload map does not. The set holds each package's name and arch
+as separate fields, not the joined `name.arch`: a snapshot chooses both,
+and `custom-tool.x86` for `noarch` spells the same as `custom-tool` for
+`x86.noarch`, so a joined key would let one package's upload settle the
+other. `RefineSession::upload_settles` reads that set, and so does
+everything else: the adapter sends a settled row
 without the reason, so at `plain` with no label, sentence or
 confirmation; `check_acknowledgement` passes its include; the
 projection keeps the reason, which is the scan's and is exported.

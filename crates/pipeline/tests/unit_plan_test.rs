@@ -1717,7 +1717,7 @@ fn only_a_leaf_the_export_installs_pulls_in_its_dependencies() {
             ..Default::default()
         };
         let uploads: VerifiedUploads = if proved {
-            [(upload.canonical.clone(), upload.clone())].into()
+            [(("vendor-app".into(), "x86_64".into()), upload.clone())].into()
         } else {
             VerifiedUploads::new()
         };

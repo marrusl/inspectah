@@ -84,7 +84,7 @@ pub fn route_for<'a>(
     if pkg.repoless_annotation.is_empty() && lost.is_none() {
         return PackageRoute::ByName;
     }
-    if let Some(upload) = repos.uploads.get(&format!("{}.{}", pkg.name, pkg.arch)) {
+    if let Some(upload) = repos.uploads.get(&(pkg.name.clone(), pkg.arch.clone())) {
         return PackageRoute::Upload(upload);
     }
     if let Some(id) = lost {
@@ -1887,6 +1887,37 @@ mod tests {
         assert!(lines.iter().any(|l| l
             == "# FIXME: upload the RPM for epel-release.noarch again in refine; \
                 the staged file could not be verified for export"));
+    }
+
+    /// The verified map is keyed by the package's name and arch as
+    /// separate fields: `custom-tool.x86` for `noarch` and `custom-tool`
+    /// for `x86.noarch` both spell `custom-tool.x86.noarch`, and only the
+    /// first owns the upload.
+    #[test]
+    fn a_verified_upload_routes_only_its_own_package_not_one_spelled_alike() {
+        let owner = nevra_entry("custom-tool.x86", "1.0", "1.el9", "noarch");
+        let other = nevra_entry("custom-tool", "1.0", "1.el9", "x86.noarch");
+        let snap = test_snapshot_with_repoless(vec![owner.clone(), other.clone()]);
+        let upload = VerifiedUpload {
+            canonical: "custom-tool.x86.noarch".into(),
+            basename: StagedName::parse("custom-tool.x86-1.0-1.el9.noarch.rpm")
+                .expect("a valid basename"),
+            uploaded_version: None,
+        };
+        let uploads: VerifiedUploads =
+            [(("custom-tool.x86".into(), "noarch".into()), upload.clone())].into();
+        let repos = InstallRepos::of(&snap, &uploads);
+        let rpm = snap.rpm.as_ref().unwrap();
+
+        assert_eq!(
+            route_for(rpm, &repos, &owner),
+            PackageRoute::Upload(&upload)
+        );
+        assert!(
+            !matches!(route_for(rpm, &repos, &other), PackageRoute::Upload(_)),
+            "{:?}",
+            route_for(rpm, &repos, &other)
+        );
     }
 
     /// The route-loss decision over the class of inputs that decide it,

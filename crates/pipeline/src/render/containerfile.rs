@@ -4110,7 +4110,7 @@ mod tests {
         // Uploaded: the leaf installs from the upload.
         let mut ctx = RenderContext::default();
         ctx.verified_uploads.insert(
-            "epel-release.x86_64".into(),
+            ("epel-release".into(), "x86_64".into()),
             inspectah_core::types::verified_upload::VerifiedUpload {
                 canonical: "epel-release.x86_64".into(),
                 basename: inspectah_core::rpm_filename::StagedName::parse(UPLOAD)
@@ -4250,7 +4250,7 @@ mod tests {
             let mut proved = RenderContext::default();
             let canonical = format!("{}.x86_64", case.leaf);
             proved.verified_uploads.insert(
-                canonical.clone(),
+                (case.leaf.to_string(), "x86_64".into()),
                 inspectah_core::types::verified_upload::VerifiedUpload {
                     canonical,
                     basename: inspectah_core::rpm_filename::StagedName::parse(case.upload)
@@ -4869,7 +4869,7 @@ mod tests {
             let upload = format!("{}-2-1.el9.x86_64.rpm", case.uploaded);
             let mut ctx = RenderContext::default();
             ctx.verified_uploads.insert(
-                format!("{}.x86_64", case.uploaded),
+                (case.uploaded.to_string(), "x86_64".into()),
                 inspectah_core::types::verified_upload::VerifiedUpload {
                     canonical: format!("{}.x86_64", case.uploaded),
                     basename: inspectah_core::rpm_filename::StagedName::parse(&upload)
@@ -5081,7 +5081,7 @@ mod tests {
 
         let mut ctx = RenderContext::default();
         ctx.verified_uploads.insert(
-            "openh264.x86_64".into(),
+            ("openh264".into(), "x86_64".into()),
             inspectah_core::types::verified_upload::VerifiedUpload {
                 canonical: "openh264.x86_64".into(),
                 basename: inspectah_core::rpm_filename::StagedName::parse(UPLOAD)

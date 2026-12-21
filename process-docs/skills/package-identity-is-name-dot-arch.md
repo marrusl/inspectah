@@ -56,6 +56,16 @@ The `ItemId::Package { name, arch }` enum variant enforces this at the
 type level for refine operations. Use it rather than string keys when
 possible.
 
+**A key that grants trust is the `(name, arch)` pair, never the joined
+string.** Both fields come from the snapshot, and the join is not
+one-to-one: `custom-tool.x86` for `noarch` and `custom-tool` for
+`x86.noarch` both spell `custom-tool.x86.noarch`. Where a lookup decides
+that a package is proved, its upload settles a warning or the export
+routes it to a staged RPM, key by the two fields: refine's
+`settled_uploads` set and core's `VerifiedUploads` map both do. The
+joined string stays fine for display and for matching scan-written
+lists such as `leaf_packages`.
+
 ## Evidence
 
 The leaf filter implementation (2026-05-17 comms thread) required a

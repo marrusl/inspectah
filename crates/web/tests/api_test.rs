@@ -4709,6 +4709,54 @@ async fn a_staged_file_changed_outside_the_api_does_not_settle_the_warning() {
     }
 }
 
+/// A settlement belongs to the package whose upload was verified, by its
+/// name and arch as separate fields. `custom-tool.x86` for `noarch` and
+/// `custom-tool` for `x86.noarch` both spell `custom-tool.x86.noarch`,
+/// and an upload for the first must not settle the second.
+#[tokio::test]
+async fn an_upload_settles_only_its_own_package_not_one_spelled_alike() {
+    let package = |name: &str, arch: &str| PackageEntry {
+        arch: arch.into(),
+        ..unknown_provenance_package(name)
+    };
+    let (state, _tmp) = upload_state_for(vec![
+        package("custom-tool.x86", "noarch"),
+        package("custom-tool", "x86.noarch"),
+    ]);
+    let app = app(state);
+    let upload = "custom-tool.x86-1.0-1.el9.noarch.rpm";
+    let (status, body) = post_upload(&app, &[file_part(upload, &rpm(upload, b"an rpm"))]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let include = |name: &str, arch: &str| {
+        ack_set_include(
+            serde_json::json!({"kind": "Package", "key": {"name": name, "arch": arch}}),
+            true,
+            false,
+        )
+    };
+
+    let other = package_row(&view(&app).await, "custom-tool");
+    assert_eq!(other["entry"]["disposition"]["include"], false, "{other}");
+    assert_eq!(other["level"], "warn", "{other}");
+    assert_eq!(
+        other["entry"]["disposition"]["reason"]["kind"], "unknown_provenance",
+        "{other}"
+    );
+    let (status, body) = post_json(&app, "/api/op", include("custom-tool", "x86.noarch")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "warn_unacknowledged", "{body}");
+
+    let settled = package_row(&view(&app).await, "custom-tool.x86");
+    assert_eq!(settled["level"], "plain", "{settled}");
+    let (status, body) = post_json(&app, "/api/op", include("custom-tool.x86", "noarch")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let included = package_row(&view(&app).await, "custom-tool.x86");
+    assert_eq!(
+        included["entry"]["disposition"]["include"], true,
+        "{included}"
+    );
+}
+
 /// An include the upload settled holds only while the upload does:
 /// removing the upload drops it, and so does redoing it after the
 /// upload is gone. Neither leaves `custom-tool` included at `warn`
