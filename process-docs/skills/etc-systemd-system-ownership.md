@@ -139,24 +139,37 @@ of the glob, by target and never by list
 (`user_unit_enablement_link` in `walk.rs`,
 `UserUnitEnablement::from_link_path` in `core::types::config`):
 
-- A link whose chain ends at the unit file its name calls for,
-  `/etc/systemd/user/<name>`, or the template's file for an instance
-  (`agent@work.service` to `agent@.service`), is held until the walk is
-  over. It is recorded only when that file is an entry the section
-  carries as a file: content captured, not an advisory. The record is an
+- A link whose chain ends at a unit file that can back its name,
+  directly in `/etc/systemd/user`, is held until the walk is over: the
+  file of the same name, or for an instance (`agent@work.service`) its
+  concrete file or its template's (`agent@.service`)
+  (`UserUnitEnablement::candidate_files`). The file the unit loads from is
+  `ConfigSection::user_unit_file`: the first candidate the section holds
+  a row for, an entry or a withheld row, as systemd takes an instance's
+  concrete file over its template's. The collector and the renderer both
+  ask it, so they check the same file. The link is recorded only when it
+  points at that file and the file is an entry the section carries as a
+  file: content captured, not an advisory. A link to the template while
+  the instance's concrete file exists records nothing. The record is an
   `Informational` placeholder with the `user_unit_enablement` advisory, no
   content, at the link's path. The link is read with `read_link` and
   `resolve_final_target` and nothing is opened, so a link to a FIFO or a
   withheld file records nothing.
 - The Containerfile's User Units section, after the configuration COPY,
   runs `systemctl --global enable` once per unit, however many links name
-  it, when the stager writes the unit file, and writes an `# Omitted:`
-  line when it does not. The unit file's row is the one control.
+  it, when the stager writes the file the unit loads from, and writes an
+  `# Omitted:` line when it does not. That file's row is the one control:
+  excluding an instance's concrete file in refine omits the unit, even
+  with the template carried.
 - **A link to a vendor unit (`/usr/lib/systemd/user/...`) records nothing,
   and that is a documented limit.** Carrying it would mean evaluating the
-  user presets of the base image, which nothing does. A dangling link, a
-  link to a unit of another name and a `.upholds` link record nothing
-  either.
+  user presets of the base image, which nothing does. A dangling link and
+  a link to a unit of another name record nothing either.
+- `*.upholds/` has no exclusion here: only the system directory's
+  `.upholds` glob exists. A user `.upholds` link to an admin unit is
+  followed by the walk and collected as an ordinary config entry holding
+  the unit's content at the link's path; one to a packaged vendor unit is
+  skipped as package-owned through its target.
 - Bare names directly in the directory are not covered by any rule
   (`is_systemd_unit_symlink` is scoped to `/etc/systemd/system`). An
   alias to a vendor unit is skipped as package-owned through its target;

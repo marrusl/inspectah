@@ -2421,14 +2421,21 @@ const USER_UNIT_FILE_NOT_STAGED: &str = "its unit file is not in the export";
 /// writes, each unit once however many links name it, and an `# Omitted:`
 /// line for one whose file it does not write. Empty when no link was
 /// recorded. The command acts on the file the configuration COPY placed,
-/// and the file's own row decides whether it is there.
+/// the one the unit loads from ([`ConfigSection::user_unit_file`]), and
+/// that file's own row decides whether it is there.
+///
+/// [`ConfigSection::user_unit_file`]: inspectah_core::types::config::ConfigSection::user_unit_file
 fn user_unit_enablement_lines(snap: &InspectionSnapshot) -> Vec<String> {
     let units: std::collections::BTreeMap<UnitName, String> = snap
         .config
         .iter()
-        .flat_map(|c| &c.files)
-        .filter_map(|f| f.user_unit_enablement())
-        .map(|e| (e.unit, e.file))
+        .flat_map(|c| {
+            c.files.iter().filter_map(|f| {
+                let e = f.user_unit_enablement()?;
+                let file = c.user_unit_file(&e).to_owned();
+                Some((e.unit, file))
+            })
+        })
         .collect();
     if units.is_empty() {
         return Vec::new();
@@ -6224,6 +6231,37 @@ mod tests {
             .find("systemctl --global enable")
             .expect("the enable");
         assert!(copy < enable, "the enable follows the COPY:\n{output}");
+    }
+
+    /// An instance with its own concrete file is enabled through that
+    /// file, and is omitted when the concrete file is excluded, even with
+    /// the template carried: systemd on the host loaded the concrete one.
+    #[test]
+    fn user_unit_instance_with_a_concrete_file_follows_that_file() {
+        const LINK: &str = "/etc/systemd/user/default.target.wants/agent@work.service";
+        let cases: &[(&[(&str, bool)], &str)] = &[
+            (
+                &[("agent@work.service", true)],
+                "RUN systemctl --global enable -- agent@work.service\n",
+            ),
+            (
+                &[("agent@work.service", true), ("agent@.service", true)],
+                "RUN systemctl --global enable -- agent@work.service\n",
+            ),
+            (
+                &[("agent@work.service", false), ("agent@.service", true)],
+                "# Omitted: agent@work.service (its unit file is not in the export)\n",
+            ),
+        ];
+        for (files, expected) in cases {
+            let output = render_containerfile(&user_units_snapshot(files, &[LINK]), None, None);
+            assert!(output.contains(expected), "{files:?}:\n{output}");
+            assert_eq!(
+                output.matches("agent@work.service").count(),
+                1,
+                "{files:?}: one line names the unit:\n{output}"
+            );
+        }
     }
 
     /// A single unit takes the one-line form, and with no enablement link

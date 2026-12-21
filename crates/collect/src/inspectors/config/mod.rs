@@ -255,8 +255,14 @@ impl Inspector for ConfigInspector {
                     // unit, kept until the walk is over and the unit
                     // file's own entry is known. Every other link in the
                     // user unit dependency directories is excluded below.
-                    if let Some(enablement) = user_unit_enablement_link(exec, &located.path) {
-                        user_unit_links.push((located.path, enablement));
+                    if let Some((enablement, target)) =
+                        user_unit_enablement_link(exec, &located.path)
+                    {
+                        user_unit_links.push(HeldUserUnitLink {
+                            path: located.path,
+                            enablement,
+                            target,
+                        });
                         continue;
                     }
                     // Also resolve symlinks: a file discovered at
@@ -610,25 +616,41 @@ fn collect_ghost_configs(
 const USER_UNIT_ENABLEMENT_RATIONALE: &str = "systemctl --global enable made this link to an \
      administrator's user unit; the image runs the same command when the unit file is carried.";
 
-/// Record each user unit enablement link whose unit file is an entry the
-/// section carries as a file: an unowned or modified admin unit in
-/// `/etc/systemd/user` whose content was captured. A link to a file the
-/// section withheld, could not read or holds only as an advisory is
+/// A `systemctl --global enable` link the walk held back from the
+/// dependency directory globs until the section's rows are known.
+struct HeldUserUnitLink {
+    /// The link's own path.
+    path: String,
+    enablement: UserUnitEnablement,
+    /// The candidate unit file the link's chain ends at.
+    target: String,
+}
+
+/// Record each user unit enablement link that points at the file its
+/// unit loads from ([`ConfigSection::user_unit_file`]), when that file is
+/// an entry the section carries as a file: an unowned or modified admin
+/// unit in `/etc/systemd/user` whose content was captured. A link to the
+/// template while a concrete instance file exists, or to a file the
+/// section withheld, could not read or holds only as an advisory, is
 /// dropped, as the dependency directory globs drop every other link.
 /// Nothing is read here: the file's entry already decided that.
-fn admit_user_unit_enablements(
-    collector: &mut ConfigCollector<'_>,
-    links: Vec<(String, UserUnitEnablement)>,
-) {
-    for (path, enablement) in links {
-        let file_carried = collector.files().iter().any(|f| {
-            f.path == enablement.file && f.content_captured() && !f.disposition.is_advisory()
-        });
+///
+/// [`ConfigSection::user_unit_file`]: inspectah_core::types::config::ConfigSection::user_unit_file
+fn admit_user_unit_enablements(collector: &mut ConfigCollector<'_>, links: Vec<HeldUserUnitLink>) {
+    for link in links {
+        let file = collector.section().user_unit_file(&link.enablement);
+        if file != link.target {
+            continue;
+        }
+        let file_carried = collector
+            .files()
+            .iter()
+            .any(|f| f.path == file && f.content_captured() && !f.disposition.is_advisory());
         if !file_carried {
             continue;
         }
         collector.admit_advisory(
-            Candidate::new(&path, ConfigFileKind::Unowned),
+            Candidate::new(&link.path, ConfigFileKind::Unowned),
             Disposition::Informational {
                 advisory: Some(ReportAdvisory::new(
                     AdvisoryType::UserUnitEnablement,
@@ -2691,15 +2713,55 @@ mod tests {
 
     // ---- User unit enablement links ----
 
-    /// Only a link to an admin user unit the section carries becomes a
-    /// `UserUnitEnablement` placeholder. A vendor link, a dangling link and
-    /// a link to a FIFO leave nothing, and the FIFO is never opened
-    /// (`with_special_file` panics on a read).
+    /// The Configuration section the inspector collects from `exec`, with
+    /// no package owning anything.
+    fn inspect_user_units(exec: &MockExecutor) -> ConfigSection {
+        let rpm_state = empty_rpm_state();
+        let source = test_source_system();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            rpm_state: Some(&rpm_state),
+            baseline_data: &inspectah_core::test_support::test_base(),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let output = ConfigInspector::new()
+            .inspect(&ctx, &NullProgress)
+            .expect("should succeed");
+        let SectionData::Config(section) = output.section else {
+            panic!("expected Config section");
+        };
+        section
+    }
+
+    /// The `(link path, unit)` of every user unit enablement placeholder.
+    fn user_unit_placeholders(section: &ConfigSection) -> Vec<(String, String)> {
+        let mut placeholders: Vec<(String, String)> = section
+            .files
+            .iter()
+            .filter_map(|f| {
+                f.user_unit_enablement()
+                    .map(|e| (f.path.clone(), e.unit.as_str().to_owned()))
+            })
+            .collect();
+        placeholders.sort();
+        placeholders
+    }
+
+    /// Only a link to the admin user unit file its unit loads from, when
+    /// the section carries that file, becomes a `UserUnitEnablement`
+    /// placeholder: a plain unit, an instance backed by its template and
+    /// an instance with its own concrete file. A vendor link, a dangling
+    /// link, a link to a FIFO and a link to a template while the
+    /// instance's concrete file exists leave nothing, and the FIFO is
+    /// never opened (`with_special_file` panics on a read).
     #[test]
     fn user_unit_links_become_placeholders_only_for_carried_admin_units() {
         const USER: &str = "/etc/systemd/user";
         const WANTS: &str = "/etc/systemd/user/default.target.wants";
         const REQUIRES: &str = "/etc/systemd/user/timers.target.requires";
+        const UNIT: &str = "[Install]\nWantedBy=default.target\n";
         let exec = MockExecutor::new()
             .with_dir("/etc", vec!["systemd"])
             .with_dir("/etc/systemd", vec!["user"])
@@ -2708,15 +2770,20 @@ mod tests {
                 vec![
                     "sync.service",
                     "fifo.service",
+                    "agent@.service",
+                    "agent@home.service",
+                    "tool@.service",
+                    "tool@x.service",
                     "default.target.wants",
                     "timers.target.requires",
                 ],
             )
-            .with_file(
-                &format!("{USER}/sync.service"),
-                "[Install]\nWantedBy=default.target\n",
-            )
+            .with_file(&format!("{USER}/sync.service"), UNIT)
             .with_special_file(&format!("{USER}/fifo.service"))
+            .with_file(&format!("{USER}/agent@.service"), UNIT)
+            .with_file(&format!("{USER}/agent@home.service"), UNIT)
+            .with_file(&format!("{USER}/tool@.service"), UNIT)
+            .with_file(&format!("{USER}/tool@x.service"), UNIT)
             .with_dir(
                 WANTS,
                 vec![
@@ -2724,6 +2791,9 @@ mod tests {
                     "pipewire.service",
                     "gone.service",
                     "fifo.service",
+                    "agent@work.service",
+                    "agent@home.service",
+                    "tool@x.service",
                 ],
             )
             .with_link(
@@ -2742,6 +2812,12 @@ mod tests {
                 &format!("{WANTS}/fifo.service"),
                 &format!("{USER}/fifo.service"),
             )
+            .with_link(&format!("{WANTS}/agent@work.service"), "../agent@.service")
+            .with_link(
+                &format!("{WANTS}/agent@home.service"),
+                "../agent@home.service",
+            )
+            .with_link(&format!("{WANTS}/tool@x.service"), "../tool@.service")
             .with_dir(REQUIRES, vec!["sync.service"])
             .with_link(&format!("{REQUIRES}/sync.service"), "../sync.service")
             .with_command(
@@ -2751,45 +2827,30 @@ mod tests {
                     ..Default::default()
                 },
             );
-        let rpm_state = empty_rpm_state();
-        let source = test_source_system();
-        let ctx = InspectionContext {
-            source_system: &source,
-            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
-            rpm_state: Some(&rpm_state),
-            baseline_data: &inspectah_core::test_support::test_base(),
-            accounts: &inspectah_core::accounts::HostAccounts::empty(),
-            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
-        };
-        let output = ConfigInspector::new()
-            .inspect(&ctx, &NullProgress)
-            .expect("should succeed");
-        let SectionData::Config(section) = output.section else {
-            panic!("expected Config section");
-        };
+        let section = inspect_user_units(&exec);
 
-        let mut placeholders: Vec<(&str, String)> = section
-            .files
-            .iter()
-            .filter_map(|f| {
-                f.user_unit_enablement()
-                    .map(|e| (f.path.as_str(), e.unit.as_str().to_owned()))
-            })
-            .collect();
-        placeholders.sort();
-        assert_eq!(
-            placeholders,
-            [
-                (
-                    "/etc/systemd/user/default.target.wants/sync.service",
-                    "sync.service".to_owned()
-                ),
-                (
-                    "/etc/systemd/user/timers.target.requires/sync.service",
-                    "sync.service".to_owned()
-                ),
-            ]
-        );
+        let expected: Vec<(String, String)> = [
+            (
+                "/etc/systemd/user/default.target.wants/agent@home.service",
+                "agent@home.service",
+            ),
+            (
+                "/etc/systemd/user/default.target.wants/agent@work.service",
+                "agent@work.service",
+            ),
+            (
+                "/etc/systemd/user/default.target.wants/sync.service",
+                "sync.service",
+            ),
+            (
+                "/etc/systemd/user/timers.target.requires/sync.service",
+                "sync.service",
+            ),
+        ]
+        .iter()
+        .map(|(p, u)| ((*p).to_owned(), (*u).to_owned()))
+        .collect();
+        assert_eq!(user_unit_placeholders(&section), expected);
         for entry in section
             .files
             .iter()
@@ -2812,6 +2873,7 @@ mod tests {
             "/etc/systemd/user/default.target.wants/pipewire.service",
             "/etc/systemd/user/default.target.wants/gone.service",
             "/etc/systemd/user/default.target.wants/fifo.service",
+            "/etc/systemd/user/default.target.wants/tool@x.service",
             "/etc/systemd/user/fifo.service",
         ] {
             assert!(

@@ -117,6 +117,12 @@ impl<'e> ConfigCollector<'e> {
         &self.section.files
     }
 
+    /// The section as collected so far, both lists, for the rules
+    /// [`ConfigSection`] owns.
+    pub fn section(&self) -> &ConfigSection {
+        &self.section
+    }
+
     /// Whether `path` is a withheld row, by its real path.
     pub fn is_withheld(&self, path: &str) -> bool {
         let k = key(&self.real_path(path));

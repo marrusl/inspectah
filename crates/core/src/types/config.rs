@@ -22,19 +22,23 @@ const USER_UNIT_LINK_DIRS: &[&str] = &[".wants", ".requires"];
 
 /// A user unit enabled for every user: a link at
 /// `/etc/systemd/user/<dependency>.wants/<unit>` (or `.requires/`) whose
-/// unit file is `/etc/systemd/user/<unit>`, or for an instance, the
-/// template's file.
+/// unit file is directly in `/etc/systemd/user`.
 ///
-/// Read from the link's path alone, so the collector and the renderer
-/// apply one rule. The collector admits a link only when it also
-/// resolves to [`Self::file`] and that file is an administrator's config
+/// Read from the link's path alone. Which candidate file backs the unit
+/// is [`ConfigSection::user_unit_file`]'s answer, so the collector and
+/// the renderer apply one rule. The collector admits a link only when it
+/// also resolves to that file and the file is an administrator's config
 /// entry; a link to a vendor unit is never recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserUnitEnablement {
     /// The unit `systemctl --global enable` names: the link's own name.
     pub unit: UnitName,
-    /// The absolute path of the unit file the link must point to.
-    pub file: String,
+    /// `/etc/systemd/user/<unit>`: the file systemd loads the unit from
+    /// when it exists, an instance's concrete file included.
+    own_file: String,
+    /// For an instance, its template's file, which systemd falls back to
+    /// when no concrete file exists.
+    template_file: Option<String>,
 }
 
 impl UserUnitEnablement {
@@ -56,14 +60,20 @@ impl UserUnitEnablement {
         if unit.is_template() {
             return None;
         }
-        let file_name = match unit.instance() {
-            Some(instance) => instance.template().as_str().to_owned(),
-            None => unit.as_str().to_owned(),
-        };
+        let template_file = unit
+            .instance()
+            .map(|instance| format!("{USER_UNIT_DIR}{}", instance.template().as_str()));
         Some(Self {
-            file: format!("{USER_UNIT_DIR}{file_name}"),
+            own_file: format!("{USER_UNIT_DIR}{}", unit.as_str()),
+            template_file,
             unit,
         })
+    }
+
+    /// The files that can back the unit, in the order systemd looks for
+    /// them: the unit's own name, then for an instance its template's.
+    pub fn candidate_files(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.own_file.as_str()).chain(self.template_file.as_deref())
     }
 }
 
@@ -265,6 +275,29 @@ pub struct ConfigSection {
     pub withheld: Vec<super::machine_state::WithheldConfigEntry>,
 }
 
+impl ConfigSection {
+    /// The file `enablement`'s unit loads from: the first of its
+    /// [`UserUnitEnablement::candidate_files`] the section holds a row
+    /// for, an entry or a withheld row, as systemd takes an instance's
+    /// concrete file over its template's whenever the concrete one
+    /// exists. The unit's own file when the section holds neither.
+    ///
+    /// The one rule for both sides: the collector admits a link only
+    /// when it points at this file and the file is carried, and the
+    /// renderer enables the unit only when this file is staged. A
+    /// concrete instance file excluded in refine therefore omits the
+    /// unit rather than falling back to a template the host never used.
+    pub fn user_unit_file<'e>(&self, enablement: &'e UserUnitEnablement) -> &'e str {
+        enablement
+            .candidate_files()
+            .find(|file| {
+                self.files.iter().any(|f| f.path == *file)
+                    || self.withheld.iter().any(|w| w.path == *file)
+            })
+            .unwrap_or(&enablement.own_file)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,23 +321,31 @@ mod tests {
         assert_eq!(section, parsed);
     }
 
-    /// The link path alone decides the unit and the file it must point
-    /// to: a plain unit, an instance of a template, and the names and
-    /// places the rule refuses.
+    /// The link path alone decides the unit and the files that can back
+    /// it, in lookup order: a plain unit, an instance with its concrete
+    /// file and its template's, and the names and places the rule refuses.
     #[test]
     fn user_unit_enablement_is_read_from_the_link_path() {
-        let cases: &[(&str, Option<(&str, &str)>)] = &[
+        /// The unit a link names and its candidate files, in lookup order.
+        type Expected<'a> = Option<(&'a str, &'a [&'a str])>;
+        let cases: &[(&str, Expected)] = &[
             (
                 "/etc/systemd/user/default.target.wants/sync.service",
-                Some(("sync.service", "/etc/systemd/user/sync.service")),
+                Some(("sync.service", &["/etc/systemd/user/sync.service"])),
             ),
             (
                 "/etc/systemd/user/timers.target.requires/backup.timer",
-                Some(("backup.timer", "/etc/systemd/user/backup.timer")),
+                Some(("backup.timer", &["/etc/systemd/user/backup.timer"])),
             ),
             (
                 "/etc/systemd/user/default.target.wants/agent@work.service",
-                Some(("agent@work.service", "/etc/systemd/user/agent@.service")),
+                Some((
+                    "agent@work.service",
+                    &[
+                        "/etc/systemd/user/agent@work.service",
+                        "/etc/systemd/user/agent@.service",
+                    ],
+                )),
             ),
             // A template name is never a link systemctl makes.
             (
@@ -334,11 +375,95 @@ mod tests {
             ("/etc/systemd/user/bogus.wants/sync.service", None),
         ];
         for (path, expected) in cases {
-            let got = UserUnitEnablement::from_link_path(path)
-                .map(|e| (e.unit.as_str().to_owned(), e.file));
-            let expected = expected.map(|(u, f)| (u.to_owned(), f.to_owned()));
+            let got = UserUnitEnablement::from_link_path(path).map(|e| {
+                let files: Vec<String> = e.candidate_files().map(str::to_owned).collect();
+                (e.unit.as_str().to_owned(), files)
+            });
+            let expected = expected.map(|(u, files)| {
+                (
+                    u.to_owned(),
+                    files.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>(),
+                )
+            });
             assert_eq!(got, expected, "{path}");
         }
+    }
+
+    /// An instance loads from its concrete file whenever the section
+    /// holds a row there, whatever that row's disposition or list, and
+    /// from its template's otherwise; a plain unit always from its own.
+    #[test]
+    fn user_unit_file_prefers_the_concrete_instance_file() {
+        use super::super::machine_state::{MachineStateMember, WithheldConfigEntry};
+        const CONCRETE: &str = "/etc/systemd/user/agent@work.service";
+        const TEMPLATE: &str = "/etc/systemd/user/agent@.service";
+        let row = |path: &str, included: bool| ConfigFileEntry {
+            path: path.into(),
+            disposition: Disposition::from_bool(included),
+            ..Default::default()
+        };
+        let instance = UserUnitEnablement::from_link_path(
+            "/etc/systemd/user/default.target.wants/agent@work.service",
+        )
+        .expect("an instance link");
+        let cases: &[(ConfigSection, &str, &str)] = &[
+            (
+                ConfigSection {
+                    files: vec![row(TEMPLATE, true)],
+                    ..Default::default()
+                },
+                TEMPLATE,
+                "only the template: the template backs the instance",
+            ),
+            (
+                ConfigSection {
+                    files: vec![row(TEMPLATE, true), row(CONCRETE, true)],
+                    ..Default::default()
+                },
+                CONCRETE,
+                "both: the concrete file wins",
+            ),
+            (
+                ConfigSection {
+                    files: vec![row(TEMPLATE, true), row(CONCRETE, false)],
+                    ..Default::default()
+                },
+                CONCRETE,
+                "a concrete file excluded in refine still backs the instance",
+            ),
+            (
+                ConfigSection {
+                    files: vec![row(TEMPLATE, true)],
+                    withheld: vec![WithheldConfigEntry {
+                        path: CONCRETE.into(),
+                        kind: ConfigFileKind::Unowned,
+                        package: None,
+                        member: MachineStateMember::PrivateKeyFile,
+                        mode: None,
+                        size: None,
+                        aggregate: None,
+                    }],
+                },
+                CONCRETE,
+                "a withheld concrete file still backs the instance",
+            ),
+            (
+                ConfigSection::default(),
+                CONCRETE,
+                "neither: the unit's own file",
+            ),
+        ];
+        for (section, expected, why) in cases {
+            assert_eq!(section.user_unit_file(&instance), *expected, "{why}");
+        }
+        let plain = UserUnitEnablement::from_link_path(
+            "/etc/systemd/user/default.target.wants/sync.service",
+        )
+        .expect("a plain link");
+        assert_eq!(
+            ConfigSection::default().user_unit_file(&plain),
+            "/etc/systemd/user/sync.service"
+        );
     }
 
     #[test]

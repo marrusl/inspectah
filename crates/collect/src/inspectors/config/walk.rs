@@ -304,24 +304,30 @@ fn is_systemd_unit_symlink(exec: &dyn Executor, path: &str) -> bool {
             .is_ok_and(|content| content.is_empty())
 }
 
-/// The user unit enablement a link at `path` records, when the link's
-/// chain ends at the unit file its name calls for, directly in
-/// `/etc/systemd/user` ([`UserUnitEnablement::from_link_path`]).
+/// The user unit enablement a link at `path` records, with the file its
+/// chain ends at, when that file is one of the unit files that can back
+/// the link's name, directly in `/etc/systemd/user`
+/// ([`UserUnitEnablement::candidate_files`]).
 ///
 /// Reads the link and resolves its chain, the two calls the walk already
 /// makes on every link, and opens nothing. A dangling or looping link, a
 /// link into `/usr/lib/systemd/user` or anywhere else, and a regular file
 /// at the path are `None`, and stay excluded by
-/// [`UNOWNED_EXCLUDE_GLOBS`]. Whether the target is an administrator's
-/// config entry is the caller's question: only the collector knows.
+/// [`UNOWNED_EXCLUDE_GLOBS`]. Whether the target is the candidate the
+/// unit loads from, and an administrator's config entry, is the caller's
+/// question: only the collector knows the section's rows.
 pub(super) fn user_unit_enablement_link(
     exec: &dyn Executor,
     path: &str,
-) -> Option<UserUnitEnablement> {
+) -> Option<(UserUnitEnablement, String)> {
     let enablement = UserUnitEnablement::from_link_path(path)?;
     exec.read_link(Path::new(path)).ok()?;
     let target = exec.resolve_final_target(Path::new(path)).ok()?;
-    (target == Path::new(&enablement.file)).then_some(enablement)
+    let target = enablement
+        .candidate_files()
+        .find(|file| target == Path::new(file))?
+        .to_owned();
+    Some((enablement, target))
 }
 
 /// Matches a path against a glob pattern: the machine-state class's
@@ -740,14 +746,16 @@ mod tests {
     }
 
     /// The walk rule for links under `/etc/systemd/user/*.wants/` and
-    /// `.requires/`: only a link whose chain ends at the admin unit file
-    /// its name calls for is admitted. Every other link stays glob-excluded.
+    /// `.requires/`: only a link whose chain ends at an admin unit file
+    /// that can back its name is held, with that file. Every other link
+    /// stays glob-excluded.
     #[test]
     fn user_unit_enablement_links_are_admitted_by_target() {
         const WANTS: &str = "/etc/systemd/user/default.target.wants";
         let exec = MockExecutor::new()
             .with_file("/etc/systemd/user/sync.service", "[Unit]\n")
             .with_file("/etc/systemd/user/agent@.service", "[Unit]\n")
+            .with_file("/etc/systemd/user/agent@home.service", "[Unit]\n")
             .with_link(
                 &format!("{WANTS}/sync.service"),
                 "/etc/systemd/user/sync.service",
@@ -759,6 +767,10 @@ mod tests {
             .with_link(
                 &format!("{WANTS}/agent@work.service"),
                 "/etc/systemd/user/agent@.service",
+            )
+            .with_link(
+                &format!("{WANTS}/agent@home.service"),
+                "../agent@home.service",
             )
             .with_link(
                 &format!("{WANTS}/pipewire.service"),
@@ -774,21 +786,28 @@ mod tests {
             )
             .with_file(&format!("{WANTS}/plain.service"), "[Unit]\n");
 
-        let cases: &[(&str, Option<&str>, &str)] = &[
+        /// The unit a held link names and the file its chain ends at.
+        type Held<'a> = Option<(&'a str, &'a str)>;
+        let cases: &[(&str, Held, &str)] = &[
             (
                 "/etc/systemd/user/default.target.wants/sync.service",
-                Some("sync.service"),
-                "a .wants link to an admin unit is admitted",
+                Some(("sync.service", "/etc/systemd/user/sync.service")),
+                "a .wants link to an admin unit is held",
             ),
             (
                 "/etc/systemd/user/timers.target.requires/sync.service",
-                Some("sync.service"),
+                Some(("sync.service", "/etc/systemd/user/sync.service")),
                 "a .requires link is handled like .wants, relative target included",
             ),
             (
                 "/etc/systemd/user/default.target.wants/agent@work.service",
-                Some("agent@work.service"),
-                "an instance link to its admin template is admitted under the instance name",
+                Some(("agent@work.service", "/etc/systemd/user/agent@.service")),
+                "an instance link to its admin template is held under the instance name",
+            ),
+            (
+                "/etc/systemd/user/default.target.wants/agent@home.service",
+                Some(("agent@home.service", "/etc/systemd/user/agent@home.service")),
+                "an instance link to its concrete admin file is held",
             ),
             (
                 "/etc/systemd/user/default.target.wants/pipewire.service",
@@ -811,11 +830,12 @@ mod tests {
                 "a regular file is not a link",
             ),
         ];
-        for (path, unit, why) in cases {
+        for (path, expected, why) in cases {
             let got = user_unit_enablement_link(&exec, path);
             assert_eq!(
-                got.as_ref().map(|e| e.unit.as_str()),
-                *unit,
+                got.as_ref()
+                    .map(|(e, target)| (e.unit.as_str(), target.as_str())),
+                *expected,
                 "{path}: {why}"
             );
             // The glob still excludes every one of these paths: admission
