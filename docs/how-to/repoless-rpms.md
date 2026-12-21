@@ -244,15 +244,23 @@ header says it is `units` for `aarch64`. The refusals and outcomes below
 come from `crates/web/src/upload.rs`, `match_uploaded_rpm` in
 `crates/refine/src/session.rs` and their tests (`crates/web/tests/api_test.rs`).
 They rest on the source and its tests: this page's header-check text was
-not measured against a running refine. The 400 and 413 outcomes were
+not measured against a running refine. The descriptions of the upload
+dialogs rest on the dialog components (`RpmUploadModal.tsx`,
+`RpmBatchUploadModal.tsx`), the upload hook (`useRpmUpload.ts`) and their
+tests, not on a run of the refine UI. The 400 and 413 outcomes were
 measured with the refine API before the header check was added, and their
 code is unchanged.
 
 - **Filename outside the allowlist: refused with HTTP 400.** The
   filename must start with a letter or digit, use only the permitted
   bytes, and end in `.rpm` (case-insensitive). The response body carries
-  the reason, and the modal shows it. A name with a space or a `../`
-  prefix is refused; so is a file that does not end in `.rpm`:
+  the reason, and the dialogs show it for a refusal the server makes. A
+  name with a space or a `../` prefix is refused this way. A name that
+  does not end in `.rpm` is refused by the server too, but only for a
+  direct API request: neither dialog sends such a file. The single upload
+  dialog refuses it locally ("File must be an .rpm package"), and the
+  batch dialog marks it "Not an .rpm file" and skips it. This is the
+  response to a direct API request for a file that does not end in `.rpm`:
 
 ```json
 {"error":"filename rejected: staged filename does not end in .rpm"}
@@ -346,10 +354,12 @@ code is unchanged.
   An upload whose version equals the host's is `"match_kind":"exact"` and
   has no such comment.
 
-After a successful upload the package changes from "RPM needed" to
-"RPM provided", and the Containerfile preview shows the `COPY` and the
-install from that file. An uploaded RPM is rendered like this once the
-package is included:
+After an upload, only the package the server's response names as matched
+changes from "RPM needed" to "RPM provided". That can be a different row
+from the one you uploaded for. An upload the server stages without a
+match updates no row. When the matched package is included, the
+Containerfile preview shows the `COPY` and the install from that file.
+An uploaded RPM is rendered like this once the package is included:
 
 ```dockerfile
 # Repo-less package: units (uploaded RPM, no repository provenance)
@@ -385,7 +395,9 @@ answers with the outcome, which the modal lists by file name:
 - **Matched:** the package the server matched, by `name.arch`.
 - **Staged without a match:** the file is kept but its header names no
   package that needs an RPM.
-- **Refused:** the server's reason, including a 422 from the header check.
+- **Refused:** the server's refusal reason, including a 422 from the
+  header check, or a request error such as `Failed to fetch` when the
+  request did not get a response from the server.
 
 When every file matched, the modal closes. Otherwise it stays open with a
 summary such as "1 of 3 RPMs matched a package; 1 staged without a match;

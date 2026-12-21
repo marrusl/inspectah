@@ -216,7 +216,7 @@ React/TypeScript UI embedded into the Rust binary via `rust-embed`:
   - `KernelArgumentSection.tsx`, `KernelArgumentEditor.tsx`: a single host's kernel argument rows (switch, host and typed values, failure line) and the value editor that sends `EditVariant` and `DiscardVariant`; the rows' guard and kept failures come from `hooks/useKernelArgumentControls.ts`, which `MainContent` calls. A fleet row's `aggregate/VariantView.tsx` holds the same editor, with its guard and failures in `AggregateApp`
   - `SysctlPanel.tsx`, `sysctlCopy.ts`: the read-only sysctl panel and its copy, which mirrors `render/sysctl_report.rs` character for character
   - `RpmUploadModal.tsx` — Single-RPM upload modal; refuses only a name not ending in `.rpm`, shows the server's matched package and warns when it differs from the row's
-  - `RpmBatchUploadModal.tsx` — Multi-RPM batch upload; sends every `.rpm` file and lists each file's server-reported outcome (matched, staged without a match, refused)
+  - `RpmBatchUploadModal.tsx` — Multi-RPM batch upload; sends every `.rpm` file and lists each file's outcome: the server's answer (matched, staged without a match, refused with its reason) or a request error such as `Failed to fetch`
 - `hooks/` — React hooks
   - `useRpmUpload.ts` — 5-state RPM upload row machine wired to POST /api/upload-rpm
   - `useKeyboard.ts`: keyboard shortcuts (number keys 1-8 jump to section groups from `/api/groups`; without groups, 1-9 jump to flat sections)
