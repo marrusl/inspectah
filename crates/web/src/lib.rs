@@ -252,7 +252,7 @@ pub fn router(state: Arc<AppState>, served_origin: &str) -> Router {
             )),
         )
         .route(
-            "/api/upload-rpm/{name_arch}",
+            "/api/upload-rpm/{name}/{arch}",
             delete(upload::delete_uploaded_rpm),
         )
         .layer(cors)

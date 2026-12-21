@@ -2,7 +2,8 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
 import { PackageList } from "../PackageList";
-import type { RepoGroupInfo, GroupInfo, ViewResponse } from "../../api/types";
+import type { RepoGroupInfo, GroupInfo, RpmUploadRowState, ViewResponse } from "../../api/types";
+import { rpmUploadKey } from "../../hooks/useRpmUpload";
 import type { PackageListPackage } from "../PackageList";
 import { singleHostPackages } from "../singleHostPackages";
 import singleHostView from "../../../e2e/fixtures/single-host/view.json";
@@ -23,7 +24,15 @@ function makePkg(name: string, source_repo: string, include = true): PackageList
   const recorded = view.packages.find((p) => p.entry.name === (include ? "bash" : "httpd"));
   if (!recorded) throw new Error("the single-host recording lost its package");
   const [row] = singleHostPackages([structuredClone(recorded)]);
-  return { ...row, name, source_repo };
+  return { ...row, name, identity: { name, arch: RECORDED_ARCH }, source_repo };
+}
+
+/** The arch `makePkg` gives every package's identity. */
+const RECORDED_ARCH = "x86_64";
+
+/** Upload row state for the `makePkg` package `name`, keyed as App keys it. */
+function rpmStates(name: string, state: RpmUploadRowState): Record<string, RpmUploadRowState> {
+  return { [rpmUploadKey({ name, arch: RECORDED_ARCH })]: state };
 }
 
 /**
@@ -399,7 +408,7 @@ describe("PackageList", () => {
         repoGroups={[distroRepo, officialRepo, disabledEpel]}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
-        rpmRowStates={{ nginx: "needs_upload" }}
+        rpmRowStates={rpmStates("nginx", "needs_upload")}
         onUploadClick={onUploadClick}
       />,
     );
@@ -408,7 +417,7 @@ describe("PackageList", () => {
     const uploadBtn = within(excluded).getByLabelText("Upload RPM for nginx");
     expect(uploadBtn).toBeInTheDocument();
     fireEvent.click(uploadBtn);
-    expect(onUploadClick).toHaveBeenCalledWith("nginx");
+    expect(onUploadClick).toHaveBeenCalledWith({ name: "nginx", arch: RECORDED_ARCH });
   });
 
   // --- Repo text styling ---
@@ -2022,7 +2031,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "needs_upload" }}
+          rpmRowStates={rpmStates("custom-agent", "needs_upload")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-agent");
@@ -2041,7 +2050,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "needs_upload" }}
+          rpmRowStates={rpmStates("custom-agent", "needs_upload")}
         />,
       );
       expect(screen.getByText("RPM needed")).toBeInTheDocument();
@@ -2056,7 +2065,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "needs_upload" }}
+          rpmRowStates={rpmStates("custom-agent", "needs_upload")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-agent");
@@ -2072,7 +2081,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "uploaded_excluded" }}
+          rpmRowStates={rpmStates("custom-agent", "uploaded_excluded")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-agent");
@@ -2089,7 +2098,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "uploaded_excluded" }}
+          rpmRowStates={rpmStates("custom-agent", "uploaded_excluded")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-agent");
@@ -2112,7 +2121,7 @@ describe("PackageList", () => {
             repoGroups={allRepos}
             onToggle={vi.fn()}
             onRepoToggle={vi.fn()}
-            rpmRowStates={{ "custom-tool": state }}
+            rpmRowStates={rpmStates("custom-tool", state)}
           />,
         );
         const row = screen.getByTestId("package-row-custom-tool");
@@ -2132,7 +2141,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-tool": "cached_excluded" }}
+          rpmRowStates={rpmStates("custom-tool", "cached_excluded")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-tool");
@@ -2150,7 +2159,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "needs_upload" }}
+          rpmRowStates={rpmStates("custom-agent", "needs_upload")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-agent");
@@ -2166,7 +2175,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "uploaded_excluded" }}
+          rpmRowStates={rpmStates("custom-agent", "uploaded_excluded")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-agent");
@@ -2185,7 +2194,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "needs_upload" }}
+          rpmRowStates={rpmStates("custom-agent", "needs_upload")}
         />,
       );
       // Simulate upload success — row transitions to uploaded_excluded
@@ -2196,7 +2205,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "uploaded_excluded" }}
+          rpmRowStates={rpmStates("custom-agent", "uploaded_excluded")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-agent");
@@ -2215,7 +2224,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "needs_upload" }}
+          rpmRowStates={rpmStates("custom-agent", "needs_upload")}
         />,
       );
       rerender(
@@ -2225,7 +2234,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "uploaded_excluded" }}
+          rpmRowStates={rpmStates("custom-agent", "uploaded_excluded")}
         />,
       );
       const row = screen.getByTestId("package-row-custom-agent");
@@ -2245,7 +2254,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "uploaded_excluded" }}
+          rpmRowStates={rpmStates("custom-agent", "uploaded_excluded")}
           onRemoveRpmUpload={onRemoveUpload}
         />,
       );
@@ -2255,7 +2264,7 @@ describe("PackageList", () => {
         "Remove uploaded RPM for custom-agent",
       );
       await user.click(removeBtn);
-      expect(onRemoveUpload).toHaveBeenCalledWith("custom-agent");
+      expect(onRemoveUpload).toHaveBeenCalledWith({ name: "custom-agent", arch: RECORDED_ARCH });
 
       // Simulate state reverting to needs_upload
       rerender(
@@ -2265,7 +2274,7 @@ describe("PackageList", () => {
           repoGroups={allRepos}
           onToggle={vi.fn()}
           onRepoToggle={vi.fn()}
-          rpmRowStates={{ "custom-agent": "needs_upload" }}
+          rpmRowStates={rpmStates("custom-agent", "needs_upload")}
           onRemoveRpmUpload={onRemoveUpload}
         />,
       );

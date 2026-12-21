@@ -24,6 +24,11 @@ import {
 import { packageWarnConfirmation } from "./packageConfirmation";
 import { PRESSED_REPO_FILTER_SELECTOR } from "./RepoBar";
 import { repoDisplayName } from "./repoControl";
+import {
+  rpmRowState,
+  rpmUploadKey,
+  type PackageIdentity,
+} from "../hooks/useRpmUpload";
 
 // --- Types ---
 
@@ -37,6 +42,11 @@ export const PACKAGE_ROW_SELECTOR =
 export interface PackageListPackage {
   /** `name.arch`. */
   name: string;
+  /**
+   * The package's name and arch, on a single-host row. The RPM upload
+   * state and controls go by it: two packages can join to one `name`.
+   */
+  identity?: PackageIdentity;
   source_repo: string;
   /** The row's decision fields, as the server sends them (spec § 9.2). */
   disposition: Disposition;
@@ -78,12 +88,12 @@ export interface PackageListProps {
   onDismissedCountChange?: (count: number) => void;
   /** When toggled from false to true, clears all dismissed conflicts. */
   onRestoreDismissed?: boolean;
-  /** Per-package RPM row state derived from backend + upload state. */
+  /** Per-package RPM row state derived from backend + upload state, by `rpmUploadKey`. */
   rpmRowStates?: Record<string, RpmUploadRowState>;
   /** Callback when upload icon is clicked on a blocked row. */
-  onUploadClick?: (packageName: string) => void;
+  onUploadClick?: (pkg: PackageIdentity) => void;
   /** Callback when remove button is clicked on an uploaded row. */
-  onRemoveRpmUpload?: (packageName: string) => void;
+  onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
   /**
    * The repo (`section_id`) chosen in the repo bar: only its packages are
    * listed, and only the groups with a member from it. Combines with the
@@ -225,6 +235,7 @@ export function PackageList({
       if (disabledRepos.has(pkg.source_repo)) {
         excluded.push({
           name: pkg.name,
+          identity: pkg.identity,
           repo: pkg.source_repo,
           disposition: pkg.disposition,
           level: pkg.level,
@@ -591,7 +602,7 @@ export function PackageList({
       <div role="list" data-testid="individual-packages-zone">
         {displayPackages.map((pkg) => (
           <PackageRow
-            key={pkg.name}
+            key={pkg.identity ? rpmUploadKey(pkg.identity) : pkg.name}
             pkg={pkg}
             mode={mode}
             tier={repoTierMap.get(pkg.source_repo) ?? "distro"}
@@ -600,7 +611,7 @@ export function PackageList({
             onToggle={onToggle}
             isPending={pendingKeys?.has(pkg.name)}
             onDismiss={handleDismiss}
-            rowState={rpmRowStates?.[pkg.name]}
+            rowState={rpmRowState(rpmRowStates, pkg.identity)}
             onUploadClick={onUploadClick}
             onRemoveRpmUpload={onRemoveRpmUpload}
           />
@@ -632,8 +643,8 @@ interface PackageRowProps {
   isPending?: boolean;
   onDismiss: (key: string) => void;
   rowState?: RpmUploadRowState;
-  onUploadClick?: (packageName: string) => void;
-  onRemoveRpmUpload?: (packageName: string) => void;
+  onUploadClick?: (pkg: PackageIdentity) => void;
+  onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
 }
 
 function PackageRow({
@@ -740,7 +751,7 @@ function PackageRow({
             aria-label={`Upload RPM for ${pkg.name}`}
             onClick={(e) => {
               e.stopPropagation();
-              onUploadClick?.(pkg.name);
+              if (pkg.identity) onUploadClick?.(pkg.identity);
             }}
             icon={<UploadIcon />}
             className="inspectah-package-row__upload-btn"
@@ -783,7 +794,7 @@ function PackageRow({
               aria-label={`Remove uploaded RPM for ${pkg.name}`}
               onClick={(e) => {
                 e.stopPropagation();
-                onRemoveRpmUpload?.(pkg.name);
+                if (pkg.identity) onRemoveRpmUpload?.(pkg.identity);
               }}
             >
               x

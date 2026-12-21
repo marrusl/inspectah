@@ -11,6 +11,8 @@ globalThis.fetch = mockFetch;
 const matchedResponse = {
   uploaded: 1,
   matched: "nginx.x86_64",
+  matched_name: "nginx",
+  matched_arch: "x86_64",
   status: "matched",
   generation: 1,
 };
@@ -19,6 +21,8 @@ const matchedResponse = {
 const unmatchedResponse = {
   uploaded: 1,
   matched: null,
+  matched_name: null,
+  matched_arch: null,
   status: "unmatched",
   generation: 4,
 };
@@ -44,7 +48,7 @@ describe("useRpmUpload", () => {
         },
       ]);
     });
-    expect(result.current.getRowState("custom-tool.x86_64")).toBe(
+    expect(result.current.getRowState({ name: "custom-tool", arch: "x86_64" })).toBe(
       "cached_excluded",
     );
   });
@@ -61,7 +65,7 @@ describe("useRpmUpload", () => {
         },
       ]);
     });
-    expect(result.current.getRowState("my-agent.x86_64")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "my-agent", arch: "x86_64" })).toBe("needs_upload");
   });
 
   it("returns undefined for non-repoless packages", () => {
@@ -69,7 +73,7 @@ describe("useRpmUpload", () => {
     act(() => {
       result.current.initFromBackend([]);
     });
-    expect(result.current.getRowState("normal-package.x86_64")).toBeUndefined();
+    expect(result.current.getRowState({ name: "normal-package", arch: "x86_64" })).toBeUndefined();
   });
 
   it("uploadRpm calls POST /api/upload-rpm and transitions state", async () => {
@@ -95,7 +99,7 @@ describe("useRpmUpload", () => {
       "/api/upload-rpm",
       expect.objectContaining({ method: "POST" }),
     );
-    expect(result.current.getRowState("nginx.x86_64")).toBe(
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe(
       "uploaded_excluded",
     );
   });
@@ -116,7 +120,7 @@ describe("useRpmUpload", () => {
     await act(async () => {
       await result.current.uploadRpm(mockFile);
     });
-    expect(result.current.getRowState("nginx.x86_64")).toBe(
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe(
       "uploaded_excluded",
     );
     mockFetch.mockResolvedValueOnce({
@@ -125,16 +129,16 @@ describe("useRpmUpload", () => {
     });
     let generation = 0;
     await act(async () => {
-      generation = await result.current.removeUpload("nginx.x86_64");
+      generation = await result.current.removeUpload({ name: "nginx", arch: "x86_64" });
     });
     // The page holds this as the oldest view it will show.
     expect(generation).toBe(2);
     // Verify DELETE was called with the correct URL and method
     expect(mockFetch).toHaveBeenCalledWith(
-      "/api/upload-rpm/nginx.x86_64",
+      "/api/upload-rpm/nginx/x86_64",
       expect.objectContaining({ method: "DELETE" }),
     );
-    expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe("needs_upload");
   });
 
   it("counts the server's uploaded flag, so an upload survives a reload", () => {
@@ -158,10 +162,10 @@ describe("useRpmUpload", () => {
         },
       ]);
     });
-    expect(result.current.getRowState("nginx.x86_64")).toBe(
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe(
       "uploaded_excluded",
     );
-    expect(result.current.getRowState("custom-tool.x86_64")).toBe(
+    expect(result.current.getRowState({ name: "custom-tool", arch: "x86_64" })).toBe(
       "cached_excluded",
     );
     expect(result.current.needsUploadCount).toBe(0);
@@ -187,9 +191,9 @@ describe("useRpmUpload", () => {
       json: async () => ({ removed: "nginx.x86_64", status: "removed", generation: 1 }),
     });
     await act(async () => {
-      await result.current.removeUpload("nginx.x86_64");
+      await result.current.removeUpload({ name: "nginx", arch: "x86_64" });
     });
-    expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe("needs_upload");
     expect(result.current.needsUploadCount).toBe(1);
   });
 
@@ -210,7 +214,7 @@ describe("useRpmUpload", () => {
         { ...entry, repoless_cached: false, uploaded: false },
       ]);
     });
-    expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe("needs_upload");
   });
 
   it("removeUpload does not clear state on DELETE failure", async () => {
@@ -229,7 +233,7 @@ describe("useRpmUpload", () => {
     await act(async () => {
       await result.current.uploadRpm(mockFile);
     });
-    expect(result.current.getRowState("nginx.x86_64")).toBe(
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe(
       "uploaded_excluded",
     );
     mockFetch.mockResolvedValueOnce({
@@ -240,11 +244,11 @@ describe("useRpmUpload", () => {
     });
     await expect(
       act(async () => {
-        await result.current.removeUpload("nginx.x86_64");
+        await result.current.removeUpload({ name: "nginx", arch: "x86_64" });
       }),
     ).rejects.toThrow("Remove upload failed");
     // State should remain uploaded_excluded since DELETE failed
-    expect(result.current.getRowState("nginx.x86_64")).toBe(
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe(
       "uploaded_excluded",
     );
   });
@@ -332,7 +336,7 @@ describe("useRpmUpload", () => {
       "wrong-package-1.0-1.el9.x86_64.rpm",
     );
     // Staged, but no package's: the row the client meant still needs an RPM.
-    expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe("needs_upload");
     expect(result.current.needsUploadCount).toBe(1);
   });
 
@@ -341,7 +345,13 @@ describe("useRpmUpload", () => {
   it("marks the package the server matched uploaded, not another", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({ uploaded: 1, matched: "bar.x86_64", status: "matched" }),
+      json: async () => ({
+        uploaded: 1,
+        matched: "bar.x86_64",
+        matched_name: "bar",
+        matched_arch: "x86_64",
+        status: "matched",
+      }),
     });
     const { result } = renderHook(() => useRpmUpload());
     act(() => {
@@ -354,8 +364,8 @@ describe("useRpmUpload", () => {
     await act(async () => {
       await result.current.uploadRpm(mockFile);
     });
-    expect(result.current.getRowState("bar.x86_64")).toBe("uploaded_excluded");
-    expect(result.current.getRowState("foo.x86_64")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "bar", arch: "x86_64" })).toBe("uploaded_excluded");
+    expect(result.current.getRowState({ name: "foo", arch: "x86_64" })).toBe("needs_upload");
     expect(result.current.needsUploadPackages).toEqual(["foo.x86_64"]);
   });
 
@@ -377,9 +387,120 @@ describe("useRpmUpload", () => {
         },
       ]);
     });
-    expect(result.current.getRowState("glibc.x86_64")).toBe("needs_upload");
-    expect(result.current.getRowState("glibc.i686")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "glibc", arch: "x86_64" })).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "glibc", arch: "i686" })).toBe("needs_upload");
     expect(result.current.needsUploadCount).toBe(2);
+  });
+
+  describe.each([
+    { label: "the matched package first", matchedFirst: true },
+    { label: "the matched package second", matchedFirst: false },
+  ])("two packages that join to one name.arch, $label", ({ matchedFirst }) => {
+    // `custom-tool.x86` for `noarch` and `custom-tool` for `x86.noarch`
+    // both spell `custom-tool.x86.noarch`.
+    const matched = { name: "custom-tool.x86", arch: "noarch" };
+    const other = { name: "custom-tool", arch: "x86.noarch" };
+    const entries = (uploaded: boolean) => {
+      const m = {
+        ...matched,
+        repoless_annotation: "manual",
+        repoless_cached: uploaded,
+        uploaded,
+      };
+      const o = { ...other, repoless_annotation: "manual", repoless_cached: false };
+      return matchedFirst ? [m, o] : [o, m];
+    };
+    const response = {
+      uploaded: 1,
+      matched: "custom-tool.x86.noarch",
+      matched_name: matched.name,
+      matched_arch: matched.arch,
+      status: "matched",
+      generation: 1,
+    };
+
+    it("credits only the matched package, before and after a refetch", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => response });
+      const { result } = renderHook(() => useRpmUpload());
+      act(() => result.current.initFromBackend(entries(false)));
+      expect(result.current.needsUploadCount).toBe(2);
+
+      await act(async () => {
+        await result.current.uploadRpm(new File(["rpm"], "custom-tool.rpm"));
+      });
+      expect(result.current.getRowState(matched)).toBe("uploaded_excluded");
+      expect(result.current.getRowState(other)).toBe("needs_upload");
+      expect(result.current.needsUploadCount).toBe(1);
+      expect(result.current.needsUploadPackages).toEqual(["custom-tool.x86.noarch"]);
+
+      act(() => result.current.initFromBackend(entries(true)));
+      expect(result.current.getRowState(matched)).toBe("uploaded_excluded");
+      expect(result.current.getRowState(other)).toBe("needs_upload");
+      expect(result.current.needsUploadCount).toBe(1);
+    });
+
+    it("removes the other package's upload by its own name and arch", async () => {
+      const { result } = renderHook(() => useRpmUpload());
+      act(() => result.current.initFromBackend(entries(true)));
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        statusText: "Not Found",
+        json: async () => ({ error: "no uploaded RPM" }),
+      });
+      await expect(
+        act(async () => {
+          await result.current.removeUpload(other);
+        }),
+      ).rejects.toThrow("Remove upload failed (404)");
+      expect(mockFetch).toHaveBeenLastCalledWith(
+        "/api/upload-rpm/custom-tool/x86.noarch",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      expect(result.current.getRowState(matched)).toBe("uploaded_excluded");
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ status: "removed", generation: 2 }),
+      });
+      await act(async () => {
+        await result.current.removeUpload(matched);
+      });
+      expect(mockFetch).toHaveBeenLastCalledWith(
+        "/api/upload-rpm/custom-tool.x86/noarch",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      expect(result.current.getRowState(matched)).toBe("needs_upload");
+      expect(result.current.getRowState(other)).toBe("needs_upload");
+    });
+
+    it("credits no package from a response without the matched name and arch", async () => {
+      const { matched_name: _n, matched_arch: _a, ...joinedOnly } = response;
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => joinedOnly });
+      const { result } = renderHook(() => useRpmUpload());
+      act(() => result.current.initFromBackend(entries(false)));
+      await act(async () => {
+        await result.current.uploadRpm(new File(["rpm"], "custom-tool.rpm"));
+      });
+      expect(result.current.getRowState(matched)).toBe("needs_upload");
+      expect(result.current.getRowState(other)).toBe("needs_upload");
+      expect(result.current.needsUploadCount).toBe(2);
+    });
+  });
+
+  it("removes a package whose name needs encoding in the request path", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ status: "removed", generation: 1 }),
+    });
+    const { result } = renderHook(() => useRpmUpload());
+    await act(async () => {
+      await result.current.removeUpload({ name: "a/b?c", arch: "noarch" });
+    });
+    expect(mockFetch).toHaveBeenCalledWith(
+      "/api/upload-rpm/a%2Fb%3Fc/noarch",
+      expect.objectContaining({ method: "DELETE" }),
+    );
   });
 
   // Every refusal the upload routes can return carries its reason in a
@@ -449,7 +570,7 @@ describe("useRpmUpload", () => {
     await expect(
       result.current.uploadRpm(mockFile),
     ).rejects.toThrow("already staged");
-    expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "nginx", arch: "x86_64" })).toBe("needs_upload");
   });
 
   it("removeUpload surfaces the server's reason for a cached-only package", async () => {
@@ -463,7 +584,7 @@ describe("useRpmUpload", () => {
       }),
     });
     const { result } = renderHook(() => useRpmUpload());
-    await expect(result.current.removeUpload("nginx.x86_64")).rejects.toThrow(
+    await expect(result.current.removeUpload({ name: "nginx", arch: "x86_64" })).rejects.toThrow(
       "Remove upload failed (409): only uploads can be removed; " +
         "nginx.x86_64 is cached from the host's dnf cache",
     );
@@ -481,7 +602,7 @@ describe("useRpmUpload", () => {
     });
     const { result } = renderHook(() => useRpmUpload());
     const err = await result.current
-      .removeUpload("nginx.x86_64")
+      .removeUpload({ name: "nginx", arch: "x86_64" })
       .then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({
@@ -514,6 +635,8 @@ describe("useRpmUpload", () => {
         json: async () => ({
           uploaded: 1,
           matched: "bar.x86_64",
+          matched_name: "bar",
+          matched_arch: "x86_64",
           status: "matched",
           generation: 3,
         }),
@@ -557,8 +680,8 @@ describe("useRpmUpload", () => {
       { file: b, status: "refused", message: "Upload failed (413): failed to read stream" },
       { file: c, status: "unmatched" },
     ]);
-    expect(result.current.getRowState("bar.x86_64")).toBe("uploaded_excluded");
-    expect(result.current.getRowState("foo.x86_64")).toBe("needs_upload");
+    expect(result.current.getRowState({ name: "bar", arch: "x86_64" })).toBe("uploaded_excluded");
+    expect(result.current.getRowState({ name: "foo", arch: "x86_64" })).toBe("needs_upload");
   });
 
   it("uploadFiles reports a request that never reached the server", async () => {

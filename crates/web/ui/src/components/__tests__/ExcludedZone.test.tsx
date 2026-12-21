@@ -2,6 +2,9 @@ import { decidedRow } from "../../test-utils/recordedRows";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { ExcludedZone } from "../ExcludedZone";
+import { rpmUploadKey } from "../../hooks/useRpmUpload";
+
+const NGINX = { name: "nginx", arch: "x86_64" };
 
 describe("ExcludedZone", () => {
   it("renders nothing when never toggled", () => {
@@ -84,14 +87,14 @@ describe("ExcludedZone", () => {
   });
 
   it("replaces the checkbox with an Upload RPM button when the package needs an upload", () => {
-    const pkgs = [{ name: "nginx", repo: "epel", ...decidedRow(false) }];
+    const pkgs = [{ name: "nginx", identity: NGINX, repo: "epel", ...decidedRow(false) }];
     render(
       <ExcludedZone
         mode="single"
         packages={pkgs}
         hasEverToggled={true}
         onToggle={vi.fn()}
-        rpmRowStates={{ nginx: "needs_upload" }}
+        rpmRowStates={{ [rpmUploadKey(NGINX)]: "needs_upload" }}
       />,
     );
     expect(
@@ -102,35 +105,35 @@ describe("ExcludedZone", () => {
     ).toBeInTheDocument();
   });
 
-  it("calls onUploadClick with the package name when the Upload RPM button is clicked", () => {
+  it("calls onUploadClick with the package's name and arch when the Upload RPM button is clicked", () => {
     const onUploadClick = vi.fn();
-    const pkgs = [{ name: "nginx", repo: "epel", ...decidedRow(false) }];
+    const pkgs = [{ name: "nginx", identity: NGINX, repo: "epel", ...decidedRow(false) }];
     render(
       <ExcludedZone
         mode="single"
         packages={pkgs}
         hasEverToggled={true}
         onToggle={vi.fn()}
-        rpmRowStates={{ nginx: "needs_upload" }}
+        rpmRowStates={{ [rpmUploadKey(NGINX)]: "needs_upload" }}
         onUploadClick={onUploadClick}
       />,
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Upload RPM for nginx" }),
     );
-    expect(onUploadClick).toHaveBeenCalledWith("nginx");
+    expect(onUploadClick).toHaveBeenCalledWith(NGINX);
   });
 
   it("clicking the package name does not activate the Upload RPM button", () => {
     const onUploadClick = vi.fn();
-    const pkgs = [{ name: "nginx", repo: "epel", ...decidedRow(false) }];
+    const pkgs = [{ name: "nginx", identity: NGINX, repo: "epel", ...decidedRow(false) }];
     render(
       <ExcludedZone
         mode="single"
         packages={pkgs}
         hasEverToggled={true}
         onToggle={vi.fn()}
-        rpmRowStates={{ nginx: "needs_upload" }}
+        rpmRowStates={{ [rpmUploadKey(NGINX)]: "needs_upload" }}
         onUploadClick={onUploadClick}
       />,
     );

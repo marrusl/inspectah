@@ -65,6 +65,7 @@ import { TmpfilesOwnerNotice } from "./TmpfilesOwnerNotice";
 import { buildShadowOwners } from "./shadowOwner";
 import { repoFailure, type RepoFailure } from "./repoControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
+import type { PackageIdentity } from "../hooks/useRpmUpload";
 import { Content } from "@patternfly/react-core";
 import {
   SECTION_EMPTY_STATES,
@@ -160,12 +161,12 @@ export interface MainContentProps {
   isPending?: boolean;
   /** Whether the snapshot was collected with --include-unmanaged. */
   hasUnmanagedScan?: boolean;
-  /** Per-package RPM upload row states for repo-less packages. */
+  /** Per-package RPM upload row states for repo-less packages, by `rpmUploadKey`. */
   rpmRowStates?: Record<string, import("../api/types").RpmUploadRowState>;
   /** Called when user clicks the upload button on a repo-less package row. */
-  onUploadClick?: (packageName: string) => void;
+  onUploadClick?: (pkg: PackageIdentity) => void;
   /** Called when user removes a previously uploaded RPM. */
-  onRemoveRpmUpload?: (packageName: string) => void;
+  onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
   /** Callback to pin/unpin a single language package. */
   onSetPackagePin?: (
     ecosystem: string,

@@ -153,7 +153,7 @@ describe("an RPM uploaded before the page loaded", () => {
         name: "Remove uploaded RPM for tool-a.x86_64",
       }),
     );
-    expect(deletes).toEqual(["/api/upload-rpm/tool-a.x86_64"]);
+    expect(deletes).toEqual(["/api/upload-rpm/tool-a/x86_64"]);
     // The view the page loaded still says cached, for the upload; only the
     // server knows the package had no RPM before it.
     await waitFor(() =>
@@ -240,6 +240,8 @@ function serveHeld(
           : {
               uploaded: 1,
               matched: "tool-a.x86_64",
+              matched_name: "tool-a",
+              matched_arch: "x86_64",
               status: "matched",
               generation: generations.upload,
             };
@@ -390,6 +392,8 @@ describe("a view requested before an RPM change answers after it", () => {
           ? Promise.resolve({
               uploaded: 1,
               matched: "tool-a.x86_64",
+              matched_name: "tool-a",
+              matched_arch: "x86_64",
               status: "matched",
               generation: 2,
             })

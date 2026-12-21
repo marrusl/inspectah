@@ -2141,7 +2141,7 @@ fn origin_guard_logs_one_line_per_refused_write() {
         [
             "refused POST /api/undo: Origin \"http://localhost:9000\" is not this server's \
              origin; open the page at http://localhost:8642",
-            "refused DELETE /api/upload-rpm/tool-a.x86_64: Origin \"null\" is not this \
+            "refused DELETE /api/upload-rpm/tool-a/x86_64: Origin \"null\" is not this \
              server's origin; open the page at http://localhost:8642",
         ],
         "stderr:\n{stderr}"
@@ -2168,7 +2168,7 @@ async fn origin_guard_logs_one_line_per_refused_write_child() {
         ),
         (
             "DELETE",
-            "/api/upload-rpm/tool-a.x86_64",
+            "/api/upload-rpm/tool-a/x86_64",
             Some("null"),
             StatusCode::FORBIDDEN,
         ),
@@ -4619,12 +4619,13 @@ async fn upload_tool(app: &axum::Router) {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-async fn delete_upload(app: &axum::Router, name_arch: &str) -> StatusCode {
+/// Remove the upload for `(name, arch)`, sent as two path segments.
+async fn delete_upload(app: &axum::Router, name: &str, arch: &str) -> StatusCode {
     app.clone()
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri(format!("/api/upload-rpm/{name_arch}"))
+                .uri(format!("/api/upload-rpm/{name}/{arch}"))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -4795,6 +4796,56 @@ async fn an_upload_is_recorded_against_its_own_package_when_one_spelled_alike_co
     assert_eq!(body["matched_arch"], "noarch", "{body}");
 }
 
+/// A removal names its package by name and arch, so removing the upload
+/// of one of two packages spelled alike never removes the other's. The
+/// joined `custom-tool.x86.noarch` split on its last dot named
+/// `custom-tool.x86`, whichever row asked.
+#[tokio::test]
+async fn removing_one_of_two_packages_spelled_alike_leaves_the_others_upload() {
+    let package = |name: &str, arch: &str| PackageEntry {
+        arch: arch.into(),
+        ..unknown_provenance_package(name)
+    };
+    for other_first in [true, false] {
+        let mut packages = vec![
+            package("custom-tool.x86", "noarch"),
+            package("custom-tool", "x86.noarch"),
+        ];
+        if other_first {
+            packages.reverse();
+        }
+        let (state, _tmp) = upload_state_for(packages);
+        let app = app(state);
+        let upload = "custom-tool.x86-1.0-1.el9.noarch.rpm";
+        let (status, body) = post_upload(&app, &[file_part(upload, &rpm(upload, b"an rpm"))]).await;
+        assert_eq!(status, StatusCode::OK, "other first {other_first}: {body}");
+
+        assert_eq!(
+            delete_upload(&app, "custom-tool", "x86.noarch").await,
+            StatusCode::NOT_FOUND,
+            "other first {other_first}"
+        );
+        let after_other = view(&app).await;
+        let kept = package_row(&after_other, "custom-tool.x86");
+        assert_eq!(
+            kept["entry"]["uploaded"], true,
+            "other first {other_first}: {kept}"
+        );
+
+        assert_eq!(
+            delete_upload(&app, "custom-tool.x86", "noarch").await,
+            StatusCode::OK,
+            "other first {other_first}"
+        );
+        let after_own = view(&app).await;
+        let removed = package_row(&after_own, "custom-tool.x86");
+        assert_ne!(
+            removed["entry"]["uploaded"], true,
+            "other first {other_first}: {removed}"
+        );
+    }
+}
+
 /// An op that finds the staged file gone and then changes nothing, or is
 /// refused, still moves the view on: the deletion is a change of its own,
 /// and a client holding the older generation must see it.
@@ -4845,7 +4896,7 @@ async fn an_upload_settled_include_does_not_outlive_the_upload() {
     let (status, body) = post_json(&app, "/api/op", include_op("custom-tool", false)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        delete_upload(&app, "custom-tool.x86_64").await,
+        delete_upload(&app, "custom-tool", "x86_64").await,
         StatusCode::OK
     );
     assert_tool_warning_holds(&app, "removed while included").await;
@@ -4859,7 +4910,7 @@ async fn an_upload_settled_include_does_not_outlive_the_upload() {
     let (status, body) = post_json(&app, "/api/undo", serde_json::json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        delete_upload(&app, "custom-tool.x86_64").await,
+        delete_upload(&app, "custom-tool", "x86_64").await,
         StatusCode::OK
     );
     let (status, body) = post_json(&app, "/api/redo", serde_json::json!({})).await;
@@ -4884,7 +4935,7 @@ async fn an_operator_acknowledgement_outlives_the_upload() {
     let (status, body) = post_json(&app, "/api/op", include_op("custom-tool", true)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        delete_upload(&app, "custom-tool.x86_64").await,
+        delete_upload(&app, "custom-tool", "x86_64").await,
         StatusCode::OK
     );
     let row = package_row(&view(&app).await, "custom-tool");
@@ -5427,7 +5478,7 @@ async fn upload_and_removal_answer_with_the_generation_that_includes_them() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri("/api/upload-rpm/epel-release.noarch")
+                .uri("/api/upload-rpm/epel-release/noarch")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -5956,7 +6007,7 @@ async fn deleting_a_dnf_cached_package_is_refused_not_reported_missing() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri("/api/upload-rpm/epel-release.noarch")
+                .uri("/api/upload-rpm/epel-release/noarch")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -5983,7 +6034,7 @@ async fn deleting_a_dnf_cached_package_is_refused_not_reported_missing() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri("/api/upload-rpm/nothing.noarch")
+                .uri("/api/upload-rpm/nothing/noarch")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -6023,7 +6074,7 @@ async fn deleting_an_upload_recorded_outside_the_upload_directory_names_only_the
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri("/api/upload-rpm/epel-release.noarch")
+                .uri("/api/upload-rpm/epel-release/noarch")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -9737,7 +9788,7 @@ async fn acknowledgement_request_table_upload_and_removal() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri("/api/upload-rpm/epel-release.noarch")
+                .uri("/api/upload-rpm/epel-release/noarch")
                 .body(Body::empty())
                 .unwrap(),
         )

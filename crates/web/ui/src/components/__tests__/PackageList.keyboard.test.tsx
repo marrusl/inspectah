@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PackageList } from "../PackageList";
 import type { GroupInfo, RepoGroupInfo } from "../../api/types";
+import { rpmUploadKey } from "../../hooks/useRpmUpload";
 
 const distroRepo: RepoGroupInfo = {
   section_id: "baseos",
@@ -38,7 +39,12 @@ const editorsGroup: GroupInfo = {
 
 const PACKAGES = [
   { name: "aide.aarch64", source_repo: "baseos", ...decidedRow(true) },
-  { name: "bat.aarch64", source_repo: "baseos", ...decidedRow(true) },
+  {
+    name: "bat.aarch64",
+    identity: { name: "bat", arch: "aarch64" },
+    source_repo: "baseos",
+    ...decidedRow(true),
+  },
   { name: "curl.aarch64", source_repo: "baseos", ...decidedRow(false) },
 ];
 
@@ -133,7 +139,9 @@ describe("PackageList row shortcuts", () => {
       const user = userEvent.setup();
       const onUploadClick = vi.fn();
       const { onToggle } = renderList({
-        rpmRowStates: { "bat.aarch64": "needs_upload" },
+        rpmRowStates: {
+          [rpmUploadKey({ name: "bat", arch: "aarch64" })]: "needs_upload",
+        },
         onUploadClick,
       });
 

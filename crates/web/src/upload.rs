@@ -529,7 +529,12 @@ pub async fn upload_rpm(
 
 /// Remove a previously uploaded RPM file.
 ///
-/// Accepts `name_arch` in canonical `name.arch` format (e.g. `nginx.x86_64`).
+/// The package is named by two path segments, `{name}/{arch}`, each
+/// percent-encoded by the client (e.g. `nginx/x86_64`). Not the joined
+/// `name.arch`: two packages a snapshot lists can join to one string, as
+/// `tool.x86` for `noarch` and `tool` for `x86.noarch` do, and splitting
+/// it names one of them whichever row asked.
+///
 /// Reverses the effect of `upload_rpm`: deletes the staged file and hands
 /// the matching PackageEntry back to whatever the upload displaced.
 ///
@@ -539,17 +544,11 @@ pub async fn upload_rpm(
 /// under `/var/cache/dnf`.
 pub async fn delete_uploaded_rpm(
     State(state): State<Arc<AppState>>,
-    UrlPath(name_arch): UrlPath<String>,
+    UrlPath((name, arch)): UrlPath<(String, String)>,
 ) -> Result<Json<serde_json::Value>, UploadError> {
-    // Split "name.arch" on the last dot to handle package names containing dots
-    let (name, arch) = name_arch.rsplit_once('.').ok_or_else(|| {
-        UploadError::Session(inspectah_refine::types::RefineError::BadRequest(format!(
-            "invalid name.arch format: {name_arch}"
-        )))
-    })?;
-
+    let name_arch = format!("{name}.{arch}");
     let mut session = state.session.lock().unwrap();
-    match session.unmark_uploaded_rpm(name, arch)? {
+    match session.unmark_uploaded_rpm(&name, &arch)? {
         RemovalOutcome::Removed => {}
         RemovalOutcome::CachedOnly => {
             return Err(UploadError::Client(

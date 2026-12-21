@@ -86,7 +86,7 @@ describe("change gate", () => {
       await expect(result.current.uploadRpm(file)).rejects.toBeInstanceOf(
         ChangesPausedError,
       );
-      await expect(result.current.removeUpload("nginx.x86_64")).rejects.toBeInstanceOf(
+      await expect(result.current.removeUpload({ name: "nginx", arch: "x86_64" })).rejects.toBeInstanceOf(
         ChangesPausedError,
       );
     });

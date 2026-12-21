@@ -74,6 +74,8 @@ function serve(
           json: async () => ({
             uploaded: 1,
             matched: "site-tool.x86_64",
+            matched_name: "site-tool",
+            matched_arch: "x86_64",
             status: "matched",
             generation: 0,
           }),

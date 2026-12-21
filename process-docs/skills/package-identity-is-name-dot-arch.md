@@ -68,9 +68,18 @@ one: `UploadMatch` carries `name` and `arch`, `set_uploaded`,
 `prior_cache` and the rescan's ownership maps take the pair, and the web
 upload's supersession and occupancy checks compare it. The upload
 response sends `matched_name` and `matched_arch` beside the display
-string `matched`, and the dialog compares those. The joined string
-stays fine for display and for matching scan-written lists such as
-`leaf_packages`.
+string `matched`, and the dialog compares those. The refine UI's upload
+state does too: `useRpmUpload` keys its maps and uploaded set by
+`rpmUploadKey(name, arch)` (a JSON pair), App keys `rpmRowStates` the
+same way, and a `PackageListPackage` carries `identity` so each row looks
+up its own state and hands `{ name, arch }` to its upload and remove
+controls. An upload response credits a row only by `matched_name` and
+`matched_arch`; one without them credits none, and the next view says
+which package is uploaded. Removal is `DELETE
+/api/upload-rpm/{name}/{arch}`, each segment percent-encoded, because
+the server cannot split a joined id back into the package the row
+meant. The joined string stays fine for display, labels and test ids,
+and for matching scan-written lists such as `leaf_packages`.
 
 ## Evidence
 

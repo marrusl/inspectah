@@ -43,18 +43,22 @@ function view(httpdUploaded: boolean): unknown {
 
 test.describe("An RPM uploaded before the page loaded", () => {
   let removed = false;
+  let removals: string[] = [];
 
   test.beforeEach(async ({ page }) => {
     removed = false;
+    removals = [];
     await applyMockApi(page, "single-host");
     await page.route("**/api/view", (route) =>
       route.request().method() === "GET"
         ? route.fulfill({ json: view(!removed) })
         : route.continue(),
     );
-    await page.route("**/api/upload-rpm/*", (route) => {
+    // The removal names the package by name and arch, two path segments.
+    await page.route("**/api/upload-rpm/*/*", (route) => {
       if (route.request().method() !== "DELETE") return route.continue();
       removed = true;
+      removals.push(new URL(route.request().url()).pathname);
       return route.fulfill({
         json: { removed: "httpd.x86_64", status: "removed", generation: 1 },
       });
@@ -85,6 +89,7 @@ test.describe("An RPM uploaded before the page loaded", () => {
     await expect(
       httpd.getByRole("button", { name: "Upload RPM for httpd.x86_64" }),
     ).toBeVisible();
+    expect(removals).toEqual(["/api/upload-rpm/httpd/x86_64"]);
     await expect(httpd).not.toContainText("RPM from host cache");
     await expect(agent).toContainText("RPM from host cache");
   });

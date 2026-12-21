@@ -11,10 +11,13 @@ import type {
 import { isIncluded } from "../api/disposition";
 import { DispositionControl } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
+import { rpmRowState, type PackageIdentity } from "../hooks/useRpmUpload";
 
 export interface ExcludedPackage {
   /** `name.arch`. */
   name: string;
+  /** The package's name and arch, on a single-host row; upload state goes by it. */
+  identity?: PackageIdentity;
   repo: string;
   /** The row's decision fields, as the server sends them (spec § 9.2). */
   disposition: Disposition;
@@ -38,10 +41,10 @@ export interface ExcludedZoneProps {
   onToggle: (name: string, include: boolean, acknowledged: boolean) => void;
   /** Packages (by name) whose toggle request is in flight. */
   pendingKeys?: ReadonlySet<string>;
-  /** Per-package RPM upload row state, mirroring PackageRow's upload gate. */
+  /** Per-package RPM upload row state, by `rpmUploadKey`, mirroring PackageRow's upload gate. */
   rpmRowStates?: Record<string, RpmUploadRowState>;
   /** Callback when the upload icon is clicked on a blocked row. */
-  onUploadClick?: (packageName: string) => void;
+  onUploadClick?: (pkg: PackageIdentity) => void;
 }
 
 const COLLAPSE_THRESHOLD = 50;
@@ -130,7 +133,8 @@ export function ExcludedZone({
         }}
       >
         {packages.map((pkg) => {
-          const isBlocked = rpmRowStates?.[pkg.name] === "needs_upload";
+          const isBlocked =
+            rpmRowState(rpmRowStates, pkg.identity) === "needs_upload";
           const included = isIncluded(pkg.disposition);
           const pending = pendingKeys?.has(pkg.name) ?? false;
           // A <label> implicitly associates with a labelable descendant.
@@ -158,7 +162,7 @@ export function ExcludedZone({
                   aria-label={`Upload RPM for ${pkg.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onUploadClick?.(pkg.name);
+                    if (pkg.identity) onUploadClick?.(pkg.identity);
                   }}
                   icon={<UploadIcon />}
                 />

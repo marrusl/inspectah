@@ -10766,7 +10766,7 @@ mod tests {
     fn unmark_uploaded_rpm_leaves_a_dnf_cached_package_alone() {
         // The precondition is `uploaded`, not `repoless_cached`: a
         // package the collector found in the host's dnf cache was never
-        // staged here, and `DELETE /api/upload-rpm/<name.arch>` must not
+        // staged here, and `DELETE /api/upload-rpm/<name>/<arch>` must not
         // unlink a file under /var/cache/dnf on the strength of it.
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("snap-uploads");

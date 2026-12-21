@@ -33,7 +33,8 @@ import {
 } from "./components/AutosaveAlert";
 import type { MutationKind } from "./hooks/useMutation";
 import { usePendingGuard } from "./hooks/usePendingGuard";
-import { useRpmUpload } from "./hooks/useRpmUpload";
+import { useRpmUpload, rpmUploadKey } from "./hooks/useRpmUpload";
+import type { PackageIdentity } from "./hooks/useRpmUpload";
 import { useGroups } from "./hooks/useGroups";
 import { isTextInput } from "./hooks/useKeyboard";
 import { Sidebar } from "./components/Sidebar";
@@ -491,12 +492,12 @@ function SingleHostApp({
   }, [view.data?.packages]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Derive per-row RPM upload states, merging hook state with view include state.
-  // Keys use canonical "name.arch" to disambiguate multilib packages.
+  // Keyed by `rpmUploadKey`, not "name.arch": two packages can join to one.
   const rpmRowStates = useMemo(() => {
     const states: Record<string, RpmUploadRowState> = {};
     for (const pkg of view.data?.packages ?? []) {
-      const key = `${pkg.entry.name}.${pkg.entry.arch}`;
-      const state = rpmUpload.getRowState(key);
+      const key = rpmUploadKey(pkg.entry);
+      const state = rpmUpload.getRowState(pkg.entry);
       if (state) {
         const pkgIncluded = isIncluded(pkg.entry.disposition);
         if (state === "cached_excluded" && pkgIncluded) {
@@ -634,8 +635,8 @@ function SingleHostApp({
   // before the change, answering late, is not shown at all, even when the
   // refetch fails.
   const handleRemoveRpmUpload = useCallback(
-    (nameArch: string) => {
-      rpmUpload.removeUpload(nameArch).then(view.invalidateAt, (err: unknown) => {
+    (pkg: PackageIdentity) => {
+      rpmUpload.removeUpload(pkg).then(view.invalidateAt, (err: unknown) => {
         console.error("Failed to remove uploaded RPM:", err);
         reportOpFailure(err);
       });
@@ -667,15 +668,11 @@ function SingleHostApp({
     [rpmUpload, view.raiseFloor, view.invalidateAt],
   );
 
-  const handleUploadClick = useCallback((canonicalKey: string) => {
+  const handleUploadClick = useCallback(({ name, arch }: PackageIdentity) => {
     const triggerEl = document.querySelector(
-      `[aria-label="Upload RPM for ${canonicalKey}"]`,
+      `[aria-label="Upload RPM for ${name}.${arch}"]`,
     ) as HTMLElement | null;
     uploadTriggerRef.current = triggerEl;
-    // Split canonical "name.arch" key into bare name and arch for modal validation
-    const dotIdx = canonicalKey.lastIndexOf(".");
-    const name = dotIdx !== -1 ? canonicalKey.slice(0, dotIdx) : canonicalKey;
-    const arch = dotIdx !== -1 ? canonicalKey.slice(dotIdx + 1) : "x86_64";
     setUploadTarget({ name, arch });
   }, []);
 

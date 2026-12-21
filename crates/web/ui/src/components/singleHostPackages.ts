@@ -9,6 +9,7 @@ import type { PackageListPackage } from "./PackageList";
 export function singleHostPackages(packages: RefinedPackage[]): PackageListPackage[] {
   return packages.map((pkg) => ({
     name: `${pkg.entry.name}.${pkg.entry.arch}`,
+    identity: { name: pkg.entry.name, arch: pkg.entry.arch },
     source_repo: pkg.entry.source_repo,
     disposition: pkg.entry.disposition,
     level: pkg.level,

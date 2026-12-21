@@ -3,9 +3,48 @@ import type { RpmUploadRowState } from "../api/types";
 import { ApiError } from "../api/types";
 import { sendChange } from "../api/changeGate";
 
-interface RepolessEntry {
+/**
+ * A package as the server records an upload: its name and arch, never
+ * their join. `tool.x86` for `noarch` and `tool` for `x86.noarch` both
+ * spell `tool.x86.noarch`.
+ */
+export interface PackageIdentity {
   name: string;
   arch: string;
+}
+
+/**
+ * The key a package's upload state is held under. JSON, so no name or
+ * arch can make two packages share one, as their `name.arch` join can.
+ */
+export function rpmUploadKey({ name, arch }: PackageIdentity): string {
+  return JSON.stringify([name, arch]);
+}
+
+/**
+ * A row's upload state from `states`, which is keyed by `rpmUploadKey`.
+ * A row without an identity (a fleet row) has none.
+ */
+export function rpmRowState(
+  states: Record<string, RpmUploadRowState> | undefined,
+  pkg: PackageIdentity | undefined,
+): RpmUploadRowState | undefined {
+  return states && pkg ? states[rpmUploadKey(pkg)] : undefined;
+}
+
+/**
+ * The package a matched upload response names, or null when the response
+ * does not name one by both fields. `matched` alone is display text and
+ * cannot tell two packages spelled alike apart.
+ */
+function matchedIdentity(result: UploadMatchResult): PackageIdentity | null {
+  const { matched_name: name, matched_arch: arch } = result;
+  return typeof name === "string" && typeof arch === "string"
+    ? { name, arch }
+    : null;
+}
+
+interface RepolessEntry extends PackageIdentity {
   repoless_annotation: string;
   repoless_cached: boolean;
   /**
@@ -60,18 +99,20 @@ export interface UseRpmUploadResult {
    */
   initFromBackend: (entries: RepolessEntry[]) => void;
   /** Get the current row state for a package. Returns undefined for non-repoless packages. */
-  getRowState: (packageName: string) => RpmUploadRowState | undefined;
+  getRowState: (pkg: PackageIdentity) => RpmUploadRowState | undefined;
   /**
    * Upload an RPM via POST /api/upload-rpm. The server identifies the file
    * by its RPM header, so the package marked uploaded is the one its
-   * response names, if any, whatever package the caller had in mind.
+   * response names by `matched_name` and `matched_arch`, if any, whatever
+   * package the caller had in mind. A response that names it only by the
+   * joined `matched` marks no package.
    */
   uploadRpm: (file: File) => Promise<UploadMatchResult>;
   /**
    * Remove a local upload, reverting to needs_upload. Resolves with the
    * session generation after the removal: views below it predate it.
    */
-  removeUpload: (packageName: string) => Promise<number>;
+  removeUpload: (pkg: PackageIdentity) => Promise<number>;
   /** Number of packages still needing uploads. */
   needsUploadCount: number;
   /**
@@ -84,7 +125,7 @@ export interface UseRpmUploadResult {
     files: File[],
     onAccepted?: (generation: number) => void,
   ) => Promise<BatchUploadResult>;
-  /** Get names of packages that need RPM uploads. */
+  /** `name.arch` of each package that needs an RPM upload, for display. */
   needsUploadPackages: string[];
   /** Filenames that were uploaded but did not match any package. */
   unmatchedUploads: string[];
@@ -140,8 +181,7 @@ export function useRpmUpload(): UseRpmUploadResult {
     const map = new Map<string, RepolessEntry>();
     const uploaded = new Set<string>();
     for (const e of entries) {
-      // Key by canonical "name.arch" to disambiguate multilib packages
-      const key = `${e.name}.${e.arch}`;
+      const key = rpmUploadKey(e);
       map.set(key, e);
       if (e.uploaded) uploaded.add(key);
     }
@@ -150,11 +190,12 @@ export function useRpmUpload(): UseRpmUploadResult {
   }, []);
 
   const getRowState = useCallback(
-    (packageName: string): RpmUploadRowState | undefined => {
-      const entry = repolessMap.get(packageName);
+    (pkg: PackageIdentity): RpmUploadRowState | undefined => {
+      const key = rpmUploadKey(pkg);
+      const entry = repolessMap.get(key);
       if (!entry) return undefined;
 
-      if (uploadedSet.has(packageName)) {
+      if (uploadedSet.has(key)) {
         return "uploaded_excluded";
       }
       if (entry.repoless_cached) {
@@ -180,22 +221,26 @@ export function useRpmUpload(): UseRpmUploadResult {
       }
 
       const result: UploadMatchResult = await response.json();
-      // The server's `matched`, never the caller's guess: an unmatched
-      // file is staged but no package's, so no row is uploaded.
-      const matched = result.matched;
+      // The package the server names, never the caller's guess: an
+      // unmatched file is staged but no package's, so no row is uploaded.
+      const matched = matchedIdentity(result);
 
-      if (!matched) {
+      if (!result.matched) {
         setUnmatchedSet((prev) => {
           const next = new Set(prev);
           next.add(file.name);
           return next;
         });
       } else {
-        setUploadedSet((prev) => {
-          const next = new Set(prev);
-          next.add(matched);
-          return next;
-        });
+        // A response without the pair credits no row; the next view
+        // carries the server's word on which package is uploaded.
+        if (matched) {
+          setUploadedSet((prev) => {
+            const next = new Set(prev);
+            next.add(rpmUploadKey(matched));
+            return next;
+          });
+        }
         // If it matched, ensure the filename is not in the unmatched set
         setUnmatchedSet((prev) => {
           if (!prev.has(file.name)) return prev;
@@ -210,19 +255,23 @@ export function useRpmUpload(): UseRpmUploadResult {
     [],
   );
 
-  const removeUpload = useCallback(async (packageName: string) => {
-    const response = await sendChange(`/api/upload-rpm/${packageName}`, {
-      method: "DELETE",
-    });
+  const removeUpload = useCallback(async (pkg: PackageIdentity) => {
+    // Two segments, not `name.arch`: the server cannot split the join
+    // back into the package the row meant.
+    const response = await sendChange(
+      `/api/upload-rpm/${encodeURIComponent(pkg.name)}/${encodeURIComponent(pkg.arch)}`,
+      { method: "DELETE" },
+    );
 
     if (!response.ok) {
       throw await refusal(response, "Remove upload failed");
     }
     const { generation }: { generation: number } = await response.json();
+    const key = rpmUploadKey(pkg);
 
     setUploadedSet((prev) => {
       const next = new Set(prev);
-      next.delete(packageName);
+      next.delete(key);
       return next;
     });
     // A view that reported the upload also reported the package cached,
@@ -230,10 +279,10 @@ export function useRpmUpload(): UseRpmUploadResult {
     // upload as a host-cache RPM until the next view, which carries the
     // server's word on any cache state the upload had displaced.
     setRepolessMap((prev) => {
-      const entry = prev.get(packageName);
+      const entry = prev.get(key);
       if (!entry?.uploaded) return prev;
       const next = new Map(prev);
-      next.set(packageName, {
+      next.set(key, {
         ...entry,
         uploaded: false,
         repoless_cached: false,
@@ -245,8 +294,8 @@ export function useRpmUpload(): UseRpmUploadResult {
 
   const needsUploadCount = useMemo(() => {
     let count = 0;
-    for (const [name, entry] of repolessMap) {
-      if (!entry.repoless_cached && !uploadedSet.has(name)) {
+    for (const [key, entry] of repolessMap) {
+      if (!entry.repoless_cached && !uploadedSet.has(key)) {
         count++;
       }
     }
@@ -255,9 +304,9 @@ export function useRpmUpload(): UseRpmUploadResult {
 
   const needsUploadPackages = useMemo(() => {
     const pkgs: string[] = [];
-    for (const [name, entry] of repolessMap) {
-      if (!entry.repoless_cached && !uploadedSet.has(name)) {
-        pkgs.push(name);
+    for (const [key, entry] of repolessMap) {
+      if (!entry.repoless_cached && !uploadedSet.has(key)) {
+        pkgs.push(`${entry.name}.${entry.arch}`);
       }
     }
     return pkgs;
