@@ -13,7 +13,7 @@ Read `process-docs/skills/index.md` for non-obvious patterns and correctness req
 - **Clippy clean:** `cargo clippy --workspace --all-targets -- -D clippy::all` with zero warnings. Non-negotiable. `--all-targets` is part of the policy, not an optimisation: without it clippy checks lib and bin only, and test targets are where warnings accumulate unseen.
 - **Format:** `cargo fmt --check` must pass.
 - **Commit format:** `type(scope): description` in imperative mood.
-- **Attribution:** LLM-assisted commits include `Assisted-by: <tool> (<model>)` (e.g., `Assisted-by: Claude Code (Opus 4.6)`). No other identifiers.
+- **Attribution:** LLM-assisted commits include `Assisted-by: <tool> (<model>)` (e.g., `Assisted-by: Claude Code (Opus 4.6)`). Add a second `Assisted-by:` line only when the commit carries substantial verbatim content from a different model's output. Never a `Co-Authored-By:` trailer, and no human names.
 - **Schema versioning:** Snapshot JSON has a `schema_version` field. Bump it when types change. See `process-docs/skills/snapshot-schema-versioning.md`.
 - **Package identity:** Always `name.arch`, never bare names. See `process-docs/skills/package-identity-is-name-dot-arch.md`.
 - **Specs and plans** go in `process-docs/specs/` and `process-docs/plans/`, not `docs/` (which is for GitHub Pages user-facing docs).
