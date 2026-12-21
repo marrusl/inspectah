@@ -1042,13 +1042,16 @@ pub fn web_services_section(data: &RefServices) -> ReferenceSection {
         let omission_items: Vec<ContextItem> = data
             .omitted
             .iter()
-            .map(|o| ContextItem {
-                id: format!("omitted-{}", o.unit),
-                title: o.unit.clone(),
-                subtitle: Some(o.reason.describe()),
-                detail: None,
-                searchable_text: format!("{} omitted {}", o.unit, o.package),
-                ..Default::default()
+            .map(|o| {
+                let reason = o.reason.describe();
+                ContextItem {
+                    id: format!("omitted-{}", o.unit),
+                    title: o.unit.clone(),
+                    searchable_text: format!("{} omitted {} {reason}", o.unit, o.package),
+                    subtitle: Some(reason),
+                    detail: None,
+                    ..Default::default()
+                }
             })
             .collect();
         subsections.push(ContextSubsection {

@@ -3532,6 +3532,44 @@ async fn sections_include_service_subsections() {
     }
 }
 
+/// An omitted service is found by the reason its subtitle gives, so a
+/// search for "excluded" finds a unit omitted because its package was.
+#[tokio::test]
+async fn an_omitted_service_is_searchable_by_its_reason() {
+    let app = app(service_subsection_state());
+    let (status, json) = get_json(&app, "/api/snapshot/sections").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let svc = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "units")
+        .expect("units section");
+    let omitted = svc["subsections"]
+        .as_array()
+        .expect("subsections must be array")
+        .iter()
+        .find(|s| s["id"] == "omitted_services")
+        .expect("omitted_services subsection");
+    let item = omitted["items"]
+        .as_array()
+        .expect("items must be array")
+        .iter()
+        .find(|i| i["title"] == "custom-app.service")
+        .expect("custom-app.service is omitted");
+    let subtitle = item["subtitle"].as_str().expect("subtitle");
+    let searchable = item["searchable_text"].as_str().expect("searchable_text");
+    assert!(
+        subtitle.contains("excluded"),
+        "fixture: the reason is the package's exclusion, got {subtitle:?}"
+    );
+    assert!(
+        searchable.contains(subtitle),
+        "search text {searchable:?} must carry the reason {subtitle:?}"
+    );
+}
+
 // --- Embedded asset resolution tests -----------------------------------------
 
 #[test]
