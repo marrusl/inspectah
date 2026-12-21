@@ -33,6 +33,17 @@ import { sectionHref } from "./sectionHref";
 /** localStorage key for persisting group expand/collapse state. */
 const EXPANDED_STORAGE_KEY = "inspectah-sidebar-expanded";
 
+/**
+ * The sidebar link for a section that `/api/groups` does not list
+ * (`SECTION_ALIASES` in `App.tsx`): `#configs` shows the Configuration
+ * Files section and `#compose` the containers reference, so with either
+ * open, that link is the current one.
+ */
+const ALIAS_LINK = new Map([
+  ["configs", "config"],
+  ["compose", "containers"],
+]);
+
 export interface SidebarProps {
   activeSection: string;
   onSelect: (sectionId: string) => void;
@@ -232,7 +243,7 @@ function getInitialExpanded(): Record<string, boolean> {
 }
 
 export function Sidebar({
-  activeSection,
+  activeSection: openSection,
   onSelect,
   numberKeyJumps,
   sections,
@@ -247,6 +258,8 @@ export function Sidebar({
   onBatchToggle,
   batchGuard,
 }: SidebarProps) {
+  // The id of the link that leads to the open section.
+  const activeSection = ALIAS_LINK.get(openSection) ?? openSection;
   const sidebarRef = useRef<HTMLElement>(null);
   const [expandedGroups, setExpandedGroups] = useState<
     Record<string, boolean>

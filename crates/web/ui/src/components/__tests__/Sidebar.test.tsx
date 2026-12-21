@@ -220,6 +220,30 @@ afterEach(() => {
 });
 
 describe("Sidebar", () => {
+  // `#configs` and `#compose` open sections that no sidebar link names
+  // by id; the link that leads there is the one marked current.
+  it.each([
+    ["configs", "config"],
+    ["compose", "containers"],
+  ])("marks the %s section's link, #%s, as the current page", (alias, linkId) => {
+    render(
+      <Sidebar
+        activeSection={alias}
+        onSelect={vi.fn()}
+        sections={MOCK_SECTIONS}
+        health={MOCK_HEALTH}
+        viewData={null}
+        userDecisionCount={3}
+        groups={MOCK_GROUPS}
+      />,
+    );
+    const nav = screen.getByRole("navigation", { name: "Sections" });
+    const current = nav.querySelectorAll('[aria-current="page"]');
+    expect(current).toHaveLength(1);
+    expect(current[0]).toHaveAttribute("href", `#${linkId}`);
+    expect(current[0]).toHaveClass("pf-m-current");
+  });
+
   it("renders 8 groups with all sections from API", () => {
     render(
       <Sidebar
