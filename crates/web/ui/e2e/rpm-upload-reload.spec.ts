@@ -22,8 +22,11 @@ interface ViewPackage {
 
 function view(httpdUploaded: boolean): unknown {
   const body = JSON.parse(fs.readFileSync(VIEW, "utf-8")) as {
+    generation: number;
     packages: ViewPackage[];
   };
+  // The removal moves the generation, as every change does.
+  if (!httpdUploaded) body.generation += 1;
   for (const pkg of body.packages) {
     if (pkg.entry.name === "httpd") {
       pkg.entry.repoless_annotation = "No repo source: upload the RPM";
@@ -53,7 +56,7 @@ test.describe("An RPM uploaded before the page loaded", () => {
       if (route.request().method() !== "DELETE") return route.continue();
       removed = true;
       return route.fulfill({
-        json: { removed: "httpd.x86_64", status: "removed" },
+        json: { removed: "httpd.x86_64", status: "removed", generation: 1 },
       });
     });
     await page.goto("/");

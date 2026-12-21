@@ -275,6 +275,7 @@ describe("RpmUploadModal", () => {
             uploaded: 1,
             matched: "custom-agent.x86_64",
             status: "matched",
+            generation: 1,
           }),
         refuse: () => refuse(new Error("Upload failed (500): disk full")),
       };

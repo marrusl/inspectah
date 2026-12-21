@@ -12,6 +12,7 @@ const matchedResponse = {
   uploaded: 1,
   matched: "nginx.x86_64",
   status: "matched",
+  generation: 1,
 };
 
 /** Unmatched response from POST /api/upload-rpm. */
@@ -19,6 +20,7 @@ const unmatchedResponse = {
   uploaded: 1,
   matched: null,
   status: "unmatched",
+  generation: 4,
 };
 
 beforeEach(() => {
@@ -117,10 +119,16 @@ describe("useRpmUpload", () => {
     expect(result.current.getRowState("nginx.x86_64")).toBe(
       "uploaded_excluded",
     );
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
-    await act(async () => {
-      await result.current.removeUpload("nginx.x86_64");
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ removed: "nginx.x86_64", status: "removed", generation: 2 }),
     });
+    let generation = 0;
+    await act(async () => {
+      generation = await result.current.removeUpload("nginx.x86_64");
+    });
+    // The page holds this as the oldest view it will show.
+    expect(generation).toBe(2);
     // Verify DELETE was called with the correct URL and method
     expect(mockFetch).toHaveBeenCalledWith(
       "/api/upload-rpm/nginx.x86_64",
@@ -174,7 +182,10 @@ describe("useRpmUpload", () => {
         },
       ]);
     });
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ removed: "nginx.x86_64", status: "removed", generation: 1 }),
+    });
     await act(async () => {
       await result.current.removeUpload("nginx.x86_64");
     });
@@ -500,7 +511,12 @@ describe("useRpmUpload", () => {
     mockFetch
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ uploaded: 1, matched: "bar.x86_64", status: "matched" }),
+        json: async () => ({
+          uploaded: 1,
+          matched: "bar.x86_64",
+          status: "matched",
+          generation: 3,
+        }),
       })
       .mockResolvedValueOnce({
         ok: false,
@@ -519,12 +535,17 @@ describe("useRpmUpload", () => {
     const a = new File(["rpm"], "foo_current_x86_64.rpm");
     const b = new File(["rpm"], "b-1-1.el9.x86_64.rpm");
     const c = new File(["rpm"], "download.rpm");
-    let outcomes: Awaited<ReturnType<typeof result.current.uploadFiles>> = [];
+    let batch: Awaited<ReturnType<typeof result.current.uploadFiles>> = {
+      outcomes: [],
+      generation: null,
+    };
     await act(async () => {
-      outcomes = await result.current.uploadFiles([a, b, c]);
+      batch = await result.current.uploadFiles([a, b, c]);
     });
     expect(mockFetch).toHaveBeenCalledTimes(3);
-    expect(outcomes).toEqual([
+    // The highest generation an accepted file answered with.
+    expect(batch.generation).toBe(4);
+    expect(batch.outcomes).toEqual([
       { file: a, status: "matched", matched: "bar.x86_64" },
       { file: b, status: "refused", message: "Upload failed (413): failed to read stream" },
       { file: c, status: "unmatched" },
@@ -537,12 +558,17 @@ describe("useRpmUpload", () => {
     mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const { result } = renderHook(() => useRpmUpload());
     const a = new File(["rpm"], "a-1-1.el9.x86_64.rpm");
-    let outcomes: Awaited<ReturnType<typeof result.current.uploadFiles>> = [];
+    let batch: Awaited<ReturnType<typeof result.current.uploadFiles>> = {
+      outcomes: [],
+      generation: 0,
+    };
     await act(async () => {
-      outcomes = await result.current.uploadFiles([a]);
+      batch = await result.current.uploadFiles([a]);
     });
-    expect(outcomes).toEqual([
+    expect(batch.outcomes).toEqual([
       { file: a, status: "refused", message: "Failed to fetch" },
     ]);
+    // Nothing reached the server, so no view is out of date.
+    expect(batch.generation).toBeNull();
   });
 });

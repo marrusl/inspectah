@@ -21,6 +21,18 @@ export interface UploadMatchResult {
   uploaded: number;
   matched: string | null;
   status: "matched" | "unmatched";
+  /** The session generation after the upload: views below it predate it. */
+  generation: number;
+}
+
+/** What a batch upload did, and the generation that includes all of it. */
+export interface BatchUploadResult {
+  outcomes: BatchUploadOutcome[];
+  /**
+   * The highest generation an accepted file answered with; null when the
+   * server accepted none, so nothing changed.
+   */
+  generation: number | null;
 }
 
 /**
@@ -48,15 +60,18 @@ export interface UseRpmUploadResult {
    * response names, if any, whatever package the caller had in mind.
    */
   uploadRpm: (file: File) => Promise<UploadMatchResult>;
-  /** Remove a local upload, reverting to needs_upload. */
-  removeUpload: (packageName: string) => Promise<void>;
+  /**
+   * Remove a local upload, reverting to needs_upload. Resolves with the
+   * session generation after the removal: views below it predate it.
+   */
+  removeUpload: (packageName: string) => Promise<number>;
   /** Number of packages still needing uploads. */
   needsUploadCount: number;
   /**
    * Upload every file, in order. A refused file does not stop the rest;
    * the result says what the server made of each file.
    */
-  uploadFiles: (files: File[]) => Promise<BatchUploadOutcome[]>;
+  uploadFiles: (files: File[]) => Promise<BatchUploadResult>;
   /** Get names of packages that need RPM uploads. */
   needsUploadPackages: string[];
   /** Filenames that were uploaded but did not match any package. */
@@ -191,6 +206,7 @@ export function useRpmUpload(): UseRpmUploadResult {
     if (!response.ok) {
       throw await refusal(response, "Remove upload failed");
     }
+    const { generation }: { generation: number } = await response.json();
 
     setUploadedSet((prev) => {
       const next = new Set(prev);
@@ -212,6 +228,7 @@ export function useRpmUpload(): UseRpmUploadResult {
       });
       return next;
     });
+    return generation;
   }, []);
 
   const needsUploadCount = useMemo(() => {
@@ -235,11 +252,13 @@ export function useRpmUpload(): UseRpmUploadResult {
   }, [repolessMap, uploadedSet]);
 
   const uploadFiles = useCallback(
-    async (files: File[]): Promise<BatchUploadOutcome[]> => {
+    async (files: File[]): Promise<BatchUploadResult> => {
       const outcomes: BatchUploadOutcome[] = [];
+      let latest: number | null = null;
       for (const file of files) {
         try {
-          const { matched } = await uploadRpm(file);
+          const { matched, generation } = await uploadRpm(file);
+          latest = Math.max(latest ?? generation, generation);
           outcomes.push(
             matched
               ? { file, status: "matched", matched }
@@ -250,7 +269,7 @@ export function useRpmUpload(): UseRpmUploadResult {
           outcomes.push({ file, status: "refused", message });
         }
       }
-      return outcomes;
+      return { outcomes, generation: latest };
     },
     [uploadRpm],
   );

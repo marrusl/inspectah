@@ -7,7 +7,14 @@
  * the only thing replaced.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 
@@ -27,14 +34,18 @@ interface ViewPackage {
 }
 
 /**
- * The repo host's view, with tool-a uploaded by the operator and tool-b
+ * The repo host's view at `generation`, with tool-a as given and tool-b
  * found in the host's dnf cache, as the server reports each.
  */
-function viewWith(toolA: Record<string, unknown>): { generation: number } {
+function viewWith(
+  toolA: Record<string, unknown>,
+  generation = 0,
+): { generation: number } {
   const view = fixture("repos.view") as {
     generation: number;
     packages: ViewPackage[];
   };
+  view.generation = generation;
   for (const pkg of view.packages) {
     if (pkg.entry.name === "tool-a") {
       Object.assign(pkg.entry, {
@@ -59,6 +70,12 @@ const UPLOADED = {
   cache_path: "/uploads/tool-a-1.0-1.el9.x86_64.rpm",
 };
 const NOT_UPLOADED = { repoless_cached: false };
+/** What the server restores when an upload had displaced a dnf-cache RPM. */
+const HOST_CACHED = {
+  repoless_cached: true,
+  uploaded: false,
+  cache_path: "/var/cache/dnf/tool-a-1.0-1.el9.x86_64.rpm",
+};
 
 let routes: Record<string, unknown>;
 const deletes: string[] = [];
@@ -79,7 +96,15 @@ function serve(view: unknown, afterDelete: unknown) {
       if (url.startsWith("/api/upload-rpm/") && init?.method === "DELETE") {
         deletes.push(url);
         routes["/api/view"] = afterDelete;
-        return { ok: true, status: 200, json: async () => ({}) };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            removed: "tool-a.x86_64",
+            status: "removed",
+            generation: (afterDelete as { generation: number }).generation,
+          }),
+        };
       }
       if (!(url in routes)) {
         return { ok: false, status: 404, json: async () => ({ error: url }) };
@@ -98,7 +123,7 @@ afterEach(() => {
 
 describe("an RPM uploaded before the page loaded", () => {
   it("reads as provided, with its removal control, beside a host-cache RPM", async () => {
-    serve(viewWith(UPLOADED), viewWith(NOT_UPLOADED));
+    serve(viewWith(UPLOADED), viewWith(NOT_UPLOADED, 1));
     render(<App />);
 
     const uploaded = await screen.findByTestId("package-row-tool-a.x86_64");
@@ -119,7 +144,7 @@ describe("an RPM uploaded before the page loaded", () => {
   });
 
   it("asks for an upload again once the server has removed it", async () => {
-    serve(viewWith(UPLOADED), viewWith(NOT_UPLOADED));
+    serve(viewWith(UPLOADED), viewWith(NOT_UPLOADED, 1));
     render(<App />);
 
     const row = await screen.findByTestId("package-row-tool-a.x86_64");
@@ -149,5 +174,201 @@ describe("an RPM uploaded before the page loaded", () => {
         "RPM from host cache",
       ),
     ).toBeInTheDocument();
+  });
+
+  // The page's own state can only say "no upload". The host-cache RPM the
+  // upload had displaced is the server's to report, in the view the page
+  // fetches after the removal.
+  it("shows the host-cache RPM an upload displaced once the server removes the upload", async () => {
+    serve(viewWith(UPLOADED), viewWith(HOST_CACHED, 1));
+    render(<App />);
+
+    const row = await screen.findByTestId("package-row-tool-a.x86_64");
+    await userEvent.click(
+      await within(row).findByRole("button", {
+        name: "Remove uploaded RPM for tool-a.x86_64",
+      }),
+    );
+    expect(
+      await within(
+        screen.getByTestId("package-row-tool-a.x86_64"),
+      ).findByText("RPM from host cache"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("package-row-tool-a.x86_64")).queryByRole(
+        "button",
+        { name: /Remove uploaded RPM/ },
+      ),
+    ).toBeNull();
+  });
+});
+
+/** A view request the test answers, or refuses, when it chooses. */
+interface HeldView {
+  answer: (view: unknown) => void;
+  fail: () => void;
+}
+
+/**
+ * Serve `first` as the page's first view and hold every later view
+ * request in the returned list. An upload of tool-a and its removal
+ * answer at the generations given, as the server's would.
+ */
+function serveHeld(
+  first: unknown,
+  generations: { upload: number; remove: number },
+): HeldView[] {
+  const held: HeldView[] = [];
+  let firstServed = false;
+  const routes: Record<string, unknown> = {
+    "/api/health": fixture("repos.health"),
+    "/api/groups": fixture("repos.groups"),
+    "/api/snapshot/sections": [],
+    "/api/viewed": { ids: [] },
+    "/api/ops": [],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/upload-rpm" && init?.method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            uploaded: 1,
+            matched: "tool-a.x86_64",
+            status: "matched",
+            generation: generations.upload,
+          }),
+        };
+      }
+      if (url.startsWith("/api/upload-rpm/") && init?.method === "DELETE") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            removed: "tool-a.x86_64",
+            status: "removed",
+            generation: generations.remove,
+          }),
+        };
+      }
+      if (url === "/api/view") {
+        if (!firstServed) {
+          firstServed = true;
+          return { ok: true, status: 200, json: async () => first };
+        }
+        return new Promise((resolve) => {
+          held.push({
+            answer: (view) =>
+              resolve({ ok: true, status: 200, json: async () => view }),
+            fail: () =>
+              resolve({
+                ok: false,
+                status: 500,
+                json: async () => ({ error: "internal error" }),
+              }),
+          });
+        });
+      }
+      if (!(url in routes)) {
+        return { ok: false, status: 404, json: async () => ({ error: url }) };
+      }
+      return { ok: true, status: 200, json: async () => routes[url] };
+    }),
+  );
+  return held;
+}
+
+/** tool-a's row, as it is now. */
+function toolARow(): HTMLElement {
+  return screen.getByTestId("package-row-tool-a.x86_64");
+}
+
+/** Upload an RPM for tool-a through its row's dialog. */
+async function uploadToolA() {
+  await userEvent.click(
+    await within(toolARow()).findByRole("button", {
+      name: "Upload RPM for tool-a.x86_64",
+    }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(dialog.querySelector('input[type="file"]')!, {
+    target: {
+      files: [
+        new File(["rpm"], "tool-a-1.0-1.el9.x86_64.rpm", {
+          type: "application/x-rpm",
+        }),
+      ],
+    },
+  });
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: "Confirm upload" }),
+  );
+  await userEvent.click(
+    await within(dialog).findByRole("button", { name: "Done" }),
+  );
+}
+
+async function removeToolA() {
+  await userEvent.click(
+    await within(toolARow()).findByRole("button", {
+      name: "Remove uploaded RPM for tool-a.x86_64",
+    }),
+  );
+}
+
+// A view the page asked for before a change, answering after it, carries
+// the server's state from before the change. When the refetch after the
+// change fails, that late view is the only one that arrives, and it must
+// not undo the change on screen.
+describe("a view requested before an RPM change answers after it", () => {
+  it("does not bring back an upload the server has removed", async () => {
+    const held = serveHeld(viewWith(NOT_UPLOADED, 0), {
+      upload: 1,
+      remove: 2,
+    });
+    render(<App />);
+    await screen.findByTestId("package-row-tool-a.x86_64");
+
+    await uploadToolA();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await removeToolA();
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held[1].fail());
+    await act(async () => held[0].answer(viewWith(UPLOADED, 1)));
+
+    expect(
+      within(toolARow()).getByRole("button", {
+        name: "Upload RPM for tool-a.x86_64",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(toolARow()).queryByRole("button", { name: /Remove uploaded RPM/ }),
+    ).toBeNull();
+  });
+
+  it("does not take back an upload the server has accepted", async () => {
+    const held = serveHeld(viewWith(UPLOADED, 0), { remove: 1, upload: 2 });
+    render(<App />);
+    await screen.findByTestId("package-row-tool-a.x86_64");
+
+    await removeToolA();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await uploadToolA();
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held[1].fail());
+    await act(async () => held[0].answer(viewWith(NOT_UPLOADED, 1)));
+
+    expect(
+      within(toolARow()).getByRole("button", {
+        name: "Remove uploaded RPM for tool-a.x86_64",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(toolARow()).queryByRole("button", {
+        name: "Upload RPM for tool-a.x86_64",
+      }),
+    ).toBeNull();
   });
 });

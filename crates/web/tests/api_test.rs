@@ -4891,6 +4891,58 @@ async fn upload_response_carries_the_server_verdict() {
 }
 
 #[tokio::test]
+async fn upload_and_removal_answer_with_the_generation_that_includes_them() {
+    // The client holds this as a floor: a view below it was computed
+    // before the change and must not replace what the change showed.
+    let (state, _tmp) = upload_state();
+    let app = app(state);
+    let before = view(&app).await["generation"].as_u64().unwrap();
+
+    let (status, body) = post_upload(
+        &app,
+        &[file_part(
+            "epel-release-9-12.el9.noarch.rpm",
+            &rpm("epel-release-9-12.el9.noarch.rpm", b"an rpm"),
+        )],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let uploaded = body["generation"].as_u64().expect("upload: generation");
+    assert!(uploaded > before, "upload: {uploaded} after {before}");
+    assert_eq!(view(&app).await["generation"], uploaded, "upload");
+
+    let (status, body) = post_upload(
+        &app,
+        &[file_part(
+            "nginx-1.0-1.el9.x86_64.rpm",
+            &rpm("nginx-1.0-1.el9.x86_64.rpm", b"an rpm"),
+        )],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "unmatched");
+    assert_eq!(body["generation"], uploaded, "unmatched: nothing moved");
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/upload-rpm/epel-release.noarch")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let removed = body["generation"].as_u64().expect("removal: generation");
+    assert!(removed > uploaded, "removal: {removed} after {uploaded}");
+    assert_eq!(view(&app).await["generation"], removed, "removal");
+}
+
+#[tokio::test]
 async fn unmatched_upload_is_staged_and_changes_no_package() {
     let (state, tmp) = upload_state();
     let dir = tmp.path().join(UPLOAD_SUBDIR);

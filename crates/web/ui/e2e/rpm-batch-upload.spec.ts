@@ -51,12 +51,24 @@ test.describe("Batch RPM upload", () => {
         );
         agent.entry.uploaded = true;
         agent.entry.repoless_cached = true;
+        view.generation += 1;
       }
+      // An unmatched file changes no package and leaves the generation.
       return route.fulfill({
         json:
           posts === 2
-            ? { uploaded: 1, matched: "custom-agent.x86_64", status: "matched" }
-            : { uploaded: 1, matched: null, status: "unmatched" },
+            ? {
+                uploaded: 1,
+                matched: "custom-agent.x86_64",
+                status: "matched",
+                generation: view.generation,
+              }
+            : {
+                uploaded: 1,
+                matched: null,
+                status: "unmatched",
+                generation: view.generation,
+              },
       });
     });
     await page.goto("/");
@@ -137,7 +149,12 @@ test.describe("Batch RPM upload", () => {
     await page.route("**/api/upload-rpm", async (route) => {
       await held;
       await route.fulfill({
-        json: { uploaded: 1, matched: "httpd.x86_64", status: "matched" },
+        json: {
+          uploaded: 1,
+          matched: "httpd.x86_64",
+          status: "matched",
+          generation: 0,
+        },
       });
     });
 

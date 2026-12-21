@@ -223,7 +223,88 @@ describe("useView", () => {
     );
     expect(result.current.data).toEqual(published);
   });
+
+  // A change the server answered at generation 2 (an RPM removal) is on
+  // screen from the page's own state. A view requested before it, at
+  // generation 1, must not bring the old state back, even when the
+  // refetch after the change failed and that late view is all there is.
+  it("a view older than a change's generation never replaces the view on screen or clears the fetch error", async () => {
+    const { answers, fail } = holdFetchesOrFail();
+    const { result } = renderHook(() => useView());
+    const shown = { ...MOCK_VIEW, generation: 0, containerfile_preview: "0" };
+    await act(async () => answers[0](shown));
+
+    act(() => result.current.invalidate());
+    await waitFor(() => expect(answers).toHaveLength(2));
+    act(() => result.current.invalidateAt(2));
+    await waitFor(() => expect(answers).toHaveLength(3));
+    await act(async () => fail[2]());
+    expect(result.current.error).toBeTruthy();
+
+    await act(async () =>
+      answers[1]({ ...MOCK_VIEW, generation: 1, containerfile_preview: "1" }),
+    );
+    expect(result.current.data).toEqual(shown);
+    expect(result.current.error).toBeTruthy();
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("a view at a change's generation or later is shown", async () => {
+    const answers = holdFetches();
+    const { result } = renderHook(() => useView());
+    await act(async () => answers[0]({ ...MOCK_VIEW, generation: 0 }));
+
+    act(() => result.current.invalidateAt(2));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    const fresh = { ...MOCK_VIEW, generation: 2, containerfile_preview: "2" };
+    await act(async () => answers[1](fresh));
+    expect(result.current.data).toEqual(fresh);
+  });
+
+  it("publish cannot show a view older than a change's generation", async () => {
+    const answers = holdFetches();
+    const { result } = renderHook(() => useView());
+    const shown = { ...MOCK_VIEW, generation: 0 };
+    await act(async () => answers[0](shown));
+
+    act(() => result.current.invalidateAt(3));
+    act(() => {
+      result.current.publish({ ...MOCK_VIEW, generation: 2 });
+    });
+    expect(result.current.data).toEqual(shown);
+  });
 });
+
+/**
+ * Hold every view request; `answers[i]` answers the i-th one and
+ * `fail[i]` refuses it with a 500.
+ */
+function holdFetchesOrFail(): {
+  answers: ((view: ViewResponse) => void)[];
+  fail: (() => void)[];
+} {
+  const answers: ((view: ViewResponse) => void)[] = [];
+  const fail: (() => void)[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        answers.push((view) =>
+          resolve({
+            ok: true,
+            json: () => Promise.resolve(view),
+          } as Response),
+        );
+        fail.push(() =>
+          resolve({
+            ok: false,
+            status: 500,
+            json: () => Promise.resolve({ error: "internal error" }),
+          } as unknown as Response),
+        );
+      }),
+  );
+  return { answers, fail };
+}
 
 /** Hold every view request; `answers[i]` answers the i-th one. */
 function holdFetches(): ((view: ViewResponse) => void)[] {

@@ -75,6 +75,7 @@ function serve(
             uploaded: 1,
             matched: "site-tool.x86_64",
             status: "matched",
+            generation: 0,
           }),
         };
       }

@@ -97,7 +97,10 @@ pub struct UploadOutcome {
 }
 
 impl UploadOutcome {
-    fn to_json(&self) -> serde_json::Value {
+    /// The response body, with the session `generation` read in the same
+    /// lock hold as the change: any view at that generation or later
+    /// includes this upload.
+    fn to_json(&self, generation: u64) -> serde_json::Value {
         serde_json::json!({
             "status": if self.matched.is_some() { "matched" } else { "unmatched" },
             "matched": self.matched.as_ref().map(|m| &m.canonical),
@@ -107,6 +110,7 @@ impl UploadOutcome {
             "uploaded": FILES_PER_REQUEST,
             "parsed": self.parsed,
             "staged_as": self.staged_as,
+            "generation": generation,
         })
     }
 }
@@ -425,7 +429,8 @@ fn names_one_file(a: Option<&Path>, b: Option<&Path>) -> bool {
 /// Returns match status: `"matched"` with the canonical `name.arch` when
 /// the upload matched a repo-less package, or `"unmatched"` when neither
 /// the header nor the filename names one (the file is still staged for
-/// manual use).
+/// manual use). The response also carries the session generation after
+/// the upload, which the client holds as the oldest view it will show.
 pub async fn upload_rpm(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
@@ -498,12 +503,13 @@ pub async fn upload_rpm(
         )
     })?;
 
-    let outcome = {
+    let (outcome, generation) = {
         let mut session = state.session.lock().unwrap();
-        commit(&mut session, part, &staged_name, &identity)?
+        let outcome = commit(&mut session, part, &staged_name, &identity)?;
+        (outcome, session.generation())
     };
 
-    Ok(Json(outcome.to_json()))
+    Ok(Json(outcome.to_json(generation)))
 }
 
 /// Remove a previously uploaded RPM file.
@@ -548,8 +554,11 @@ pub async fn delete_uploaded_rpm(
         }
     }
 
+    // Read in the same lock hold as the removal: any view at this
+    // generation or later no longer has the upload.
     Ok(Json(serde_json::json!({
         "removed": name_arch,
-        "status": "removed"
+        "status": "removed",
+        "generation": session.generation(),
     })))
 }

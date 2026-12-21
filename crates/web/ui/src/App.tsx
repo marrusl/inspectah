@@ -625,38 +625,40 @@ function SingleHostApp({
     [view.invalidate, reportOpFailure],
   );
 
-  // An upload or a removal changes the server's package entry without
-  // moving the view's generation, so the page fetches the view again.
-  // Removal needs it most: the server restores whatever cache state the
-  // package had before the upload, which only the server knows. And since
-  // each view replaces the uploaded set, the new fetch also outranks a
-  // view requested before the change landed.
+  // An upload or a removal moves the view's generation like any other
+  // change, but the page has no view that includes it until it asks: the
+  // server alone knows what a removal restores (the dnf-cache RPM an
+  // upload had displaced). So each answers with its generation, and the
+  // page refetches with that as its floor. Until a view at or past it
+  // arrives, the row keeps the state the change gave it; a view requested
+  // before the change, answering late, is not shown at all, even when the
+  // refetch fails.
   const handleRemoveRpmUpload = useCallback(
     (nameArch: string) => {
-      rpmUpload.removeUpload(nameArch).then(view.invalidate, (err: unknown) => {
+      rpmUpload.removeUpload(nameArch).then(view.invalidateAt, (err: unknown) => {
         console.error("Failed to remove uploaded RPM:", err);
         reportOpFailure(err);
       });
     },
-    [rpmUpload, view.invalidate, reportOpFailure],
+    [rpmUpload, view.invalidateAt, reportOpFailure],
   );
 
   const handleUploadRpm = useCallback(
     async (file: File) => {
       const result = await rpmUpload.uploadRpm(file);
-      view.invalidate();
+      view.invalidateAt(result.generation);
       return result;
     },
-    [rpmUpload, view.invalidate],
+    [rpmUpload, view.invalidateAt],
   );
 
   const handleBatchUpload = useCallback(
     async (files: File[]) => {
-      const outcomes = await rpmUpload.uploadFiles(files);
-      view.invalidate();
+      const { outcomes, generation } = await rpmUpload.uploadFiles(files);
+      if (generation !== null) view.invalidateAt(generation);
       return outcomes;
     },
-    [rpmUpload, view.invalidate],
+    [rpmUpload, view.invalidateAt],
   );
 
   const handleUploadClick = useCallback((canonicalKey: string) => {

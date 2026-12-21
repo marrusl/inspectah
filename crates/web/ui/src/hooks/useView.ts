@@ -10,6 +10,14 @@ export interface UseViewResult {
   /** Bump to trigger a refetch from mutation hooks. */
   invalidate: () => void;
   /**
+   * Refetch after a change the server answered at `generation`, and from
+   * now on show no view older than that, from a fetch or a publish. A
+   * view requested before the change can answer after it; without the
+   * floor it would undo the change on screen whenever the refetch fails
+   * or answers first.
+   */
+  invalidateAt: (generation: number) => void;
+  /**
    * Show a view the caller already fetched, in the same render, without
    * another request, unless the view on screen has a newer generation.
    * Fetches still in flight are judged by generation when they answer, so
@@ -24,6 +32,9 @@ export function useView(): UseViewResult {
   const [error, setError] = useState<Error | null>(null);
   // Server generation of the view on screen; null until one is shown.
   const shownGenerationRef = useRef<number | null>(null);
+  // The generation of the latest change the page made and the server
+  // answered with one. No view below it is shown.
+  const floorRef = useRef(0);
   // Bumped by each fetch and each publish. A fetch sets `loading` and
   // `error` only while it is still the latest of either, and at an equal
   // generation a view replaces the one on screen only from the latest.
@@ -32,14 +43,15 @@ export function useView(): UseViewResult {
   const [tick, setTick] = useState(0);
 
   // Generations order views, whichever way they arrive: an older one never
-  // replaces a newer one. Equal generations can still differ, since some
-  // changes (an RPM upload) do not move the generation, so a tie goes to
+  // replaces a newer one, and none is shown below the floor. A refused
+  // view leaves `error` as it is. A tie at the shown generation goes to
   // the latest fetch or publish.
   const show = useCallback((view: ViewResponse, isLatest: boolean) => {
     const shown = shownGenerationRef.current;
     if (
-      shown !== null &&
-      (view.generation < shown || (view.generation === shown && !isLatest))
+      view.generation < floorRef.current ||
+      (shown !== null &&
+        (view.generation < shown || (view.generation === shown && !isLatest)))
     ) {
       return false;
     }
@@ -54,6 +66,11 @@ export function useView(): UseViewResult {
   }, []);
 
   const invalidate = useCallback(() => {
+    setTick((t) => t + 1);
+  }, []);
+
+  const invalidateAt = useCallback((generation: number) => {
+    floorRef.current = Math.max(floorRef.current, generation);
     setTick((t) => t + 1);
   }, []);
 
@@ -91,5 +108,5 @@ export function useView(): UseViewResult {
       });
   }, [tick, show]);
 
-  return { data, loading, error, refetch, invalidate, publish };
+  return { data, loading, error, refetch, invalidate, invalidateAt, publish };
 }

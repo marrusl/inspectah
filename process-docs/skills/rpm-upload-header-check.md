@@ -68,13 +68,25 @@ Where each path applies them:
   entry carries the server's `uploaded` flag, so an upload from an
   earlier page load counts. The flag is the only way to tell an upload
   from a host-cache RPM: the server sets `repoless_cached` for both.
-  An upload or a removal moves no view generation, so `App` fetches the
-  view again after each one; that also keeps a view requested before the
-  change from replacing the set with stale flags. A removal clears the
+  A matched upload and a removal each move the view generation
+  (`set_uploaded` and `unmark_uploaded_rpm` call `invalidate_caches`);
+  an unmatched upload changes no package and leaves it. Both responses
+  carry `generation`, read in the same lock hold as the change. `App`
+  refetches after each one, because only a new view brings what the
+  server changed, such as the dnf-cache RPM a removal restores, and
+  passes that generation to `useView.invalidateAt` as a floor: from then
+  on no view below it is shown, from a fetch or a publish, and a refused
+  view leaves the fetch error alone. So a view requested before the
+  change and answering after it cannot undo the change on screen, even
+  when the refetch fails; the row keeps the state the hook gave it until
+  a view at or past the floor arrives. The guarantee covers the page's
+  own changes only: a change another tab or client makes still reaches
+  this page through the generation order alone. A removal clears the
   stale `repoless_cached` locally until that view brings the server's
   word on any cache state the upload had displaced. A mocked view in an
   e2e spec has to mark a matched package `uploaded` too, as the server
-  does, or the refetch shows the row as never uploaded.
+  does, and carry a generation at or past the one the mocked upload or
+  removal answered with, or the page never shows it.
 
 What the retained handle buys, and what it does not: a rename or a new
 file at the staged name cannot redirect the header read or the copy. A
