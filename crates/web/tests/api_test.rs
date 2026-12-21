@@ -3683,6 +3683,56 @@ async fn fallback_serves_spa_for_unknown_paths() {
     );
 }
 
+/// An unknown API path answers 404 with the API's JSON error, whatever the
+/// method, so a client that reads only the status sees the miss. Only page
+/// requests fall back to the app.
+#[tokio::test]
+async fn unknown_api_paths_return_json_404_not_the_app() {
+    for (method, path) in [
+        ("GET", "/api/nope"),
+        ("DELETE", "/api/upload-rpm/only-one-segment"),
+        ("POST", "/api/nope/deeper"),
+        ("GET", "/api"),
+    ] {
+        let response = app(test_state())
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        assert!(
+            content_type.contains("application/json"),
+            "{method} {path} must answer JSON, got: {content_type}"
+        );
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(json["error"].is_string(), "{method} {path}: {json}");
+    }
+
+    // A page path that only starts with the same letters is still a page.
+    let response = app(test_state())
+        .oneshot(
+            Request::builder()
+                .uri("/apiary")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "/apiary is a page path");
+}
+
 // --- Locked-item API contract test -------------------------------------------
 
 /// Build an AppState with an anaconda-sourced platform-plumbing package,

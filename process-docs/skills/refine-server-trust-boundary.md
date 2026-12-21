@@ -75,9 +75,13 @@ upload verifies (`web-disposition-contract.md`).
 `Router::layer` wraps only the routes and the fallback that exist when it
 is called. A `.fallback()` added after `.layer()` is installed unlayered.
 In `router()` the static-asset fallback comes after the API layers, so
-`origin_guard`, CORS and the body limit do not reach it. That is harmless
-for static files, but a guard meant to cover everything, like
-`host_guard`, has to be applied **after** `.fallback(...)`. The Host tests
+`origin_guard`, CORS and the body limit do not reach it. The fallback
+answers any method on `/api` or a path under `/api/` with a JSON 404
+(`{"error": ...}`, as `ApiError` does) and serves files or the app page
+only for other paths, so it never returns a page, or 200, for an API miss.
+Being unlayered is harmless for static files, but a guard meant to cover
+everything, like `host_guard`, has to be applied **after**
+`.fallback(...)`. The Host tests
 request `/`, `/assets/x.js` and an unknown `/api/` path to prove it.
 Moving the fallback, or adding a guard, means re-checking that ordering.
 
