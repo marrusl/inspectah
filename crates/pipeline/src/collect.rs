@@ -839,6 +839,16 @@ fn handle_result(
 /// file ownership data produced by the RPM inspector.
 fn extract_rpm_state(rpm: &inspectah_core::types::rpm::RpmSection, state: &mut RpmState) {
     state.installed_packages = rpm.packages_added.iter().map(|p| p.name.clone()).collect();
+    // The host's packages the base image also has are left out of
+    // `packages_added` and recorded, as `name.arch`, in
+    // `baseline_suppressed`. An arch never holds a dot, a name may.
+    state.host_package_names = rpm
+        .baseline_suppressed
+        .iter()
+        .flatten()
+        .filter_map(|id| id.rsplit_once('.').map(|(name, _arch)| name.to_string()))
+        .chain(state.installed_packages.iter().cloned())
+        .collect();
     state.packages = rpm.packages_added.clone();
     state.verification_results = rpm.rpm_va_complete.then(|| rpm.rpm_va.clone());
     state.module_streams = rpm.module_streams.clone();
@@ -2572,6 +2582,41 @@ mod tests {
             rpm_state
                 .package_for_path(std::path::Path::new("/etc/custom/app.conf"))
                 .is_none()
+        );
+    }
+
+    /// The host's package names hold the packages the base image also
+    /// has, which `packages_added` leaves out, each name once whatever
+    /// its architectures, a name with a dot included.
+    #[test]
+    fn host_package_names_include_the_base_image_packages() {
+        use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+        let rpm = RpmSection {
+            packages_added: vec![PackageEntry {
+                name: "httpd".into(),
+                arch: "x86_64".into(),
+                ..Default::default()
+            }],
+            baseline_suppressed: Some(vec![
+                "bash.x86_64".into(),
+                "glibc.i686".into(),
+                "glibc.x86_64".into(),
+                "python3.12-libs.x86_64".into(),
+            ]),
+            ..Default::default()
+        };
+        let mut state = RpmState::default();
+        extract_rpm_state(&rpm, &mut state);
+        let mut names: Vec<&str> = state
+            .host_package_names
+            .iter()
+            .map(String::as_str)
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["bash", "glibc", "httpd", "python3.12-libs"]);
+        assert_eq!(
+            state.installed_packages,
+            std::collections::HashSet::from(["httpd".to_string()])
         );
     }
 

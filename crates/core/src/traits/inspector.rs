@@ -58,6 +58,10 @@ pub struct InspectionContext<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct RpmState {
     pub installed_packages: HashSet<String>,
+    /// The name of every package installed on the host, the ones the base
+    /// image also has included: `installed_packages` holds only those it
+    /// lacks. A package installed for several architectures is one name.
+    pub host_package_names: HashSet<String>,
     pub owned_paths: HashSet<PathBuf>,
     pub packages: Vec<PackageEntry>,
     /// `rpm -Va`'s rows; `None` when it did not run to the end.
@@ -212,6 +216,7 @@ mod tests {
 
         RpmState {
             installed_packages: installed,
+            host_package_names: HashSet::new(),
             owned_paths,
             packages,
             verification_results: Some(vec![RpmVaEntry {

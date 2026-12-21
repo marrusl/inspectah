@@ -1278,10 +1278,14 @@ fn is_refused_unowned(
 
 /// Detects orphaned config files from removed packages.
 ///
-/// Uses `dnf history` to find removed packages ([`dnf_history`]), then walks /etc looking
-/// for config files whose basename contains the removed package name.
-/// The walk above records every unowned path it does not refuse, so this
-/// pass adds only paths it refused, and refuses them as it does
+/// Reads dnf's history of removed packages ([`dnf_history`]), then walks
+/// /etc for the files one of them left over
+/// ([`dnf_history::RemovalHistory::package_for`]): a `.rpmsave` rpm
+/// reported keeping for it, or a file named after it. A package
+/// installed on the host now, in any version or architecture, has left
+/// nothing over.
+/// The walk above records every unowned path it does not refuse, so
+/// this pass adds only paths it refused, and refuses them as it does
 /// ([`is_refused_unowned`]) except rpm's backup copies.
 fn detect_orphaned_configs(
     exec: &dyn Executor,
@@ -1293,8 +1297,9 @@ fn detect_orphaned_configs(
     // Removed packages from dnf history, which reads only the history
     // database and so needs no network. Empty when dnf history is not
     // available: not fatal, the pass is skipped.
-    let removed_packages = dnf_history::removed_packages(exec);
-    if removed_packages.is_empty() {
+    let history = dnf_history::read_removal_history(exec);
+    let installed = &rpm_state.host_package_names;
+    if history.removed().all(|name| installed.contains(name)) {
         return;
     }
 
@@ -1303,40 +1308,36 @@ fn detect_orphaned_configs(
         Err(_) => return,
     };
 
-    for pkg_name in &removed_packages {
-        for rel_path in &etc_files {
-            let basename = rel_path.rsplit('/').next().unwrap_or(rel_path);
-            if !basename.contains(pkg_name.as_str()) {
-                continue;
-            }
-
-            let abs_path = format!("/etc/{rel_path}");
-            if collector.contains(&abs_path) {
-                continue;
-            }
-            let Ok(located) = admit::locate(exec, &abs_path) else {
-                continue;
-            };
-            // Ownership by the walked spelling only, as the walk above.
-            // The walk's exclusions apply here, a held user unit link's
-            // included, so it keeps its placeholder. rpm's backup copies
-            // are not refused: a `.rpmsave` is the edited config rpm kept
-            // when it removed the package, the leftover this pass is for.
-            if rpm_state.is_rpm_owned(Path::new(&located.path))
-                || rpm_va_paths.contains(&located.path)
-                || is_refused_unowned(exec, &located, dhcp_paths)
-            {
-                continue;
-            }
-            if is_rpm_owned_via_symlink(exec, rpm_state, &abs_path) {
-                continue;
-            }
-
-            let _ = collector.admit(Candidate {
-                package: Some(pkg_name),
-                ..Candidate::new(&abs_path, ConfigFileKind::Orphaned)
-            });
+    for rel_path in &etc_files {
+        let abs_path = format!("/etc/{rel_path}");
+        let Some(pkg_name) = history.package_for(&abs_path, installed) else {
+            continue;
+        };
+        if collector.contains(&abs_path) {
+            continue;
         }
+        let Ok(located) = admit::locate(exec, &abs_path) else {
+            continue;
+        };
+        // Ownership by the walked spelling only, as the walk above.
+        // The walk's exclusions apply here, a held user unit link's
+        // included, so it keeps its placeholder. rpm's backup copies
+        // are not refused: a `.rpmsave` is the edited config rpm kept
+        // when it removed the package, the leftover this pass is for.
+        if rpm_state.is_rpm_owned(Path::new(&located.path))
+            || rpm_va_paths.contains(&located.path)
+            || is_refused_unowned(exec, &located, dhcp_paths)
+        {
+            continue;
+        }
+        if is_rpm_owned_via_symlink(exec, rpm_state, &abs_path) {
+            continue;
+        }
+
+        let _ = collector.admit(Candidate {
+            package: Some(pkg_name),
+            ..Candidate::new(&abs_path, ConfigFileKind::Orphaned)
+        });
     }
 }
 
@@ -3120,6 +3121,105 @@ mod tests {
             .expect("an ordinary .rpmsave is still an orphan");
         assert_eq!(orphan.kind, ConfigFileKind::Orphaned);
         assert_eq!(orphan.content, "edited=yes\n");
+    }
+
+    /// The config inspector's output for `exec` on a host whose installed
+    /// packages are `installed`, every version and architecture by name.
+    fn inspect_with_installed(exec: &MockExecutor, installed: &[&str]) -> InspectorOutput {
+        let rpm_state = RpmState {
+            host_package_names: installed.iter().map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        let source = test_source_system();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            rpm_state: Some(&rpm_state),
+            baseline_data: &inspectah_core::test_support::test_base(),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        ConfigInspector::new()
+            .inspect(&ctx, &NullProgress)
+            .expect("should succeed")
+    }
+
+    /// Each leftover is listed under the removed package it belongs to,
+    /// and only when that package is not installed now: rpm's `saved as`
+    /// message names the package of a copy it kept, a file named after a
+    /// removed package is that package's, the longest name winning, and
+    /// a name inside another word names nothing.
+    #[test]
+    fn orphans_belong_to_the_package_rpm_or_their_name_names() {
+        // Oldest first: `gone` installed, `chrony` and `foo` removed then
+        // `chrony` installed again, `rsyslog` removed with
+        // `rsyslog-logrotate`, `bind` removed alone, `gone` removed.
+        let info = "\
+Transaction ID : 1
+Packages Altered:
+    Install gone-1.0-1.el9.noarch @baseos
+    Install foo-1.0-1.el9.i686 @baseos
+--------------------------------------------------------------------------------
+Transaction ID : 2
+Packages Altered:
+    Removed chrony-4.8-1.el9.aarch64 @@System
+    Removed foo-1.0-1.el9.aarch64 @@System
+Scriptlet output:
+   1 warning: /etc/chrony.conf saved as /etc/chrony.conf.rpmsave
+--------------------------------------------------------------------------------
+Transaction ID : 3
+Packages Altered:
+    Install chrony-4.8-1.el9.aarch64 @baseos
+--------------------------------------------------------------------------------
+Transaction ID : 4
+Packages Altered:
+    Removed rsyslog-8.2510.0-2.el9.aarch64 @@System
+    Removed rsyslog-logrotate-8.2510.0-2.el9.aarch64 @@System
+Scriptlet output:
+   1 warning: /etc/rsyslog.conf saved as /etc/rsyslog.conf.rpmsave
+--------------------------------------------------------------------------------
+Transaction ID : 5
+Packages Altered:
+    Removed bind-9.16.23-1.el9.aarch64 @@System
+Scriptlet output:
+   1 warning: /etc/named.conf saved as /etc/named.conf.rpmsave
+--------------------------------------------------------------------------------
+Transaction ID : 6
+Packages Altered:
+    Removed gone-1.0-1.el9.noarch @@System
+";
+        let leftovers = [
+            ("/etc/rsyslog.conf.rpmsave", Some("rsyslog")),
+            (
+                "/etc/rsyslog-logrotate.conf.rpmsave",
+                Some("rsyslog-logrotate"),
+            ),
+            ("/etc/named.conf.rpmsave", Some("bind")),
+            ("/etc/gone.conf.rpmsave", Some("gone")),
+            ("/etc/rpcbind.rpmsave", None),
+            ("/etc/chrony.conf.rpmsave", None),
+            ("/etc/foo.conf.rpmsave", None),
+        ];
+        let mut exec = dnf_history::with_history_info(MockExecutor::new(), info);
+        for (path, _) in leftovers {
+            let name = path.strip_prefix("/etc/").expect("under /etc");
+            exec = exec
+                .with_dir_entry("/etc", name)
+                .with_file(path, "edited=yes\n");
+        }
+        // `chrony` installed again; `foo` still installed for i686.
+        let output = inspect_with_installed(&exec, &["chrony", "foo"]);
+        let SectionData::Config(section) = output.section else {
+            panic!("expected Config section");
+        };
+        for (path, package) in leftovers {
+            let entry = section.files.iter().find(|f| f.path == path);
+            assert_eq!(
+                entry.map(|f| (&f.kind, f.package.as_deref())),
+                package.map(|p| (&ConfigFileKind::Orphaned, Some(p))),
+                "{path}"
+            );
+        }
     }
 
     // ---- Cross-tree symlink advisory tests ----
