@@ -229,6 +229,80 @@ fn shadow_hash_detected() {
     );
 }
 
+/// A pre-shadow `/etc/passwd` row and an `/etc/group` row with a group
+/// password, as the users inspector collects them, lose the hash from the
+/// whole serialized snapshot and keep every other field. The collector
+/// keeps both rows raw; only redaction stands between their password
+/// field and the snapshot.
+#[test]
+fn collected_passwd_and_group_rows_lose_their_hash() {
+    use inspectah_collect::executor::mock::MockExecutor;
+
+    // Made-up hashes: traditional DES and sha512crypt from throwaway
+    // passwords.
+    const DES: &str = "Xy7G.Aadn.We.";
+    const SHA512: &str = "$6$c2FsdA$Zq9mkTW1yZ0abcdefghijklmnop";
+    let host = MockExecutor::new()
+        .with_file(
+            "/etc/passwd",
+            &format!(
+                "root:x:0:0:root:/root:/bin/bash\n\
+                 demo:{DES}:1500:1500:Demo:/home/demo:/bin/sh\n\
+                 erin:!{SHA512}:1501:1501::/home/erin:/bin/bash\n"
+            ),
+        )
+        .with_file(
+            "/etc/group",
+            &format!("wheel:x:10:\ndemo:{DES}:1500:alice\nerin:x:1501:\n"),
+        )
+        .with_file("/etc/gshadow", &format!("demo:{SHA512}:alice:alice\n"));
+    let section = crate::users_render_test::collect_users(&host, false);
+    // The collector keeps the rows raw, hashes included.
+    assert!(section.passwd_entries.iter().any(|e| e.contains(DES)));
+    assert!(section.group_entries.iter().any(|e| e.contains(DES)));
+
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot.users_groups = Some(section);
+    redact(&mut snapshot, &RedactOptions::default());
+
+    let serialized = serde_json::to_string(&snapshot).expect("the snapshot serializes");
+    assert!(!serialized.contains(DES), "{serialized}");
+    assert!(!serialized.contains("Zq9mk"), "{serialized}");
+    let users = snapshot.users_groups.as_ref().unwrap();
+    let [demo, erin] = users.passwd_entries.as_slice() else {
+        panic!("passwd rows: {:?}", users.passwd_entries);
+    };
+    assert!(
+        demo.starts_with("demo:REDACTED_SHADOWHASH_")
+            && demo.ends_with(":1500:1500:Demo:/home/demo:/bin/sh"),
+        "{demo}"
+    );
+    assert!(
+        erin.starts_with("erin:!REDACTED_SHADOWHASH_")
+            && erin.ends_with(":1501:1501::/home/erin:/bin/bash"),
+        "{erin}"
+    );
+    let group = &users.group_entries;
+    assert!(
+        group[0].starts_with("demo:REDACTED_SHADOWHASH_") && group[0].ends_with(":1500:alice"),
+        "{group:?}"
+    );
+    assert_eq!(group[1], "erin:x:1501:");
+    assert_eq!(
+        users.gshadow_entries,
+        vec!["demo:!:alice:alice".to_string()]
+    );
+    for path in ["/etc/passwd", "/etc/group"] {
+        assert!(
+            snapshot.redactions.iter().any(|f| f.path == path
+                && f.finding_kind == Some(FindingKind::ShadowHash)
+                && f.confidence == Some(Confidence::High)),
+            "{path}: no finding in {:?}",
+            snapshot.redactions
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Test 5: Shadow locked — no finding
 // ---------------------------------------------------------------------------

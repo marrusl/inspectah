@@ -18,8 +18,8 @@ use std::sync::LazyLock;
 
 use crate::redaction::patterns::{
     GENERIC_CREDENTIAL_PATTERN, PATTERNS, Reach, SCHEME_SEPARATOR, SCHEME_SEPARATOR_RE,
-    SECRET_GROUP, SecretPattern, is_credential_name, scan_shadow, split_lock_marker,
-    value_runs_to_line_end,
+    SECRET_GROUP, SecretPattern, account_hash_finding, account_row_hash, is_credential_name,
+    scan_shadow, value_runs_to_line_end,
 };
 use crate::render::language_packages::scrub_manifest_auth;
 use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq};
@@ -1959,6 +1959,16 @@ pub fn mask_url_user_names<'a>(
 /// under.
 const SHADOW_PATH: &str = "/etc/shadow";
 
+/// The account databases whose rows the users section keeps beside the
+/// shadow entries, and the paths their hash findings carry.
+const PASSWD_PATH: &str = "/etc/passwd";
+const GROUP_PATH: &str = "/etc/group";
+const GSHADOW_PATH: &str = "/etc/gshadow";
+
+/// The token kind an account row's replaced hash takes,
+/// `REDACTED_SHADOWHASH_<N>`.
+const SHADOW_HASH_TOKEN: &str = "shadowhash";
+
 /// Whether `path` is the shadow pass's text, whose hashes
 /// [`scan_shadow`] reports and the shadow pass in [`redact`] replaces
 /// field by field. Only that pass replaces by field, so no other path is
@@ -3703,22 +3713,43 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                         && finding.finding_kind == Some(FindingKind::ShadowHash)
                     {
                         // Replace the hash with a redaction token, keeping
-                        // a lock marker before it: the account stays locked.
-                        let fields: Vec<&str> = content.split(':').collect();
-                        if fields.len() >= 3 {
-                            let kind_label = "shadowhash";
-                            let (marker, hash) = split_lock_marker(fields[1]);
-                            let token = registry.token_for(kind_label, hash);
-                            let mut new_fields: Vec<String> =
-                                fields.iter().map(|f| f.to_string()).collect();
-                            new_fields[1] = format!("{marker}{token}");
-                            content = new_fields.join(":");
+                        // the lock-marker run before it: the account stays
+                        // locked.
+                        if let Some(hash) = account_row_hash(&content) {
+                            let token =
+                                registry.token_for(SHADOW_HASH_TOKEN, &content[hash.clone()]);
+                            content.replace_range(hash, &token);
                         }
                     }
                 }
                 users.shadow_entries[i] = content;
             }
             all_findings.extend(findings);
+        }
+
+        // The other account rows the section keeps. The collector stores
+        // `/etc/passwd` and `/etc/group` rows as it read them, so a
+        // pre-shadow password hash or a group password is in them; it
+        // writes `/etc/gshadow` rows with `!`, which a snapshot loaded
+        // from elsewhere need not hold. Each row's password field is
+        // replaced as a shadow entry's is, and nothing else in it.
+        for (rows, path, kind) in [
+            (&mut users.passwd_entries, PASSWD_PATH, "User"),
+            (&mut users.group_entries, GROUP_PATH, "Group"),
+            (&mut users.gshadow_entries, GSHADOW_PATH, "Group"),
+        ] {
+            registry.begin_text();
+            for row in rows.iter_mut() {
+                let Some(hash) = account_row_hash(row) else {
+                    continue;
+                };
+                let name = row.split(':').next().unwrap_or_default();
+                all_findings.push(account_hash_finding(path, kind, name));
+                if !skip_shadow_redaction {
+                    let token = registry.token_for(SHADOW_HASH_TOKEN, &row[hash.clone()]);
+                    row.replace_range(hash, &token);
+                }
+            }
         }
     }
 
@@ -10449,6 +10480,49 @@ PORT=8080
         (file.content, serialized, findings)
     }
 
+    /// A made-up DES hash whose salt is `//`, which a URL's authority
+    /// also starts with.
+    const DES_SLASH_SALT: &str = "//Xy7GAadnWe.";
+
+    /// Lock-marker runs a password field can start with: `!` locks it,
+    /// `*` disables it, and `usermod -L` on a locked or disabled account
+    /// adds another `!`.
+    const LOCK_MARKER_RUNS: [&str; 8] = ["", "!", "!!", "*", "!!!", "!*", "*!", "!!*"];
+
+    /// `content`, redacted as the config file at `path`, has lost `hash`
+    /// from the whole serialized snapshot, kept the text around it as
+    /// written, and reported it.
+    fn assert_hash_redacted(path: &str, content: &str, hash: &str) {
+        let (redacted, serialized, findings) = redact_one_file(path, content);
+        let json_hash = serde_json::to_string(hash).unwrap();
+        let json_hash = json_hash.trim_matches('"');
+        assert!(
+            !serialized.contains(json_hash),
+            "{path}: {content:?} kept its hash in the snapshot: {redacted:?}"
+        );
+        if hash.contains("Zq9mk") {
+            assert!(!serialized.contains("Zq9mk"), "{path}: {content:?}");
+        }
+        // A quoted value's quotes may go with it.
+        let (before, after) = content.split_once(hash).unwrap();
+        let (before, after) = (before.trim_end_matches('"'), after.trim_start_matches('"'));
+        assert!(
+            redacted.starts_with(before)
+                && redacted.ends_with(after)
+                && redacted.contains("REDACTED_"),
+            "{path}: {content:?} lost the text around its hash: {redacted:?}"
+        );
+        assert!(findings >= 1, "{path}: {content:?} reported nothing");
+    }
+
+    /// `content`, redacted as the config file at `path`, is byte for byte
+    /// as written and reported nowhere.
+    fn assert_kept(path: &str, content: &str) {
+        let (redacted, _, findings) = redact_one_file(path, content);
+        assert_eq!(redacted, content, "{path}: {content:?} was changed");
+        assert_eq!(findings, 0, "{path}: {content:?} was reported");
+    }
+
     /// Every hash format, in every context that marks a password field, is
     /// gone from the whole serialized snapshot, and the text around it
     /// survives as written.
@@ -10460,9 +10534,9 @@ PORT=8080
             cases.push(("/etc/app.conf", format!("stored {hash} here\n"), hash));
         }
         // An unprefixed hash in an account file's password field, bare or
-        // behind a lock marker.
+        // behind a lock-marker run.
         for hash in [DES, BIGCRYPT, BSDI] {
-            for marker in ["", "!", "!!", "*"] {
+            for marker in LOCK_MARKER_RUNS {
                 cases.push((
                     "/etc/shadow-",
                     format!("alice:{marker}{hash}:19000:0:99999:7:::\n"),
@@ -10487,26 +10561,126 @@ PORT=8080
             ));
         }
         for (path, content, hash) in &cases {
-            let (redacted, serialized, findings) = redact_one_file(path, content);
-            let json_hash = serde_json::to_string(hash).unwrap();
-            let json_hash = json_hash.trim_matches('"');
-            assert!(
-                !serialized.contains(json_hash),
-                "{path}: {content:?} kept its hash in the snapshot: {redacted:?}"
-            );
-            if hash.contains("Zq9mk") {
-                assert!(!serialized.contains("Zq9mk"), "{path}: {content:?}");
+            assert_hash_redacted(path, content, hash);
+        }
+    }
+
+    /// A BSDI hash starts with `_`, a prefix crypt(5) gives it, so it is
+    /// found anywhere it stands as a whole token, as a `$id$` hash is:
+    /// after any key, kickstart's `rootpw --iscrypted` included.
+    #[test]
+    fn bsdi_hashes_are_redacted_anywhere_as_a_whole_token() {
+        let cases = [
+            ("/etc/app.conf", format!("stored {BSDI} here\n")),
+            ("/etc/app.conf", format!("{BSDI}\n")),
+            ("/etc/app.conf", format!("password_hash: {BSDI}\n")),
+            (
+                "/etc/app/settings.json",
+                format!("{{\"hash\": \"{BSDI}\"}}\n"),
+            ),
+            (
+                "/root/anaconda-ks.cfg",
+                format!("rootpw --iscrypted {BSDI}\n"),
+            ),
+            ("/etc/app/list", format!("a,{BSDI},b\n")),
+        ];
+        for (path, content) in &cases {
+            assert_hash_redacted(path, content, BSDI);
+        }
+    }
+
+    /// An identifier that starts with `_` is not a BSDI hash: one with an
+    /// `_` inside has a character no hash has, and a hash-like run with a
+    /// hash or identifier character on either side is part of a longer
+    /// word.
+    #[test]
+    fn underscore_identifiers_are_not_bsdi_hashes() {
+        for content in [
+            // 20-character identifiers a C header or Python module holds.
+            "__init_subclass_hook\n",
+            "#define _GNU_SOURCE_FEATURES 1\n",
+            "folder = _DefaultSourceFolder\n",
+            // A hash-like run inside a longer word or path.
+            "x = __J9..abcdwjMvxhwJUuk\n",
+            "x = name_J9..abcdwjMvxhwJUuk\n",
+            "x = _J9..abcdwjMvxhwJUukA\n",
+            "x = _J9..abcdwjMvxhwJUuk_x\n",
+            "x = _J9..abcdwjMvxhwJUuk.bak\n",
+            "x = /srv/_J9..abcdwjMvxhwJUuk\n",
+        ] {
+            assert_kept("/etc/app.conf", content);
+        }
+    }
+
+    /// An account line is read under every name its format allows: an
+    /// account file's under shadow-utils' rules, a leading `.` and a
+    /// machine account's `$` included; an htpasswd file's under Apache's,
+    /// anything but `:` and whitespace, with the whitespace Apache trims
+    /// around the line. Only the hash is replaced.
+    #[test]
+    fn every_account_name_its_format_allows_is_read() {
+        let mut cases: Vec<(&str, String, &str)> = Vec::new();
+        for hash in [DES, BIGCRYPT, BSDI] {
+            for name in [".svc", "svc-deploy.2", "_apt", "host1$"] {
+                cases.push((
+                    "/etc/passwd",
+                    format!("{name}:{hash}:1000:1000::/srv:/bin/sh\n"),
+                    hash,
+                ));
+                for marker in LOCK_MARKER_RUNS {
+                    cases.push((
+                        "/etc/shadow-",
+                        format!("{name}:{marker}{hash}:19000:0:99999:7:::\n"),
+                        hash,
+                    ));
+                }
             }
-            // A quoted value's quotes may go with it.
-            let (before, after) = content.split_once(hash).unwrap();
-            let (before, after) = (before.trim_end_matches('"'), after.trim_start_matches('"'));
-            assert!(
-                redacted.starts_with(before)
-                    && redacted.ends_with(after)
-                    && redacted.contains("REDACTED_"),
-                "{path}: {content:?} lost the text around its hash: {redacted:?}"
-            );
-            assert!(findings >= 1, "{path}: {content:?} reported nothing");
+            for name in ["web+ops", "ops@example.org", ".svc", "web(1)", "ops/deploy"] {
+                cases.push(("/etc/httpd/.htpasswd", format!("{name}:{hash}\n"), hash));
+            }
+            for line in [
+                format!("web:{hash} \t\r\n"),
+                format!("  web:{hash}\n"),
+                format!("\tweb:{hash}\t\n"),
+            ] {
+                cases.push(("/etc/httpd/.htpasswd", line, hash));
+            }
+        }
+        for (path, content, hash) in &cases {
+            assert_hash_redacted(path, content, hash);
+        }
+    }
+
+    /// A URL at the start of a line is no account line, though its scheme
+    /// reads as a name and `//host` can spell a DES hash: a field starting
+    /// `//` is a hash only when the line goes on as an account row, a
+    /// third field of digits or names and a fourth after it. A hash whose
+    /// salt is `//` is still found in an account row.
+    #[test]
+    fn urls_are_kept_and_slash_salted_hashes_are_not() {
+        for content in [
+            "https://example.org:8443/\n",
+            "https://example.org:8443\n",
+            "http://example.org:80/a:b:c\n",
+            "ldap://directory12:389/\n",
+        ] {
+            assert_kept("/etc/app.conf", content);
+        }
+        let hash = DES_SLASH_SALT;
+        for (path, content) in [
+            ("/etc/shadow-", format!("alice:{hash}:19000:0:99999:7:::\n")),
+            (
+                "/etc/shadow-",
+                format!("alice:!{hash}:19000:0:99999:7:::\n"),
+            ),
+            (
+                "/etc/passwd",
+                format!("root:{hash}:0:0:root:/root:/bin/bash\n"),
+            ),
+            ("/etc/gshadow", format!("wheel:{hash}::alice\n")),
+            ("/etc/httpd/.htpasswd", format!("web:{hash}\n")),
+        ] {
+            assert_hash_redacted(path, &content, hash);
         }
     }
 
@@ -10540,22 +10714,43 @@ PORT=8080
                 "/etc/shadow-",
                 "bob:!!:19000:0:99999:7:::\nnobody:*:19000::::::\n",
             ),
+            // Lock-marker runs with nothing behind them.
+            (
+                "/etc/shadow-",
+                "bob:!!!:19000:0:99999:7:::\ncarol:!*:19000::::::\ndave:*LK*:19000::::::\n",
+            ),
             ("/etc/nginx/.htpasswd", "# web:Kq3mNpLxRtVwA\n"),
         ];
         for (path, content) in cases {
-            let (redacted, _, findings) = redact_one_file(path, content);
-            assert_eq!(redacted, content, "{path}: {content:?} was changed");
-            assert_eq!(findings, 0, "{path}: {content:?} was reported");
+            assert_kept(path, content);
         }
     }
 
-    /// The users section's shadow entries lose every hash format, a hash
-    /// behind a lock marker included, and keep the marker, so a locked
-    /// account still reads as locked. Entries with no hash are untouched.
+    /// The users section's raw account rows: the account database the
+    /// collector stores of each kind and its password field's position.
+    type AccountRows = fn(&mut UserGroupSection) -> &mut Vec<String>;
+
+    /// Each kind of account row the users section stores, with the fields
+    /// after its password field.
+    const ACCOUNT_ROW_KINDS: [(&str, AccountRows, &str); 4] = [
+        ("shadow", |u| &mut u.shadow_entries, ":19000:0:99999:7:::"),
+        (
+            "passwd",
+            |u| &mut u.passwd_entries,
+            ":1500:1500:Demo:/home/demo:/bin/sh",
+        ),
+        ("group", |u| &mut u.group_entries, ":1500:alice,bob"),
+        ("gshadow", |u| &mut u.gshadow_entries, ":alice:alice,bob"),
+    ];
+
+    /// Every account row the users section stores, `/etc/shadow`'s,
+    /// `/etc/passwd`'s, `/etc/group`'s and `/etc/gshadow`'s, loses every
+    /// hash format from its password field, behind any lock-marker run,
+    /// and keeps the run and every other field, so a locked account still
+    /// reads as locked. Rows with no hash are untouched.
     #[test]
-    fn shadow_entries_lose_every_hash_format_and_keep_lock_markers() {
-        let mut hashed: Vec<(String, &str, &str)> = Vec::new();
-        for (i, hash) in [DES, BIGCRYPT, BSDI]
+    fn account_rows_lose_every_hash_format_and_keep_lock_marker_runs() {
+        let hashes: Vec<&str> = [DES, BIGCRYPT, BSDI, DES_SLASH_SALT]
             .into_iter()
             .chain(
                 PREFIXED_HASHES
@@ -10563,38 +10758,73 @@ PORT=8080
                     .copied()
                     .filter(|h| !h.starts_with('!')),
             )
-            .enumerate()
-        {
-            for marker in ["", "!", "!!", "*"] {
-                hashed.push((format!("u{i}x{}", marker.len()), marker, hash));
-            }
-        }
-        let kept = ["root:!!:19000:0:99999:7:::", "nobody:*:19000:0:99999:7:::"];
-        let mut entries: Vec<String> = hashed
-            .iter()
-            .map(|(user, marker, hash)| format!("{user}:{marker}{hash}:19000:0:99999:7:::"))
             .collect();
-        entries.extend(kept.iter().map(|e| e.to_string()));
-        let mut snapshot = InspectionSnapshot::new();
-        snapshot.users_groups = Some(UserGroupSection {
-            shadow_entries: entries,
-            ..Default::default()
-        });
-        redact(&mut snapshot, &RedactOptions::default());
-        let serialized = serde_json::to_string(&snapshot).expect("the snapshot serializes");
-        let entries = &snapshot.users_groups.as_ref().unwrap().shadow_entries;
-        for ((user, marker, hash), entry) in hashed.iter().zip(entries) {
-            let json_hash = serde_json::to_string(hash).unwrap();
-            assert!(
-                !serialized.contains(json_hash.trim_matches('"')),
-                "{user}: {hash} survived: {entry}"
+        for (kind, rows, tail) in ACCOUNT_ROW_KINDS {
+            let mut hashed: Vec<(String, &str, &str)> = Vec::new();
+            for (i, hash) in hashes.iter().enumerate() {
+                for (m, marker) in LOCK_MARKER_RUNS.iter().enumerate() {
+                    hashed.push((format!("u{i}m{m}"), marker, hash));
+                }
+            }
+            let kept: Vec<String> = ["x", "!", "!!", "!!!", "!*", "*", "*LK*"]
+                .iter()
+                .enumerate()
+                .map(|(i, field)| format!("k{i}:{field}{tail}"))
+                .collect();
+            let mut section = UserGroupSection::default();
+            let stored = rows(&mut section);
+            stored.extend(
+                hashed
+                    .iter()
+                    .map(|(name, marker, hash)| format!("{name}:{marker}{hash}{tail}")),
             );
+            stored.extend(kept.iter().cloned());
+            let mut snapshot = InspectionSnapshot::new();
+            snapshot.users_groups = Some(section);
+            redact(&mut snapshot, &RedactOptions::default());
+            let serialized = serde_json::to_string(&snapshot).expect("the snapshot serializes");
+            let entries = rows(snapshot.users_groups.as_mut().unwrap()).clone();
+            for ((name, marker, hash), entry) in hashed.iter().zip(&entries) {
+                assert!(
+                    entry.starts_with(&format!("{name}:{marker}REDACTED_SHADOWHASH_"))
+                        && entry.ends_with(tail),
+                    "{kind} {name}: {marker}{hash} was not replaced alone: {entry}"
+                );
+            }
+            for hash in &hashes {
+                let json_hash = serde_json::to_string(hash).unwrap();
+                assert!(
+                    !serialized.contains(json_hash.trim_matches('"')),
+                    "{kind}: {hash} survived in the snapshot"
+                );
+            }
+            assert_eq!(&entries[hashed.len()..], kept.as_slice(), "{kind}");
             assert!(
-                entry.starts_with(&format!("{user}:{marker}REDACTED_"))
-                    && entry.ends_with(":19000:0:99999:7:::"),
-                "{user}: lost its marker or fields: {entry}"
+                snapshot.redactions.len() >= hashed.len(),
+                "{kind}: reported {} of {} hashes",
+                snapshot.redactions.len(),
+                hashed.len()
             );
         }
-        assert_eq!(&entries[hashed.len()..], kept.as_slice());
+    }
+
+    /// An operator who kept password hashes keeps them in every account
+    /// row, as in the shadow entries.
+    #[test]
+    fn preserved_credentials_keep_the_hash_in_every_account_row() {
+        for (kind, rows, tail) in ACCOUNT_ROW_KINDS {
+            let row = format!("demo:{DES}{tail}");
+            let mut section = UserGroupSection::default();
+            rows(&mut section).push(row.clone());
+            let mut snapshot = InspectionSnapshot::new();
+            snapshot.preserved_credentials = true;
+            snapshot.users_groups = Some(section);
+            redact(&mut snapshot, &RedactOptions::default());
+            assert_eq!(
+                rows(snapshot.users_groups.as_mut().unwrap()),
+                &vec![row],
+                "{kind}"
+            );
+        }
     }
 }

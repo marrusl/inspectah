@@ -942,39 +942,69 @@ redaction, or not at all.
 answer on the mock host and checks that the host file's digest is in no
 snapshot or export file.
 
-## A hash with no prefix is found by its field
+## A hash with no `$id$` prefix is found by its field or its boundary
 
 `HashFormat` in `redaction/patterns.rs` lists every crypt(5) encoding
-redaction knows, and every hash regex is built from it. A format with a
-`$id$` prefix (`$1$`, `$2[abxy]$`, `$3$$`, `$5$`, `$6$`, `$y$`, `$gy$`,
-`$7$`, `$sha1$`) is matched anywhere. Traditional DES, bigcrypt and BSDI
-extended DES (`_` and 19 characters) have no prefix: they are runs of
-crypt's base64 alphabet that ordinary words and identifiers spell, so a
-free-floating matcher would redact innocent text. They are matched only
-where a password field is:
+redaction knows, and every hash regex is built from it. Each format's
+`Detection` says where it can be told from ordinary text:
 
-- the second field of an account-file line with a third,
-  `name:HASH:...`, after a lock marker (`!`, `!!`, `*`) or not, in any
-  file the patterns scan (`ACCOUNT_FIELD_HASH`);
-- the second and last field of the line in a file whose name contains
-  `passwd` (`.htpasswd`, squid's `passwd`), htpasswd's `name:HASH`
-  (`LAST_FIELD_HASH`). Elsewhere `key:word` is too common;
-- the value of a credential key (`password=`, `"password":`), which the
-  generic credential patterns already mask whole.
+- `Anywhere`: a `$id$` prefix (`$1$`, `$2[abxy]$`, `$3$$`, `$5$`, `$6$`,
+  `$y$`, `$gy$`, `$7$`, `$sha1$`), matched anywhere.
+- `WholeToken`: BSDI extended DES, `_` and 19 characters. Identifiers
+  start with `_` too, so it is matched anywhere only with no byte of
+  `[./0-9A-Za-z_]` on either side (`WHOLE_TOKEN_HASH`): after any key,
+  kickstart's `rootpw --iscrypted` included. An `_` inside an identifier
+  (`__init_subclass_hook`, `_GNU_SOURCE_FEATURES`) is no hash character,
+  and a run inside a longer word or path is not a token. A standalone
+  20-character `_` identifier of letters and digits whose last character
+  ends a DES block (`_loadUserPreferences`, a mangled `_ZNSt6vector...`)
+  does read as a hash and is replaced.
+- `PasswordField`: traditional DES and bigcrypt have no prefix at all, so
+  a free-floating matcher would redact innocent words. They are matched
+  only where a password field is:
+  - the second field of an account-file line with a third,
+    `name:HASH:...`, in any file the patterns scan (`ACCOUNT_FIELD_HASH`).
+    The name follows `AccountName`'s rules (a leading `.` is fine, a
+    leading `-`, `.`, `..` and an all-digit name are not) with a machine
+    account's trailing `$`. A password field starting `//` is a URL's
+    authority after `scheme:` unless the line goes on as an account row,
+    a third field of `[A-Za-z0-9._,-]` and a fourth after it
+    (`is_account_row_match`): `https://example.org:8443/` is kept,
+    `alice://Xy7GAadnWe.:19000:...` is a hash whose salt is `//`;
+  - the second and last field of the line in a file whose name contains
+    `passwd` (`.htpasswd`, squid's `passwd`), htpasswd's `name:HASH`
+    (`LAST_FIELD_HASH`). The name is anything without `:` or whitespace
+    that does not start a `#` comment, as Apache takes one, with the
+    whitespace Apache trims around the line allowed and kept. Elsewhere
+    `key:word` is too common. There a URL alone on a line,
+    `https://example.org`, reads as `web://HASH` does and is replaced;
+  - the value of a credential key (`password=`, `"password":`), which the
+    generic credential patterns already mask whole.
 
-The field must be exactly a hash: crypt's alphabet, DES's length (13,
-or 13 plus 11 per bigcrypt block, or BSDI's 20), and each 11-character
-block ending in one of the 16 characters `.26AEIMQUYcgkosw`, because the
-last character carries only 4 bits. That last rule keeps most 13-letter
-words out (`role:administrator:rw`), and the trailing `:` keeps out
-`key:value` lines; SELinux contexts, `/etc/subuid`, `/etc/inittab` and
-`/etc/passwd`'s `x` never fit. Not covered: an unprefixed hash after any
-other key (`password_hash:`, kickstart's `rootpw --iscrypted`), or in any
-other field (`/etc/security/opasswd`'s list).
+An unprefixed hash must be exactly a hash: crypt's alphabet, DES's length
+(13, or 13 plus 11 per bigcrypt block, or BSDI's 20), and each
+11-character block ending in one of the 16 characters
+`.26AEIMQUYcgkosw`, because the last character carries only 4 bits. That
+last rule keeps most 13-letter words out (`role:administrator:rw`), and
+the trailing `:` keeps out `key:value` lines; SELinux contexts,
+`/etc/subuid`, `/etc/inittab` and `/etc/passwd`'s `x` never fit. Not
+covered: a DES or bigcrypt hash after any other key (`password_hash:`,
+`rootpw --iscrypted`), or in any other field (`/etc/security/opasswd`'s
+list, smbpasswd's hash fields).
 
-The users section's shadow pass (`classify_shadow_line`) reads the same
-formats, behind a lock marker too, and keeps the marker when it replaces
-the hash, so a locked account still reads as locked.
+A password field can start with a lock-marker run: `!` locks it, `*`
+disables it, and `usermod -L` adds a `!` before whatever is there, so
+`!!!HASH` and `!*HASH` occur. The patterns and `split_lock_marker` take
+the whole leading run of `!` and `*`, keep it, and read the rest.
+
+The users section keeps raw account rows besides its shadow entries:
+`passwd_entries` and `group_entries` as the collector read them, so a
+pre-shadow passwd hash or a group password is in them, and
+`gshadow_entries`, which the collector writes with `!`. `redact()`
+replaces the hash in all four with `account_row_hash`, the same reading
+`classify_shadow_line` makes, keeping the lock-marker run and every other
+field, so a locked account still reads as locked. With
+`preserved_credentials` the hashes are reported and kept in all four.
 
 ## Testing it
 
