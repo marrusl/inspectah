@@ -745,7 +745,7 @@ fn note_searched_bytes(bytes: usize) {
 ///   none on the kernel command line)
 /// - Matches whose value is a known NSS/PAM token, for a pattern with
 ///   `filter_nss_pam_tokens` set, except on the kernel command line
-/// - PasswordHash matches when `path` is a shadow file
+/// - PasswordHash matches in the shadow pass's text ([`is_shadow_path`])
 ///
 /// Every pattern goes through this one path, with or without a
 /// [`SECRET_GROUP`], so every filter applies to every pattern; the filters
@@ -973,12 +973,12 @@ fn eligible_match(
         return None;
     }
 
-    // Filter 3: skip PasswordHash matches when path is a shadow
-    // file — scan_shadow owns those with richer classification
-    if pat.finding_kind == FindingKind::PasswordHash
-        && let Some(p) = path
-        && (p.ends_with("/shadow") || p.ends_with("/shadow-"))
-    {
+    // Filter 3: skip PasswordHash matches in the shadow pass's own text,
+    // whose hashes that pass reports and replaces by field
+    // ([`is_shadow_path`]). Any other path takes the pattern, an account
+    // backup such as `/etc/shadow-` included: nothing else replaces its
+    // hashes.
+    if pat.finding_kind == FindingKind::PasswordHash && path.is_some_and(is_shadow_path) {
         return None;
     }
 
@@ -1954,9 +1954,17 @@ pub fn mask_url_user_names<'a>(
     (masked, edits.into_iter().map(|e| e.finding).collect())
 }
 
-/// Whether `path` is a shadow file, whose hashes [`scan_shadow`] reports.
+/// The path the shadow pass scans the users section's shadow entries
+/// under.
+const SHADOW_PATH: &str = "/etc/shadow";
+
+/// Whether `path` is the shadow pass's text, whose hashes
+/// [`scan_shadow`] reports and the shadow pass in [`redact`] replaces
+/// field by field. Only that pass replaces by field, so no other path is
+/// one: a file whose hashes the generic pattern was kept from would ship
+/// them.
 fn is_shadow_path(path: &str) -> bool {
-    path.ends_with("/shadow") || path == "/etc/shadow"
+    path == SHADOW_PATH
 }
 
 /// Scan content for secrets. Returns findings for all detected patterns.
@@ -2114,9 +2122,9 @@ fn extract_hint_keyword(reason: &str) -> Option<String> {
 /// ([`url_credential_edits`]). The patterns cover a password in a URL of
 /// a few schemes only, so a field without the URL pass shipped
 /// `HTTPS_PROXY=https://u:secret@host` whole. Overlapping edits become
-/// one, under the pattern token ([`apply_payload_edits`]). A shadow file
-/// also gets its hash findings, as [`scan_content`] reports them; its
-/// hashes are replaced by the shadow pass.
+/// one, under the pattern token ([`apply_payload_edits`]). The shadow
+/// pass's text ([`is_shadow_path`]) also gets its hash findings, as
+/// [`scan_content`] reports them; its hashes are replaced by that pass.
 fn scan_and_redact_field(
     content: &mut String,
     source_path: &str,
@@ -3684,7 +3692,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             .shadow_entries
             .iter()
             .enumerate()
-            .map(|(i, entry)| (i, scan_content(entry, "/etc/shadow")))
+            .map(|(i, entry)| (i, scan_content(entry, SHADOW_PATH)))
             .filter(|(_, findings)| !findings.is_empty())
             .collect();
 
@@ -7865,18 +7873,57 @@ baseurl = https://cdn.redhat.com
         );
     }
 
+    /// An account database's backup, or rpm's copy of one, is not the
+    /// shadow pass's text: when one reaches `config.files`, the pattern
+    /// replaces its hashes, a locked account's included, and each file
+    /// reports them. The pass that replaces hashes by field reads only the
+    /// users section's shadow entries.
     #[test]
-    fn test_password_hash_excluded_from_shadow_backup() {
-        let input = "admin:$6$salt$hash:19000:0:99999:7:::";
-        let findings = scan_content(input, "/etc/shadow-");
-        let hash_findings: Vec<&RedactionFinding> = findings
-            .iter()
-            .filter(|f| f.finding_kind == Some(FindingKind::PasswordHash))
-            .collect();
-        assert!(
-            hash_findings.is_empty(),
-            "PasswordHash must be excluded from /etc/shadow- (backup)"
-        );
+    fn redact_replaces_hashes_in_an_account_backup_config_file() {
+        const HASH: &str = "$6$c29tZXNhbHQ$backupmarker";
+        const LOCKED: &str = "$y$j9T$c2FsdA$lockedmarker";
+        let paths = [
+            "/etc/shadow-",
+            "/etc/shadow.rpmsave",
+            "/etc/shadow-.rpmsave",
+        ];
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: paths
+                .iter()
+                .map(|path| ConfigFileEntry {
+                    path: path.to_string(),
+                    content: format!(
+                        "root:{HASH}:19000:0:99999:7:::\nbob:!{LOCKED}:19000:0:99999:7:::\n"
+                    ),
+                    ..Default::default()
+                })
+                .collect(),
+        });
+        redact(&mut snapshot, &RedactOptions::default());
+        for file in &snapshot.config.as_ref().unwrap().files {
+            assert!(
+                !file.content.contains("marker"),
+                "{} kept a hash: {}",
+                file.path,
+                file.content
+            );
+            assert!(
+                file.content.starts_with("root:REDACTED_")
+                    && file.content.contains("\nbob:!REDACTED_"),
+                "{} lost its account fields: {}",
+                file.path,
+                file.content
+            );
+            let reported = snapshot
+                .redactions
+                .iter()
+                .filter(|f| f.path == file.path)
+                .filter(|f| f.finding_kind == Some(FindingKind::PasswordHash))
+                .count();
+            assert_eq!(reported, 2, "{}", file.path);
+        }
     }
 
     #[test]
