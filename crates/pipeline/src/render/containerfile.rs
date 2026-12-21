@@ -123,8 +123,11 @@ pub fn render_containerfile(
 /// [`render_containerfile_with_originals`], and the canonical `name.arch`
 /// ids of the packages that Containerfile names in a `dnf install` list:
 /// the plain list, the disabled-repo install and the repo-enabling
-/// install. A package a renderable group installs, one installed from an
-/// RPM file, and one left to a FIXME or a MANUAL block are not among them.
+/// install, with the packages the renderer adds by name on its own
+/// account (`semanage`'s package and the version-lock plugin, recorded by
+/// their added rows whatever those rows' dispositions). A package a
+/// renderable group installs, one installed from an RPM file, and one left
+/// to a FIXME or a MANUAL block are not among them.
 ///
 /// The set is the packages section's own decision from the same render,
 /// not a second reading of the snapshot, so a view that counts from it
@@ -1091,13 +1094,35 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     copies
 }
 
+/// The plugin the version-lock install adds for `dnf versionlock`.
+const VERSIONLOCK_PLUGIN: &str = "python3-dnf-plugin-versionlock";
+
+/// Adds to `named` a package the renderer installs by name on its own
+/// account (`semanage`'s package, the version-lock plugin), whatever its
+/// row's disposition. It is recorded as the `name.arch` of each added
+/// package row with that name, the identity refine counts by. With no such
+/// row there is no id to record: no optional count or provenance comment
+/// can refer to it, since both read the added packages.
+fn name_injected_install(
+    named: &mut std::collections::BTreeSet<String>,
+    rpm: &RpmSection,
+    name: &str,
+) {
+    named.extend(
+        rpm.packages_added
+            .iter()
+            .filter(|pkg| pkg.name == name)
+            .map(|pkg| canonical_package_id(&pkg.name, &pkg.arch)),
+    );
+}
+
 /// What [`packages_section_lines`] renders, and what it decided.
 struct PackagesSection {
     lines: Vec<String>,
     /// Whether there is a package install `RUN`.
     installs: bool,
-    /// The canonical ids of the packages named in a `dnf install` list
-    /// ([`render_containerfile_with_names`]).
+    /// The canonical ids of the packages named in a `dnf install` list,
+    /// the injected installs included ([`render_containerfile_with_names`]).
     named: std::collections::BTreeSet<String>,
 }
 
@@ -1528,45 +1553,6 @@ fn packages_section_lines(
         }
     }
 
-    // Provenance comments for groups whose members appear individually.
-    // Ungrouped groups emit NO comment — their members silently join the
-    // individual packages section (per design: ungrouping = treat as leaf).
-    // Degraded groups get an explanatory comment. A group's optional
-    // members are noted whatever its state, but only when the export
-    // names at least one of them: a heading with nothing under it explains
-    // nothing. Emitted just before the group and package section, whose
-    // individual packages they explain.
-    let named_names: std::collections::HashSet<&str> = installable_packages
-        .iter()
-        .filter(|pkg| named.contains(&canonical_package_id(&pkg.name, &pkg.arch)))
-        .map(|pkg| pkg.name.as_str())
-        .collect();
-    let mut provenance_lines: Vec<String> = Vec::new();
-    if let Some(ctx) = render_ctx
-        && let Some(groups) = &rpm.installed_groups
-    {
-        // Collect by group, sorted alphabetically
-        let mut sorted_groups: Vec<&inspectah_core::types::rpm::InstalledGroup> =
-            groups.iter().collect();
-        sorted_groups.sort_by(|a, b| a.name.cmp(&b.name));
-
-        for g in &sorted_groups {
-            if let Some(GroupRenderState::Degraded { reason }) = ctx.group_states.get(&g.name) {
-                provenance_lines.push(format!(
-                    "# \"{}\" degraded ({}): members rendered individually",
-                    g.name,
-                    degradation_reason_label(reason),
-                ));
-            }
-            if g.optional_installed
-                .iter()
-                .any(|name| named_names.contains(name.as_str()))
-            {
-                provenance_lines.push(format!("# Optional members from \"{}\"", g.name));
-            }
-        }
-    }
-
     // Every package transaction is a dnf command of the one install `RUN`,
     // in this order: repo-enabling, then disabled-repo and repo-less, then
     // the group install, then the plain list. One `RUN`, so the base check
@@ -1665,6 +1651,7 @@ fn packages_section_lines(
             .any(|n| n == super::selinux::SEMANAGE_PACKAGE);
     if semanage_named {
         install_names.push(super::selinux::SEMANAGE_PACKAGE.to_string());
+        name_injected_install(&mut named, rpm, super::selinux::SEMANAGE_PACKAGE);
     }
     install_names.sort();
     let names: Vec<&str> = install_names.iter().map(|n| n.as_str()).collect();
@@ -1718,6 +1705,89 @@ fn packages_section_lines(
             .expect("a dnf command comes from one of the package sections");
         body.extend(run_body);
     }
+    // Version locks. Worked out before the provenance comments, since
+    // the plugin's install is a package the export names.
+    let mut version_lock_lines: Vec<String> = Vec::new();
+    let included_locks: Vec<_> = rpm
+        .version_locks
+        .iter()
+        .filter(|vl| vl.disposition.is_included())
+        .collect();
+    if !included_locks.is_empty() {
+        let mut safe_locks = Vec::new();
+        let mut unsafe_locks = Vec::new();
+        for vl in &included_locks {
+            if is_shell_operand(&vl.raw_pattern) {
+                safe_locks.push(vl);
+            } else {
+                unsafe_locks.push(vl);
+            }
+        }
+        if !safe_locks.is_empty() {
+            let mut vl_body: Vec<String> = Vec::new();
+            vl_body.push(format!(
+                "RUN dnf install -y{} {VERSIONLOCK_PLUGIN} && \\",
+                crb.flags
+            ));
+            name_injected_install(&mut named, rpm, VERSIONLOCK_PLUGIN);
+            for vl in &safe_locks {
+                vl_body.push(format!("    dnf versionlock add {} && \\", vl.raw_pattern));
+            }
+            vl_body.push("    dnf clean all".into());
+            version_lock_lines.extend(section("Version Locks", vl_body));
+        }
+        for vl in &unsafe_locks {
+            version_lock_lines.push(format!(
+                "# FIXME: version lock pattern contains unsafe characters, skipped: {:?}",
+                vl.raw_pattern
+            ));
+        }
+        if !unsafe_locks.is_empty() {
+            version_lock_lines.push(String::new());
+        }
+    }
+
+    // Provenance comments for groups whose members appear individually.
+    // Ungrouped groups emit NO comment — their members silently join the
+    // individual packages section (per design: ungrouping = treat as leaf).
+    // Degraded groups get an explanatory comment. A group's optional
+    // members are noted whatever its state, but only when the export
+    // names at least one of them: a heading with nothing under it explains
+    // nothing. Read from the finished set, the injected installs in it,
+    // and emitted just before the group and package section, whose
+    // individual packages they explain.
+    let named_names: std::collections::HashSet<&str> = rpm
+        .packages_added
+        .iter()
+        .filter(|pkg| named.contains(&canonical_package_id(&pkg.name, &pkg.arch)))
+        .map(|pkg| pkg.name.as_str())
+        .collect();
+    let mut provenance_lines: Vec<String> = Vec::new();
+    if let Some(ctx) = render_ctx
+        && let Some(groups) = &rpm.installed_groups
+    {
+        // Collect by group, sorted alphabetically
+        let mut sorted_groups: Vec<&inspectah_core::types::rpm::InstalledGroup> =
+            groups.iter().collect();
+        sorted_groups.sort_by(|a, b| a.name.cmp(&b.name));
+
+        for g in &sorted_groups {
+            if let Some(GroupRenderState::Degraded { reason }) = ctx.group_states.get(&g.name) {
+                provenance_lines.push(format!(
+                    "# \"{}\" degraded ({}): members rendered individually",
+                    g.name,
+                    degradation_reason_label(reason),
+                ));
+            }
+            if g.optional_installed
+                .iter()
+                .any(|name| named_names.contains(name.as_str()))
+            {
+                provenance_lines.push(format!("# Optional members from \"{}\"", g.name));
+            }
+        }
+    }
+
     for (header, body) in repo_section.into_iter().chain(local_section) {
         lines.extend(section(&header, body));
     }
@@ -1790,44 +1860,7 @@ fn packages_section_lines(
         lines.extend(section("Manual Follow-up Required", todo_lines));
     }
 
-    // Version locks
-    let included_locks: Vec<_> = rpm
-        .version_locks
-        .iter()
-        .filter(|vl| vl.disposition.is_included())
-        .collect();
-    if !included_locks.is_empty() {
-        let mut safe_locks = Vec::new();
-        let mut unsafe_locks = Vec::new();
-        for vl in &included_locks {
-            if is_shell_operand(&vl.raw_pattern) {
-                safe_locks.push(vl);
-            } else {
-                unsafe_locks.push(vl);
-            }
-        }
-        if !safe_locks.is_empty() {
-            let mut vl_body: Vec<String> = Vec::new();
-            vl_body.push(format!(
-                "RUN dnf install -y{} python3-dnf-plugin-versionlock && \\",
-                crb.flags
-            ));
-            for vl in &safe_locks {
-                vl_body.push(format!("    dnf versionlock add {} && \\", vl.raw_pattern));
-            }
-            vl_body.push("    dnf clean all".into());
-            lines.extend(section("Version Locks", vl_body));
-        }
-        for vl in &unsafe_locks {
-            lines.push(format!(
-                "# FIXME: version lock pattern contains unsafe characters, skipped: {:?}",
-                vl.raw_pattern
-            ));
-        }
-        if !unsafe_locks.is_empty() {
-            lines.push(String::new());
-        }
-    }
+    lines.extend(version_lock_lines);
 
     PackagesSection {
         lines,
@@ -7870,6 +7903,111 @@ mod tests {
             output.contains("httpd"),
             "httpd must remain in individual packages"
         );
+    }
+
+    /// The renderer installs `policycoreutils-python-utils` for `semanage`
+    /// and `python3-dnf-plugin-versionlock` for the version locks by name,
+    /// whatever their own package rows say. When either is an optional
+    /// member of a group and its row is excluded, the export still names
+    /// it, so the named set carries its `name.arch` and its group's
+    /// `# Optional members from` heading is printed above the install.
+    #[test]
+    fn injected_helper_installs_are_named_optional_members() {
+        use inspectah_core::types::rpm::VersionLockEntry;
+        use inspectah_core::types::selinux::{SelinuxPortLabel, SelinuxSection};
+
+        struct Case {
+            what: &'static str,
+            helper: &'static str,
+            install: &'static str,
+            setup: fn(&mut InspectionSnapshot),
+        }
+        let cases = [
+            Case {
+                what: "semanage for an SELinux port label",
+                helper: super::super::selinux::SEMANAGE_PACKAGE,
+                install: "    policycoreutils-python-utils \\",
+                setup: |snap| {
+                    snap.selinux = Some(SelinuxSection {
+                        port_labels: vec![SelinuxPortLabel {
+                            protocol: "tcp".into(),
+                            port: "8443".into(),
+                            label_type: "http_port_t".into(),
+                            disposition: Disposition::included(),
+                            aggregate: None,
+                        }],
+                        ..Default::default()
+                    });
+                },
+            },
+            Case {
+                what: "the version-lock plugin for a lock",
+                helper: "python3-dnf-plugin-versionlock",
+                install: "RUN dnf install -y python3-dnf-plugin-versionlock && \\",
+                setup: |snap| {
+                    snap.rpm
+                        .as_mut()
+                        .expect("fixture has an rpm section")
+                        .version_locks
+                        .push(VersionLockEntry {
+                            raw_pattern: "httpd-0:2.4.57-5.el9.*".into(),
+                            disposition: Disposition::included(),
+                            ..Default::default()
+                        });
+                },
+            },
+        ];
+        for case in cases {
+            let mut snap = snapshot_with_packages_and_groups(
+                &["httpd", case.helper],
+                vec![InstalledGroup {
+                    name: "System Tools".into(),
+                    members: vec!["gcc".into()],
+                    optional_installed: vec![case.helper.into()],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
+                }],
+            );
+            for pkg in &mut snap.rpm.as_mut().expect("rpm").packages_added {
+                if pkg.name == case.helper {
+                    pkg.arch = "noarch".into();
+                    pkg.disposition = Disposition::excluded();
+                }
+            }
+            (case.setup)(&mut snap);
+            let mut ctx = RenderContext::default();
+            ctx.group_states
+                .insert("System Tools".into(), GroupRenderState::Excluded);
+
+            let (output, named) = render_containerfile_with_names(
+                &snap,
+                None,
+                &std::collections::HashMap::new(),
+                Some(&ctx),
+            );
+            let lines: Vec<&str> = output.lines().collect();
+            let install = lines
+                .iter()
+                .position(|l| *l == case.install)
+                .unwrap_or_else(|| panic!("{}: the helper is installed:\n{output}", case.what));
+            assert!(
+                named.contains(&format!("{}.noarch", case.helper)),
+                "{}: the installed helper is named: {named:?}",
+                case.what
+            );
+            let heading = lines
+                .iter()
+                .position(|l| *l == "# Optional members from \"System Tools\"")
+                .unwrap_or_else(|| {
+                    panic!("{}: the group's heading is printed:\n{output}", case.what)
+                });
+            assert!(
+                heading < install,
+                "{}: the heading comes before the install:\n{output}",
+                case.what
+            );
+        }
     }
 
     #[test]
