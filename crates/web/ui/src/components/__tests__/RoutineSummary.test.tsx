@@ -4,7 +4,6 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RoutineSummary } from "../RoutineSummary";
 import type { DecisionItemKind } from "../DecisionItem";
-import type { AttentionTag } from "../../api/types";
 
 // Mock fetch for useViewed
 const mockFetch = vi.fn();
@@ -19,19 +18,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const ROUTINE_TAG: AttentionTag = {
-  level: "routine",
-  reason: "package_baseline_match",
-  detail: null,
-};
-
 function makePkg(name: string): DecisionItemKind {
   return {
     type: "package",
     data: {
       ...recordedPackage(),
       entry: { ...recordedPackage().entry, name, version: "1.0", release: "1.el9", arch: "x86_64", state: "added", source_repo: "baseos" },
-      attention: [ROUTINE_TAG],
       triage: {
         triage: { mode: "single_host" as const, baseline: null },
         primary_reason: "package_baseline_match" as const,

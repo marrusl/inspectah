@@ -23,13 +23,6 @@ const MOCK_VIEW = {
         source_repo: "appstream",
         aggregate: null,
       },
-      attention: [
-        {
-          level: "needs_review",
-          reason: "package_user_added",
-          detail: "Not found in base image",
-        },
-      ],
     },
     {
       ...recordedPackage(),
@@ -44,13 +37,6 @@ const MOCK_VIEW = {
         source_repo: "baseos",
         aggregate: null,
       },
-      attention: [
-        {
-          level: "informational",
-          reason: "package_version_changed",
-          detail: null,
-        },
-      ],
     },
   ],
   config_files: [],
@@ -531,13 +517,6 @@ describe("RepoBar renders in packages section", () => {
             source_repo: "epel",
             aggregate: null,
           },
-          attention: [
-            {
-              level: "informational",
-              reason: "package_version_changed",
-              detail: null,
-            },
-          ],
         },
       ],
       repo_groups: [
@@ -867,13 +846,6 @@ describe("App-level packages rendering with unified components", () => {
             source_repo: "appstream",
             aggregate: null,
           },
-          attention: [
-            {
-              level: "needs_review",
-              reason: "package_user_added",
-              detail: "Not found in base image",
-            },
-          ],
         },
         {
           ...recordedPackage(),
@@ -888,13 +860,6 @@ describe("App-level packages rendering with unified components", () => {
             source_repo: "baseos",
             aggregate: null,
           },
-          attention: [
-            {
-              level: "routine",
-              reason: "package_baseline_match",
-              detail: null,
-            },
-          ],
         },
       ],
       repo_groups: [

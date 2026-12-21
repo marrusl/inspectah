@@ -87,9 +87,6 @@ describe("GlobalSearch auto-reveal", () => {
       data: {
         ...recordedPackage(),
         entry: { ...recordedPackage().entry, name: "glibc", arch: "x86_64", version: "2.34", release: "1.el9", state: "added", source_repo: "baseos" },
-        attention: [
-          { level: "routine", reason: "package_baseline_match", detail: null },
-        ],
         triage: {
           triage: { mode: "single_host" as const, baseline: null },
           primary_reason: "package_baseline_match" as const,
@@ -129,9 +126,6 @@ describe("GlobalSearch auto-reveal", () => {
       data: {
         ...recorded,
         entry: { ...recorded.entry, path: "/etc/yum.conf", kind: "rpm_owned_default", package: "yum" },
-        attention: [
-          { level: "routine", reason: "config_default", detail: null },
-        ],
         triage: {
           triage: { mode: "single_host" as const, baseline: null },
           primary_reason: "config_default" as const,

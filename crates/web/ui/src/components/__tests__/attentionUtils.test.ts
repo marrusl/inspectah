@@ -52,8 +52,7 @@ describe("reasonLabelColor: a config reason pill is coloured by its reason", () 
     expect(reasonLabelColor(reason, level)).toBe(color);
   });
 
-  it("falls back to the attention colour with no reason or a custom one", () => {
+  it("falls back to the attention colour with no reason", () => {
     expect(reasonLabelColor(undefined, "informational")).toBe("blue");
-    expect(reasonLabelColor({ custom: "x" }, "routine")).toBe("green");
   });
 });

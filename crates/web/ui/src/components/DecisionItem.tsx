@@ -15,7 +15,6 @@ import { advisoryOf } from "../api/disposition";
 import { isRowToggleKey } from "../hooks/useRowNavigation";
 import {
   extractTriageBucket,
-  formatReasonText,
   formatTriageBucket,
   formatTriageReason,
   reasonLabelColor,
@@ -208,7 +207,6 @@ export function DecisionItem({
   const topAttention = item.data.triage
     ? triageBucketToAttention(item.data.triage)
     : effectiveLevel;
-  const topReason = item.data.attention?.[0];
 
   // Use triage bucket for border when available, otherwise legacy level
   const triageBucketKey = triageTag
@@ -232,7 +230,7 @@ export function DecisionItem({
     };
   })();
 
-  // Badge text from triage primary_reason or legacy attention
+  // Badge text from triage primary_reason
   const badgeText = (() => {
     if (triageTag) {
       const reason = triageTag.primary_reason;
@@ -241,21 +239,6 @@ export function DecisionItem({
       }
       if (effectiveLevel === "routine") return null;
       return formatTriageReason(reason);
-    }
-    // Legacy path
-    if (effectiveLevel === "informational") {
-      if (
-        topReason?.reason === "package_user_added" &&
-        item.type === "package"
-      ) {
-        return (item.data as RefinedPackage).entry.source_repo || "Unknown";
-      }
-      return topReason
-        ? formatReasonText(topReason.reason, topReason.detail)
-        : null;
-    }
-    if (effectiveLevel === "needs_review" && topReason) {
-      return formatReasonText(topReason.reason, topReason.detail);
     }
     return null;
   })();
@@ -388,10 +371,7 @@ export function DecisionItem({
         {badgeText && !locked && (
           <div role="gridcell" className="inspectah-decision-row__badge">
             <Label
-              color={reasonLabelColor(
-                triageTag ? triageTag.primary_reason : topReason?.reason,
-                topAttention,
-              )}
+              color={reasonLabelColor(triageTag?.primary_reason, topAttention)}
             >
               {badgeText}
             </Label>

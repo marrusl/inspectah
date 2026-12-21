@@ -10,7 +10,6 @@ function makePkg(
   return {
     ...recordedPackage(),
     entry: { ...recordedPackage().entry, name: "test-pkg", version: "1.0", release: "1.el9", arch: "x86_64", state: "added", source_repo: "baseos", ...overrides },
-    attention: [],
     triage: {
       triage: { mode: "single_host" as const, baseline: null },
       primary_reason: "package_baseline_match" as const,

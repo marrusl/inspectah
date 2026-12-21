@@ -1,6 +1,5 @@
 import type {
   AttentionLevel,
-  AttentionReason,
   TriageTag,
   TriageReason,
 } from "../api/types";
@@ -37,7 +36,7 @@ const REASON_LABEL_COLORS: Record<string, "blue" | "purple" | "orange"> = {
  * reason.
  */
 export function reasonLabelColor(
-  reason: TriageReason | AttentionReason | null | undefined,
+  reason: TriageReason | null | undefined,
   level: AttentionLevel,
 ): "red" | "blue" | "green" | "purple" | "orange" {
   if (level === "needs_review" || typeof reason !== "string") {
@@ -46,53 +45,6 @@ export function reasonLabelColor(
   return Object.prototype.hasOwnProperty.call(REASON_LABEL_COLORS, reason)
     ? REASON_LABEL_COLORS[reason]
     : attentionLabelColor(level);
-}
-
-/** Format an AttentionReason for display, optionally incorporating detail. */
-export function formatReasonText(
-  reason: AttentionReason,
-  detail?: string | null,
-): string {
-  if (typeof reason === "object" && "custom" in reason) {
-    return reason.custom;
-  }
-  // Version changed: use detail to show direction when available
-  if (reason === "package_version_changed" && detail) {
-    const lower = detail.toLowerCase();
-    if (lower === "upgrade") return "Version Upgraded";
-    if (lower === "downgrade") return "Version Downgraded";
-  }
-  const map: Record<string, string> = {
-    package_baseline_match: "Baseline",
-    package_user_added: "User Added",
-    package_version_changed: "Version Changed",
-    package_local_install: "Local Install",
-    package_no_repo_source: "No Repo Source",
-    package_source_repo_unknown: "Source Repo Unknown",
-    package_dnf_unavailable: "dnf Unavailable",
-    config_default: "Package Default",
-    config_baseline_match: "Baseline Match",
-    config_modified: "Modified",
-    config_unowned: "Unowned",
-    config_orphaned: "Orphaned",
-    sensitive_path: "Sensitive Path",
-  };
-  return (
-    map[reason] ??
-    reason
-      .split("_")
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(" ")
-  );
-}
-
-/** Highest-priority attention level from a list of tags. */
-export function highestAttention(
-  tags: { level: AttentionLevel }[],
-): AttentionLevel {
-  if (tags.some((t) => t.level === "needs_review")) return "needs_review";
-  if (tags.some((t) => t.level === "informational")) return "informational";
-  return "routine";
 }
 
 /**

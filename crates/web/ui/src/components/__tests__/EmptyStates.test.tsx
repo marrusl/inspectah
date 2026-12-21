@@ -5,7 +5,8 @@ import { DecisionList } from "../DecisionList";
 import type { DecisionItemKind } from "../DecisionItem";
 import type {
   RefinedPackage,
-  AttentionTag,
+  AttentionLevel,
+  TriageReason,
   ViewResponse,
 } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
@@ -86,14 +87,21 @@ const MOCK_VIEW: ViewResponse = {
   batch_exclude_targets: {},
 };
 
-const ROUTINE_TAG: AttentionTag = {
+const ROUTINE_TAG: TriageSeed = {
   level: "routine",
   reason: "config_modified",
   detail: null,
 };
 
+/** A level and reason these tests turn into a row's triage. */
+interface TriageSeed {
+  level: AttentionLevel;
+  reason: TriageReason;
+  detail: string | null;
+}
+
 function attentionToTriage(
-  tags: AttentionTag[],
+  tags: TriageSeed[],
 ): import("../../api/types").TriageTag {
   const bucketMap: Record<string, string> = {
     needs_review: "investigate",
@@ -116,12 +124,11 @@ function attentionToTriage(
 
 function makePkg(
   overrides: Partial<RefinedPackage["entry"]> = {},
-  attention: AttentionTag[] = [],
+  attention: TriageSeed[] = [],
 ): RefinedPackage {
   return {
     ...recordedPackage(),
     entry: { ...recordedPackage().entry, name: "test-pkg", version: "1.0", release: "1.el9", arch: "x86_64", state: "added", source_repo: "baseos", ...overrides },
-    attention,
     triage: attentionToTriage(attention),
   };
 }
@@ -223,7 +230,7 @@ describe("Completion state", () => {
   });
 
   it("does not show completion message when unviewed NeedsReview items exist", async () => {
-    const NEEDS_REVIEW_TAG: AttentionTag = {
+    const NEEDS_REVIEW_TAG: TriageSeed = {
       level: "needs_review",
       reason: "package_user_added",
       detail: null,
@@ -257,7 +264,7 @@ describe("Completion state", () => {
   });
 
   it("shows completion message when all NeedsReview items have been viewed", async () => {
-    const NEEDS_REVIEW_TAG: AttentionTag = {
+    const NEEDS_REVIEW_TAG: TriageSeed = {
       level: "needs_review",
       reason: "package_user_added",
       detail: null,

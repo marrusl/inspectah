@@ -49,13 +49,6 @@ const mockView: ViewResponse = {
     {
       ...recordedPackage(),
       entry: { ...recordedPackage().entry, name: "httpd", version: "2.4.57", release: "11.el9", arch: "x86_64", state: "added", source_repo: "appstream" },
-      attention: [
-        {
-          level: "needs_review",
-          reason: "package_user_added",
-          detail: null,
-        },
-      ],
       triage: {
         triage: { mode: "single_host" as const, investigate: null },
         primary_reason: "package_user_added" as const,
@@ -67,13 +60,6 @@ const mockView: ViewResponse = {
     {
       ...recordedConfig(),
       entry: { ...recordedConfig().entry, path: "/etc/httpd/conf/httpd.conf", kind: "rpm_owned_modified", category: "other", content: "ServerRoot /etc/httpd", rpm_va_flags: "5", package: "httpd", diff_against_rpm: "--- a\n+++ b" },
-      attention: [
-        {
-          level: "needs_review",
-          reason: "config_modified",
-          detail: "Modified from RPM default",
-        },
-      ],
       triage: {
         triage: { mode: "single_host" as const, investigate: null },
         primary_reason: "config_modified" as const,

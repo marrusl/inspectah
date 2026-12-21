@@ -287,32 +287,6 @@ export interface PackageTarget {
 /** Rust: #[serde(rename_all = "snake_case")] */
 export type AttentionLevel = "needs_review" | "informational" | "routine";
 
-/**
- * Rust: #[serde(rename_all = "snake_case")]
- * The Custom variant serializes as { "custom": "detail string" }
- */
-export type AttentionReason =
-  | "package_baseline_match"
-  | "package_user_added"
-  | "package_version_changed"
-  | "package_local_install"
-  | "package_no_repo_source"
-  | "package_source_repo_unknown"
-  | "package_dnf_unavailable"
-  | "config_default"
-  | "config_baseline_match"
-  | "config_modified"
-  | "config_unowned"
-  | "config_orphaned"
-  | "sensitive_path"
-  | { custom: string };
-
-export interface AttentionTag {
-  level: AttentionLevel;
-  reason: AttentionReason;
-  detail: string | null;
-}
-
 // --- Triage types (inspectah-refine/src/types.rs) ---
 
 /** Rust: #[serde(rename_all = "snake_case")] */
@@ -397,8 +371,6 @@ export interface TriageTag {
 
 export interface RefinedPackage {
   entry: PackageEntry;
-  /** @deprecated Legacy attention tags; use triage instead. */
-  attention?: AttentionTag[];
   triage: TriageTag;
   /** `entry.disposition`'s level (Rust: `PackageRowDto`). */
   level: OverrideLevel;
@@ -408,8 +380,6 @@ export interface RefinedPackage {
 
 export interface RefinedConfig {
   entry: ConfigFileEntry;
-  /** @deprecated Legacy attention tags; use triage instead. */
-  attention?: AttentionTag[];
   triage: TriageTag;
   /**
    * Present when the export does not write the file this row offers

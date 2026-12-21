@@ -22,10 +22,10 @@ review could not tell them apart.
   8.8, 8.8. Compact and regular labels share these colours. Re-measure if a
   pill moves to the outline variant or a new colour joins the map.
 - Package, unit, tuned and container pills still colour by level.
-- The Attention pills in `ConfigDetail.tsx` still colour by level. They
-  read the deprecated `attention` field, which the server no longer sends
-  on a config row (`RefinedConfig` has only `triage`), so they do not
-  render. A test that injects `attention` proves nothing about production.
+- Package and config rows carry no `attention` field: the server sends
+  only `triage`, and the UI type, its readers and the detail-panel
+  Attention pills are gone. Build a test row's badge from `triage`, and
+  pass `triageTag` to `DecisionItem` as every production caller does.
 
 ## A sidebar badge shows a count only where the count is a decision
 

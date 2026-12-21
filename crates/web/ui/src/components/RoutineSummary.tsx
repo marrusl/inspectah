@@ -3,7 +3,6 @@ import { AngleRightIcon, AngleDownIcon } from "@patternfly/react-icons";
 import type { RefinementOp, VersionChangeEntry } from "../api/types";
 import { DecisionItem, itemId as getItemId } from "./DecisionItem";
 import type { DecisionItemKind } from "./DecisionItem";
-import { highestAttention } from "./attentionUtils";
 
 export interface RoutineSummaryProps {
   items: DecisionItemKind[];
@@ -95,16 +94,12 @@ export function RoutineSummary({
       {effectiveExpanded &&
         items.map((item, idx) => {
           const id = getItemId(item);
-          const level =
-            (item.data.attention ?? []).length > 0
-              ? highestAttention(item.data.attention!)
-              : "routine";
           const flatIdx = flatItemIds.indexOf(id);
           return (
             <DecisionItem
               key={id}
               item={item}
-              level={level}
+              level="routine"
               triageTag={item.data.triage}
               rowIndex={startRowIndex + idx}
               isViewed={viewedIds.has(id)}

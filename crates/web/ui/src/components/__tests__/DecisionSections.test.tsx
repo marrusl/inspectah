@@ -27,7 +27,8 @@ import { RepoGroupHeader } from "../RepoGroupHeader";
 import type {
   RefinedPackage,
   RefinedConfig,
-  AttentionTag,
+  AttentionLevel,
+  TriageReason,
   RefineStats,
   ViewResponse,
   RepoGroupInfo,
@@ -71,8 +72,15 @@ afterEach(() => {
 
 // --- Test data helpers ---
 
-/** Map legacy AttentionTag[] to a TriageTag for test backward compat. */
-function attentionToTriage(tags: AttentionTag[]): TriageTag {
+/** A level and reason these tests turn into a row's triage. */
+interface TriageSeed {
+  level: AttentionLevel;
+  reason: TriageReason;
+  detail: string | null;
+}
+
+/** Map a TriageSeed list to the row's TriageTag. */
+function attentionToTriage(tags: TriageSeed[]): TriageTag {
   const tag = tags[0];
   if (!tag) {
     return {
@@ -150,7 +158,7 @@ const MOCK_VIEW: ViewResponse = {
 /** The recorded package row, with the fields these tests read. */
 function makePkg(
   overrides: Partial<RefinedPackage["entry"]> = {},
-  attention: AttentionTag[] = [],
+  attention: TriageSeed[] = [],
 ): RefinedPackage {
   const row = recordedPackage();
   return {
@@ -163,7 +171,6 @@ function makePkg(
       source_repo: "appstream",
       ...overrides,
     },
-    attention,
     triage: attentionToTriage(attention),
   };
 }
@@ -171,7 +178,7 @@ function makePkg(
 /** The recorded config row, with the fields these tests read. */
 function makeConfig(
   overrides: Partial<RefinedConfig["entry"]> = {},
-  attention: AttentionTag[] = [],
+  attention: TriageSeed[] = [],
 ): RefinedConfig {
   const row = recordedConfig();
   return {
@@ -185,7 +192,6 @@ function makeConfig(
       package: "httpd",
       ...overrides,
     },
-    attention,
     triage: attentionToTriage(attention),
   };
 }
@@ -247,19 +253,19 @@ const defaultMainContentProps = {
   onSectionSearchClose: vi.fn(),
 };
 
-const NEEDS_REVIEW_TAG: AttentionTag = {
+const NEEDS_REVIEW_TAG: TriageSeed = {
   level: "needs_review",
   reason: "package_user_added",
   detail: "Not found in base image",
 };
 
-const INFO_TAG: AttentionTag = {
+const INFO_TAG: TriageSeed = {
   level: "informational",
   reason: "package_version_changed",
   detail: null,
 };
 
-const ROUTINE_TAG: AttentionTag = {
+const ROUTINE_TAG: TriageSeed = {
   level: "routine",
   reason: "config_modified",
   detail: null,
@@ -518,12 +524,14 @@ describe("DecisionItem", () => {
   });
 
   it("shows attention label for needs_review items", () => {
-    const item: DecisionItemKind = {
-      type: "package",
-      data: makePkg({}, [NEEDS_REVIEW_TAG]),
-    };
-    render(<DecisionItem item={item} {...defaultProps} />);
-    expect(screen.getByText("User Added")).toBeInTheDocument();
+    const pkg = makePkg({}, [
+      { level: "needs_review", reason: "package_local_install", detail: null },
+    ]);
+    const item: DecisionItemKind = { type: "package", data: pkg };
+    render(
+      <DecisionItem item={item} {...defaultProps} triageTag={pkg.triage} />,
+    );
+    expect(screen.getByText("Local Install")).toBeInTheDocument();
   });
 
   it("shows unviewed dot for unviewed needs_review items", () => {
@@ -653,12 +661,6 @@ describe("PackageDetail", () => {
     expect(screen.getByText("appstream")).toBeInTheDocument();
   });
 
-  it("shows attention reasons with labels", () => {
-    const pkg = makePkg({}, [NEEDS_REVIEW_TAG]);
-    render(<PackageDetail pkg={pkg} />);
-    expect(screen.getByText("User Added")).toBeInTheDocument();
-    expect(screen.getByText("Not found in base image")).toBeInTheDocument();
-  });
 });
 
 // ---- ConfigDetail tests ----

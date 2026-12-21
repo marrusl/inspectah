@@ -3,18 +3,16 @@ import { recordedConfig } from "../../test-utils/recordedRows";
 import { configSearchText } from "../configSearchText";
 import type { Disposition, RefinedConfig } from "../../api/types";
 
-/** The recorded config row with the given disposition, advisories and attention. */
+/** The recorded config row with the given disposition and advisories. */
 function row(
   disposition: Disposition,
   advisories: RefinedConfig["advisories"] = [],
-  attention: RefinedConfig["attention"] = [],
 ): RefinedConfig {
   const base = recordedConfig();
   return {
     ...base,
     entry: { ...base.entry, path: "/etc/app.conf", disposition },
     advisories,
-    attention,
   };
 }
 
@@ -28,13 +26,6 @@ describe("configSearchText", () => {
     expect(text).toContain(r.entry.kind.toLowerCase());
     expect(text).toContain(r.entry.category.toLowerCase());
     expect(text).toBe(text.toLowerCase());
-  });
-
-  it("holds the attention reasons", () => {
-    const text = configSearchText(
-      row(DECIDED, [], [{ level: "routine", reason: "config_default", detail: "Shipped Default" }]),
-    );
-    expect(text).toContain("shipped default");
   });
 
   it("holds an informational row's advisory label and rationale", () => {

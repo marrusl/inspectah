@@ -31,29 +31,21 @@ import { DecisionItem, itemId as getItemId } from "./DecisionItem";
 import type { DecisionItemKind } from "./DecisionItem";
 import { inventoryRefusalText } from "./repoControl";
 import type { ShadowOwner } from "./shadowOwner";
-import { highestAttention, triageBucketToAttention } from "./attentionUtils";
+import { triageBucketToAttention } from "./attentionUtils";
 
-/** Get the primary reason string from an item, preferring triage over legacy attention. */
+/** Get the primary reason string from an item's triage. */
 function itemPrimaryReason(item: DecisionItemKind): string {
   if (item.data.triage) {
     const r = item.data.triage.primary_reason;
     return typeof r === "string" ? r : "";
   }
-  if (item.data.attention && item.data.attention.length > 0) {
-    const r = item.data.attention[0].reason;
-    return typeof r === "string" ? r : "";
-  }
   return "";
 }
 
-/** Get effective attention level from an item, preferring triage over legacy attention. */
+/** Get effective attention level from an item's triage. */
 function itemAttentionLevel(item: DecisionItemKind): AttentionLevel {
   if (item.data.triage) {
     return triageBucketToAttention(item.data.triage);
-  }
-  // Legacy fallback
-  if (item.data.attention && item.data.attention.length > 0) {
-    return highestAttention(item.data.attention);
   }
   return "routine";
 }

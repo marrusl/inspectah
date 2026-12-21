@@ -8,12 +8,7 @@ import {
   Label,
   Button,
 } from "@patternfly/react-core";
-import type {
-  RefinedPackage,
-  AttentionTag,
-  VersionChangeEntry,
-} from "../api/types";
-import { attentionLabelColor, formatReasonText } from "./attentionUtils";
+import type { RefinedPackage, VersionChangeEntry } from "../api/types";
 import { DependencyModal } from "./DependencyModal";
 
 export interface PackageDetailProps {
@@ -91,31 +86,6 @@ export function PackageDetail({
             {pkg.entry.source_repo || "Unknown"}
           </DescriptionListDescription>
         </DescriptionListGroup>
-        {(pkg.attention ?? []).length > 0 && (
-          <DescriptionListGroup>
-            <DescriptionListTerm>Attention</DescriptionListTerm>
-            <DescriptionListDescription>
-              {(pkg.attention ?? []).map((tag: AttentionTag, i: number) => (
-                <span
-                  key={i}
-                  style={{ marginRight: "var(--pf-t--global--spacer--sm)" }}
-                >
-                  <Label color={attentionLabelColor(tag.level)}>
-                    {formatReasonText(tag.reason, tag.detail)}
-                  </Label>
-                  {tag.detail && (
-                    <Content
-                      component="small"
-                      style={{ marginLeft: "var(--pf-t--global--spacer--xs)" }}
-                    >
-                      {tag.detail}
-                    </Content>
-                  )}
-                </span>
-              ))}
-            </DescriptionListDescription>
-          </DescriptionListGroup>
-        )}
         {pkg.entry.aggregate && (
           <DescriptionListGroup>
             <DescriptionListTerm>Aggregate</DescriptionListTerm>

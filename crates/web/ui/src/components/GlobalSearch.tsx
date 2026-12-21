@@ -137,10 +137,7 @@ function itemName(item: DecisionItemKind): string {
 function itemSearchText(item: DecisionItemKind): string {
   if (item.type === "package") {
     const e = item.data.entry;
-    const reasons = (item.data.attention ?? [])
-      .map((a) => a.detail ?? "")
-      .join(" ");
-    return `${e.name} ${e.arch} ${e.version} ${e.source_repo} ${reasons}`.toLowerCase();
+    return `${e.name} ${e.arch} ${e.version} ${e.source_repo}`.toLowerCase();
   }
   return configSearchText(item.data);
 }

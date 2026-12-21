@@ -5,10 +5,8 @@ import {
   DescriptionListGroup,
   DescriptionListTerm,
   DescriptionListDescription,
-  Label,
 } from "@patternfly/react-core";
-import type { RefinedConfig, AttentionTag } from "../api/types";
-import { attentionLabelColor, formatReasonText } from "./attentionUtils";
+import type { RefinedConfig } from "../api/types";
 import { HostOwnership } from "./HostOwnership";
 
 export interface ConfigDetailProps {
@@ -65,31 +63,6 @@ export function ConfigDetail({ config }: ConfigDetailProps) {
             />
           </DescriptionListDescription>
         </DescriptionListGroup>
-        {(config.attention ?? []).length > 0 && (
-          <DescriptionListGroup>
-            <DescriptionListTerm>Attention</DescriptionListTerm>
-            <DescriptionListDescription>
-              {(config.attention ?? []).map((tag: AttentionTag, i: number) => (
-                <span
-                  key={i}
-                  style={{ marginRight: "var(--pf-t--global--spacer--sm)" }}
-                >
-                  <Label color={attentionLabelColor(tag.level)}>
-                    {formatReasonText(tag.reason, tag.detail)}
-                  </Label>
-                  {tag.detail && (
-                    <Content
-                      component="small"
-                      style={{ marginLeft: "var(--pf-t--global--spacer--xs)" }}
-                    >
-                      {tag.detail}
-                    </Content>
-                  )}
-                </span>
-              ))}
-            </DescriptionListDescription>
-          </DescriptionListGroup>
-        )}
         {config.entry.content && (
           <DescriptionListGroup>
             <DescriptionListTerm>Content Preview</DescriptionListTerm>
