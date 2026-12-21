@@ -1657,6 +1657,9 @@ fn packages_section_lines(
         advice.push(demotion_fixme(pkg, loss));
     }
     advice.extend(repoless.advice);
+    // Where the repo-less block's closing blank line ends, so the Manual
+    // Follow-up block below reuses it when nothing is written in between.
+    let mut repoless_blank_end = None;
     if !advice.is_empty() {
         lines.push(String::new());
         lines.push("# === Repo-less RPM packages ===".into());
@@ -1665,6 +1668,7 @@ fn packages_section_lines(
         // lines below write their own.
         if refused_groups.is_empty() && refused_packages.is_empty() {
             lines.push(String::new());
+            repoless_blank_end = Some(lines.len());
         }
     }
 
@@ -1706,7 +1710,9 @@ fn packages_section_lines(
         .filter_map(manual_follow_up_line)
         .collect();
     if !todo_lines.is_empty() {
-        lines.push(String::new());
+        if repoless_blank_end != Some(lines.len()) {
+            lines.push(String::new());
+        }
         lines.extend(section("Manual Follow-up Required", todo_lines));
     }
 
@@ -4212,6 +4218,35 @@ mod tests {
             lines.get(last + 1),
             Some(&""),
             "a blank line follows the repo-less block:\n{output}"
+        );
+    }
+
+    /// With nothing written between the repo-less block and the Manual
+    /// Follow-up block, one blank line separates them, not two.
+    #[test]
+    fn one_blank_line_separates_the_repoless_block_from_manual_follow_up() {
+        let mut snap = snapshot_with_packages(&["vendor-release"]);
+        for pkg in snap
+            .rpm
+            .as_mut()
+            .expect("fixture has an rpm section")
+            .packages_added
+            .iter_mut()
+        {
+            pkg.source_repo = "@commandline".into();
+            pkg.repoless_annotation = "No repo source: manual resolution needed".into();
+        }
+        let output = render_containerfile(&snap, None, None);
+
+        let lines: Vec<&str> = output.lines().collect();
+        let last = lines
+            .iter()
+            .position(|l| *l == "# RUN dnf install vendor-release")
+            .unwrap_or_else(|| panic!("the MANUAL block ends with its install line:\n{output}"));
+        assert_eq!(
+            lines.get(last + 1..last + 3),
+            Some(&["", "# === Manual Follow-up Required ==="][..]),
+            "one blank line, then the follow-up header:\n{output}"
         );
     }
 
