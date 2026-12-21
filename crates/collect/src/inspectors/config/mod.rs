@@ -26,7 +26,8 @@ use std::collections::HashSet;
 use std::path::Path;
 use walk::{
     DirectoryLink, dhcp_connection_paths, is_dev_artifact, is_excluded_unowned,
-    is_excluded_unowned_path, user_unit_enablement_link, walk_etc_recursive, walk_etc_with_reasons,
+    is_excluded_unowned_path, is_unit_dependency_link, user_unit_enablement_link,
+    walk_etc_recursive, walk_etc_with_reasons,
 };
 
 /// The directory the config inspector walks.
@@ -1306,10 +1307,15 @@ fn detect_orphaned_configs(
             let Ok(located) = admit::locate(exec, &abs_path) else {
                 continue;
             };
-            // Ownership by the walked spelling only, as the walk above.
+            // Ownership by the walked spelling only, as the walk above. A
+            // unit dependency link is unit state, never an orphan: taken
+            // here it would carry the unit file's bytes at the link's
+            // path, and a held user unit link would lose its placeholder.
             if rpm_state.is_rpm_owned(Path::new(&located.path))
                 || rpm_va_paths.contains(&located.path)
-                || located.spellings().any(|p| dhcp_paths.contains(p))
+                || located
+                    .spellings()
+                    .any(|p| dhcp_paths.contains(p) || is_unit_dependency_link(p))
             {
                 continue;
             }
@@ -2881,6 +2887,69 @@ mod tests {
                 "{path} must leave no entry"
             );
         }
+    }
+
+    /// Orphan detection leaves dependency directory links alone. A removed
+    /// package named like a unit used to take the held user link, and a
+    /// system link too, as an `Orphaned` entry carrying the unit file's
+    /// bytes at the link's path; the user link must stay a placeholder and
+    /// the system link, unit state the units inspector records, no entry.
+    #[test]
+    fn orphan_detection_skips_unit_dependency_links() {
+        const USER: &str = "/etc/systemd/user";
+        const SYSTEM: &str = "/etc/systemd/system";
+        const UNIT: &str = "[Install]\nWantedBy=default.target\n";
+        let user_link = format!("{USER}/default.target.wants/sync.service");
+        let system_link = format!("{SYSTEM}/multi-user.target.wants/sync.service");
+        let exec = MockExecutor::new()
+            .with_dir("/etc", vec!["systemd"])
+            .with_dir("/etc/systemd", vec!["user", "system"])
+            .with_dir(USER, vec!["sync.service", "default.target.wants"])
+            .with_file(&format!("{USER}/sync.service"), UNIT)
+            .with_dir(
+                &format!("{USER}/default.target.wants"),
+                vec!["sync.service"],
+            )
+            .with_link(&user_link, "../sync.service")
+            .with_dir(SYSTEM, vec!["sync.service", "multi-user.target.wants"])
+            .with_file(&format!("{SYSTEM}/sync.service"), UNIT)
+            .with_dir(
+                &format!("{SYSTEM}/multi-user.target.wants"),
+                vec!["sync.service"],
+            )
+            .with_link(&system_link, "../sync.service")
+            .with_command(
+                "dnf history list --reverse",
+                ExecResult {
+                    // The package name first, as `parse_removed_packages` reads it.
+                    stdout: "sync  Removed\n".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            );
+        let section = inspect_user_units(&exec);
+
+        assert_eq!(
+            user_unit_placeholders(&section),
+            [(user_link.clone(), "sync.service".to_owned())]
+        );
+        let user_entry = section
+            .files
+            .iter()
+            .find(|f| f.path == user_link)
+            .expect("the user link's placeholder");
+        assert!(user_entry.content.is_empty(), "{user_entry:?}");
+        assert!(
+            !section.files.iter().any(|f| f.path == system_link),
+            "the system link must leave no entry"
+        );
+        assert!(
+            !section
+                .files
+                .iter()
+                .any(|f| f.kind == ConfigFileKind::Orphaned && f.path.contains(".wants/")),
+            "no dependency link is an orphan"
+        );
     }
 
     // ---- Cross-tree symlink advisory tests ----

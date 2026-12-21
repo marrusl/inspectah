@@ -160,17 +160,7 @@ pub(crate) const UNOWNED_EXCLUDE_GLOBS: &[&str] = &[
     // `/etc/authselect/dconf-db` (RHEL 10.2, 2026-12-19).
     "/etc/dconf/db/distro.d/*",
     "/etc/dconf/db/distro.d/locks/*",
-    "/etc/systemd/system/*.wants/*",
-    "/etc/systemd/system/*.requires/*",
-    // An `.upholds` link is a unit-state finding, never configuration: the
-    // walk would follow it and stage the linked unit's content at the
-    // link's path (§ 7.7 of the units spec).
-    "/etc/systemd/system/*.upholds/*",
-    // Every link here stays out except one whose chain ends at an
-    // administrator's user unit, which `user_unit_enablement_link` admits
-    // before this list is consulted.
-    "/etc/systemd/user/*.wants/*",
-    "/etc/systemd/user/*.requires/*",
+    // The unit dependency directories are `UNIT_DEPENDENCY_LINK_GLOBS`.
     // NOTE: Drop-in overrides (*.service.d/*.conf, *.timer.d/*.conf,
     // *.socket.d/*.conf) are intentionally NOT excluded — they are
     // user-created config that is migration-relevant.
@@ -181,6 +171,32 @@ pub(crate) const UNOWNED_EXCLUDE_GLOBS: &[&str] = &[
     "/etc/NetworkManager/system-connections/*.nmconnection.bak",
     "/etc/pm/sleep.d/*",
 ];
+
+/// The unit dependency directories, whose links are unit state and never
+/// configuration: the walk would follow one and stage the linked unit's
+/// content at the link's path. Part of [`is_excluded_unowned_path`], and
+/// the one exclusion the orphan pass applies too
+/// ([`is_unit_dependency_link`]).
+const UNIT_DEPENDENCY_LINK_GLOBS: &[&str] = &[
+    "/etc/systemd/system/*.wants/*",
+    "/etc/systemd/system/*.requires/*",
+    // An `.upholds` link is a unit-state finding (§ 7.7 of the units
+    // spec).
+    "/etc/systemd/system/*.upholds/*",
+    // Every link here stays out except one whose chain ends at an
+    // administrator's user unit, which `user_unit_enablement_link` admits
+    // before this list is consulted.
+    "/etc/systemd/user/*.wants/*",
+    "/etc/systemd/user/*.requires/*",
+];
+
+/// Whether `path` is in a unit dependency directory
+/// ([`UNIT_DEPENDENCY_LINK_GLOBS`]).
+pub(super) fn is_unit_dependency_link(path: &str) -> bool {
+    UNIT_DEPENDENCY_LINK_GLOBS
+        .iter()
+        .any(|pattern| match_unowned_glob(pattern, path))
+}
 
 /// Subtree prefixes for system-generated noise.
 /// These are package-manager internals, desktop/session infrastructure, and
@@ -235,13 +251,14 @@ fn is_rpm_backup_copy(path: &str) -> bool {
 }
 
 /// The part of [`is_excluded_unowned`] decided by the path alone that
-/// also decides what a link may be read through: the exact, glob and
-/// subtree exclusion lists.
+/// also decides what a link may be read through: the exact, glob, unit
+/// dependency and subtree exclusion lists.
 pub(super) fn is_excluded_unowned_path(path: &str) -> bool {
     UNOWNED_EXCLUDE_EXACT.contains(&path)
         || UNOWNED_EXCLUDE_GLOBS
             .iter()
             .any(|pattern| match_unowned_glob(pattern, path))
+        || is_unit_dependency_link(path)
         // Subtree prefix exclusion (system-generated noise)
         || UNOWNED_EXCLUDE_PREFIX
             .iter()
@@ -313,7 +330,7 @@ fn is_systemd_unit_symlink(exec: &dyn Executor, path: &str) -> bool {
 /// makes on every link, and opens nothing. A dangling or looping link, a
 /// link into `/usr/lib/systemd/user` or anywhere else, and a regular file
 /// at the path are `None`, and stay excluded by
-/// [`UNOWNED_EXCLUDE_GLOBS`]. Whether the target is the candidate the
+/// [`UNIT_DEPENDENCY_LINK_GLOBS`]. Whether the target is the candidate the
 /// unit loads from, and an administrator's config entry, is the caller's
 /// question: only the collector knows the section's rows.
 pub(super) fn user_unit_enablement_link(

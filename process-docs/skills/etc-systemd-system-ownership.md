@@ -1,6 +1,6 @@
 ---
 name: etc-systemd-system-ownership
-description: Who owns each thing under /etc/systemd/system. A mask is a state, a link is a state or a link finding, a storage unit's file and a local unit's file are config entries, a full shadow and a unit's drop-ins are drop-in rows, the default target is its own record; the config walk excludes the three dependency directories; a timer's state, file and schedule each have one control; an unmanaged file there is withheld. Under /etc/systemd/user, only an enablement link to a carried admin user unit is recorded.
+description: Who owns each thing under /etc/systemd/system. A mask is a state, a link is a state or a link finding, a storage unit's file and a local unit's file are config entries, a full shadow and a unit's drop-ins are drop-in rows, the default target is its own record; the config walk and the orphan pass exclude the three dependency directories; a timer's state, file and schedule each have one control; an unmanaged file there is withheld. Under /etc/systemd/user, only an enablement link to a carried admin user unit is recorded.
 ---
 
 # Who owns what under `/etc/systemd/system`
@@ -97,13 +97,17 @@ The units inspector decides by the form of what is at
 `*.wants/`, `*.requires/` and `*.upholds/` hold links, and a link is unit
 state, never configuration. The units inspector reads them for the install
 state and the link findings ([unit-install-state](unit-install-state.md)).
-**The config walk excludes all three** (`UNOWNED_EXCLUDE_GLOBS` in
-`crates/collect/src/inspectors/config/walk.rs`). The walk follows links, so
-without the exclusion it records the linked unit's content at the link's
-path, and the export stages a plain file where the link was. Every
-dependency directory systemd reads links from belongs in the list, for that
-reason: `*.upholds/*` is as much a link directory as `*.wants/*`, and a new
-one systemd adds goes there too.
+**The config walk excludes all three** (`UNIT_DEPENDENCY_LINK_GLOBS` in
+`crates/collect/src/inspectors/config/walk.rs`, part of
+`is_excluded_unowned_path`). The walk follows links, so without the
+exclusion it records the linked unit's content at the link's path, and the
+export stages a plain file where the link was. Every dependency directory
+systemd reads links from belongs in the list, for that reason:
+`*.upholds/*` is as much a link directory as `*.wants/*`, and a new one
+systemd adds goes there too. **The orphan pass applies the same list**
+(`is_unit_dependency_link`), and none of the other exclusions: it takes any
+`/etc` file whose basename holds a removed package's name, so without it a
+link named after the package became an `Orphaned` copy of the unit file.
 
 ## What stays with the scheduled inspector
 
