@@ -74,10 +74,13 @@ state does too: `useRpmUpload` keys its maps and uploaded set by
 same way, and a `PackageListPackage` carries `identity` so each row looks
 up its own state and hands `{ name, arch }` to its upload, remove and
 include controls. A row's include sends `SetInclude` with that pair and
-holds its pending guard under `packagePendingKey` (the same JSON pair; a
-fleet row, which has no identity, keeps `name.arch`), and a Not carried
-row's guard is `notCarriedPendingKey`, the same pair, so one package's
-request disables both its rows and never a look-alike's. Excluded rows
+holds its pending guard under `packagePendingKey` (the same JSON pair),
+and a Not carried row's guard is `notCarriedPendingKey`, the same pair, so
+one package's request disables both its rows and never a look-alike's.
+Fleet rows carry the pair too: `fleetPackages` sets `identity` from the
+row's `item_id`, AggregateApp finds the item a toggle names by that pair
+and reports its pending packages by `rpmUploadKey`, so a fleet row's
+React key, guard and `SetInclude` are its own. Excluded rows
 are keyed by the pair, and the upload dialog returns focus to the button
 that opened it, not one found by its label. An upload response credits a row only by `matched_name` and
 `matched_arch`; one without them credits none, and the next view says
@@ -86,6 +89,16 @@ which package is uploaded. Removal is `DELETE
 the server cannot split a joined id back into the package the row
 meant. The joined string stays fine for display, labels and test ids,
 and for matching scan-written lists such as `leaf_packages`.
+
+**The aggregate merge still keys packages by the joined string.**
+`PackageEntry::identity_key` is `name.arch`, and `merge_items` groups by
+it, so two look-alikes from the hosts merge into one row, the other
+counted as a differing payload. The fleet pass (`ItemKey`), the advisory
+tally and the leaf facts key by the same string. A merged aggregate
+therefore never holds two look-alike rows; the UI's pair handling covers
+an aggregate whose metadata was crafted to hold them. Moving the merge to
+the pair means changing that key everywhere it is read, not only in
+`merge_items`.
 
 ## Evidence
 
