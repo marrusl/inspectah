@@ -1754,8 +1754,8 @@ fn packages_section_lines(
     // members are noted whatever its state, but only when the export
     // names at least one of them: a heading with nothing under it explains
     // nothing. Read from the finished set, the injected installs in it,
-    // and emitted just before the group and package section, whose
-    // individual packages they explain.
+    // and emitted just before the section that holds the install `RUN`
+    // whose packages they explain.
     let named_names: std::collections::HashSet<&str> = rpm
         .packages_added
         .iter()
@@ -1788,7 +1788,25 @@ fn packages_section_lines(
         }
     }
 
-    for (header, body) in repo_section.into_iter().chain(local_section) {
+    // The comments head the section whose `RUN` holds every install: the
+    // group and plain section, or with neither, the last earlier one. With
+    // no install `RUN` they stand where the group and plain section would.
+    let mut provenance = (!provenance_lines.is_empty()).then(|| {
+        provenance_lines.push(String::new());
+        provenance_lines
+    });
+    let run_in_local = main_section.is_none() && local_section.is_some();
+    let run_in_repo = main_section.is_none() && local_section.is_none();
+    if let Some((header, body)) = repo_section {
+        if run_in_repo {
+            lines.extend(provenance.take().into_iter().flatten());
+        }
+        lines.extend(section(&header, body));
+    }
+    if let Some((header, body)) = local_section {
+        if run_in_local {
+            lines.extend(provenance.take().into_iter().flatten());
+        }
         lines.extend(section(&header, body));
     }
 
@@ -1828,10 +1846,7 @@ fn packages_section_lines(
         lines.extend(refused_packages);
     }
 
-    if !provenance_lines.is_empty() {
-        lines.extend(provenance_lines);
-        lines.push(String::new());
-    }
+    lines.extend(provenance.into_iter().flatten());
 
     if let Some((header, body)) = main_section {
         lines.extend(section(&header, body));
@@ -8008,6 +8023,60 @@ mod tests {
                 case.what
             );
         }
+    }
+
+    /// With the group excluded and no plain or group transaction, the
+    /// install `RUN` closes the disabled-repo section, so a group's only
+    /// named optional member, from a host-disabled repo, installs there.
+    /// Its `# Optional members from` heading comes before that section,
+    /// not after the install it explains.
+    #[test]
+    fn optional_heading_precedes_a_disabled_repo_member_with_no_main_section() {
+        let mut snap = snapshot_with_packages_and_groups(
+            &["openh264"],
+            vec![InstalledGroup {
+                name: "Multimedia".into(),
+                members: vec!["gstreamer1".into()],
+                optional_installed: vec!["openh264".into()],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
+            }],
+        );
+        make_disabled_repo_package(&mut snap, "openh264", DISABLED_REPO_ID);
+        snap.rpm.as_mut().expect("rpm").repo_files.push(repo_file(
+            DISABLED_REPO_PATH,
+            DISABLED_REPO_CONTENT,
+            true,
+        ));
+        let mut ctx = RenderContext::default();
+        ctx.group_states
+            .insert("Multimedia".into(), GroupRenderState::Excluded);
+
+        let output = render_containerfile(&snap, None, Some(&ctx));
+        let lines: Vec<&str> = output.lines().collect();
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.starts_with("# === Package Groups") || l.starts_with("# === Packages (")),
+            "no group or plain section:\n{output}"
+        );
+        let install = lines
+            .iter()
+            .position(|l| *l == "    openh264 \\")
+            .unwrap_or_else(|| panic!("the member is installed:\n{output}"));
+        let section = lines
+            .iter()
+            .position(|l| l.starts_with("# === Packages from repos disabled"))
+            .unwrap_or_else(|| panic!("the disabled-repo section is written:\n{output}"));
+        let heading = lines
+            .iter()
+            .position(|l| *l == "# Optional members from \"Multimedia\"")
+            .unwrap_or_else(|| panic!("the heading is printed:\n{output}"));
+        assert!(
+            heading < section && section < install,
+            "heading, then the section holding the install:\n{output}"
+        );
     }
 
     #[test]
