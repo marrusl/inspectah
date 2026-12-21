@@ -430,10 +430,10 @@ fn an_unreadable_carriable_member_is_withheld() {
     assert_snapshot_validates(section);
 }
 
-/// Collect cases 4 and 5: the unowned walk reaches a removed package's
-/// Insights facts first, and the orphan pass does not admit it again; a
-/// keytab the silent `/etc/alternatives/*` glob keeps from the walk is
-/// withheld by the orphan branch, unopened.
+/// Collect case 4: the unowned walk reaches a removed package's Insights
+/// facts first, and the orphan pass does not admit it again. A keytab the
+/// silent `/etc/alternatives/*` glob keeps from the walk is kept from the
+/// orphan pass too, which applies the walk's exclusions: no row, unopened.
 #[test]
 fn the_walk_and_orphan_branches_withhold_members_once() {
     let exec = MockExecutor::new()
@@ -475,18 +475,17 @@ fn the_walk_and_orphan_branches_withhold_members_once() {
         .collect();
     assert_eq!(
         rows,
-        vec![
-            (
-                "/etc/alternatives/example.keytab",
-                &ConfigFileKind::Orphaned,
-                Some("example")
-            ),
-            (
-                "/etc/rhsm/facts/insights-client.facts",
-                &ConfigFileKind::Unowned,
-                None
-            ),
-        ]
+        vec![(
+            "/etc/rhsm/facts/insights-client.facts",
+            &ConfigFileKind::Unowned,
+            None
+        )]
+    );
+    assert!(
+        !section
+            .files
+            .iter()
+            .any(|f| f.path == "/etc/alternatives/example.keytab")
     );
     assert!(!exec.was_read("/etc/alternatives/example.keytab"));
     assert!(!exec.was_read("/etc/rhsm/facts/insights-client.facts"));

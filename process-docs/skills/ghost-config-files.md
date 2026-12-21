@@ -198,7 +198,17 @@ walk, orphans, authselect's edited files) runs both:
   account databases, another section's file, a generated file). Every
   branch then applies its own exclusions (`is_excluded_unowned`, dev
   artifacts, DHCP, the SELinux store) to both spellings through
-  `Located::spellings`. Package ownership and `rpm -Va` rows are not
+  `Located::spellings`. **The unowned walk and the orphan pass share one
+  predicate**, `is_refused_unowned` in `config/mod.rs`: the silent lists,
+  unit links and masks, dev artifacts, DHCP connections and authselect's
+  PAM links. The walk records every unowned path it does not refuse, so
+  the orphan pass only ever sees refused paths, and when it applied none
+  of the exclusions a removed package's name brought them back as
+  `Orphaned` entries with their content. Its one exception is rpm's
+  backup copies (`.rpmsave`, `.rpmnew`, `.rpmorig`), which the walk
+  refuses beside the predicate: a `.rpmsave` is the edited config rpm
+  kept when it removed the package. Add a walk exclusion to the
+  predicate, never beside it, unless it is one only the walk may apply. Package ownership and `rpm -Va` rows are not
   exclusions: the walk and the orphan scan check them on the walked
   spelling only (next bullet). With `/etc/app/state -> /etc`,
   `/etc/app/state/chrony.keys` read `/etc/chrony.keys` as `Config` before

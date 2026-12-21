@@ -104,10 +104,11 @@ exclusion it records the linked unit's content at the link's path, and the
 export stages a plain file where the link was. Every dependency directory
 systemd reads links from belongs in the list, for that reason:
 `*.upholds/*` is as much a link directory as `*.wants/*`, and a new one
-systemd adds goes there too. **The orphan pass applies the same list**
-(`is_unit_dependency_link`), and none of the other exclusions: it takes any
-`/etc` file whose basename holds a removed package's name, so without it a
-link named after the package became an `Orphaned` copy of the unit file.
+systemd adds goes there too. **The orphan pass applies the same list**,
+through the walk's own exclusion predicate (`is_refused_unowned`, see
+[ghost-config-files](ghost-config-files.md)): it takes any `/etc` file
+whose basename holds a removed package's name, so without it a link named
+after the package became an `Orphaned` copy of the unit file.
 
 ## What stays with the scheduled inspector
 

@@ -174,9 +174,7 @@ pub(crate) const UNOWNED_EXCLUDE_GLOBS: &[&str] = &[
 
 /// The unit dependency directories, whose links are unit state and never
 /// configuration: the walk would follow one and stage the linked unit's
-/// content at the link's path. Part of [`is_excluded_unowned_path`], and
-/// the one exclusion the orphan pass applies too
-/// ([`is_unit_dependency_link`]).
+/// content at the link's path. Part of [`is_excluded_unowned_path`].
 const UNIT_DEPENDENCY_LINK_GLOBS: &[&str] = &[
     "/etc/systemd/system/*.wants/*",
     "/etc/systemd/system/*.requires/*",
@@ -189,14 +187,6 @@ const UNIT_DEPENDENCY_LINK_GLOBS: &[&str] = &[
     "/etc/systemd/user/*.wants/*",
     "/etc/systemd/user/*.requires/*",
 ];
-
-/// Whether `path` is in a unit dependency directory
-/// ([`UNIT_DEPENDENCY_LINK_GLOBS`]).
-pub(super) fn is_unit_dependency_link(path: &str) -> bool {
-    UNIT_DEPENDENCY_LINK_GLOBS
-        .iter()
-        .any(|pattern| match_unowned_glob(pattern, path))
-}
 
 /// Subtree prefixes for system-generated noise.
 /// These are package-manager internals, desktop/session infrastructure, and
@@ -234,17 +224,23 @@ pub(crate) const UNOWNED_EXCLUDE_SUFFIX: &[&str] = &[".rpmsave", ".rpmnew", ".rp
 /// backup copies, and the systemd unit symlink test, which needs `exec`
 /// to read link metadata.
 pub fn is_excluded_unowned(exec: &dyn Executor, path: &str) -> bool {
+    is_never_carried_unowned(exec, path) || is_rpm_backup_copy(path)
+}
+
+/// The exclusions of [`is_excluded_unowned`] that hold for every unowned
+/// path, a file a removed package left behind included: all of them but
+/// rpm's backup copies ([`is_rpm_backup_copy`]), which the orphan pass
+/// exists to find.
+pub(super) fn is_never_carried_unowned(exec: &dyn Executor, path: &str) -> bool {
     // Systemd unit links and masks directly under /etc/systemd/system/:
     // state the units inspector records.
-    is_excluded_unowned_path(path)
-        || is_rpm_backup_copy(path)
-        || is_systemd_unit_symlink(exec, path)
+    is_excluded_unowned_path(path) || is_systemd_unit_symlink(exec, path)
 }
 
 /// Whether `path` is a copy rpm left beside a config file
 /// ([`UNOWNED_EXCLUDE_SUFFIX`]): never a row of its own, but readable
 /// through a live link that names it.
-fn is_rpm_backup_copy(path: &str) -> bool {
+pub(super) fn is_rpm_backup_copy(path: &str) -> bool {
     UNOWNED_EXCLUDE_SUFFIX
         .iter()
         .any(|suffix| path.ends_with(suffix))
@@ -258,7 +254,9 @@ pub(super) fn is_excluded_unowned_path(path: &str) -> bool {
         || UNOWNED_EXCLUDE_GLOBS
             .iter()
             .any(|pattern| match_unowned_glob(pattern, path))
-        || is_unit_dependency_link(path)
+        || UNIT_DEPENDENCY_LINK_GLOBS
+            .iter()
+            .any(|pattern| match_unowned_glob(pattern, path))
         // Subtree prefix exclusion (system-generated noise)
         || UNOWNED_EXCLUDE_PREFIX
             .iter()

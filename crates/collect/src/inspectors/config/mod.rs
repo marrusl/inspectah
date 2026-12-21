@@ -26,8 +26,8 @@ use std::collections::HashSet;
 use std::path::Path;
 use walk::{
     DirectoryLink, dhcp_connection_paths, is_dev_artifact, is_excluded_unowned,
-    is_excluded_unowned_path, is_unit_dependency_link, user_unit_enablement_link,
-    walk_etc_recursive, walk_etc_with_reasons,
+    is_excluded_unowned_path, is_never_carried_unowned, is_rpm_backup_copy,
+    user_unit_enablement_link, walk_etc_recursive, walk_etc_with_reasons,
 };
 
 /// The directory the config inspector walks.
@@ -278,18 +278,11 @@ impl Inspector for ConfigInspector {
                     if admit::readable(exec, &abs_path) == Err(admit::Unreadable::Special) {
                         continue;
                     }
-                    // Skip excluded unowned files, dev artifacts and
-                    // DHCP connections.
-                    if located.spellings().any(|p| {
-                        is_excluded_unowned(exec, p) || is_dev_artifact(p) || dhcp_paths.contains(p)
-                    }) {
-                        continue;
-                    }
-                    // A PAM link `authselect select` writes again, such as
-                    // RHEL 10's unowned `pam.d/switchable-auth`: copying
-                    // it as a file would carry its target's content and
-                    // replace the image's link.
-                    if is_authselect_generated_pam_link(exec, &abs_path) {
+                    // Skip excluded unowned files, and rpm's backup
+                    // copies, which only the orphan pass may take.
+                    if is_refused_unowned(exec, &located, &dhcp_paths)
+                        || located.spellings().any(is_rpm_backup_copy)
+                    {
                         continue;
                     }
 
@@ -1263,10 +1256,32 @@ fn detect_crypto_policy(exec: &dyn Executor, warnings: &mut Vec<Warning>) {
     }
 }
 
+/// Whether the unowned walk refuses the file at `located` whatever put it
+/// there, so the orphan pass refuses it too: the exclusion lists, unit
+/// links and masks ([`is_never_carried_unowned`]), dev artifacts and
+/// DHCP connections, on both spellings, and a PAM link `authselect
+/// select` writes again, such as RHEL 10's unowned
+/// `pam.d/switchable-auth`, which copied as a file would carry its
+/// target's content and replace the image's link. One predicate for both
+/// passes, so a path the walk keeps out cannot come back as an orphan.
+fn is_refused_unowned(
+    exec: &dyn Executor,
+    located: &admit::Located,
+    dhcp_paths: &HashSet<String>,
+) -> bool {
+    located
+        .spellings()
+        .any(|p| is_never_carried_unowned(exec, p) || is_dev_artifact(p) || dhcp_paths.contains(p))
+        || is_authselect_generated_pam_link(exec, &located.path)
+}
+
 /// Detects orphaned config files from removed packages.
 ///
 /// Uses `dnf history` to find removed packages, then walks /etc looking
 /// for config files whose basename contains the removed package name.
+/// The walk above records every unowned path it does not refuse, so this
+/// pass adds only paths it refused, and refuses them as it does
+/// ([`is_refused_unowned`]) except rpm's backup copies.
 fn detect_orphaned_configs(
     exec: &dyn Executor,
     rpm_state: &RpmState,
@@ -1307,15 +1322,14 @@ fn detect_orphaned_configs(
             let Ok(located) = admit::locate(exec, &abs_path) else {
                 continue;
             };
-            // Ownership by the walked spelling only, as the walk above. A
-            // unit dependency link is unit state, never an orphan: taken
-            // here it would carry the unit file's bytes at the link's
-            // path, and a held user unit link would lose its placeholder.
+            // Ownership by the walked spelling only, as the walk above.
+            // The walk's exclusions apply here, a held user unit link's
+            // included, so it keeps its placeholder. rpm's backup copies
+            // are not refused: a `.rpmsave` is the edited config rpm kept
+            // when it removed the package, the leftover this pass is for.
             if rpm_state.is_rpm_owned(Path::new(&located.path))
                 || rpm_va_paths.contains(&located.path)
-                || located
-                    .spellings()
-                    .any(|p| dhcp_paths.contains(p) || is_unit_dependency_link(p))
+                || is_refused_unowned(exec, &located, dhcp_paths)
             {
                 continue;
             }
@@ -2949,6 +2963,120 @@ mod tests {
                 .iter()
                 .any(|f| f.kind == ConfigFileKind::Orphaned && f.path.contains(".wants/")),
             "no dependency link is an orphan"
+        );
+    }
+
+    /// The orphan pass refuses what the walk refuses. Each path below is
+    /// named after a package `dnf history` reports removed and is one the
+    /// walk keeps out, by each kind of exclusion; none may come back as an
+    /// entry. A `.rpmsave` is still an orphan, and a held user unit link
+    /// still a placeholder.
+    #[test]
+    fn orphan_detection_applies_the_walk_exclusions() {
+        const UNIT: &str = "[Install]\nWantedBy=default.target\n";
+        const USER_LINK: &str = "/etc/systemd/user/default.target.wants/sync.service";
+        const RPMSAVE: &str = "/etc/sync.conf.rpmsave";
+        enum Node {
+            File(&'static str),
+            Link(&'static str),
+        }
+        // (path, what is there, the exclusion that keeps it out)
+        let refused: &[(&str, Node, &str)] = &[
+            (
+                "/etc/shadow-",
+                Node::File("root:$6$salt$hash:19000:0:99999:7:::\n"),
+                "exact, account database backup",
+            ),
+            (
+                "/etc/sysconfig/kernel",
+                Node::File("DEFAULTKERNEL=kernel-core\n"),
+                "exact",
+            ),
+            (
+                "/etc/lvm/backup/syncvg",
+                Node::File("syncvg {\n}\n"),
+                "glob",
+            ),
+            (
+                "/etc/pki/product/sync.pem",
+                Node::File("-----BEGIN CERTIFICATE-----\n"),
+                "prefix, subscription identity",
+            ),
+            ("/etc/.tox", Node::File("[tox]\n"), "dev artifact"),
+            (
+                "/etc/systemd/system/sync.service",
+                Node::Link("../user/sync.service"),
+                "system unit symlink",
+            ),
+            (
+                "/etc/systemd/system/multi-user.target.wants/sync.service",
+                Node::Link("../sync.service"),
+                "unit dependency link",
+            ),
+            (
+                "/etc/NetworkManager/system-connections/sync.nmconnection",
+                Node::File("[ipv4]\nmethod=auto\n"),
+                "DHCP connection",
+            ),
+            (
+                "/etc/pam.d/system-auth",
+                Node::Link("/etc/authselect/system-auth"),
+                "authselect PAM link",
+            ),
+        ];
+        let kept: &[(&str, Node)] = &[
+            ("/etc/systemd/user/sync.service", Node::File(UNIT)),
+            (USER_LINK, Node::Link("../sync.service")),
+            (RPMSAVE, Node::File("edited=yes\n")),
+            ("/etc/authselect/system-auth", Node::File("auth required\n")),
+        ];
+        let mut exec = MockExecutor::new().with_command(
+            "dnf history list --reverse",
+            ExecResult {
+                // The package name first, as `parse_removed_packages` reads it.
+                stdout: ["sync", "shadow", "kernel", "tox", "auth"]
+                    .map(|name| format!("{name}  Removed\n"))
+                    .concat(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        );
+        let nodes = refused
+            .iter()
+            .map(|(path, node, _)| (path, node))
+            .chain(kept.iter().map(|(path, node)| (path, node)));
+        for (path, node) in nodes {
+            // List the path in each directory down from /etc.
+            let mut child = *path;
+            while let Some((parent, name)) = child.rsplit_once('/')
+                && child != "/etc"
+            {
+                exec = exec.with_dir_entry(parent, name);
+                child = parent;
+            }
+            exec = match node {
+                Node::File(content) => exec.with_file(path, content),
+                Node::Link(target) => exec.with_link(path, target),
+            };
+        }
+        let section = inspect_user_units(&exec);
+
+        let came_back: Vec<_> = refused
+            .iter()
+            .filter(|(path, _, _)| section.files.iter().any(|f| f.path == *path))
+            .map(|(path, _, exclusion)| format!("{path} ({exclusion})"))
+            .collect();
+        assert!(came_back.is_empty(), "came back: {came_back:#?}");
+        let orphan = section
+            .files
+            .iter()
+            .find(|f| f.path == RPMSAVE)
+            .expect("the .rpmsave is an orphan");
+        assert_eq!(orphan.kind, ConfigFileKind::Orphaned);
+        assert_eq!(orphan.content, "edited=yes\n");
+        assert_eq!(
+            user_unit_placeholders(&section),
+            [(USER_LINK.to_owned(), "sync.service".to_owned())]
         );
     }
 
