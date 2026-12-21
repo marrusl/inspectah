@@ -121,7 +121,10 @@ describe("ExcludedZone", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Upload RPM for nginx" }),
     );
-    expect(onUploadClick).toHaveBeenCalledWith(NGINX);
+    expect(onUploadClick).toHaveBeenCalledWith(
+      NGINX,
+      screen.getByRole("button", { name: "Upload RPM for nginx" }),
+    );
   });
 
   it("clicking the package name does not activate the Upload RPM button", () => {

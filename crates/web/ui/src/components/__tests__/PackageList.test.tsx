@@ -417,7 +417,10 @@ describe("PackageList", () => {
     const uploadBtn = within(excluded).getByLabelText("Upload RPM for nginx");
     expect(uploadBtn).toBeInTheDocument();
     fireEvent.click(uploadBtn);
-    expect(onUploadClick).toHaveBeenCalledWith({ name: "nginx", arch: RECORDED_ARCH });
+    expect(onUploadClick).toHaveBeenCalledWith(
+      { name: "nginx", arch: RECORDED_ARCH },
+      expect.any(HTMLElement),
+    );
   });
 
   // --- Repo text styling ---

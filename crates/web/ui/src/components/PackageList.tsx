@@ -97,8 +97,11 @@ export interface PackageListProps {
   onRestoreDismissed?: boolean;
   /** Per-package RPM row state derived from backend + upload state, by `rpmUploadKey`. */
   rpmRowStates?: Record<string, RpmUploadRowState>;
-  /** Callback when upload icon is clicked on a blocked row. */
-  onUploadClick?: (pkg: PackageIdentity) => void;
+  /**
+   * Callback when upload icon is clicked on a blocked row, with the button
+   * clicked, which gets focus back when the upload dialog closes.
+   */
+  onUploadClick?: (pkg: PackageIdentity, trigger: HTMLElement) => void;
   /** Callback when remove button is clicked on an uploaded row. */
   onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
   /**
@@ -650,7 +653,7 @@ interface PackageRowProps {
   isPending?: boolean;
   onDismiss: (key: string) => void;
   rowState?: RpmUploadRowState;
-  onUploadClick?: (pkg: PackageIdentity) => void;
+  onUploadClick?: PackageListProps["onUploadClick"];
   onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
 }
 
@@ -758,7 +761,7 @@ function PackageRow({
             aria-label={`Upload RPM for ${pkg.name}`}
             onClick={(e) => {
               e.stopPropagation();
-              if (pkg.identity) onUploadClick?.(pkg.identity);
+              if (pkg.identity) onUploadClick?.(pkg.identity, e.currentTarget);
             }}
             icon={<UploadIcon />}
             className="inspectah-package-row__upload-btn"

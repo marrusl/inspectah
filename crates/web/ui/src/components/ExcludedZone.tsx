@@ -53,8 +53,11 @@ export interface ExcludedZoneProps {
   pendingKeys?: ReadonlySet<string>;
   /** Per-package RPM upload row state, by `rpmUploadKey`, mirroring PackageRow's upload gate. */
   rpmRowStates?: Record<string, RpmUploadRowState>;
-  /** Callback when the upload icon is clicked on a blocked row. */
-  onUploadClick?: (pkg: PackageIdentity) => void;
+  /**
+   * Callback when the upload icon is clicked on a blocked row, with the
+   * button clicked, which gets focus back when the upload dialog closes.
+   */
+  onUploadClick?: (pkg: PackageIdentity, trigger: HTMLElement) => void;
 }
 
 const COLLAPSE_THRESHOLD = 50;
@@ -172,7 +175,7 @@ export function ExcludedZone({
                   aria-label={`Upload RPM for ${pkg.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (pkg.identity) onUploadClick?.(pkg.identity);
+                    if (pkg.identity) onUploadClick?.(pkg.identity, e.currentTarget);
                   }}
                   icon={<UploadIcon />}
                 />

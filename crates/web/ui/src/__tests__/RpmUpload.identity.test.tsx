@@ -304,4 +304,35 @@ describe.each(ORDERS)("two packages that join to one name.arch, $label", ({ orde
       target: { item_id: { kind: "Package", key: MATCHED } },
     });
   });
+
+  it("closing the upload dialog returns focus to the button that opened it", async () => {
+    serve(view(order, [], 0));
+    render(<App />);
+    await screen.findAllByTestId(`package-row-${JOINED}`);
+
+    const trigger = within(rows(order).other).getByRole("button", {
+      name: `Upload RPM for ${JOINED}`,
+    });
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(trigger).toHaveFocus();
+  });
+});
+
+it("a package name with a quote opens its upload dialog and gets focus back", async () => {
+  const quoted = 'say"hi';
+  const v = view(["matched"], [], 0) as unknown as { packages: ViewPackage[] };
+  const pkg = v.packages.find((p) => p.entry.name === MATCHED.name)!;
+  pkg.entry.name = quoted;
+  serve(v);
+  render(<App />);
+
+  const trigger = await screen.findByRole("button", {
+    name: `Upload RPM for ${quoted}.${MATCHED.arch}`,
+  });
+  await userEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(trigger).toHaveFocus();
 });

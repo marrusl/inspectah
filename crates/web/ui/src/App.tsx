@@ -668,13 +668,15 @@ function SingleHostApp({
     [rpmUpload, view.raiseFloor, view.invalidateAt],
   );
 
-  const handleUploadClick = useCallback(({ name, arch }: PackageIdentity) => {
-    const triggerEl = document.querySelector(
-      `[aria-label="Upload RPM for ${name}.${arch}"]`,
-    ) as HTMLElement | null;
-    uploadTriggerRef.current = triggerEl;
-    setUploadTarget({ name, arch });
-  }, []);
+  // The button clicked gets focus back when the dialog closes: a lookup by
+  // its label could find a look-alike row's button, or fail on a quote.
+  const handleUploadClick = useCallback(
+    ({ name, arch }: PackageIdentity, trigger: HTMLElement) => {
+      uploadTriggerRef.current = trigger;
+      setUploadTarget({ name, arch });
+    },
+    [],
+  );
 
   function getItemTestIdFromEntry(
     entry: AnnotatedTimelineEntry,

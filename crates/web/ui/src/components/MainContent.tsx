@@ -164,7 +164,7 @@ export interface MainContentProps {
   /** Per-package RPM upload row states for repo-less packages, by `rpmUploadKey`. */
   rpmRowStates?: Record<string, import("../api/types").RpmUploadRowState>;
   /** Called when user clicks the upload button on a repo-less package row. */
-  onUploadClick?: (pkg: PackageIdentity) => void;
+  onUploadClick?: (pkg: PackageIdentity, trigger: HTMLElement) => void;
   /** Called when user removes a previously uploaded RPM. */
   onRemoveRpmUpload?: (pkg: PackageIdentity) => void;
   /** Callback to pin/unpin a single language package. */
