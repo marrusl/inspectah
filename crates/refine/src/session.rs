@@ -194,9 +194,13 @@ fn uploaded_version_of(pkg: &PackageEntry, identity: &RpmIdentity) -> Option<Str
 ///
 /// Matching strategy:
 /// 1. Try exact NEVRA filename (`name-version-release.arch.rpm`)
-/// 2. Fall back to name+arch extraction: arch is the segment before `.rpm`,
-///    name is everything before the first `-\d` (version start) or before
-///    the arch suffix.
+/// 2. Fall back to the name and arch [`RpmFilename::parse_untrusted`]
+///    reads: for a standard filename the complete name before the
+///    second-to-last `-`, so a newer `foo-2-2-1.x86_64.rpm` names `foo-2`
+///    and not `foo`; otherwise everything before the first `-\d`.
+/// 3. Then progressively shorter `-` prefixes of that name.
+///
+/// [`RpmFilename::parse_untrusted`]: inspectah_core::rpm_filename::RpmFilename::parse_untrusted
 fn filename_target<'a>(targets: &[&'a PackageEntry], filename: &str) -> Option<&'a PackageEntry> {
     if let Some(pkg) = targets.iter().copied().find(|pkg| {
         filename
@@ -10018,6 +10022,86 @@ mod tests {
                 }
             };
             assert_eq!(got, want, "{filename} carrying {header:?}");
+        }
+    }
+
+    #[test]
+    fn match_uploaded_rpm_keeps_a_name_holding_dash_digit() {
+        // A standard filename's name ends at its second-to-last `-`. Cut
+        // at the first `-<digit>` instead, `foo-2-2-1.x86_64.rpm` names
+        // `foo`, and a valid newer `foo-2` reads as a contradiction.
+        // (eligible packages as (name, version, release, arch); the
+        // uploaded filename; its header) against the canonical match, or
+        // (named, found) for a contradiction.
+        type Expected<'a> = Result<Option<&'a str>, (&'a str, &'a str)>;
+        type Package<'a> = (&'a str, &'a str, &'a str, &'a str);
+        let foo = ("foo", "1", "1", "x86_64");
+        let foo2 = ("foo-2", "1", "1", "x86_64");
+        let java = ("java-17-openjdk", "17.0.1", "1.el9", "x86_64");
+        let cases: Vec<(Vec<Package>, &str, TestRpm, Expected)> = vec![
+            (
+                vec![foo, foo2],
+                "foo-2-2-1.x86_64.rpm",
+                TestRpm::new("foo-2", "2", "1", "x86_64"),
+                Ok(Some("foo-2.x86_64")),
+            ),
+            (
+                vec![foo2, foo],
+                "foo-2-2-1.x86_64.rpm",
+                TestRpm::new("foo-2", "2", "1", "x86_64"),
+                Ok(Some("foo-2.x86_64")),
+            ),
+            // The shorter name still matches its own newer build.
+            (
+                vec![foo, foo2],
+                "foo-2-1.x86_64.rpm",
+                TestRpm::new("foo", "2", "1", "x86_64"),
+                Ok(Some("foo.x86_64")),
+            ),
+            (
+                vec![java],
+                "java-17-openjdk-17.0.2-1.el9.x86_64.rpm",
+                TestRpm::new("java-17-openjdk", "17.0.2", "1.el9", "x86_64"),
+                Ok(Some("java-17-openjdk.x86_64")),
+            ),
+            // A genuine contradiction keeps its refusal.
+            (
+                vec![foo, foo2],
+                "foo-2-1.x86_64.rpm",
+                TestRpm::new("bar", "2", "1", "x86_64"),
+                Err(("foo.x86_64", "bar-2-1.x86_64")),
+            ),
+            (
+                vec![foo, foo2],
+                "foo-2-2-1.x86_64.rpm",
+                TestRpm::new("foo", "2", "1", "x86_64"),
+                Err(("foo-2.x86_64", "foo-2-1.x86_64")),
+            ),
+        ];
+
+        for (packages, filename, header, want) in cases {
+            let mut snap = snapshot_with_repoless("unused", "1", "1", "x86_64");
+            let template = snap.rpm.as_ref().unwrap().packages_added[0].clone();
+            snap.rpm.as_mut().unwrap().packages_added = packages
+                .iter()
+                .map(|(name, version, release, arch)| PackageEntry {
+                    name: (*name).into(),
+                    version: (*version).into(),
+                    release: (*release).into(),
+                    arch: (*arch).into(),
+                    ..template.clone()
+                })
+                .collect();
+            let session = RefineSession::new(snap);
+            let got = session.match_uploaded_rpm(filename, &header.identity());
+            let got = match &got {
+                Ok(m) => Ok(m.as_ref().map(|m| m.canonical.as_str())),
+                Err(c) => Err((c.named.as_str(), c.found.as_str())),
+            };
+            assert_eq!(
+                got, want,
+                "{filename} carrying {header:?} among {packages:?}"
+            );
         }
     }
 

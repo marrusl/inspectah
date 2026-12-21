@@ -18,9 +18,16 @@ packages that take an upload (repo-less in the projection, route not
 `ByName`):
 
 - The filename only picks which package to check. When it names one (exact
-  NEVRA, then the shortened-prefix match), the header's `name` and `arch`
-  must be that package's, or the result is a `HeaderContradiction`, which
-  the handler answers with 422.
+  NEVRA, then the name `RpmFilename::parse_untrusted` reads, then shorter
+  `-` prefixes of it), the header's `name` and `arch` must be that
+  package's, or the result is a `HeaderContradiction`, which the handler
+  answers with 422. For a standard `name-version-release.arch.rpm` the
+  parsed name is everything before the second-to-last `-` (when the
+  version starts with a digit), so a name holding `-<digit>` survives:
+  with `foo` and `foo-2` both taking an upload, `foo-2-2-1.x86_64.rpm`
+  names `foo-2`. Cutting at the first `-<digit>` named `foo` and refused a
+  valid upload. Only a filename without that form, like the permalink
+  `epel-release-latest-9.noarch.rpm`, is cut at the first `-<digit>`.
 - When the filename names none, the package with the header's `name.arch`
   matches; with none, the upload is `Ok(None)` and stays staged
   `"unmatched"`.

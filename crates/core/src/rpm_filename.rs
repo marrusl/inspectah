@@ -62,11 +62,14 @@ pub struct RpmFilename {
 impl RpmFilename {
     /// Parse an RPM filename into name, arch, and optional version-release.
     ///
-    /// Tries two strategies:
-    /// 1. Standard NEVRA: `name-version-release.arch.rpm` — split on the arch
-    ///    segment and extract version-release from between name and arch.
-    /// 2. Non-standard: scan for a known arch before `.rpm` and treat everything
-    ///    before the version-start (`-\d`) as the package name.
+    /// The arch is the known arch segment before `.rpm`, after a `.` or
+    /// (vendor convention) a `_`. The name comes from what precedes it:
+    /// 1. Standard NEVRA: `name-version-release` has exactly two `-` after
+    ///    the name, so the name is everything before the second-to-last
+    ///    `-`, when the version after it starts with a digit. This keeps a
+    ///    name that holds `-<digit>`, like `java-17-openjdk` or `foo-2`.
+    /// 2. Non-standard: everything before the first `-<digit>`, so the
+    ///    permalink `epel-release-latest-9` gives `epel-release-latest`.
     ///
     /// The `.rpm` suffix is matched case-insensitively. Returns `None` if the
     /// filename has no recognizable arch or name.
@@ -97,17 +100,7 @@ impl RpmFilename {
             return None;
         }
 
-        // Extract name: everything before the first `-\d` pattern (version start).
-        // E.g. "epel-release-latest-10" → name = "epel-release-latest", ver = "10"
-        // E.g. "google-chrome-stable_current" → name = "google-chrome-stable_current", ver = None
-        let mut name_end = None;
-        let bytes = before_arch.as_bytes();
-        for i in 0..bytes.len().saturating_sub(1) {
-            if bytes[i] == b'-' && bytes[i + 1].is_ascii_digit() {
-                name_end = Some(i);
-                break;
-            }
-        }
+        let name_end = nevra_name_end(before_arch).or_else(|| first_version_start(before_arch));
 
         match name_end {
             Some(pos) => {
@@ -133,6 +126,27 @@ impl RpmFilename {
             }
         }
     }
+}
+
+/// Where the name ends in a standard `name-version-release`: the
+/// second-to-last `-`, when name, version and release are all non-empty
+/// and the version starts with a digit.
+fn nevra_name_end(before_arch: &str) -> Option<usize> {
+    let (name_version, release) = before_arch.rsplit_once('-')?;
+    let (name, version) = name_version.rsplit_once('-')?;
+    let standard = !name.is_empty()
+        && !release.is_empty()
+        && version.as_bytes().first().is_some_and(u8::is_ascii_digit);
+    standard.then_some(name.len())
+}
+
+/// The first `-<digit>`, where a non-standard filename's version starts.
+/// E.g. "epel-release-latest-10" gives the `-` before "10".
+fn first_version_start(before_arch: &str) -> Option<usize> {
+    before_arch
+        .as_bytes()
+        .windows(2)
+        .position(|w| w[0] == b'-' && w[1].is_ascii_digit())
 }
 
 /// The filename rpmbuild gives a binary package:
@@ -255,6 +269,11 @@ mod tests {
             ("epel-release", "9", "12.el9", "noarch"),
             ("python3-libs", "3.12.5", "2.el10_0.1", "aarch64"),
             ("perl-Data-Dumper", "2.183", "1.fc44", "s390x"),
+            // Names holding `-<digit>`: the name ends at the second-to-last
+            // `-`, not the first `-<digit>`, or `foo-2` reads as `foo`.
+            ("java-17-openjdk", "17.0.13.0.11", "3.el9", "x86_64"),
+            ("foo-2", "2", "1", "x86_64"),
+            ("VirtualBox-7.0", "7.0.12_159484_el9", "1", "x86_64"),
         ];
         for (name, version, release, arch) in cases {
             let file = nevra_filename(name, version, release, arch);
@@ -268,22 +287,6 @@ mod tests {
                 "{file}"
             );
         }
-    }
-
-    #[test]
-    fn parse_untrusted_splits_a_name_holding_dash_digit_at_the_first_one() {
-        // Not a round trip, and pinned so a change to it is deliberate:
-        // parse_untrusted ends the name at the first `-<digit>`, so a real
-        // name like java-17-openjdk comes back as "java". The upload
-        // matcher tries the exact nevra_filename first for this reason.
-        let file = nevra_filename("java-17-openjdk", "17.0.13.0.11", "3.el9", "x86_64");
-        assert_eq!(file, "java-17-openjdk-17.0.13.0.11-3.el9.x86_64.rpm");
-        let parsed = RpmFilename::parse_untrusted(&file).expect("arch is known");
-        assert_eq!(parsed.name, "java");
-        assert_eq!(
-            parsed.version_release.as_deref(),
-            Some("17-openjdk-17.0.13.0.11-3.el9")
-        );
     }
 
     #[test]
