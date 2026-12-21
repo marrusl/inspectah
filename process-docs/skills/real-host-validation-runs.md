@@ -2991,6 +2991,38 @@ modes and checksums were read, and the revert is the cleanup.
   or journal line about `rhsm.conf`: the installer journal logs the
   registration call's arguments.
 
+### Measured, 2026-12-20: the pre-tag run
+
+At `ff30ed378` on the RHEL 9.8 and 10.2 guests, each reverted, standard
+drift plus hand plants. What a later run needs to know:
+
+- **A freshly reverted guest's entitlement can be refused.** On this
+  date every `dnf` call that needed metadata failed with `403` from the
+  CDN on both guests, though `subscription-manager status` read
+  `Registered` and the certificate dates were valid. rhsmcertd's first
+  cert check, 2 minutes plus a random splay after boot (14 and 16
+  minutes here, logged as `Waiting ... before performing first cert
+  check` in `/var/log/rhsm/rhsmcertd.log`), deleted the snapshot's
+  certificate as `rogue`, wrote a new one, and `dnf` worked from then on.
+  Wait for that log line rather than refreshing by hand, and spend the
+  wait on work that needs no repository (clean-host reads, a clean
+  scan). A scan in that window reports its groups and repository
+  contents as unknown.
+- **A browser on the Mac can drive a refine running on the guest**
+  through `ssh -N -f -L <local port>:localhost:8642 <host>`, then
+  `http://localhost:<local port>/`. Stop the tunnel afterwards with
+  `pkill -f` on its own command line, and check with `lsof`.
+- **`python3-psutil` arrives with the standard drift on both releases**
+  as a weak dependency in cockpit's tree, not by name, so it sits in the
+  "Container Management" group's `optional_installed` and the scan
+  excludes it as installed with `cockpit`. Both clean snapshots already
+  have the group installed.
+- **`python3-dnf-plugin-versionlock` comes from BaseOS** on RHEL 9.8 and
+  10.2 (`dnf repoquery` with `%{repoid}`), on every version either repo
+  lists.
+- zsh reads `$ip:export.tar.gz` as `$ip` with the `:e` modifier, as it
+  does `:t`. Write `"${ip}:export.tar.gz"`.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
