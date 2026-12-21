@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef } from "react";
+import { useState, useCallback, useRef } from "react";
 import {
   Modal,
   ModalVariant,
@@ -13,30 +13,55 @@ import {
   Label,
   ExpandableSection,
 } from "@patternfly/react-core";
-import {
-  CheckCircleIcon,
-  ExclamationCircleIcon,
-  ExclamationTriangleIcon,
-} from "@patternfly/react-icons";
-import type { BatchUploadFailure } from "../hooks/useRpmUpload";
-import { packageKeyForFilename } from "../utils/rpmFilename";
+import { ExclamationCircleIcon } from "@patternfly/react-icons";
+import type { BatchUploadOutcome } from "../hooks/useRpmUpload";
 
-interface MatchResult {
-  matched: Array<{ packageName: string; file: File }>;
-  unmatched: File[];
-  conflicts: Array<{ packageName: string; files: File[] }>;
+const RPM_SUFFIX = ".rpm";
+
+/** Whether the server could take this file: its name ends in `.rpm`, any case. */
+function isRpmName(file: File): boolean {
+  return file.name.toLowerCase().endsWith(RPM_SUFFIX);
+}
+
+/** What one result row says, after the file's name. */
+function outcomeText(outcome: BatchUploadOutcome): string {
+  switch (outcome.status) {
+    case "matched":
+      return `matched ${outcome.matched}`;
+    case "unmatched":
+      return "staged, but its RPM header matches no package that needs an RPM";
+    case "refused":
+      return outcome.message;
+  }
+}
+
+/** The result alert's title, counting each kind of outcome. */
+function resultSummary(outcomes: BatchUploadOutcome[]): string {
+  const count = (status: BatchUploadOutcome["status"]) =>
+    outcomes.filter((o) => o.status === status).length;
+  const parts = [
+    `${count("matched")} of ${outcomes.length} RPMs matched a package`,
+  ];
+  if (count("unmatched") > 0) {
+    parts.push(`${count("unmatched")} staged without a match`);
+  }
+  if (count("refused") > 0) parts.push(`${count("refused")} failed`);
+  return parts.join("; ");
 }
 
 export interface RpmBatchUploadModalProps {
   isOpen: boolean;
   needsUploadPackages: string[];
-  /** Uploads the matched files; resolves with the ones that failed. */
-  onBatchUpload: (
-    matched: Array<{ packageName: string; file: File }>,
-  ) => Promise<BatchUploadFailure[]>;
+  /** Uploads the files; resolves with what the server made of each. */
+  onBatchUpload: (files: File[]) => Promise<BatchUploadOutcome[]>;
   onClose: () => void;
 }
 
+/**
+ * Upload many RPMs at once. The server identifies each file by its RPM
+ * header, so the dialog sends every `.rpm` and shows each file's outcome
+ * from the server's answer; it keys no file to a package from its name.
+ */
 export function RpmBatchUploadModal({
   isOpen,
   needsUploadPackages,
@@ -52,48 +77,9 @@ export function RpmBatchUploadModal({
   // the list as it was sent, so a file added or removed meanwhile would be
   // cleared unposted or lose its failure row.
   const isUploading = uploadingCount > 0;
-  const [failures, setFailures] = useState<{
-    attempted: number;
-    failed: BatchUploadFailure[];
-  } | null>(null);
+  const [outcomes, setOutcomes] = useState<BatchUploadOutcome[] | null>(null);
 
-  const matchResult: MatchResult = useMemo(() => {
-    const matched: MatchResult["matched"] = [];
-    const unmatched: File[] = [];
-    const conflictMap = new Map<string, File[]>();
-
-    for (const file of files) {
-      // The package the server would check this file against, read from
-      // the filename as the server reads it; none leaves it unmatched.
-      const key = packageKeyForFilename(file.name, needsUploadPackages);
-      if (!key) {
-        unmatched.push(file);
-        continue;
-      }
-
-      const existing = conflictMap.get(key);
-      if (existing) {
-        existing.push(file);
-      } else if (matched.some((m) => m.packageName === key)) {
-        const prev = matched.find((m) => m.packageName === key)!;
-        conflictMap.set(key, [prev.file, file]);
-        matched.splice(matched.indexOf(prev), 1);
-      } else {
-        matched.push({ packageName: key, file });
-      }
-    }
-
-    return {
-      matched,
-      unmatched,
-      conflicts: Array.from(conflictMap.entries()).map(
-        ([packageName, conflictFiles]) => ({
-          packageName,
-          files: conflictFiles,
-        }),
-      ),
-    };
-  }, [files, needsUploadPackages]);
+  const rpmFiles = files.filter(isRpmName);
 
   const handleDragEnter = useCallback(
     (e: React.DragEvent) => {
@@ -143,54 +129,39 @@ export function RpmBatchUploadModal({
   }, []);
 
   const handleConfirm = useCallback(async () => {
-    if (matchResult.matched.length > 0 && matchResult.conflicts.length === 0) {
-      const attempted = matchResult.matched;
-      setFailures(null);
-      setUploadingCount(attempted.length);
-      const failed = await onBatchUpload(attempted);
-      setUploadingCount(0);
-      if (failed.length === 0) {
-        setFiles([]);
-        onClose();
-        return;
-      }
-      // Keep the failed files listed, to retry or remove; drop the rest.
-      const uploaded = new Set(
-        attempted
-          .filter((m) => !failed.some((f) => f.file === m.file))
-          .map((m) => m.file),
-      );
-      setFiles((prev) => prev.filter((f) => !uploaded.has(f)));
-      setFailures({ attempted: attempted.length, failed });
+    const sent = files.filter(isRpmName);
+    if (sent.length === 0) return;
+    setOutcomes(null);
+    setUploadingCount(sent.length);
+    const result = await onBatchUpload(sent);
+    setUploadingCount(0);
+    if (result.every((o) => o.status === "matched")) {
+      setFiles([]);
+      onClose();
+      return;
     }
-  }, [matchResult, onBatchUpload, onClose]);
+    // Keep the refused files listed, to retry or remove. A matched or
+    // unmatched file is staged, so it leaves the list either way.
+    const staged = new Set(
+      result.filter((o) => o.status !== "refused").map((o) => o.file),
+    );
+    setFiles((prev) => prev.filter((f) => !staged.has(f)));
+    setOutcomes(result);
+  }, [files, onBatchUpload, onClose]);
 
   const handleClose = useCallback(() => {
     setFiles([]);
-    setFailures(null);
+    setOutcomes(null);
     onClose();
   }, [onClose]);
 
-  const matchedSet = useMemo(() => {
-    const s = new Set<string>();
-    for (const m of matchResult.matched) {
-      s.add(m.packageName);
-    }
-    return s;
-  }, [matchResult.matched]);
-
   if (!isOpen) return null;
 
-  const canConfirm =
-    !isUploading &&
-    matchResult.matched.length > 0 &&
-    matchResult.conflicts.length === 0;
-  const failureSummary = failures
-    ? `${failures.failed.length} of ${failures.attempted} uploads failed`
-    : "";
+  const canConfirm = !isUploading && rpmFiles.length > 0;
+  const summary = outcomes ? resultSummary(outcomes) : "";
   const statusText = isUploading
     ? `Uploading ${uploadingCount} ${uploadingCount === 1 ? "RPM" : "RPMs"}`
-    : failureSummary;
+    : summary;
 
   return (
     <Modal
@@ -207,20 +178,22 @@ export function RpmBatchUploadModal({
         <div role="status" aria-live="polite" className="inspectah-sr-only">
           {statusText}
         </div>
-        {failures && (
+        {outcomes && (
           <Alert
-            variant="danger"
+            variant={
+              outcomes.some((o) => o.status === "refused") ? "danger" : "warning"
+            }
             isInline
             // PatternFly's default h4 skips levels under the dialog's h1.
             component="h2"
-            title={failureSummary}
+            title={summary}
             className="inspectah-rpm-batch__alert"
-            data-testid="rpm-batch-upload-failures"
+            data-testid="rpm-batch-upload-results"
           >
-            <List isPlain aria-label="Failed uploads">
-              {failures.failed.map(({ file, message }) => (
-                <ListItem key={file.name}>
-                  {file.name}: {message}
+            <List isPlain aria-label="Upload results">
+              {outcomes.map((outcome, idx) => (
+                <ListItem key={idx}>
+                  {outcome.file.name}: {outcomeText(outcome)}
                 </ListItem>
               ))}
             </List>
@@ -241,7 +214,7 @@ export function RpmBatchUploadModal({
             component="p"
             className="inspectah-rpm-batch__checklist-summary"
           >
-            {matchedSet.size} of {needsUploadPackages.length} packages matched
+            inspectah identifies each RPM from its header when it is uploaded.
           </Content>
           <div
             className="inspectah-rpm-batch__checklist-labels"
@@ -250,24 +223,13 @@ export function RpmBatchUploadModal({
           >
             {needsUploadPackages.map((pkg) => (
               <span key={pkg} role="listitem">
-                {matchedSet.has(pkg) ? (
-                  <Label
-                    color="green"
-                    isCompact
-                    icon={<CheckCircleIcon />}
-                    className="inspectah-rpm-batch__checklist-label"
-                  >
-                    {pkg}
-                  </Label>
-                ) : (
-                  <Label
-                    color="grey"
-                    isCompact
-                    className="inspectah-rpm-batch__checklist-label"
-                  >
-                    {pkg}
-                  </Label>
-                )}
+                <Label
+                  color="grey"
+                  isCompact
+                  className="inspectah-rpm-batch__checklist-label"
+                >
+                  {pkg}
+                </Label>
               </span>
             ))}
           </div>
@@ -308,107 +270,42 @@ export function RpmBatchUploadModal({
         </div>
 
         {files.length > 0 && (
-          <>
+          <div className="inspectah-rpm-batch__section">
             <Content
-              component="p"
-              className="inspectah-rpm-batch__match-summary"
+              // Under the dialog's h1, so the outline does not skip a level.
+              component="h2"
+              className="inspectah-rpm-batch__section-title"
             >
-              {matchResult.matched.length} of {files.length} RPMs matched
+              RPMs to upload ({rpmFiles.length})
             </Content>
-
-            {matchResult.matched.length > 0 && (
-              <div className="inspectah-rpm-batch__section">
-                <Content
-                  // Under the dialog's h1: an h3 skipped a level whenever
-                  // the failure alert's h2 was not on screen.
-                  component="h2"
-                  className="inspectah-rpm-batch__section-title"
-                >
-                  Matched RPMs
-                </Content>
-                <List isPlain aria-label="Matched RPMs">
-                  {matchResult.matched.map(({ packageName, file }) => (
-                    <ListItem key={packageName}>
-                      <Label color="green" isCompact icon={<CheckCircleIcon />}>
-                        {packageName}
-                      </Label>
-                      <span className="inspectah-rpm-batch__file-name">
-                        {file.name}
-                      </span>
-                      <Button
-                        variant="plain"
-                        onClick={() => handleRemoveFile(file)}
-                        isDisabled={isUploading}
-                        aria-label={`Remove ${file.name}`}
-                        className="inspectah-rpm-batch__remove-btn"
-                      >
-                        ×
-                      </Button>
-                    </ListItem>
-                  ))}
-                </List>
-              </div>
-            )}
-
-            {matchResult.unmatched.length > 0 && (
-              <div className="inspectah-rpm-batch__section">
-                <Content
-                  component="h2"
-                  className="inspectah-rpm-batch__section-title"
-                >
-                  Unmatched Files
-                </Content>
-                <List isPlain>
-                  {matchResult.unmatched.map((file, idx) => (
-                    <ListItem key={`unmatched-${idx}`}>
-                      <Label
-                        color="red"
-                        isCompact
-                        icon={<ExclamationCircleIcon />}
-                      >
-                        No match
-                      </Label>
-                      <span className="inspectah-rpm-batch__file-name">
-                        {file.name}
-                      </span>
-                      <Button
-                        variant="plain"
-                        onClick={() => handleRemoveFile(file)}
-                        isDisabled={isUploading}
-                        aria-label={`Remove ${file.name}`}
-                        className="inspectah-rpm-batch__remove-btn"
-                      >
-                        ×
-                      </Button>
-                    </ListItem>
-                  ))}
-                </List>
-              </div>
-            )}
-
-            {matchResult.conflicts.length > 0 && (
-              <Alert
-                variant="warning"
-                isInline
-                title="Conflicting uploads"
-                className="inspectah-rpm-batch__alert"
-              >
-                <Content component="small">
-                  {matchResult.conflicts.map((c) => (
-                    <div
-                      key={c.packageName}
-                      className="inspectah-rpm-batch__conflict"
+            <List isPlain aria-label="RPMs to upload">
+              {files.map((file, idx) => (
+                <ListItem key={idx}>
+                  {!isRpmName(file) && (
+                    <Label
+                      color="red"
+                      isCompact
+                      icon={<ExclamationCircleIcon />}
                     >
-                      <ExclamationTriangleIcon />{" "}
-                      <strong>{c.packageName}</strong>: {c.files.length} files
-                      match. Remove duplicates to resolve:{" "}
-                      {c.files.map((f) => f.name).join(", ")}
-                    </div>
-                  ))}
-                </Content>
-              </Alert>
-            )}
-          </>
+                      Not an .rpm file
+                    </Label>
+                  )}
+                  <span className="inspectah-rpm-batch__file-name">
+                    {file.name}
+                  </span>
+                  <Button
+                    variant="plain"
+                    onClick={() => handleRemoveFile(file)}
+                    isDisabled={isUploading}
+                    aria-label={`Remove ${file.name}`}
+                    className="inspectah-rpm-batch__remove-btn"
+                  >
+                    ×
+                  </Button>
+                </ListItem>
+              ))}
+            </List>
+          </div>
         )}
       </ModalBody>
       <ModalFooter>
@@ -419,10 +316,7 @@ export function RpmBatchUploadModal({
           isLoading={isUploading}
           aria-label="Confirm upload"
         >
-          Upload{" "}
-          {matchResult.matched.length > 0
-            ? `(${matchResult.matched.length})`
-            : ""}
+          Upload {rpmFiles.length > 0 ? `(${rpmFiles.length})` : ""}
         </Button>
         <Button variant="link" onClick={handleClose} isDisabled={isUploading}>
           Cancel

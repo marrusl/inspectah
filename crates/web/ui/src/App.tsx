@@ -465,7 +465,6 @@ function SingleHostApp({
   // --- RPM upload ---
   const rpmUpload = useRpmUpload();
   const [uploadTarget, setUploadTarget] = useState<{
-    canonicalKey: string;
     name: string;
     arch: string;
   } | null>(null);
@@ -644,7 +643,7 @@ function SingleHostApp({
     const dotIdx = canonicalKey.lastIndexOf(".");
     const name = dotIdx !== -1 ? canonicalKey.slice(0, dotIdx) : canonicalKey;
     const arch = dotIdx !== -1 ? canonicalKey.slice(dotIdx + 1) : "x86_64";
-    setUploadTarget({ canonicalKey, name, arch });
+    setUploadTarget({ name, arch });
   }, []);
 
   function getItemTestIdFromEntry(
@@ -1112,7 +1111,7 @@ function SingleHostApp({
         packageArch={uploadTarget?.arch ?? "x86_64"}
         onUpload={async (_name, file) => {
           if (uploadTarget) {
-            return rpmUpload.uploadRpm(uploadTarget.canonicalKey, file);
+            return rpmUpload.uploadRpm(file);
           }
         }}
         onClose={() => setUploadTarget(null)}
@@ -1122,7 +1121,7 @@ function SingleHostApp({
       <RpmBatchUploadModal
         isOpen={batchUploadOpen}
         needsUploadPackages={rpmUpload.needsUploadPackages}
-        onBatchUpload={rpmUpload.applyBatchMatch}
+        onBatchUpload={rpmUpload.uploadFiles}
         onClose={() => setBatchUploadOpen(false)}
       />
     </>

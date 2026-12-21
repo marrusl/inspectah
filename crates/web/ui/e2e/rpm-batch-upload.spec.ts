@@ -31,19 +31,24 @@ test.describe("Batch RPM upload", () => {
         ? route.fulfill({ json: view })
         : route.continue(),
     );
-    // The first file is refused, the second accepted: the refusal must not
-    // stop the second, and must stay on screen.
+    // The first file is refused, the second matched, the third staged with
+    // no package: the refusal must not stop the rest, and each file's
+    // outcome, from the server's answer, must stay on screen.
     let posts = 0;
     await page.route("**/api/upload-rpm", (route) => {
       posts += 1;
-      return posts === 1
-        ? route.fulfill({
-            status: 413,
-            json: { error: "failed to read stream" },
-          })
-        : route.fulfill({
-            json: { uploaded: 1, matched: "custom-agent.x86_64", status: "matched" },
-          });
+      if (posts === 1) {
+        return route.fulfill({
+          status: 413,
+          json: { error: "failed to read stream" },
+        });
+      }
+      return route.fulfill({
+        json:
+          posts === 2
+            ? { uploaded: 1, matched: "custom-agent.x86_64", status: "matched" }
+            : { uploaded: 1, matched: null, status: "unmatched" },
+      });
     });
     await page.goto("/");
     await expect(page.locator(".inspectah-statsbar")).toBeVisible();
@@ -53,7 +58,7 @@ test.describe("Batch RPM upload", () => {
     await clearMocks(page);
   });
 
-  test("a refused file is named with the server's reason, and the rest still upload", async ({
+  test("each file's outcome comes from the server, and a refusal does not stop the rest", async ({
     page,
   }) => {
     await page.getByRole("button", { name: "Upload RPMs (2)" }).click();
@@ -66,34 +71,49 @@ test.describe("Batch RPM upload", () => {
         buffer: Buffer.from("rpm"),
       },
       {
-        name: "custom-agent-1.0.0-1.el9.x86_64.rpm",
+        // A filename that names no package: the header decides.
+        name: "vendor_current_x86_64.rpm",
+        mimeType: "application/x-rpm",
+        buffer: Buffer.from("rpm"),
+      },
+      {
+        name: "download.rpm",
         mimeType: "application/x-rpm",
         buffer: Buffer.from("rpm"),
       },
     ]);
+    await expect(dialog.getByRole("list", { name: "RPMs to upload" })).toContainText(
+      "download.rpm",
+    );
     await dialog.getByRole("button", { name: "Confirm upload" }).click();
 
-    const failures = dialog.getByTestId("rpm-batch-upload-failures");
-    await expect(failures).toContainText("1 of 2 uploads failed");
-    await expect(failures).toContainText(
+    const summary =
+      "1 of 3 RPMs matched a package; 1 staged without a match; 1 failed";
+    const results = dialog.getByTestId("rpm-batch-upload-results");
+    await expect(results).toContainText(summary);
+    await expect(results).toContainText(
       "httpd-2.4.57-11.el9_4.1.x86_64.rpm: Upload failed (413): failed to read stream",
     );
-    await expect(dialog.getByRole("status")).toHaveText("1 of 2 uploads failed");
-    // Only the refused file is left to retry.
-    await expect(dialog.getByRole("list", { name: "Matched RPMs" })).toHaveText(
-      /httpd-2\.4\.57/,
+    await expect(results).toContainText(
+      "vendor_current_x86_64.rpm: matched custom-agent.x86_64",
     );
-    await expect(
-      dialog.getByRole("list", { name: "Matched RPMs" }),
-    ).not.toContainText("custom-agent");
-    // The accepted file's package no longer needs an RPM.
+    await expect(results).toContainText(
+      "download.rpm: staged, but its RPM header matches no package that needs an RPM",
+    );
+    await expect(dialog.getByRole("status")).toHaveText(summary);
+    // Only the refused file is left to retry.
+    const listed = dialog.getByRole("list", { name: "RPMs to upload" });
+    await expect(listed).toHaveText(/httpd-2\.4\.57/);
+    await expect(listed).not.toContainText("vendor_current");
+    await expect(listed).not.toContainText("download.rpm");
+    // The package the server matched no longer needs an RPM.
     await expect(dialog).toContainText("Packages needing RPMs (1)");
 
-    const results = await new AxeBuilder({ page })
+    const axe = await new AxeBuilder({ page })
       .include('[role="dialog"]')
       .analyze();
     expect(
-      results.violations.map(
+      axe.violations.map(
         (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
       ),
     ).toEqual([]);

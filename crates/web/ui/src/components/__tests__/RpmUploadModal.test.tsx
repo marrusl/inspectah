@@ -5,11 +5,9 @@ import {
   screen,
   fireEvent,
   waitFor,
-  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RpmUploadModal, validateRpmFile } from "../RpmUploadModal";
-import { RpmBatchUploadModal } from "../RpmBatchUploadModal";
 import type { UploadMatchResult } from "../../hooks/useRpmUpload";
 
 describe("RpmUploadModal", () => {
@@ -67,6 +65,21 @@ describe("RpmUploadModal", () => {
     expect(screen.getByText(/nginx-\*-\*\.x86_64\.rpm/)).toBeInTheDocument();
   });
 
+  /**
+   * Select an RPM for custom-agent. PatternFly's dropzone hands the file
+   * over on a microtask, so the validation HelperText is not on screen
+   * when this returns and callers must await it before the Upload button
+   * is live.
+   */
+  function chooseRpm(filename: string) {
+    const input = document.querySelector('input[type="file"]')!;
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["rpm"], filename, { type: "application/x-rpm" })],
+      },
+    });
+  }
+
   it("shows matched feedback after successful upload", async () => {
     const user = userEvent.setup();
     const onUpload = vi.fn().mockResolvedValue({
@@ -121,25 +134,49 @@ describe("RpmUploadModal", () => {
         screen.getByTestId("upload-unmatched-warning"),
       ).toBeInTheDocument();
       expect(
-        screen.getByText(/no matching package found/),
+        screen.getByText(/its RPM header matches no package that needs an RPM/),
       ).toBeInTheDocument();
     });
+    expect(screen.queryByTestId("upload-match-result")).not.toBeInTheDocument();
+    // Under the dialog's h1, so the outline does not skip a level.
+    expect(
+      screen.getByRole("heading", { level: 2, name: /No matching package/ }),
+    ).toBeInTheDocument();
   });
 
-  /**
-   * Select an RPM for custom-agent. PatternFly's dropzone hands the file
-   * over on a microtask, so the validation HelperText is not on screen
-   * when this returns and callers must await it before the Upload button
-   * is live.
-   */
-  function chooseRpm(filename: string) {
-    const input = document.querySelector('input[type="file"]')!;
-    fireEvent.change(input, {
-      target: {
-        files: [new File(["rpm"], filename, { type: "application/x-rpm" })],
-      },
+  it("says so when the server matched another package than this one", async () => {
+    const user = userEvent.setup();
+    const onUpload = vi.fn().mockResolvedValue({
+      uploaded: 1,
+      matched: "other-agent.x86_64",
+      status: "matched",
     });
-  }
+    render(<RpmUploadModal {...defaultProps} onUpload={onUpload} />);
+    chooseRpm("custom-agent-1.0-1.el9.x86_64.rpm");
+    await screen.findByText(/Ready to upload/);
+    await user.click(screen.getByRole("button", { name: /confirm|upload/i }));
+    const result = await screen.findByTestId("upload-match-result");
+    expect(result).toHaveTextContent(
+      "Matched to other-agent.x86_64, not custom-agent.x86_64",
+    );
+  });
+
+  // The server's refusal of a file whose header contradicts its name.
+  it("shows the server's 422 for a header that is another package", async () => {
+    const user = userEvent.setup();
+    const reason =
+      "Upload failed (422): custom-agent-1.0-1.el9.x86_64.rpm: the filename " +
+      "names custom-agent.x86_64, but the file is vendor-1-1.x86_64; " +
+      "nothing was staged";
+    const onUpload = vi.fn().mockRejectedValue(new Error(reason));
+    render(<RpmUploadModal {...defaultProps} onUpload={onUpload} />);
+    chooseRpm("custom-agent-1.0-1.el9.x86_64.rpm");
+    await screen.findByText(/Ready to upload/);
+    await user.click(screen.getByRole("button", { name: /confirm|upload/i }));
+    expect(await screen.findByTestId("upload-error")).toHaveTextContent(reason);
+    expect(screen.queryByTestId("upload-match-result")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ready to upload/)).not.toBeInTheDocument();
+  });
 
   it("replaces the success checkmark with the server's refusal", async () => {
     const user = userEvent.setup();
@@ -158,7 +195,7 @@ describe("RpmUploadModal", () => {
     // is here first is what stops the assertion after the upload from
     // passing against an element that was never rendered.
     await screen.findByText(
-      /custom-agent-1\.0-1\.el9\.x86_64\.rpm matches custom-agent/,
+      /Ready to upload custom-agent-1\.0-1\.el9\.x86_64\.rpm/,
     );
 
     await user.click(screen.getByRole("button", { name: /confirm|upload/i }));
@@ -170,7 +207,7 @@ describe("RpmUploadModal", () => {
       screen.getByText(/already staged for custom-agent\.x86_64/),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(/custom-agent-1\.0-1\.el9\.x86_64\.rpm matches/),
+      screen.queryByText(/Ready to upload custom-agent/),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /retry/i }),
@@ -187,7 +224,7 @@ describe("RpmUploadModal", () => {
     render(<RpmUploadModal {...defaultProps} onUpload={onUpload} />);
     chooseRpm("custom-agent-1.0-1.el9.x86_64.rpm");
     await screen.findByText(
-      /custom-agent-1\.0-1\.el9\.x86_64\.rpm matches custom-agent/,
+      /Ready to upload custom-agent-1\.0-1\.el9\.x86_64\.rpm/,
     );
     await user.click(screen.getByRole("button", { name: /confirm|upload/i }));
     await waitFor(() => {
@@ -197,7 +234,7 @@ describe("RpmUploadModal", () => {
     chooseRpm("custom-agent-2.0-1.el9.x86_64.rpm");
 
     await screen.findByText(
-      /custom-agent-2\.0-1\.el9\.x86_64\.rpm matches custom-agent/,
+      /Ready to upload custom-agent-2\.0-1\.el9\.x86_64\.rpm/,
     );
     expect(screen.queryByTestId("upload-error")).not.toBeInTheDocument();
   });
@@ -228,7 +265,7 @@ describe("RpmUploadModal", () => {
       );
       chooseRpm("custom-agent-1.0-1.el9.x86_64.rpm");
       await screen.findByText(
-        /custom-agent-1\.0-1\.el9\.x86_64\.rpm matches custom-agent/,
+        /Ready to upload custom-agent-1\.0-1\.el9\.x86_64\.rpm/,
       );
       return {
         onUpload,
@@ -305,190 +342,56 @@ describe("RpmUploadModal", () => {
   });
 });
 
-describe("RpmBatchUploadModal", () => {
-  const defaultBatchProps = {
-    isOpen: true,
-    needsUploadPackages: [
-      "nginx.x86_64",
-      "custom-agent.x86_64",
-      "my-tool.x86_64",
-    ],
-    onBatchUpload: vi.fn(),
-    onClose: vi.fn(),
-  };
-
-  it("renders modal with package count", () => {
-    render(<RpmBatchUploadModal {...defaultBatchProps} />);
-    expect(screen.getByText(/Upload RPMs.*3 packages/i)).toBeInTheDocument();
-  });
-
-  it("confirm button is disabled when no files are dropped", () => {
-    render(<RpmBatchUploadModal {...defaultBatchProps} />);
-    const confirmBtn = screen.getByRole("button", { name: /confirm|upload/i });
-    expect(confirmBtn).toBeDisabled();
-  });
-
-  it("does not render when isOpen is false", () => {
-    render(<RpmBatchUploadModal {...defaultBatchProps} isOpen={false} />);
-    expect(screen.queryByText(/Upload RPMs/)).not.toBeInTheDocument();
-  });
-
-  it("has accessible modal label", () => {
-    render(<RpmBatchUploadModal {...defaultBatchProps} />);
-    expect(
-      screen.getByRole("dialog", { name: /Upload RPMs/i }),
-    ).toBeInTheDocument();
-  });
-
-  it("matches dropped RPM files against canonical name.arch keys", async () => {
-    const onBatchUpload = vi.fn();
-    render(
-      <RpmBatchUploadModal
-        isOpen={true}
-        needsUploadPackages={["nginx.x86_64", "custom-agent.x86_64"]}
-        onBatchUpload={onBatchUpload}
-        onClose={vi.fn()}
-      />,
-    );
-    // Use the file input instead of drag-drop
-    const input = document.getElementById("rpm-batch-file-input")!;
-    const files = [
-      new File(["rpm1"], "nginx-1.24-1.el9.x86_64.rpm", {
-        type: "application/x-rpm",
-      }),
-      new File(["rpm2"], "custom-agent-2.0-1.el9.x86_64.rpm", {
-        type: "application/x-rpm",
-      }),
-    ];
-    fireEvent.change(input, { target: { files } });
-    // Should show 2 matched
-    await waitFor(() => {
-      expect(screen.getByText(/2 of 2 RPMs matched/)).toBeInTheDocument();
+// The server identifies an upload by its RPM header (match_uploaded_rpm in
+// crates/refine): exact NEVRA filename, then a filename-picked package
+// checked against the header, then the header's own name.arch. A filename
+// proves nothing about the header, so the dialog refuses only what the
+// server refuses whatever the content, a name not ending in .rpm, and
+// leaves every identity verdict to the server.
+describe("the single-file dialog leaves identity to the server", () => {
+  it.each([
+    ["a vendor name whose header is the package", "units", "aarch64", "vendor-1-1.aarch64.rpm"],
+    ["a noarch filename whose header may be aarch64", "units", "aarch64", "units-1-1.noarch.rpm"],
+    ["a package name containing -<digit>", "foo-2", "x86_64", "foo-2-1-1.x86_64.rpm"],
+    ["another arch in the filename", "units", "aarch64", "units-2.21-4.el9.x86_64.rpm"],
+    ["an upper-case .RPM suffix", "units", "aarch64", "units-2.21-4.el9.aarch64.RPM"],
+    ["a name with no arch at all", "units", "aarch64", "download.rpm"],
+  ])("offers %s for upload", async (_label, name, arch, filename) => {
+    const onUpload = vi.fn().mockResolvedValue({
+      uploaded: 1,
+      matched: `${name}.${arch}`,
+      status: "matched",
     });
-  });
-
-  it("disambiguates multilib packages with same bare name but different arch", async () => {
-    const onBatchUpload = vi.fn();
     render(
-      <RpmBatchUploadModal
+      <RpmUploadModal
         isOpen={true}
-        needsUploadPackages={["glibc.x86_64", "glibc.i686"]}
-        onBatchUpload={onBatchUpload}
+        packageName={name}
+        packageArch={arch}
+        onUpload={onUpload}
         onClose={vi.fn()}
+        triggerRef={{ current: null }}
       />,
     );
     const input = document.querySelector('input[type="file"]')!;
-    const files = [
-      new File(["rpm1"], "glibc-2.34-1.el9.x86_64.rpm", {
-        type: "application/x-rpm",
-      }),
-      new File(["rpm2"], "glibc-2.34-1.el9.i686.rpm", {
-        type: "application/x-rpm",
-      }),
-    ];
-    fireEvent.change(input, { target: { files } });
-    // Both should match without conflicts
-    await waitFor(() => {
-      expect(screen.getByText(/2 of 2 RPMs matched/)).toBeInTheDocument();
+    fireEvent.change(input, {
+      target: { files: [new File(["rpm"], filename, { type: "application/x-rpm" })] },
     });
-    // No conflict alerts
-    expect(screen.queryByText(/Conflicting uploads/)).not.toBeInTheDocument();
+    await screen.findByText(`Ready to upload ${filename}`, { exact: false });
+    const upload = screen.getByRole("button", { name: /confirm|upload/i });
+    expect(upload).toBeEnabled();
+    await userEvent.click(upload);
+    expect(onUpload).toHaveBeenCalledTimes(1);
+    await screen.findByTestId("upload-match-result");
   });
 
-  // The server picks the package from the filename the way
-  // RpmFilename::parse_untrusted and filename_target read it, and a noarch
-  // build never matches an arch-specific package. The batch keying must
-  // agree: key every file the server would match to the package it would
-  // match, and leave a file the filename shows is another build unmatched.
-  describe("keys files the way the server matches them", () => {
-    function dropOne(needsUploadPackages: string[], filename: string) {
-      render(
-        <RpmBatchUploadModal
-          isOpen={true}
-          needsUploadPackages={needsUploadPackages}
-          onBatchUpload={vi.fn()}
-          onClose={vi.fn()}
-        />,
-      );
-      const input = document.getElementById("rpm-batch-file-input")!;
-      fireEvent.change(input, {
-        target: {
-          files: [new File(["rpm"], filename, { type: "application/x-rpm" })],
-        },
-      });
-    }
-
-    it.each([
-      ["a filename with no version part", ["units.aarch64"], "units.aarch64.rpm", "units.aarch64"],
-      ["a shortened-prefix name", ["epel-release.noarch"], "epel-release-latest-9.noarch.rpm", "epel-release.noarch"],
-      ["a vendor underscore name", ["google-chrome-stable.x86_64"], "google-chrome-stable_current_x86_64.rpm", "google-chrome-stable.x86_64"],
-      ["an upper-case .RPM suffix", ["units.aarch64"], "units-2.21-4.el9.aarch64.RPM", "units.aarch64"],
-    ])("matches %s", async (_label, needs, filename, key) => {
-      dropOne(needs, filename);
-      const list = await screen.findByRole("list", { name: "Matched RPMs" });
-      expect(within(list).getByText(key)).toBeInTheDocument();
-      expect(within(list).getByText(filename)).toBeInTheDocument();
-    });
-
-    it.each([
-      ["a noarch file for an arch-specific package", "units-2.21-4.el9.noarch.rpm"],
-      ["a file built for another architecture", "units-2.21-4.el9.x86_64.rpm"],
-    ])("leaves %s unmatched", async (_label, filename) => {
-      dropOne(["units.aarch64"], filename);
-      await screen.findByText(/0 of 1 RPMs matched/);
-      expect(screen.getByText("Unmatched Files")).toBeInTheDocument();
-      expect(screen.queryByRole("list", { name: "Matched RPMs" })).toBeNull();
-    });
-  });
-});
-
-// The server decides the match from the RPM header; the filename only picks
-// which package to check (match_uploaded_rpm in crates/refine). The modal
-// must never refuse a file the server would accept, and refuses early only
-// what the filename shows can never match this package.
-describe("validateRpmFile", () => {
-  it.each([
-    ["full NEVRA filename", "units", "aarch64", "units-2.21-4.el9.aarch64.rpm"],
-    ["noarch package with a noarch file", "epel-release", "noarch", "epel-release-9-7.el9.noarch.rpm"],
-    ["filename with no version part", "units", "aarch64", "units.aarch64.rpm"],
-    ["no-version filename whose name is not the package's", "units", "aarch64", "units-snapshot.aarch64.rpm"],
-    ["vendor underscore arch suffix", "google-chrome-stable", "x86_64", "google-chrome-stable_current_x86_64.rpm"],
-    ["shortened-prefix name the server matches", "epel-release", "noarch", "epel-release-latest-9.noarch.rpm"],
-    ["uppercase .RPM suffix the server allows", "units", "aarch64", "units-2.21-4.el9.aarch64.RPM"],
-    ["filename with no recognised arch, left to the header", "units", "aarch64", "units-latest.rpm"],
-  ])("accepts %s", (_label, name, arch, filename) => {
-    expect(validateRpmFile(name, arch, filename)).toEqual({ valid: true });
-  });
-
-  it("refuses a noarch file for an arch-specific package", () => {
-    const result = validateRpmFile("units", "aarch64", "units-2.21-4.el9.noarch.rpm");
-    expect(result.valid).toBe(false);
-    expect(result.error).toMatch(/Expected architecture "aarch64"/);
-    expect(result.error).not.toMatch(/or "noarch"/);
-  });
-
-  it("refuses a file built for another architecture", () => {
-    const result = validateRpmFile("units", "aarch64", "units-2.21-4.el9.x86_64.rpm");
-    expect(result.valid).toBe(false);
-    expect(result.error).toMatch(/Expected architecture "aarch64"/);
-  });
-
-  it("refuses a file whose name names another package", () => {
-    const result = validateRpmFile("units", "aarch64", "gnu-units-2.21-4.el9.aarch64.rpm");
-    expect(result).toEqual({
-      valid: false,
-      error: 'Expected package "units", filename suggests "gnu-units"',
-    });
-  });
-
-  it("refuses a no-version filename for another architecture", () => {
-    expect(validateRpmFile("units", "aarch64", "units.noarch.rpm").valid).toBe(false);
-  });
-
-  it("refuses a file that is not an .rpm", () => {
-    expect(validateRpmFile("units", "aarch64", "units-2.21-4.el9.aarch64.tar.gz")).toEqual({
+  it("refuses a file that is not an .rpm, as the server always does", () => {
+    expect(validateRpmFile("units-2.21-4.el9.aarch64.tar.gz")).toEqual({
       valid: false,
       error: "File must be an .rpm package",
     });
+  });
+
+  it("accepts any .rpm name, in any case", () => {
+    expect(validateRpmFile("x.RPM")).toEqual({ valid: true });
   });
 });

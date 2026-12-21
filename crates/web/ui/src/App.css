@@ -1422,10 +1422,6 @@ body,
   display: none;
 }
 
-.inspectah-rpm-batch__match-summary {
-  font-weight: var(--pf-t--global--font--weight--body--bold);
-}
-
 .inspectah-rpm-batch__section {
   margin-bottom: var(--pf-t--global--spacer--md);
 }
@@ -1445,10 +1441,6 @@ body,
 
 .inspectah-rpm-batch__alert {
   margin-bottom: var(--pf-t--global--spacer--md);
-}
-
-.inspectah-rpm-batch__conflict {
-  margin-bottom: var(--pf-t--global--spacer--sm);
 }
 
 .inspectah-rpm-batch__checklist {

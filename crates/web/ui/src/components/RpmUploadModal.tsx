@@ -15,13 +15,11 @@ import {
 import {
   CheckCircleIcon,
   ExclamationCircleIcon,
+  ExclamationTriangleIcon,
 } from "@patternfly/react-icons";
 import type { UploadMatchResult } from "../hooks/useRpmUpload";
-import {
-  hasRpmSuffix,
-  namesPackage,
-  parseRpmFilename,
-} from "../utils/rpmFilename";
+
+const RPM_SUFFIX = ".rpm";
 
 export interface RpmUploadModalProps {
   isOpen: boolean;
@@ -37,41 +35,21 @@ export interface RpmUploadModalProps {
 }
 
 /**
- * Pre-check a chosen file against the package the modal uploads for.
+ * Pre-check a chosen file before it is sent.
  *
- * The server identifies an upload by its RPM header; the filename only
- * picks which package to check. So this refuses only a file whose name
- * shows it is another package or another build: a different arch, which
- * includes a noarch file for an arch-specific package (the server never
- * matches a noarch build to one), or, in a `name-version-release` name, a
- * different name. A name with no version part (`units.aarch64.rpm`,
- * `google-chrome-stable_current_x86_64.rpm`) does not reliably give the
- * package name, and a filename with no arch the server's parser knows
- * gives nothing; the header decides those.
+ * The server identifies an upload by its RPM header: an exact NEVRA
+ * filename, then a package the filename picks checked against the header,
+ * then the header's own `name.arch`. The filename proves nothing about the
+ * header, so this refuses only what the server refuses whatever the
+ * content, a name not ending in `.rpm` in any case. Which package the file
+ * is, or that it is none, comes from the server's answer.
  */
-export function validateRpmFile(
-  packageName: string,
-  arch: string,
-  filename: string,
-): { valid: boolean; error?: string } {
-  if (!hasRpmSuffix(filename)) {
+export function validateRpmFile(filename: string): {
+  valid: boolean;
+  error?: string;
+} {
+  if (!filename.toLowerCase().endsWith(RPM_SUFFIX)) {
     return { valid: false, error: "File must be an .rpm package" };
-  }
-  const parsed = parseRpmFilename(filename);
-  if (!parsed) {
-    return { valid: true };
-  }
-  if (parsed.hasVersion && !namesPackage(parsed.name, packageName)) {
-    return {
-      valid: false,
-      error: `Expected package "${packageName}", filename suggests "${parsed.name}"`,
-    };
-  }
-  if (parsed.arch !== arch) {
-    return {
-      valid: false,
-      error: `Expected architecture "${arch}", filename says "${parsed.arch}"`,
-    };
   }
   return { valid: true };
 }
@@ -99,6 +77,7 @@ export function RpmUploadModal({
   );
   const [uploadError, setUploadError] = useState<string | null>(null);
   const uploadAreaRef = useRef<HTMLDivElement>(null);
+  const expectedKey = `${packageName}.${packageArch}`;
 
   // Focus the upload area on open
   useEffect(() => {
@@ -116,11 +95,9 @@ export function RpmUploadModal({
       setFile(selectedFile);
       setFilename(selectedFile.name);
       setUploadError(null);
-      setValidation(
-        validateRpmFile(packageName, packageArch, selectedFile.name),
-      );
+      setValidation(validateRpmFile(selectedFile.name));
     },
-    [packageName, packageArch],
+    [],
   );
 
   const handleClear = useCallback(() => {
@@ -190,10 +167,12 @@ export function RpmUploadModal({
       <ModalHeader title={`Upload RPM for ${packageName}`} />
       <ModalBody>
         <Content component="p">
-          Expected filename pattern:{" "}
+          Usually named{" "}
           <code>
             {packageName}-*-*.{packageArch}.rpm
           </code>
+          . inspectah identifies the package from the RPM header when it is
+          uploaded.
         </Content>
         <div ref={uploadAreaRef} tabIndex={-1}>
           <FileUpload
@@ -222,7 +201,7 @@ export function RpmUploadModal({
               }
             >
               {validation.valid
-                ? `${filename} matches ${packageName}`
+                ? `Ready to upload ${filename}`
                 : validation.error}
             </HelperTextItem>
           </HelperText>
@@ -234,23 +213,36 @@ export function RpmUploadModal({
             </HelperTextItem>
           </HelperText>
         )}
-        {matchResult && matchResult.status === "matched" && (
+        {matchResult?.matched && (
           <HelperText data-testid="upload-match-result">
-            <HelperTextItem variant="success" icon={<CheckCircleIcon />}>
-              Matched to {matchResult.matched}
-            </HelperTextItem>
+            {matchResult.matched === expectedKey ? (
+              <HelperTextItem variant="success" icon={<CheckCircleIcon />}>
+                Matched to {matchResult.matched}
+              </HelperTextItem>
+            ) : (
+              // The header named another package that needs an RPM: that
+              // row is the one now uploaded, and this one still needs one.
+              <HelperTextItem
+                variant="warning"
+                icon={<ExclamationTriangleIcon />}
+              >
+                Matched to {matchResult.matched}, not {expectedKey}
+              </HelperTextItem>
+            )}
           </HelperText>
         )}
-        {matchResult && matchResult.status === "unmatched" && (
+        {matchResult && !matchResult.matched && (
           <Alert
             variant="warning"
             isInline
             isPlain
+            // PatternFly's default h4 skips levels under the dialog's h1.
+            component="h2"
             title="No matching package"
             data-testid="upload-unmatched-warning"
           >
-            RPM uploaded but no matching package found. Check that the filename
-            matches a package in the list.
+            The RPM is staged, but its RPM header matches no package that
+            needs an RPM.
           </Alert>
         )}
       </ModalBody>

@@ -45,17 +45,18 @@ Where each path applies them:
   `OtherPackage` (demoted and warned as a missing file is), then rewinds
   the handle. Forgetting the rewind copies the file from the end of its
   header; `export_takes_the_version_from_the_staged_header` pins it.
-- **Upload dialogs** (`crates/web/ui/src/utils/rpmFilename.ts`, used by
-  `RpmUploadModal` and `RpmBatchUploadModal`): pre-checks only, which
-  must never refuse or mis-key a file the server would match. The module
-  is the one client copy of `RpmFilename::parse_untrusted`, its
-  `KNOWN_ARCHES` list and the shortened-prefix name match, so a change to
-  either side needs the other. The single-file dialog refuses a different
-  arch (a noarch file for an arch-specific package included) and a
-  different name only in a `name-version-release` filename. The batch
-  dialog keys a file only to a package with the filename's arch, trying
-  the server's `-` prefixes and then `_` prefixes for vendor names; a
-  file it cannot key stays unmatched and is not sent.
+- **Upload dialogs** (`RpmUploadModal`, `RpmBatchUploadModal`, and
+  `useRpmUpload` in `crates/web/ui/src/`): no identity verdict, and no
+  client copy of the server's filename rules. The server tries an exact
+  NEVRA, then a filename-picked package checked against the header, then
+  the header's own `name.arch`; a name cannot show which applies, so a
+  client guess is wrong both ways (it refused `vendor-1-1.aarch64.rpm`
+  holding `units.aarch64`, and keyed `foo_current_x86_64.rpm` holding
+  `bar` to `foo`). The dialogs refuse only a name not ending in `.rpm`,
+  in any case. The batch dialog sends every `.rpm` and shows each file's
+  outcome from the response: matched package, staged unmatched, or the
+  refusal. The hook marks a package uploaded only from a non-null
+  `matched`, keyed by that value; an unmatched response marks nothing.
 
 What the retained handle buys, and what it does not: a rename or a new
 file at the staged name cannot redirect the header read or the copy. A

@@ -86,7 +86,7 @@ describe("useRpmUpload", () => {
       type: "application/x-rpm",
     });
     await act(async () => {
-      await result.current.uploadRpm("nginx.x86_64", mockFile);
+      await result.current.uploadRpm(mockFile);
     });
     // Verify POST was called
     expect(mockFetch).toHaveBeenCalledWith(
@@ -112,7 +112,7 @@ describe("useRpmUpload", () => {
     });
     const mockFile = new File(["rpm-content"], "nginx-1.24-1.el9.x86_64.rpm");
     await act(async () => {
-      await result.current.uploadRpm("nginx.x86_64", mockFile);
+      await result.current.uploadRpm(mockFile);
     });
     expect(result.current.getRowState("nginx.x86_64")).toBe(
       "uploaded_excluded",
@@ -143,7 +143,7 @@ describe("useRpmUpload", () => {
     });
     const mockFile = new File(["rpm-content"], "nginx-1.24-1.el9.x86_64.rpm");
     await act(async () => {
-      await result.current.uploadRpm("nginx.x86_64", mockFile);
+      await result.current.uploadRpm(mockFile);
     });
     expect(result.current.getRowState("nginx.x86_64")).toBe(
       "uploaded_excluded",
@@ -163,39 +163,6 @@ describe("useRpmUpload", () => {
     expect(result.current.getRowState("nginx.x86_64")).toBe(
       "uploaded_excluded",
     );
-  });
-
-  it("validateFilename accepts matching NEVRA", () => {
-    const { result } = renderHook(() => useRpmUpload());
-    expect(
-      result.current.validateFilename(
-        "nginx",
-        "x86_64",
-        "nginx-1.24-1.el9.x86_64.rpm",
-      ),
-    ).toEqual({ valid: true });
-  });
-
-  it("validateFilename rejects wrong package name", () => {
-    const { result } = renderHook(() => useRpmUpload());
-    const validation = result.current.validateFilename(
-      "nginx",
-      "x86_64",
-      "httpd-2.4-1.el9.x86_64.rpm",
-    );
-    expect(validation.valid).toBe(false);
-    expect(validation.error).toContain("nginx");
-  });
-
-  it("validateFilename rejects non-.rpm extension", () => {
-    const { result } = renderHook(() => useRpmUpload());
-    const validation = result.current.validateFilename(
-      "nginx",
-      "x86_64",
-      "nginx-1.24-1.el9.x86_64.tar.gz",
-    );
-    expect(validation.valid).toBe(false);
-    expect(validation.error).toContain(".rpm");
   });
 
   it("needsUploadCount counts packages still needing uploads", async () => {
@@ -225,66 +192,9 @@ describe("useRpmUpload", () => {
     expect(result.current.needsUploadCount).toBe(3);
     const mockFile = new File(["rpm"], "nginx-1.0-1.el9.x86_64.rpm");
     await act(async () => {
-      await result.current.uploadRpm("nginx.x86_64", mockFile);
+      await result.current.uploadRpm(mockFile);
     });
     expect(result.current.needsUploadCount).toBe(2);
-  });
-
-  it("batchMatch matches files to packages by name.arch", () => {
-    const { result } = renderHook(() => useRpmUpload());
-    act(() => {
-      result.current.initFromBackend([
-        {
-          name: "nginx",
-          arch: "x86_64",
-          repoless_annotation: "manual",
-          repoless_cached: false,
-        },
-        {
-          name: "custom-agent",
-          arch: "x86_64",
-          repoless_annotation: "manual",
-          repoless_cached: false,
-        },
-      ]);
-    });
-    const files = [
-      new File(["rpm1"], "nginx-1.24-1.el9.x86_64.rpm"),
-      new File(["rpm2"], "custom-agent-2.0-1.el9.x86_64.rpm"),
-      new File(["rpm3"], "unrelated-3.0-1.el9.x86_64.rpm"),
-    ];
-    let matchResult: ReturnType<typeof result.current.batchMatch>;
-    act(() => {
-      matchResult = result.current.batchMatch(files);
-    });
-    expect(matchResult!.matched).toHaveLength(2);
-    expect(matchResult!.unmatched).toHaveLength(1);
-    expect(matchResult!.conflicts).toHaveLength(0);
-  });
-
-  it("batchMatch detects conflicts when multiple files match same package", () => {
-    const { result } = renderHook(() => useRpmUpload());
-    act(() => {
-      result.current.initFromBackend([
-        {
-          name: "nginx",
-          arch: "x86_64",
-          repoless_annotation: "manual",
-          repoless_cached: false,
-        },
-      ]);
-    });
-    const files = [
-      new File(["rpm1"], "nginx-1.24-1.el9.x86_64.rpm"),
-      new File(["rpm2"], "nginx-1.25-1.el9.x86_64.rpm"),
-    ];
-    let matchResult: ReturnType<typeof result.current.batchMatch>;
-    act(() => {
-      matchResult = result.current.batchMatch(files);
-    });
-    expect(matchResult!.conflicts).toHaveLength(1);
-    expect(matchResult!.conflicts[0].packageName).toBe("nginx.x86_64");
-    expect(matchResult!.conflicts[0].files).toHaveLength(2);
   });
 
   it("uploadRpm returns match result from backend", async () => {
@@ -306,7 +216,7 @@ describe("useRpmUpload", () => {
     const mockFile = new File(["rpm"], "nginx-1.24-1.el9.x86_64.rpm");
     let matchResult: Awaited<ReturnType<typeof result.current.uploadRpm>>;
     await act(async () => {
-      matchResult = await result.current.uploadRpm("nginx.x86_64", mockFile);
+      matchResult = await result.current.uploadRpm(mockFile);
     });
     expect(matchResult!.status).toBe("matched");
     expect(matchResult!.matched).toBe("nginx.x86_64");
@@ -331,12 +241,38 @@ describe("useRpmUpload", () => {
     });
     const mockFile = new File(["rpm"], "wrong-package-1.0-1.el9.x86_64.rpm");
     await act(async () => {
-      await result.current.uploadRpm("nginx.x86_64", mockFile);
+      await result.current.uploadRpm(mockFile);
     });
     expect(result.current.hasUnmatchedUploads).toBe(true);
     expect(result.current.unmatchedUploads).toContain(
       "wrong-package-1.0-1.el9.x86_64.rpm",
     );
+    // Staged, but no package's: the row the client meant still needs an RPM.
+    expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
+    expect(result.current.needsUploadCount).toBe(1);
+  });
+
+  // The server identifies a file by its RPM header, so the package it
+  // names can differ from any package the filename suggests.
+  it("marks the package the server matched uploaded, not another", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ uploaded: 1, matched: "bar.x86_64", status: "matched" }),
+    });
+    const { result } = renderHook(() => useRpmUpload());
+    act(() => {
+      result.current.initFromBackend([
+        { name: "foo", arch: "x86_64", repoless_annotation: "manual", repoless_cached: false },
+        { name: "bar", arch: "x86_64", repoless_annotation: "manual", repoless_cached: false },
+      ]);
+    });
+    const mockFile = new File(["rpm"], "foo_current_x86_64.rpm");
+    await act(async () => {
+      await result.current.uploadRpm(mockFile);
+    });
+    expect(result.current.getRowState("bar.x86_64")).toBe("uploaded_excluded");
+    expect(result.current.getRowState("foo.x86_64")).toBe("needs_upload");
+    expect(result.current.needsUploadPackages).toEqual(["foo.x86_64"]);
   });
 
   it("disambiguates multilib packages with same name but different arch", () => {
@@ -360,18 +296,6 @@ describe("useRpmUpload", () => {
     expect(result.current.getRowState("glibc.x86_64")).toBe("needs_upload");
     expect(result.current.getRowState("glibc.i686")).toBe("needs_upload");
     expect(result.current.needsUploadCount).toBe(2);
-
-    const files = [
-      new File(["rpm1"], "glibc-2.34-1.el9.x86_64.rpm"),
-      new File(["rpm2"], "glibc-2.34-1.el9.i686.rpm"),
-    ];
-    let matchResult: ReturnType<typeof result.current.batchMatch>;
-    act(() => {
-      matchResult = result.current.batchMatch(files);
-    });
-    expect(matchResult!.matched).toHaveLength(2);
-    expect(matchResult!.unmatched).toHaveLength(0);
-    expect(matchResult!.conflicts).toHaveLength(0);
   });
 
   // Every refusal the upload routes can return carries its reason in a
@@ -414,7 +338,7 @@ describe("useRpmUpload", () => {
       const { result } = renderHook(() => useRpmUpload());
       const mockFile = new File(["rpm"], "nginx-1.24-1.el9.x86_64.rpm");
       await expect(
-        result.current.uploadRpm("nginx.x86_64", mockFile),
+        result.current.uploadRpm(mockFile),
       ).rejects.toThrow(`Upload failed (${status}): ${error}`);
     },
   );
@@ -439,7 +363,7 @@ describe("useRpmUpload", () => {
     });
     const mockFile = new File(["rpm"], "nginx-1.24-1.el9.x86_64.rpm");
     await expect(
-      result.current.uploadRpm("nginx.x86_64", mockFile),
+      result.current.uploadRpm(mockFile),
     ).rejects.toThrow("already staged");
     expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
   });
@@ -495,54 +419,57 @@ describe("useRpmUpload", () => {
     const { result } = renderHook(() => useRpmUpload());
     const mockFile = new File(["rpm"], "nginx-1.24-1.el9.x86_64.rpm");
     await expect(
-      result.current.uploadRpm("nginx.x86_64", mockFile),
+      result.current.uploadRpm(mockFile),
     ).rejects.toThrow("Upload failed (502): Bad Gateway");
   });
 
-  it("applyBatchMatch posts every file past a refusal and returns the failures", async () => {
+  it("uploadFiles posts every file past a refusal and reports what the server made of each", async () => {
     mockFetch
-      .mockResolvedValueOnce({ ok: true, json: async () => matchedResponse })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ uploaded: 1, matched: "bar.x86_64", status: "matched" }),
+      })
       .mockResolvedValueOnce({
         ok: false,
         status: 413,
         statusText: "",
         json: async () => ({ error: "failed to read stream" }),
       })
-      .mockResolvedValueOnce({ ok: true, json: async () => matchedResponse });
+      .mockResolvedValueOnce({ ok: true, json: async () => unmatchedResponse });
     const { result } = renderHook(() => useRpmUpload());
-    const a = new File(["rpm"], "a-1-1.el9.x86_64.rpm");
-    const b = new File(["rpm"], "b-1-1.el9.x86_64.rpm");
-    const c = new File(["rpm"], "c-1-1.el9.x86_64.rpm");
-    let failures: Awaited<ReturnType<typeof result.current.applyBatchMatch>> = [];
-    await act(async () => {
-      failures = await result.current.applyBatchMatch([
-        { packageName: "a.x86_64", file: a },
-        { packageName: "b.x86_64", file: b },
-        { packageName: "c.x86_64", file: c },
+    act(() => {
+      result.current.initFromBackend([
+        { name: "foo", arch: "x86_64", repoless_annotation: "manual", repoless_cached: false },
+        { name: "bar", arch: "x86_64", repoless_annotation: "manual", repoless_cached: false },
       ]);
     });
+    const a = new File(["rpm"], "foo_current_x86_64.rpm");
+    const b = new File(["rpm"], "b-1-1.el9.x86_64.rpm");
+    const c = new File(["rpm"], "download.rpm");
+    let outcomes: Awaited<ReturnType<typeof result.current.uploadFiles>> = [];
+    await act(async () => {
+      outcomes = await result.current.uploadFiles([a, b, c]);
+    });
     expect(mockFetch).toHaveBeenCalledTimes(3);
-    expect(failures).toEqual([
-      {
-        packageName: "b.x86_64",
-        file: b,
-        message: "Upload failed (413): failed to read stream",
-      },
+    expect(outcomes).toEqual([
+      { file: a, status: "matched", matched: "bar.x86_64" },
+      { file: b, status: "refused", message: "Upload failed (413): failed to read stream" },
+      { file: c, status: "unmatched" },
     ]);
+    expect(result.current.getRowState("bar.x86_64")).toBe("uploaded_excluded");
+    expect(result.current.getRowState("foo.x86_64")).toBe("needs_upload");
   });
 
-  it("applyBatchMatch reports a request that never reached the server", async () => {
+  it("uploadFiles reports a request that never reached the server", async () => {
     mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const { result } = renderHook(() => useRpmUpload());
     const a = new File(["rpm"], "a-1-1.el9.x86_64.rpm");
-    let failures: Awaited<ReturnType<typeof result.current.applyBatchMatch>> = [];
+    let outcomes: Awaited<ReturnType<typeof result.current.uploadFiles>> = [];
     await act(async () => {
-      failures = await result.current.applyBatchMatch([
-        { packageName: "a.x86_64", file: a },
-      ]);
+      outcomes = await result.current.uploadFiles([a]);
     });
-    expect(failures).toEqual([
-      { packageName: "a.x86_64", file: a, message: "Failed to fetch" },
+    expect(outcomes).toEqual([
+      { file: a, status: "refused", message: "Failed to fetch" },
     ]);
   });
 });

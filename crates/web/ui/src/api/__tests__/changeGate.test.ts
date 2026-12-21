@@ -83,7 +83,7 @@ describe("change gate", () => {
     const { result } = renderHook(() => useRpmUpload());
     const file = new File(["x"], "nginx-1-1.x86_64.rpm");
     await act(async () => {
-      await expect(result.current.uploadRpm("nginx.x86_64", file)).rejects.toBeInstanceOf(
+      await expect(result.current.uploadRpm(file)).rejects.toBeInstanceOf(
         ChangesPausedError,
       );
       await expect(result.current.removeUpload("nginx.x86_64")).rejects.toBeInstanceOf(
