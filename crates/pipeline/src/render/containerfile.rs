@@ -1661,6 +1661,11 @@ fn packages_section_lines(
         lines.push(String::new());
         lines.push("# === Repo-less RPM packages ===".into());
         lines.extend(advice);
+        // A blank line ends the block before the next header; the refused
+        // lines below write their own.
+        if refused_groups.is_empty() && refused_packages.is_empty() {
+            lines.push(String::new());
+        }
     }
 
     if !refused_groups.is_empty() {
@@ -4177,6 +4182,36 @@ mod tests {
         assert!(
             output.contains("    htop \\"),
             "the control: an ordinary package still installs:\n{output}"
+        );
+    }
+
+    /// The repo-less block ends with a blank line, so it does not run into
+    /// the section header after it.
+    #[test]
+    fn the_repoless_block_is_followed_by_a_blank_line() {
+        let mut snap = snapshot_with_packages(&["vendor-release", "htop"]);
+        for pkg in snap
+            .rpm
+            .as_mut()
+            .expect("fixture has an rpm section")
+            .packages_added
+            .iter_mut()
+            .filter(|p| p.name == "vendor-release")
+        {
+            pkg.source_repo = "@commandline".into();
+            pkg.repoless_annotation = "No repo source: manual resolution needed".into();
+        }
+        let output = render_containerfile(&snap, None, None);
+
+        let lines: Vec<&str> = output.lines().collect();
+        let last = lines
+            .iter()
+            .position(|l| *l == "# RUN dnf install vendor-release")
+            .unwrap_or_else(|| panic!("the MANUAL block ends with its install line:\n{output}"));
+        assert_eq!(
+            lines.get(last + 1),
+            Some(&""),
+            "a blank line follows the repo-less block:\n{output}"
         );
     }
 

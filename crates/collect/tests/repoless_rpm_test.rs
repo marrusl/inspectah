@@ -327,9 +327,9 @@ const BOOTSTRAP_REPO_CONTENT: &str = "[bootstrap]\nname=Vendor bootstrap\nenable
 const GPG_KEY_CONTENT: &str = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n";
 
 /// The annotation an `@commandline` candidate gets when classification
-/// does not apply to it: the reason the scan has always produced, plus
-/// the cache-scan suffix.
-const PLAIN_COMMANDLINE_ANNOTATION: &str = "No repo source: repo '@commandline' not in enabled repos, cached RPM bundled (pre-excluded, no GPG verification)";
+/// does not apply to it: installed from a local file, which is not a
+/// repo, plus the cache-scan suffix.
+const PLAIN_COMMANDLINE_ANNOTATION: &str = "No repo source: installed from a local file, cached RPM bundled (pre-excluded, no GPG verification)";
 
 /// The annotation for a candidate that provides repository configuration
 /// the export carries but that no enabled repo serves by name.

@@ -23,6 +23,7 @@ COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/
 # COPY repoless-packages/gateb-probe-1.0-1.noarch.rpm /tmp/
 # RUN dnf localinstall -y /tmp/gateb-probe-1.0-1.noarch.rpm \
 #     && rm /tmp/gateb-probe-1.0-1.noarch.rpm
+
 # "Container Management" degraded (member excluded): members rendered individually
 # Optional members from "Container Management"
 

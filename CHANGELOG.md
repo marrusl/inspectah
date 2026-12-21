@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Refine lists a package from a disabled repo it cannot install from**: a package installed from a repo the host keeps disabled, whose `.repo` file is missing, excluded or has no source, had no row in Packages, so it could not be seen, included or given an RPM. It now has a row with an upload button, as an `@commandline` package does.
 - **Fleet users no longer take one host's password, shell, home, sudo or keys**: Where the hosts disagree on one of these for a local user, the aggregate gives the user no password, `/usr/sbin/nologin`, `/home/<name>`, no sudo flag or no SSH keys, and says so in a warning line and the audit report, in place of the first host's value.
 - **The sidebar marks Configuration Files and Compose as open**: opened from the search, a number key or a `#configs` or `#compose` link, either section left no sidebar link marked current, so a screen reader could not tell where you were and no entry was highlighted. The Configuration Files or Containers link is now marked.
+- **The repo-less block no longer runs into the next section**: in the generated Containerfile, the Repo-less RPM packages block now ends with a blank line, where its last line was followed directly by the next header or note. Export again to get it.
 
 ## [0.9.1-beta.3] - 2026-12-17
 

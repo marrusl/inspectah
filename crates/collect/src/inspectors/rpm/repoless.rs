@@ -374,6 +374,10 @@ pub fn scan_dnf_cache_for_repoless(
             Some(n) => format!(
                 "No repo source: owns {n} captured repo file(s) but is not available from them"
             ),
+            // `@commandline` is not a repo: the package was installed from a file.
+            None if pkg.source_repo == COMMANDLINE_REPO => {
+                "No repo source: installed from a local file".to_string()
+            }
             None if is_disabled_repo => format!(
                 "No repo source: repo '{}' not in enabled repos",
                 pkg.source_repo
