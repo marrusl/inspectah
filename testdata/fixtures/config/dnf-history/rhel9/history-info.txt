@@ -1,0 +1,559 @@
+Transaction ID : 5
+Begin time     : Mon Dec 21 13:20:55 2026
+Begin rpmdb    : 6fa91afe9192ad08251b9e801150bbf58d61aae1b920cea6b0697834c4f3ba8e
+End time       : Mon Dec 21 13:20:55 2026 (0 seconds)
+End rpmdb      : b9c88b90d793d39ee4765ae2c0e447de1f3967cf0883f0f3d8afa83e6f91f3e4
+User           : user <user>
+Return-Code    : Success
+Releasever     : 9
+Command Line   : --disablerepo=* -y autoremove
+Persistence    : Persist
+Comment        : 
+Packages Altered:
+    Removed libfastjson-0.99.9-5.el9.aarch64 @@System
+-------------------------------------------------------------------------------
+Transaction ID : 4
+Begin time     : Mon Dec 21 13:20:37 2026
+Begin rpmdb    : 5e411b0c990a3e45874cdf2e27881a92805ebe9618ce1632190957f4114001fc
+End time       : Mon Dec 21 13:20:37 2026 (0 seconds)
+End rpmdb      : 6fa91afe9192ad08251b9e801150bbf58d61aae1b920cea6b0697834c4f3ba8e
+User           : user <user>
+Return-Code    : Success
+Releasever     : 9
+Command Line   : -C -y remove chrony
+Persistence    : Persist
+Comment        : 
+Packages Altered:
+    Removed chrony-4.8-1.el9.aarch64 @@System
+Scriptlet output:
+   1 Removed "/etc/systemd/system/multi-user.target.wants/chronyd.service".
+   2 warning: /etc/chrony.keys saved as /etc/chrony.keys.rpmsave
+   3 warning: /etc/chrony.conf saved as /etc/chrony.conf.rpmsave
+-------------------------------------------------------------------------------
+Transaction ID : 3
+Begin time     : Mon Dec 21 13:20:35 2026
+Begin rpmdb    : 5e411b0c990a3e45874cdf2e27881a92805ebe9618ce1632190957f4114001fc
+End time       : Mon Dec 21 13:20:35 2026 (0 seconds)
+End rpmdb      : 5e411b0c990a3e45874cdf2e27881a92805ebe9618ce1632190957f4114001fc
+User           : user <user>
+Return-Code    : Success
+Releasever     : 9
+Command Line   : 
+Persistence    : Unknown
+Comment        : 
+Packages Altered:
+    Reason Change libestr-0.1.11-4.el9.aarch64 @rhel-9-for-aarch64-appstream-rpms
+-------------------------------------------------------------------------------
+Transaction ID : 2
+Begin time     : Mon Dec 21 13:20:34 2026
+Begin rpmdb    : df39d54de0e48e0bf55af981d3cb04ebdf5133b9f70afd3d3c968e4208cbadc0
+End time       : Mon Dec 21 13:20:34 2026 (0 seconds)
+End rpmdb      : 5e411b0c990a3e45874cdf2e27881a92805ebe9618ce1632190957f4114001fc
+User           : user <user>
+Return-Code    : Success
+Releasever     : 9
+Command Line   : -C -y remove --noautoremove rsyslog
+Persistence    : Persist
+Comment        : 
+Packages Altered:
+    Removed rsyslog-8.2510.0-2.el9_8.2.aarch64           @@System
+    Removed rsyslog-logrotate-8.2510.0-2.el9_8.2.aarch64 @@System
+Scriptlet output:
+   1 Removed "/etc/systemd/system/multi-user.target.wants/rsyslog.service".
+   2 warning: /etc/rsyslog.conf saved as /etc/rsyslog.conf.rpmsave
+-------------------------------------------------------------------------------
+Transaction ID : 1
+Begin time     : Mon Oct 26 16:25:08 2026
+Begin rpmdb    : e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+End time       : Mon Oct 26 16:26:28 2026 (80 seconds)
+End rpmdb      : df39d54de0e48e0bf55af981d3cb04ebdf5133b9f70afd3d3c968e4208cbadc0
+User           : System <unset>
+Return-Code    : Success
+Releasever     : 9.8
+Command Line   : 
+Persistence    : Unknown
+Comment        : 
+Packages Altered:
+    Install basesystem-11-13.el9.noarch                                  @rhel-9-for-aarch64-baseos-rpms
+    Install cpio-2.13-16.el9.aarch64                                     @rhel-9-for-aarch64-baseos-rpms
+    Install crontabs-1.11-27.20190603git.el9_0.noarch                    @rhel-9-for-aarch64-baseos-rpms
+    Install dejavu-sans-fonts-2.37-18.el9.noarch                         @rhel-9-for-aarch64-baseos-rpms
+    Install diffutils-3.7-12.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install dosfstools-4.2-3.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install efibootmgr-16-12.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install fonts-filesystem-1:2.0.5-7.el9.1.noarch                      @rhel-9-for-aarch64-baseos-rpms
+    Install gpgme-1.15.1-6.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install grep-3.6-5.el9.aarch64                                       @rhel-9-for-aarch64-baseos-rpms
+    Install groff-base-1.22.4-10.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install hostname-3.23-6.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install jansson-2.14-1.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install json-c-0.14-11.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install json-glib-1.6.6-1.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libaio-0.3.111-13.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libassuan-2.5.5-3.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libcap-ng-0.8.2-7.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libcbor-0.7.0-5.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libcomps-0.1.18-1.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libdaemon-0.14-23.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libgpg-error-1.42-5.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libgudev-237-1.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install libidn2-2.3.0-7.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libjcat-0.1.6-3.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libmodulemd-2.13.0-2.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install libpipeline-1.5.3-4.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libpsl-0.21.1-5.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libpwquality-1.4.4-8.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install libreport-filesystem-2.15.2-6.el9.noarch                     @rhel-9-for-aarch64-baseos-rpms
+    Install libseccomp-2.5.2-2.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libsigsegv-2.13-4.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libunistring-0.9.10-15.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install libutempter-1.2.1-6.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libverto-0.3.2-3.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install libxcrypt-4.4.18-3.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libyaml-0.2.5-7.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install lmdb-libs-0.9.29-3.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install lsscsi-0.32-6.el9.aarch64                                    @rhel-9-for-aarch64-baseos-rpms
+    Install lz4-libs-1.9.3-5.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install lzo-2.10-7.el9.aarch64                                       @rhel-9-for-aarch64-baseos-rpms
+    Install newt-0.52.21-11.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install npth-1.6-8.el9.aarch64                                       @rhel-9-for-aarch64-baseos-rpms
+    Install passwd-0.80-12.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install polkit-pkla-compat-0.1-21.el9.aarch64                        @rhel-9-for-aarch64-baseos-rpms
+    Install popt-1.18-8.el9.aarch64                                      @rhel-9-for-aarch64-baseos-rpms
+    Install prefixdevname-0.1.0-8.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install psmisc-23.4-3.el9.aarch64                                    @rhel-9-for-aarch64-baseos-rpms
+    Install publicsuffix-list-dafsa-20210518-3.el9.noarch                @rhel-9-for-aarch64-baseos-rpms
+    Install python3-chardet-4.0.0-5.el9.noarch                           @rhel-9-for-aarch64-baseos-rpms
+    Install python3-dbus-1.2.18-2.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install python3-decorator-4.4.2-6.el9.noarch                         @rhel-9-for-aarch64-baseos-rpms
+    Install python3-gpg-1.15.1-6.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install python3-iniparse-0.4-45.el9.noarch                           @rhel-9-for-aarch64-baseos-rpms
+    Install python3-inotify-0.9.6-25.el9.noarch                          @rhel-9-for-aarch64-baseos-rpms
+    Install python3-libcomps-0.1.18-1.el9.aarch64                        @rhel-9-for-aarch64-baseos-rpms
+    Install python3-pysocks-1.7.1-12.el9.noarch                          @rhel-9-for-aarch64-baseos-rpms
+    Install python3-pyyaml-5.4.1-6.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install python3-six-1.15.0-9.el9.noarch                              @rhel-9-for-aarch64-baseos-rpms
+    Install readline-8.1-4.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install slang-2.3.2-11.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install snappy-1.1.8-8.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install userspace-rcu-0.12.1-6.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install inih-49-6.el9.aarch64                                        @rhel-9-for-aarch64-baseos-rpms
+    Install libbasicobjects-0.1.1-53.el9.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install libcollection-0.7.0-53.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install libdhash-0.5.0-53.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libini_config-1.3.1-53.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install libpath_utils-0.2.1-53.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install libref_array-0.1.5-53.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install python3-gobject-base-3.40.1-6.el9.aarch64                    @rhel-9-for-aarch64-baseos-rpms
+    Install python3-gobject-base-noarch-3.40.1-6.el9.noarch              @rhel-9-for-aarch64-baseos-rpms
+    Install subscription-manager-rhsm-certificates-20220623-1.el9.noarch @rhel-9-for-aarch64-baseos-rpms
+    Install efivar-libs-38-3.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install gobject-introspection-1.68.0-11.el9.aarch64                  @rhel-9-for-aarch64-baseos-rpms
+    Install keyutils-1.6.3-1.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install keyutils-libs-1.6.3-1.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install libnetfilter_conntrack-1.0.9-1.el9.aarch64                   @rhel-9-for-aarch64-baseos-rpms
+    Install libteam-1.31-16.el9_1.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install shared-mime-info-2.1-5.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install teamd-1.31-16.el9_1.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install dbus-1:1.12.20-8.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install dbus-common-1:1.12.20-8.el9.noarch                           @rhel-9-for-aarch64-baseos-rpms
+    Install gettext-0.21-8.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install gettext-libs-0.21-8.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install gmp-1:6.2.0-13.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install libffi-3.4.2-8.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install lua-libs-5.4.4-4.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install protobuf-c-1.3.3-13.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install zlib-1.2.11-40.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install bash-5.1.8-9.el9.aarch64                                     @rhel-9-for-aarch64-baseos-rpms
+    Install dbus-libs-1:1.12.20-8.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install procps-ng-3.3.17-14.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install python3-setools-4.4.4-1.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install setup-2.13.7-10.el9.noarch                                   @rhel-9-for-aarch64-baseos-rpms
+    Install c-ares-1.19.1-2.el9_4.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libfido2-1.13.0-2.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libmnl-1.0.4-16.el9_4.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libnftnl-1.2.6-4.el9_4.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install squashfs-tools-4.4-10.git1.el9.aarch64                       @rhel-9-for-aarch64-baseos-rpms
+    Install filesystem-3.16-5.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install findutils-1:4.8.0-7.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install fuse-common-3.10.2-9.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install gdbm-libs-1:1.23-1.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libksba-1.5.1-7.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libndp-1.9-1.el9.aarch64                                     @rhel-9-for-aarch64-baseos-rpms
+    Install librhsm-0.0.3-9.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install oniguruma-6.9.6-1.el9.6.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install pcre-8.44-4.el9.aarch64                                      @rhel-9-for-aarch64-baseos-rpms
+    Install python3-systemd-234-19.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install tpm2-tss-3.2.3-1.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install ipset-7.11-11.el9_5.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install ipset-libs-7.11-11.el9_5.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install iptables-libs-1.8.10-11.el9_5.aarch64                        @rhel-9-for-aarch64-baseos-rpms
+    Install iptables-nft-1.8.10-11.el9_5.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install libnfnetlink-1.0.1-23.el9_5.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install os-prober-1.77-12.el9_5.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install alternatives-1.24-2.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install authselect-1.2.6-3.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install authselect-libs-1.2.6-3.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install device-mapper-persistent-data-1.1.0-1.el9.aarch64            @rhel-9-for-aarch64-baseos-rpms
+    Install fuse-libs-2.9.9-17.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install initscripts-rename-device-10.11.8-4.el9.aarch64              @rhel-9-for-aarch64-baseos-rpms
+    Install initscripts-service-10.11.8-4.el9.noarch                     @rhel-9-for-aarch64-baseos-rpms
+    Install libnl3-3.11.0-1.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libnl3-cli-3.11.0-1.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libselinux-3.6-3.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install libselinux-utils-3.6-3.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install libsemanage-3.6-5.el9_6.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libtool-ltdl-2.4.6-46.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install libzstd-1.5.5-1.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install nettle-3.10.1-1.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install openldap-2.6.8-4.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install parted-3.5-3.el9.aarch64                                     @rhel-9-for-aarch64-baseos-rpms
+    Install pciutils-3.7.0-7.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install pciutils-libs-3.7.0-7.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install pigz-2.8-1.el9.aarch64                                       @rhel-9-for-aarch64-baseos-rpms
+    Install libdb-5.3.28-57.el9_6.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install python3-requests-2.25.1-10.el9_6.noarch                      @rhel-9-for-aarch64-baseos-rpms
+    Install which-2.21-30.el9_6.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install cyrus-sasl-lib-2.1.27-22.el9.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install e2fsprogs-1.46.5-8.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install e2fsprogs-libs-1.46.5-8.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install efi-filesystem-6-4.el9.noarch                                @rhel-9-for-aarch64-baseos-rpms
+    Install ethtool-2:6.15-2.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install ima-evm-utils-1.6.2-2.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install iputils-20210202-15.el9_7.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install kmod-28-11.el9.aarch64                                       @rhel-9-for-aarch64-baseos-rpms
+    Install kmod-libs-28-11.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libcom_err-1.46.5-8.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libsepol-3.6-3.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install libsysfs-2.1.1-11.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libtalloc-2.4.3-1.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libuser-0.63-17.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install logrotate-3.18.0-12.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install ncurses-base-6.2-12.20210508.el9.noarch                      @rhel-9-for-aarch64-baseos-rpms
+    Install ncurses-libs-6.2-12.20210508.el9.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install numactl-libs-2.0.19-3.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install polkit-0.117-14.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install python3-setuptools-53.0.0-15.el9.noarch                      @rhel-9-for-aarch64-baseos-rpms
+    Install python3-setuptools-wheel-53.0.0-15.el9.noarch                @rhel-9-for-aarch64-baseos-rpms
+    Install rootfiles-8.1-35.el9.noarch                                  @rhel-9-for-aarch64-baseos-rpms
+    Install usermode-1.114-7.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install virt-what-1.27-2.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install gnupg2-2.3.3-5.el9_7.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install less-590-6.el9.aarch64                                       @rhel-9-for-aarch64-baseos-rpms
+    Install libss-1.46.5-8.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install man-db-2.9.3-9.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install ncurses-6.2-12.20210508.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install polkit-libs-0.117-14.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install python3-dateutil-1:2.9.0.post0-1.el9_7.noarch                @rhel-9-for-aarch64-baseos-rpms
+    Install xfsprogs-6.4.0-7.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install audit-3.1.5-8.el9.aarch64                                    @rhel-9-for-aarch64-baseos-rpms
+    Install audit-libs-3.1.5-8.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install binutils-2.35.2-72.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install binutils-gold-2.35.2-72.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install bzip2-libs-1.0.8-11.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install chrony-4.8-1.el9.aarch64                                     @rhel-9-for-aarch64-baseos-rpms
+    Install cracklib-2.9.6-28.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install cracklib-dicts-2.9.6-28.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install cronie-1.5.7-16.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install cronie-anacron-1.5.7-16.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install crypto-policies-20260224-1.gitea0f072.el9_8.noarch           @rhel-9-for-aarch64-baseos-rpms
+    Install crypto-policies-scripts-20260224-1.gitea0f072.el9_8.noarch   @rhel-9-for-aarch64-baseos-rpms
+    Install cryptsetup-libs-2.8.1-3.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install dmidecode-1:3.6-2.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install dnf-plugins-core-4.3.0-26.el9.noarch                         @rhel-9-for-aarch64-baseos-rpms
+    Install elfutils-debuginfod-client-0.194-1.el9.aarch64               @rhel-9-for-aarch64-baseos-rpms
+    Install elfutils-default-yama-scope-0.194-1.el9.noarch               @rhel-9-for-aarch64-baseos-rpms
+    Install elfutils-libelf-0.194-1.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install elfutils-libs-0.194-1.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install file-5.39-17.el9.aarch64                                     @rhel-9-for-aarch64-baseos-rpms
+    Install file-libs-5.39-17.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install fwupd-2.0.19-2.el9_8.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install grub2-common-1:2.06-126.el9_8.noarch                         @rhel-9-for-aarch64-baseos-rpms
+    Install grub2-efi-aa64-1:2.06-126.el9_8.aarch64                      @rhel-9-for-aarch64-baseos-rpms
+    Install grub2-tools-1:2.06-126.el9_8.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install grub2-tools-minimal-1:2.06-126.el9_8.aarch64                 @rhel-9-for-aarch64-baseos-rpms
+    Install grubby-8.40-69.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install hwdata-0.348-9.22.el9.noarch                                 @rhel-9-for-aarch64-baseos-rpms
+    Install iproute-6.17.0-2.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install iproute-tc-6.17.0-2.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install irqbalance-2:1.9.4-5.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install kexec-tools-2.0.29-17.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install kpartx-0.8.7-45.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libatomic-11.5.0-14.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libblkid-2.37.4-25.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libbpf-2:1.5.0-3.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install libdnf-0.69.0-18.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install libdnf-plugin-subscription-manager-1.29.50-1.el9.aarch64     @rhel-9-for-aarch64-baseos-rpms
+    Install libdrm-2.4.128-1.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install libedit-3.1-39.20210216cvs.el9.aarch64                       @rhel-9-for-aarch64-baseos-rpms
+    Install libfdisk-2.37.4-25.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libgcc-11.5.0-14.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install libgomp-11.5.0-14.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libmount-2.37.4-25.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libnvme-1.16.1-3.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install librepo-1.19.0-1.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install libsmartcols-2.37.4-25.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install libstdc++-11.5.0-14.el9.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libtdb-1.4.14-1.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install libtevent-0.17.1-1.el9.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libuuid-2.37.4-25.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libxmlb-0.3.24-1.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install lshw-B.02.20-4.el9.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install mokutil-2:0.7.2-4.el9.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install mpfr-4.1.0-10.el9.aarch64                                    @rhel-9-for-aarch64-baseos-rpms
+    Install policycoreutils-3.6-5.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install python3-cloud-what-1.29.50-1.el9.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install python3-dnf-plugins-core-4.3.0-26.el9.noarch                 @rhel-9-for-aarch64-baseos-rpms
+    Install python3-hawkey-0.69.0-18.el9.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install python3-libdnf-0.69.0-18.el9.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install python3-librepo-1.19.0-1.el9.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install python3-rpm-4.16.1.3-40.el9.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install python3-subscription-manager-rhsm-1.29.50-1.el9.aarch64      @rhel-9-for-aarch64-baseos-rpms
+    Install redhat-release-9.8-1.0.el9.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install redhat-release-eula-9.8-1.0.el9.aarch64                      @rhel-9-for-aarch64-baseos-rpms
+    Install rpm-4.16.1.3-40.el9.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install rpm-build-libs-4.16.1.3-40.el9.aarch64                       @rhel-9-for-aarch64-baseos-rpms
+    Install rpm-libs-4.16.1.3-40.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install rpm-plugin-selinux-4.16.1.3-40.el9.aarch64                   @rhel-9-for-aarch64-baseos-rpms
+    Install rpm-sign-libs-4.16.1.3-40.el9.aarch64                        @rhel-9-for-aarch64-baseos-rpms
+    Install sed-4.8-10.el9.aarch64                                       @rhel-9-for-aarch64-baseos-rpms
+    Install shadow-utils-2:4.9-16.el9.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install shadow-utils-subid-2:4.9-16.el9.aarch64                      @rhel-9-for-aarch64-baseos-rpms
+    Install shim-aa64-16.1-7.el9.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install subscription-manager-1.29.50-1.el9.aarch64                   @rhel-9-for-aarch64-baseos-rpms
+    Install util-linux-2.37.4-25.el9.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install util-linux-core-2.37.4-25.el9.aarch64                        @rhel-9-for-aarch64-baseos-rpms
+    Install device-mapper-9:1.02.207-4.el9_8.1.aarch64                   @rhel-9-for-aarch64-baseos-rpms
+    Install device-mapper-event-9:1.02.207-4.el9_8.1.aarch64             @rhel-9-for-aarch64-baseos-rpms
+    Install device-mapper-event-libs-9:1.02.207-4.el9_8.1.aarch64        @rhel-9-for-aarch64-baseos-rpms
+    Install device-mapper-libs-9:1.02.207-4.el9_8.1.aarch64              @rhel-9-for-aarch64-baseos-rpms
+    Install dnf-4.14.0-34.el9_8.noarch                                   @rhel-9-for-aarch64-baseos-rpms
+    Install dnf-data-4.14.0-34.el9_8.noarch                              @rhel-9-for-aarch64-baseos-rpms
+    Install jq-1.6-19.el9_8.2.aarch64                                    @rhel-9-for-aarch64-baseos-rpms
+    Install krb5-libs-1.21.1-10.el9_8.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install libcap-2.48-10.el9_8.1.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libeconf-0.4.1-7.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libtasn1-4.16.0-10.el9_8.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install libusbx-1.0.30-1.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install lvm2-9:2.03.33-4.el9_8.1.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install lvm2-libs-9:2.03.33-4.el9_8.1.aarch64                        @rhel-9-for-aarch64-baseos-rpms
+    Install openssl-fips-provider-3.0.7-11.el9_8.aarch64                 @rhel-9-for-aarch64-baseos-rpms
+    Install openssl-fips-provider-so-3.0.7-11.el9_8.aarch64              @rhel-9-for-aarch64-baseos-rpms
+    Install python3-dnf-4.14.0-34.el9_8.noarch                           @rhel-9-for-aarch64-baseos-rpms
+    Install python3-pip-wheel-21.3.1-2.el9_8.noarch                      @rhel-9-for-aarch64-baseos-rpms
+    Install python3-urllib3-1.26.5-8.el9_8.noarch                        @rhel-9-for-aarch64-baseos-rpms
+    Install rpm-plugin-audit-4.16.1.3-40.el9.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install yum-4.14.0-34.el9_8.noarch                                   @rhel-9-for-aarch64-baseos-rpms
+    Install NetworkManager-1:1.54.3-5.el9_8.aarch64                      @rhel-9-for-aarch64-baseos-rpms
+    Install NetworkManager-libnm-1:1.54.3-5.el9_8.aarch64                @rhel-9-for-aarch64-baseos-rpms
+    Install NetworkManager-team-1:1.54.3-5.el9_8.aarch64                 @rhel-9-for-aarch64-baseos-rpms
+    Install NetworkManager-tui-1:1.54.3-5.el9_8.aarch64                  @rhel-9-for-aarch64-baseos-rpms
+    Install acl-2.4.0-1.el9_8.aarch64                                    @rhel-9-for-aarch64-baseos-rpms
+    Install attr-2.6.0-1.el9_8.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install bluez-5.87+1.git30db66dc971b-1.el9_8.aarch64                 @rhel-9-for-aarch64-baseos-rpms
+    Install dbus-broker-28-9.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install dracut-057-120.git20260728.el9_8.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install dracut-config-rescue-057-120.git20260728.el9_8.aarch64       @rhel-9-for-aarch64-baseos-rpms
+    Install dracut-network-057-120.git20260728.el9_8.aarch64             @rhel-9-for-aarch64-baseos-rpms
+    Install dracut-squash-057-120.git20260728.el9_8.aarch64              @rhel-9-for-aarch64-baseos-rpms
+    Install glib2-2.68.4-19.el9_8.10.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install gzip-1.12-2.el9_8.aarch64                                    @rhel-9-for-aarch64-baseos-rpms
+    Install kbd-2.4.0-12.el9_8.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install kbd-legacy-2.4.0-12.el9_8.noarch                             @rhel-9-for-aarch64-baseos-rpms
+    Install kbd-misc-2.4.0-12.el9_8.noarch                               @rhel-9-for-aarch64-baseos-rpms
+    Install libacl-2.4.0-1.el9_8.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install libarchive-3.5.3-11.el9_8.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install libattr-2.6.0-1.el9_8.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libgcrypt-1.10.0-13.el9_8.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install libnghttp2-1.43.0-6.el9_8.2.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install libsolv-0.7.24-6.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libssh-0.10.4-19.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libssh-config-0.10.4-19.el9_8.noarch                         @rhel-9-for-aarch64-baseos-rpms
+    Install libsss_certmap-2.9.8-4.el9_8.1.aarch64                       @rhel-9-for-aarch64-baseos-rpms
+    Install libsss_idmap-2.9.8-4.el9_8.1.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install libsss_nss_idmap-2.9.8-4.el9_8.1.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install libsss_sudo-2.9.8-4.el9_8.1.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install nftables-1:1.0.9-9.el9_8.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install p11-kit-0.26.4-1.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install p11-kit-trust-0.26.4-1.el9_8.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install pam-1.5.1-28.el9_8.1.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install python3-idna-2.10-8.el9_8.noarch                             @rhel-9-for-aarch64-baseos-rpms
+    Install python3-nftables-1:1.0.9-9.el9_8.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install sg3_utils-1.47-10.el9_8.1.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install sg3_utils-libs-1.47-10.el9_8.1.aarch64                       @rhel-9-for-aarch64-baseos-rpms
+    Install sqlite-libs-3.34.1-11.el9_8.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install sssd-client-2.9.8-4.el9_8.1.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install sssd-common-2.9.8-4.el9_8.1.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install sssd-kcm-2.9.8-4.el9_8.1.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install tar-2:1.34-13.el9_8.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install coreutils-8.32-41.el9_8.1.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install coreutils-common-8.32-41.el9_8.1.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install curl-7.76.1-40.el9_8.8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install firewalld-1.3.4-20.el9_8.noarch                              @rhel-9-for-aarch64-baseos-rpms
+    Install firewalld-filesystem-1.3.4-20.el9_8.noarch                   @rhel-9-for-aarch64-baseos-rpms
+    Install gawk-5.1.0-6.el9_8.1.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install glibc-2.34-283.el9_8.aarch64                                 @rhel-9-for-aarch64-baseos-rpms
+    Install glibc-common-2.34-283.el9_8.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install glibc-gconv-extra-2.34-283.el9_8.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install glibc-langpack-en-2.34-283.el9_8.aarch64                     @rhel-9-for-aarch64-baseos-rpms
+    Install gnutls-3.8.10-9.el9_8.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install libbrotli-1.0.9-10.el9_8.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install libcurl-7.76.1-40.el9_8.8.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install libevent-2.1.13-1.el9_8.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install libkcapi-1.4.0-3.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libkcapi-hmaccalc-1.4.0-3.el9_8.aarch64                      @rhel-9-for-aarch64-baseos-rpms
+    Install libldb-4.23.5-12.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install libxml2-2.9.13-14.el9_8.5.aarch64                            @rhel-9-for-aarch64-baseos-rpms
+    Install linux-firmware-20260827-161.3.el9_8.noarch                   @rhel-9-for-aarch64-baseos-rpms
+    Install linux-firmware-whence-20260827-161.3.el9_8.noarch            @rhel-9-for-aarch64-baseos-rpms
+    Install mdadm-4.4-4.el9_8.2.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install openssh-9.9p1-13.el9_8.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install openssh-clients-9.9p1-13.el9_8.aarch64                       @rhel-9-for-aarch64-baseos-rpms
+    Install openssh-server-9.9p1-13.el9_8.aarch64                        @rhel-9-for-aarch64-baseos-rpms
+    Install openssl-1:3.5.8-2.el9_8.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install openssl-libs-1:3.5.8-2.el9_8.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install pcre2-10.40-7.el9_8.aarch64                                  @rhel-9-for-aarch64-baseos-rpms
+    Install pcre2-syntax-10.40-7.el9_8.noarch                            @rhel-9-for-aarch64-baseos-rpms
+    Install python3-firewall-1.3.4-20.el9_8.noarch                       @rhel-9-for-aarch64-baseos-rpms
+    Install selinux-policy-38.1.75-2.el9_8.1.noarch                      @rhel-9-for-aarch64-baseos-rpms
+    Install selinux-policy-targeted-38.1.75-2.el9_8.1.noarch             @rhel-9-for-aarch64-baseos-rpms
+    Install sudo-1.9.17p2-3.el9_8.3.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install systemd-252-67.el9_8.6.aarch64                               @rhel-9-for-aarch64-baseos-rpms
+    Install systemd-libs-252-67.el9_8.6.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install systemd-pam-252-67.el9_8.6.aarch64                           @rhel-9-for-aarch64-baseos-rpms
+    Install systemd-rpm-macros-252-67.el9_8.6.noarch                     @rhel-9-for-aarch64-baseos-rpms
+    Install systemd-udev-252-67.el9_8.6.aarch64                          @rhel-9-for-aarch64-baseos-rpms
+    Install tzdata-2026e-1.el9_8.noarch                                  @rhel-9-for-aarch64-baseos-rpms
+    Install vim-minimal-2:8.2.2637-26.el9_8.23.aarch64                   @rhel-9-for-aarch64-baseos-rpms
+    Install kernel-5.14.0-687.60.1.el9_8.aarch64                         @rhel-9-for-aarch64-baseos-rpms
+    Install kernel-core-5.14.0-687.60.1.el9_8.aarch64                    @rhel-9-for-aarch64-baseos-rpms
+    Install kernel-modules-5.14.0-687.60.1.el9_8.aarch64                 @rhel-9-for-aarch64-baseos-rpms
+    Install kernel-modules-core-5.14.0-687.60.1.el9_8.aarch64            @rhel-9-for-aarch64-baseos-rpms
+    Install kernel-tools-5.14.0-687.60.1.el9_8.aarch64                   @rhel-9-for-aarch64-baseos-rpms
+    Install kernel-tools-libs-5.14.0-687.60.1.el9_8.aarch64              @rhel-9-for-aarch64-baseos-rpms
+    Install expat-2.5.0-6.el9_8.7.aarch64                                @rhel-9-for-aarch64-baseos-rpms
+    Install ca-certificates-2026.2.92_v9.0.319-90.3.el9_8.noarch         @rhel-9-for-aarch64-baseos-rpms
+    Install python3-3.9.25-7.el9_8.6.aarch64                             @rhel-9-for-aarch64-baseos-rpms
+    Install python3-libs-3.9.25-7.el9_8.6.aarch64                        @rhel-9-for-aarch64-baseos-rpms
+    Install xz-5.2.5-8.el9_8.1.aarch64                                   @rhel-9-for-aarch64-baseos-rpms
+    Install xz-libs-5.2.5-8.el9_8.1.aarch64                              @rhel-9-for-aarch64-baseos-rpms
+    Install langpacks-en-3.0-16.el9.noarch                               @rhel-9-for-aarch64-appstream-rpms
+    Install libcap-ng-python3-0.8.2-7.el9.aarch64                        @rhel-9-for-aarch64-appstream-rpms
+    Install python3-distro-1.5.0-7.el9.noarch                            @rhel-9-for-aarch64-appstream-rpms
+    Install gdisk-1.0.7-5.el9.aarch64                                    @rhel-9-for-aarch64-appstream-rpms
+    Install langpacks-core-en-3.0-16.el9.noarch                          @rhel-9-for-aarch64-appstream-rpms
+    Install libbytesize-2.5-3.el9.aarch64                                @rhel-9-for-aarch64-appstream-rpms
+    Install flashrom-1.2-10.el9.aarch64                                  @rhel-9-for-aarch64-appstream-rpms
+    Install langpacks-core-font-en-3.0-16.el9.noarch                     @rhel-9-for-aarch64-appstream-rpms
+    Install libatasmart-0.19-22.el9.aarch64                              @rhel-9-for-aarch64-appstream-rpms
+    Install libestr-0.1.11-4.el9.aarch64                                 @rhel-9-for-aarch64-appstream-rpms
+    Install libfastjson-0.99.9-5.el9.aarch64                             @rhel-9-for-aarch64-appstream-rpms
+    Install checkpolicy-3.6-1.el9.aarch64                                @rhel-9-for-aarch64-appstream-rpms
+    Install fuse3-libs-3.10.2-9.el9.aarch64                              @rhel-9-for-aarch64-appstream-rpms
+    Install libslirp-4.4.0-8.el9.aarch64                                 @rhel-9-for-aarch64-appstream-rpms
+    Install fuse3-3.10.2-9.el9.aarch64                                   @rhel-9-for-aarch64-appstream-rpms
+    Install libnet-1.2-7.el9.aarch64                                     @rhel-9-for-aarch64-appstream-rpms
+    Install python3-libselinux-3.6-3.el9.aarch64                         @rhel-9-for-aarch64-appstream-rpms
+    Install python3-libsemanage-3.6-5.el9_6.aarch64                      @rhel-9-for-aarch64-appstream-rpms
+    Install yajl-2.1.0-25.el9.aarch64                                    @rhel-9-for-aarch64-appstream-rpms
+    Install libudisks2-2.9.4-12.el9_7.aarch64                            @rhel-9-for-aarch64-appstream-rpms
+    Install slirp4netns-1.3.3-1.el9.aarch64                              @rhel-9-for-aarch64-appstream-rpms
+    Install udisks2-2.9.4-12.el9_7.aarch64                               @rhel-9-for-aarch64-appstream-rpms
+    Install fuse-overlayfs-1.16-1.el9_7.aarch64                          @rhel-9-for-aarch64-appstream-rpms
+    Install containers-common-extra-5:5.8-1.el9.aarch64                  @rhel-9-for-aarch64-appstream-rpms
+    Install fwupd-plugin-flashrom-2.0.19-2.el9_8.aarch64                 @rhel-9-for-aarch64-appstream-rpms
+    Install libblockdev-2.28-16.el9.aarch64                              @rhel-9-for-aarch64-appstream-rpms
+    Install libblockdev-part-2.28-16.el9.aarch64                         @rhel-9-for-aarch64-appstream-rpms
+    Install libblockdev-utils-2.28-16.el9.aarch64                        @rhel-9-for-aarch64-appstream-rpms
+    Install netavark-2:1.17.2-1.el9.aarch64                              @rhel-9-for-aarch64-appstream-rpms
+    Install policycoreutils-python-utils-3.6-5.el9.noarch                @rhel-9-for-aarch64-appstream-rpms
+    Install python3-file-magic-5.39-17.el9.noarch                        @rhel-9-for-aarch64-appstream-rpms
+    Install rpm-plugin-systemd-inhibit-4.16.1.3-40.el9.aarch64           @rhel-9-for-aarch64-appstream-rpms
+    Install volume_key-libs-0.3.12-17.el9.aarch64                        @rhel-9-for-aarch64-appstream-rpms
+    Install containers-common-5:5.8-1.el9.aarch64                        @rhel-9-for-aarch64-appstream-rpms
+    Install crun-1.27-1.el9_8.aarch64                                    @rhel-9-for-aarch64-appstream-rpms
+    Install insights-client-3.9.3-1.el9.noarch                           @rhel-9-for-aarch64-appstream-rpms
+    Install libblockdev-crypto-2.28-16.el9.aarch64                       @rhel-9-for-aarch64-appstream-rpms
+    Install libblockdev-fs-2.28-16.el9.aarch64                           @rhel-9-for-aarch64-appstream-rpms
+    Install libblockdev-loop-2.28-16.el9.aarch64                         @rhel-9-for-aarch64-appstream-rpms
+    Install libblockdev-mdraid-2.28-16.el9.aarch64                       @rhel-9-for-aarch64-appstream-rpms
+    Install libblockdev-swap-2.28-16.el9.aarch64                         @rhel-9-for-aarch64-appstream-rpms
+    Install python3-audit-3.1.5-8.el9.aarch64                            @rhel-9-for-aarch64-appstream-rpms
+    Install python3-policycoreutils-3.6-5.el9.noarch                     @rhel-9-for-aarch64-appstream-rpms
+    Install aardvark-dns-2:1.17.1-1.el9_8.aarch64                        @rhel-9-for-aarch64-appstream-rpms
+    Install conmon-3:2.2.1-2.el9_8.aarch64                               @rhel-9-for-aarch64-appstream-rpms
+    Install container-selinux-4:2.247.0-1.el9_8.noarch                   @rhel-9-for-aarch64-appstream-rpms
+    Install criu-3.19-4.el9_8.aarch64                                    @rhel-9-for-aarch64-appstream-rpms
+    Install criu-libs-3.19-4.el9_8.aarch64                               @rhel-9-for-aarch64-appstream-rpms
+    Install nspr-4.39.0-5.el9_6.aarch64                                  @rhel-9-for-aarch64-appstream-rpms
+    Install nss-3.124.0-5.el9_6.aarch64                                  @rhel-9-for-aarch64-appstream-rpms
+    Install nss-softokn-3.124.0-5.el9_6.aarch64                          @rhel-9-for-aarch64-appstream-rpms
+    Install nss-softokn-freebl-3.124.0-5.el9_6.aarch64                   @rhel-9-for-aarch64-appstream-rpms
+    Install nss-sysinit-3.124.0-5.el9_6.aarch64                          @rhel-9-for-aarch64-appstream-rpms
+    Install nss-util-3.124.0-5.el9_6.aarch64                             @rhel-9-for-aarch64-appstream-rpms
+    Install rsyslog-8.2510.0-2.el9_8.2.aarch64                           @rhel-9-for-aarch64-appstream-rpms
+    Install rsyslog-logrotate-8.2510.0-2.el9_8.2.aarch64                 @rhel-9-for-aarch64-appstream-rpms
+    Install containernetworking-plugins-1:1.9.0-4.el9_8.aarch64          @rhel-9-for-aarch64-appstream-rpms
+    Install gawk-all-langpacks-5.1.0-6.el9_8.1.aarch64                   @rhel-9-for-aarch64-appstream-rpms
+    Install insights-core-3.8.4-1.el9_8.noarch                           @rhel-9-for-aarch64-appstream-rpms
+    Install insights-core-selinux-3.8.4-1.el9_8.noarch                   @rhel-9-for-aarch64-appstream-rpms
+    Install passt-0^20251210.gd04c480-7.el9_8.aarch64                    @rhel-9-for-aarch64-appstream-rpms
+    Install passt-selinux-0^20251210.gd04c480-7.el9_8.noarch             @rhel-9-for-aarch64-appstream-rpms
+    Install python-unversioned-command-3.9.25-7.el9_8.6.noarch           @rhel-9-for-aarch64-appstream-rpms
+    Install rhc-1:0.2.7-16.el9_8.aarch64                                 @rhel-9-for-aarch64-appstream-rpms
+    Install buildah-2:1.43.4-2.el9_8.aarch64                             @rhel-9-for-aarch64-appstream-rpms
+    Install podman-6:5.8.2-8.el9_8.aarch64                               @rhel-9-for-aarch64-appstream-rpms
+    Install @core                                                        
+    Install @container-management                                        
+    Install @minimal-environment                                         
+Scriptlet output:
+   1 Created symlink /etc/systemd/system/sockets.target.wants/dbus.socket → /usr/lib/systemd/system/dbus.socket.
+   2 Created symlink /etc/systemd/user/sockets.target.wants/dbus.socket → /usr/lib/systemd/user/dbus.socket.
+   3 Created symlink /etc/systemd/system/dbus.service → /usr/lib/systemd/system/dbus-broker.service.
+   4 Created symlink /etc/systemd/user/dbus.service → /usr/lib/systemd/user/dbus-broker.service.
+   5 Created symlink /etc/systemd/system/multi-user.target.wants/crond.service → /usr/lib/systemd/system/crond.service.
+   6 Created symlink /etc/systemd/system/sockets.target.wants/dm-event.socket → /usr/lib/systemd/system/dm-event.socket.
+   7 Created symlink /etc/systemd/system/timers.target.wants/logrotate.timer → /usr/lib/systemd/system/logrotate.timer.
+   8 Created symlink /etc/systemd/system/dbus-org.bluez.service → /usr/lib/systemd/system/bluetooth.service.
+   9 Created symlink /etc/systemd/system/bluetooth.target.wants/bluetooth.service → /usr/lib/systemd/system/bluetooth.service.
+  10 Created symlink /etc/systemd/system/multi-user.target.wants/sssd.service → /usr/lib/systemd/system/sssd.service.
+  11 Created symlink /etc/systemd/system/multi-user.target.wants/mdmonitor.service → /usr/lib/systemd/system/mdmonitor.service.
+  12 Created symlink /etc/systemd/system/timers.target.wants/raid-check.timer → /usr/lib/systemd/system/raid-check.timer.
+  13 Created symlink /etc/systemd/system/sysinit.target.wants/systemd-boot-update.service → /usr/lib/systemd/system/systemd-boot-update.service.
+  14 Created symlink /etc/systemd/system/sysinit.target.wants/systemd-pstore.service → /usr/lib/systemd/system/systemd-pstore.service.
+  15 Running in chroot, ignoring request.
+  16 Running in chroot, ignoring request.
+  17 Created symlink /etc/systemd/system/multi-user.target.wants/NetworkManager.service → /usr/lib/systemd/system/NetworkManager.service.
+  18 Created symlink /etc/systemd/system/dbus-org.freedesktop.nm-dispatcher.service → /usr/lib/systemd/system/NetworkManager-dispatcher.service.
+  19 Created symlink /etc/systemd/system/network-online.target.wants/NetworkManager-wait-online.service → /usr/lib/systemd/system/NetworkManager-wait-online.service.
+  20 Created symlink /etc/systemd/system/sysinit.target.wants/selinux-autorelabel-mark.service → /usr/lib/systemd/system/selinux-autorelabel-mark.service.
+  21 Created symlink /etc/systemd/system/graphical.target.wants/udisks2.service → /usr/lib/systemd/system/udisks2.service.
+  22 Running in chroot, ignoring request.
+  23 Running in chroot, ignoring request.
+  24 Created symlink /etc/systemd/system/multi-user.target.wants/rhsmcertd.service → /usr/lib/systemd/system/rhsmcertd.service.
+  25 Created symlink /etc/systemd/system/multi-user.target.wants/insights-client-boot.service → /usr/lib/systemd/system/insights-client-boot.service.
+  26 Created symlink /etc/systemd/system/timers.target.wants/dnf-makecache.timer → /usr/lib/systemd/system/dnf-makecache.timer.
+  27 Created symlink /etc/systemd/system/multi-user.target.wants/rsyslog.service → /usr/lib/systemd/system/rsyslog.service.
+  28 Created symlink /etc/systemd/system/multi-user.target.wants/kdump.service → /usr/lib/systemd/system/kdump.service.
+  29 Created symlink /etc/systemd/system/sockets.target.wants/sssd-kcm.socket → /usr/lib/systemd/system/sssd-kcm.socket.
+  30 Created symlink /etc/systemd/system/multi-user.target.wants/auditd.service → /usr/lib/systemd/system/auditd.service.
+  31 Running in chroot, ignoring command 'start'
+  32 Created symlink /etc/systemd/system/sysinit.target.wants/lvm2-monitor.service → /usr/lib/systemd/system/lvm2-monitor.service.
+  33 Created symlink /etc/systemd/system/sysinit.target.wants/lvm2-lvmpolld.socket → /usr/lib/systemd/system/lvm2-lvmpolld.socket.
+  34 Created symlink /etc/systemd/system/multi-user.target.wants/chronyd.service → /usr/lib/systemd/system/chronyd.service.
+  35 Created symlink /etc/systemd/system/dbus-org.fedoraproject.FirewallD1.service → /usr/lib/systemd/system/firewalld.service.
+  36 Created symlink /etc/systemd/system/multi-user.target.wants/firewalld.service → /usr/lib/systemd/system/firewalld.service.
+  37 Created symlink /etc/systemd/system/multi-user.target.wants/sshd.service → /usr/lib/systemd/system/sshd.service.
+  38 Created symlink /etc/systemd/system/multi-user.target.wants/irqbalance.service → /usr/lib/systemd/system/irqbalance.service.
+  39 Generating grub configuration file ...
+  40 Adding boot menu entry for UEFI Firmware Settings ...
+  41 done
+  42 Generating grub stub config for drive  00000000-0000-0000-0000-000000000000
+  43 GRUB_DIR= /grub2
+  44 EFI_HOME= /boot/efi/EFI/redhat
+  45 Running in chroot, ignoring command 'set-property'
+  46 Creating group 'dbus' with GID 81.
+  47 Creating user 'dbus' (System Message Bus) with UID 81 and GID 81.
+  48 Running in chroot, ignoring command 'daemon-reload'
+  49 Running in chroot, ignoring command 'reload-or-restart'
+  50 Running in chroot, ignoring request.

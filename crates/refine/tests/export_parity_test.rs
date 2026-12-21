@@ -390,7 +390,12 @@ mod manifest_parity {
             .package("dnf-automatic")
             .unit("dnf-automatic.timer", "enabled")
             .vendor_unit("dnf-automatic.timer", TIMER, Some("dnf-automatic"))
-            .command("dnf history list --reverse", "oldapp Erase 2026-01-01\n")
+            .command(
+                "dnf history list --reverse",
+                "ID     | Command line  | Date and time    | Action(s) | Altered\n\
+                \x20    2 | remove oldapp | 2026-01-01 10:00 | Removed   |    1\n",
+            )
+            .command("dnf history info 2", "Transaction ID : 2\nPackages Altered:\n    Removed oldapp-1.0-1.el9.noarch @@System\n")
             .dir("/etc/oldapp")
             .file("/etc/oldapp/oldapp.conf.rpmsave", "setting=1\n")
             .unit("site-report.service", "enabled")

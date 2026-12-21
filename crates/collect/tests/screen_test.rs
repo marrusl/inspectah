@@ -453,11 +453,24 @@ fn the_walk_and_orphan_branches_withhold_members_once() {
             "/etc/alternatives/example.keytab",
             "text keytab gatemarker\n",
         )
+        // dnf 4's layout: the list names no package, `history info` does.
         .with_command(
             "dnf history list --reverse",
-            ok("ID | Command line | Date | Action | Altered\n\
-                insights-client 2 | remove | 2024-02-01 | Erase | 1\n\
-                example 3 | remove | 2024-02-02 | Erase | 1\n"),
+            ok(
+                "ID     | Command line | Date and time    | Action(s) | Altered\n\
+                \x20    2 | remove       | 2024-02-01 10:00 | Removed   |    1\n\
+                \x20    3 | remove       | 2024-02-02 10:00 | Removed   |    1\n",
+            ),
+        )
+        .with_command(
+            "dnf history info 2 3",
+            ok("Transaction ID : 3\n\
+                Packages Altered:\n\
+                \x20   Removed example-1.0-1.el9.noarch @@System\n\
+                -------------------------------------------------------------------------------\n\
+                Transaction ID : 2\n\
+                Packages Altered:\n\
+                \x20   Removed insights-client-3.2.8-1.el9.noarch @@System\n"),
         );
     let rpm_state = RpmState::default();
     let source = pkg_source();

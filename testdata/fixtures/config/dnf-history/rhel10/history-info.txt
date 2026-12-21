@@ -1,0 +1,638 @@
+Transaction ID : 5
+Begin time     : Mon Dec 21 13:20:40 2026
+Begin rpmdb    : 72c6b347dab9398308e3c59dfe48106a378ed2b3ad255cc22d4e51cac1148c9b
+End time       : Mon Dec 21 13:20:41 2026 (1 seconds)
+End rpmdb      : 51202322b198992f228b1e4f94821fc8a63185d5f90445f3a3c31f02b46999ea
+User           : user <user>
+Return-Code    : Success
+Releasever     : 10
+Command Line   : -C -y remove chrony
+Persistence    : Persist
+Comment        : 
+Packages Altered:
+    Removed chrony-4.8-2.el10.aarch64 @@System
+Scriptlet output:
+   1 Removed '/etc/systemd/system/multi-user.target.wants/chronyd.service'.
+   2 warning: /etc/chrony.conf saved as /etc/chrony.conf.rpmsave
+-------------------------------------------------------------------------------
+Transaction ID : 4
+Begin time     : Mon Dec 21 13:20:40 2026
+Begin rpmdb    : 92f185ea5751447708654c374156704b3c6738f8e765bce6da2d8bf10d3d8cf3
+End time       : Mon Dec 21 13:20:40 2026 (0 seconds)
+End rpmdb      : 72c6b347dab9398308e3c59dfe48106a378ed2b3ad255cc22d4e51cac1148c9b
+User           : user <user>
+Return-Code    : Success
+Releasever     : 10
+Command Line   : -C -y autoremove
+Persistence    : Persist
+Comment        : 
+Packages Altered:
+    Removed libfastjson-1.2304.0-6.el10.aarch64 @@System
+-------------------------------------------------------------------------------
+Transaction ID : 3
+Begin time     : Mon Dec 21 13:20:39 2026
+Begin rpmdb    : 92f185ea5751447708654c374156704b3c6738f8e765bce6da2d8bf10d3d8cf3
+End time       : Mon Dec 21 13:20:39 2026 (0 seconds)
+End rpmdb      : 92f185ea5751447708654c374156704b3c6738f8e765bce6da2d8bf10d3d8cf3
+User           : user <user>
+Return-Code    : Success
+Releasever     : 10
+Command Line   : 
+Persistence    : Unknown
+Comment        : 
+Packages Altered:
+    Reason Change libestr-0.1.11-11.el10.aarch64 @rhel-10-for-aarch64-appstream-rpms
+-------------------------------------------------------------------------------
+Transaction ID : 2
+Begin time     : Mon Dec 21 13:20:38 2026
+Begin rpmdb    : c9700704e451d9583df0a682499ea2bba0cdbeff488063243e2c7aac42a0967b
+End time       : Mon Dec 21 13:20:39 2026 (1 seconds)
+End rpmdb      : 92f185ea5751447708654c374156704b3c6738f8e765bce6da2d8bf10d3d8cf3
+User           : user <user>
+Return-Code    : Success
+Releasever     : 10
+Command Line   : -C -y remove --noautoremove rsyslog
+Persistence    : Persist
+Comment        : 
+Packages Altered:
+    Removed rsyslog-8.2510.0-5.el10_2.2.aarch64 @@System
+Scriptlet output:
+   1 Removed '/etc/systemd/system/multi-user.target.wants/rsyslog.service'.
+   2 warning: /etc/rsyslog.conf saved as /etc/rsyslog.conf.rpmsave
+-------------------------------------------------------------------------------
+Transaction ID : 1
+Begin time     : Mon Oct 26 16:32:59 2026
+Begin rpmdb    : e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+End time       : Mon Oct 26 16:34:16 2026 (77 seconds)
+End rpmdb      : c9700704e451d9583df0a682499ea2bba0cdbeff488063243e2c7aac42a0967b
+User           : System <unset>
+Return-Code    : Success
+Releasever     : 10.2
+Command Line   : 
+Persistence    : Unknown
+Comment        : 
+Packages Altered:
+    Install hunspell-1.7.2-9.el10.aarch64                                 @rhel-10-for-aarch64-appstream-rpms
+    Install hunspell-en-GB-0.20201207-11.el10.noarch                      @rhel-10-for-aarch64-appstream-rpms
+    Install libfastjson-1.2304.0-6.el10.aarch64                           @rhel-10-for-aarch64-appstream-rpms
+    Install libxkbcommon-1.7.0-4.el10.aarch64                             @rhel-10-for-aarch64-appstream-rpms
+    Install catatonit-5:0.2.1-1.el10.aarch64                              @rhel-10-for-aarch64-appstream-rpms
+    Install hunspell-filesystem-1.7.2-9.el10.aarch64                      @rhel-10-for-aarch64-appstream-rpms
+    Install libnet-1.3-7.el10.aarch64                                     @rhel-10-for-aarch64-appstream-rpms
+    Install python3-distro-1.9.0-5.el10.noarch                            @rhel-10-for-aarch64-appstream-rpms
+    Install hunspell-en-0.20201207-11.el10.noarch                         @rhel-10-for-aarch64-appstream-rpms
+    Install hunspell-en-US-0.20201207-11.el10.noarch                      @rhel-10-for-aarch64-appstream-rpms
+    Install langpacks-en-4.1-3.el10.noarch                                @rhel-10-for-aarch64-appstream-rpms
+    Install libbytesize-2.10-5.el10.aarch64                               @rhel-10-for-aarch64-appstream-rpms
+    Install xkeyboard-config-2.41-3.el10.noarch                           @rhel-10-for-aarch64-appstream-rpms
+    Install flashrom-1.3.0-8.el10.aarch64                                 @rhel-10-for-aarch64-appstream-rpms
+    Install langpacks-core-en-4.1-3.el10.noarch                           @rhel-10-for-aarch64-appstream-rpms
+    Install langpacks-fonts-en-4.1-3.el10.noarch                          @rhel-10-for-aarch64-appstream-rpms
+    Install libestr-0.1.11-11.el10.aarch64                                @rhel-10-for-aarch64-appstream-rpms
+    Install memstrack-0.2.5-6.el10.aarch64                                @rhel-10-for-aarch64-appstream-rpms
+    Install libatasmart-0.19-30.el10.aarch64                              @rhel-10-for-aarch64-appstream-rpms
+    Install libcap-ng-python3-0.8.4-6.el10.aarch64                        @rhel-10-for-aarch64-appstream-rpms
+    Install checkpolicy-3.10-1.el10.aarch64                               @rhel-10-for-aarch64-appstream-rpms
+    Install insights-client-3.10.3-1.el10.noarch                          @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-crypto-3.4.0-2.el10.aarch64                       @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-loop-3.4.0-2.el10.aarch64                         @rhel-10-for-aarch64-appstream-rpms
+    Install netavark-2:1.17.2-1.el10.aarch64                              @rhel-10-for-aarch64-appstream-rpms
+    Install python3-audit-4.0.3-5.el10.aarch64                            @rhel-10-for-aarch64-appstream-rpms
+    Install python3-file-magic-5.45-9.el10.noarch                         @rhel-10-for-aarch64-appstream-rpms
+    Install python3-libselinux-3.10-1.el10.aarch64                        @rhel-10-for-aarch64-appstream-rpms
+    Install tpm2-tools-5.7-5.el10.aarch64                                 @rhel-10-for-aarch64-appstream-rpms
+    Install tpm2-tss-fapi-4.1.3-6.el10.aarch64                            @rhel-10-for-aarch64-appstream-rpms
+    Install conmon-3:2.2.1-2.el10.aarch64                                 @rhel-10-for-aarch64-appstream-rpms
+    Install containers-common-6:5.8-2.el10.noarch                         @rhel-10-for-aarch64-appstream-rpms
+    Install containers-common-extra-6:5.8-2.el10.noarch                   @rhel-10-for-aarch64-appstream-rpms
+    Install fwupd-plugin-flashrom-2.0.19-4.1.el10_2.aarch64               @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-3.4.0-2.el10.aarch64                              @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-fs-3.4.0-2.el10.aarch64                           @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-mdraid-3.4.0-2.el10.aarch64                       @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-nvme-3.4.0-2.el10.aarch64                         @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-part-3.4.0-2.el10.aarch64                         @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-smart-3.4.0-2.el10.aarch64                        @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-swap-3.4.0-2.el10.aarch64                         @rhel-10-for-aarch64-appstream-rpms
+    Install libblockdev-utils-3.4.0-2.el10.aarch64                        @rhel-10-for-aarch64-appstream-rpms
+    Install python3-libsemanage-3.10-1.el10.aarch64                       @rhel-10-for-aarch64-appstream-rpms
+    Install rpm-plugin-systemd-inhibit-4.19.1.1-23.el10.aarch64           @rhel-10-for-aarch64-appstream-rpms
+    Install volume_key-libs-0.3.12-26.el10.aarch64                        @rhel-10-for-aarch64-appstream-rpms
+    Install podman-sequoia-0.4.0~pqc.3-1.el10_2.aarch64                   @rhel-10-for-aarch64-appstream-rpms
+    Install aardvark-dns-2:1.17.1-1.el10_2.aarch64                        @rhel-10-for-aarch64-appstream-rpms
+    Install libudisks2-2.11.0-2.el10_2.1.aarch64                          @rhel-10-for-aarch64-appstream-rpms
+    Install nspr-4.39.0-5.el10_0.aarch64                                  @rhel-10-for-aarch64-appstream-rpms
+    Install nss-3.124.0-5.el10_0.aarch64                                  @rhel-10-for-aarch64-appstream-rpms
+    Install nss-softokn-3.124.0-5.el10_0.aarch64                          @rhel-10-for-aarch64-appstream-rpms
+    Install nss-softokn-freebl-3.124.0-5.el10_0.aarch64                   @rhel-10-for-aarch64-appstream-rpms
+    Install nss-sysinit-3.124.0-5.el10_0.aarch64                          @rhel-10-for-aarch64-appstream-rpms
+    Install nss-util-3.124.0-5.el10_0.aarch64                             @rhel-10-for-aarch64-appstream-rpms
+    Install policycoreutils-python-utils-3.10-2.el10_2.noarch             @rhel-10-for-aarch64-appstream-rpms
+    Install python3-policycoreutils-3.10-2.el10_2.noarch                  @rhel-10-for-aarch64-appstream-rpms
+    Install udisks2-2.11.0-2.el10_2.1.aarch64                             @rhel-10-for-aarch64-appstream-rpms
+    Install amd-gpu-firmware-20260827-23.3.el10_2.noarch                  @rhel-10-for-aarch64-appstream-rpms
+    Install container-selinux-4:2.248.0-1.el10_2.noarch                   @rhel-10-for-aarch64-appstream-rpms
+    Install criu-4.2-2.el10_2.aarch64                                     @rhel-10-for-aarch64-appstream-rpms
+    Install criu-libs-4.2-2.el10_2.aarch64                                @rhel-10-for-aarch64-appstream-rpms
+    Install gawk-all-langpacks-5.3.0-6.el10_2.1.aarch64                   @rhel-10-for-aarch64-appstream-rpms
+    Install intel-gpu-firmware-20260827-23.3.el10_2.noarch                @rhel-10-for-aarch64-appstream-rpms
+    Install iptables-nft-1.8.11-16.el10_2.aarch64                         @rhel-10-for-aarch64-appstream-rpms
+    Install nvidia-gpu-firmware-20260827-23.3.el10_2.noarch               @rhel-10-for-aarch64-appstream-rpms
+    Install passt-0^20251210.gd04c480-7.el10_2.aarch64                    @rhel-10-for-aarch64-appstream-rpms
+    Install passt-selinux-0^20251210.gd04c480-7.el10_2.noarch             @rhel-10-for-aarch64-appstream-rpms
+    Install python-unversioned-command-3.12.15-1.el10_2.noarch            @rhel-10-for-aarch64-appstream-rpms
+    Install rsyslog-8.2510.0-5.el10_2.2.aarch64                           @rhel-10-for-aarch64-appstream-rpms
+    Install sudo-python-plugin-1.9.17-10.p2.el10_2.7.aarch64              @rhel-10-for-aarch64-appstream-rpms
+    Install yggdrasil-0.4.9.2-1.el10_2.3.aarch64                          @rhel-10-for-aarch64-appstream-rpms
+    Install yggdrasil-worker-package-manager-0.2.3-7.el10_2.8.aarch64     @rhel-10-for-aarch64-appstream-rpms
+    Install sequoia-sq-1.4.0.1-4.el10_2.aarch64                           @rhel-10-for-aarch64-appstream-rpms
+    Install insights-core-3.8.4-1.el10_2.noarch                           @rhel-10-for-aarch64-appstream-rpms
+    Install insights-core-selinux-3.8.4-1.el10_2.noarch                   @rhel-10-for-aarch64-appstream-rpms
+    Install crun-1.30.1-2.el10_2.aarch64                                  @rhel-10-for-aarch64-appstream-rpms
+    Install buildah-2:1.43.1-7.el10_2.aarch64                             @rhel-10-for-aarch64-appstream-rpms
+    Install podman-7:5.8.2-11.el10_2.aarch64                              @rhel-10-for-aarch64-appstream-rpms
+    Install rhc-1:0.3.8-8.el10_2.aarch64                                  @rhel-10-for-aarch64-appstream-rpms
+    Install alternatives-1.30-2.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install basesystem-11-22.el10.noarch                                  @rhel-10-for-aarch64-baseos-rpms
+    Install bash-5.2.26-6.el10.aarch64                                    @rhel-10-for-aarch64-baseos-rpms
+    Install bzip2-libs-1.0.8-25.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install cpio-2.15-3.el10.aarch64                                      @rhel-10-for-aarch64-baseos-rpms
+    Install cracklib-2.9.11-8.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install cracklib-dicts-2.9.11-8.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install crontabs-1.11^20190603git9e74f2d-6.el10.noarch                @rhel-10-for-aarch64-baseos-rpms
+    Install dbus-1:1.14.10-5.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install dbus-common-1:1.14.10-5.el10.noarch                           @rhel-10-for-aarch64-baseos-rpms
+    Install dbus-libs-1:1.14.10-5.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install default-fonts-core-sans-4.1-3.el10.noarch                     @rhel-10-for-aarch64-baseos-rpms
+    Install diffutils-3.10-8.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install dosfstools-4.2-12.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install duktape-2.7.0-10.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install efi-filesystem-6-6.el10.noarch                                @rhel-10-for-aarch64-baseos-rpms
+    Install efibootmgr-18-8.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install efivar-libs-39-3.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install findutils-1:4.10.0-5.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install fonts-filesystem-1:2.0.5-18.el10.noarch                       @rhel-10-for-aarch64-baseos-rpms
+    Install freetype-2.13.2-8.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install fuse-libs-2.9.9-25.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install fuse3-libs-3.16.2-5.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install gdbm-1:1.23-12.el10_0.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install gdbm-libs-1:1.23-12.el10_0.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install gettext-envsubst-0.22.5-6.el10.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install gettext-libs-0.22.5-6.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install gettext-runtime-0.22.5-6.el10.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install gobject-introspection-1.79.1-6.el10.aarch64                   @rhel-10-for-aarch64-baseos-rpms
+    Install google-noto-fonts-common-20240401-5.el10.noarch               @rhel-10-for-aarch64-baseos-rpms
+    Install google-noto-sans-mono-vf-fonts-20240401-5.el10.noarch         @rhel-10-for-aarch64-baseos-rpms
+    Install google-noto-sans-vf-fonts-20240401-5.el10.noarch              @rhel-10-for-aarch64-baseos-rpms
+    Install google-noto-serif-vf-fonts-20240401-5.el10.noarch             @rhel-10-for-aarch64-baseos-rpms
+    Install gpgme-1.23.2-6.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install graphite2-1.3.14-17.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install grep-3.11-10.el10.aarch64                                     @rhel-10-for-aarch64-baseos-rpms
+    Install groff-base-1.23.0-10.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install harfbuzz-8.4.0-6.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install hostname-3.23-14.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install inih-58-3.el10.aarch64                                        @rhel-10-for-aarch64-baseos-rpms
+    Install initscripts-rename-device-10.26-2.el10.aarch64                @rhel-10-for-aarch64-baseos-rpms
+    Install initscripts-service-10.26-2.el10.noarch                       @rhel-10-for-aarch64-baseos-rpms
+    Install jansson-2.14-3.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install json-c-0.18-3.el10.aarch64                                    @rhel-10-for-aarch64-baseos-rpms
+    Install json-glib-1.8.0-5.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install keyutils-1.6.3-5.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install keyutils-libs-1.6.3-5.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install less-661-3.el10.aarch64                                       @rhel-10-for-aarch64-baseos-rpms
+    Install libaio-0.3.111-22.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libassuan-2.5.6-6.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libbasicobjects-0.1.1-58.el10.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install libcap-ng-0.8.4-6.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libcbor-0.11.0-3.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libcollection-0.7.0-58.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install libcomps-0.1.21-3.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libdhash-0.5.0-58.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libeconf-0.6.2-4.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libedit-3.1-52.20230828cvs.el10.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install libfido2-1.14.0-7.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libgpg-error-1.50-2.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install libgudev-238-7.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install libidn2-2.3.7-3.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install libini_config-1.3.1-58.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install libjcat-0.2.2-2.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install libksba-1.6.7-2.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install libmnl-1.0.5-7.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install libmodulemd-2.15.0-12.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install libndp-1.9-2.el10.aarch64                                     @rhel-10-for-aarch64-baseos-rpms
+    Install libnetfilter_conntrack-1.0.9-12.el10.aarch64                  @rhel-10-for-aarch64-baseos-rpms
+    Install libnfnetlink-1.0.2-3.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install libnl3-3.11.0-1.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install libpath_utils-0.2.1-58.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install libpciaccess-0.16-16.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install libpipeline-1.5.7-7.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install libpkgconf-2.1.0-3.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libpsl-0.21.5-6.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install libpwquality-1.4.5-12.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install libref_array-0.1.5-58.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install librhsm-0.0.3-16.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libunistring-1.1-10.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install libutempter-1.2.1-15.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install libverto-0.3.2-10.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libxcrypt-4.4.36-10.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install libyaml-0.2.5-16.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libzstd-1.5.5-9.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install lmdb-libs-0.9.32-4.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install lsscsi-0.32-15.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install lua-libs-5.4.6-7.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install lz4-libs-1.9.4-8.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install lzo-2.10-14.el10.aarch64                                      @rhel-10-for-aarch64-baseos-rpms
+    Install mpdecimal-2.5.1-12.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install mtools-4.0.43-7.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install newt-0.52.24-5.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install npth-1.6-21.el10.aarch64                                      @rhel-10-for-aarch64-baseos-rpms
+    Install oniguruma-6.9.9-7.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install os-prober-1.81-9.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install parted-3.6-7.el10.aarch64                                     @rhel-10-for-aarch64-baseos-rpms
+    Install pigz-2.8-7.el10.aarch64                                       @rhel-10-for-aarch64-baseos-rpms
+    Install pkgconf-2.1.0-3.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install pkgconf-m4-2.1.0-3.el10.noarch                                @rhel-10-for-aarch64-baseos-rpms
+    Install pkgconf-pkg-config-2.1.0-3.el10.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install polkit-pkla-compat-0.1-30.el10.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install popt-1.19-8.el10.aarch64                                      @rhel-10-for-aarch64-baseos-rpms
+    Install prefixdevname-0.2.0-4.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install protobuf-c-1.5.0-6.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install psmisc-23.6-8.el10.aarch64                                    @rhel-10-for-aarch64-baseos-rpms
+    Install publicsuffix-list-dafsa-20240107-5.el10.noarch                @rhel-10-for-aarch64-baseos-rpms
+    Install python3-attrs-23.2.0-7.el10.noarch                            @rhel-10-for-aarch64-baseos-rpms
+    Install python3-dbus-1.3.2-8.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install python3-decorator-5.1.1-12.el10.noarch                        @rhel-10-for-aarch64-baseos-rpms
+    Install python3-gobject-base-3.46.0-7.el10.aarch64                    @rhel-10-for-aarch64-baseos-rpms
+    Install python3-gobject-base-noarch-3.46.0-7.el10.noarch              @rhel-10-for-aarch64-baseos-rpms
+    Install python3-iniparse-0.5-10.el10.noarch                           @rhel-10-for-aarch64-baseos-rpms
+    Install python3-inotify-0.9.6-36.el10.noarch                          @rhel-10-for-aarch64-baseos-rpms
+    Install python3-jsonschema-4.19.1-7.el10.noarch                       @rhel-10-for-aarch64-baseos-rpms
+    Install python3-jsonschema-specifications-2023.11.2-6.el10.noarch     @rhel-10-for-aarch64-baseos-rpms
+    Install python3-libcomps-0.1.21-3.el10.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install python3-pyyaml-6.0.1-19.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install python3-referencing-0.31.1-6.el10.noarch                      @rhel-10-for-aarch64-baseos-rpms
+    Install python3-rpds-py-0.17.1-6.el10.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install python3-six-1.16.0-16.el10.noarch                             @rhel-10-for-aarch64-baseos-rpms
+    Install python3-systemd-235-11.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install readline-8.2-11.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install shared-mime-info-2.3-8.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install slang-2.3.3-8.el10.aarch64                                    @rhel-10-for-aarch64-baseos-rpms
+    Install snappy-1.1.10-7.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install subscription-manager-rhsm-certificates-20220623-6.el10.noarch @rhel-10-for-aarch64-baseos-rpms
+    Install userspace-rcu-0.14.0-7.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install python3-dateutil-1:2.9.0.post0-1.el10_0.noarch                @rhel-10-for-aarch64-baseos-rpms
+    Install python3-requests-2.32.4-1.el10_0.noarch                       @rhel-10-for-aarch64-baseos-rpms
+    Install which-2.21-44.el10_0.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install erofs-utils-1.8.10-1.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install ethtool-2:6.15-2.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install exfatprogs-1.2.8-1.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install filesystem-3.18-17.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install gmp-1:6.2.1-12.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install grubby-8.40-83.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install libffi-3.4.4-10.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install libseccomp-2.5.6-1.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libsysfs-2.1.1-15.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libtalloc-2.4.3-100.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install man-db-2.12.0-10.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install pciutils-3.13.0-6.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install pciutils-libs-3.13.0-6.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install python3-charset-normalizer-3.4.2-1.el10.noarch                @rhel-10-for-aarch64-baseos-rpms
+    Install redhat-mono-vf-fonts-4.1.0-1.el10.noarch                      @rhel-10-for-aarch64-baseos-rpms
+    Install redhat-text-vf-fonts-4.1.0-1.el10.noarch                      @rhel-10-for-aarch64-baseos-rpms
+    Install rootfiles-8.1-54.el10.noarch                                  @rhel-10-for-aarch64-baseos-rpms
+    Install setup-2.14.5-7.el10.noarch                                    @rhel-10-for-aarch64-baseos-rpms
+    Install virt-what-1.27-3.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install audit-libs-4.0.3-5.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install audit-rules-4.0.3-5.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install authselect-1.5.2-1.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install authselect-libs-1.5.2-1.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install chrony-4.8-2.el10.aarch64                                     @rhel-10-for-aarch64-baseos-rpms
+    Install cronie-1.7.0-14.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install cronie-anacron-1.7.0-14.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install cryptsetup-libs-2.8.1-2.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install device-mapper-event-10:1.02.210-2.el10.aarch64                @rhel-10-for-aarch64-baseos-rpms
+    Install device-mapper-event-libs-10:1.02.210-2.el10.aarch64           @rhel-10-for-aarch64-baseos-rpms
+    Install device-mapper-libs-10:1.02.210-2.el10.aarch64                 @rhel-10-for-aarch64-baseos-rpms
+    Install dmidecode-1:3.6-5.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install e2fsprogs-1.47.1-5.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install elfutils-default-yama-scope-0.194-2.el10_2.noarch             @rhel-10-for-aarch64-baseos-rpms
+    Install elfutils-libelf-0.194-2.el10_2.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install elfutils-libs-0.194-2.el10_2.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install file-5.45-9.el10.aarch64                                      @rhel-10-for-aarch64-baseos-rpms
+    Install fwupd-2.0.19-4.1.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install gnupg2-2.4.5-4.el10_1.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install grub2-common-1:2.12-46.el10_2.noarch                          @rhel-10-for-aarch64-baseos-rpms
+    Install grub2-efi-aa64-1:2.12-46.el10_2.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install grub2-tools-extra-1:2.12-46.el10_2.aarch64                    @rhel-10-for-aarch64-baseos-rpms
+    Install kexec-tools-2.0.32-3.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install kmod-31-13.el10.aarch64                                       @rhel-10-for-aarch64-baseos-rpms
+    Install kpartx-0.9.9-18.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install libatomic-14.3.1-4.4.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install libblkid-2.40.2-18.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libbpf-2:1.7.0-1.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libcom_err-1.47.1-5.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install libdnf-plugin-subscription-manager-1.30.12-1.el10.aarch64     @rhel-10-for-aarch64-baseos-rpms
+    Install libgomp-14.3.1-4.4.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libnftnl-1.3.0-3.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libnvme-1.16.1-3.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install librepo-1.19.0-1.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libsepol-3.10-1.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install libsmartcols-2.40.2-18.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install libstdc++-14.3.1-4.4.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install libtdb-1.4.14-100.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libuuid-2.40.2-18.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libxmlb-0.3.24-1.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install logrotate-3.22.0-5.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install lvm2-10:2.03.36-2.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install lvm2-libs-10:2.03.36-2.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install makedumpfile-1.7.8-1.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install mpfr-4.2.1-8.el10.aarch64                                     @rhel-10-for-aarch64-baseos-rpms
+    Install ncurses-6.4-15.20240127.el10_1.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install ncurses-base-6.4-15.20240127.el10_1.noarch                    @rhel-10-for-aarch64-baseos-rpms
+    Install ncurses-libs-6.4-15.20240127.el10_1.aarch64                   @rhel-10-for-aarch64-baseos-rpms
+    Install numactl-libs-2.0.19-3.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install openldap-2.6.10-1.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install procps-ng-4.0.4-11.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install python3-cloud-what-1.30.12-1.el10.aarch64                     @rhel-10-for-aarch64-baseos-rpms
+    Install python3-rpm-4.19.1.1-23.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install python3-subscription-manager-rhsm-1.30.12-1.el10.aarch64      @rhel-10-for-aarch64-baseos-rpms
+    Install rpm-4.19.1.1-23.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install rpm-build-libs-4.19.1.1-23.el10.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install rpm-libs-4.19.1.1-23.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install rpm-plugin-audit-4.19.1.1-23.el10.aarch64                     @rhel-10-for-aarch64-baseos-rpms
+    Install rpm-plugin-selinux-4.19.1.1-23.el10.aarch64                   @rhel-10-for-aarch64-baseos-rpms
+    Install rpm-sign-libs-4.19.1.1-23.el10.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install shadow-utils-2:4.15.0-11.el10.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install shadow-utils-subid-2:4.15.0-11.el10.aarch64                   @rhel-10-for-aarch64-baseos-rpms
+    Install shim-aa64-16.1-4.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install util-linux-2.40.2-18.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install util-linux-core-2.40.2-18.el10.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install xfsprogs-6.16.0-1.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install zlib-ng-compat-2.2.3-3.el10_1.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install audit-4.0.3-5.el10.aarch64                                    @rhel-10-for-aarch64-baseos-rpms
+    Install bluez-5.85-1.el10.aarch64                                     @rhel-10-for-aarch64-baseos-rpms
+    Install cyrus-sasl-gssapi-2.1.28-30.el10_2.aarch64                    @rhel-10-for-aarch64-baseos-rpms
+    Install cyrus-sasl-lib-2.1.28-30.el10_2.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install device-mapper-10:1.02.210-2.el10.aarch64                      @rhel-10-for-aarch64-baseos-rpms
+    Install device-mapper-persistent-data-1.3.0-1.el10.aarch64            @rhel-10-for-aarch64-baseos-rpms
+    Install dnf-4.20.0-22.el10_2.noarch                                   @rhel-10-for-aarch64-baseos-rpms
+    Install dnf-data-4.20.0-22.el10_2.noarch                              @rhel-10-for-aarch64-baseos-rpms
+    Install dnf-plugins-core-4.7.0-10.el10.noarch                         @rhel-10-for-aarch64-baseos-rpms
+    Install e2fsprogs-libs-1.47.1-5.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install elfutils-debuginfod-client-0.194-2.el10_2.aarch64             @rhel-10-for-aarch64-baseos-rpms
+    Install file-libs-5.45-9.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install grub2-efi-aa64-cdboot-1:2.12-46.el10_2.aarch64                @rhel-10-for-aarch64-baseos-rpms
+    Install grub2-tools-1:2.12-46.el10_2.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install grub2-tools-minimal-1:2.12-46.el10_2.aarch64                  @rhel-10-for-aarch64-baseos-rpms
+    Install hwdata-0.379-10.8.el10.noarch                                 @rhel-10-for-aarch64-baseos-rpms
+    Install ima-evm-utils-1.6.2-4.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install iproute-6.17.0-2.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install iproute-tc-6.17.0-2.el10.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install iputils-20240905-5.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install irqbalance-2:1.9.4-6.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install jq-1.7.1-11.el10_2.2.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install kdump-utils-1.0.58-15.el10.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install kmod-libs-31-13.el10.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install krb5-libs-1.21.3-10.el10_2.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install libcap-2.69-7.el10_2.1.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libdnf-0.73.1-15.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libdrm-2.4.128-1.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libfdisk-2.40.2-18.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libgcc-14.3.1-4.4.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libmount-2.40.2-18.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libpng-2:1.6.40-11.el10_2.1.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install libselinux-3.10-1.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libselinux-utils-3.10-1.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install libsemanage-3.10-1.el10.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libsolv-0.7.33-5.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libss-1.47.1-5.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install libtasn1-4.20.0-5.el10_2.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install libtevent-0.17.1-100.el10.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install lshw-B.02.20-9.el10.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install mokutil-2:0.7.2-4.el10.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install openssl-fips-provider-3.0.7-11.el10_2.aarch64                 @rhel-10-for-aarch64-baseos-rpms
+    Install openssl-fips-provider-so-3.0.7-11.el10_2.aarch64              @rhel-10-for-aarch64-baseos-rpms
+    Install python3-dnf-4.20.0-22.el10_2.noarch                           @rhel-10-for-aarch64-baseos-rpms
+    Install python3-dnf-plugins-core-4.7.0-10.el10.noarch                 @rhel-10-for-aarch64-baseos-rpms
+    Install python3-hawkey-0.73.1-15.el10_2.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install python3-libdnf-0.73.1-15.el10_2.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install python3-librepo-1.19.0-1.el10.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install python3-pip-wheel-23.3.2-11.el10_2.noarch                     @rhel-10-for-aarch64-baseos-rpms
+    Install python3-setools-4.6.0-3.el10.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install redhat-release-10.2-21.el10.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install redhat-release-eula-10.2-21.el10.aarch64                      @rhel-10-for-aarch64-baseos-rpms
+    Install sed-4.9-5.el10.aarch64                                        @rhel-10-for-aarch64-baseos-rpms
+    Install subscription-manager-1.30.12-1.el10.aarch64                   @rhel-10-for-aarch64-baseos-rpms
+    Install systemd-257-23.el10_2.2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install systemd-libs-257-23.el10_2.2.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install systemd-pam-257-23.el10_2.2.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install systemd-udev-257-23.el10_2.2.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install tpm2-tss-4.1.3-6.el10.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install yum-4.20.0-22.el10_2.noarch                                   @rhel-10-for-aarch64-baseos-rpms
+    Install c-ares-1.34.6-2.el10_2.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install dracut-107-9.el10_2.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install dracut-config-rescue-107-9.el10_2.aarch64                     @rhel-10-for-aarch64-baseos-rpms
+    Install dracut-network-107-9.el10_2.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install dracut-squash-107-9.el10_2.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install fwupd-efi-1.8-1.el10_2.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libacl-2.4.0-1.el10_2.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install libgcrypt-1.11.0-7.el10_2.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install libnghttp2-1.68.0-3.el10_2.2.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install libssh-0.12.0-3.el10_2.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libssh-config-0.12.0-3.el10_2.noarch                          @rhel-10-for-aarch64-baseos-rpms
+    Install libusb1-1.0.30-1.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install p11-kit-0.26.4-1.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install p11-kit-trust-0.26.4-1.el10_2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install policycoreutils-3.10-2.el10_2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install python3-idna-3.7-6.el10_2.noarch                              @rhel-10-for-aarch64-baseos-rpms
+    Install attr-2.6.0-1.el10_2.aarch64                                   @rhel-10-for-aarch64-baseos-rpms
+    Install coreutils-9.5-8.el10_2.1.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install coreutils-common-9.5-8.el10_2.1.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install crypto-policies-20260216-1.git0e54016.el10_2.2.noarch         @rhel-10-for-aarch64-baseos-rpms
+    Install crypto-policies-scripts-20260216-1.git0e54016.el10_2.2.noarch @rhel-10-for-aarch64-baseos-rpms
+    Install dbus-broker-36-5.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install firewalld-2.4.3-4.el10_2.noarch                               @rhel-10-for-aarch64-baseos-rpms
+    Install firewalld-filesystem-2.4.3-4.el10_2.noarch                    @rhel-10-for-aarch64-baseos-rpms
+    Install gawk-5.3.0-6.el10_2.1.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install glib2-2.80.4-12.el10_2.22.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install gzip-1.13-4.el10_2.aarch64                                    @rhel-10-for-aarch64-baseos-rpms
+    Install ipset-7.22-13.el10_2.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install ipset-libs-7.22-13.el10_2.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install iptables-libs-1.8.11-16.el10_2.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install kbd-2.6.4-8.el10_2.aarch64                                    @rhel-10-for-aarch64-baseos-rpms
+    Install kbd-legacy-2.6.4-8.el10_2.noarch                              @rhel-10-for-aarch64-baseos-rpms
+    Install kbd-misc-2.6.4-8.el10_2.noarch                                @rhel-10-for-aarch64-baseos-rpms
+    Install libarchive-3.7.7-11.el10_2.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install libattr-2.6.0-1.el10_2.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libevent-2.1.13-1.el10_2.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install libkcapi-1.5.1-1.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install libkcapi-hasher-1.5.1-1.el10_2.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install libkcapi-hmaccalc-1.5.1-1.el10_2.aarch64                      @rhel-10-for-aarch64-baseos-rpms
+    Install libxml2-2.12.5-10.el10_2.4.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install nftables-1:1.1.5-6.el10_2.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install pam-1.6.1-9.el10_2.1.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install pam-libs-1.6.1-9.el10_2.1.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install polkit-125-4.el10_2.1.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install polkit-libs-125-4.el10_2.1.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install python3-firewall-2.4.3-4.el10_2.noarch                        @rhel-10-for-aarch64-baseos-rpms
+    Install python3-nftables-1:1.1.5-6.el10_2.aarch64                     @rhel-10-for-aarch64-baseos-rpms
+    Install sqlite-libs-3.46.1-6.el10_2.aarch64                           @rhel-10-for-aarch64-baseos-rpms
+    Install tar-2:1.35-13.el10_2.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install xz-1:5.6.2-4.el10_2.1.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install xz-libs-1:5.6.2-4.el10_2.1.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install sudo-1.9.17-10.p2.el10_2.7.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install vim-data-2:9.1.083-9.el10_2.22.noarch                         @rhel-10-for-aarch64-baseos-rpms
+    Install vim-minimal-2:9.1.083-9.el10_2.22.aarch64                     @rhel-10-for-aarch64-baseos-rpms
+    Install gnutls-3.8.10-5.el10_2.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install amd-ucode-firmware-20260827-23.3.el10_2.noarch                @rhel-10-for-aarch64-baseos-rpms
+    Install atheros-firmware-20260827-23.3.el10_2.noarch                  @rhel-10-for-aarch64-baseos-rpms
+    Install brcmfmac-firmware-20260827-23.3.el10_2.noarch                 @rhel-10-for-aarch64-baseos-rpms
+    Install cirrus-audio-firmware-20260827-23.3.el10_2.noarch             @rhel-10-for-aarch64-baseos-rpms
+    Install intel-audio-firmware-20260827-23.3.el10_2.noarch              @rhel-10-for-aarch64-baseos-rpms
+    Install libldb-4.23.5-111.el10_2.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install linux-firmware-20260827-23.3.el10_2.noarch                    @rhel-10-for-aarch64-baseos-rpms
+    Install linux-firmware-whence-20260827-23.3.el10_2.noarch             @rhel-10-for-aarch64-baseos-rpms
+    Install mdadm-4.4-3.el10_2.2.aarch64                                  @rhel-10-for-aarch64-baseos-rpms
+    Install mt7xxx-firmware-20260827-23.3.el10_2.noarch                   @rhel-10-for-aarch64-baseos-rpms
+    Install nxpwireless-firmware-20260827-23.3.el10_2.noarch              @rhel-10-for-aarch64-baseos-rpms
+    Install realtek-firmware-20260827-23.3.el10_2.noarch                  @rhel-10-for-aarch64-baseos-rpms
+    Install selinux-policy-42.1.18-4.el10_2.4.noarch                      @rhel-10-for-aarch64-baseos-rpms
+    Install selinux-policy-targeted-42.1.18-4.el10_2.4.noarch             @rhel-10-for-aarch64-baseos-rpms
+    Install tiwilink-firmware-20260827-23.3.el10_2.noarch                 @rhel-10-for-aarch64-baseos-rpms
+    Install rpm-sequoia-1.10.2.1-1.el10_2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install openssl-libs-1:3.5.8-2.el10_2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install tzdata-2026e-1.el10_2.noarch                                  @rhel-10-for-aarch64-baseos-rpms
+    Install python3-3.12.15-1.el10_2.aarch64                              @rhel-10-for-aarch64-baseos-rpms
+    Install python3-libs-3.12.15-1.el10_2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install libsss_certmap-2.12.0-3.el10_2.2.aarch64                      @rhel-10-for-aarch64-baseos-rpms
+    Install libsss_idmap-2.12.0-3.el10_2.2.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install libsss_nss_idmap-2.12.0-3.el10_2.2.aarch64                    @rhel-10-for-aarch64-baseos-rpms
+    Install libsss_sudo-2.12.0-3.el10_2.2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install sssd-client-2.12.0-3.el10_2.2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install sssd-common-2.12.0-3.el10_2.2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install sssd-kcm-2.12.0-3.el10_2.2.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install sssd-krb5-common-2.12.0-3.el10_2.2.aarch64                    @rhel-10-for-aarch64-baseos-rpms
+    Install curl-8.12.1-4.el10_2.7.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install libcurl-8.12.1-4.el10_2.7.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install pcre2-10.44-1.5.el10_2.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install pcre2-syntax-10.44-1.5.el10_2.noarch                          @rhel-10-for-aarch64-baseos-rpms
+    Install glibc-2.39-145.el10_2.aarch64                                 @rhel-10-for-aarch64-baseos-rpms
+    Install glibc-common-2.39-145.el10_2.aarch64                          @rhel-10-for-aarch64-baseos-rpms
+    Install glibc-gconv-extra-2.39-145.el10_2.aarch64                     @rhel-10-for-aarch64-baseos-rpms
+    Install glibc-langpack-en-2.39-145.el10_2.aarch64                     @rhel-10-for-aarch64-baseos-rpms
+    Install openssh-9.9p1-29.el10_2.aarch64                               @rhel-10-for-aarch64-baseos-rpms
+    Install openssh-clients-9.9p1-29.el10_2.aarch64                       @rhel-10-for-aarch64-baseos-rpms
+    Install openssh-server-9.9p1-29.el10_2.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install python3-urllib3-1.26.19-4.el10_2.2.noarch                     @rhel-10-for-aarch64-baseos-rpms
+    Install NetworkManager-1:1.56.0-3.el10_2.aarch64                      @rhel-10-for-aarch64-baseos-rpms
+    Install NetworkManager-libnm-1:1.56.0-3.el10_2.aarch64                @rhel-10-for-aarch64-baseos-rpms
+    Install NetworkManager-tui-1:1.56.0-3.el10_2.aarch64                  @rhel-10-for-aarch64-baseos-rpms
+    Install sg3_utils-1.48-7.el10_2.2.aarch64                             @rhel-10-for-aarch64-baseos-rpms
+    Install sg3_utils-libs-1.48-7.el10_2.2.aarch64                        @rhel-10-for-aarch64-baseos-rpms
+    Install expat-2.7.3-1.el10_2.7.aarch64                                @rhel-10-for-aarch64-baseos-rpms
+    Install ca-certificates-2026.2.92_v9.0.319-100.3.el10_2.noarch        @rhel-10-for-aarch64-baseos-rpms
+    Install kernel-6.12.0-211.68.1.el10_2.aarch64                         @rhel-10-for-aarch64-baseos-rpms
+    Install kernel-core-6.12.0-211.68.1.el10_2.aarch64                    @rhel-10-for-aarch64-baseos-rpms
+    Install kernel-modules-6.12.0-211.68.1.el10_2.aarch64                 @rhel-10-for-aarch64-baseos-rpms
+    Install kernel-modules-core-6.12.0-211.68.1.el10_2.aarch64            @rhel-10-for-aarch64-baseos-rpms
+    Install kernel-modules-extra-6.12.0-211.68.1.el10_2.aarch64           @rhel-10-for-aarch64-baseos-rpms
+    Install kernel-tools-6.12.0-211.68.1.el10_2.aarch64                   @rhel-10-for-aarch64-baseos-rpms
+    Install kernel-tools-libs-6.12.0-211.68.1.el10_2.aarch64              @rhel-10-for-aarch64-baseos-rpms
+    Install libbrotli-1.1.0-8.el10_2.1.aarch64                            @rhel-10-for-aarch64-baseos-rpms
+    Install @core                                                         
+    Install @container-management                                         
+    Install @minimal-environment                                          
+Scriptlet output:
+   1 useradd: Warning: missing or non-executable shell '/usr/sbin/nologin'
+   2 useradd: Warning: missing or non-executable shell '/usr/sbin/nologin'
+   3 useradd: Warning: missing or non-executable shell '/usr/sbin/nologin'
+   4 Creating group 'input' with GID 104.
+   5 Creating group 'kvm' with GID 36.
+   6 Creating group 'render' with GID 105.
+   7 Creating group 'sgx' with GID 106.
+   8 Creating group 'systemd-journal' with GID 190.
+   9 Creating group 'dbus' with GID 81.
+  10 Creating user 'dbus' (System Message Bus) with UID 81 and GID 81.
+  11 Created symlink '/etc/systemd/system/sysinit.target.wants/selinux-autorelabel-mark.service' → '/usr/lib/systemd/system/selinux-autorelabel-mark.service'.
+  12 Created symlink '/etc/systemd/system/multi-user.target.wants/crond.service' → '/usr/lib/systemd/system/crond.service'.
+  13 Created symlink '/etc/systemd/system/multi-user.target.wants/sssd.service' → '/usr/lib/systemd/system/sssd.service'.
+  14 Created symlink '/etc/systemd/system/sockets.target.wants/dm-event.socket' → '/usr/lib/systemd/system/dm-event.socket'.
+  15 Created symlink '/etc/systemd/system/multi-user.target.wants/audit-rules.service' → '/usr/lib/systemd/system/audit-rules.service'.
+  16 No rules detected, adding default
+  17 No rules
+  18 enabled 0
+  19 failure 1
+  20 pid 0
+  21 rate_limit 0
+  22 backlog_limit 8192
+  23 lost 0
+  24 backlog 0
+  25 backlog_wait_time 6000
+  26 backlog_wait_time_actual 0
+  27 enabled 0
+  28 failure 1
+  29 pid 0
+  30 rate_limit 0
+  31 backlog_limit 8192
+  32 lost 0
+  33 backlog 0
+  34 backlog_wait_time 6000
+  35 backlog_wait_time_actual 0
+  36 enabled 0
+  37 failure 1
+  38 pid 0
+  39 rate_limit 0
+  40 backlog_limit 8192
+  41 lost 0
+  42 backlog 0
+  43 backlog_wait_time 60000
+  44 backlog_wait_time_actual 0
+  45 Created symlink '/etc/systemd/system/multi-user.target.wants/auditd.service' → '/usr/lib/systemd/system/auditd.service'.
+  46 Running in chroot, ignoring command 'start'
+  47 Created symlink '/etc/systemd/system/timers.target.wants/logrotate.timer' → '/usr/lib/systemd/system/logrotate.timer'.
+  48 Created symlink '/etc/systemd/system/dbus-org.bluez.service' → '/usr/lib/systemd/system/bluetooth.service'.
+  49 Created symlink '/etc/systemd/system/bluetooth.target.wants/bluetooth.service' → '/usr/lib/systemd/system/bluetooth.service'.
+  50 Created symlink '/etc/systemd/system/multi-user.target.wants/mdmonitor.service' → '/usr/lib/systemd/system/mdmonitor.service'.
+  51 Created symlink '/etc/systemd/system/timers.target.wants/raid-check.timer' → '/usr/lib/systemd/system/raid-check.timer'.
+  52 Created symlink '/etc/systemd/system/sysinit.target.wants/systemd-pstore.service' → '/usr/lib/systemd/system/systemd-pstore.service'.
+  53 Created symlink '/etc/systemd/system/multi-user.target.wants/remote-cryptsetup.target' → '/usr/lib/systemd/system/remote-cryptsetup.target'.
+  54 Created symlink '/etc/systemd/user/timers.target.wants/grub-boot-success.timer' → '/usr/lib/systemd/user/grub-boot-success.timer'.
+  55 Running in chroot, ignoring request.
+  56 Running in chroot, ignoring request.
+  57 Created symlink '/etc/systemd/system/multi-user.target.wants/NetworkManager.service' → '/usr/lib/systemd/system/NetworkManager.service'.
+  58 Created symlink '/etc/systemd/system/dbus-org.freedesktop.nm-dispatcher.service' → '/usr/lib/systemd/system/NetworkManager-dispatcher.service'.
+  59 Created symlink '/etc/systemd/system/network-online.target.wants/NetworkManager-wait-online.service' → '/usr/lib/systemd/system/NetworkManager-wait-online.service'.
+  60 Created symlink '/etc/systemd/system/graphical.target.wants/udisks2.service' → '/usr/lib/systemd/system/udisks2.service'.
+  61 Running in chroot, ignoring request.
+  62 Running in chroot, ignoring request.
+  63 Created symlink '/etc/systemd/system/timers.target.wants/fwupd-refresh.timer' → '/usr/lib/systemd/system/fwupd-refresh.timer'.
+  64 Created symlink '/etc/systemd/system/timers.target.wants/dnf-makecache.timer' → '/usr/lib/systemd/system/dnf-makecache.timer'.
+  65 Created symlink '/etc/systemd/system/multi-user.target.wants/rhsmcertd.service' → '/usr/lib/systemd/system/rhsmcertd.service'.
+  66 Created symlink '/etc/systemd/system/multi-user.target.wants/insights-client-boot.service' → '/usr/lib/systemd/system/insights-client-boot.service'.
+  67 Running in chroot, ignoring command 'daemon-reload'
+  68 Running in chroot, ignoring command 'start'
+  69 Created symlink '/etc/systemd/system/multi-user.target.wants/kdump.service' → '/usr/lib/systemd/system/kdump.service'.
+  70 Created symlink '/etc/systemd/system/dbus-org.fedoraproject.FirewallD1.service' → '/usr/lib/systemd/system/firewalld.service'.
+  71 Created symlink '/etc/systemd/system/multi-user.target.wants/firewalld.service' → '/usr/lib/systemd/system/firewalld.service'.
+  72 Created symlink '/etc/systemd/system/multi-user.target.wants/rsyslog.service' → '/usr/lib/systemd/system/rsyslog.service'.
+  73 Created symlink '/etc/systemd/system/sysinit.target.wants/lvm2-monitor.service' → '/usr/lib/systemd/system/lvm2-monitor.service'.
+  74 Created symlink '/etc/systemd/system/sysinit.target.wants/lvm2-lvmpolld.socket' → '/usr/lib/systemd/system/lvm2-lvmpolld.socket'.
+  75 Created symlink '/etc/systemd/system/sockets.target.wants/sssd-kcm.socket' → '/usr/lib/systemd/system/sssd-kcm.socket'.
+  76 Created symlink '/etc/systemd/system/multi-user.target.wants/sshd.service' → '/usr/lib/systemd/system/sshd.service'.
+  77 Created symlink '/etc/systemd/system/multi-user.target.wants/chronyd.service' → '/usr/lib/systemd/system/chronyd.service'.
+  78 Created symlink '/etc/systemd/system/multi-user.target.wants/irqbalance.service' → '/usr/lib/systemd/system/irqbalance.service'.
+  79 Generating grub configuration file ...
+  80 Adding boot menu entry for UEFI Firmware Settings ...
+  81 done
+  82 Generating grub stub config for drive  00000000-0000-0000-0000-000000000000
+  83 GRUB_DIR= /grub2
+  84 EFI_HOME= /boot/efi/EFI/redhat
+  85 Running in chroot, ignoring command 'set-property'
+  86 kdump: For kernel=/boot/vmlinuz-6.12.0-211.68.1.el10_2.aarch64, crashkernel=2G-4G:256M,4G-64G:320M,64G-:576M now. Please reboot the system for the change to take effect. Note if you don't want kdump-utils to manage the crashkernel kernel parameter, please set auto_reset_crashkernel=no in /etc/kdump.conf.
+  87 kdump: For kernel=/boot/vmlinuz-0-rescue-8adc22a526e74d8d94930de8c1132b40, crashkernel=2G-4G:256M,4G-64G:320M,64G-:576M now. Please reboot the system for the change to take effect. Note if you don't want kdump-utils to manage the crashkernel kernel parameter, please set auto_reset_crashkernel=no in /etc/kdump.conf.
+  88 Creating group 'systemd-coredump' with GID 993.
+  89 Creating user 'systemd-coredump' (systemd Core Dumper) with UID 993 and GID 993.
+  90 Running in chroot, ignoring command 'daemon-reload'
+  91 Running in chroot, ignoring command 'reload-or-restart'
+  92 Running in chroot, ignoring command 'reload'
+  93 Running in chroot, ignoring command 'list-units'
+  94 Running in chroot, ignoring request.

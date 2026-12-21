@@ -1384,12 +1384,16 @@ fn no_read_path_opens_a_special_file() {
         ),
         (
             "orphan detection",
-            control().special_file("/etc/oldapp.fifo").command(
-                "dnf history list --reverse",
-                0,
-                "oldapp Removed\n",
-                "",
-            ),
+            control()
+                .special_file("/etc/oldapp.fifo")
+                .command(
+                    "dnf history list --reverse",
+                    0,
+                    "ID     | Command line  | Date and time    | Action(s) | Altered\n\
+                    \x20    2 | remove oldapp | 2026-01-01 10:00 | Removed   |    1\n",
+                    "",
+                )
+                .command("dnf history info 2", 0, "Transaction ID : 2\nPackages Altered:\n    Removed oldapp-1.0-1.el9.noarch @@System\n", ""),
         ),
     ];
     for (case, host) in hosts {

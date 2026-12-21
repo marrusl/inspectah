@@ -4,6 +4,7 @@ pub(crate) mod admit;
 mod audit_rules;
 pub mod classify;
 mod collector;
+mod dnf_history;
 pub(crate) mod ghost;
 pub mod kernel_key_hints;
 pub(crate) mod rhsm_proxy_port;
@@ -1277,7 +1278,7 @@ fn is_refused_unowned(
 
 /// Detects orphaned config files from removed packages.
 ///
-/// Uses `dnf history` to find removed packages, then walks /etc looking
+/// Uses `dnf history` to find removed packages ([`dnf_history`]), then walks /etc looking
 /// for config files whose basename contains the removed package name.
 /// The walk above records every unowned path it does not refuse, so this
 /// pass adds only paths it refused, and refuses them as it does
@@ -1289,16 +1290,10 @@ fn detect_orphaned_configs(
     dhcp_paths: &HashSet<String>,
     collector: &mut ConfigCollector<'_>,
 ) {
-    // Get removed packages from dnf history, which reads only the
-    // history database and so needs no network.
-    let dnf = crate::inspectors::rpm::dnf_metadata::LocalDnf::detect(exec);
-    let result = exec.run("dnf", &dnf.rpmdb_only(&["history", "list", "--reverse"]));
-    if result.exit_code != 0 {
-        // dnf history not available — not fatal, just skip orphan detection
-        return;
-    }
-
-    let removed_packages = parse_removed_packages(&result.stdout);
+    // Removed packages from dnf history, which reads only the history
+    // database and so needs no network. Empty when dnf history is not
+    // available: not fatal, the pass is skipped.
+    let removed_packages = dnf_history::removed_packages(exec);
     if removed_packages.is_empty() {
         return;
     }
@@ -1343,30 +1338,6 @@ fn detect_orphaned_configs(
             });
         }
     }
-}
-
-/// Parses `dnf history list` output for removed packages.
-///
-/// Looks for lines containing "Erase" or "Remove" actions and extracts
-/// the package name.
-fn parse_removed_packages(output: &str) -> Vec<String> {
-    let mut packages = Vec::new();
-    for line in output.lines() {
-        let trimmed = line.trim();
-        if trimmed.contains("Erase") || trimmed.contains("Removed") || trimmed.contains("Remove") {
-            // dnf history output varies, extract package names that appear
-            // before the action keyword
-            let parts: Vec<&str> = trimmed.split_whitespace().collect();
-            if parts.len() >= 2 {
-                // Package name is typically in the first or second column
-                let candidate = parts[0];
-                if !candidate.chars().all(|c| c.is_ascii_digit()) {
-                    packages.push(candidate.to_string());
-                }
-            }
-        }
-    }
-    packages
 }
 
 /// Ostree/bootc config detection.
@@ -1847,18 +1818,8 @@ mod tests {
         let exec = with_ghost_query(MockExecutor::new(), "")
             .with_dir("/etc", vec!["oldpkg.conf", "active.conf"])
             .with_file("/etc/oldpkg.conf", "leftover config\n")
-            .with_file("/etc/active.conf", "active config\n")
-            .with_command(
-                "dnf history list --reverse",
-                ExecResult {
-                    stdout: "ID | Command line     | Date       | Action | Altered\n\
-                             1  | install httpd    | 2024-01-01 | Install | 5\n\
-                             2  | remove oldpkg    | 2024-02-01 | Erase  | 1\n"
-                        .into(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
+            .with_file("/etc/active.conf", "active config\n");
+        let exec = dnf_history::with_removal_history(exec, &["oldpkg"]);
 
         // Mark active.conf as RPM-owned so only oldpkg.conf shows as unowned
         let rpm_state = rpm_state_with_va_and_owned(
@@ -2932,16 +2893,8 @@ mod tests {
                 &format!("{SYSTEM}/multi-user.target.wants"),
                 vec!["sync.service"],
             )
-            .with_link(&system_link, "../sync.service")
-            .with_command(
-                "dnf history list --reverse",
-                ExecResult {
-                    // The package name first, as `parse_removed_packages` reads it.
-                    stdout: "sync  Removed\n".into(),
-                    exit_code: 0,
-                    ..Default::default()
-                },
-            );
+            .with_link(&system_link, "../sync.service");
+        let exec = dnf_history::with_removal_history(exec, &["sync"]);
         let section = inspect_user_units(&exec);
 
         assert_eq!(
@@ -3031,16 +2984,9 @@ mod tests {
             (RPMSAVE, Node::File("edited=yes\n")),
             ("/etc/authselect/system-auth", Node::File("auth required\n")),
         ];
-        let mut exec = MockExecutor::new().with_command(
-            "dnf history list --reverse",
-            ExecResult {
-                // The package name first, as `parse_removed_packages` reads it.
-                stdout: ["sync", "shadow", "kernel", "tox", "auth"]
-                    .map(|name| format!("{name}  Removed\n"))
-                    .concat(),
-                exit_code: 0,
-                ..Default::default()
-            },
+        let mut exec = dnf_history::with_removal_history(
+            MockExecutor::new(),
+            &["sync", "shadow", "kernel", "tox", "auth"],
         );
         let nodes = refused
             .iter()
@@ -3101,16 +3047,9 @@ mod tests {
             "/etc/shadow.rpmsave",
             "/etc/gshadow-.rpmnew",
         ];
-        let mut exec = MockExecutor::new().with_command(
-            "dnf history list --reverse",
-            ExecResult {
-                // The package name first, as `parse_removed_packages` reads it.
-                stdout: ["sync", "chrony", "machine", "shadow"]
-                    .map(|name| format!("{name}  Removed\n"))
-                    .concat(),
-                exit_code: 0,
-                ..Default::default()
-            },
+        let mut exec = dnf_history::with_removal_history(
+            MockExecutor::new(),
+            &["sync", "chrony", "machine", "shadow"],
         );
         let files = [
             (ORDINARY, "edited=yes\n".to_owned()),
