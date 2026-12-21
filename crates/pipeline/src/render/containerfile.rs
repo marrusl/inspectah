@@ -477,11 +477,13 @@ fn crb_ids(rpm: &RpmSection) -> Vec<String> {
 }
 
 /// The `--enablerepo` flags and one-time banner that CRB adds to the
-/// package, group, module-stream, repo-enabling and disabled-repo
-/// transactions.
+/// package, group, module-stream, repo-enabling, disabled-repo and
+/// version-lock plugin transactions.
 ///
-/// Those five ask for it by name (the disabled-repo one through
-/// [`CrbFlags::with_repos`]). `policycoreutils-python-utils` is not a
+/// Those six ask for it by name (the disabled-repo one through
+/// [`CrbFlags::with_repos`]). The version-lock plugin comes from BaseOS on
+/// RHEL 9 and 10 today, so its flags change nothing there; it takes them
+/// so that no `dnf` transaction the build emits is the odd one out. `policycoreutils-python-utils` is not a
 /// sixth: it joins the main install line's plain package list, only when
 /// the base lacks it, so it rides that transaction's flags like any other
 /// package. Scoping by call site rather than by sweeping `dnf install`
@@ -1731,7 +1733,10 @@ fn packages_section_lines(
         }
         if !safe_locks.is_empty() {
             let mut vl_body: Vec<String> = Vec::new();
-            vl_body.push("RUN dnf install -y python3-dnf-plugin-versionlock && \\".into());
+            vl_body.push(format!(
+                "RUN dnf install -y{} python3-dnf-plugin-versionlock && \\",
+                crb.flags
+            ));
             for vl in &safe_locks {
                 vl_body.push(format!("    dnf versionlock add {} && \\", vl.raw_pattern));
             }
@@ -5461,6 +5466,13 @@ mod tests {
                 members: vec!["make".into()],
                 ..Default::default()
             }]);
+            // A version lock, so the plugin's own transaction renders.
+            rpm.version_locks
+                .push(inspectah_core::types::rpm::VersionLockEntry {
+                    raw_pattern: "htop-0:3.2.2-1.el9.*".into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                });
         }
         // An SELinux block, so `policycoreutils-python-utils` joins the
         // plain list and its transaction carries the CRB flags too.
@@ -5491,8 +5503,8 @@ mod tests {
             .collect();
         assert_eq!(
             transactions.len(),
-            4,
-            "bootstrap, module stream, group and package list:\n{output}"
+            5,
+            "bootstrap, module stream, group, package list and version-lock plugin:\n{output}"
         );
         for line in &transactions {
             assert!(
