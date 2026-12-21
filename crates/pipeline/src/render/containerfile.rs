@@ -1378,6 +1378,10 @@ fn packages_section_lines(
 
     // Packages
     let mut install_names = Vec::new();
+    // The bare names behind `install_names`, which spells a name `name.arch`
+    // when it has rows for several arches.
+    let mut install_package_names: std::collections::BTreeSet<&str> =
+        std::collections::BTreeSet::new();
     let mut named: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut refused_packages: Vec<String> = Vec::new();
 
@@ -1519,6 +1523,7 @@ fn packages_section_lines(
                 PackageRoute::ByName => {
                     named.insert(id);
                     install_names.push(install_name);
+                    install_package_names.insert(pkg.name.as_str());
                 }
                 PackageRoute::DisabledRepo(repo) => {
                     named.insert(id);
@@ -1645,10 +1650,8 @@ fn packages_section_lines(
         local_section = Some((header, body));
     }
 
-    let semanage_named = semanage_install
-        && !install_names
-            .iter()
-            .any(|n| n == super::selinux::SEMANAGE_PACKAGE);
+    let semanage_named =
+        semanage_install && !install_package_names.contains(super::selinux::SEMANAGE_PACKAGE);
     if semanage_named {
         install_names.push(super::selinux::SEMANAGE_PACKAGE.to_string());
         name_injected_install(&mut named, rpm, super::selinux::SEMANAGE_PACKAGE);
@@ -8023,6 +8026,48 @@ mod tests {
                 case.what
             );
         }
+    }
+
+    /// When the plain list carries `policycoreutils-python-utils` under two
+    /// arches it spells each row `name.arch`, and the SELinux settings'
+    /// need for `semanage` must not add the bare name a third time.
+    #[test]
+    fn semanage_helper_not_added_again_when_listed_by_arch() {
+        use inspectah_core::types::selinux::{SelinuxPortLabel, SelinuxSection};
+
+        let helper = super::super::selinux::SEMANAGE_PACKAGE;
+        let mut snap = snapshot_with_packages(&["httpd", helper, helper]);
+        snap.rpm.as_mut().expect("rpm").packages_added[2].arch = "i686".into();
+        snap.selinux = Some(SelinuxSection {
+            port_labels: vec![SelinuxPortLabel {
+                protocol: "tcp".into(),
+                port: "8443".into(),
+                label_type: "http_port_t".into(),
+                disposition: Disposition::included(),
+                aggregate: None,
+            }],
+            ..Default::default()
+        });
+
+        let (output, named) =
+            render_containerfile_with_names(&snap, None, &std::collections::HashMap::new(), None);
+        let listed: Vec<&str> = output
+            .lines()
+            .filter(|l| l.trim_start().starts_with(helper))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                format!("    {helper}.i686 \\"),
+                format!("    {helper}.x86_64 \\"),
+            ],
+            "each arch is installed once and the bare name is not added:\n{output}"
+        );
+        assert!(
+            named.contains(&format!("{helper}.i686"))
+                && named.contains(&format!("{helper}.x86_64")),
+            "both rows are named: {named:?}"
+        );
     }
 
     /// With the group excluded and no plain or group transaction, the
