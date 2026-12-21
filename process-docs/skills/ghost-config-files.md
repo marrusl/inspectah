@@ -260,9 +260,13 @@ walk, orphans, authselect's edited files) runs both:
   `RemovalHistory::package_for`, in order:
   - rpm's own message: the scriptlet output's
     `warning: <path> saved as <path>.rpmsave`. A transaction that
-    removed one package and installed, upgraded, downgraded or
-    reinstalled none gives that path to it; any other transaction to the
-    one of its removed packages the name rule below picks, or nobody. A
+    also installed, upgraded, downgraded or reinstalled a package gives
+    the path to nobody: rpm reports those packages' kept configs in the
+    same output, and the name rule picked removed `foo` for
+    `/etc/foo-bar.conf.rpmsave` beside an upgraded `foo-bar`. A
+    transaction that only removed gives it to its one removed package,
+    or to the one the name rule below picks among its removed packages,
+    or to nobody. A
     path rpm reported is never decided by name across transactions: the
     latest report wins, and an unresolved one is nobody's.
   - otherwise the file's name, less rpm's backup suffixes

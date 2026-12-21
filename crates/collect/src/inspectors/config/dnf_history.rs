@@ -146,12 +146,18 @@ struct Transaction {
 
 impl Transaction {
     /// The package this transaction removed that rpm kept `path` for. In
-    /// a transaction that removed one package and wrote none, it is that
-    /// package. Otherwise it is the removed package `path` is named after
+    /// a transaction that also wrote packages, none: rpm reports their
+    /// kept configs in the same output, and a written package's name can
+    /// start with a removed one's (`foo-bar` upgraded beside `foo`
+    /// removed). In one that only removed, it is the one package it
+    /// removed, or the removed package `path` is named after
     /// ([`named_after`]), or none.
     fn saver(&self, path: &str) -> Option<&str> {
+        if self.writes_files {
+            return None;
+        }
         match self.removed.as_slice() {
-            [only] if !self.writes_files => Some(only),
+            [only] => Some(only),
             removed => named_after(file_name(path), removed.iter().map(String::as_str)),
         }
     }
@@ -500,6 +506,19 @@ Scriptlet output:
    2 warning: /etc/curlrc saved as /etc/curlrc.rpmsave
 ";
 
+    /// A removal beside an upgrade of a package whose name starts with
+    /// the removed one's: rpm's message is about the upgraded package's
+    /// config, and `foo-bar` is installed now.
+    const MIXED_INFO: &str = "\
+Transaction ID : 8
+Packages Altered:
+    Removed  foo-1.0-1.el9.noarch @@System
+    Upgrade  foo-bar-2.0-1.el9.noarch @baseos
+    Upgraded foo-bar-1.0-1.el9.noarch @@System
+Scriptlet output:
+   1 warning: /etc/foo-bar.conf saved as /etc/foo-bar.conf.rpmsave
+";
+
     /// Lines dnf does not print, or prints elsewhere in the block.
     const MALFORMED_INFO: &str = "\
 Packages Altered:
@@ -778,13 +797,21 @@ Scriptlet output:
                 "/etc/named.conf.rpmsave",
                 None,
             ),
-            // A transaction that also upgraded: the copy may be the
-            // upgrade's, so the name decides.
+            // A transaction that also wrote packages: the copy may be
+            // theirs, so it is nobody's, even where a removed package's
+            // name starts the file's.
             (
                 "upgrade beside a removal",
                 OTHER_ACTIONS_INFO.into(),
                 none.clone(),
                 "/etc/curlrc.rpmsave",
+                None,
+            ),
+            (
+                "upgrade of a longer name beside a removal",
+                MIXED_INFO.into(),
+                installed(&["foo-bar"]),
+                "/etc/foo-bar.conf.rpmsave",
                 None,
             ),
             // The latest transaction to report a path decides it.

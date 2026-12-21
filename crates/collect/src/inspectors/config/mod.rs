@@ -3232,6 +3232,32 @@ Packages Altered:
         }
     }
 
+    /// rpm's `saved as` message in a transaction that also upgraded a
+    /// package may be about the upgraded package's config, so it makes
+    /// no orphan, even of a removed package the file looks named after.
+    #[test]
+    fn a_copy_rpm_kept_beside_an_upgrade_is_no_orphan() {
+        const COPY: &str = "/etc/foo-bar.conf.rpmsave";
+        let info = "\
+Transaction ID : 1
+Packages Altered:
+    Removed  foo-1.0-1.el9.noarch @@System
+    Upgrade  foo-bar-2.0-1.el9.noarch @baseos
+    Upgraded foo-bar-1.0-1.el9.noarch @@System
+Scriptlet output:
+   1 warning: /etc/foo-bar.conf saved as /etc/foo-bar.conf.rpmsave
+";
+        let exec = dnf_history::with_history_info(MockExecutor::new(), info)
+            .with_dir_entry("/etc", "foo-bar.conf.rpmsave")
+            .with_file(COPY, "edited=yes\n");
+        let output = inspect_with_installed(&exec, &["foo-bar"]);
+        let SectionData::Config(section) = output.section else {
+            panic!("expected Config section");
+        };
+        let rows: Vec<_> = section.files.iter().filter(|f| f.path == COPY).collect();
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
     /// A history read that stopped early is the config inspector's coded
     /// scan warning, its sentence from the catalog.
     #[test]
