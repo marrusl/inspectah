@@ -562,7 +562,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: Some(has_iscrypted_flag),
+            accept: Some(is_crypted_kickstart_password),
             paths: None,
             remediation: "Remove password hash or use a secrets manager",
         },
@@ -576,7 +576,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<SecretPattern>> = LazyLock::new(|| {
             reach: Reach::DataLines,
             detection_method: DetectionMethod::Pattern,
             confidence: Confidence::High,
-            accept: Some(has_iscrypted_flag),
+            accept: Some(is_crypted_kickstart_password),
             paths: None,
             remediation: "Remove password hash or use a secrets manager",
         },
@@ -783,19 +783,22 @@ fn is_whole_key_value(_content: &str, caps: &Captures<'_>) -> bool {
 
 /// kickstart's `rootpw` line with a whitespace-separated argument, quoted
 /// or not, that is an unprefixed hash: the password, wherever it stands
-/// among the options, a `#` comment right after it or not. Read only with `--iscrypted` on the line
-/// ([`has_iscrypted_flag`]); otherwise the password is plain text.
+/// among the options, a `#` comment right after it or not. The first such
+/// argument is taken, so a hash-like word in a comment after the password
+/// cannot take its place. Read only before the comment and with
+/// `--iscrypted` on the line ([`is_crypted_kickstart_password`]);
+/// otherwise the password is plain text.
 static KICKSTART_ROOTPW_HASH: LazyLock<String> = LazyLock::new(|| {
     format!(
-        r#"(?m)^[ \t]*rootpw[ \t](?:[^\r\n]*[ \t])?["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r#]|$)"#,
+        r#"(?m)^[ \t]*rootpw[ \t](?:[^\r\n]*?[ \t])??["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r#]|$)"#,
         hash_alternation(&[Detection::CredentialContext])
     )
 });
 
 /// kickstart's `user` line whose `--password=` or `--password` argument
 /// is an unprefixed hash, the option and the hash each quoted or not, a
-/// `#` comment right after it or not. Read only with `--iscrypted` on
-/// the line ([`has_iscrypted_flag`]).
+/// `#` comment right after it or not. Read only before the comment and
+/// with `--iscrypted` on the line ([`is_crypted_kickstart_password`]).
 static KICKSTART_USER_HASH: LazyLock<String> = LazyLock::new(|| {
     format!(
         r#"(?m)^[ \t]*user[ \t][^\r\n]*?--password["']?(?:=|[ \t]+)["']?(?P<{SECRET_GROUP}>{})["']?(?:[ \t\r#]|$)"#,
@@ -803,16 +806,31 @@ static KICKSTART_USER_HASH: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// Whether the line a kickstart match starts on has the `--iscrypted`
-/// option, read as kickstart reads its options ([`kickstart_args`]), so
-/// `'--iscrypted'` counts: its password is a hash.
-fn has_iscrypted_flag(content: &str, caps: &Captures<'_>) -> bool {
-    let Some(whole) = caps.get(0) else {
+/// Whether a kickstart match is the crypted password of the line it
+/// starts on, read as kickstart reads the line ([`kickstart_line`]). Its
+/// hash ends before the line's comment, which kickstart drops before it
+/// reads the options, so the password always comes before it and a
+/// hash-like word in it (`# _loadUserPreferences`) is none. And the line
+/// has the `--iscrypted` option, so `'--iscrypted'` counts: its password
+/// is a hash.
+fn is_crypted_kickstart_password(content: &str, caps: &Captures<'_>) -> bool {
+    let (Some(whole), Some(secret)) = (caps.get(0), caps.name(SECRET_GROUP)) else {
         return false;
     };
     let line = &content[whole.start()..];
-    let line = line.split('\n').next().unwrap_or(line);
-    kickstart_args(line).iter().any(|arg| arg == "--iscrypted")
+    let line = kickstart_line(line.split('\n').next().unwrap_or(line));
+    line.comment_start
+        .is_none_or(|comment| secret.end() - whole.start() <= comment)
+        && line.args.iter().any(|arg| arg == "--iscrypted")
+}
+
+/// One kickstart line as [`kickstart_line`] reads it.
+struct KickstartLine {
+    /// The line's arguments, the words of its comment included.
+    args: Vec<String>,
+    /// The byte offset of the line's first unquoted, unescaped `#`, where
+    /// its comment starts, if it has one.
+    comment_start: Option<usize>,
 }
 
 /// The arguments of one kickstart line as pykickstart splits them, with
@@ -826,24 +844,30 @@ fn has_iscrypted_flag(content: &str, caps: &Captures<'_>) -> bool {
 /// one at the start of an argument or inside it, so it ends the argument
 /// before it (`'--iscrypted'#note` is `--iscrypted`). Unlike `shlex`, the
 /// words after it are still read, so an `--iscrypted` in a comment counts:
-/// masking a plain-text password costs nothing.
-fn kickstart_args(line: &str) -> Vec<String> {
+/// masking a plain-text password costs nothing. Where the comment starts
+/// is kept too.
+fn kickstart_line(line: &str) -> KickstartLine {
     let mut args = Vec::new();
+    let mut comment_start = None;
     let mut arg: Option<String> = None;
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
+    let mut chars = line.char_indices();
+    while let Some((at, c)) = chars.next() {
         match c {
-            ' ' | '\t' | '\r' | '#' => args.extend(arg.take()),
+            '#' => {
+                comment_start.get_or_insert(at);
+                args.extend(arg.take());
+            }
+            ' ' | '\t' | '\r' => args.extend(arg.take()),
             '\'' => {
                 let arg = arg.get_or_insert_with(String::new);
-                arg.extend(chars.by_ref().take_while(|&q| q != '\''));
+                arg.extend(chars.by_ref().map(|(_, q)| q).take_while(|&q| q != '\''));
             }
             '"' => {
                 let arg = arg.get_or_insert_with(String::new);
-                while let Some(q) = chars.next() {
+                while let Some((_, q)) = chars.next() {
                     match q {
                         '"' => break,
-                        '\\' => match chars.next() {
+                        '\\' => match chars.next().map(|(_, e)| e) {
                             Some(e @ ('"' | '\\')) => arg.push(e),
                             Some(e) => arg.extend(['\\', e]),
                             None => arg.push('\\'),
@@ -852,12 +876,17 @@ fn kickstart_args(line: &str) -> Vec<String> {
                     }
                 }
             }
-            '\\' => arg.get_or_insert_with(String::new).extend(chars.next()),
+            '\\' => arg
+                .get_or_insert_with(String::new)
+                .extend(chars.next().map(|(_, e)| e)),
             c => arg.get_or_insert_with(String::new).push(c),
         }
     }
     args.extend(arg);
-    args
+    KickstartLine {
+        args,
+        comment_start,
+    }
 }
 
 /// A lock-marker run: `!` locks a password field and `*` disables it, and
@@ -1308,7 +1337,26 @@ mod tests {
             ("user '#' \"a#b\"", &["user", "#", "a#b"]),
             ("user \\#b --iscrypted", &["user", "#b", "--iscrypted"]),
         ] {
-            assert_eq!(kickstart_args(line), args, "{line:?}");
+            assert_eq!(kickstart_line(line).args, args, "{line:?}");
+        }
+    }
+
+    /// A kickstart line's comment starts at its first `#` that is neither
+    /// quoted nor escaped.
+    #[test]
+    fn kickstart_comment_starts_at_the_first_unquoted_hash() {
+        for (line, comment_start) in [
+            ("rootpw --iscrypted X", None),
+            ("rootpw --iscrypted X # a#b", Some(21)),
+            ("rootpw --iscrypted X#a", Some(20)),
+            ("user --gecos=\"a#b\" 'c#d' \\#e #f", Some(29)),
+            ("user \"--iscrypted#", None),
+        ] {
+            assert_eq!(
+                kickstart_line(line).comment_start,
+                comment_start,
+                "{line:?}"
+            );
         }
     }
 

@@ -995,10 +995,11 @@ redaction knows, and every hash regex is built from it. Each format's
     `_loadUserPreferences` before `()` both spell a hash. Only the key is
     case-insensitive: the hash's last-character class must not be;
   - kickstart's crypted passwords, on a line with `--iscrypted`
-    (`has_iscrypted_flag`), the options read as pykickstart reads them,
-    with `shlex`'s quoting (`kickstart_args`), so `'--iscrypted'` and
-    `--"iscrypted"` count: `rootpw`'s password argument wherever it
-    stands among the options (`KICKSTART_ROOTPW_HASH`), and `user`'s
+    (`is_crypted_kickstart_password`), the options read as pykickstart
+    reads them, with `shlex`'s quoting (`kickstart_line`), so
+    `'--iscrypted'` and `--"iscrypted"` count: `rootpw`'s password
+    argument wherever it stands among the options
+    (`KICKSTART_ROOTPW_HASH`), and `user`'s
     `--password=HASH` or `--password HASH` (`KICKSTART_USER_HASH`).
     pykickstart splits with `comments=True`, so an unquoted, unescaped
     `#` ends the argument before it, at a word's start or inside it:
@@ -1006,7 +1007,18 @@ redaction knows, and every hash regex is built from it. Each format's
     right after it is read. A quoted or escaped `#` is literal. Unlike
     `shlex`, the words after the `#` are still read, so an `--iscrypted`
     in a comment still counts: masking a plain-text password costs
-    nothing, and stopping there would keep a hash-shaped one.
+    nothing, and stopping there would keep a hash-shaped one. The
+    password, though, is looked for only before the comment: kickstart
+    drops the comment, so the password always precedes it. A search of
+    the whole line would take the last hash-shaped word, and in
+    `rootpw --iscrypted HASH # _loadUserPreferences` that is the
+    comment's (BSDI's form): only that word would be replaced, and the
+    line-anchored pattern, searched again from that word, cannot come
+    back for the hash.
+    So the patterns take the first candidate, and the accept check drops
+    one that ends past the comment's `#` (`KickstartLine::comment_start`,
+    found with the same quoting rules), so a quoted `#`
+    (`--gecos="Ops #2"`) starts no comment.
 
 Only the hash span is replaced in each. An unprefixed hash must be
 exactly a hash: crypt's alphabet, DES's length (13, or 13 plus 11 per

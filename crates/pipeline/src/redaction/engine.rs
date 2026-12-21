@@ -10615,6 +10615,43 @@ PORT=8080
         }
     }
 
+    /// kickstart drops a line's comment before it reads the options, so a
+    /// password comes before the first unquoted, unescaped `#`. A
+    /// hash-like word in the comment (`_loadUserPreferences`, BSDI's form)
+    /// does not take the password's place: the password is gone and the
+    /// comment is kept byte for byte. A quoted `#` in an earlier argument
+    /// starts no comment.
+    #[test]
+    fn kickstart_comment_does_not_displace_the_password() {
+        let mut cases: Vec<(&str, String, &str)> = Vec::new();
+        for hash in [DES, BIGCRYPT, BSDI] {
+            for line in [
+                format!("rootpw --iscrypted {hash} # _loadUserPreferences#note\n"),
+                format!("rootpw {hash} --iscrypted # _loadUserPreferences#note\n"),
+                format!(
+                    "user --name=sample --iscrypted --password={hash} # _loadUserPreferences#note\n"
+                ),
+                // A quoted `#` in an earlier argument.
+                format!(
+                    "user --name=sample --gecos=\"Ops #2\" --iscrypted --password {hash} # _loadUserPreferences#note\n"
+                ),
+                format!("user --name=sample --gecos='a#b' --iscrypted --password={hash}\n"),
+            ] {
+                cases.push(("/root/anaconda-ks.cfg", line, hash));
+            }
+        }
+        for (path, content, hash) in &cases {
+            assert_hash_redacted(path, content, hash);
+        }
+        // A hash-like word in the comment is no password either.
+        for content in [
+            "rootpw --iscrypted --lock # _loadUserPreferences#note\n",
+            "user --name=sample --iscrypted # --password _loadUserPreferences#note\n",
+        ] {
+            assert_kept("/root/anaconda-ks.cfg", content);
+        }
+    }
+
     /// An identifier that starts with `_` is not a BSDI hash outside a
     /// credential context, though a 20-character one whose last character
     /// ends a DES block spells one (`_loadUserPreferences`, a mangled C++
