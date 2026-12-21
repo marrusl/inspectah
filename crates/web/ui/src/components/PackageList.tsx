@@ -25,6 +25,7 @@ import { packageWarnConfirmation } from "./packageConfirmation";
 import { PRESSED_REPO_FILTER_SELECTOR } from "./RepoBar";
 import { repoDisplayName } from "./repoControl";
 import {
+  packagePendingKey,
   rpmRowState,
   rpmUploadKey,
   type PackageIdentity,
@@ -73,15 +74,21 @@ export interface PackageListProps {
   searchQuery?: string;
   /**
    * A package's include changed. `acknowledged` is true only from the
-   * `warn` confirmation.
+   * `warn` confirmation. `identity` is the row's own package, on a
+   * single-host row.
    */
-  onToggle: (packageName: string, include: boolean, acknowledged: boolean) => void;
+  onToggle: (
+    packageName: string,
+    include: boolean,
+    acknowledged: boolean,
+    identity?: PackageIdentity,
+  ) => void;
   onRepoToggle: (sectionId: string, include: boolean) => void;
   /** Called when a group's include toggle changes. */
   onGroupToggle?: (groupName: string, include: boolean) => void;
   /** Called when a group is ungrouped (dissolved into individual packages). */
   onGroupUngroup?: (groupName: string) => void;
-  /** Packages (by name) whose toggle request is in flight. */
+  /** Packages (by `packagePendingKey`) whose toggle request is in flight. */
   pendingKeys?: ReadonlySet<string>;
   /** Groups (by name) whose request is in flight. */
   pendingGroups?: ReadonlySet<string>;
@@ -609,7 +616,7 @@ export function PackageList({
             dismissed={dismissedConflicts.has(pkg.name)}
             packageProvenances={packageProvenances}
             onToggle={onToggle}
-            isPending={pendingKeys?.has(pkg.name)}
+            isPending={pendingKeys?.has(packagePendingKey(pkg))}
             onDismiss={handleDismiss}
             rowState={rpmRowState(rpmRowStates, pkg.identity)}
             onUploadClick={onUploadClick}
@@ -639,7 +646,7 @@ interface PackageRowProps {
   tier: RepoTier;
   dismissed: boolean;
   packageProvenances?: Record<string, PackageProvenance>;
-  onToggle: (name: string, include: boolean, acknowledged: boolean) => void;
+  onToggle: PackageListProps["onToggle"];
   isPending?: boolean;
   onDismiss: (key: string) => void;
   rowState?: RpmUploadRowState;
@@ -765,7 +772,9 @@ function PackageRow({
             fleet={mode === "aggregate" ? pkg.prevalence : undefined}
             label={pkg.name}
             pending={isPending}
-            onChange={(include, acknowledged) => onToggle(pkg.name, include, acknowledged)}
+            onChange={(include, acknowledged) =>
+              onToggle(pkg.name, include, acknowledged, pkg.identity)
+            }
             confirmation={packageWarnConfirmation(pkg.name)}
           />
         )}

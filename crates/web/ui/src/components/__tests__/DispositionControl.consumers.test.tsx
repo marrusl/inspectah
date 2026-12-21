@@ -73,6 +73,7 @@ describe("PackageList renders the shared control on single-host rows", () => {
     const pkg = recordedPackage(name);
     return {
       name: `${pkg.entry.name}.${pkg.entry.arch}`,
+      identity: { name: pkg.entry.name, arch: pkg.entry.arch },
       source_repo: pkg.entry.source_repo,
       disposition: pkg.entry.disposition,
       level: pkg.level,
@@ -104,7 +105,7 @@ describe("PackageList renders the shared control on single-host rows", () => {
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Include in image" }),
     );
-    expect(onToggle).toHaveBeenCalledWith(name, true, true);
+    expect(onToggle).toHaveBeenCalledWith(name, true, true, packages[1].identity);
   });
 
   it("excludes a plain package with no acknowledgement", async () => {
@@ -121,7 +122,12 @@ describe("PackageList renders the shared control on single-host rows", () => {
       />,
     );
     await user.click(screen.getByRole("checkbox", { name: packages[0].name }));
-    expect(onToggle).toHaveBeenCalledWith(packages[0].name, false, false);
+    expect(onToggle).toHaveBeenCalledWith(
+      packages[0].name,
+      false,
+      false,
+      packages[0].identity,
+    );
   });
 });
 
@@ -140,6 +146,7 @@ describe("PackageList renders the shared control on an excluded repository's row
     const pkg = recordedPackage(LOCALTOOL);
     const listed: PackageListPackage = {
       name: `${pkg.entry.name}.${pkg.entry.arch}`,
+      identity: { name: pkg.entry.name, arch: pkg.entry.arch },
       source_repo: pkg.entry.source_repo,
       disposition: pkg.entry.disposition,
       level: pkg.level,
@@ -156,7 +163,7 @@ describe("PackageList renders the shared control on an excluded repository's row
       />,
     );
     const zone = screen.getByTestId("excluded-zone");
-    return { user, onToggle, zone, name: listed.name };
+    return { user, onToggle, zone, name: listed.name, identity: listed.identity };
   }
 
   it("shows the row's reason and sends nothing when the warn confirmation is cancelled", async () => {
@@ -173,13 +180,13 @@ describe("PackageList renders the shared control on an excluded repository's row
   });
 
   it("sends the acknowledgement from the warn confirmation", async () => {
-    const { user, onToggle, zone, name } = renderExcluded();
+    const { user, onToggle, zone, name, identity } = renderExcluded();
     await user.click(within(zone).getByRole("checkbox", { name }));
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Include in image" }),
     );
     expect(onToggle).toHaveBeenCalledTimes(1);
-    expect(onToggle).toHaveBeenCalledWith(name, true, true);
+    expect(onToggle).toHaveBeenCalledWith(name, true, true, identity);
   });
 });
 

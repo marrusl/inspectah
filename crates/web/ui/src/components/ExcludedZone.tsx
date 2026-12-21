@@ -11,7 +11,11 @@ import type {
 import { isIncluded } from "../api/disposition";
 import { DispositionControl } from "./DispositionControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
-import { rpmRowState, type PackageIdentity } from "../hooks/useRpmUpload";
+import {
+  packagePendingKey,
+  rpmRowState,
+  type PackageIdentity,
+} from "../hooks/useRpmUpload";
 
 export interface ExcludedPackage {
   /** `name.arch`. */
@@ -36,10 +40,16 @@ export interface ExcludedZoneProps {
   hasEverToggled: boolean;
   /**
    * A package's include changed. `acknowledged` is true only from the
-   * `warn` confirmation.
+   * `warn` confirmation. `identity` is the row's own package, on a
+   * single-host row.
    */
-  onToggle: (name: string, include: boolean, acknowledged: boolean) => void;
-  /** Packages (by name) whose toggle request is in flight. */
+  onToggle: (
+    name: string,
+    include: boolean,
+    acknowledged: boolean,
+    identity?: PackageIdentity,
+  ) => void;
+  /** Packages (by `packagePendingKey`) whose toggle request is in flight. */
   pendingKeys?: ReadonlySet<string>;
   /** Per-package RPM upload row state, by `rpmUploadKey`, mirroring PackageRow's upload gate. */
   rpmRowStates?: Record<string, RpmUploadRowState>;
@@ -136,7 +146,7 @@ export function ExcludedZone({
           const isBlocked =
             rpmRowState(rpmRowStates, pkg.identity) === "needs_upload";
           const included = isIncluded(pkg.disposition);
-          const pending = pendingKeys?.has(pkg.name) ?? false;
+          const pending = pendingKeys?.has(packagePendingKey(pkg)) ?? false;
           // A <label> implicitly associates with a labelable descendant.
           // That's the point for the control's branch (clicking the name
           // toggles it), but `button` is also labelable, so wrapping the
@@ -175,7 +185,7 @@ export function ExcludedZone({
                   label={pkg.name}
                   pending={pending}
                   onChange={(include, acknowledged) =>
-                    onToggle(pkg.name, include, acknowledged)
+                    onToggle(pkg.name, include, acknowledged, pkg.identity)
                   }
                   confirmation={packageWarnConfirmation(pkg.name)}
                 />

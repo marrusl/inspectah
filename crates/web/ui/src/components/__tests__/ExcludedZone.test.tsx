@@ -73,7 +73,7 @@ describe("ExcludedZone", () => {
       <ExcludedZone mode="single" packages={pkgs} hasEverToggled={true} onToggle={onToggle} />,
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "nginx" }));
-    expect(onToggle).toHaveBeenCalledWith("nginx", true, false);
+    expect(onToggle).toHaveBeenCalledWith("nginx", true, false, undefined);
   });
 
   it("clicking the package name toggles the checkbox via the <label> association", () => {
@@ -83,7 +83,7 @@ describe("ExcludedZone", () => {
       <ExcludedZone mode="single" packages={pkgs} hasEverToggled={true} onToggle={onToggle} />,
     );
     fireEvent.click(screen.getByText("nginx"));
-    expect(onToggle).toHaveBeenCalledWith("nginx", true, false);
+    expect(onToggle).toHaveBeenCalledWith("nginx", true, false, undefined);
   });
 
   it("replaces the checkbox with an Upload RPM button when the package needs an upload", () => {
@@ -251,5 +251,33 @@ describe("ExcludedZone", () => {
       <ExcludedZone mode="single" packages={[]} hasEverToggled={true} onToggle={vi.fn()} />,
     );
     expect(screen.getByTestId("excluded-zone")).toBeInTheDocument();
+  });
+
+  describe("two packages whose name and arch join to one string", () => {
+    const JOINED = "custom-tool.x86.noarch";
+    const A = { name: "custom-tool.x86", arch: "noarch" };
+    const B = { name: "custom-tool", arch: "x86.noarch" };
+    const pkgs = [
+      { name: JOINED, identity: A, repo: "epel", ...decidedRow(false) },
+      { name: JOINED, identity: B, repo: "epel", ...decidedRow(false) },
+    ];
+
+    it("toggles and holds each row by its own package", () => {
+      const onToggle = vi.fn();
+      render(
+        <ExcludedZone
+          mode="single"
+          packages={pkgs}
+          hasEverToggled={true}
+          onToggle={onToggle}
+          pendingKeys={new Set([rpmUploadKey(A)])}
+        />,
+      );
+      const [first, second] = screen.getAllByRole("checkbox", { name: JOINED });
+      expect(first).toBeDisabled();
+      expect(second).not.toBeDisabled();
+      fireEvent.click(second);
+      expect(onToggle).toHaveBeenCalledWith(JOINED, true, false, B);
+    });
   });
 });

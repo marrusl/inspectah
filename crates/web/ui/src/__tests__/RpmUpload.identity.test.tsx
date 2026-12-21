@@ -91,6 +91,8 @@ const MATCHED_RESPONSE = {
 type Held = (view: unknown) => void;
 
 const deletes: string[] = [];
+/** Bodies of the package ops the page sent; none is ever answered. */
+const ops: unknown[] = [];
 
 /**
  * Serve `first` as the page's first view and hold every later view
@@ -101,6 +103,7 @@ function serve(first: unknown, uploadBody: unknown = MATCHED_RESPONSE): Held[] {
   const held: Held[] = [];
   let firstServed = false;
   deletes.length = 0;
+  ops.length = 0;
   const routes: Record<string, unknown> = {
     "/api/health": fixture("repos.health"),
     "/api/groups": fixture("repos.groups"),
@@ -121,6 +124,10 @@ function serve(first: unknown, uploadBody: unknown = MATCHED_RESPONSE): Held[] {
           status: 200,
           json: async () => ({ status: "removed", generation: 2 }),
         };
+      }
+      if (url === "/api/op" && init?.method === "POST") {
+        ops.push(JSON.parse(String(init.body)));
+        return new Promise(() => {});
       }
       if (url === "/api/view") {
         if (!firstServed) {
@@ -268,5 +275,33 @@ describe.each(ORDERS)("two packages that join to one name.arch, $label", ({ orde
     expect(
       screen.getByRole("button", { name: /^Upload RPMs \(2\)/ }),
     ).toBeInTheDocument();
+  });
+
+  it("each row's toggle sends its own package and holds only its own control", async () => {
+    serve(view(order, ["matched", "other"], 0));
+    render(<App />);
+    await screen.findAllByTestId(`package-row-${JOINED}`);
+
+    await userEvent.click(
+      within(rows(order).other).getByRole("checkbox", { name: JOINED }),
+    );
+    await waitFor(() => expect(ops).toHaveLength(1));
+    expect(ops[0]).toMatchObject({
+      op: "SetInclude",
+      target: { item_id: { kind: "Package", key: OTHER } },
+    });
+    const r = rows(order);
+    expect(within(r.other).getByRole("checkbox", { name: JOINED })).toBeDisabled();
+    expect(
+      within(r.matched).getByRole("checkbox", { name: JOINED }),
+    ).not.toBeDisabled();
+
+    await userEvent.click(
+      within(r.matched).getByRole("checkbox", { name: JOINED }),
+    );
+    await waitFor(() => expect(ops).toHaveLength(2));
+    expect(ops[1]).toMatchObject({
+      target: { item_id: { kind: "Package", key: MATCHED } },
+    });
   });
 });

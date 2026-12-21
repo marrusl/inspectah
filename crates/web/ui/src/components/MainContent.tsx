@@ -54,7 +54,7 @@ import { LanguagePackageList } from "./LanguagePackageList";
 import type { PinOutcome } from "./LanguagePackageList";
 import { UnmanagedFileList } from "./UnmanagedFileList";
 import { SystemTuningSection } from "./SystemTuningSection";
-import { NotCarriedGroup, notCarriedRowKey } from "./NotCarriedGroup";
+import { NotCarriedGroup } from "./NotCarriedGroup";
 import {
   MachineStateGroup,
   filterMachineStateRows,
@@ -65,7 +65,7 @@ import { TmpfilesOwnerNotice } from "./TmpfilesOwnerNotice";
 import { buildShadowOwners } from "./shadowOwner";
 import { repoFailure, type RepoFailure } from "./repoControl";
 import { packageWarnConfirmation } from "./packageConfirmation";
-import type { PackageIdentity } from "../hooks/useRpmUpload";
+import { rpmUploadKey, type PackageIdentity } from "../hooks/useRpmUpload";
 import { Content } from "@patternfly/react-core";
 import {
   SECTION_EMPTY_STATES,
@@ -690,20 +690,24 @@ export function MainContent({
   );
 
   // Package toggle from its row's control, which has already asked for
-  // the `warn` confirmation: build SetInclude from the "name.arch" string.
+  // the `warn` confirmation: build SetInclude from the row's own name and
+  // arch, never their join, which two packages can share. The guard goes
+  // by the pair too, so one row's request does not hold the other.
   const handlePackageToggle = useCallback(
-    (nameArch: string, include: boolean, acknowledged: boolean) => {
-      const pkg = viewData?.packages.find(
-        (p) => `${p.entry.name}.${p.entry.arch}` === nameArch,
-      );
-      if (!pkg) return;
+    (
+      _nameArch: string,
+      include: boolean,
+      acknowledged: boolean,
+      identity?: PackageIdentity,
+    ) => {
+      if (!identity) return;
       const itemId: ItemIdPackage = {
         kind: "Package",
-        key: { name: pkg.entry.name, arch: pkg.entry.arch },
+        key: { name: identity.name, arch: identity.arch },
       };
-      sendPackageInclude(nameArch, itemId, include, acknowledged);
+      sendPackageInclude(rpmUploadKey(identity), itemId, include, acknowledged);
     },
-    [viewData, sendPackageInclude],
+    [sendPackageInclude],
   );
 
   // Not carried include: the ordinary package op, with the row's item_id
@@ -718,7 +722,7 @@ export function MainContent({
         {
           itemId: row.item_id,
           label: `${name}.${arch}`,
-          guardKey: notCarriedRowKey(row),
+          guardKey: rpmUploadKey(row.item_id.key),
         },
         pkg?.entry.disposition,
       );

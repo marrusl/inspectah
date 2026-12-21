@@ -345,7 +345,7 @@ describe("PackageList", () => {
     );
     const checkbox = screen.getByRole("checkbox", { name: /bash/i });
     fireEvent.click(checkbox);
-    expect(onToggle).toHaveBeenCalledWith("bash", false, false);
+    expect(onToggle).toHaveBeenCalledWith("bash", false, false, pkgs[0].identity);
   });
 
   // --- ExcludedZone: packages from disabled repos ---
@@ -395,7 +395,7 @@ describe("PackageList", () => {
     const checkbox = within(excluded).getByRole("checkbox", { name: "nginx" });
     expect(checkbox).not.toBeChecked();
     fireEvent.click(checkbox);
-    expect(onToggle).toHaveBeenCalledWith("nginx", true, false);
+    expect(onToggle).toHaveBeenCalledWith("nginx", true, false, pkgs[0].identity);
   });
 
   it("passes the upload gate through to ExcludedZone", () => {

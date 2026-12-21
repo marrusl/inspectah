@@ -3,6 +3,7 @@ import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NotCarriedGroup } from "../NotCarriedGroup";
 import type { NotCarriedRow } from "../../api/types";
+import { rpmUploadKey } from "../../hooks/useRpmUpload";
 
 function row(
   name: string,
@@ -339,7 +340,7 @@ describe("NotCarriedGroup", () => {
       const button = screen.getByRole("button", { name: `Include ${name}` });
       button.focus();
       await user.keyboard("{Enter}");
-      const key = `${name}.noarch`;
+      const key = rpmUploadKey({ name, arch: "noarch" });
       // Chromium drops focus to the body when the focused button is
       // disabled for the pending request; jsdom does not, so do it here
       // (jsdom's blur() ignores a button already disabled).
@@ -403,7 +404,7 @@ describe("NotCarriedGroup", () => {
       // Elsewhere in the view, a package switch is disabled for its own
       // request and drops focus to the body.
       screen.getByRole("button", { name: "Include atop" }).blur();
-      rerender(page(rows, ["other.x86_64"]));
+      rerender(page(rows, [rpmUploadKey({ name: "other", arch: "x86_64" })]));
       rerender(page(rows));
       expect(document.body).toHaveFocus();
     });

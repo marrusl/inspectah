@@ -113,7 +113,10 @@ describe("PackageList row shortcuts", () => {
     await user.click(screen.getByText("bat.aarch64"));
     await user.keyboard("x");
     expect(onToggle).toHaveBeenCalledTimes(1);
-    expect(onToggle).toHaveBeenLastCalledWith("bat.aarch64", false, false);
+    expect(onToggle).toHaveBeenLastCalledWith("bat.aarch64", false, false, {
+      name: "bat",
+      arch: "aarch64",
+    });
 
     await user.keyboard(" ");
     expect(onToggle).toHaveBeenCalledTimes(2);
@@ -124,7 +127,7 @@ describe("PackageList row shortcuts", () => {
     async ({ typed }) => {
       const user = userEvent.setup();
       const { onToggle } = renderList({
-        pendingKeys: new Set(["bat.aarch64"]),
+        pendingKeys: new Set([rpmUploadKey({ name: "bat", arch: "aarch64" })]),
       });
 
       await user.click(screen.getByText("bat.aarch64"));

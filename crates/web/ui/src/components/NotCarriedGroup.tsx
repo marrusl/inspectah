@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, ExpandableSection, Label } from "@patternfly/react-core";
 import type { NotCarriedRow } from "../api/types";
+import { rpmUploadKey } from "../hooks/useRpmUpload";
 
 /** DOM id of the group, the target of the Export dialog's review link. */
 export const NOT_CARRIED_GROUP_ID = "not-carried-group";
@@ -11,7 +12,7 @@ export interface NotCarriedGroupProps {
   /** One-click include: the caller sends `SetInclude` with `row.item_id`. */
   onInclude: (row: NotCarriedRow) => void;
   isPending?: boolean;
-  /** Rows (by `notCarriedRowKey`) whose Include request is in flight. */
+  /** Rows (by `notCarriedPendingKey`) whose Include request is in flight. */
   pendingKeys?: ReadonlySet<string>;
   /**
    * When true, expand (the rest included), scroll into view and focus the
@@ -27,6 +28,15 @@ const NO_PENDING: ReadonlySet<string> = new Set();
 /** Stable row identity: `name.arch`, as in the package list. */
 export function notCarriedRowKey(row: NotCarriedRow): string {
   return `${row.item_id.key.name}.${row.item_id.key.arch}`;
+}
+
+/**
+ * The key a row's in-flight Include is held under: the package's name and
+ * arch as a pair, as on its package-list row, so two packages that join to
+ * one `name.arch` never share it.
+ */
+export function notCarriedPendingKey(row: NotCarriedRow): string {
+  return rpmUploadKey(row.item_id.key);
 }
 
 const ROW_TESTID_PREFIX = "not-carried-row-";
@@ -128,6 +138,7 @@ export function NotCarriedGroup({
   // heading once the group is gone; and whether the request is in flight.
   const includedRef = useRef<{
     key: string;
+    pendingKey: string;
     container: HTMLElement | null;
     inFlight: boolean;
   } | null>(null);
@@ -141,7 +152,7 @@ export function NotCarriedGroup({
   useEffect(() => {
     const included = includedRef.current;
     if (!included) return;
-    if (pendingKeys.has(included.key)) {
+    if (pendingKeys.has(included.pendingKey)) {
       included.inFlight = true;
       return;
     }
@@ -162,7 +173,7 @@ export function NotCarriedGroup({
     const included = includedRef.current;
     if (!included) return;
     if (rows.some((r) => notCarriedRowKey(r) === included.key)) {
-      if (!pendingKeys.has(included.key)) includedRef.current = null;
+      if (!pendingKeys.has(included.pendingKey)) includedRef.current = null;
       return;
     }
     includedRef.current = null;
@@ -249,10 +260,11 @@ export function NotCarriedGroup({
           variant="secondary"
           size="sm"
           aria-label={`Include ${row.display_name}`}
-          isDisabled={isPending || pendingKeys.has(key)}
+          isDisabled={isPending || pendingKeys.has(notCarriedPendingKey(row))}
           onClick={() => {
             includedRef.current = {
               key,
+              pendingKey: notCarriedPendingKey(row),
               container: sectionRef.current?.parentElement ?? null,
               inFlight: false,
             };

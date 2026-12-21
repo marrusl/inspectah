@@ -72,8 +72,14 @@ string `matched`, and the dialog compares those. The refine UI's upload
 state does too: `useRpmUpload` keys its maps and uploaded set by
 `rpmUploadKey(name, arch)` (a JSON pair), App keys `rpmRowStates` the
 same way, and a `PackageListPackage` carries `identity` so each row looks
-up its own state and hands `{ name, arch }` to its upload and remove
-controls. An upload response credits a row only by `matched_name` and
+up its own state and hands `{ name, arch }` to its upload, remove and
+include controls. A row's include sends `SetInclude` with that pair and
+holds its pending guard under `packagePendingKey` (the same JSON pair; a
+fleet row, which has no identity, keeps `name.arch`), and a Not carried
+row's guard is `notCarriedPendingKey`, the same pair, so one package's
+request disables both its rows and never a look-alike's. Excluded rows
+are keyed by the pair, and the upload dialog returns focus to the button
+that opened it, not one found by its label. An upload response credits a row only by `matched_name` and
 `matched_arch`; one without them credits none, and the next view says
 which package is uploaded. Removal is `DELETE
 /api/upload-rpm/{name}/{arch}`, each segment percent-encoded, because
