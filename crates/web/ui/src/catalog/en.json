@@ -422,6 +422,21 @@
       }
     }
   },
+  "dnf_history_incomplete": {
+    "label": "dnf history incomplete",
+    "plural_on": "transactions",
+    "sentence": {
+      "one": "dnf history info {failure}, so the scan read {read} of the host's {transactions} dnf transaction, and a configuration file left behind by a package it removed is not listed as Orphaned. Run dnf history info on the host to see why, fix the cause and re-scan.",
+      "other": "dnf history info {failure}, so the scan read {read} of the host's {transactions} dnf transactions, and a configuration file left behind by a package removed in the others is not listed as Orphaned. Run dnf history info on the host to see why, fix the cause and re-scan."
+    },
+    "variants": {
+      "failure": {
+        "timed_out": "stopped after {seconds} seconds",
+        "exited": "exited with status {exit_code}",
+        "truncated": "printed more than the scan reads from one command"
+      }
+    }
+  },
   "dnf_unavailable": {
     "label": "dnf unavailable",
     "sentence": "dnf could not be run (exit status 127), so the repository the added packages were installed from is unknown. They are not treated as repo-less and are not carried by default. Make the dnf command usable on the host, then re-scan with repository access."

@@ -6,7 +6,7 @@
 
 use inspectah_core::traits::executor::{
     DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, FinalLink,
-    HostRead, READ_FILE_SIZE_CAP, read_capped, timed_out_result,
+    HostRead, READ_FILE_SIZE_CAP, STDOUT_TRUNCATED_NOTE, read_capped, timed_out_result,
 };
 use std::io;
 use std::io::Read;
@@ -130,7 +130,7 @@ impl Executor for RealExecutor {
                     let stdout = if stdout_raw.len() > STDOUT_SIZE_CAP {
                         let s =
                             String::from_utf8_lossy(&stdout_raw[..STDOUT_SIZE_CAP]).into_owned();
-                        format!("{s}\n[output truncated at 64 MB]")
+                        format!("{s}{STDOUT_TRUNCATED_NOTE}")
                     } else {
                         String::from_utf8_lossy(&stdout_raw).into_owned()
                     };
@@ -208,7 +208,7 @@ impl Executor for RealExecutor {
                     let stdout = if stdout_raw.len() > STDOUT_SIZE_CAP {
                         let s =
                             String::from_utf8_lossy(&stdout_raw[..STDOUT_SIZE_CAP]).into_owned();
-                        format!("{s}\n[output truncated at 64 MB]")
+                        format!("{s}{STDOUT_TRUNCATED_NOTE}")
                     } else {
                         String::from_utf8_lossy(&stdout_raw).into_owned()
                     };
@@ -338,7 +338,7 @@ impl Executor for RealExecutor {
 
             let stdout = if stdout_raw.len() > STDOUT_SIZE_CAP {
                 let s = String::from_utf8_lossy(&stdout_raw[..STDOUT_SIZE_CAP]).into_owned();
-                format!("{s}\n[output truncated at 64 MB]")
+                format!("{s}{STDOUT_TRUNCATED_NOTE}")
             } else {
                 String::from_utf8_lossy(&stdout_raw).into_owned()
             };

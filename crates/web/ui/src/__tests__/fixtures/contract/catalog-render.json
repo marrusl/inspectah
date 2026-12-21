@@ -924,6 +924,41 @@
     },
     {
       "message": {
+        "kind": "dnf_history_incomplete",
+        "read": 100,
+        "transactions": 250,
+        "failure": {
+          "kind": "timed_out",
+          "seconds": 30
+        }
+      },
+      "sentence": "dnf history info stopped after 30 seconds, so the scan read 100 of the host's 250 dnf transactions, and a configuration file left behind by a package removed in the others is not listed as Orphaned. Run dnf history info on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_history_incomplete",
+        "read": 100,
+        "transactions": 250,
+        "failure": {
+          "kind": "truncated"
+        }
+      },
+      "sentence": "dnf history info printed more than the scan reads from one command, so the scan read 100 of the host's 250 dnf transactions, and a configuration file left behind by a package removed in the others is not listed as Orphaned. Run dnf history info on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_history_incomplete",
+        "read": 0,
+        "transactions": 1,
+        "failure": {
+          "kind": "exited",
+          "exit_code": 1
+        }
+      },
+      "sentence": "dnf history info exited with status 1, so the scan read 0 of the host's 1 dnf transaction, and a configuration file left behind by a package it removed is not listed as Orphaned. Run dnf history info on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
         "kind": "account_ids_differ",
         "namespace": "user",
         "name": "appsvc",

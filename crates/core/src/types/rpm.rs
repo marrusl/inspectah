@@ -153,20 +153,77 @@ impl DnfMetadataWarning {
     /// message, its wire name as its code, and its typed fields beside
     /// the code.
     pub fn into_warning(self) -> Warning {
-        let mut extra: std::collections::HashMap<String, serde_json::Value> =
-            serde_json::to_value(self)
-                .and_then(serde_json::from_value)
-                .expect("an internally tagged enum serializes to an object");
-        let code = extra
-            .remove("kind")
-            .expect("an internally tagged enum carries its tag");
-        extra.insert(WARNING_CODE_KEY.into(), code);
-        Warning {
-            inspector: "rpm".into(),
-            message: crate::catalog::sentence(&self),
-            extra,
-            ..Default::default()
+        coded_warning("rpm", &self)
+    }
+}
+
+/// The snapshot warning for `message`, an internally tagged enum with a
+/// catalog entry under each wire name: the catalog sentence as its
+/// message, its wire name as its code, and its typed fields beside the
+/// code.
+fn coded_warning<T: Serialize>(inspector: &str, message: &T) -> Warning {
+    let mut extra: std::collections::HashMap<String, serde_json::Value> =
+        serde_json::to_value(message)
+            .and_then(serde_json::from_value)
+            .expect("an internally tagged enum serializes to an object");
+    let code = extra
+        .remove("kind")
+        .expect("an internally tagged enum carries its tag");
+    extra.insert(WARNING_CODE_KEY.into(), code);
+    Warning {
+        inspector: inspector.into(),
+        message: crate::catalog::sentence(message),
+        extra,
+        ..Default::default()
+    }
+}
+
+/// Why the orphan pass stopped reading dnf's transaction history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HistoryReadFailure {
+    /// The executor killed `dnf history info` after its budget of
+    /// `seconds`.
+    TimedOut { seconds: u64 },
+    /// `dnf history info` exited non-zero on its own, or could not be
+    /// started (127).
+    Exited { exit_code: i32 },
+    /// The executor stopped reading its output at the size cap, so the
+    /// last transaction it printed may be cut off.
+    Truncated,
+}
+
+impl From<CommandFailure> for HistoryReadFailure {
+    fn from(failure: CommandFailure) -> Self {
+        match failure {
+            CommandFailure::TimedOut { seconds } => Self::TimedOut { seconds },
+            CommandFailure::Exited { exit_code } => Self::Exited { exit_code },
         }
+    }
+}
+
+/// A snapshot warning about the dnf history the config inspector's orphan
+/// pass reads, with its sentence in the catalog under its wire name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DnfHistoryWarning {
+    /// A batch of `dnf history info` failed or was cut short. The pass
+    /// stopped there and looked for leftovers of the packages removed in
+    /// the first `read` of the history's `transactions` transactions,
+    /// the batches before it, only.
+    DnfHistoryIncomplete {
+        read: usize,
+        transactions: usize,
+        failure: HistoryReadFailure,
+    },
+}
+
+impl DnfHistoryWarning {
+    /// The config inspector's snapshot warning: the catalog sentence as
+    /// its message, its wire name as its code, and its typed fields
+    /// beside the code.
+    pub fn into_warning(self) -> Warning {
+        coded_warning("config", &self)
     }
 }
 

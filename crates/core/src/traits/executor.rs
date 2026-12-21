@@ -16,6 +16,11 @@ pub const READ_FILE_SIZE_CAP: u64 = 1024 * 1024;
 /// [`ExecResult::timed_out`] reads it, so the two cannot drift.
 const TIMED_OUT_PREFIX: &str = "command timed out after ";
 
+/// What the real executor appends to a command's stdout when it stops
+/// reading it at its size cap (64 MiB), so [`ExecResult::truncated`] can
+/// tell an answer cut short from a whole one.
+pub const STDOUT_TRUNCATED_NOTE: &str = "\n[output truncated at 64 MB]";
+
 #[derive(Debug, Clone, Default)]
 pub struct ExecResult {
     pub stdout: String,
@@ -32,6 +37,13 @@ impl ExecResult {
     /// budget, as opposed to the command exiting non-zero on its own.
     pub fn timed_out(&self) -> bool {
         self.exit_code == TIMED_OUT_EXIT_CODE && self.stderr.starts_with(TIMED_OUT_PREFIX)
+    }
+
+    /// Whether the executor stopped reading stdout at its size cap, so
+    /// `stdout` holds only the start of what the command printed
+    /// ([`STDOUT_TRUNCATED_NOTE`]).
+    pub fn truncated(&self) -> bool {
+        self.stdout.ends_with(STDOUT_TRUNCATED_NOTE)
     }
 }
 

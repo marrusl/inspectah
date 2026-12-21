@@ -14,13 +14,25 @@
 //! (measured on RHEL 9.8 with dnf 4.14 and RHEL 10.2 with dnf 4.20,
 //! 2026-12-21).
 //!
-//! So the pass runs two commands whatever the length of the history: the
-//! list for the IDs, then one `history info` with all of them.
+//! So the pass runs the list for the IDs, then one `history info` per
+//! [`HISTORY_INFO_BATCH`] IDs, which keeps each command's arguments, run
+//! time and output bounded however long the history is. Detecting the
+//! subscription-manager plugin ([`LocalDnf::detect`]) may run
+//! `dnf --version` first.
 
 use crate::inspectors::rpm::dnf_metadata::LocalDnf;
 use inspectah_core::machine_state::rpm_backup_base;
-use inspectah_core::traits::executor::Executor;
+use inspectah_core::traits::executor::{DEFAULT_COMMAND_TIMEOUT, Executor};
+use inspectah_core::types::rpm::{CommandFailure, DnfHistoryWarning, HistoryReadFailure};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+/// The most transaction IDs one `dnf history info` is given. A batch
+/// this size prints a few thousand lines for ordinary transactions and
+/// tens of thousands when each installs hundreds of packages (a RHEL
+/// 10.2 install prints about 470 lines), far inside the executor's 30
+/// second budget and its 64 MiB output cap, while a history of 2,000
+/// transactions still takes 20 commands.
+pub(super) const HISTORY_INFO_BATCH: usize = 100;
 
 /// The header of the section that lists a transaction's packages.
 const PACKAGES_ALTERED: &str = "Packages Altered:";
@@ -155,6 +167,8 @@ pub(super) struct RemovalHistory {
     /// `None` when that cannot be told. The latest transaction to report
     /// a path decides it.
     saved: BTreeMap<String, Option<String>>,
+    /// Set when a batch failed or was cut short: the read stopped there.
+    pub(super) incomplete: Option<DnfHistoryWarning>,
 }
 
 impl RemovalHistory {
@@ -222,8 +236,9 @@ fn named_after<'a>(file_name: &str, names: impl IntoIterator<Item = &'a str>) ->
         .max_by_key(|name| name.len())
 }
 
-/// dnf's history of removed packages. Empty when either command fails or
-/// the list holds no dnf 4 row.
+/// dnf's history of removed packages. Empty when the list fails or holds
+/// no dnf 4 row; [`RemovalHistory::incomplete`] when a `history info`
+/// batch failed.
 pub(super) fn read_removal_history(exec: &dyn Executor) -> RemovalHistory {
     read_with(exec, LocalDnf::detect(exec))
 }
@@ -236,15 +251,25 @@ fn read_with(exec: &dyn Executor, dnf: LocalDnf) -> RemovalHistory {
         return history;
     }
     let ids = transaction_ids(&list.stdout);
-    if ids.is_empty() {
-        return history;
-    }
-    let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
-    let mut args = vec!["history", "info"];
-    args.extend(ids.iter().map(String::as_str));
-    let info = exec.run("dnf", &dnf.rpmdb_only(&args));
-    if info.exit_code == 0 {
+    let mut read = 0;
+    for batch in ids.chunks(HISTORY_INFO_BATCH) {
+        let batch_ids: Vec<String> = batch.iter().map(u32::to_string).collect();
+        let mut args = vec!["history", "info"];
+        args.extend(batch_ids.iter().map(String::as_str));
+        let info = exec.run("dnf", &dnf.rpmdb_only(&args));
+        let failure = CommandFailure::of(&info, DEFAULT_COMMAND_TIMEOUT)
+            .map(HistoryReadFailure::from)
+            .or(info.truncated().then_some(HistoryReadFailure::Truncated));
+        if let Some(failure) = failure {
+            history.incomplete = Some(DnfHistoryWarning::DnfHistoryIncomplete {
+                read,
+                transactions: ids.len(),
+                failure,
+            });
+            break;
+        }
         history.extend(parse_transactions(&info.stdout));
+        read += batch.len();
     }
     history
 }
@@ -401,7 +426,8 @@ pub(super) fn with_history_info(
 mod tests {
     use super::*;
     use crate::executor::mock::MockExecutor;
-    use inspectah_core::traits::executor::ExecResult;
+    use inspectah_core::traits::executor::{ExecResult, STDOUT_TRUNCATED_NOTE};
+    use std::time::Duration;
 
     const RHEL9_LIST: &str =
         include_str!("../../../../../testdata/fixtures/config/dnf-history/rhel9/history-list.txt");
@@ -443,6 +469,12 @@ mod tests {
             stdout: stdout.into(),
             ..Default::default()
         }
+    }
+
+    /// The `dnf history info` command for `ids`.
+    fn info_command(ids: impl IntoIterator<Item = u32>) -> String {
+        let ids: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+        format!("dnf history info {}", ids.join(" "))
     }
 
     /// Hand-written in dnf 4's layout, because the test guests could not
@@ -818,6 +850,7 @@ Scriptlet output:
             history.removed().collect::<Vec<_>>(),
             ["chrony", "libfastjson", "rsyslog"]
         );
+        assert_eq!(history.incomplete, None);
         let commands: Vec<String> = exec
             .command_log()
             .into_iter()
@@ -829,6 +862,132 @@ Scriptlet output:
         );
     }
 
+    /// A history one transaction longer than a batch takes two `history
+    /// info` calls, the subscription-manager flag on each, and a batch
+    /// that fails, times out or is cut short stops the read with a
+    /// warning naming how much was read. The removals read before it are
+    /// kept; a cut-short batch's are not, as its last line may be cut.
+    #[test]
+    fn history_info_runs_in_batches_and_a_failed_batch_is_a_warning() {
+        let last = u32::try_from(HISTORY_INFO_BATCH).expect("a small batch") + 1;
+        let first_batch = 1..last;
+        let list = history_list(1..=last);
+        let first_info = format!("{}{BLOCK_RULE}", removal_block(1, &["first"]));
+        let second_info = removal_block(last, &["second"]);
+        let failed = ExecResult {
+            exit_code: 1,
+            ..Default::default()
+        };
+        let truncated = ok(format!("{first_info}{STDOUT_TRUNCATED_NOTE}"));
+        let incomplete = |read, failure| {
+            Some(DnfHistoryWarning::DnfHistoryIncomplete {
+                read,
+                transactions: HISTORY_INFO_BATCH + 1,
+                failure,
+            })
+        };
+        /// The case, the first batch's answer, the second's when it is
+        /// asked, what is removed and the warning.
+        type Case = (
+            &'static str,
+            ExecResult,
+            Option<ExecResult>,
+            &'static [&'static str],
+            Option<DnfHistoryWarning>,
+        );
+        let cases: Vec<Case> = vec![
+            (
+                "both batches",
+                ok(&*first_info),
+                Some(ok(&*second_info)),
+                &["first", "second"],
+                None,
+            ),
+            (
+                "the second fails",
+                ok(&*first_info),
+                Some(failed.clone()),
+                &["first"],
+                incomplete(
+                    HISTORY_INFO_BATCH,
+                    HistoryReadFailure::Exited { exit_code: 1 },
+                ),
+            ),
+            (
+                "the first is cut short",
+                truncated,
+                None,
+                &[],
+                incomplete(0, HistoryReadFailure::Truncated),
+            ),
+        ];
+        for (case, first, second, removed, warning) in cases {
+            let mut exec = MockExecutor::new()
+                .with_command(&format!("dnf {DISABLE} history list --reverse"), ok(&*list))
+                .with_command(
+                    &info_command(first_batch.clone()).replacen(
+                        "dnf ",
+                        &format!("dnf {DISABLE} "),
+                        1,
+                    ),
+                    first,
+                );
+            if let Some(second) = second {
+                exec = exec.with_command(&format!("dnf {DISABLE} history info {last}"), second);
+            }
+            let history = read_with(&exec, LocalDnf::with_subscription_plugin());
+            assert_eq!(history.removed().collect::<Vec<_>>(), removed, "{case}");
+            assert_eq!(history.incomplete, warning, "{case}");
+            let commands = exec.command_log();
+            assert!(
+                commands
+                    .iter()
+                    .all(|c| c.starts_with(&format!("dnf {DISABLE} "))),
+                "{case}: {commands:?}"
+            );
+        }
+        let calls = |exec: &MockExecutor| exec.command_log().len();
+        let exec = MockExecutor::new()
+            .with_command(&format!("dnf {DISABLE} history list --reverse"), ok(&*list))
+            .with_command(
+                &info_command(first_batch.clone()).replacen("dnf ", &format!("dnf {DISABLE} "), 1),
+                ok(&*first_info),
+            )
+            .with_command(
+                &format!("dnf {DISABLE} history info {last}"),
+                ok(&*second_info),
+            );
+        read_with(&exec, LocalDnf::with_subscription_plugin());
+        assert_eq!(calls(&exec), 3, "the list and two batches");
+    }
+
+    /// A batch the executor kills after its budget stops the read.
+    #[test]
+    fn a_timed_out_batch_is_a_warning() {
+        let exec = MockExecutor::new()
+            .with_command("dnf history list --reverse", ok(RHEL9_LIST))
+            .with_slow_command(
+                "dnf history info 1 2 3 4 5",
+                DEFAULT_COMMAND_TIMEOUT + Duration::from_secs(1),
+                ok(RHEL9_INFO),
+            );
+        let history = read_removal_history(&exec);
+        assert_eq!(history.removed().count(), 0);
+        assert_eq!(
+            history.incomplete,
+            Some(DnfHistoryWarning::DnfHistoryIncomplete {
+                read: 0,
+                transactions: 5,
+                failure: HistoryReadFailure::TimedOut {
+                    seconds: DEFAULT_COMMAND_TIMEOUT.as_secs()
+                },
+            })
+        );
+    }
+
+    /// The flag that keeps the subscription-manager plugin from loading.
+    const DISABLE: &str = crate::inspectors::rpm::dnf_metadata::DISABLE_SUBSCRIPTION_MANAGER;
+
     #[test]
     fn a_failed_command_or_an_empty_history_finds_nothing() {
         let failed = ExecResult {
@@ -839,21 +998,30 @@ Scriptlet output:
             (
                 "list fails",
                 MockExecutor::new().with_command("dnf history list --reverse", failed.clone()),
+                None,
             ),
             (
                 "info fails",
                 MockExecutor::new()
                     .with_command("dnf history list --reverse", ok(RHEL9_LIST))
                     .with_command("dnf history info 1 2 3 4 5", failed),
+                Some(DnfHistoryWarning::DnfHistoryIncomplete {
+                    read: 0,
+                    transactions: 5,
+                    failure: HistoryReadFailure::Exited { exit_code: 1 },
+                }),
             ),
             (
                 "no transactions",
                 MockExecutor::new()
                     .with_command("dnf history list --reverse", ExecResult::default()),
+                None,
             ),
         ];
-        for (case, exec) in hosts {
-            assert_eq!(read_removal_history(&exec).removed().count(), 0, "{case}");
+        for (case, exec, warning) in hosts {
+            let history = read_removal_history(&exec);
+            assert_eq!(history.removed().count(), 0, "{case}");
+            assert_eq!(history.incomplete, warning, "{case}");
         }
     }
 }

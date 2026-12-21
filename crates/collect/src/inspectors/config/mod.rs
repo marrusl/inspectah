@@ -370,7 +370,14 @@ impl Inspector for ConfigInspector {
             inspector: inspector_id,
             step: StepId::ClassifyingConfigs,
         });
-        detect_orphaned_configs(exec, rpm_state, &rpm_va_paths, &dhcp_paths, &mut collector);
+        detect_orphaned_configs(
+            exec,
+            rpm_state,
+            &rpm_va_paths,
+            &dhcp_paths,
+            &mut collector,
+            &mut warnings,
+        );
         admit_user_unit_enablements(&mut collector, user_unit_links);
 
         // 4) Modernization advisories: upgrade existing entries or add new
@@ -1283,7 +1290,8 @@ fn is_refused_unowned(
 /// ([`dnf_history::RemovalHistory::package_for`]): a `.rpmsave` rpm
 /// reported keeping for it, or a file named after it. A package
 /// installed on the host now, in any version or architecture, has left
-/// nothing over.
+/// nothing over. A history read that stopped early is a scan warning in
+/// `warnings`, and the pass runs on what was read.
 /// The walk above records every unowned path it does not refuse, so
 /// this pass adds only paths it refused, and refuses them as it does
 /// ([`is_refused_unowned`]) except rpm's backup copies.
@@ -1293,11 +1301,13 @@ fn detect_orphaned_configs(
     rpm_va_paths: &HashSet<String>,
     dhcp_paths: &HashSet<String>,
     collector: &mut ConfigCollector<'_>,
+    warnings: &mut Vec<Warning>,
 ) {
     // Removed packages from dnf history, which reads only the history
     // database and so needs no network. Empty when dnf history is not
     // available: not fatal, the pass is skipped.
     let history = dnf_history::read_removal_history(exec);
+    warnings.extend(history.incomplete.map(|w| w.into_warning()));
     let installed = &rpm_state.host_package_names;
     if history.removed().all(|name| installed.contains(name)) {
         return;
@@ -3220,6 +3230,43 @@ Packages Altered:
                 "{path}"
             );
         }
+    }
+
+    /// A history read that stopped early is the config inspector's coded
+    /// scan warning, its sentence from the catalog.
+    #[test]
+    fn an_incomplete_history_read_is_a_scan_warning() {
+        let exec = MockExecutor::new()
+            .with_dir("/etc", vec!["sync.conf.rpmsave"])
+            .with_file("/etc/sync.conf.rpmsave", "edited=yes\n")
+            .with_command(
+                "dnf history list --reverse",
+                ExecResult {
+                    stdout: "     1 | remove | 2026-12-21 13:20 | Removed | 1\n".into(),
+                    ..Default::default()
+                },
+            )
+            .with_command(
+                "dnf history info 1",
+                ExecResult {
+                    exit_code: 1,
+                    ..Default::default()
+                },
+            );
+        let output = inspect_with_installed(&exec, &[]);
+        let codes: Vec<Option<&str>> = output.warnings.iter().map(Warning::code).collect();
+        assert_eq!(codes, [Some("dnf_history_incomplete")]);
+        let warning = &output.warnings[0];
+        assert_eq!(warning.inspector, "config");
+        assert_eq!(warning.extra["read"], 0);
+        assert_eq!(warning.extra["transactions"], 1);
+        assert!(
+            warning
+                .message
+                .starts_with("dnf history info exited with status 1"),
+            "{}",
+            warning.message
+        );
     }
 
     // ---- Cross-tree symlink advisory tests ----

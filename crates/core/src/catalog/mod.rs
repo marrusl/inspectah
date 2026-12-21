@@ -10,6 +10,7 @@
 //! [`InputWarning`](crate::aggregate::validate::InputWarning),
 //! [`ScanRefusal`](crate::baseline::ScanRefusal),
 //! [`DnfMetadataWarning`](crate::types::rpm::DnfMetadataWarning),
+//! [`DnfHistoryWarning`](crate::types::rpm::DnfHistoryWarning),
 //! [`FleetNotice`](crate::aggregate::notices::FleetNotice),
 //! [`FleetCounts`](crate::types::aggregate::FleetCounts) and
 //! [`VariantDetail`](crate::types::aggregate::VariantDetail), one entry

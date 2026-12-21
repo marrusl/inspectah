@@ -24,7 +24,10 @@ use crate::types::aggregate::{FleetCounts, VariantDetail, VariantsWithoutPicker,
 use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
-use crate::types::rpm::{CommandFailure, DnfMetadataQuery, DnfMetadataWarning, QueryFailure};
+use crate::types::rpm::{
+    CommandFailure, DnfHistoryWarning, DnfMetadataQuery, DnfMetadataWarning, HistoryReadFailure,
+    QueryFailure,
+};
 use crate::types::units::UnitAction;
 use crate::types::units::UnitState;
 use crate::types::users::{AccountChange, AccountField, UserField};
@@ -616,6 +619,37 @@ fn dnf_metadata_warning_examples() -> Vec<DnfMetadataWarning> {
     out
 }
 
+fn dnf_history_warning_variant(w: &DnfHistoryWarning) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        w,
+        DnfHistoryWarning {
+            DnfHistoryIncomplete
+        }
+    )
+}
+
+/// The warning with each failure it takes, and the one-transaction form.
+fn dnf_history_warning_examples() -> Vec<DnfHistoryWarning> {
+    let mut out: Vec<DnfHistoryWarning> = [
+        HistoryReadFailure::TimedOut { seconds: 30 },
+        HistoryReadFailure::Exited { exit_code: 1 },
+        HistoryReadFailure::Truncated,
+    ]
+    .into_iter()
+    .map(|failure| DnfHistoryWarning::DnfHistoryIncomplete {
+        read: 100,
+        transactions: 250,
+        failure,
+    })
+    .collect();
+    out.push(DnfHistoryWarning::DnfHistoryIncomplete {
+        read: 0,
+        transactions: 1,
+        failure: HistoryReadFailure::Exited { exit_code: 1 },
+    });
+    out
+}
+
 fn fleet_notice_variant(n: &FleetNotice) -> (&'static str, &'static [&'static str]) {
     variant_names!(
         n,
@@ -1018,6 +1052,7 @@ fn every_message() -> Vec<Value> {
     out.extend(snapshot_refusal_examples().iter().map(json));
     out.extend(account_change_examples().iter().map(json));
     out.extend(dnf_metadata_warning_examples().iter().map(json));
+    out.extend(dnf_history_warning_examples().iter().map(json));
     out.extend(fleet_notice_examples().iter().map(json));
     out.extend(fleet_counts_examples().iter().map(json));
     out.extend(variant_detail_examples().iter().map(json));
@@ -1111,6 +1146,11 @@ fn every_wire_name() -> BTreeSet<String> {
     for w in dnf_metadata_warning_examples() {
         let (variant, all) = dnf_metadata_warning_variant(&w);
         seen.insert(("DnfMetadataWarning", variant, all));
+        names.push(wire_name(&w));
+    }
+    for w in dnf_history_warning_examples() {
+        let (variant, all) = dnf_history_warning_variant(&w);
+        seen.insert(("DnfHistoryWarning", variant, all));
         names.push(wire_name(&w));
     }
     for n in fleet_notice_examples() {
@@ -1378,6 +1418,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<SnapshotRefusalKind>(message.clone()).is_ok()
             || serde_json::from_value::<AccountChange>(message.clone()).is_ok()
             || serde_json::from_value::<DnfMetadataWarning>(message.clone()).is_ok()
+            || serde_json::from_value::<DnfHistoryWarning>(message.clone()).is_ok()
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()
             || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()
             || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()
