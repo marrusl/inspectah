@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::locale::{LocaleOutcome, LocaleSettings};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::timezone::TimezoneOutcome;
@@ -614,12 +615,18 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
     let packages = packages
         .into_iter()
         .map(|mut row| {
-            // A matched upload settles `unknown_provenance`, so the row
-            // drops the reason and with it the `warn` level and its
-            // confirmation; the server accepts the include unacknowledged
-            // (`upload::acknowledge_settled_include`).
-            if crate::upload::upload_settles_provenance(&row.entry)
+            // A matched upload settles `unknown_provenance`
+            // (`RefineSession::upload_settles`), so the row drops the
+            // reason and with it the `warn` level and its confirmation.
+            // The projection keeps it: it is the scan's, and the export
+            // writes it.
+            let item_id = ItemId::Package {
+                name: row.entry.name.clone(),
+                arch: row.entry.arch.clone(),
+            };
+            if session.upload_settles(&item_id)
                 && let Disposition::Decided { reason, .. } = &mut row.entry.disposition
+                && *reason == Some(DefaultReason::UnknownProvenance)
             {
                 *reason = None;
             }

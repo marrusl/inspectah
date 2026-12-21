@@ -53,7 +53,14 @@ Where each path applies them:
 - **Rescan** (`RefineSession::rescan_upload_dir`): a file no package claims
   is opened, proved the same regular file `symlink_metadata` saw, and read;
   a refusal is skipped with a warning on the existing warning path. A file
-  a package already claims is not re-read here; the export reads it.
+  a package already claims is not re-read here; the export reads it. It
+  runs on the first upload and, for an upload directory that exists, at
+  `resume_from`.
+- **Provenance settlement** (`settled_uploads`, refine's session): reads
+  each uploaded `unknown_provenance` package's staged file with
+  `verify_staged_upload`, included or not, on every view recompute and
+  `revalidate_uploads`. A missing file or another package's header
+  brings the warning back (`web-disposition-contract.md`).
 - **Export check** (`verify_staged_upload`, step 6): reads the header
   through the handle the copy uses, refuses `NotBinaryRpm` or
   `OtherPackage` (demoted and warned as a missing file is), then rewinds

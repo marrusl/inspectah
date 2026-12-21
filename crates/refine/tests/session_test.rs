@@ -4950,9 +4950,12 @@ fn cascade_and_group_switch_leave_warn_rows_and_list_them() {
     assert_eq!(session.timeline_len(), before);
 }
 
-/// A saved timeline holding a batch that includes, or an unacknowledged
-/// include of a `warn` row, does not resume: replay stops at it and names
-/// it. A batch of exclusions, a `warn` row's among them, resumes.
+/// A saved timeline holding a batch that includes does not resume: replay
+/// stops at it and names it. A batch of exclusions, a `warn` row's among
+/// them, resumes. So does an unacknowledged include of a `warn` package,
+/// which is how an include its upload settled reads once the upload is
+/// gone: the projection gives it no effect, so the row stays excluded and
+/// nothing ships without the acknowledgement.
 #[test]
 fn replay_stops_at_recorded_include_batch() {
     use inspectah_refine::types::TimelineEntry;
@@ -4985,11 +4988,6 @@ fn replay_stops_at_recorded_include_batch() {
             },
             |e| matches!(e, RefineError::BatchNotAccepted),
         ),
-        (
-            "an unacknowledged include of a warn row",
-            TimelineEntry::Op(include_warn.clone()),
-            |e| matches!(e, RefineError::WarnUnacknowledged(id) if *id == warn_pkg_id(WARN_PKG)),
-        ),
     ];
     for (name, second, check) in refused {
         write_session(
@@ -5005,6 +5003,23 @@ fn replay_stops_at_recorded_include_batch() {
             Ok(_) => panic!("{name}: must not resume"),
         }
     }
+
+    // Resumes, the `warn` row still excluded: an unacknowledged include
+    // with no upload to settle it.
+    write_session(
+        &tarball,
+        vec![
+            TimelineEntry::Op(include_plain.clone()),
+            TimelineEntry::Op(include_warn),
+        ],
+    );
+    let resumed = RefineSession::resume_from(&tarball)
+        .expect("resumes")
+        .expect("a session file");
+    assert_eq!(
+        pkg_disposition(&resumed, WARN_PKG),
+        unknown_provenance(false, false)
+    );
 
     // Resumes: an acknowledged include, then a batch of exclusions.
     write_session(

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use inspectah_core::aggregate::classify_zone;
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::repo_ownership::OwnedKind;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::PrevalenceZone;
@@ -90,6 +91,13 @@ pub struct RefineSession {
     /// directory. Kept on the session so every later caller is told the
     /// same thing as the one that triggered the rescan.
     rescan_warnings: Vec<String>,
+    /// The `name.arch` of each package whose upload settles its
+    /// `unknown_provenance` warning ([`settled_uploads`]), as of the last
+    /// [`Self::recompute_view`]. Every projection reads this one set, so
+    /// the view, the op checks and the export agree within a generation;
+    /// [`Self::revalidate_uploads`] reads the upload directory again. The
+    /// projection keeps the scan's reason; see [`Self::upload_settles`].
+    settled_uploads: BTreeSet<String>,
     /// Set to true when auto-save encounters a permanent I/O failure
     /// (EROFS, EACCES). Suppresses further save attempts for this session.
     durability_degraded: bool,
@@ -426,6 +434,40 @@ fn cascade_leaves_warn(disposition: &Disposition, include: bool, fleet: bool) ->
         && disposition.is_decided()
         && !disposition.is_included()
         && disposition.level(fleet) == OverrideLevel::Warn
+}
+
+/// The `name.arch` of each package whose upload settles its
+/// `unknown_provenance` warning: `uploaded`, and its staged file, read
+/// now, is a regular file in the prepared upload directory whose header
+/// names the package's name and arch ([`verify_staged_upload`], the
+/// export's own check). Included or not: an excluded package's row drops
+/// the warning before the operator includes it. `uploaded` alone proves
+/// nothing, since it deserializes with the scan, and nothing settles
+/// before `ensure_upload_dir` has prepared the directory. A settled row
+/// is at `plain` in the view, and its include needs no acknowledgement.
+fn settled_uploads(
+    original: &InspectionSnapshot,
+    upload_dir_canon: Option<&Path>,
+) -> BTreeSet<String> {
+    let (Some(canon), Some(rpm)) = (upload_dir_canon, original.rpm.as_ref()) else {
+        return BTreeSet::new();
+    };
+    rpm.packages_added
+        .iter()
+        .filter(|pkg| pkg.uploaded && has_unknown_provenance(&pkg.disposition))
+        .filter(|pkg| verify_staged_upload(canon, pkg).is_ok())
+        .map(|pkg| canonical_package_id(&pkg.name, &pkg.arch))
+        .collect()
+}
+
+fn has_unknown_provenance(disposition: &Disposition) -> bool {
+    matches!(
+        disposition,
+        Disposition::Decided {
+            reason: Some(DefaultReason::UnknownProvenance),
+            ..
+        }
+    )
 }
 
 /// What a repo cascade or a group switch writes on one package it
@@ -1098,6 +1140,7 @@ impl RefineSession {
             upload_dir_canon: None,
             prior_cache: HashMap::new(),
             rescan_warnings: Vec::new(),
+            settled_uploads: BTreeSet::new(),
             durability_degraded: false,
             autosave_state: crate::autosave::AutosaveState::None,
             unsaved_change: false,
@@ -1270,6 +1313,14 @@ impl RefineSession {
         // Replay stops at the first entry now refused, and names it
         // (spec § 9.1), the redo tail's included.
         session.refuse_replay()?;
+        // Re-mark what an earlier run staged before the view is built: an
+        // include an upload settled holds only while that upload verifies
+        // (`settled_uploads`), and an unscanned directory verifies
+        // nothing. A directory that was never created is left uncreated.
+        let upload_dir = session.upload_dir_path()?;
+        if std::fs::symlink_metadata(&upload_dir).is_ok() {
+            session.ensure_upload_dir()?;
+        }
         session.cached_view = None;
         session.cached_render_context = None;
         session.cached_decisions = None;
@@ -1358,19 +1409,7 @@ impl RefineSession {
     /// is told what it found rather than an empty list.
     pub fn ensure_upload_dir(&mut self) -> Result<(&Path, &[String]), RefineError> {
         if self.upload_dir_canon.is_none() {
-            let dir = match self.upload_dir.clone() {
-                Some(dir) => dir,
-                None => {
-                    let mut dir = self.tarball_path.clone().ok_or_else(|| {
-                        RefineError::TarballError(
-                            "cannot derive upload dir: no tarball path set".into(),
-                        )
-                    })?;
-                    dir.set_extension(""); // strip .gz
-                    dir.set_extension(""); // strip .tar
-                    PathBuf::from(format!("{}-uploads", dir.display()))
-                }
-            };
+            let dir = self.upload_dir_path()?;
             let canon = prepare_upload_dir(&dir)?;
             sweep_part_files(&canon)?;
             // Before the rescan, which records staged paths and needs the
@@ -1380,6 +1419,20 @@ impl RefineSession {
             self.rescan_warnings = self.rescan_upload_dir(&canon, &dir)?;
         }
         Ok((self.upload_dir.as_ref().unwrap(), &self.rescan_warnings))
+    }
+
+    /// The upload directory's path, prepared or not: `upload_dir` when it
+    /// was set, else `<tarball_stem>-uploads/` beside the tarball.
+    fn upload_dir_path(&self) -> Result<PathBuf, RefineError> {
+        if let Some(dir) = &self.upload_dir {
+            return Ok(dir.clone());
+        }
+        let mut dir = self.tarball_path.clone().ok_or_else(|| {
+            RefineError::TarballError("cannot derive upload dir: no tarball path set".into())
+        })?;
+        dir.set_extension(""); // strip .gz
+        dir.set_extension(""); // strip .tar
+        Ok(PathBuf::from(format!("{}-uploads", dir.display())))
     }
 
     /// Re-mark the staged files an earlier session left in the upload
@@ -1938,6 +1991,9 @@ impl RefineSession {
     /// outcome lists the `warn` rows a repo cascade or a group switch left
     /// unchanged.
     pub fn apply_with_outcome(&mut self, op: RefinementOp) -> Result<OpOutcome, RefineError> {
+        // The checks below read the settlement, so read it from disk now.
+        self.revalidate_uploads();
+
         // A locked row offers no decision: every op on one is refused and
         // nothing is recorded (spec § 9.1). A locked row exists, so this
         // runs before the target checks, which may refuse a variant op
@@ -1993,6 +2049,7 @@ impl RefineSession {
 
         // An op that starts a `warn` row shipping, or changes what an
         // included one ships, carries the acknowledgement (§ 9.1).
+        self.check_settled_include(&op)?;
         self.check_acknowledgement(&op)?;
 
         // Check idempotency
@@ -2145,7 +2202,10 @@ impl RefineSession {
             _ => return Ok(()),
         };
         let fleet = self.is_fleet();
-        if acknowledged || !may_be_warn(&self.original, item_id, fleet) {
+        if acknowledged
+            || !may_be_warn(&self.original, item_id, fleet)
+            || self.upload_settles(item_id)
+        {
             return Ok(());
         }
         let after = warn_shipment(&self.project_ops(std::slice::from_ref(op)), item_id, fleet);
@@ -2153,6 +2213,64 @@ impl RefineSession {
             return Err(RefineError::WarnUnacknowledged(item_id.clone()));
         }
         Ok(())
+    }
+
+    /// Refuses an unacknowledged include of an excluded package at `warn`
+    /// whose upload does not settle the warning. The projection gives such
+    /// an include no effect, so [`Self::check_acknowledgement`] passes it,
+    /// and a replay must: it is how an upload-settled include reads once
+    /// the upload is gone, and it ships nothing. A live op is still
+    /// refused, or it would answer 200 and do nothing. With a settled
+    /// upload the include is accepted and recorded unacknowledged, which
+    /// is what tells it apart from an operator's confirmation.
+    fn check_settled_include(&self, op: &RefinementOp) -> Result<(), RefineError> {
+        let RefinementOp::SetInclude {
+            item_id: item_id @ ItemId::Package { name, arch },
+            include: true,
+            acknowledged: false,
+        } = op
+        else {
+            return Ok(());
+        };
+        let fleet = self.is_fleet();
+        let projected = self.project_snapshot();
+        let left = projected.rpm.as_ref().is_some_and(|rpm| {
+            rpm.packages_added.iter().any(|p| {
+                p.name == *name
+                    && p.arch == *arch
+                    && cascade_leaves_warn(&p.disposition, true, fleet)
+            })
+        });
+        if left && !self.upload_settles(item_id) {
+            return Err(RefineError::WarnUnacknowledged(item_id.clone()));
+        }
+        Ok(())
+    }
+
+    /// Whether `item_id` is a package whose matched upload settles its
+    /// `unknown_provenance` warning ([`settled_uploads`]), as of the last
+    /// recompute. The projection keeps the reason, which is the scan's;
+    /// the settlement is session state laid over it. The op checks, the
+    /// projection and the web view's rows all read this one answer.
+    pub fn upload_settles(&self, item_id: &ItemId) -> bool {
+        match item_id {
+            ItemId::Package { name, arch } => self
+                .settled_uploads
+                .contains(&canonical_package_id(name, arch)),
+            _ => false,
+        }
+    }
+
+    /// Read the uploads' settlement from disk again ([`settled_uploads`]),
+    /// and recompute the view when it changed: a staged file deleted or
+    /// replaced outside the API brings its package's warning back, and
+    /// drops an include that relied on it. Call it before reading the
+    /// view or exporting; every op runs it first.
+    pub fn revalidate_uploads(&mut self) {
+        if settled_uploads(&self.original, self.upload_dir_canon.as_deref()) != self.settled_uploads
+        {
+            self.invalidate_caches();
+        }
     }
 
     pub fn undo(&mut self) -> Result<(), RefineError> {
@@ -3866,7 +3984,9 @@ impl RefineSession {
                 };
                 match op {
                     RefinementOp::SetInclude {
-                        item_id, include, ..
+                        item_id,
+                        include,
+                        acknowledged,
                     } => {
                         match item_id {
                             ItemId::Package { name, arch } => {
@@ -3876,6 +3996,22 @@ impl RefineSession {
                                         .iter_mut()
                                         .find(|e| e.name == *name && e.arch == *arch)
                                 {
+                                    // An unacknowledged include of a `warn`
+                                    // package is recorded only while its
+                                    // upload settles the warning
+                                    // (`check_settled_include`). With the
+                                    // upload gone or no longer matching,
+                                    // the include leaves the row as a
+                                    // cascade does: it never outlives the
+                                    // upload.
+                                    if !*acknowledged
+                                        && cascade_leaves_warn(&pkg.disposition, *include, fleet)
+                                        && !self
+                                            .settled_uploads
+                                            .contains(&canonical_package_id(name, arch))
+                                    {
+                                        continue;
+                                    }
                                     edit_include(&mut pkg.disposition, *include);
                                 }
                             }
@@ -4762,6 +4898,7 @@ impl RefineSession {
     }
 
     fn recompute_view(&mut self) {
+        self.settled_uploads = settled_uploads(&self.original, self.upload_dir_canon.as_deref());
         self.refresh_repo_index();
         let projected = self.project_snapshot();
         // Every part of the view that asks what the image installs reads

@@ -278,7 +278,9 @@ pub async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Valu
 }
 
 pub async fn get_view(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let session = state.session.lock().unwrap();
+    let mut session = state.session.lock().unwrap();
+    // A staged file changed outside the API changes what the rows say.
+    session.revalidate_uploads();
     let response = crate::adapter::build_web_view(&session);
     Json(serde_json::to_value(&response).unwrap())
 }
@@ -375,7 +377,6 @@ pub async fn apply_op(
     let mut session = state.session.lock().unwrap();
     let left_unchanged = match entry {
         TimelineEntry::Op(op) => {
-            let op = crate::upload::acknowledge_settled_include(&session, op);
             session
                 .apply_with_outcome(op)
                 .map_err(AppError)?
@@ -469,7 +470,10 @@ pub async fn export_tarball(
 
     // Snapshot state under the lock, then release before expensive work.
     let (plan, sensitive, export_filename) = {
-        let session = state.session.lock().unwrap();
+        let mut session = state.session.lock().unwrap();
+        // A staged file changed since the client's view moves the
+        // generation, so the export below refuses that view as stale.
+        session.revalidate_uploads();
         // One assembly, shared with every other caller. This used to be a
         // second hand-built argument list beside the session's own, and
         // the two could drift without any test noticing. `export_plan`

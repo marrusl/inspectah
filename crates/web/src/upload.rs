@@ -2,16 +2,13 @@ use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::{Multipart, Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::rpm_filename::{RpmFilename, StagedName, nevra_filename};
 use inspectah_core::rpm_header::{RpmHeaderError, RpmIdentity, read_identity};
-use inspectah_core::types::Disposition;
-use inspectah_core::types::rpm::PackageEntry;
 use inspectah_refine::session::{
     RefineSession, RemovalOutcome, UPLOAD_PART_PREFIX, UPLOAD_PART_RAND_BYTES, UPLOAD_PART_SUFFIX,
     UploadMatch,
 };
-use inspectah_refine::types::{ItemId, RefineError, RefinementOp};
+use inspectah_refine::types::RefineError;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,62 +22,6 @@ const UPLOAD_FIELD_NAME: &str = "file";
 /// Files staged by one request. Exactly one field is accepted, so this is
 /// always 1; the client's modal counts files with it.
 const FILES_PER_REQUEST: u32 = 1;
-
-/// Whether a matched upload settles this package's `unknown_provenance`
-/// warning. The warning says no carried repo serves the package, so the
-/// image build may not install it; a matched upload is what the export
-/// installs it from instead. `uploaded` is set only once an upload's
-/// header matched the package and its file is staged
-/// (`RefineSession::set_uploaded`); a refused upload never sets it, and
-/// removing the upload clears it. The original snapshot and every
-/// projection answer the same, since no op writes `uploaded` or a reason.
-pub(crate) fn upload_settles_provenance(entry: &PackageEntry) -> bool {
-    entry.uploaded
-        && matches!(
-            entry.disposition,
-            Disposition::Decided {
-                reason: Some(DefaultReason::UnknownProvenance),
-                ..
-            }
-        )
-}
-
-/// `op` as the session should record it: an unacknowledged include of a
-/// package whose matched upload settles its warning carries
-/// `acknowledged: true`, since nothing is left to confirm. The flag is
-/// written into the op rather than skipped in the check because a
-/// resumed session replays its timeline before it rescans the upload
-/// directory, and would refuse the bare include. Every other op is
-/// returned as it came.
-pub(crate) fn acknowledge_settled_include(
-    session: &RefineSession,
-    op: RefinementOp,
-) -> RefinementOp {
-    let RefinementOp::SetInclude {
-        item_id: ItemId::Package { name, arch },
-        include: true,
-        acknowledged: false,
-    } = &op
-    else {
-        return op;
-    };
-    let settled = session.snapshot().rpm.as_ref().is_some_and(|rpm| {
-        rpm.packages_added
-            .iter()
-            .any(|p| p.name == *name && p.arch == *arch && upload_settles_provenance(p))
-    });
-    if !settled {
-        return op;
-    }
-    RefinementOp::SetInclude {
-        item_id: ItemId::Package {
-            name: name.clone(),
-            arch: arch.clone(),
-        },
-        include: true,
-        acknowledged: true,
-    }
-}
 
 /// An upload failure and the status the client sees.
 #[derive(Debug)]

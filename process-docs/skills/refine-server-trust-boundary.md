@@ -64,6 +64,12 @@ builds the one batch it accepts itself. A new request field that
 changes what ships gets the same treatment: the server checks it, the
 UI only sets it.
 
+The one include the server accepts without it is a package whose
+uploaded RPM settles `unknown_provenance`, and the proof is the staged
+file's header read again, not the `uploaded` flag a snapshot can carry.
+That include is recorded unacknowledged and has effect only while the
+upload verifies (`web-disposition-contract.md`).
+
 ## The fallback-layer trap (axum 0.8)
 
 `Router::layer` wraps only the routes and the fallback that exist when it

@@ -4494,9 +4494,9 @@ async fn an_upload_whose_header_contradicts_its_filename_is_refused() {
 /// A matched upload means the export can install the package, so the
 /// `unknown_provenance` warning no longer applies: the row is sent at
 /// `plain` with no reason, and an include needs no acknowledgement. The
-/// server records that include as acknowledged, so a resumed session,
-/// which replays before it rescans the uploads, still accepts it. A
-/// refused upload keeps the warning.
+/// server records that include unacknowledged, which is what tells it
+/// apart from an operator's confirmation: it holds only while the upload
+/// does. A refused upload keeps the warning.
 #[tokio::test]
 async fn a_matched_upload_clears_the_unknown_provenance_warning() {
     let (state, _tmp) = upload_state_for(vec![PackageEntry {
@@ -4571,9 +4571,261 @@ async fn a_matched_upload_clears_the_unknown_provenance_warning() {
     let (_, ops) = get_json(&app, "/api/ops").await;
     let recorded = ops.as_array().unwrap().last().expect("one op").clone();
     assert!(
-        recorded.to_string().contains(r#""acknowledged":true"#),
+        recorded.to_string().contains(r#""acknowledged":false"#),
         "{recorded}"
     );
+}
+
+/// The staged file a matched upload of `custom-tool` takes.
+const TOOL_RPM: &str = "custom-tool-1.0-1.el9.x86_64.rpm";
+
+/// A repo-less `custom-tool`, excluded at `warn` with `unknown_provenance`.
+fn unknown_provenance_package(name: &str) -> PackageEntry {
+    PackageEntry {
+        name: name.into(),
+        version: "1.0".into(),
+        release: "1.el9".into(),
+        arch: "x86_64".into(),
+        disposition: Disposition::decided(
+            false,
+            Some(inspectah_core::defaults::reasons::DefaultReason::UnknownProvenance),
+        ),
+        repoless_annotation: "No repo source".into(),
+        ..Default::default()
+    }
+}
+
+/// The view's row for `name`, `level` included.
+fn package_row(view: &serde_json::Value, name: &str) -> serde_json::Value {
+    view["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["entry"]["name"] == name)
+        .unwrap_or_else(|| panic!("no package {name} in the view: {view}"))
+        .clone()
+}
+
+fn include_op(name: &str, acknowledged: bool) -> serde_json::Value {
+    ack_set_include(
+        serde_json::json!({"kind": "Package", "key": {"name": name, "arch": "x86_64"}}),
+        true,
+        acknowledged,
+    )
+}
+
+async fn upload_tool(app: &axum::Router) {
+    let (status, body) = post_upload(app, &[file_part(TOOL_RPM, &rpm(TOOL_RPM, b"an rpm"))]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+async fn delete_upload(app: &axum::Router, name_arch: &str) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/upload-rpm/{name_arch}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+/// `custom-tool` still carries its warning: excluded at `warn` with
+/// `unknown_provenance`, and an include without the acknowledgement is
+/// refused with 422.
+async fn assert_tool_warning_holds(app: &axum::Router, context: &str) {
+    let row = package_row(&view(app).await, "custom-tool");
+    assert_eq!(
+        row["entry"]["disposition"]["include"], false,
+        "{context}: {row}"
+    );
+    assert_eq!(row["level"], "warn", "{context}: {row}");
+    assert_eq!(
+        row["entry"]["disposition"]["reason"]["kind"], "unknown_provenance",
+        "{context}: {row}"
+    );
+    let (status, body) = post_json(app, "/api/op", include_op("custom-tool", false)).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{context}: {body}"
+    );
+    assert_eq!(body["error"], "warn_unacknowledged", "{context}: {body}");
+}
+
+/// `uploaded` arrives with the scan, so it is a claim, not proof: a
+/// snapshot that says `custom-tool` was uploaded, with no staged file
+/// behind it, keeps the warning.
+#[tokio::test]
+async fn a_snapshot_supplied_upload_flag_does_not_settle_the_warning() {
+    let tmp = tempfile::tempdir().unwrap();
+    let staged = tmp.path().join(UPLOAD_SUBDIR).join(TOOL_RPM);
+    let state = upload_state_from_scan(
+        &tmp,
+        serde_json::json!({
+            "name": "custom-tool",
+            "version": "1.0",
+            "release": "1.el9",
+            "arch": "x86_64",
+            "state": "added",
+            "disposition": {"kind": "decided", "include": false,
+                "reason": {"kind": "unknown_provenance"}, "edited": false},
+            "repoless_annotation": "No repo source",
+            "repoless_cached": true,
+            "uploaded": true,
+            "cache_path": staged.to_string_lossy(),
+        }),
+    );
+    state.session.lock().unwrap().ensure_upload_dir().unwrap();
+    assert_tool_warning_holds(&app(state), "uploaded with no staged file").await;
+}
+
+/// The settlement is the staged file, read again: a matched upload whose
+/// file is then deleted, or replaced by another package's RPM, outside
+/// the API brings the warning back.
+#[tokio::test]
+async fn a_staged_file_changed_outside_the_api_does_not_settle_the_warning() {
+    /// What happens to the staged file, outside the API.
+    type Tamper<'a> = &'a dyn Fn(&std::path::Path);
+    let other = TestRpm::new("units", "2.21", "5.el9", "x86_64").bytes();
+    let tampers: [(&str, Tamper); 2] = [
+        ("deleted", &|path| std::fs::remove_file(path).unwrap()),
+        ("replaced by another package", &|path| {
+            std::fs::write(path, &other).unwrap()
+        }),
+    ];
+    for (context, tamper) in tampers {
+        let (state, tmp) = upload_state_for(vec![unknown_provenance_package("custom-tool")]);
+        let app = app(state);
+        upload_tool(&app).await;
+        let settled = package_row(&view(&app).await, "custom-tool");
+        assert_eq!(settled["level"], "plain", "{context}: {settled}");
+
+        tamper(&tmp.path().join(UPLOAD_SUBDIR).join(TOOL_RPM));
+        assert_tool_warning_holds(&app, context).await;
+    }
+}
+
+/// An include the upload settled holds only while the upload does:
+/// removing the upload drops it, and so does redoing it after the
+/// upload is gone. Neither leaves `custom-tool` included at `warn`
+/// without the operator's confirmation.
+#[tokio::test]
+async fn an_upload_settled_include_does_not_outlive_the_upload() {
+    // Removal while the include is in force.
+    let (state, _tmp) = upload_state_for(vec![unknown_provenance_package("custom-tool")]);
+    let app = app(state);
+    upload_tool(&app).await;
+    let (status, body) = post_json(&app, "/api/op", include_op("custom-tool", false)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        delete_upload(&app, "custom-tool.x86_64").await,
+        StatusCode::OK
+    );
+    assert_tool_warning_holds(&app, "removed while included").await;
+
+    // Upload, include, undo, remove the upload, redo.
+    let (state, _tmp) = upload_state_for(vec![unknown_provenance_package("custom-tool")]);
+    let app = self::app(state.clone());
+    upload_tool(&app).await;
+    let (status, body) = post_json(&app, "/api/op", include_op("custom-tool", false)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post_json(&app, "/api/undo", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        delete_upload(&app, "custom-tool.x86_64").await,
+        StatusCode::OK
+    );
+    let (status, body) = post_json(&app, "/api/redo", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        ack_includes(&state)
+            .into_iter()
+            .find(|(name, _)| name == "custom-tool"),
+        Some(("custom-tool".to_string(), false)),
+        "the export must not install the redone include"
+    );
+    assert_tool_warning_holds(&app, "redone after removal").await;
+}
+
+/// The operator's own confirmation is not the upload's: an include they
+/// acknowledged stays when the upload is removed.
+#[tokio::test]
+async fn an_operator_acknowledgement_outlives_the_upload() {
+    let (state, _tmp) = upload_state_for(vec![unknown_provenance_package("custom-tool")]);
+    let app = app(state);
+    upload_tool(&app).await;
+    let (status, body) = post_json(&app, "/api/op", include_op("custom-tool", true)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        delete_upload(&app, "custom-tool.x86_64").await,
+        StatusCode::OK
+    );
+    let row = package_row(&view(&app).await, "custom-tool");
+    assert_eq!(row["entry"]["disposition"]["include"], true, "{row}");
+    assert_eq!(row["level"], "warn", "{row}");
+}
+
+/// A resumed session rescans its upload directory and judges each
+/// upload-settled include against what it finds: kept while the staged
+/// file is there, dropped once it is gone. An operator's acknowledged
+/// include resumes either way.
+#[tokio::test]
+async fn a_resumed_session_revalidates_an_upload_settled_include() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tarball = tmp.path().join("scan.tar.gz");
+    let mut snap = InspectionSnapshot::new();
+    snap.os_release = Some(inspectah_core::test_support::test_host_release());
+    snap.target_image = inspectah_core::test_support::test_target();
+    snap.baseline = inspectah_core::test_support::test_base();
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![
+            unknown_provenance_package("custom-tool"),
+            unknown_provenance_package("other-tool"),
+        ],
+        ..Default::default()
+    });
+    write_scan_tarball(&tarball, &snap);
+    let live = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new_with_tarball(
+            snap,
+            tarball.clone(),
+        ))),
+    }));
+    upload_tool(&live).await;
+    for op in [
+        include_op("custom-tool", false),
+        include_op("other-tool", true),
+    ] {
+        let (status, body) = post_json(&live, "/api/op", op.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{op}: {body}");
+    }
+    let resume = || {
+        let session = RefineSession::resume_from(&tarball)
+            .expect("the session file restores")
+            .expect("the live session autosaved");
+        app(Arc::new(AppState {
+            session: Arc::new(Mutex::new(session)),
+        }))
+    };
+
+    let restored = resume();
+    let view_now = view(&restored).await;
+    let tool = package_row(&view_now, "custom-tool");
+    assert_eq!(tool["entry"]["uploaded"], true, "{tool}");
+    assert_eq!(tool["entry"]["disposition"]["include"], true, "{tool}");
+    assert_eq!(tool["level"], "plain", "{tool}");
+    let other = package_row(&view_now, "other-tool");
+    assert_eq!(other["entry"]["disposition"]["include"], true, "{other}");
+
+    std::fs::remove_file(tmp.path().join("scan-uploads").join(TOOL_RPM)).unwrap();
+    let restored = resume();
+    let other = package_row(&view(&restored).await, "other-tool");
+    assert_eq!(other["entry"]["disposition"]["include"], true, "{other}");
+    assert_tool_warning_holds(&restored, "resumed with the upload gone").await;
 }
 
 #[tokio::test]

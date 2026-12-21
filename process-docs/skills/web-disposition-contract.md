@@ -147,14 +147,41 @@ a discard of a variant that is not selected and any op on an excluded
 row pass without it. A `warn` reason is written on a package
 (`unknown_provenance`) and a config path (`machine_state`,
 `machine_state_varies`); `may_be_warn` reads the opened snapshot, since
-no op writes a reason. A matched upload settles `unknown_provenance`
-(`upload::upload_settles_provenance`, on `PackageEntry.uploaded`): the
-adapter sends that row without the reason, so at `plain` with no label,
-sentence or confirmation, and `apply_op` records an include of it with
-`acknowledged: true` (`acknowledge_settled_include`). The flag goes into
-the op rather than the check skipping it, because `resume_from` replays
-the timeline before any upload is rescanned, and would refuse a bare
-include. A refused upload never sets `uploaded`, so the warning stays. A repo cascade and a group switch never
+no op writes a reason.
+
+**A matched upload settles `unknown_provenance`, and only while its file
+does.** The proof is the staged file, never `PackageEntry.uploaded`,
+which deserializes with the scan and survives the file being deleted or
+replaced. `settled_uploads` (`crates/refine/src/session.rs`) names each
+package that is `uploaded`, has the reason, and whose staged file
+`verify_staged_upload` (the export's check) proves now: a regular file
+in the prepared upload directory whose header names the package's name
+and arch. It covers excluded packages too, which the export's
+verified-upload map does not. `RefineSession::upload_settles` reads that
+set, and so does everything else: the adapter sends a settled row
+without the reason, so at `plain` with no label, sentence or
+confirmation; `check_acknowledgement` passes its include; the
+projection keeps the reason, which is the scan's and is exported.
+
+The two acknowledgements are recorded differently. An operator's is
+`acknowledged: true` and stands whatever happens to an upload. An
+upload's is an include recorded with `acknowledged: false`: only a
+settlement lets one in (`check_settled_include` refuses the rest with
+422 `warn_unacknowledged`), and `project_history` gives it effect only
+while the package is settled. Once the upload is removed, deleted or
+replaced, the include leaves the row as a cascade does: excluded at
+`warn`. So removing the upload drops the include, a redo of it does
+nothing, and a resumed session with the upload gone leaves the row
+excluded. Replay does not refuse such an include, since it ships
+nothing (decision 33's test compares what ships).
+
+**When it is read again.** The set is recomputed on every
+`recompute_view`, and `revalidate_uploads` reads the disk again and
+recomputes the view when it changed: every op runs it first, and
+`GET /api/view` and the export call it. `resume_from` rescans an
+existing upload directory (`ensure_upload_dir`) before building the
+view, so a settled include survives a restart while its file does. A
+refused upload never sets `uploaded`, so the warning stays. A repo cascade and a group switch never
 acknowledge: `cascade_include` leaves an excluded `warn` row unchanged
 and the op's `OpOutcome::left_unchanged` lists it, which `/api/op`
 returns as `left_unchanged`. A switch that would move nothing but such

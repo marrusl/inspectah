@@ -225,8 +225,9 @@ export interface PackageEntry {
   /**
    * True if the refine session staged an upload for this package. The
    * server sets `repoless_cached` for an upload too; this is what tells
-   * the two apart. A matched upload settles `unknown_provenance`: the
-   * server then sends `disposition` without that reason, at `plain`.
+   * the two apart. A matched upload settles `unknown_provenance` while
+   * its staged file still matches: the server then sends `disposition`
+   * without that reason, at `plain`.
    */
   uploaded?: boolean;
   /** Version of the uploaded RPM when it differs from the installed version. */
@@ -375,7 +376,7 @@ export interface RefinedPackage {
   triage: TriageTag;
   /**
    * `entry.disposition`'s level (Rust: `PackageRowDto`): `plain` with no
-   * reason once a matched upload settles `unknown_provenance`.
+   * reason while a matched upload settles `unknown_provenance`.
    */
   level: OverrideLevel;
   /** The row's carry advisories. */
@@ -477,8 +478,9 @@ export interface RefinedView {
  * a `warn` row. The server refuses, with 422 `warn_unacknowledged`, an op
  * that starts a `warn` row shipping or changes what an included one ships
  * without it. Only a confirmation dialog sets it. A package whose matched
- * upload settles its warning is sent at `plain`, and the server records
- * its include as acknowledged.
+ * upload settles its warning is sent at `plain`, and the server accepts
+ * its include unacknowledged; that include holds only while the upload
+ * does.
  */
 export type RefinementOp =
   | {

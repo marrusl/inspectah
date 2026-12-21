@@ -364,8 +364,8 @@ pub struct PackageRowDto {
     #[serde(flatten)]
     pub row: RefinedPackage,
     /// `Disposition::level(false)` of `entry.disposition`, which drops
-    /// `unknown_provenance` once a matched upload settles it
-    /// (`upload::upload_settles_provenance`).
+    /// `unknown_provenance` while a matched upload settles it
+    /// (`RefineSession::upload_settles`).
     pub level: OverrideLevel,
     /// The row's carry advisories; a single-host package row has none.
     pub advisories: Vec<CarryAdvisory>,
