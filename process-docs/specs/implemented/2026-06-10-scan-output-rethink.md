@@ -222,13 +222,14 @@ degraded inspector's metric reflects what it successfully collected. The
 reason indicates what was missed. Consumers (summary block, timing tally)
 treat degraded counts as real data, not estimates.
 
-**Interrupted** maps to the SIGINT cancellation path. During a normal
-scan, `Interrupted` marks inspectors lacking a completion result by the
-cancellation boundary: wave-2 inspectors that never started, and any
-inspector still running when SIGINT arrived. The SIGINT handler in `run_scan()`
-already handles full-scan interruption separately — `Interrupted` in the
-receipt covers the partial case where some inspectors completed and others
-did not.
+**Interrupted** maps to the SIGINT cancellation path. The collector joins
+every inspector it has started and records its normal outcome, so a
+running inspector is not marked `Interrupted` because SIGINT arrived.
+After collection returns, `run_scan()` marks `Interrupted` on each
+inspector that has no completion result: those prevented from starting,
+which are the wave-2 inspectors the collector skipped once it saw the
+cancellation. The receipt's `Interrupted` entries cover the partial case
+where some inspectors completed and others never started.
 
 Color is controlled by the existing `use_color()` function (respects
 `NO_COLOR` env var). When color is disabled, the same symbols are emitted
@@ -497,7 +498,7 @@ prints a minimal footer itself (`print_quiet_footer` in
 | Completed | `Scan complete (Ns)`, `Report: <path>`, `To review: inspectah refine <path>`, then the sensitivity notice when one applies |
 | `--inspect-only` with `--output` | `Scan complete (Ns)`, `Output: <path>` |
 | `--inspect-only` without `--output` | `Scan complete (Ns)` |
-| Write failure | `Scan complete (Ns)`, `Error: <detail>` |
+| Write failure | No completion footer. The CLI reports the write error as `error: <detail>` |
 | Interrupted | `Scan cancelled. No report written.` |
 
 ### 9. Scope Boundaries
