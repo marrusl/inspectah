@@ -57,6 +57,17 @@ Where each path applies them:
   outcome from the response: matched package, staged unmatched, or the
   refusal. The hook marks a package uploaded only from a non-null
   `matched`, keyed by that value; an unmatched response marks nothing.
+  Each view replaces the hook's uploaded set with the packages whose
+  entry carries the server's `uploaded` flag, so an upload from an
+  earlier page load counts. The flag is the only way to tell an upload
+  from a host-cache RPM: the server sets `repoless_cached` for both.
+  An upload or a removal moves no view generation, so `App` fetches the
+  view again after each one; that also keeps a view requested before the
+  change from replacing the set with stale flags. A removal clears the
+  stale `repoless_cached` locally until that view brings the server's
+  word on any cache state the upload had displaced. A mocked view in an
+  e2e spec has to mark a matched package `uploaded` too, as the server
+  does, or the refetch shows the row as never uploaded.
 
 What the retained handle buys, and what it does not: a rename or a new
 file at the staged name cannot redirect the header read or the copy. A

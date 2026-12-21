@@ -481,6 +481,7 @@ function SingleHostApp({
           arch: p.entry.arch,
           repoless_annotation: p.entry.repoless_annotation!,
           repoless_cached: p.entry.repoless_cached ?? false,
+          uploaded: p.entry.uploaded ?? false,
         }));
       // Every view, even one with none: a package whose route a repo
       // switch restored has no annotation any more, and its upload
@@ -624,14 +625,38 @@ function SingleHostApp({
     [view.invalidate, reportOpFailure],
   );
 
+  // An upload or a removal changes the server's package entry without
+  // moving the view's generation, so the page fetches the view again.
+  // Removal needs it most: the server restores whatever cache state the
+  // package had before the upload, which only the server knows. And since
+  // each view replaces the uploaded set, the new fetch also outranks a
+  // view requested before the change landed.
   const handleRemoveRpmUpload = useCallback(
     (nameArch: string) => {
-      rpmUpload.removeUpload(nameArch).catch((err: unknown) => {
+      rpmUpload.removeUpload(nameArch).then(view.invalidate, (err: unknown) => {
         console.error("Failed to remove uploaded RPM:", err);
         reportOpFailure(err);
       });
     },
-    [rpmUpload, reportOpFailure],
+    [rpmUpload, view.invalidate, reportOpFailure],
+  );
+
+  const handleUploadRpm = useCallback(
+    async (file: File) => {
+      const result = await rpmUpload.uploadRpm(file);
+      view.invalidate();
+      return result;
+    },
+    [rpmUpload, view.invalidate],
+  );
+
+  const handleBatchUpload = useCallback(
+    async (files: File[]) => {
+      const outcomes = await rpmUpload.uploadFiles(files);
+      view.invalidate();
+      return outcomes;
+    },
+    [rpmUpload, view.invalidate],
   );
 
   const handleUploadClick = useCallback((canonicalKey: string) => {
@@ -1111,7 +1136,7 @@ function SingleHostApp({
         packageArch={uploadTarget?.arch ?? "x86_64"}
         onUpload={async (_name, file) => {
           if (uploadTarget) {
-            return rpmUpload.uploadRpm(file);
+            return handleUploadRpm(file);
           }
         }}
         onClose={() => setUploadTarget(null)}
@@ -1121,7 +1146,7 @@ function SingleHostApp({
       <RpmBatchUploadModal
         isOpen={batchUploadOpen}
         needsUploadPackages={rpmUpload.needsUploadPackages}
-        onBatchUpload={rpmUpload.uploadFiles}
+        onBatchUpload={handleBatchUpload}
         onClose={() => setBatchUploadOpen(false)}
       />
     </>

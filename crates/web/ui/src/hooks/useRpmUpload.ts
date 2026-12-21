@@ -8,6 +8,12 @@ interface RepolessEntry {
   arch: string;
   repoless_annotation: string;
   repoless_cached: boolean;
+  /**
+   * The server staged an upload for this package. It sets
+   * `repoless_cached` for an upload too, so this flag is the only thing
+   * that tells an operator's upload from an RPM in the host's dnf cache.
+   */
+  uploaded?: boolean;
 }
 
 /** Response from POST /api/upload-rpm after backend matching. */
@@ -28,7 +34,11 @@ export type BatchUploadOutcome =
   | { file: File; status: "refused"; message: string };
 
 export interface UseRpmUploadResult {
-  /** Initialize from backend PackageEntry fields. */
+  /**
+   * Initialize from backend PackageEntry fields. The server's `uploaded`
+   * flags replace the uploaded set, so an upload from an earlier page load
+   * counts and one the server has since removed does not.
+   */
   initFromBackend: (entries: RepolessEntry[]) => void;
   /** Get the current row state for a package. Returns undefined for non-repoless packages. */
   getRowState: (packageName: string) => RpmUploadRowState | undefined;
@@ -101,11 +111,15 @@ export function useRpmUpload(): UseRpmUploadResult {
 
   const initFromBackend = useCallback((entries: RepolessEntry[]) => {
     const map = new Map<string, RepolessEntry>();
+    const uploaded = new Set<string>();
     for (const e of entries) {
       // Key by canonical "name.arch" to disambiguate multilib packages
-      map.set(`${e.name}.${e.arch}`, e);
+      const key = `${e.name}.${e.arch}`;
+      map.set(key, e);
+      if (e.uploaded) uploaded.add(key);
     }
     setRepolessMap(map);
+    setUploadedSet(uploaded);
   }, []);
 
   const getRowState = useCallback(
@@ -181,6 +195,21 @@ export function useRpmUpload(): UseRpmUploadResult {
     setUploadedSet((prev) => {
       const next = new Set(prev);
       next.delete(packageName);
+      return next;
+    });
+    // A view that reported the upload also reported the package cached,
+    // because the upload set that flag. Leaving it would show a removed
+    // upload as a host-cache RPM until the next view, which carries the
+    // server's word on any cache state the upload had displaced.
+    setRepolessMap((prev) => {
+      const entry = prev.get(packageName);
+      if (!entry?.uploaded) return prev;
+      const next = new Map(prev);
+      next.set(packageName, {
+        ...entry,
+        uploaded: false,
+        repoless_cached: false,
+      });
       return next;
     });
   }, []);

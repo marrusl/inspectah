@@ -129,6 +129,79 @@ describe("useRpmUpload", () => {
     expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
   });
 
+  it("counts the server's uploaded flag, so an upload survives a reload", () => {
+    // The server marks an uploaded package both uploaded and cached; only
+    // the first tells it apart from an RPM the host's dnf cache supplied.
+    const { result } = renderHook(() => useRpmUpload());
+    act(() => {
+      result.current.initFromBackend([
+        {
+          name: "nginx",
+          arch: "x86_64",
+          repoless_annotation: "manual resolution",
+          repoless_cached: true,
+          uploaded: true,
+        },
+        {
+          name: "custom-tool",
+          arch: "x86_64",
+          repoless_annotation: "No repo source: cached RPM bundled",
+          repoless_cached: true,
+        },
+      ]);
+    });
+    expect(result.current.getRowState("nginx.x86_64")).toBe(
+      "uploaded_excluded",
+    );
+    expect(result.current.getRowState("custom-tool.x86_64")).toBe(
+      "cached_excluded",
+    );
+    expect(result.current.needsUploadCount).toBe(0);
+  });
+
+  it("removing an upload from an earlier page load asks for an upload again", async () => {
+    // The view still says cached, because the upload set that flag; until
+    // the next view says otherwise, the row must not claim a host-cache RPM.
+    const { result } = renderHook(() => useRpmUpload());
+    act(() => {
+      result.current.initFromBackend([
+        {
+          name: "nginx",
+          arch: "x86_64",
+          repoless_annotation: "manual resolution",
+          repoless_cached: true,
+          uploaded: true,
+        },
+      ]);
+    });
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({}) });
+    await act(async () => {
+      await result.current.removeUpload("nginx.x86_64");
+    });
+    expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
+    expect(result.current.needsUploadCount).toBe(1);
+  });
+
+  it("takes a later view's word over an earlier one's uploaded flag", () => {
+    const { result } = renderHook(() => useRpmUpload());
+    const entry = {
+      name: "nginx",
+      arch: "x86_64",
+      repoless_annotation: "manual resolution",
+      repoless_cached: true,
+      uploaded: true,
+    };
+    act(() => {
+      result.current.initFromBackend([entry]);
+    });
+    act(() => {
+      result.current.initFromBackend([
+        { ...entry, repoless_cached: false, uploaded: false },
+      ]);
+    });
+    expect(result.current.getRowState("nginx.x86_64")).toBe("needs_upload");
+  });
+
   it("removeUpload does not clear state on DELETE failure", async () => {
     const { result } = renderHook(() => useRpmUpload());
     act(() => {

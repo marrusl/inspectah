@@ -222,6 +222,12 @@ export interface PackageEntry {
   repoless_annotation?: string;
   /** True if cached RPM was found in /var/cache/dnf/ (from Plan 2 backend). */
   repoless_cached?: boolean;
+  /**
+   * True if the refine session staged an upload for this package. The
+   * server sets `repoless_cached` for an upload too; this is what tells
+   * the two apart.
+   */
+  uploaded?: boolean;
   /** Version of the uploaded RPM when it differs from the installed version. */
   uploaded_version?: string;
 }

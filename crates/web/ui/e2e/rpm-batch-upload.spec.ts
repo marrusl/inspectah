@@ -43,6 +43,15 @@ test.describe("Batch RPM upload", () => {
           json: { error: "failed to read stream" },
         });
       }
+      if (posts === 2) {
+        // As the server does: the matched package's entry now carries the
+        // upload, which the page reads from the next view.
+        const agent = view.packages.find(
+          (pkg: { entry: { name: string } }) => pkg.entry.name === "custom-agent",
+        );
+        agent.entry.uploaded = true;
+        agent.entry.repoless_cached = true;
+      }
       return route.fulfill({
         json:
           posts === 2
