@@ -10,7 +10,7 @@ use inspectah_core::defaults::tables::is_runtime_updater;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::redaction::{RedactionKind, RedactionState};
-use inspectah_core::types::repo::{LookupFailure, RepoAttribution};
+use inspectah_core::types::repo::{LookupFailure, RepoAttribution, RepoParses};
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::scheduled::TimerTrigger;
 use inspectah_core::types::units::{
@@ -31,7 +31,8 @@ use super::configtree::{
 };
 use super::mount_rename::{KeptWhy, MountDecision, MountRename};
 use super::not_carried::{
-    FleetDrops, NOT_CARRIED_REASON, default_carried_unit_owners, not_carried_packages,
+    FleetDrops, NOT_CARRIED_REASON, default_carried_unit_owners_in,
+    not_carried_packages_with_parses,
 };
 use super::repo_enabling::{RepoEnablingExport, repo_enabling_export};
 use super::repoless::{InstallRepos, PackageRoute, route_for};
@@ -303,7 +304,7 @@ pub(crate) fn pulled_in_by_carried_owners(
     let Some(rpm) = snap.rpm.as_ref() else {
         return pullers;
     };
-    let owners = default_carried_unit_owners(snap, repos.uploads());
+    let owners = default_carried_unit_owners_in(snap, repos);
     for pkg in &rpm.packages_added {
         let id = format!("{}.{}", pkg.name, pkg.arch);
         if owners.contains(&id) && installs_on_its_own_route(rpm, repos, pkg) {
@@ -513,7 +514,7 @@ impl InstallLineSelection {
                 .leaf_packages
                 .as_ref()
                 .map(|leaves| leaves.iter().cloned().collect()),
-            owners: default_carried_unit_owners(snap, repos.uploads()),
+            owners: default_carried_unit_owners_in(snap, repos),
             leaf_pulled_in: pulled_in_by_installed_leaves(rpm, repos),
         }
     }
@@ -3262,8 +3263,16 @@ struct Presence<'a> {
 }
 
 impl<'a> Presence<'a> {
-    fn new(snap: &'a InspectionSnapshot, rpm: &'a RpmSection, uploads: &VerifiedUploads) -> Self {
-        let installs = export_installs(snap, &InstallRepos::of(snap, uploads));
+    /// The tiers for `snap`, every repo file read from `parses`: one
+    /// [`InstallRepos`] serves the installs and an aggregate's drops.
+    fn new(
+        snap: &'a InspectionSnapshot,
+        rpm: &'a RpmSection,
+        uploads: &VerifiedUploads,
+        parses: &RepoParses,
+    ) -> Self {
+        let repos = InstallRepos::with_parses(snap, uploads, parses);
+        let installs = export_installs(snap, &repos);
         // An id is `name.arch`, and an arch holds no `.`.
         let names = |ids: &std::collections::HashSet<String>| {
             ids.iter()
@@ -3276,12 +3285,12 @@ impl<'a> Presence<'a> {
         Self {
             rpm,
             possible,
-            not_carried: not_carried_packages(snap, uploads)
+            not_carried: not_carried_packages_with_parses(snap, uploads, parses)
                 .into_iter()
                 .map(|pkg| format!("{}.{}", pkg.name, pkg.arch))
                 .collect(),
             fleet: snap.aggregate_meta.is_some().then(|| FleetPresence {
-                drops: FleetDrops::of(snap, uploads),
+                drops: FleetDrops::of(snap, &repos),
             }),
         }
     }
@@ -3364,11 +3373,23 @@ pub fn unit_row_advisories(
 ///
 /// `uploads` are the uploads this export proved, which decide whether a
 /// package installs from one ([`InstallRepos::of`]); the scan and a fleet
-/// pass an empty map.
+/// pass an empty map. Repo files are parsed afresh; a caller that plans
+/// over repo files it has already read shares its memo through
+/// [`plan_units_with_parses`].
 pub fn plan_units(
     snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
     uploads: &VerifiedUploads,
+) -> UnitPlan {
+    plan_units_with_parses(snap, staged, uploads, &RepoParses::new())
+}
+
+/// [`plan_units`], reading repo files from `parses`.
+pub fn plan_units_with_parses(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+    uploads: &VerifiedUploads,
+    parses: &RepoParses,
 ) -> UnitPlan {
     let mut plan = UnitPlan::default();
     plan_generated(snap, staged, &mut plan);
@@ -3378,7 +3399,7 @@ pub fn plan_units(
     let presence = snap
         .rpm
         .as_ref()
-        .map(|rpm| Presence::new(snap, rpm, uploads));
+        .map(|rpm| Presence::new(snap, rpm, uploads, parses));
 
     plan.excluded_updaters = units
         .state_changes

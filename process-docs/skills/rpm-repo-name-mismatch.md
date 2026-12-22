@@ -327,9 +327,18 @@ of the two questions that ask it. Never resolve an id by walking
   content, and the session holds one: `project_history`, the view build,
   the Containerfile preview (`render_containerfile_with_names`) and
   `project_decisions` pass it to `InstallRepos::with_parses` and the
-  `_with_parses` variants, and the renderer threads it to its direct
-  parses (CRB ids, the restore search's `RepoSections`, core's
-  `repo_ownership_with`). Key it by the whole content, never by path:
+  `_with_parses` variants (`plan_units_with_parses`,
+  `not_carried_packages_with_parses`, `named_unit_owners_with_parses`),
+  and the renderer threads it to its direct parses (CRB ids, the restore
+  search's `RepoSections`, core's `repo_ownership_with`) and to the unit
+  plan's sections. A function handed an `InstallRepos` for the same
+  snapshot and uploads reads from it rather than building another:
+  `default_carried_unit_owners_in` for the unit-owner pulls and the
+  install-line selection, and `FleetDrops::of` for an aggregate's
+  presence. The set itself keeps its staged sections, parsed once when it
+  is built, and `InstallRepos::effective` answers from them, so routing
+  to a disabled repo and repo-enabling proofs parse nothing per package.
+  Key it by the whole content, never by path:
   projections hold the same paths with different staged text, so a path
   key would answer one projection with another's parse, while a content
   key cannot be stale, and its lifetime then decides memory only.
@@ -341,10 +350,15 @@ of the two questions that ask it. Never resolve an id by walking
   projection, `project_history` still builds one set with no proved
   upload and passes it to both `demote_lost_routes` and
   `hold_owners_losing_a_repo`. The operation budget is the measured count
-  with no margin, over a fixture with an enabled-unit owner, and covers a
-  session with a verified upload too, so a new unshared build fails it.
-  The unit plan (`plan_units`) and `default_carried_unit_owners` still
-  build with fresh parses.
+  with no margin, over a fixture with an enabled-unit owner, a package
+  routed to its disabled repo and a repo-enabling proof, and covers a
+  session with a verified upload too: one parse per distinct file, so
+  any new unshared parse fails it. Still built with fresh parses, and not
+  reached by that fixture: `export_install_set`, which the ownership and
+  user plans (`OwnershipPlan::from_snapshot`, `ContainerfileUserPlan`)
+  ask once they have an owner to check, the restore search's
+  `toggle_restores` and `serving_loss`, `early_copies`, and the scan
+  defaults in `defaults/host.rs`.
 
 Both are exact-first and case-aware. dnf keys repos by exact spelling,
 so `[ab]` and `[AB]` are two repos, in one file or in two;

@@ -27,8 +27,8 @@ use inspectah_pipeline::render::configtree::{
 };
 use inspectah_pipeline::render::unit_plan::{
     DeclinedLine, DeclinedMarker, DropInRole, GeneratedSource, OmissionReason, UnitPlan,
-    declined_line, default_target_line, etc_unit_path, install_drop_in_role, plan_units,
-    unit_row_advisories,
+    declined_line, default_target_line, etc_unit_path, install_drop_in_role,
+    plan_units_with_parses, unit_row_advisories,
 };
 
 use super::types::{
@@ -55,7 +55,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     // once each over the projected snapshot, as the export computes them.
     let (states, dropins) = classify_services(&snap);
     let staged = staged_writes(&snap);
-    let plan = plan_units(&snap, &staged, uploads);
+    let plan = plan_units_with_parses(&snap, &staged, uploads, &session.repo_parses);
     let withheld = WithheldIndex::new(&staged);
     let unit_states = unit_state_views(&snap, states, &plan);
     let unit_dropins = drop_in_views(&snap, dropins, &withheld);

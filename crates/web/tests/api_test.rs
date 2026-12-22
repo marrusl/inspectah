@@ -7950,21 +7950,21 @@ async fn export_header_repeats_the_unmanaged_notice_past_a_run_of_repo_notices()
 /// disabled repo and another is proved by a repo it enables, with no
 /// upload and with a verified one.
 ///
-/// Measured at 22 in both cases on 2026-12-21, once the projections, the
-/// view and the preview read repo files from the session's one memo
-/// (`RepoParses`) and a staged definition is looked up in the sections
-/// parsed when the set was built: the two files are parsed once between
-/// them, and 20 parses come from the unit plan and the default-carried
-/// unit owners, which still build their sets with fresh parses. Looking
-/// each definition up by parsing the staged files again measured 62.
-/// Before the memo the fixture measured 130 without the disabled-repo and
-/// repo-enabling packages, and 50 without the unit owner either. The budget
-/// is the measured count with no margin, so one more unshared build fails
-/// it. Putting the beta.7 per-candidate parse back into routing (which
+/// Measured at 2 in both cases on 2026-12-21: each of the two files is
+/// parsed once, since every set the projections, the view, the unit plan
+/// and the preview build reads the session's one memo (`RepoParses`), the
+/// default-carried unit owners are read from a set already built, and a
+/// staged definition is looked up in the sections parsed when the set was
+/// built. Building the unit plan's and the unit owners' sets with fresh
+/// parses measured 22, and looking each definition up by parsing the
+/// staged files again 62. Before the memo the fixture measured 130
+/// without the disabled-repo and repo-enabling packages, and 50 without
+/// the unit owner either. The budget is the measured count with no
+/// margin, so one more unshared parse fails it. Putting the beta.7 per-candidate parse back into routing (which
 /// made each operation on a subscribed RHEL 9 host take about 13 s)
 /// measured 3078 parses here, without the unit owner. Counting parses,
 /// not time, keeps the test deterministic.
-const REPO_PARSES_PER_OP_BUDGET: usize = 22;
+const REPO_PARSES_PER_OP_BUDGET: usize = 2;
 
 /// Sections in each large repo file, about a subscribed RHEL 9 host's
 /// `redhat.repo`.
@@ -7976,14 +7976,16 @@ const STAGED_REPO_SECTIONS: usize = 10;
 /// Repo file parses building a refine session may make, on a host with
 /// two 500-section repo files.
 ///
-/// Measured at 30 on 2026-11-23: several passes over the files each parse
-/// every file once, a fixed number whatever the sections. The budget adds
-/// a third for margin, like the per-operation one. Looking each section's
+/// Measured at 10 on 2026-12-21, since building the first view reads repo
+/// files from the session's parse memo: 38 before it, and 30 on
+/// 2026-11-23. Each pass over the files parses every file once, a fixed
+/// number whatever the sections. The budget is the measured count with no
+/// margin, like the per-operation one. Looking each section's
 /// definition up by re-parsing every file, as the session's repo index
 /// did through beta.8 (0.6 s of a release build's 1 s startup on a
 /// subscribed RHEL 9 host), measured 4030 parses here. Counting parses,
 /// not time, keeps the test deterministic.
-const REPO_PARSES_PER_STARTUP_BUDGET: usize = 40;
+const REPO_PARSES_PER_STARTUP_BUDGET: usize = 10;
 
 /// A repo file of `sections` sections named `<prefix>-<i>`, every other
 /// one enabled, for the parse budget tests.

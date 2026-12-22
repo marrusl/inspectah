@@ -550,7 +550,22 @@ pub fn default_carried_unit_owners(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> HashSet<String> {
-    unit_owner_holds(snap, uploads, &RepoParses::new())
+    carried_by_default(unit_owner_holds(snap, uploads, &RepoParses::new()))
+}
+
+/// [`default_carried_unit_owners`] against `repos`, the [`InstallRepos`]
+/// the caller built for `snap` and the uploads it proved, so it parses
+/// nothing.
+pub(crate) fn default_carried_unit_owners_in(
+    snap: &InspectionSnapshot,
+    repos: &InstallRepos,
+) -> HashSet<String> {
+    carried_by_default(unit_owner_holds_in(snap, repos))
+}
+
+/// The owners `holds` carries by default: those with no [`OwnerHold`].
+fn carried_by_default(holds: HashMap<String, Option<OwnerHold>>) -> HashSet<String> {
+    holds
         .into_iter()
         .filter(|(_, hold)| hold.is_none())
         .map(|(id, _)| id)
@@ -877,15 +892,14 @@ impl<'a> FleetDrops<'a> {
     /// `None` for a single host, and for an aggregate that cannot prove a
     /// package absent.
     ///
-    /// `uploads` are the uploads this export proved: an aggregate opened
-    /// in refine takes uploads as a single host does, and a proved one
-    /// installs its package and so its recorded closure. The fleet merge
-    /// itself stages none and passes an empty map.
-    pub(crate) fn of(snap: &'a InspectionSnapshot, uploads: &VerifiedUploads) -> Option<Self> {
+    /// `repos` is `snap`'s [`InstallRepos`], with the uploads this export
+    /// proved: an aggregate opened in refine takes uploads as a single host
+    /// does, and a proved one installs its package and so its recorded
+    /// closure. The fleet merge itself stages none and passes an empty map.
+    pub(crate) fn of(snap: &'a InspectionSnapshot, repos: &InstallRepos) -> Option<Self> {
         snap.aggregate_meta.as_ref()?;
         let rpm = snap.rpm.as_ref()?;
-        let repos = InstallRepos::of(snap, uploads);
-        if !every_installed_package_has_a_closure(rpm, &repos) {
+        if !every_installed_package_has_a_closure(rpm, repos) {
             return None;
         }
         let kept = snap
@@ -894,7 +908,7 @@ impl<'a> FleetDrops<'a> {
             .into_iter()
             .chain(rpm.packages_added.iter().map(|pkg| pkg.name.as_str()))
             .collect();
-        let pulled_in = possibly_pulled_in_by_included(snap, &repos)
+        let pulled_in = possibly_pulled_in_by_included(snap, repos)
             .into_iter()
             .filter_map(|id| id.rsplit_once('.').map(|(name, _)| name.to_string()))
             .collect();

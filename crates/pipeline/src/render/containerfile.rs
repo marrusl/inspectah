@@ -62,7 +62,7 @@ use super::safety::{
 use super::sysusers::{SYSUSERS_DIR, StagedSysusersFile, sysusers_files};
 use super::unit_plan::{
     GeneratedSource, OmissionReason, declined_line, generated_unit_name, is_package_installable,
-    manual_follow_up_line, plan_units, systemctl_lines, unit_state_lines,
+    manual_follow_up_line, plan_units_with_parses, systemctl_lines, unit_state_lines,
 };
 use super::users::{ContainerfileUserPlan, CreationStep};
 use super::verify_base::{VERIFY_BASE_CALL, VERIFY_BASE_COPY};
@@ -372,7 +372,7 @@ fn containerfile_parts(
             "# FIXME: scheduled_tasks data may be incomplete (inspector returned degraded)".into(),
         );
     }
-    lines.extend(scheduled_tasks_section_lines(snap, uploads));
+    lines.extend(scheduled_tasks_section_lines(snap, uploads, parses));
 
     // 5. Config files
     if is_degraded(&snap.completeness, InspectorId::Config) {
@@ -386,7 +386,7 @@ fn containerfile_parts(
     if units_degraded {
         lines.push(UNITS_DEGRADED_FIXME.into());
     }
-    lines.extend(unit_state_section_lines(snap, uploads));
+    lines.extend(unit_state_section_lines(snap, uploads, parses));
 
     // 6. Non-RPM software
     if is_degraded(&snap.completeness, InspectorId::NonRpmSoftware) {
@@ -402,7 +402,7 @@ fn containerfile_parts(
             "# FIXME: containers data may be incomplete (inspector returned degraded)".into(),
         );
     }
-    lines.extend(containers_section_lines(snap, uploads));
+    lines.extend(containers_section_lines(snap, uploads, parses));
 
     // 7b. Compose stacks (reference-only comment block)
     lines.extend(compose_comment_lines(snap));
@@ -2031,12 +2031,13 @@ const UNITS_DEGRADED_FIXME: &str =
 
 /// The unit state section (§ 10.1), its mount advisories (§ 10.6)
 /// included: empty when the plan has no line to write, so a caller can ask
-/// whether the export has one.
+/// whether the export has one. Repo files are read from `parses`.
 pub(crate) fn unit_state_section_lines(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
+    parses: &RepoParses,
 ) -> Vec<String> {
-    let plan = plan_units(snap, &staged_writes(snap), uploads);
+    let plan = plan_units_with_parses(snap, &staged_writes(snap), uploads, parses);
     section("Systemd Unit State", unit_state_lines(&plan))
 }
 
@@ -2117,6 +2118,7 @@ fn timer_file_stem(timer: &inspectah_core::types::scheduled::SystemdTimer) -> St
 fn scheduled_tasks_section_lines(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
+    parses: &RepoParses,
 ) -> Vec<String> {
     let st = match &snap.scheduled_tasks {
         Some(s) => s,
@@ -2145,7 +2147,7 @@ fn scheduled_tasks_section_lines(
 
     let mut body = Vec::new();
     let staged = staged_writes(snap);
-    let plan = plan_units(snap, &staged, uploads);
+    let plan = plan_units_with_parses(snap, &staged, uploads, parses);
 
     // The generated units the plan enables are copied here, before their
     // enable (§ 10.7).
@@ -2576,7 +2578,11 @@ fn crypto_policy_lines(snap: &InspectionSnapshot) -> Vec<String> {
 
 // --- Containers section ---
 
-fn containers_section_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
+fn containers_section_lines(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    parses: &RepoParses,
+) -> Vec<String> {
     let mut lines = Vec::new();
     let containers = match &snap.containers {
         Some(c) => c,
@@ -2630,7 +2636,7 @@ fn containers_section_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads
         // COPY and its enable sit together here, after the unit state
         // section, only when the plan enables it; a declined request is
         // named here.
-        let plan = plan_units(snap, &staged, uploads);
+        let plan = plan_units_with_parses(snap, &staged, uploads, parses);
         if !plan.workloads.is_empty() {
             body.push("# Flatpak applications: installed on first boot via oneshot service".into());
         }
