@@ -48,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Accounts with a DES, bigcrypt or BSDI password hash read as having a password**: such a user's password status read "unknown", so the hash got no secrets-review hint and `--preserve password-hashes` did not keep it, and a system account or group with one read as having no password. They now read as `password_set`, like a `$`-prefixed hash. Re-scan to get it.
 
 ### Removed
-- **Breaking: `rpm.dnf_history_removed` is gone from the snapshot**: the field was always an empty list, since the scan never filled it. Configs a removed package left behind are still listed as Orphaned in Configuration Files. Scripts that read the key must stop. Snapshots that still carry it load as before, so no re-scan is needed.
+- **Breaking: `rpm.dnf_history_removed` is gone from the snapshot**: the field was always an empty list, since the scan never filled it. Configs a removed package left behind are still listed as Orphaned in Configuration Files. Scripts that read the key must stop. Snapshots that still carry it load as before. Re-scan to produce snapshots without the removed field.
 
 ### Security
 - **rpm's copies of INI-style files are redacted in their format**: in rpm's copy of an INI-style config, such as `app.ini.rpmsave`, a password with a space in it kept what followed the space, and one starting with an NSS or PAM word such as `files` was kept whole, proxy passwords included. Such copies are now redacted in the format of the file they copy. Re-scan, and review scan bundles shared earlier.
