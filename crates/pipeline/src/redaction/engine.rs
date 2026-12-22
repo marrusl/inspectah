@@ -7272,7 +7272,7 @@ baseurl = https://cdn.redhat.com
             }],
             ..Default::default()
         });
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = std::collections::BTreeMap::new();
         manifest_files.insert("package.json".to_string(), package_json.to_string());
         snap.non_rpm_software = Some(NonRpmSoftwareSection {
             items: vec![NonRpmItem {
@@ -8520,7 +8520,7 @@ baseurl = https://cdn.redhat.com
         let items = cases
             .iter()
             .map(|(path, filename, content)| {
-                let mut manifest_files = HashMap::new();
+                let mut manifest_files = std::collections::BTreeMap::new();
                 manifest_files.insert(filename.to_string(), content.to_string());
                 NonRpmItem {
                     path: path.to_string(),
@@ -8632,7 +8632,7 @@ baseurl = https://cdn.redhat.com
         ];
 
         for (filename, content) in clean {
-            let mut manifest_files = HashMap::new();
+            let mut manifest_files = std::collections::BTreeMap::new();
             manifest_files.insert(filename.to_string(), content.to_string());
             let mut snap = InspectionSnapshot::new();
             snap.non_rpm_software = Some(NonRpmSoftwareSection {
@@ -8688,7 +8688,7 @@ baseurl = https://cdn.redhat.com
     /// `redact()` is what covers them; a sidecar-time scrub never would.
     #[test]
     fn redact_covers_manifest_only_items_that_get_no_sidecar() {
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = std::collections::BTreeMap::new();
         manifest_files.insert(
             "package.json".to_string(),
             "{\n  \"registry\": \"https://deploy:s3cret@npm.corp.example.com/\"\n}\n".to_string(),
@@ -8726,7 +8726,7 @@ baseurl = https://cdn.redhat.com
     /// silence.
     #[test]
     fn redact_downgrades_when_a_manifest_value_cannot_be_located() {
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = std::collections::BTreeMap::new();
         // A `"registry"` key with no colon after it: routed here by the
         // key match, and not a form the JSON scrubber can split.
         manifest_files.insert(
@@ -8801,7 +8801,7 @@ baseurl = https://cdn.redhat.com
         ];
 
         for (filename, content) in cases {
-            let mut manifest_files = HashMap::new();
+            let mut manifest_files = std::collections::BTreeMap::new();
             manifest_files.insert(filename.to_string(), content.to_string());
             let mut snap = InspectionSnapshot::new();
             snap.non_rpm_software = Some(NonRpmSoftwareSection {
@@ -10332,7 +10332,7 @@ PORT=8080
             ),
         ];
         for &(input, want) in manifest_cases {
-            let mut manifest_files = HashMap::new();
+            let mut manifest_files = std::collections::BTreeMap::new();
             manifest_files.insert("package.json".to_string(), input.to_string());
             let mut snap = InspectionSnapshot::new();
             snap.non_rpm_software = Some(NonRpmSoftwareSection {

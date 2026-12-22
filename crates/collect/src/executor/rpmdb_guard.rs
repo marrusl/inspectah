@@ -21,7 +21,7 @@ use inspectah_core::traits::executor::{
     ExecResult, Executor, FileKind, FileMagic, FileMetadata, FinalLink, HostRead,
 };
 use inspectah_core::types::warnings::{WARNING_CODE_KEY, Warning, WarningSeverity};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -114,7 +114,7 @@ impl<'a> RpmDbGuard<'a> {
                  verification are unknown."
             ),
             severity: Some(WarningSeverity::Warning),
-            extra: HashMap::from([(
+            extra: BTreeMap::from([(
                 WARNING_CODE_KEY.into(),
                 serde_json::Value::String(RPM_DATABASE_MISSING_CODE.into()),
             )]),

@@ -39,7 +39,7 @@ fn test_source_repo_proof_rust_collector_path() {
     });
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),

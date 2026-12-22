@@ -5,7 +5,7 @@
 //! repo, with `--enablerepo`.
 
 use crate::helpers::scanned;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -31,7 +31,7 @@ const INSTALL_LINE: &str = "    openh264 \\";
 /// A baseline that does not contain `openh264`, so the classifier puts the
 /// package in Site and, with no leaf data, includes it.
 fn baseline() -> BaselineData {
-    let mut packages = HashMap::new();
+    let mut packages = BTreeMap::new();
     packages.insert(
         "bash.x86_64".to_string(),
         BaselinePackageEntry {

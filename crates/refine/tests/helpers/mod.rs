@@ -15,7 +15,7 @@ pub fn scanned(mut snap: InspectionSnapshot) -> InspectionSnapshot {
 fn empty_baseline() -> BaselineData {
     BaselineData {
         image_digest: "sha256:test".into(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),

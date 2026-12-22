@@ -162,7 +162,7 @@ impl DnfMetadataWarning {
 /// message, its wire name as its code, and its typed fields beside the
 /// code.
 fn coded_warning<T: Serialize>(inspector: &str, message: &T) -> Warning {
-    let mut extra: std::collections::HashMap<String, serde_json::Value> =
+    let mut extra: std::collections::BTreeMap<String, serde_json::Value> =
         serde_json::to_value(message)
             .and_then(serde_json::from_value)
             .expect("an internally tagged enum serializes to an object");
@@ -750,7 +750,7 @@ pub struct RpmSection {
     pub version_locks: Vec<VersionLockEntry>,
     #[serde(default)]
     pub module_stream_conflicts: Vec<String>,
-    pub baseline_module_streams: Option<std::collections::HashMap<String, String>>,
+    pub baseline_module_streams: Option<std::collections::BTreeMap<String, String>>,
     pub versionlock_command_output: Option<String>,
     #[serde(default)]
     pub multiarch_packages: Vec<String>,

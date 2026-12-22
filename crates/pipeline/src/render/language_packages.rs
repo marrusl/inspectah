@@ -1252,7 +1252,7 @@ mod tests {
     use inspectah_core::types::Disposition;
     use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmSoftwareSection};
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     /// Every method this module renders has an ecosystem; a bare binary
     /// has none even though the collector sets its `lang`.
@@ -1354,7 +1354,7 @@ mod tests {
         has_req: bool,
         packages: Vec<(&str, &str)>,
     ) -> NonRpmItem {
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = BTreeMap::new();
         if has_req {
             manifest_files.insert(
                 "requirements.txt".to_string(),
@@ -1390,7 +1390,7 @@ mod tests {
     }
 
     fn npm_item(path: &str, confidence: &str) -> NonRpmItem {
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = BTreeMap::new();
         manifest_files.insert("package.json".to_string(), "{}".to_string());
         manifest_files.insert(
             "package-lock.json".to_string(),
@@ -1412,7 +1412,7 @@ mod tests {
     }
 
     fn gem_item(path: &str, confidence: &str) -> NonRpmItem {
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = BTreeMap::new();
         manifest_files.insert(
             "Gemfile".to_string(),
             "source 'https://rubygems.org'".to_string(),
@@ -1462,7 +1462,7 @@ mod tests {
   }
 }"#;
 
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = BTreeMap::new();
         manifest_files.insert("package-lock.json".to_string(), lockfile.to_string());
         manifest_files.insert("package.json".to_string(), package_json.to_string());
         let item = NonRpmItem {
@@ -2832,7 +2832,7 @@ mod tests {
 
         let s = VictimSandbox::new();
         let victim = s.victim().to_string_lossy().into_owned();
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = BTreeMap::new();
         for hostile in [
             victim.as_str(),
             "../../../../victim/authorized_keys",

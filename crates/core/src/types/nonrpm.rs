@@ -2,7 +2,7 @@ use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::config::ConfigFileEntry;
 use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LanguagePackage {
@@ -51,8 +51,8 @@ pub struct NonRpmItem {
     pub git_commit: String,
     #[serde(default)]
     pub git_branch: String,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub manifest_files: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub manifest_files: BTreeMap<String, String>,
     #[serde(default)]
     pub rpm_filtered: bool,
     pub files: Option<serde_json::Value>,
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn test_nonrpm_section_roundtrip() {
-        let mut manifest_files = HashMap::new();
+        let mut manifest_files = BTreeMap::new();
         manifest_files.insert("package.json".to_string(), "{}".to_string());
 
         let section = NonRpmSoftwareSection {

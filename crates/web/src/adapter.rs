@@ -2898,7 +2898,7 @@ mod tests {
         let mut snap = InspectionSnapshot::new();
         snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -3164,7 +3164,7 @@ mod tests {
         use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem, NonRpmSoftwareSection};
 
         let mut snap = InspectionSnapshot::new();
-        let mut manifest_files = std::collections::HashMap::new();
+        let mut manifest_files = std::collections::BTreeMap::new();
         manifest_files.insert("requirements.txt".to_string(), "flask==2.0".to_string());
         snap.non_rpm_software = Some(NonRpmSoftwareSection {
             items: vec![NonRpmItem {
@@ -3653,7 +3653,7 @@ mod tests {
         let mut snap = InspectionSnapshot::new();
         snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -3732,7 +3732,7 @@ mod tests {
         let mut snap = InspectionSnapshot::new();
         snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),

@@ -8,7 +8,7 @@
 //!   ([`ScanRefusal`])
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::types::account_name::AccountName;
@@ -95,7 +95,7 @@ pub struct BaselinePackageEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BaselineData {
     pub image_digest: String,
-    pub packages: HashMap<String, BaselinePackageEntry>,
+    pub packages: BTreeMap<String, BaselinePackageEntry>,
     pub extracted_at: String,
     /// The base's `/etc/os-release`, parsed as the host's is.
     pub release: OsRelease,
@@ -795,7 +795,7 @@ mod tests {
         let label = |id: &str, name: &str, version_id: &str| {
             BaselineData {
                 image_digest: String::new(),
-                packages: HashMap::new(),
+                packages: BTreeMap::new(),
                 extracted_at: String::new(),
                 release: OsRelease {
                     id: id.into(),
@@ -841,7 +841,7 @@ mod tests {
 
     #[test]
     fn baseline_data_serde_roundtrip() {
-        let mut packages = HashMap::new();
+        let mut packages = BTreeMap::new();
         packages.insert(
             "glibc".to_string(),
             BaselinePackageEntry {

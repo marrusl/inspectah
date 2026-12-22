@@ -1291,7 +1291,7 @@ mod tests {
             }],
         });
 
-        let mut manifest_files = std::collections::HashMap::new();
+        let mut manifest_files = std::collections::BTreeMap::new();
         manifest_files.insert(
             "package-lock.json".to_string(),
             "{\n  \"resolved\": \"https://u:SENTINEL-MANIFEST@npm.corp.example.com/x.tgz\"\n}\n"
@@ -1562,7 +1562,7 @@ mod tests {
     fn no_export_artifact_carries_a_manifest_credential() {
         const FIXTURE_CREDENTIAL: &str = "s3cret";
 
-        let mut manifest_files = std::collections::HashMap::new();
+        let mut manifest_files = std::collections::BTreeMap::new();
         manifest_files.insert(
             "package-lock.json".to_string(),
             format!(

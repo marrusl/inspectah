@@ -33,7 +33,7 @@ fn test_snapshot() -> InspectionSnapshot {
     // Provide baseline data so normalize_package_defaults classifies both
     // packages as Baseline (include=true) rather than Investigate
     // (include=false), keeping exclude ops effective.
-    let mut packages = std::collections::HashMap::new();
+    let mut packages = std::collections::BTreeMap::new();
     packages.insert(
         "httpd".into(),
         BaselinePackageEntry {

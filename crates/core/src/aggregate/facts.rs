@@ -46,7 +46,7 @@ use crate::types::selinux::FcontextRule;
 #[derive(Debug, Clone)]
 pub struct MergedRows {
     pub schema_version: u32,
-    pub meta: HashMap<String, serde_json::Value>,
+    pub meta: BTreeMap<String, serde_json::Value>,
     pub os_release: Option<OsRelease>,
     pub system_type: SystemType,
     pub rpm: Option<RpmSection>,
@@ -77,7 +77,7 @@ pub struct MergedRows {
     pub preserved_subscription: bool,
     pub redaction_skipped: bool,
     pub aggregate_meta: Option<crate::types::aggregate::AggregateSnapshotMeta>,
-    pub rpm_repo_conflicts: HashMap<String, Vec<RepoSourceEntry>>,
+    pub rpm_repo_conflicts: BTreeMap<String, Vec<RepoSourceEntry>>,
 }
 
 impl MergedRows {

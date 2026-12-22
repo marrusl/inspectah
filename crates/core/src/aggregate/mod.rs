@@ -294,7 +294,7 @@ pub fn merge_snapshots_with(
 
     // meta: each host's keys live in its own record
     // (`aggregate_meta.hosts`); the fleet's map holds only its stamp.
-    merged.meta = std::collections::HashMap::from([(
+    merged.meta = std::collections::BTreeMap::from([(
         "aggregate_source".into(),
         serde_json::Value::String("aggregate".into()),
     )]);
@@ -768,7 +768,7 @@ mod tests {
         };
         snap.baseline = crate::baseline::BaselineData {
             image_digest: "sha256:abc".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: extracted_at.into(),
             release: Default::default(),
             accounts: Default::default(),

@@ -2265,7 +2265,7 @@ mod tests {
                         pinned: false,
                     },
                 ],
-                manifest_files: std::collections::HashMap::new(),
+                manifest_files: std::collections::BTreeMap::new(),
                 has_c_extensions: false,
                 system_site_packages: false,
                 ..Default::default()
@@ -2332,7 +2332,7 @@ mod tests {
                         pinned: false,
                     },
                 ],
-                manifest_files: std::collections::HashMap::new(),
+                manifest_files: std::collections::BTreeMap::new(),
                 has_c_extensions: false,
                 system_site_packages: false,
                 ..Default::default()
@@ -2389,7 +2389,7 @@ mod tests {
                     version: "4.2".into(),
                     pinned: false,
                 }],
-                manifest_files: std::collections::HashMap::new(),
+                manifest_files: std::collections::BTreeMap::new(),
                 has_c_extensions: false,
                 system_site_packages: false,
                 ..Default::default()

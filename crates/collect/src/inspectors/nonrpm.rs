@@ -955,7 +955,7 @@ fn scan_python_venvs(
                 venv_parent.join("requirements.txt"),
                 Path::new(&venv.path).join("requirements.txt"),
             ];
-            let mut manifest_files = std::collections::HashMap::new();
+            let mut manifest_files = std::collections::BTreeMap::new();
             for candidate in &candidates {
                 if let Ok(content) = exec.read_file(candidate) {
                     manifest_files.insert("requirements.txt".to_string(), content);
@@ -1418,7 +1418,7 @@ fn scan_npm_packages(
 
                 lockfile_paths.insert(rel_path.clone());
 
-                let mut manifest_files = HashMap::new();
+                let mut manifest_files = BTreeMap::new();
                 let mut packages = Vec::new();
 
                 // Collect lockfile content and parse packages.
@@ -1496,7 +1496,7 @@ fn scan_npm_packages(
                     return;
                 }
 
-                let mut manifest_files = HashMap::new();
+                let mut manifest_files = BTreeMap::new();
                 let mut packages = Vec::new();
 
                 if let Ok(content) = exec.read_file(Path::new(manifest_path)) {
@@ -1851,7 +1851,7 @@ fn scan_gem_packages(
                     return;
                 }
 
-                let mut manifest_files = HashMap::new();
+                let mut manifest_files = BTreeMap::new();
                 let mut packages = Vec::new();
 
                 // Collect lockfile content and parse packages.

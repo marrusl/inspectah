@@ -1759,7 +1759,7 @@ fn repo_enabling_snapshot() -> InspectionSnapshot {
     // the section has a member to drop.
     snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: "2026-11-08T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),

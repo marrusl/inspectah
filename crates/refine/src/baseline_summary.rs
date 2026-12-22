@@ -78,7 +78,7 @@ mod tests {
     use inspectah_core::snapshot::InspectionSnapshot;
     use inspectah_core::types::Disposition;
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     use crate::classify::classify_packages;
 
@@ -88,7 +88,7 @@ mod tests {
             image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.6".into(),
             strategy: ResolutionStrategy::OsRelease,
         };
-        let mut pkgs = HashMap::new();
+        let mut pkgs = BTreeMap::new();
         pkgs.insert(
             "bash".to_string(),
             BaselinePackageEntry {

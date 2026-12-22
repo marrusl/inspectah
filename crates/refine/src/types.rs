@@ -707,7 +707,7 @@ pub struct AggregateContext {
     /// Repo-source conflicts from the aggregate merge. Maps `name.arch` identity
     /// keys to the distinct repos with host counts. Only populated when the
     /// same package was installed from different repos across hosts.
-    pub repo_conflicts: HashMap<String, Vec<RepoSourceEntry>>,
+    pub repo_conflicts: BTreeMap<String, Vec<RepoSourceEntry>>,
 }
 
 /// Operating mode of the refine session, determined at construction time

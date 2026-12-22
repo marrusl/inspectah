@@ -554,8 +554,8 @@ mod package_classification {
 
     #[test]
     fn snap_baseline_field_drives_verified_mode() {
-        use std::collections::HashMap;
-        let mut pkgs = HashMap::new();
+        use std::collections::BTreeMap;
+        let mut pkgs = BTreeMap::new();
         pkgs.insert(
             "glibc.x86_64".to_string(),
             BaselinePackageEntry {
@@ -1052,7 +1052,7 @@ mod package_classification {
             }),
             baseline: BaselineData {
                 image_digest: "sha256:test".into(),
-                packages: std::collections::HashMap::new(),
+                packages: std::collections::BTreeMap::new(),
                 extracted_at: "2026-01-01T00:00:00Z".into(),
                 release: Default::default(),
                 accounts: Default::default(),

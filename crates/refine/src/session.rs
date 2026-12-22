@@ -6632,7 +6632,7 @@ mod tests {
         // after normalization, making SetInclude(false) a real change.
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -6689,7 +6689,7 @@ mod tests {
         // Leaf filtering only applies to Site, not Investigate.
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -6762,7 +6762,7 @@ mod tests {
         let mut snap = test_snapshot();
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -6810,7 +6810,7 @@ mod tests {
         let mut snap = test_snapshot();
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -6932,7 +6932,7 @@ mod tests {
         let mut snap = test_snapshot();
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -7040,7 +7040,7 @@ mod tests {
         let mut snap = test_snapshot_with_user();
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -8363,7 +8363,7 @@ mod tests {
         // Baseline so packages land in Site bucket (leaf filtering applies)
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -8575,7 +8575,7 @@ mod tests {
         // Baseline needed so packages get Site bucket and include=true survives normalization.
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -8707,7 +8707,7 @@ mod tests {
         };
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -8761,7 +8761,7 @@ mod tests {
         };
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -9018,7 +9018,7 @@ mod tests {
         };
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -9314,7 +9314,7 @@ mod tests {
         };
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -9426,7 +9426,7 @@ mod tests {
             };
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -9503,7 +9503,7 @@ mod tests {
             };
             s.baseline = inspectah_core::baseline::BaselineData {
                 image_digest: "sha256:test".into(),
-                packages: std::collections::HashMap::new(),
+                packages: std::collections::BTreeMap::new(),
                 extracted_at: "2026-01-01T00:00:00Z".into(),
                 release: Default::default(),
                 accounts: Default::default(),
@@ -12493,7 +12493,7 @@ mod operator_writes_with_reasons {
         let mut snap = InspectionSnapshot::new();
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: "2026-11-30T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -12651,7 +12651,7 @@ mod repo_restore_tests {
             schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
             baseline: inspectah_core::baseline::BaselineData {
                 image_digest: "sha256:test".into(),
-                packages: std::collections::HashMap::new(),
+                packages: std::collections::BTreeMap::new(),
                 extracted_at: "2026-01-01T00:00:00Z".into(),
                 release: Default::default(),
                 accounts: Default::default(),

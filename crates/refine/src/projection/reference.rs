@@ -1061,7 +1061,7 @@ mod tests {
     use inspectah_core::types::selinux::{
         FcontextFileType, SelinuxContext, SelinuxPortLabel, SelinuxSection,
     };
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     #[test]
     fn test_empty_snapshot_returns_data_unavailable() {
@@ -1086,7 +1086,7 @@ mod tests {
             }),
             baseline: BaselineData {
                 image_digest: "sha256:test".to_string(),
-                packages: HashMap::new(),
+                packages: BTreeMap::new(),
                 extracted_at: "2024-01-01T00:00:00Z".to_string(),
                 release: Default::default(),
                 accounts: Default::default(),
@@ -1142,7 +1142,7 @@ mod tests {
             }),
             baseline: BaselineData {
                 image_digest: "sha256:test".to_string(),
-                packages: HashMap::new(),
+                packages: BTreeMap::new(),
                 extracted_at: "2024-01-01T00:00:00Z".to_string(),
                 release: Default::default(),
                 accounts: Default::default(),

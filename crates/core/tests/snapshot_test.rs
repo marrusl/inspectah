@@ -1732,3 +1732,97 @@ fn a_valid_snapshot_round_trips_unchanged() {
     let reloaded = InspectionSnapshot::load(&once.to_string()).expect("the output loads");
     assert_eq!(serde_json::to_value(&reloaded).unwrap(), once);
 }
+
+/// Every map in a snapshot serializes its keys in sorted order, so the
+/// same scan writes the same bytes in every process. A hash-ordered map
+/// writes them in a per-instance random order; with eight keys, a sorted
+/// order by chance is one in 40,320 per map. Each map's keys carry their
+/// own prefix, so one serialization of the whole snapshot shows each
+/// map's order.
+#[test]
+fn snapshot_maps_serialize_in_sorted_key_order() {
+    use inspectah_core::baseline::BaselinePackageEntry;
+    use inspectah_core::test_support::{test_base, test_target};
+    use inspectah_core::types::aggregate::RepoSourceEntry;
+    use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
+    use inspectah_core::types::warnings::Warning;
+
+    // Written in reverse, so insertion order is not sorted order either.
+    const SUFFIXES: [&str; 8] = ["h", "g", "f", "e", "d", "c", "b", "a"];
+    let keys = |prefix: &str| -> Vec<String> {
+        SUFFIXES.iter().map(|s| format!("{prefix}_{s}")).collect()
+    };
+
+    let mut snap = InspectionSnapshot::compared_with(test_target(), test_base());
+    snap.meta = keys("meta")
+        .into_iter()
+        .map(|k| (k, serde_json::json!(1)))
+        .collect();
+    snap.warnings = vec![Warning {
+        inspector: "test".into(),
+        message: "test".into(),
+        severity: None,
+        extra: keys("extra")
+            .into_iter()
+            .map(|k| (k, serde_json::json!(1)))
+            .collect(),
+    }];
+    snap.rpm = Some(RpmSection {
+        baseline_module_streams: Some(
+            keys("stream")
+                .into_iter()
+                .map(|k| (k, "1".to_string()))
+                .collect(),
+        ),
+        ..Default::default()
+    });
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![NonRpmItem {
+            manifest_files: keys("manifest")
+                .into_iter()
+                .map(|k| (k, String::new()))
+                .collect(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap.rpm_repo_conflicts = keys("conflict")
+        .into_iter()
+        .map(|k| {
+            let entry = RepoSourceEntry {
+                repo: "repo".into(),
+                host_count: 1,
+            };
+            (k, vec![entry])
+        })
+        .collect();
+    snap.baseline.packages = keys("package")
+        .into_iter()
+        .map(|k| {
+            let entry = BaselinePackageEntry {
+                name: k.clone(),
+                epoch: None,
+                version: "1".into(),
+                release: "1".into(),
+                arch: "x86_64".into(),
+            };
+            (k, entry)
+        })
+        .collect();
+
+    // A string, not a `serde_json::Value`, whose own map sorts its keys
+    // whatever the field's type.
+    let text = serde_json::to_string(&snap).unwrap();
+    for prefix in ["meta", "extra", "stream", "manifest", "conflict", "package"] {
+        let mut sorted = keys(prefix);
+        sorted.reverse();
+        let positions: Vec<usize> = sorted
+            .iter()
+            .map(|k| {
+                text.find(&format!("\"{k}\":"))
+                    .unwrap_or_else(|| panic!("no key {k} in the snapshot"))
+            })
+            .collect();
+        assert!(positions.is_sorted(), "{prefix} keys are not sorted");
+    }
+}

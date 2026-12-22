@@ -11,7 +11,7 @@ use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_core::util::{METHOD_NPM_LOCKFILE, METHOD_PYTHON_VENV, env_hash};
 use inspectah_pipeline::render::language_packages::language_package_lines;
 use inspectah_refine::session::RefineSession;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Extract all COPY source paths from rendered Containerfile lines.
 /// Returns paths like "language-packages/pip/<hash>/requirements.txt".
@@ -93,7 +93,7 @@ fn containerfile_copy_paths_match_export_layout() {
 
     // Build pip venv item with requirements.txt
     let pip_path = "/opt/myapp/venv";
-    let mut pip_manifests = HashMap::new();
+    let mut pip_manifests = BTreeMap::new();
     pip_manifests.insert("requirements.txt".to_string(), "flask==2.3.3\n".to_string());
 
     let pip_item = NonRpmItem {
@@ -113,7 +113,7 @@ fn containerfile_copy_paths_match_export_layout() {
 
     // Build npm project item with package.json and package-lock.json
     let npm_path = "/opt/webapp";
-    let mut npm_manifests = HashMap::new();
+    let mut npm_manifests = BTreeMap::new();
     npm_manifests.insert(
         "package.json".to_string(),
         r#"{"name":"webapp","version":"1.0.0"}"#.to_string(),

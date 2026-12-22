@@ -75,7 +75,7 @@ pub fn test_base() -> BaselineData {
 /// each an `x86_64` build at version `1-1`.
 pub fn base_packages<'a>(
     names: impl IntoIterator<Item = &'a str>,
-) -> std::collections::HashMap<String, BaselinePackageEntry> {
+) -> std::collections::BTreeMap<String, BaselinePackageEntry> {
     names
         .into_iter()
         .map(|name| {

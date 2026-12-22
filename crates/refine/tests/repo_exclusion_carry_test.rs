@@ -10,7 +10,7 @@
 //! Containerfile, the audit report) reads that one decision from the
 //! projected snapshot.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
@@ -103,7 +103,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-corp-testing
 /// A baseline without any of the fixture's packages, so refine's
 /// classifier keeps them included.
 fn baseline() -> BaselineData {
-    let mut packages = HashMap::new();
+    let mut packages = BTreeMap::new();
     packages.insert(
         "bash.x86_64".to_string(),
         BaselinePackageEntry {

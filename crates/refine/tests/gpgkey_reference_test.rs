@@ -11,7 +11,7 @@
 //! The key entries are built from JSON, the snapshot contract, so the
 //! fixture is exactly what the collector writes.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -79,7 +79,7 @@ fn collected_key() -> RepoFile {
 /// A baseline without the EPEL packages, so refine's classifier keeps
 /// them included.
 fn baseline() -> BaselineData {
-    let mut packages = HashMap::new();
+    let mut packages = BTreeMap::new();
     packages.insert(
         "bash.x86_64".to_string(),
         BaselinePackageEntry {

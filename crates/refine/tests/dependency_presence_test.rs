@@ -6,7 +6,7 @@
 //! and when the operator excludes it outright. Only when nothing included
 //! pulls it in is the unit omitted.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -42,7 +42,7 @@ fn package(name: &str) -> PackageEntry {
 /// so the classifier puts both in Site and the scan's defaults exclude the
 /// non-leaf one (`installed_with`).
 fn snapshot() -> InspectionSnapshot {
-    let mut packages = HashMap::new();
+    let mut packages = BTreeMap::new();
     packages.insert(
         "bash.x86_64".to_string(),
         BaselinePackageEntry {

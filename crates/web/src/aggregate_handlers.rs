@@ -2828,7 +2828,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 5,
             zones_active: false, // flat list mode for simpler assertion
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let mut sections = Vec::new();
@@ -2903,7 +2903,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let sections = build_aggregate_sections(&session, &snap, &ctx);
@@ -2995,7 +2995,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3050,7 +3050,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3113,7 +3113,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3176,7 +3176,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3230,7 +3230,7 @@ mod tests {
             zones: HashMap::new(),
             zones_active: true,
             total_hosts: 3,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3287,7 +3287,7 @@ mod tests {
             zones: HashMap::new(),
             zones_active: true,
             total_hosts: 2,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3346,7 +3346,7 @@ mod tests {
             zones: HashMap::new(),
             zones_active: true,
             total_hosts: 3,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3370,7 +3370,7 @@ mod tests {
         use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmItem, NonRpmSoftwareSection};
         use inspectah_refine::session::RefineSession;
 
-        let mut manifest_files = std::collections::HashMap::new();
+        let mut manifest_files = std::collections::BTreeMap::new();
         manifest_files.insert("requirements.txt".to_string(), String::new());
 
         let snap = InspectionSnapshot {
@@ -3421,7 +3421,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3523,7 +3523,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: true,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3600,7 +3600,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 2,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3721,7 +3721,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3822,7 +3822,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -3915,7 +3915,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -4050,7 +4050,7 @@ mod tests {
                 zones: HashMap::new(),
                 total_hosts: hostnames.len(),
                 zones_active: false,
-                repo_conflicts: HashMap::new(),
+                repo_conflicts: BTreeMap::new(),
             };
 
             let session = RefineSession::new(snap.clone());
@@ -4159,7 +4159,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());
@@ -4202,7 +4202,7 @@ mod tests {
                         version: "53.0.0".to_string(),
                         pinned: false,
                     }],
-                    manifest_files: std::collections::HashMap::new(),
+                    manifest_files: std::collections::BTreeMap::new(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -4229,7 +4229,7 @@ mod tests {
             zones: HashMap::new(),
             total_hosts: 3,
             zones_active: false,
-            repo_conflicts: HashMap::new(),
+            repo_conflicts: BTreeMap::new(),
         };
 
         let session = RefineSession::new(snap.clone());

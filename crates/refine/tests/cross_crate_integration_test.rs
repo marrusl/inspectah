@@ -5,7 +5,7 @@
 //! boundaries.
 use inspectah_core::types::Disposition;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use inspectah_core::baseline::{
     BaselineData, BaselinePackageEntry, ResolutionStrategy, TargetImageIdentity,
@@ -29,7 +29,7 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
         strategy: ResolutionStrategy::OsRelease,
     };
 
-    let mut packages = HashMap::new();
+    let mut packages = BTreeMap::new();
     packages.insert(
         "bash".to_string(),
         BaselinePackageEntry {

@@ -5,7 +5,7 @@ use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSectio
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_refine::session::RefineSession;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 // ── § 12.2 single-host parity over the named manifest ────────────────
@@ -2438,7 +2438,7 @@ fn containerfile_unmanaged_copy_paths_match_export_layout() {
     });
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
-        packages: HashMap::new(),
+        packages: BTreeMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -2549,7 +2549,7 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
     });
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
-        packages: HashMap::new(),
+        packages: BTreeMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -2671,7 +2671,7 @@ fn excluded_items_have_no_copy_and_only_the_cached_rpm_is_carried() {
     });
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
-        packages: HashMap::new(),
+        packages: BTreeMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -3128,7 +3128,7 @@ mod ownership {
         }
         snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
-            packages: HashMap::new(),
+            packages: BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),
@@ -3270,7 +3270,7 @@ mod ownership {
         // The delivery switch takes Image only with a baseline.
         snap.baseline = BaselineData {
             image_digest: "sha256:test".into(),
-            packages: HashMap::new(),
+            packages: BTreeMap::new(),
             extracted_at: "2026-01-01T00:00:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),

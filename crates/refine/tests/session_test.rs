@@ -62,7 +62,7 @@ fn test_snapshot() -> InspectionSnapshot {
 fn empty_baseline() -> BaselineData {
     BaselineData {
         image_digest: "sha256:test".into(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -834,7 +834,7 @@ fn test_aggregate_snapshot_skips_leaf_only_filter() {
 fn test_session_opens_with_the_scan_defaults() {
     let mut snap = InspectionSnapshot::new();
     // Put glibc.x86_64 in the baseline so it classifies as Tier 1 (Baseline).
-    let mut baseline_pkgs = std::collections::HashMap::new();
+    let mut baseline_pkgs = std::collections::BTreeMap::new();
     baseline_pkgs.insert(
         "glibc.x86_64".into(),
         inspectah_core::baseline::BaselinePackageEntry {

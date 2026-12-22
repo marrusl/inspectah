@@ -150,7 +150,7 @@ mod tests {
     use super::*;
     use inspectah_core::baseline::{BaselinePackageEntry, TargetImageIdentity};
     use inspectah_core::types::rpm::RpmSection;
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     #[test]
     fn strategy_label_all_variants() {
@@ -267,7 +267,7 @@ mod tests {
     }
 
     fn test_baseline() -> BaselineData {
-        let mut packages = HashMap::new();
+        let mut packages = BTreeMap::new();
         for i in 0..447 {
             packages.insert(
                 format!("pkg-{i}"),

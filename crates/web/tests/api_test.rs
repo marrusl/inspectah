@@ -360,7 +360,7 @@ fn container_group_state() -> Arc<AppState> {
     let mut snap = InspectionSnapshot::new();
     snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -2774,7 +2774,7 @@ fn vendor_repo_state() -> Arc<AppState> {
     let mut snap = InspectionSnapshot::new();
     snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -2996,7 +2996,7 @@ async fn set_include_repo_on_incomplete_provenance_with_effective_member_returns
     let mut snap = InspectionSnapshot::new();
     snap.baseline = inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -3478,7 +3478,7 @@ fn service_subsection_state() -> Arc<AppState> {
         inspector: "units".into(),
         message: "unit linked.service has state 'linked'".into(),
         severity: Some(WarningSeverity::Warning),
-        extra: std::collections::HashMap::from([
+        extra: std::collections::BTreeMap::from([
             ("unit".into(), serde_json::json!("linked.service")),
             ("raw_state".into(), serde_json::json!("linked")),
         ]),
@@ -8248,7 +8248,7 @@ async fn an_op_after_a_settlement_change_parses_repo_files_no_more_than_one_with
 fn empty_baseline() -> inspectah_core::baseline::BaselineData {
     inspectah_core::baseline::BaselineData {
         image_digest: "sha256:test".into(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),

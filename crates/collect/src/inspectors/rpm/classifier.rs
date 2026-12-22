@@ -175,10 +175,10 @@ mod tests {
     #[test]
     fn test_classify_with_baseline_data_converted_packages() {
         use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
-        use std::collections::HashMap as StdHashMap;
+        use std::collections::BTreeMap as StdBTreeMap;
 
         // Simulate what build_baseline() does: convert BaselinePackageEntry -> PackageEntry
-        let mut baseline_packages = StdHashMap::new();
+        let mut baseline_packages = StdBTreeMap::new();
         baseline_packages.insert(
             "bash".to_string(),
             BaselinePackageEntry {

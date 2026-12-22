@@ -17,7 +17,7 @@ use inspectah_core::util::{
 };
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinementOp, ViewDirective};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Put a snapshot through the real redaction pass, the way `inspectah
 /// scan` does before a tarball is ever written.
@@ -77,7 +77,7 @@ fn test_snapshot() -> InspectionSnapshot {
     // include=false on all packages.
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
-        packages: HashMap::new(),
+        packages: BTreeMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -441,7 +441,7 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
     // and stays included after normalization.
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
-        packages: HashMap::new(),
+        packages: BTreeMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -752,7 +752,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
     });
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
-        packages: HashMap::new(),
+        packages: BTreeMap::new(),
         extracted_at: "2026-01-01T00:00:00Z".into(),
         release: Default::default(),
         accounts: Default::default(),
@@ -825,7 +825,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
 #[test]
 fn export_includes_language_packages_root() {
     let mut snap = test_snapshot();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert(
         "package.json".to_string(),
         r#"{"name":"myapp"}"#.to_string(),
@@ -875,7 +875,7 @@ fn export_includes_language_packages_root() {
 #[test]
 fn export_excludes_language_packages_when_none_included() {
     let mut snap = test_snapshot();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert("requirements.txt".to_string(), "flask==3.0".to_string());
     snap.non_rpm_software = Some(NonRpmSoftwareSection {
         items: vec![NonRpmItem {
@@ -910,7 +910,7 @@ fn export_excludes_language_packages_when_none_included() {
 #[test]
 fn export_redacts_manifest_files_when_snapshot_redacted() {
     let mut snap = test_snapshot();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert(
         "requirements.txt".to_string(),
         "--index-url https://token:s3cret@private.pypi.org/simple/\nflask==2.3.3\n".to_string(),
@@ -967,7 +967,7 @@ fn export_redacts_manifest_files_when_snapshot_redacted() {
 #[test]
 fn export_redacts_manifest_files_in_snapshot_json() {
     let mut snap = test_snapshot();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert(
         "requirements.txt".to_string(),
         "--index-url https://token:s3cret@private.pypi.org/simple/\nflask==2.3.3\n".to_string(),
@@ -1027,7 +1027,7 @@ fn export_preserves_manifest_files_when_unredacted() {
 
     let raw_content =
         "--index-url https://token:s3cret@private.pypi.org/simple/\nflask==2.3.3\n".to_string();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert("requirements.txt".to_string(), raw_content.clone());
     snap.non_rpm_software = Some(NonRpmSoftwareSection {
         items: vec![NonRpmItem {
@@ -1074,7 +1074,7 @@ fn export_redacts_package_json_registry_auth() {
   }
 }"#
     .to_string();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert("package.json".to_string(), raw);
     // A high-confidence item holds both manifests; one alone renders
     // below high and stages nothing.
@@ -1124,7 +1124,7 @@ fn export_redacts_gemfile_source_auth() {
     let mut snap = test_snapshot();
     let raw =
         "source \"https://user:p4ss@gems.example.com\"\n\ngem 'rails', '~> 7.0'\n".to_string();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert("Gemfile".to_string(), raw);
     snap.non_rpm_software = Some(NonRpmSoftwareSection {
         items: vec![NonRpmItem {
@@ -1182,7 +1182,7 @@ fn export_redacts_package_lock_json_resolved_auth() {
   }
 }"#
     .to_string();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert("package-lock.json".to_string(), raw);
     // A high-confidence item holds both manifests; one alone renders
     // below high and stages nothing.
@@ -1249,7 +1249,7 @@ fn export_redacts_package_lock_json_resolved_auth() {
 fn export_redacts_gemfile_lock_auth() {
     let mut snap = test_snapshot();
     let raw = "GEM\n  remote: https://deploy:g3m_tok@gems.corp.example.com/\n  specs:\n    rails (7.0.8)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  rails (~> 7.0)\n".to_string();
-    let mut manifests = HashMap::new();
+    let mut manifests = BTreeMap::new();
     manifests.insert("Gemfile.lock".to_string(), raw);
     snap.non_rpm_software = Some(NonRpmSoftwareSection {
         items: vec![NonRpmItem {

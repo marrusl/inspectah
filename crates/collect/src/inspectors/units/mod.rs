@@ -269,7 +269,7 @@ fn service_warning(unit: &str, raw_state: &str, detail: &str) -> Warning {
         inspector: "units".into(),
         message: format!("unit {unit} has state '{raw_state}' - {detail}"),
         severity: Some(WarningSeverity::Warning),
-        extra: std::collections::HashMap::from([
+        extra: std::collections::BTreeMap::from([
             ("unit".into(), serde_json::json!(unit)),
             ("raw_state".into(), serde_json::json!(raw_state)),
         ]),
@@ -1015,7 +1015,7 @@ fn unparsed_link_warning(path: &str) -> Warning {
              so the link is not reported or carried"
         ),
         severity: Some(WarningSeverity::Warning),
-        extra: std::collections::HashMap::from([("path".into(), serde_json::json!(path))]),
+        extra: std::collections::BTreeMap::from([("path".into(), serde_json::json!(path))]),
     }
 }
 
@@ -1255,7 +1255,7 @@ fn unreported_link_warnings(
                 inspector: "units".into(),
                 message,
                 severity: Some(WarningSeverity::Warning),
-                extra: std::collections::HashMap::from([
+                extra: std::collections::BTreeMap::from([
                     ("cause".into(), serde_json::json!(cause)),
                     ("links".into(), serde_json::json!(fields)),
                 ]),
@@ -1335,7 +1335,7 @@ fn unknown_preset_warning(file: &str, line: usize, units: &[UnitName]) -> Warnin
             names.join(", ")
         ),
         severity: Some(WarningSeverity::Warning),
-        extra: std::collections::HashMap::from([
+        extra: std::collections::BTreeMap::from([
             ("file".into(), serde_json::json!(file)),
             ("line".into(), serde_json::json!(line)),
             ("units".into(), serde_json::json!(names)),
@@ -1645,7 +1645,7 @@ fn etc_unit_file_warning(name: &UnitName, detail: &str) -> Warning {
         inspector: "units".into(),
         message: format!("unit file {ETC_UNIT_DIR}/{} - {detail}", name.as_str()),
         severity: Some(WarningSeverity::Warning),
-        extra: std::collections::HashMap::from([("unit".into(), serde_json::json!(name))]),
+        extra: std::collections::BTreeMap::from([("unit".into(), serde_json::json!(name))]),
     }
 }
 
@@ -2158,7 +2158,7 @@ fn default_target_warning(link: Option<&str>, detail: &str) -> Warning {
         None => DEFAULT_TARGET_LINK.to_owned(),
     };
     let mut extra =
-        std::collections::HashMap::from([("path".into(), serde_json::json!(DEFAULT_TARGET_LINK))]);
+        std::collections::BTreeMap::from([("path".into(), serde_json::json!(DEFAULT_TARGET_LINK))]);
     if let Some(link) = link {
         extra.insert("target".into(), serde_json::json!(link));
     }

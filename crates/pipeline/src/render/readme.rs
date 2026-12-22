@@ -412,7 +412,7 @@ mod tests {
     use inspectah_core::baseline::{BaselineData, ResolutionStrategy, TargetImageIdentity};
     use inspectah_core::types::completeness::InspectorId;
     use inspectah_core::types::rpm::{RpmSection, VersionChange, VersionChangeDirection};
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     fn test_target_image() -> TargetImageIdentity {
         TargetImageIdentity {
@@ -424,7 +424,7 @@ mod tests {
     fn test_baseline() -> BaselineData {
         BaselineData {
             image_digest: "sha256:abc123def456".into(),
-            packages: HashMap::new(),
+            packages: BTreeMap::new(),
             extracted_at: "2026-05-18T14:32:00Z".into(),
             release: Default::default(),
             accounts: Default::default(),

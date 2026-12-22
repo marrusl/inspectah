@@ -2,7 +2,7 @@
 //! recorded from (`e2e_fixtures_test`): each scenario's snapshot, built so
 //! the real router serves the rows the specs act on.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use inspectah_core::accounts::account_ref;
 use inspectah_core::baseline::{
@@ -112,7 +112,7 @@ pub fn single_host() -> InspectionSnapshot {
     snap.baseline = BaselineData {
         image_digest: "sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
             .into(),
-        packages: HashMap::from([
+        packages: BTreeMap::from([
             baseline_package("bash", "5.2.26", "3.el9"),
             baseline_package("openssl", "3.0.6", "1.el9"),
         ]),
@@ -324,7 +324,7 @@ pub fn vendor_repo(included: bool) -> InspectionSnapshot {
     snap.os_release = Some(base_release());
     snap.baseline = BaselineData {
         image_digest: "sha256:test".into(),
-        packages: HashMap::new(),
+        packages: BTreeMap::new(),
         extracted_at: "2026-05-17T00:00:00Z".into(),
         release: base_release(),
         accounts: Default::default(),
@@ -720,7 +720,7 @@ pub fn software_hosts() -> Vec<InspectionSnapshot> {
                         confidence: "high".into(),
                         disposition: Disposition::included(),
                         packages: vec![pip("flask", "2.3.3"), pip("requests", "2.31.0")],
-                        manifest_files: HashMap::from([(
+                        manifest_files: BTreeMap::from([(
                             "requirements.txt".into(),
                             "flask==2.3.3\nrequests==2.31.0\n".into(),
                         )]),
@@ -1079,7 +1079,7 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                     confidence: "high".into(),
                     disposition: Disposition::included(),
                     packages: vec![pip("flask", flask), pip("requests", "2.31.0")],
-                    manifest_files: HashMap::from([(
+                    manifest_files: BTreeMap::from([(
                         "requirements.txt".into(),
                         format!("flask=={flask}\nrequests==2.31.0\n"),
                     )]),

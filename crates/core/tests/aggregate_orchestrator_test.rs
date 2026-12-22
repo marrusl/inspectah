@@ -7,7 +7,7 @@ use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -179,7 +179,7 @@ fn test_merge_selects_baseline_from_matching_host() {
     let mut s1 = make_snap_with_target("host-a", "quay.io/rhel:9.4");
     s1.baseline = BaselineData {
         image_digest: "sha256:abc".into(),
-        packages: HashMap::new(),
+        packages: BTreeMap::new(),
         // Newer than the base every other test host is given.
         extracted_at: "2026-12-31T00:00:00Z".into(),
         release: Default::default(),

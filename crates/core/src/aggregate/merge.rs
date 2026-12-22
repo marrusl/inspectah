@@ -1826,7 +1826,7 @@ pub fn merge_rpm_sections(
     hostnames: &[String],
     baseline_host_idx: usize,
     class: &ClassPaths,
-) -> Option<(RpmSection, HashMap<String, Vec<RepoSourceEntry>>)> {
+) -> Option<(RpmSection, BTreeMap<String, Vec<RepoSourceEntry>>)> {
     if sections.iter().all(|s| s.is_none()) {
         return None;
     }
@@ -2157,7 +2157,7 @@ pub fn merge_rpm_sections(
     let repo_conflicts = {
         use crate::types::repo::repo_tier;
 
-        let mut conflicts: HashMap<String, Vec<RepoSourceEntry>> = HashMap::new();
+        let mut conflicts: BTreeMap<String, Vec<RepoSourceEntry>> = BTreeMap::new();
         for pkg in &packages_added {
             let key = format!("{}.{}", pkg.name, pkg.arch);
             let mut repo_counts: HashMap<String, usize> = HashMap::new();

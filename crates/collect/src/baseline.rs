@@ -4,7 +4,7 @@
 //! weak-dependency setting, the SELinux configuration and local policy
 //! store, and the locale settings.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine;
 use inspectah_core::baseline::{
@@ -1012,8 +1012,8 @@ fn capture_image_digest(
 }
 
 /// Parse NEVRA tab-separated output into a package map keyed by `name.arch`.
-fn parse_nevra_output(output: &str) -> HashMap<String, BaselinePackageEntry> {
-    let mut packages = HashMap::new();
+fn parse_nevra_output(output: &str) -> BTreeMap<String, BaselinePackageEntry> {
+    let mut packages = BTreeMap::new();
 
     for line in output.lines() {
         let line = line.trim();

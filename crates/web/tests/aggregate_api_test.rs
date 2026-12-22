@@ -787,7 +787,7 @@ async fn aggregate_quadlet_row_carries_withheld_under_a_base_link() {
         }
         snap.baseline = inspectah_core::baseline::BaselineData {
             image_digest: String::new(),
-            packages: std::collections::HashMap::new(),
+            packages: std::collections::BTreeMap::new(),
             extracted_at: String::new(),
             release: Default::default(),
             accounts: Default::default(),
@@ -961,7 +961,7 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
     // hidden from the view by normalize_package_defaults.
     merged.baseline = inspectah_core::baseline::BaselineData {
         image_digest: String::new(),
-        packages: std::collections::HashMap::new(),
+        packages: std::collections::BTreeMap::new(),
         extracted_at: String::new(),
         release: Default::default(),
         accounts: Default::default(),

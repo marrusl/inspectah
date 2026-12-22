@@ -17,7 +17,7 @@ use crate::types::units::UnitSection;
 use crate::types::users::UserGroupSection;
 use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 pub const SCHEMA_VERSION: u32 = 42;
 
@@ -40,7 +40,7 @@ pub const HOSTNAME_OVERRIDE_SOURCE: &str = "INSPECTAH_HOSTNAME";
 pub struct InspectionSnapshot {
     pub schema_version: u32,
     #[serde(default)]
-    pub meta: HashMap<String, serde_json::Value>,
+    pub meta: BTreeMap<String, serde_json::Value>,
     pub os_release: Option<OsRelease>,
     #[serde(default)]
     pub system_type: SystemType,
@@ -107,8 +107,8 @@ pub struct InspectionSnapshot {
     /// Repo-source conflicts detected during aggregate merge. Maps `name.arch`
     /// identity keys to the distinct repos with host counts. Empty for
     /// single-host snapshots.
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub rpm_repo_conflicts: HashMap<String, Vec<RepoSourceEntry>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rpm_repo_conflicts: BTreeMap<String, Vec<RepoSourceEntry>>,
 }
 
 impl InspectionSnapshot {
@@ -120,7 +120,7 @@ impl InspectionSnapshot {
     ) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
-            meta: HashMap::new(),
+            meta: BTreeMap::new(),
             os_release: None,
             system_type: SystemType::default(),
             rpm: None,
@@ -151,7 +151,7 @@ impl InspectionSnapshot {
             preserved_subscription: false,
             redaction_skipped: false,
             aggregate_meta: None,
-            rpm_repo_conflicts: HashMap::new(),
+            rpm_repo_conflicts: BTreeMap::new(),
         }
     }
 
@@ -610,7 +610,7 @@ mod tests {
             strategy: ResolutionStrategy::OsRelease,
         };
 
-        let mut packages = std::collections::HashMap::new();
+        let mut packages = std::collections::BTreeMap::new();
         packages.insert(
             "systemd".to_string(),
             BaselinePackageEntry {

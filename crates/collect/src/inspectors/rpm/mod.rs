@@ -2104,7 +2104,7 @@ mod tests {
     fn test_build_baseline_converts_baseline_data() {
         use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 
-        let mut packages = std::collections::HashMap::new();
+        let mut packages = std::collections::BTreeMap::new();
         packages.insert(
             "bash".to_string(),
             BaselinePackageEntry {
@@ -2169,7 +2169,7 @@ mod tests {
 
         // Baseline has bash and vim-enhanced at specific versions
         // Keys use name.arch format (matching real baseline extractor output)
-        let mut packages = std::collections::HashMap::new();
+        let mut packages = std::collections::BTreeMap::new();
         packages.insert(
             "bash.x86_64".to_string(),
             BaselinePackageEntry {
@@ -2288,7 +2288,7 @@ mod tests {
 ";
 
         // Baseline: the 5 packages that overlap with host.
-        let mut packages = std::collections::HashMap::new();
+        let mut packages = std::collections::BTreeMap::new();
         for (name, ver, rel) in [
             ("bash", "5.2.26", "3.el9"),
             ("glibc", "2.34", "60.el9"),
@@ -3081,7 +3081,7 @@ mod tests {
             ExecResult { exit_code: 0, stdout: "glibc.x86_64\n".into(), stderr: String::new() },
         );
 
-        let mut baseline_packages = HashMap::new();
+        let mut baseline_packages = BTreeMap::new();
         baseline_packages.insert(
             "kernel.x86_64".into(),
             BaselinePackageEntry {
@@ -3185,7 +3185,7 @@ mod tests {
             },
         );
 
-        let mut baseline_packages = HashMap::new();
+        let mut baseline_packages = BTreeMap::new();
         baseline_packages.insert(
             "glibc.x86_64".into(),
             BaselinePackageEntry {
