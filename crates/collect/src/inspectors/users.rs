@@ -1946,6 +1946,51 @@ nobody:x:65534:
         }
     }
 
+    /// A gshadow field is `password_set` for an ordinary and a system group
+    /// for every crypt format redaction reads as a hash, the unprefixed ones
+    /// included, and the hash never reaches the stored entry or the JSON.
+    /// Lock markers and values that are no format are not set. Every hash
+    /// here is made up.
+    #[test]
+    fn gshadow_password_set_recognises_every_redaction_hash_format() {
+        let cases = [
+            ("$6$c2FsdA$Zq9mkTW1yZ0", true),
+            ("Xy7G.Aadn.We.", true),
+            ("Xy7G.Aadn.We.Qp3rStUvWxk", true),
+            ("_J9..abcdwjMvxhwJUuk", true),
+            ("!!", false),
+            ("!", false),
+            ("*", false),
+            ("", false),
+            ("!Xy7G.Aadn.We.", false),
+            ("administrator", false),
+            ("Xy7G.Aadn.WeB", false),
+        ];
+        for (field, is_set) in cases {
+            let mut section = UserGroupSection::default();
+            let mut groups = HashMap::new();
+            parse_group("staff:x:1005:\naudio:x:63:\n", &mut section, &mut groups);
+            let text = format!("staff:{field}:alice:alice,bob\naudio:{field}:root:root\n");
+
+            parse_gshadow(&text, &mut section, &groups);
+
+            assert_eq!(
+                section.groups[0].get("password_set"),
+                is_set.then_some(&serde_json::Value::Bool(true)),
+                "ordinary group {field:?}"
+            );
+            assert_eq!(
+                section.system_groups[0].password_set, is_set,
+                "system group {field:?}"
+            );
+            assert_eq!(section.gshadow_entries, ["staff:!:alice:alice,bob"]);
+            if is_set {
+                let json = serde_json::to_string(&section).expect("serialize");
+                assert!(!json.contains(field), "hash {field:?} in JSON: {json}");
+            }
+        }
+    }
+
     // -----------------------------------------------------------------------
     // SSH key content preservation tests
     // -----------------------------------------------------------------------
