@@ -5,8 +5,8 @@ use inspectah_core::rpm_filename::{StagedName, nevra_filename};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::group_render::RenderContext;
 use inspectah_core::types::repo::{
-    BuildDnf, RepoAttribution, RepoId, RepoParses, RepoSectionDef, SectionId, effective_definition,
-    effective_sections, section_spelling,
+    BuildDnf, RepoAttribution, RepoId, RepoParses, RepoSectionDef, SectionId, effective_sections,
+    section_spelling,
 };
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
@@ -288,6 +288,10 @@ pub struct InstallRepos {
     /// directory: what dnf reads at install time when the `COPY` renders
     /// (`custom > 0`), and nothing otherwise.
     files: Vec<(String, String)>,
+    /// Each section of `files`, by exact spelling, with the definition dnf
+    /// uses for it ([`effective_sections`]): parsed once when the set is
+    /// built, and what [`Self::effective`] and [`route_lost`] read.
+    staged: BTreeMap<SectionId, RepoSectionDef>,
     /// The paths of the `gpg_keys` entries the GPG Keys section copies.
     keys: BTreeSet<String>,
     /// Every section spelling the snapshot's repo files define, exactly as
@@ -383,6 +387,7 @@ impl InstallRepos {
             files,
             keys,
             spellings,
+            staged: BTreeMap::new(),
             lost: BTreeSet::new(),
             dnf: BuildDnf::for_base(&snap.baseline.release),
             uploads: uploads.clone(),
@@ -390,11 +395,12 @@ impl InstallRepos {
         if let Some(rpm) = snap.rpm.as_ref() {
             // What dnf reads when the package phase installs: the staged
             // files, and only when the Custom Repositories `COPY` renders.
-            let staged = if repos.custom == 0 {
-                SectionDefs::new()
-            } else {
-                section_defs(repos.staged_files(), parses)
-            };
+            if repos.custom > 0 {
+                repos.staged = section_defs(repos.staged_files(), parses)
+                    .into_iter()
+                    .map(|(id, (_, def))| (id, def))
+                    .collect();
+            }
             let mut candidates: BTreeSet<SectionId> =
                 repos.spellings.iter().map(SectionId::new).collect();
             candidates.extend(
@@ -404,7 +410,7 @@ impl InstallRepos {
             );
             let lost = candidates
                 .into_iter()
-                .filter(|section| route_lost(rpm, &repos, &hosts, &staged, section))
+                .filter(|section| route_lost(rpm, &repos, &hosts, section))
                 .collect();
             repos.lost = lost;
         }
@@ -490,13 +496,17 @@ impl InstallRepos {
         self.custom
     }
 
-    /// The definition of `id` dnf uses when the package phase installs
-    /// ([`effective_definition`] over this set).
+    /// The definition of `id` dnf uses when the package phase installs:
+    /// what [`effective_definition`](inspectah_core::types::repo::effective_definition)
+    /// answers over this set's staged files, read from the sections parsed
+    /// when the set was built, so a lookup parses nothing. The section
+    /// spelled exactly as `id`, or else its one case variant
+    /// ([`section_spelling`]); none when two case variants and no exact
+    /// spelling are staged, or when the Custom Repositories `COPY` does not
+    /// render.
     pub fn effective(&self, id: &RepoId) -> Option<RepoSectionDef> {
-        if self.custom == 0 {
-            return None;
-        }
-        effective_definition(self.staged_files(), id)
+        let spelling = section_spelling(self.staged.keys().map(SectionId::as_str), id.as_str())?;
+        self.staged.get(&SectionId::new(spelling)).cloned()
     }
 
     fn staged_files(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -621,8 +631,9 @@ fn section_defs<'a>(
 ///    installed from, and the base image's own `baseos`, where it has
 ///    one, need not serve the same packages.
 /// 3. **The export does not serve it.** The definition of that exact
-///    section among the files the build has when it installs (`staged`,
-///    empty when the Custom Repositories `COPY` does not render) is
+///    section among the files the build has when it installs
+///    (`InstallRepos::staged`, empty when the Custom Repositories `COPY`
+///    does not render) is
 ///    missing, disabled, without a source, or names a key dnf needs that the image lacks
 ///    ([`serves`](super::repo_enabling::serves)). A key a section names
 ///    with signature checking off is not needed
@@ -631,7 +642,6 @@ fn route_lost(
     rpm: &RpmSection,
     repos: &InstallRepos,
     hosts: &HostDefs<'_>,
-    staged: &SectionDefs<'_>,
     section: &SectionId,
 ) -> bool {
     // A definition redaction changed is not the host's, and nothing is
@@ -651,9 +661,10 @@ fn route_lost(
     if !installed_from {
         return false;
     }
-    !staged
+    !repos
+        .staged
         .get(section)
-        .is_some_and(|(_, export)| serves(rpm, repos, export))
+        .is_some_and(|export| serves(rpm, repos, export))
 }
 
 /// Whether the base image has its own copy of the repo file `file` is a
@@ -2409,6 +2420,58 @@ mod tests {
                 "mirror sections both ways, include_custom={include_custom}"
             );
         }
+    }
+
+    #[test]
+    fn effective_lookups_parse_nothing_and_answer_as_a_fresh_parse() {
+        use inspectah_core::types::repo::{effective_definition, parse_count};
+        let d = "/etc/yum.repos.d";
+        // `a.repo` is read first, so its `[dup]` is the one dnf uses.
+        let files = vec![
+            repo_file(
+                &format!("{d}/a.repo"),
+                "[r]\nbaseurl=https://a.example/\nenabled=0\n\
+                 [dup]\nbaseurl=https://a.example/dup\nenabled=0\n\
+                 [Solo]\nbaseurl=https://a.example/solo\nenabled=0\n\
+                 [ab]\nbaseurl=https://a.example/lower\nenabled=0\n",
+                false,
+            ),
+            repo_file(
+                &format!("{d}/b.repo"),
+                "[dup]\nbaseurl=https://b.example/dup\nenabled=1\n\
+                 [AB]\nbaseurl=https://b.example/upper\nenabled=0\n",
+                false,
+            ),
+        ];
+        let snap = snapshot_with(&from_repo("r", exact("r")), files);
+        let repos = InstallRepos::with_parses(&snap, &Default::default(), &RepoParses::new());
+        assert!(
+            repos.staged_files().count() > 0,
+            "the fixture stages repo files"
+        );
+        // Exact spellings, the one case variant of `solo`, a wanted id
+        // whose two case variants are both staged and neither spelled as
+        // asked, and an id no file defines.
+        let ids = ["r", "dup", "solo", "SOLO", "ab", "AB", "Ab", "nope"];
+        let reference: Vec<Option<RepoSectionDef>> = ids
+            .iter()
+            .map(|id| effective_definition(repos.staged_files(), &RepoId::new(*id)))
+            .collect();
+        let found = |id: &str| reference[ids.iter().position(|i| *i == id).expect("an id")].clone();
+        assert_eq!(found("solo").map(|s| s.id), Some(SectionId::new("Solo")));
+        assert_eq!(found("ab").map(|s| s.id), Some(SectionId::new("ab")));
+        assert_eq!(found("Ab"), None, "ambiguous");
+        assert_eq!(found("nope"), None, "missing");
+        assert!(found("dup").is_some_and(|s| !s.enabled), "the first file's");
+        parse_count::reset();
+        for _ in 0..3 {
+            let answers: Vec<Option<RepoSectionDef>> = ids
+                .iter()
+                .map(|id| repos.effective(&RepoId::new(*id)))
+                .collect();
+            assert_eq!(answers, reference);
+        }
+        assert_eq!(parse_count::get(), 0, "a lookup parses nothing");
     }
 
     #[test]

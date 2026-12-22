@@ -7945,16 +7945,20 @@ async fn export_header_repeats_the_unmanaged_notice_past_a_run_of_repo_notices()
 
 /// Repo file parses one refine operation may make, end to end: the
 /// `/api/op` handler applying a package `SetInclude` and building the view
-/// it returns, on a host whose `redhat.repo` holds 500 sections and where
-/// an auto package owns an enabled unit, with no upload and with a
-/// verified one.
+/// it returns, on a host whose `redhat.repo` holds 500 sections, where an
+/// auto package owns an enabled unit, and where one package routes to a
+/// disabled repo and another is proved by a repo it enables, with no
+/// upload and with a verified one.
 ///
 /// Measured at 22 in both cases on 2026-12-21, once the projections, the
 /// view and the preview read repo files from the session's one memo
-/// (`RepoParses`): the two files are parsed once between them, and 20
-/// parses come from the unit plan and the default-carried unit owners,
-/// which still build their sets with fresh parses. Before the memo the
-/// same fixture measured 130, and 50 without the unit owner. The budget
+/// (`RepoParses`) and a staged definition is looked up in the sections
+/// parsed when the set was built: the two files are parsed once between
+/// them, and 20 parses come from the unit plan and the default-carried
+/// unit owners, which still build their sets with fresh parses. Looking
+/// each definition up by parsing the staged files again measured 62.
+/// Before the memo the fixture measured 130 without the disabled-repo and
+/// repo-enabling packages, and 50 without the unit owner either. The budget
 /// is the measured count with no margin, so one more unshared build fails
 /// it. Putting the beta.7 per-candidate parse back into routing (which
 /// made each operation on a subscribed RHEL 9 host take about 13 s)
@@ -8069,6 +8073,16 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
             package("from-custom", "custom-3"),
             package("from-gone", "gone"),
             package(UNIT_OWNER, "rh-3"),
+            // Routed to its disabled repo, and proved by a repo it
+            // enables: both look a definition up among the staged files.
+            PackageEntry {
+                repoless_annotation: "No repo source: repo 'custom-2' not in enabled repos".into(),
+                ..package("from-custom-disabled", "custom-2")
+            },
+            PackageEntry {
+                repo_enabling_from: vec![RepoId::new("custom-1")],
+                ..package("custom-release", "custom-1")
+            },
         ];
         if upload {
             packages_added.push(unknown_provenance_package("custom-tool"));
