@@ -319,16 +319,32 @@ of the two questions that ask it. Never resolve an id by walking
   budgets in `crates/web/tests/api_test.rs`, and
   `control_parses_repo_files_a_fixed_number_of_times`.
 
-- **Build `InstallRepos` once per refine projection.** Each build parses
-  every repo file, and refine projects the snapshot several times per
-  operation. `project_history` builds one set with no proved upload and
-  passes it to both `demote_lost_routes` and `hold_owners_losing_a_repo`;
-  a new projection pass that reads repo routing takes that set as a
-  parameter rather than building its own. Sharing holds only while the
-  passes before it change nothing the set reads (include decisions, repo
-  files, staging): the demotion writes only `repoless_annotation`. The
-  operation budget is the measured count with no margin and covers a
-  session with a verified upload too, so an extra build fails it.
+- **Read refine's repo files from the session's `RepoParses`.** Every
+  `InstallRepos` build parses every repo file, and one refine operation
+  builds dozens of sets: it projects the snapshot several times, and the
+  view, the preview and the decision readers each build their own.
+  `RepoParses` (core, `types/repo.rs`) memoizes `parse_repo_sections` by
+  content, and the session holds one: `project_history`, the view build,
+  the Containerfile preview (`render_containerfile_with_names`) and
+  `project_decisions` pass it to `InstallRepos::with_parses` and the
+  `_with_parses` variants, and the renderer threads it to its direct
+  parses (CRB ids, the restore search's `RepoSections`, core's
+  `repo_ownership_with`). Key it by the whole content, never by path:
+  projections hold the same paths with different staged text, so a path
+  key would answer one projection with another's parse, while a content
+  key cannot be stale, and its lifetime then decides memory only.
+  `recompute_view` starts it empty, so it holds one state's contents.
+  It is a `RefCell` behind `&self` and not `Sync`, which is right only
+  because each operation runs on one thread under the session lock; keep
+  it off the export's `spawn_blocking` path. `InstallRepos::of` and the
+  plain names parse afresh, for the scan, the CLI and tests. Inside one
+  projection, `project_history` still builds one set with no proved
+  upload and passes it to both `demote_lost_routes` and
+  `hold_owners_losing_a_repo`. The operation budget is the measured count
+  with no margin, over a fixture with an enabled-unit owner, and covers a
+  session with a verified upload too, so a new unshared build fails it.
+  The unit plan (`plan_units`) and `default_carried_unit_owners` still
+  build with fresh parses.
 
 Both are exact-first and case-aware. dnf keys repos by exact spelling,
 so `[ab]` and `[AB]` are two repos, in one file or in two;

@@ -717,6 +717,53 @@ pub fn parse_repo_sections(content: &str) -> Vec<RepoSectionDef> {
         .collect()
 }
 
+/// [`parse_repo_sections`] results by repo file content, each distinct
+/// content parsed once however many times it is asked for.
+///
+/// A parse is a pure function of the content, so the memo is keyed by the
+/// content itself and never by a path: the map hashes the key and then
+/// compares it whole on a hit, so two contents that differ in any byte
+/// are two entries, and a hit is always the parse of exactly the text
+/// asked about. That is what makes it safe to share between projections
+/// of one refine operation, which hold the same files with different
+/// dispositions and stage different subsets of them. Its lifetime only
+/// bounds memory: a holder clears it ([`Self::clear`]) once the contents
+/// it saw may no longer recur.
+///
+/// The cache sits behind a [`RefCell`](std::cell::RefCell), so it fills
+/// through a shared reference and is not `Sync`: one operation on one
+/// thread uses it, as refine runs each operation under its session lock.
+#[derive(Debug, Default)]
+pub struct RepoParses {
+    by_content:
+        std::cell::RefCell<std::collections::HashMap<Box<str>, std::sync::Arc<[RepoSectionDef]>>>,
+}
+
+impl RepoParses {
+    /// An empty memo.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The sections of `content`, as [`parse_repo_sections`] returns them,
+    /// parsing it only when this memo has not seen that exact content.
+    pub fn sections(&self, content: &str) -> std::sync::Arc<[RepoSectionDef]> {
+        if let Some(hit) = self.by_content.borrow().get(content) {
+            return std::sync::Arc::clone(hit);
+        }
+        let parsed: std::sync::Arc<[RepoSectionDef]> = parse_repo_sections(content).into();
+        self.by_content
+            .borrow_mut()
+            .insert(content.into(), std::sync::Arc::clone(&parsed));
+        parsed
+    }
+
+    /// Forgets every parse.
+    pub fn clear(&mut self) {
+        self.by_content.get_mut().clear();
+    }
+}
+
 /// The characters a repo id may hold besides ASCII letters and digits:
 /// libdnf's `REPOID_CHARS` (`Repo::verifyId`), which dnf 4 and dnf 5 both
 /// check before they read a section. A section whose id holds anything
@@ -961,6 +1008,25 @@ mod tests {
         );
         // Case-insensitive
         assert_eq!(repo_tier("RHEL-9-for-x86_64-BaseOS-rpms"), RepoTier::Distro);
+    }
+
+    /// The memo answers each content as a fresh parse does, parses each
+    /// distinct content once, and tells contents apart however alike they
+    /// are.
+    #[test]
+    fn repo_parses_parses_each_distinct_content_once() {
+        let one = "[a]\nenabled=1\nbaseurl=https://example.invalid/a\n";
+        let other = "[a]\nenabled=0\nbaseurl=https://example.invalid/a\n";
+        let parses = RepoParses::new();
+        parse_count::reset();
+        for content in [one, other, one, other, one] {
+            assert_eq!(*parses.sections(content), *parse_repo_sections(content));
+        }
+        // Two distinct contents, each parsed once by the memo and five
+        // times by the comparison.
+        assert_eq!(parse_count::get(), 2 + 5);
+        assert!(parses.sections(one)[0].enabled);
+        assert!(!parses.sections(other)[0].enabled);
     }
 
     /// A distro id is answered without parsing a repo file, in its short

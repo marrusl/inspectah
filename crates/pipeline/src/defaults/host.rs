@@ -13,6 +13,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::ValueEntry;
 use inspectah_core::types::kernelboot::{ArgumentSelection, ArgumentTally, value_writable};
+use inspectah_core::types::repo::RepoParses;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use crate::classify::{TriageBucket, TriageReason, classify_configs, classify_packages};
@@ -220,7 +221,7 @@ pub(super) fn package_facts(snapshot: &InspectionSnapshot) -> Vec<PackageFacts> 
     let uploads = VerifiedUploads::new();
     let repos = InstallRepos::of(snapshot, &uploads);
     let classes = classify_auto_carriage(snapshot, &uploads);
-    let owners = unit_owner_holds(snapshot, &uploads);
+    let owners = unit_owner_holds(snapshot, &uploads, &RepoParses::new());
     let leaves = leaf_facts(rpm);
     let owner_pullers = pulled_in_by_carried_owners(snapshot, &repos);
     classify_packages(snapshot)

@@ -6,7 +6,8 @@
 //! `rpm.gpg_keys` a [`GpgKeyRef::Local`](crate::types::repo::GpgKeyRef) of
 //! its final `gpgkey=` names ([`RepoFile::is_key_named_by`]). Ownership is
 //! read from the repo files the snapshot holds, as stored, through
-//! [`parse_repo_sections`], never from how the snapshot was collected:
+//! [`parse_repo_sections`](crate::types::repo::parse_repo_sections), never
+//! from how the snapshot was collected:
 //! redaction can rewrite a reference after collection, and an aggregate
 //! merges repo files and keys to independent representatives, so either
 //! can leave an entry no stored repo file names.
@@ -23,7 +24,7 @@ use crate::snapshot::InspectionSnapshot;
 use crate::types::Disposition;
 use crate::types::config::{ConfigFileEntry, ConfigShadow, shadow_matching_config_entries};
 use crate::types::destination::Destination;
-use crate::types::repo::{SectionId, parse_repo_sections};
+use crate::types::repo::{RepoParses, SectionId};
 use crate::types::rpm::{KeyRejection, RepoFile, RpmSection};
 
 /// Which inventory an owned entry is in.
@@ -120,11 +121,17 @@ impl RepoOwnership {
 }
 
 /// Ownership read from the repo files `rpm` holds, through
-/// [`parse_repo_sections`] and [`RepoFile::is_key_named_by`].
+/// [`parse_repo_sections`](crate::types::repo::parse_repo_sections) and
+/// [`RepoFile::is_key_named_by`].
 ///
 /// `RepoIndex::build` in refine takes its owner maps from this, so refine,
 /// the pass and the load check cannot disagree about who owns what.
 pub fn repo_ownership(rpm: &RpmSection) -> RepoOwnership {
+    repo_ownership_with(rpm, &RepoParses::new())
+}
+
+/// [`repo_ownership`], reading each repo file's sections from `parses`.
+pub fn repo_ownership_with(rpm: &RpmSection, parses: &RepoParses) -> RepoOwnership {
     let mut entries: BTreeMap<Destination, OwnedEntry> = BTreeMap::new();
     for (kind, list) in [
         (OwnedKind::RepoFile, &rpm.repo_files),
@@ -144,7 +151,7 @@ pub fn repo_ownership(rpm: &RpmSection) -> RepoOwnership {
         let Ok(file_dest) = Destination::new(&file.path) else {
             continue;
         };
-        for section in parse_repo_sections(&file.content) {
+        for section in parses.sections(&file.content).iter() {
             let owner = Owner {
                 section: section.id.clone(),
                 file: file_dest.clone(),

@@ -9,7 +9,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::PrevalenceZone;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::redaction::RedactionState;
-use inspectah_core::types::repo::{RepoId, SectionId};
+use inspectah_core::types::repo::{RepoId, RepoParses, SectionId};
 use inspectah_pipeline::archive::{
     ArchiveLimits, Member, confined_rel, create_confined_dir, is_single_normal_component,
     read_archive,
@@ -21,7 +21,7 @@ use inspectah_pipeline::render::configtree::{unmanaged_file_withheld, unmanaged_
 use inspectah_pipeline::render::containerfile::{
     render_containerfile, render_containerfile_with_names, render_containerfile_with_originals,
 };
-use inspectah_pipeline::render::not_carried::{named_unit_owners, not_carried_notice};
+use inspectah_pipeline::render::not_carried::{named_unit_owners_with_parses, not_carried_notice};
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
 use inspectah_pipeline::render::tarball::PackError;
 use inspectah_pipeline::render::unmanaged::{PayloadModes, payload_dir};
@@ -109,6 +109,15 @@ pub struct RefineSession {
     /// write failed or was skipped. A successful write clears it; the
     /// probe and the resume write never set it.
     unsaved_change: bool,
+    /// The repo file parses the projections, the view and the preview
+    /// share: they all hold the same repo files, so each distinct content
+    /// is parsed once. A hit is right in any state because the memo is
+    /// keyed by the whole content ([`RepoParses`]), so its lifetime
+    /// decides memory only: [`Self::recompute_view`], which every change
+    /// ends with, starts it empty, and it then holds what one state's
+    /// projections, view and preview read, plus what the next
+    /// operation's checks read before its own recompute.
+    pub(crate) repo_parses: RepoParses,
 }
 
 fn canonical_package_id(name: &str, arch: &str) -> String {
@@ -1160,6 +1169,7 @@ impl RefineSession {
             durability_degraded: false,
             autosave_state: crate::autosave::AutosaveState::None,
             unsaved_change: false,
+            repo_parses: RepoParses::new(),
         };
         session.recompute_view();
         session
@@ -4580,12 +4590,13 @@ impl RefineSession {
         // control off the annotation it sets.
         //
         // One `InstallRepos` serves both passes, built with no proved
-        // upload as each decides before proof: it parses every repo file,
-        // and this runs on every projection. Sharing it is safe because
+        // upload as each decides before proof: it reads every repo file,
+        // from the session's memo, and this runs on every projection.
+        // Sharing it is safe because
         // the set reads include decisions, repo files and staging, and the
         // demotion writes only the repo-less annotation, while the hold
         // reads the set before it changes any include decision.
-        let repos = InstallRepos::of(&snap, &VerifiedUploads::new());
+        let repos = InstallRepos::with_parses(&snap, &VerifiedUploads::new(), &self.repo_parses);
         inspectah_pipeline::render::repo_enabling::demote_lost_routes(&mut snap, &repos);
 
         // A unit owner carried by default that may pull in a package from
@@ -4964,6 +4975,7 @@ impl RefineSession {
     }
 
     fn recompute_view(&mut self) {
+        self.repo_parses.clear();
         self.settled_uploads = settled_uploads(&self.original, self.upload_dir_canon.as_deref());
         self.refresh_repo_index();
         let projected = self.project_snapshot();
@@ -5090,7 +5102,7 @@ impl RefineSession {
                     .any(|pkg| !pkg.repoless_annotation.is_empty())
             })
             .map(|rpm| {
-                let repos = InstallRepos::of(&projected, &verified);
+                let repos = InstallRepos::with_parses(&projected, &verified, &self.repo_parses);
                 rpm.packages_added
                     .iter()
                     .filter(|pkg| {
@@ -5236,8 +5248,12 @@ impl RefineSession {
                 // default, so the operator sees them beside the leaves, as
                 // one held on a lost repo that the operator included is:
                 // the export names it then.
-                let unit_owners =
-                    named_unit_owners(&projected, &verified, &self.packages_included_explicitly());
+                let unit_owners = named_unit_owners_with_parses(
+                    &projected,
+                    &verified,
+                    &self.packages_included_explicitly(),
+                    &self.repo_parses,
+                );
 
                 // Ungrouped group members must bypass the leaf filter so they
                 // appear as individual packages after ungrouping. Without this,
@@ -5469,6 +5485,7 @@ impl RefineSession {
             Some(&materialized_roots),
             &original_includes,
             self.cached_render_context.as_ref(),
+            &self.repo_parses,
         );
         drop(preview_dir);
 

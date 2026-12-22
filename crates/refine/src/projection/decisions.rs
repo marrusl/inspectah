@@ -12,7 +12,7 @@ use crate::session::RefineSession;
 use crate::types::ItemId;
 
 use inspectah_pipeline::render::not_carried::{
-    NotCarriedPackage, not_carried_notice_for, not_carried_packages,
+    NotCarriedPackage, not_carried_notice_for, not_carried_packages_with_parses,
 };
 use inspectah_pipeline::render::tmpfiles_accounts::missing_owners;
 use inspectah_pipeline::render::users::{credentials_in_image, image_users_without_login};
@@ -84,7 +84,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     // The export's `# Not carried` list and notice, from the same
     // projected snapshot it renders from and from one list, so the rows
     // that own an enabled unit are the packages the notice names.
-    let not_carried_list = not_carried_packages(&snap, uploads);
+    let not_carried_list = not_carried_packages_with_parses(&snap, uploads, &session.repo_parses);
     let not_carried_notice = not_carried_notice_for(&not_carried_list);
     let not_carried = not_carried_list.iter().map(not_carried_row).collect();
 

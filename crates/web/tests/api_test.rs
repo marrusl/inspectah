@@ -7949,17 +7949,18 @@ async fn export_header_repeats_the_unmanaged_notice_past_a_run_of_repo_notices()
 /// an auto package owns an enabled unit, with no upload and with a
 /// verified one.
 ///
-/// Measured at 130 in both cases on 2026-12-21. The operation projects
-/// the snapshot several times, and the view, the preview and the decision
-/// readers build their own sets; each build parses the host's repo files.
-/// Without the unit owner the fixture measured 50: the passes that build
-/// a set only for unit owners built none. The budget is the measured
-/// count with no margin, so one more build fails it. Putting the beta.7
-/// per-candidate parse back into routing (which made each operation on a
-/// subscribed RHEL 9 host take about 13 s) measured 3078 parses here,
-/// without the unit owner. Counting parses, not time, keeps the test
-/// deterministic.
-const REPO_PARSES_PER_OP_BUDGET: usize = 130;
+/// Measured at 22 in both cases on 2026-12-21, once the projections, the
+/// view and the preview read repo files from the session's one memo
+/// (`RepoParses`): the two files are parsed once between them, and 20
+/// parses come from the unit plan and the default-carried unit owners,
+/// which still build their sets with fresh parses. Before the memo the
+/// same fixture measured 130, and 50 without the unit owner. The budget
+/// is the measured count with no margin, so one more unshared build fails
+/// it. Putting the beta.7 per-candidate parse back into routing (which
+/// made each operation on a subscribed RHEL 9 host take about 13 s)
+/// measured 3078 parses here, without the unit owner. Counting parses,
+/// not time, keeps the test deterministic.
+const REPO_PARSES_PER_OP_BUDGET: usize = 22;
 
 /// Sections in each large repo file, about a subscribed RHEL 9 host's
 /// `redhat.repo`.

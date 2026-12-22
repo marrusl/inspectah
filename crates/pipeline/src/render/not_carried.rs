@@ -98,6 +98,7 @@ use inspectah_core::defaults::tables::INCOMPATIBLE_SERVICES;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
 use inspectah_core::types::group_render::OperatorIncludes;
+use inspectah_core::types::repo::RepoParses;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::units::{UnitName, UnitState, UnitStateChange};
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -158,6 +159,15 @@ pub fn classify_auto_carriage(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> Option<HashMap<String, AutoCarriage>> {
+    classify_auto_carriage_with_parses(snap, uploads, &RepoParses::new())
+}
+
+/// [`classify_auto_carriage`], reading repo files from `parses`.
+fn classify_auto_carriage_with_parses(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    parses: &RepoParses,
+) -> Option<HashMap<String, AutoCarriage>> {
     let rpm = snap.rpm.as_ref()?;
     let leaves: HashSet<&str> = rpm
         .leaf_packages
@@ -176,10 +186,10 @@ pub fn classify_auto_carriage(
         return None;
     }
 
-    let repos = InstallRepos::of(snap, uploads);
+    let repos = InstallRepos::with_parses(snap, uploads, parses);
     let pulled_in = pulled_in_by_default_roots(snap, &repos);
     let existing = ExistingHandling::of(snap, rpm, &repos);
-    let unit_owners = unit_owner_holds(snap, uploads);
+    let unit_owners = unit_owner_holds(snap, uploads, parses);
 
     let classes = rpm
         .packages_added
@@ -341,11 +351,20 @@ pub fn not_carried_packages(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> Vec<NotCarriedPackage> {
+    not_carried_packages_with_parses(snap, uploads, &RepoParses::new())
+}
+
+/// [`not_carried_packages`], reading repo files from `parses`.
+pub fn not_carried_packages_with_parses(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    parses: &RepoParses,
+) -> Vec<NotCarriedPackage> {
     // Under the class's fallback only the unit owners are known, and a
     // held one is excluded whatever the tree holds, so they are still
     // listed.
-    let classes = classify_auto_carriage(snap, uploads).unwrap_or_else(|| {
-        unit_owner_holds(snap, uploads)
+    let classes = classify_auto_carriage_with_parses(snap, uploads, parses).unwrap_or_else(|| {
+        unit_owner_holds(snap, uploads, parses)
             .into_iter()
             .map(|(id, hold)| {
                 let class = hold.map_or(AutoCarriage::UnitOwner, AutoCarriage::HeldOwner);
@@ -358,7 +377,8 @@ pub fn not_carried_packages(
     };
     let units_by_owner = enabled_units_by_owner(snap);
     let changed = names_with_changed_files(snap);
-    let may_pull = possibly_pulled_in_by_included(snap, &InstallRepos::of(snap, uploads));
+    let may_pull =
+        possibly_pulled_in_by_included(snap, &InstallRepos::with_parses(snap, uploads, parses));
 
     let mut list: Vec<NotCarriedPackage> = rpm
         .packages_added
@@ -530,7 +550,7 @@ pub fn default_carried_unit_owners(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> HashSet<String> {
-    unit_owner_holds(snap, uploads)
+    unit_owner_holds(snap, uploads, &RepoParses::new())
         .into_iter()
         .filter(|(_, hold)| hold.is_none())
         .map(|(id, _)| id)
@@ -557,7 +577,17 @@ pub fn named_unit_owners(
     uploads: &VerifiedUploads,
     operator: &OperatorIncludes,
 ) -> HashSet<String> {
-    unit_owner_holds(snap, uploads)
+    named_unit_owners_with_parses(snap, uploads, operator, &RepoParses::new())
+}
+
+/// [`named_unit_owners`], reading repo files from `parses`.
+pub fn named_unit_owners_with_parses(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    operator: &OperatorIncludes,
+    parses: &RepoParses,
+) -> HashSet<String> {
+    unit_owner_holds(snap, uploads, parses)
         .into_iter()
         .filter(|(id, hold)| match hold {
             None => true,
@@ -580,10 +610,12 @@ pub fn named_unit_owners(
 /// aggregate. In an aggregate the anaconda exemption does not apply
 /// ([`ExistingHandling::keeps_owner`]). Empty when the snapshot has no
 /// leaf list ([`default_carried_unit_owners`]). The leaf tree is not
-/// read, so the answer stands under the class's fallback.
+/// read, so the answer stands under the class's fallback. Repo files are
+/// read from `parses`.
 pub(crate) fn unit_owner_holds(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
+    parses: &RepoParses,
 ) -> HashMap<String, Option<OwnerHold>> {
     // Built only with a leaf list to read: it parses the repo files.
     let has_leaf_data = snap
@@ -593,7 +625,7 @@ pub(crate) fn unit_owner_holds(
     if !has_leaf_data {
         return HashMap::new();
     }
-    unit_owner_holds_in(snap, &InstallRepos::of(snap, uploads))
+    unit_owner_holds_in(snap, &InstallRepos::with_parses(snap, uploads, parses))
 }
 
 /// [`unit_owner_holds`] against `repos`, the snapshot's [`InstallRepos`]

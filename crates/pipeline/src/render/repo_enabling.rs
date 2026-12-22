@@ -24,13 +24,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use inspectah_core::repo_ownership::{OwnedKind, repo_ownership};
+use inspectah_core::repo_ownership::{OwnedKind, repo_ownership, repo_ownership_with};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::repo::{
-    self as repo, RepoId, RepoSectionDef, SectionId, parse_repo_sections, section_spelling,
+    self as repo, RepoId, RepoParses, RepoSectionDef, SectionId, parse_repo_sections,
+    section_spelling,
 };
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -165,7 +166,8 @@ pub(crate) fn serving_loss(snap: &InspectionSnapshot, pkg: &PackageEntry) -> Opt
         .flat_map(|f| parse_repo_sections(&f.content))
         .map(|s| s.id.as_str().to_owned())
         .collect();
-    let restore = first_restoring(snap, serving.chain(owned), |proposed| {
+    let parses = RepoParses::new();
+    let restore = first_restoring(snap, &parses, serving.chain(owned), |proposed| {
         // Repo loss only, which no upload changes.
         let repos = InstallRepos::of(proposed, &VerifiedUploads::new());
         proposed.rpm.as_ref().is_some_and(|rpm| {
@@ -187,11 +189,15 @@ pub(crate) fn serving_loss(snap: &InspectionSnapshot, pkg: &PackageEntry) -> Opt
 /// route-loss decision ([`InstallRepos::is_lost`]) over the export as the
 /// switch would leave it. A route's loss depends on the section alone, so
 /// every package on it gets the same answer, and a caller asks once per
-/// exact section.
-pub(crate) fn lost_route_loss(snap: &InspectionSnapshot, section: &SectionId) -> ServingLoss {
-    let restore = first_restoring(snap, [section.as_str().to_owned()], |proposed| {
+/// exact section. Repo files are read from `parses`.
+pub(crate) fn lost_route_loss(
+    snap: &InspectionSnapshot,
+    section: &SectionId,
+    parses: &RepoParses,
+) -> ServingLoss {
+    let restore = first_restoring(snap, parses, [section.as_str().to_owned()], |proposed| {
         // Repo loss only, which no upload changes.
-        !InstallRepos::of(proposed, &VerifiedUploads::new()).is_lost(section)
+        !InstallRepos::with_parses(proposed, &VerifiedUploads::new(), parses).is_lost(section)
     });
     ServingLoss {
         id: RepoId::new(section.as_str()),
@@ -201,14 +207,15 @@ pub(crate) fn lost_route_loss(snap: &InspectionSnapshot, section: &SectionId) ->
 
 /// The first of `candidates`, without repeats, whose switch refine offers
 /// ([`control`]) and whose re-inclusion makes `restored` true of the
-/// export ([`toggle_restores`]).
+/// export ([`toggle_restores`]). Repo files are read from `parses`.
 fn first_restoring(
     snap: &InspectionSnapshot,
+    parses: &RepoParses,
     candidates: impl IntoIterator<Item = String>,
     restored: impl Fn(&InspectionSnapshot) -> bool,
 ) -> Option<Restore> {
     let rpm = snap.rpm.as_ref()?;
-    let sections = RepoSections::of(rpm);
+    let sections = RepoSections::of(rpm, parses);
     let mut tried: BTreeSet<String> = BTreeSet::new();
     candidates
         .into_iter()
@@ -227,16 +234,22 @@ fn first_restoring(
 /// file such as a subscribed host's `redhat.repo`.
 struct RepoSections<'a> {
     effective: BTreeMap<SectionId, (&'a str, RepoSectionDef)>,
+    /// Where the files were read from, so [`control`]'s ownership map
+    /// reads the same parses.
+    parses: &'a RepoParses,
 }
 
 impl<'a> RepoSections<'a> {
-    fn of(rpm: &'a RpmSection) -> Self {
+    fn of(rpm: &'a RpmSection, parses: &'a RepoParses) -> Self {
         Self {
             effective: repo::effective_sections(rpm.selected_repo_files().flat_map(|f| {
-                parse_repo_sections(&f.content)
+                parses
+                    .sections(&f.content)
+                    .to_vec()
                     .into_iter()
                     .map(move |sec| (f.path.as_str(), f.content.as_str(), sec))
             })),
+            parses,
         }
     }
 
@@ -286,7 +299,7 @@ fn control(rpm: &RpmSection, sections: &RepoSections<'_>, repo: &str) -> Option<
     if sections.toggleable(repo) {
         return Some(true);
     }
-    let ownership = repo_ownership(rpm);
+    let ownership = repo_ownership_with(rpm, sections.parses);
     let carriable: BTreeSet<Destination> = [
         (OwnedKind::RepoFile, &rpm.repo_files),
         (OwnedKind::GpgKey, &rpm.gpg_keys),
@@ -627,7 +640,8 @@ mod tests {
             .iter()
             .map(|f| (f.path.as_str(), f.content.as_str()))
             .collect();
-        let sections = RepoSections::of(&rpm);
+        let parses = RepoParses::new();
+        let sections = RepoSections::of(&rpm, &parses);
         let ids = [
             "dup",
             "DUP",
@@ -680,12 +694,13 @@ mod tests {
                 ..Default::default()
             };
             inspectah_core::types::repo::parse_count::reset();
-            let index = RepoSections::of(&rpm);
+            let parses = RepoParses::new();
+            let index = RepoSections::of(&rpm, &parses);
             assert_eq!(control(&rpm, &index, "s0"), Some(false), "{sections}");
-            // One parse for the sections, one for the ownership map.
+            // One parse, which the sections and the ownership map share.
             assert_eq!(
                 inspectah_core::types::repo::parse_count::get(),
-                2,
+                1,
                 "{sections} sections"
             );
         }

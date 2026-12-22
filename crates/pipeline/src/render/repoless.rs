@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use inspectah_core::rpm_filename::{StagedName, nevra_filename};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::group_render::RenderContext;
 use inspectah_core::types::repo::{
-    BuildDnf, RepoAttribution, RepoId, RepoSectionDef, SectionId, effective_definition,
-    effective_sections, parse_repo_sections, section_spelling,
+    BuildDnf, RepoAttribution, RepoId, RepoParses, RepoSectionDef, SectionId, effective_definition,
+    effective_sections, section_spelling,
 };
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
@@ -309,17 +310,29 @@ pub struct InstallRepos {
 
 impl InstallRepos {
     /// The set for `snap` and the uploads this export proved, from the
-    /// stager's own decision.
+    /// stager's own decision, parsing every repo file afresh: for a caller
+    /// that builds one set. A caller that builds several over the same
+    /// repo files shares one memo through [`Self::with_parses`].
     pub fn of(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
-        Self::from_staged(snap, &staged_writes(snap), uploads)
+        Self::with_parses(snap, uploads, &RepoParses::new())
+    }
+
+    /// [`Self::of`], reading each repo file's sections from `parses`.
+    pub fn with_parses(
+        snap: &InspectionSnapshot,
+        uploads: &VerifiedUploads,
+        parses: &RepoParses,
+    ) -> Self {
+        Self::from_staged(snap, &staged_writes(snap), uploads, parses)
     }
 
     /// The set for `snap` and the uploads this export proved, given its
-    /// [`staged_writes`].
+    /// [`staged_writes`], reading each repo file's sections from `parses`.
     pub fn from_staged(
         snap: &InspectionSnapshot,
         staged: &StagedWrites<'_>,
         uploads: &VerifiedUploads,
+        parses: &RepoParses,
     ) -> Self {
         let custom = snap.rpm.as_ref().map_or(0, |rpm| {
             rpm.repo_files
@@ -356,7 +369,10 @@ impl InstallRepos {
         // copies, the selected variant and the Alternatives alike: the
         // selected variant decides what the export ships, never where a
         // package came from.
-        let hosts = snap.rpm.as_ref().map_or_else(HostDefs::new, host_defs);
+        let hosts = snap
+            .rpm
+            .as_ref()
+            .map_or_else(HostDefs::new, |rpm| host_defs(rpm, parses));
         let spellings = hosts
             .iter()
             .flat_map(BTreeMap::keys)
@@ -377,7 +393,7 @@ impl InstallRepos {
             let staged = if repos.custom == 0 {
                 SectionDefs::new()
             } else {
-                section_defs(repos.staged_files())
+                section_defs(repos.staged_files(), parses)
             };
             let mut candidates: BTreeSet<SectionId> =
                 repos.spellings.iter().map(SectionId::new).collect();
@@ -513,11 +529,11 @@ type HostDefs<'a> = Vec<HostSectionDefs<'a>>;
 /// another, so each host's set holds the copies whose aggregate names it.
 /// A copy with no aggregate, every file on a single host, is in every
 /// set. Hosts holding the same copies share one entry.
-fn host_defs(rpm: &RpmSection) -> HostDefs<'_> {
-    let parsed: Vec<(&RepoFile, Vec<RepoSectionDef>)> = rpm
+fn host_defs<'a>(rpm: &'a RpmSection, parses: &RepoParses) -> HostDefs<'a> {
+    let parsed: Vec<(&RepoFile, Arc<[RepoSectionDef]>)> = rpm
         .repo_files
         .iter()
-        .map(|f| (f, parse_repo_sections(&f.content)))
+        .map(|f| (f, parses.sections(&f.content)))
         .collect();
     let host_names: BTreeSet<&str> = rpm
         .repo_files
@@ -544,7 +560,7 @@ fn host_defs(rpm: &RpmSection) -> HostDefs<'_> {
     };
     sets.into_iter()
         .map(|set| {
-            let files: Vec<&(&RepoFile, Vec<RepoSectionDef>)> =
+            let files: Vec<&(&RepoFile, Arc<[RepoSectionDef]>)> =
                 set.iter().map(|&i| &parsed[i]).collect();
             let defs = effective_sections(files.iter().flat_map(|(file, secs)| {
                 secs.iter()
@@ -561,11 +577,16 @@ fn host_defs(rpm: &RpmSection) -> HostDefs<'_> {
         .collect()
 }
 
-/// [`effective_sections`] over `files` (`(path, content)`), each parsed
-/// once.
-fn section_defs<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> SectionDefs<'a> {
+/// [`effective_sections`] over `files` (`(path, content)`), each read
+/// from `parses`.
+fn section_defs<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a str)>,
+    parses: &RepoParses,
+) -> SectionDefs<'a> {
     effective_sections(files.into_iter().flat_map(|(path, content)| {
-        parse_repo_sections(content)
+        parses
+            .sections(content)
+            .to_vec()
             .into_iter()
             .map(move |sec| (path, content, sec))
     }))
@@ -743,10 +764,13 @@ pub(crate) struct RepolessPlan {
 ///    that restore the package; a MANUAL block beside it said to add a
 ///    repo or uncomment an install that cannot work, so one package got
 ///    two contradicting answers.
+///
+/// Repo files are read from `parses`.
 pub(crate) fn repoless_plan(
     snap: &InspectionSnapshot,
     render_ctx: Option<&RenderContext>,
     advised: &std::collections::BTreeSet<(&str, &str)>,
+    parses: &RepoParses,
 ) -> RepolessPlan {
     let mut plan = RepolessPlan {
         local: Vec::new(),
@@ -758,7 +782,7 @@ pub(crate) fn repoless_plan(
 
     let empty = VerifiedUploads::new();
     let verified = render_ctx.map_or(&empty, |c| &c.verified_uploads);
-    let repos = InstallRepos::of(snap, verified);
+    let repos = InstallRepos::with_parses(snap, verified, parses);
 
     // A package that installs by name, or from its host-disabled repo,
     // renders in the packages section instead, so it is not offered here.
@@ -887,6 +911,7 @@ mod tests {
     use super::*;
     use inspectah_core::types::Disposition;
     use inspectah_core::types::repo::PseudoRepo;
+    use inspectah_core::types::repo::parse_repo_sections;
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 
     /// The rendered Containerfile, line by line: repo-less packages are
@@ -2394,14 +2419,23 @@ mod tests {
         let rpm = snap.rpm.as_ref().expect("an rpm section");
         let staged = staged_writes(&snap);
         parse_count::reset();
-        let repos = InstallRepos::from_staged(&snap, &staged, &Default::default());
+        let repos =
+            InstallRepos::from_staged(&snap, &staged, &Default::default(), &RepoParses::new());
         let parses = parse_count::get();
         let staged_files = repos.staged_files().count();
         assert!(staged_files > 0, "the fixture stages repo files");
+        // A staged copy of a host file holds the same text, which the memo
+        // has already parsed.
+        let contents: BTreeSet<&str> = rpm
+            .repo_files
+            .iter()
+            .map(|f| f.content.as_str())
+            .chain(repos.staged_files().map(|(_, content)| content))
+            .collect();
         assert_eq!(
             parses,
-            rpm.repo_files.len() + staged_files,
-            "each host file and each staged file parsed once"
+            contents.len(),
+            "each distinct host or staged content parsed once"
         );
     }
 }

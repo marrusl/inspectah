@@ -29,7 +29,7 @@ use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::os::SystemType;
 use inspectah_core::types::ownership::AccountRef;
 use inspectah_core::types::redaction::RedactionKind;
-use inspectah_core::types::repo::{LookupFailure, RepoAttribution, parse_repo_sections};
+use inspectah_core::types::repo::{LookupFailure, RepoAttribution, RepoParses};
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
 use inspectah_core::types::units::{UnitAction, UnitName};
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -45,7 +45,9 @@ use super::configtree::{
 };
 use super::fleet_notices::AccountComment;
 use super::language_packages;
-use super::not_carried::{NOT_CARRIED_REASON, named_unit_owners, not_carried_packages};
+use super::not_carried::{
+    NOT_CARRIED_REASON, named_unit_owners_with_parses, not_carried_packages_with_parses,
+};
 use super::ownership::{
     AccountPlan, CommandSubjects, DirectoryCommands, FallbackCause, FirstLayer, InstallStep,
     Metadata, Namespace, NoticeRow, OwnershipPlan, PACKAGE_SYSUSERS_DIR, PlannedKind, PlannedPath,
@@ -135,17 +137,22 @@ pub fn render_containerfile(
 /// Refine's group row and Packages summary count a group's optional
 /// members from it: the optional count is the optional members the export
 /// installs by name (Mark Russell, 2026-12-21).
+///
+/// Repo files are read from `parses`, which refine shares across one
+/// operation's projections.
 pub fn render_containerfile_with_names(
     snap: &InspectionSnapshot,
     materialized_roots: Option<&[String]>,
     original_includes: &std::collections::HashMap<String, bool>,
     render_ctx: Option<&RenderContext>,
+    parses: &RepoParses,
 ) -> (String, std::collections::BTreeSet<String>) {
     let (lines, named) = containerfile_parts(
         snap,
         materialized_roots,
         Some(original_includes),
         render_ctx,
+        parses,
     );
     (join_containerfile(&lines), named)
 }
@@ -218,16 +225,25 @@ fn containerfile_lines(
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
 ) -> Vec<String> {
-    containerfile_parts(snap, materialized_roots, original_includes, render_ctx).0
+    containerfile_parts(
+        snap,
+        materialized_roots,
+        original_includes,
+        render_ctx,
+        &RepoParses::new(),
+    )
+    .0
 }
 
 /// The Containerfile's lines, before notes and the join, and the packages
-/// it names in a `dnf install` list ([`render_containerfile_with_names`]).
+/// it names in a `dnf install` list ([`render_containerfile_with_names`]),
+/// reading repo files from `parses`.
 fn containerfile_parts(
     snap: &InspectionSnapshot,
     materialized_roots: Option<&[String]>,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
+    parses: &RepoParses,
 ) -> (Vec<String>, std::collections::BTreeSet<String>) {
     let base_str = base_image_from_snapshot(snap);
     let mut lines: Vec<String> = Vec::new();
@@ -312,6 +328,7 @@ fn containerfile_parts(
         render_ctx,
         package_sysusers.clone(),
         &directory_commands,
+        parses,
     );
     // The directories an early `COPY` would create first are made just
     // before the first of those COPY lines (spec § 7.4).
@@ -500,14 +517,14 @@ const WEAK_DEPS_COMMENT: &str = "# Packages the source host had as weak dependen
 /// a prefix. That is also why no `$(arch)` can reach a `RUN` line -- an id
 /// containing it fails `sanitize_shell_value`, which rejects `$`, `(` and
 /// `)`, so the property is the filter's rather than a separate check's.
-fn crb_ids(rpm: &RpmSection) -> Vec<String> {
+fn crb_ids(rpm: &RpmSection, parses: &RepoParses) -> Vec<String> {
     let mut ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for file in rpm
         .repo_files
         .iter()
         .filter(|f| f.disposition.is_included())
     {
-        for sec in parse_repo_sections(&file.content) {
+        for sec in parses.sections(&file.content).iter() {
             let lower = sec.id.as_str().to_ascii_lowercase();
             if sec.enabled
                 && lower.starts_with(CRB_ID_PREFIX)
@@ -541,8 +558,8 @@ struct CrbFlags {
 }
 
 impl CrbFlags {
-    fn new(rpm: &RpmSection) -> CrbFlags {
-        let ids = crb_ids(rpm);
+    fn new(rpm: &RpmSection, parses: &RepoParses) -> CrbFlags {
+        let ids = crb_ids(rpm, parses);
         CrbFlags {
             flags: ids
                 .iter()
@@ -1047,8 +1064,13 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     let dest = |rel: &str| Destination::new(&format!("/{rel}")).ok();
     let mut roots: Vec<Destination> = Vec::new();
     // Only the repo count is read, which no upload changes.
-    if super::repoless::InstallRepos::from_staged(snap, &staged, &VerifiedUploads::new())
-        .custom_count()
+    if super::repoless::InstallRepos::from_staged(
+        snap,
+        &staged,
+        &VerifiedUploads::new(),
+        &RepoParses::new(),
+    )
+    .custom_count()
         > 0
     {
         roots.extend(dest(REPO_DIR));
@@ -1129,12 +1151,14 @@ struct PackagesSection {
 /// The packages sections, and whether there is a package install `RUN`.
 /// That one `RUN` holds every package transaction, then one cleanup, the
 /// `verify-base.sh` call, and `directory_commands` (spec § 7.2, § 7.4).
+/// Repo files are read from `parses`.
 fn packages_section_lines(
     snap: &InspectionSnapshot,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
     package_sysusers: Option<String>,
     directory_commands: &[String],
+    parses: &RepoParses,
 ) -> PackagesSection {
     let mut lines = Vec::new();
 
@@ -1174,7 +1198,7 @@ fn packages_section_lines(
     let staged = staged_writes(snap);
     let no_uploads = VerifiedUploads::new();
     let verified = render_ctx.map_or(&no_uploads, |c| &c.verified_uploads);
-    let install_repos = super::repoless::InstallRepos::from_staged(snap, &staged, verified);
+    let install_repos = super::repoless::InstallRepos::from_staged(snap, &staged, verified, parses);
     let included_repos = install_repos.custom_count();
     if included_repos > 0 {
         let mut body = vec![format!("COPY config/{REPO_DIR}/ /{REPO_DIR}/")];
@@ -1272,7 +1296,7 @@ fn packages_section_lines(
         lines.extend(section(&format!("GPG Keys ({staged_gpg})"), gpg_body));
     }
 
-    let mut crb = CrbFlags::new(rpm);
+    let mut crb = CrbFlags::new(rpm, parses);
 
     // Module streams
     let enabled_modules: Vec<_> = rpm
@@ -1400,7 +1424,7 @@ fn packages_section_lines(
     let leaf_pulled_in = super::unit_plan::pulled_in_by_installed_leaves(rpm, &install_repos);
     let no_operator_includes = OperatorIncludes::default();
     let operator_includes = render_ctx.map_or(&no_operator_includes, |c| &c.operator_includes);
-    let unit_owners = named_unit_owners(snap, verified, operator_includes);
+    let unit_owners = named_unit_owners_with_parses(snap, verified, operator_includes, parses);
 
     let installable_packages: Vec<&PackageEntry> = rpm
         .packages_added
@@ -1609,7 +1633,7 @@ fn packages_section_lines(
         .iter()
         .map(|(pkg, _)| (pkg.name.as_str(), pkg.arch.as_str()))
         .collect();
-    let repoless = super::repoless::repoless_plan(snap, render_ctx, &advised);
+    let repoless = super::repoless::repoless_plan(snap, render_ctx, &advised, parses);
     let mut names: Vec<&str> = disabled_repo_installs
         .values()
         .flatten()
@@ -1827,7 +1851,7 @@ fn packages_section_lines(
     for (pkg, id) in &lost_routes {
         let loss = losses
             .entry(id.clone())
-            .or_insert_with(|| super::repo_enabling::lost_route_loss(snap, id));
+            .or_insert_with(|| super::repo_enabling::lost_route_loss(snap, id, parses));
         advice.push(demotion_fixme(pkg, loss));
     }
     advice.extend(repoless.advice);
@@ -1855,7 +1879,7 @@ fn packages_section_lines(
         lines.extend(section(&header, body));
     }
 
-    lines.extend(not_carried_lines(snap, verified));
+    lines.extend(not_carried_lines(snap, verified, parses));
     lines.extend(source_repo_unknown_lines(rpm));
 
     // A package the export installs from its bundled RPM needs no
@@ -1902,8 +1926,12 @@ fn packages_section_lines(
 /// would end the comment and turn the rest into an active instruction.
 /// Exclusion keeps these packages away from the install-token checks, so
 /// nothing upstream has screened them.
-fn not_carried_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
-    let list = not_carried_packages(snap, uploads);
+fn not_carried_lines(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    parses: &RepoParses,
+) -> Vec<String> {
+    let list = not_carried_packages_with_parses(snap, uploads, parses);
     if list.is_empty() {
         return Vec::new();
     }
@@ -3580,6 +3608,7 @@ mod tests {
             .expect("a test unit is carried")
     }
 
+    use super::super::not_carried::not_carried_packages;
     use super::*;
     use inspectah_core::types::completeness::{Completeness, InspectorId};
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
@@ -8195,6 +8224,7 @@ mod tests {
                 None,
                 &std::collections::HashMap::new(),
                 Some(&ctx),
+                &RepoParses::new(),
             );
             let lines: Vec<&str> = output.lines().collect();
             let install = lines
@@ -8241,8 +8271,13 @@ mod tests {
             ..Default::default()
         });
 
-        let (output, named) =
-            render_containerfile_with_names(&snap, None, &std::collections::HashMap::new(), None);
+        let (output, named) = render_containerfile_with_names(
+            &snap,
+            None,
+            &std::collections::HashMap::new(),
+            None,
+            &RepoParses::new(),
+        );
         let listed: Vec<&str> = output
             .lines()
             .filter(|l| l.trim_start().starts_with(helper))
