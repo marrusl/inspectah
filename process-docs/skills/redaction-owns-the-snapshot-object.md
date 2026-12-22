@@ -944,8 +944,13 @@ snapshot or export file.
 
 ## A hash with no `$id$` prefix is found only in a credential context
 
-`HashFormat` in `redaction/patterns.rs` lists every crypt(5) encoding
-redaction knows, and every hash regex is built from it. Each format's
+`HashFormat` in `crates/collect/src/password_hash.rs` lists every
+crypt(5) encoding redaction knows, and every hash regex in
+`redaction/patterns.rs` is built from it. It lives in collect because the
+users inspector's shadow pass classes a password field with the same
+list (`is_password_hash`), so an account whose hash redaction replaces
+also reads `password_status: password_set`; collect cannot depend on the
+pipeline. Each format's
 `Detection` says where it can be told from ordinary text:
 
 - `Anywhere`: a `$id$` prefix (`$1$`, `$2[abxy]$`, `$3$$`, `$5$`, `$6$`,

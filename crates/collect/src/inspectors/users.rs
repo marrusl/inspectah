@@ -10,6 +10,7 @@
 //! when `--preserve password-hashes` kept its hash, and the section
 //! `local_user_delivery: provisioning`; refine overrides these.
 
+use crate::password_hash::is_password_hash;
 use inspectah_core::machine_state::rpm_backup_base;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
@@ -386,7 +387,7 @@ fn parse_shadow(
                 .iter_mut()
                 .find(|u| u.name.as_str() == username)
             {
-                user.password_set = parts[1].starts_with('$');
+                user.password_set = is_password_hash(parts[1]);
             }
             continue;
         }
@@ -400,7 +401,7 @@ fn parse_shadow(
             "disabled"
         } else if hash_field.is_empty() {
             "no_password"
-        } else if hash_field.starts_with('$') {
+        } else if is_password_hash(hash_field) {
             "password_set"
         } else {
             "unknown"
@@ -541,7 +542,7 @@ fn parse_gshadow(
             continue;
         }
         let group_name = parts[0];
-        let password_set = parts[1].starts_with('$');
+        let password_set = is_password_hash(parts[1]);
         if !non_system_groups.contains_key(group_name) {
             if let Some(group) = section
                 .system_groups
@@ -1889,6 +1890,60 @@ nobody:x:65534:
             .get("password_status")
             .and_then(|v| v.as_str());
         assert_eq!(status, Some("locked"));
+    }
+
+    /// A shadow field is `password_set`, with a hint and a preserved hash,
+    /// for every crypt format redaction reads as a hash, the unprefixed
+    /// ones included. Lock markers keep their status, and a value that is
+    /// no format stays `unknown`. Every hash here is made up.
+    #[test]
+    fn shadow_status_recognises_every_redaction_hash_format() {
+        let cases = [
+            ("$6$c2FsdA$Zq9mkTW1yZ0", "password_set"),
+            ("Xy7G.Aadn.We.", "password_set"),
+            ("Xy7G.Aadn.We.Qp3rStUvWxk", "password_set"),
+            ("_J9..abcdwjMvxhwJUuk", "password_set"),
+            ("!!", "locked"),
+            ("!", "locked"),
+            ("*", "disabled"),
+            ("", "no_password"),
+            ("!Xy7G.Aadn.We.", "unknown"),
+            ("administrator", "unknown"),
+            ("Xy7G.Aadn.WeB", "unknown"),
+        ];
+        for (field, expected) in cases {
+            let text = format!("alice:{field}:19700:0:99999:7:::\n");
+            let mut section = UserGroupSection::default();
+            section.users.push(serde_json::json!({ "name": "alice" }));
+            section.system_users.push(SystemUser {
+                name: AccountName::parse("daemon").expect("valid name"),
+                uid: 2,
+                gid: 2,
+                shell: "/sbin/nologin".into(),
+                home: "/sbin".into(),
+                password_set: false,
+                declared_by: None,
+            });
+            let non_system = HashMap::from([("alice".to_string(), true)]);
+            let mut hints = Vec::new();
+            let system_text = format!("{text}daemon:{field}:19700::::::\n");
+
+            parse_shadow(&system_text, &mut section, &non_system, &mut hints, true);
+
+            let user = &section.users[0];
+            assert_eq!(user["password_status"], expected, "field {field:?}");
+            let is_set = expected == "password_set";
+            assert_eq!(hints.len(), usize::from(is_set), "hint for {field:?}");
+            assert_eq!(
+                user.get("password_hash").and_then(|v| v.as_str()),
+                is_set.then_some(field),
+                "preserved hash for {field:?}"
+            );
+            assert_eq!(
+                section.system_users[0].password_set, is_set,
+                "system account {field:?}"
+            );
+        }
     }
 
     // -----------------------------------------------------------------------
