@@ -7945,22 +7945,21 @@ async fn export_header_repeats_the_unmanaged_notice_past_a_run_of_repo_notices()
 
 /// Repo file parses one refine operation may make, end to end: the
 /// `/api/op` handler applying a package `SetInclude` and building the view
-/// it returns, on a host whose `redhat.repo` holds 500 sections, with no
-/// upload and with a verified one.
+/// it returns, on a host whose `redhat.repo` holds 500 sections and where
+/// an auto package owns an enabled unit, with no upload and with a
+/// verified one.
 ///
-/// Measured at 50 in both cases on 2026-12-21, once each refine
-/// projection built one `InstallRepos` for the lost-route demotion and
-/// the unit-owner hold together; with the hold building its own, a
-/// session with a verified upload measured 74. The operation projects the
-/// snapshot several times, and each build parses the host's repo files.
-/// The budget is the measured count with no margin, so one more build per
-/// projection fails it. The fixture has no leaf list and so no unit
-/// owner: the passes that build a set only for unit owners build none
-/// here, so it undercounts a real host. Putting the beta.7
+/// Measured at 130 in both cases on 2026-12-21. The operation projects
+/// the snapshot several times, and the view, the preview and the decision
+/// readers build their own sets; each build parses the host's repo files.
+/// Without the unit owner the fixture measured 50: the passes that build
+/// a set only for unit owners built none. The budget is the measured
+/// count with no margin, so one more build fails it. Putting the beta.7
 /// per-candidate parse back into routing (which made each operation on a
-/// subscribed RHEL 9 host take about 13 s) measured 3078 parses here.
-/// Counting parses, not time, keeps the test deterministic.
-const REPO_PARSES_PER_OP_BUDGET: usize = 50;
+/// subscribed RHEL 9 host take about 13 s) measured 3078 parses here,
+/// without the unit owner. Counting parses, not time, keeps the test
+/// deterministic.
+const REPO_PARSES_PER_OP_BUDGET: usize = 130;
 
 /// Sections in each large repo file, about a subscribed RHEL 9 host's
 /// `redhat.repo`.
@@ -8057,6 +8056,9 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
         name: "custom-tool".into(),
         arch: "x86_64".into(),
     };
+    // An auto package owning an enabled unit, so the passes that build a
+    // set only for unit owners build one.
+    const UNIT_OWNER: &str = "unit-owner";
     // Parses made by one op, after `custom-tool`'s upload when `upload`
     // holds.
     let measure = async |upload: bool| {
@@ -8065,10 +8067,13 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
             package("from-rh-disabled", "rh-2"),
             package("from-custom", "custom-3"),
             package("from-gone", "gone"),
+            package(UNIT_OWNER, "rh-3"),
         ];
         if upload {
             packages_added.push(unknown_provenance_package("custom-tool"));
         }
+        let leaves = ["from-rh", "from-rh-disabled", "from-custom", "from-gone"]
+            .map(|name| format!("{name}.x86_64"));
         let mut snap = InspectionSnapshot::new();
         snap.rpm = Some(RpmSection {
             packages_added,
@@ -8076,6 +8081,27 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
                 budget_repo_file("redhat.repo", "rh", LARGE_REPO_SECTIONS, true),
                 budget_repo_file("custom.repo", "custom", STAGED_REPO_SECTIONS, false),
             ],
+            leaf_packages: Some(leaves.to_vec()),
+            auto_packages: Some(vec![format!("{UNIT_OWNER}.x86_64")]),
+            leaf_dep_tree: leaves
+                .iter()
+                .map(|leaf| (leaf.clone(), serde_json::json!([])))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+            file_ownership: vec![inspectah_core::types::rpm::FileOwnershipEntry {
+                package_name: UNIT_OWNER.into(),
+                paths: vec![format!("/usr/lib/systemd/system/{UNIT_OWNER}.service")],
+            }],
+            ..Default::default()
+        });
+        snap.units = Some(UnitSection {
+            inventory: vec![UnitInventoryEntry {
+                unit: format!("{UNIT_OWNER}.service")
+                    .try_into()
+                    .expect("valid unit name"),
+                state: UnitState::Enabled,
+                preset: None,
+            }],
             ..Default::default()
         });
         let tmp = tempfile::tempdir().unwrap();
