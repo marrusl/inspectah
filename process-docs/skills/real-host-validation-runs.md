@@ -3023,6 +3023,47 @@ drift plus hand plants. What a later run needs to know:
 - zsh reads `$ip:export.tar.gz` as `$ip` with the `:e` modifier, as it
   does `:t`. Write `"${ip}:export.tar.gz"`.
 
+### Measured, 2026-12-21: the pre-tag run, with Fedora 44
+
+At `a152a925f` on the RHEL 9.8 and 10.2 guests and a Fedora 44 guest,
+each reverted, standard drift plus hand plants. What a later run needs
+to know:
+
+- **The entitlement wait can take two hours.** The CDN refused both
+  RHEL guests after the revert, as on 2026-12-20, but rhsmcertd's splay
+  was 86 and 120 minutes this time, not 14 and 16. Read the wait right
+  after boot, in `/var/log/rhsm/rhsmcertd.log`
+  (`Waiting 2.0 minutes plus N splay seconds ... before performing first
+  cert check`), and plan the run around it: the Fedora guest, a clean
+  scan and any build that needs no RHEL repository fit in the wait.
+  `dnf` worked within a minute of `(Cert Check) Certificates updated.`
+- **A made-up DES, bigcrypt or BSDI hash must have the real format's
+  last character.** Each 11-character DES block ends in one of
+  `.26AEIMQUYcgkosw`. A plant ending in another character is not a hash,
+  and redaction is right to leave it; that cost one rescan.
+- **dnf 5 history is not read.** On Fedora 44 (dnf 5.4.6),
+  `dnf history info` prints `Packages altered:` with `Install` and
+  `Remove` actions and no scriptlet output, where the orphan pass reads
+  dnf 4's `Packages Altered:`, `Removed` and rpm's `saved as` lines. A
+  `.rpmsave` a removed package left is therefore not listed, and the scan
+  says nothing about it. `dnf group list --installed` is not parsed
+  either: an installed group (Container Management) left
+  `installed_groups` empty with no warning.
+- **A dnf 5 version lock is a config file, not a lock.**
+  `dnf versionlock add` writes `/etc/dnf/versionlock.toml`, which the
+  scan carries as a modified config; `rpm.version_locks` stays empty and
+  the Containerfile has no `dnf versionlock` line.
+- **The Fedora 44 default base** is `quay.io/fedora/fedora-bootc:44`,
+  chosen from os-release. A cold pull made the first scan 39 s.
+- **`pkill -f "inspectah refine"` over ssh kills the ssh session**,
+  because the remote shell's own command line matches. Write the pattern
+  as `"[i]nspectah refine"`.
+- **Two refine processes write the snapshot's keys in different
+  orders.** The meta and warning objects of one export differed in key
+  order between two runs of the same binary on the same scan, while the
+  parsed JSON was equal. Compare exports from different processes by
+  parsed content, not bytes.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
