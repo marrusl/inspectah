@@ -1886,8 +1886,6 @@ pub fn merge_rpm_sections(
     );
 
     // Dedup string lists
-    let dnf_history_removed =
-        dedup_strings(collect_string_lists(&sections, |s| &s.dnf_history_removed));
     let module_stream_conflicts = dedup_strings(collect_string_lists(&sections, |s| {
         &s.module_stream_conflicts
     }));
@@ -2229,7 +2227,6 @@ pub fn merge_rpm_sections(
             metadata_refresh: Default::default(),
             repo_files,
             gpg_keys,
-            dnf_history_removed,
             version_changes,
             leaf_packages,
             auto_packages,

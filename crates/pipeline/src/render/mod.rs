@@ -861,7 +861,6 @@ mod tests {
             metadata_refresh: _,        // a scan-time outcome
             repo_files: _,              // classified above
             gpg_keys: _,                // classified above, as `RepoFile`
-            dnf_history_removed: _,     // package names
             version_changes: _,         // package names and versions
             leaf_packages: _,           // package identities
             auto_packages: _,           // package identities

@@ -1309,7 +1309,6 @@ const RPM_SECTION_KEYS: &[&str] = &[
     "baseline_suppressed",
     "dep_alternatives",
     "dep_closures",
-    "dnf_history_removed",
     "duplicate_packages",
     "file_ownership",
     "ghost_paths",

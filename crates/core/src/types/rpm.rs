@@ -682,8 +682,6 @@ pub struct RpmSection {
     #[serde(default)]
     pub gpg_keys: Vec<RepoFile>,
     #[serde(default)]
-    pub dnf_history_removed: Vec<String>,
-    #[serde(default)]
     pub version_changes: Vec<VersionChange>,
     /// Canonical `name.arch` identities for authoritative leaf packages.
     /// `None` means leaf classification was unavailable or degraded and

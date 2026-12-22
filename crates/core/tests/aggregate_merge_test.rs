@@ -1078,12 +1078,10 @@ fn test_merge_rpm_sections_keeps_gpgkey_references() {
 #[test]
 fn test_merge_rpm_sections_dedup_strings() {
     let s1 = RpmSection {
-        dnf_history_removed: vec!["pkg-a".into(), "pkg-b".into()],
         multiarch_packages: vec!["glibc".into()],
         ..Default::default()
     };
     let s2 = RpmSection {
-        dnf_history_removed: vec!["pkg-b".into(), "pkg-c".into()],
         multiarch_packages: vec!["glibc".into(), "openssl".into()],
         ..Default::default()
     };
@@ -1097,7 +1095,6 @@ fn test_merge_rpm_sections_dedup_strings() {
     )
     .unwrap();
 
-    assert_eq!(result.dnf_history_removed, vec!["pkg-a", "pkg-b", "pkg-c"]);
     assert_eq!(result.multiarch_packages, vec!["glibc", "openssl"]);
 }
 
