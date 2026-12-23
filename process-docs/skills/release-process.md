@@ -81,12 +81,13 @@ fold it into the release commit or block the tag on it.
 Release binaries are built by CI, never by hand. Pushing a `v*` tag runs
 `.github/workflows/release.yml`, which calls
 `.github/workflows/build-binary.yml` to build three binaries from the
-tag. `build-binary.yml` is the same workflow that smoke-builds every
-push to `main` that changes one of the build's inputs (its `paths`
-filter: crate sources and manifests, the `build.rs` files, the UI
-sources, `package.json` and `package-lock.json`, the lockfile, the
-toolchain file, and the workflow itself), so the release recipe is
-exercised long before a tag.
+tag. Beside them it runs `rust-ci.yml` on the tag, and drafts the
+release only if both pass (see "The release gate"). `build-binary.yml`
+is the same workflow that smoke-builds every push to `main` that changes
+one of the build's inputs (its `paths` filter: crate sources and
+manifests, the `build.rs` files, the UI sources, `package.json` and
+`package-lock.json`, the lockfile, the toolchain file, and the workflow
+itself), so the release recipe is exercised long before a tag.
 Each leg builds natively on a runner of its own architecture:
 
 | Target | Runner | Release asset |
@@ -114,12 +115,13 @@ set ships without a UI, and the failure is invisible until someone runs
 fail if the UI were missing.
 
 **Rehearse before tagging.** `gh workflow run release.yml --ref main`
-builds and verifies all three binaries from `main` and stops there: the
-publish job is guarded off on a manual run (see "The release workflows
-can be run without shipping" under Gotchas). To see the release build go
-green before shipping, push the release commit first, run the rehearsal,
-then push the tag. It is optional: the push-to-main smoke build already
-runs the same recipe on every code change.
+runs Rust CI and builds and verifies all three binaries from `main`, and
+stops there: the publish job is guarded off on a manual run (see "The
+release workflows can be run without shipping" under Gotchas). To see
+the release build go green before shipping, push the release commit
+first, run the rehearsal, then push the tag. It is optional: pushes to
+`main` already run the same build recipe and the same Rust CI on every
+code change.
 
 ## Binary verification
 
@@ -268,6 +270,61 @@ failure, and both cost time on more than one release:
   sandbox disabled, which lets the pre-commit hook's real test gate run
   and pass.
 
+## The release gate
+
+`release.yml` calls `rust-ci.yml` on the tag as its `ci` job, and the
+`publish` job, the only one that touches a release, needs both `ci` and
+the three builds. If either job in Rust CI ("Sensitive tarball gate" or
+"Format, Lint, Test") fails or is cancelled, `publish` is skipped and no
+draft is created. The gate runs beside the builds, so the draft waits for
+the slower of the two: the test job took 11 to 20 minutes in recent runs
+and the builds about 4, so expect the draft 12 to 21 minutes after the tag
+is pushed. `package-release.yml` has no gate of its own: it runs only on a
+release someone published.
+
+**Check Rust CI on `main` before pushing the tag**, so the gate confirms a
+result you already have. Push `main` first, wait for its run, then push
+the tag:
+
+```bash
+gh run list --workflow rust-ci.yml --branch main --limit 5 \
+  --json headSha,status,conclusion
+```
+
+GitHub runs Rust CI once per push, on the last commit pushed, and only
+when the push changed a path in the workflow's `paths` list. So the
+release commit may have no run of its own. A green run on a later commit
+speaks for it when nothing but documentation changed in between:
+
+```bash
+git diff --name-only <release-commit> <headSha>
+```
+
+If that prints only paths matched by `.githooks/docs-only-paths` (release
+notes, `ROADMAP.md`, `process-docs/`), the run tested the code you are
+tagging. If it prints anything else, or no run covers the release commit,
+there is no result for this code yet: get one with the rehearsal under
+"Build targets". If the run is red, settle that before tagging.
+
+**When `ci` is red on the tag**, read the failure first:
+
+- **An intermittent failure.** Re-run the failed jobs with
+  `gh run rerun <run-id> --failed`. GitHub also re-runs the jobs that
+  depend on them, so `publish` follows once `ci` passes, using the
+  binaries already built. The tag stays where it is. Record the failure
+  and get the test fixed: every recurrence stops a release.
+- **A real defect.** No draft exists yet, so nothing has to be deleted.
+  Fix it on `main`, wait for Rust CI there, then move the tag to the new
+  commit and push it, which starts a new run. Do not re-run the old run
+  afterwards: a re-run keeps the commit it started with, so it would
+  draft the old binaries. Or leave the tag
+  and roll the changes into the next version (see "Skipped releases
+  happen" under Gotchas).
+- **Releasing anyway.** The steps under "Finishing a release by hand" work
+  from a run whose builds passed, whatever `ci` said. Using them on a red
+  `ci` ships a release without a passing gate. That is the maintainer's
+  call and nobody else's. There is no switch in the workflow for it.
+
 ## Commit and tag
 
 The release commit is exactly four files. "All release files" is
@@ -294,25 +351,27 @@ release commit; the binaries are built from it, so commits above it do
 not ship.
 
 **Do not push.** Mark reviews and pushes the commits and the tag.
-Pushing the tag is what starts the release: `release.yml` builds from
-it at once. A pushed tag that has to move means a new build and a
-deleted draft.
+Pushing the tag is what starts the release: `release.yml` builds and
+tests it at once. A pushed tag that has to move means a new run, and a
+deleted draft if the gate had passed and created one.
 
 **Whoever can push a `v*` tag chooses what is released.** The workflows
 check that the tag, `Cargo.toml` and the spec agree on the version, not
 who pushed the tag or whether its commit is on `main`, so a tag on an
-off-`main` commit builds and drafts a release from that commit. The
-draft still waits for a person to publish it, but what it holds is
-whatever the tag built. That puts inspectah's tag permissions inside
+off-`main` commit builds, tests and drafts a release from that commit.
+The gate is no protection here: it runs the `rust-ci.yml` in the tagged
+tree. The draft still waits for a person to publish it, but what it holds
+is whatever the tag built. That puts inspectah's tag permissions inside
 the release's trust boundary. Its tag rulesets have not been read
 (2026-11-21); whether to restrict `v*` tag creation is Mark's call.
 
 ## GitHub release
 
-`release.yml` creates the release as a **draft** named `v<version>` with
-the three binaries attached, and never publishes it. The run summary
-shows the SHA-256 of each asset and the command to publish. Mark
-publishes from a checkout that has the release-notes commit:
+Once Rust CI and the three builds pass on the tag, `release.yml` creates
+the release as a **draft** named `v<version>` with the three binaries
+attached, and never publishes it. The run summary shows the SHA-256 of
+each asset and the command to publish. Mark publishes from a checkout
+that has the release-notes commit:
 
 ```bash
 gh release edit v<version> --draft=false \
@@ -322,8 +381,9 @@ gh release edit v<version> --draft=false \
 Publishing fires `package-release.yml`, which attaches the SRPM and RPMs,
 submits the COPR build (see "COPR") and updates the Homebrew tap (see
 "Homebrew formula"). Mark's whole part
-of a release is: tag, push, check the `Release` run went green, publish
-the draft, check the `Package release` run went green.
+of a release is: push `main`, check its `Rust CI` run went green, tag, push
+the tag, check the `Release` run went green, publish the draft, check the
+`Package release` run went green.
 
 Why a draft rather than a release the workflow publishes itself:
 
@@ -347,8 +407,12 @@ What the publish job does when the release already exists:
 The tag must be on the remote: the job runs `gh release create
 --verify-tag`.
 
-**If the publish job fails after the builds passed**, the binaries are
-still in the run as artifacts for 30 days, under their release names.
+### Finishing a release by hand
+
+This is for a publish job that failed after the builds and Rust CI passed.
+It is also the only way to release past a red `ci`, which is the
+maintainer's decision (see "The release gate"). Either way the binaries
+are still in the run as artifacts for 30 days, under their release names.
 Finish by hand what the job would have done, starting from the release's
 current state, which the failed job may already have changed: creating
 the release and uploading its assets are separate operations, so a
@@ -553,9 +617,9 @@ If the tap is already at the release by then, the re-run stops at
   confuse.
 
 - **The release workflows can be run without shipping.**
-  `release.yml` takes a `workflow_dispatch` with no inputs and builds and
-  verifies from whichever ref it is started on. Its `publish` job is
-  guarded by a job-level
+  `release.yml` takes a `workflow_dispatch` with no inputs and tests,
+  builds and verifies from whichever ref it is started on. Its `publish`
+  job is guarded by a job-level
   `if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')`,
   so a manual run, even one started on a tag ref, never creates or
   changes a release.
@@ -604,16 +668,17 @@ If the tap is already at the release by then, the re-run stops at
   used to work" without that qualifier, since the pipeline now has to
   build something considerably heavier than it did then.
 
-- **Third-party actions are pinned to commit SHAs** in `release.yml`,
-  `build-binary.yml` and `package-release.yml`, with the release the
-  SHA came from in a trailing comment (`# v4.4.0`). A major tag such as
+- **Third-party actions are pinned to commit SHAs** in all four
+  workflows (`release.yml`, `rust-ci.yml`, `build-binary.yml` and
+  `package-release.yml`), with the release the SHA came from in a
+  trailing comment (`# v4.4.0`). A major tag such as
   `v4` can be moved to new code by the action's owner, or by whoever
   compromises it, without any change here, and these workflows hold the
   release's write access and the tap token. To move one, resolve the
   new tag read-only with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`;
   if the object it returns is a `tag`, not a `commit`, follow it with
   `gh api repos/<owner>/<repo>/git/tags/<sha>` to the commit. Update the
-  SHA and the comment together. `rust-ci.yml` still uses tags.
+  SHA and the comment together.
 
 - **A CI failure in `Build SRPM` that reads as a gzip error is an
   ownership problem.** `actions/checkout` writes the workspace as a

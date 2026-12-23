@@ -1,9 +1,10 @@
 name: Release
 
-# Pushing a version tag builds the three release binaries from the tag and
-# attaches them to a DRAFT release for that tag. Publishing the draft is the
-# one manual step, and it is what fires package-release.yml (RPMs and the
-# Homebrew tap).
+# Pushing a version tag builds the three release binaries from the tag, runs
+# Rust CI on it beside them, and, when both pass, attaches the binaries to a
+# DRAFT release for that tag. A red Rust CI means no draft. Publishing the
+# draft is the one manual step, and it is what fires package-release.yml
+# (RPMs and the Homebrew tap).
 #
 # Draft, not published, because a release this workflow creates with
 # GITHUB_TOKEN would not trigger any other workflow: GitHub suppresses events
@@ -14,8 +15,9 @@ name: Release
 on:
   push:
     tags: ['v*']
-  # A rehearsal: builds and verifies all three binaries from the chosen ref
-  # and touches nothing outside the runner. The publish job is guarded off.
+  # A rehearsal: runs Rust CI and builds and verifies all three binaries
+  # from the chosen ref, and changes no release. The publish job is guarded
+  # off.
   workflow_dispatch:
 
 permissions: {}
@@ -63,10 +65,21 @@ jobs:
       contents: read
     uses: ./.github/workflows/build-binary.yml
 
+  # The release gate. Beside build, not before it: the binaries are only
+  # artifacts until publish, so waiting to build them would protect nothing.
+  ci:
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rust-ci.yml
+
   publish:
-    needs: [preflight, build]
+    # Every one of these must succeed. Keep always(), cancelled() and
+    # failure() out of the `if:` below: any of them replaces the implied
+    # success() that makes a red `ci` skip this job.
+    needs: [preflight, build, ci]
     # The manual-run guard: only a tag push reaches the release. A
-    # workflow_dispatch, even one started on a tag ref, stops after build.
+    # workflow_dispatch, even one started on a tag ref, stops before publish.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

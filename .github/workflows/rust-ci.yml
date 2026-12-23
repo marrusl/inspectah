@@ -34,7 +34,15 @@ on:
       - '.github/workflows/rust-ci.yml'
   pull_request:
     branches: [main]
+  # release.yml calls this on the tag and drafts no release unless it passes.
+  # The path filters above do not apply to a call, so every job runs.
+  workflow_call:
 
+permissions:
+  contents: read
+
+# Both job names are required status checks in the ruleset on main.
+# Renaming one blocks every merge until the ruleset is changed too.
 jobs:
   # The CI half of the pre-commit tarball gate, and a backstop only. It runs
   # after a push: on main the content is already public by then, so a red
@@ -47,7 +55,7 @@ jobs:
     name: Sensitive tarball gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Test the gate
         run: scripts/tests/check-sensitive-tarballs-test.sh
       - name: Test the pre-commit hook
@@ -78,8 +86,8 @@ jobs:
     # at least that.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           # Node 20 went end-of-life on 2026-04-30 and CI was still pinned to
           # it. It also disagreed with the version this project is developed
@@ -103,7 +111,7 @@ jobs:
       # never reads the file, so it would put the version in a second place.
       - name: Install Rust toolchain
         run: rustup toolchain install && rustup show active-toolchain
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Every independent gate reports, rather than the first failure hiding
       # the rest. On the first run after this workflow was revived, one
       # JavaScript assertion failed and took the entire Rust suite, the
@@ -201,7 +209,7 @@ jobs:
       # and reported success — a green step that checked nothing.
       - name: Upload Playwright report
         if: ${{ !cancelled() && steps.playwright.outcome == 'failure' }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-report
           path: crates/web/ui/playwright-report/
