@@ -24,13 +24,18 @@ async function open(page: Page, preset: Preset, url = "/") {
   await expect(page.locator(".inspectah-statsbar")).toBeVisible({ timeout: 10_000 });
 }
 
-/** Stop the server answering, and wait for the poll that notices. */
+/**
+ * Stop the server answering, and wait for the dialog that says so. The
+ * failed request alone is too early: the browser reports it before the page
+ * has opened the dialog, and an Escape sent in between does nothing.
+ */
 async function loseServer(page: Page) {
   await page.route("**/api/health", refuse);
   await Promise.all([
     page.waitForEvent("requestfailed", (r) => r.url().endsWith("/api/health")),
     page.clock.fastForward(POLL_MS),
   ]);
+  await expect(lostDialog(page)).toBeVisible();
 }
 
 async function restoreServer(page: Page) {

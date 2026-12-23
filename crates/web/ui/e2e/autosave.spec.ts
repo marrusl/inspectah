@@ -45,12 +45,19 @@ async function expectAccessibleAlert(page: Page) {
 
 const refuse = (route: Route) => route.abort("connectionrefused");
 
+/**
+ * Stop the server answering, and wait for the dialog that says so: an
+ * Escape sent after the failed request but before the dialog does nothing.
+ */
 async function loseServer(page: Page) {
   await page.route("**/api/health", refuse);
   await Promise.all([
     page.waitForEvent("requestfailed", (r) => r.url().endsWith("/api/health")),
     page.clock.fastForward(POLL_MS),
   ]);
+  await expect(
+    page.getByRole("dialog", { name: /Lost connection to inspectah refine$/ }),
+  ).toBeVisible();
 }
 
 async function restoreServer(page: Page) {
