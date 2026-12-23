@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1-beta.4] - 2026-12-23
+
 ### Changed
 - **Breaking: kept SSH keys go into the image under Image delivery**: With Local user delivery set to Image, SSH keys kept with `--preserve ssh-keys` go into the image: each user's `authorized_keys` is created on the first boot, and `inspectah-users.ks` and `inspectah-users.toml` no longer carry those keys. Re-scan and export again to get the new users block, kickstart and blueprint.
 - **Breaking: scans and aggregates from earlier releases no longer load**: Snapshots move to schema 42, because an older aggregate gave each fleet user the first host's password and SSH keys, and loading cannot correct that. Re-scan the hosts and aggregate again. An entry below that says only to export again also needs the re-scan first.
@@ -943,7 +945,8 @@ Final release of the Go implementation before the Rust rewrite.
 
 ---
 
-[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.3...HEAD
+[Unreleased]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.4...HEAD
+[0.9.1-beta.4]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.3...v0.9.1-beta.4
 [0.9.1-beta.3]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.2...v0.9.1-beta.3
 [0.9.1-beta.2]: https://github.com/marrusl/inspectah/compare/v0.9.1-beta.1...v0.9.1-beta.2
 [0.9.1-beta.1]: https://github.com/marrusl/inspectah/compare/v0.9.0-beta.8...v0.9.1-beta.1
