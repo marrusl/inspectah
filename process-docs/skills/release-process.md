@@ -103,9 +103,17 @@ Linux distinguishes it from the macOS ARM64 binary (both are `aarch64`
 but different platforms).
 
 **The asset names are a published contract.** The Homebrew formula's
-`install` is `bin.install "inspectah-darwin-arm64" => "inspectah"`, and
-the `ASSETS` list in `release.yml` must match the matrix in
-`build-binary.yml`. Rename nothing without changing all three.
+`install` is `bin.install "inspectah-darwin-arm64" => "inspectah"`. In
+`build-binary.yml` the names are the matrix `asset` values and the job and
+workflow outputs that carry each digest; in `release.yml` they are the
+`ASSETS` and `EXPECTED` lists. Rename nothing without changing all of them.
+
+**A tag build uses no Rust cache.** `rust-cache` restores compiled
+dependencies and `~/.cargo/bin`, which cargo uses without checking, and any
+job on the same ref or on `main` can write that cache. `build-binary.yml`
+skips it on a tag, which costs the macOS leg about two minutes. Do not turn
+it back on to save them: the digest check below cannot see a binary that a
+bad cache changed before it was hashed.
 
 **Never set `INSPECTAH_SKIP_UI=1` for these builds.** A release binary
 must embed the built frontend, so `crates/web/build.rs` has to run
@@ -119,9 +127,11 @@ runs Rust CI and builds and verifies all three binaries from `main`, and
 stops there: the publish job is guarded off on a manual run (see "The
 release workflows can be run without shipping" under Gotchas). To see
 the release build go green before shipping, push the release commit
-first, run the rehearsal, then push the tag. It is optional: pushes to
-`main` already run the same build recipe and the same Rust CI on every
-code change.
+first, run the rehearsal, then push the tag. It is optional when runs on
+`main` already cover the commit. A push to `main` runs the build recipe or
+Rust CI only when it changes a path in that workflow's own `paths` filter,
+and the two filters differ, so one can run without the other. When either
+has no run that covers the commit, the rehearsal is how to get one.
 
 ## Binary verification
 
@@ -140,13 +150,24 @@ The workflow checks what shipped, not what was intended:
   It requires the binary to contain `index.html` and every content-hashed
   `index-*` name in the freshly built `crates/web/ui/dist/assets`, which
   confirms the frontend is inside the artifact.
-- **The publish job** checks the bytes of all three binaries (the Linux
+- **The publish job** first checks that it downloaded exactly the files the
+  build legs made. Artifacts belong to the run, so any job in it, Rust CI
+  included, could upload, replace or delete one. Each leg reports the
+  SHA-256 of its binary as a job output, which no other job can write, and
+  prints it in its log as `release-digest <sha256>  <asset>`. A changed,
+  missing or extra file fails the job before anything is attached, and so
+  does a leg that reported no digest.
+- **It then checks** the bytes of all three binaries (the Linux
   ones cannot run on its runner) with `scripts/check-version-stamp.sh
   bytes`: each must embed the line `inspectah <tag version>` ending in
   its newline, and no `inspectah <tag version>+...` form. A longer
   version, a `+` suffix and the old `(commit ..., built ...)` line all
   fail. It writes the three SHA-256 digests
   to the run summary.
+
+**A changed, missing or extra file in the publish job is not a flake.**
+Something in the run touched the artifacts after the build legs uploaded
+them. Find out what before going on, and do not work around it by hand.
 
 Every check fails the run with an `::error::` line naming the binary and
 what was wrong. Nothing is staged on a workstation any more, so the old
@@ -278,7 +299,7 @@ the three builds. If either job in Rust CI ("Sensitive tarball gate" or
 "Format, Lint, Test") fails or is cancelled, `publish` is skipped and no
 draft is created. The gate runs beside the builds, so the draft waits for
 the slower of the two: the test job took 11 to 20 minutes in recent runs
-and the builds about 4, so expect the draft 12 to 21 minutes after the tag
+and the builds 4 to 7, so expect the draft 12 to 21 minutes after the tag
 is pushed. `package-release.yml` has no gate of its own: it runs only on a
 release someone published.
 
@@ -311,8 +332,9 @@ there is no result for this code yet: get one with the rehearsal under
 - **An intermittent failure.** Re-run the failed jobs with
   `gh run rerun <run-id> --failed`. GitHub also re-runs the jobs that
   depend on them, so `publish` follows once `ci` passes, using the
-  binaries already built. The tag stays where it is. Record the failure
-  and get the test fixed: every recurrence stops a release.
+  binaries already built and the digests their legs reported. The tag
+  stays where it is. Record the failure and get the test fixed: every
+  recurrence stops a release.
 - **A real defect.** No draft exists yet, so nothing has to be deleted.
   Fix it on `main`, wait for Rust CI there, then move the tag to the new
   commit and push it, which starts a new run. Do not re-run the old run
@@ -418,15 +440,41 @@ current state, which the failed job may already have changed: creating
 the release and uploading its assets are separate operations, so a
 failure can leave a draft behind with some assets or none.
 
+First get the digest each build leg printed in its own log, then the three
+artifacts by exact name, and check one against the other. Read the digests
+from the build legs' logs and nowhere else: the artifacts and the digests
+GitHub lists for them could both come from another job in the run. Start in
+an empty directory:
+
 ```bash
-gh run download <run-id> -p 'inspectah-*' -D dist
+for job in $(gh run view <run-id> --json jobs \
+    --jq '.jobs[] | select(.name | startswith("build / ")) | .databaseId'); do
+  gh run view --job "$job" --log |
+    grep -oE 'release-digest [0-9a-f]{64}  inspectah-[a-z0-9-]+$' | cut -d' ' -f2-
+done > expected.sha256
+
+for asset in inspectah-darwin-arm64 inspectah-linux-amd64 inspectah-linux-arm64-bin; do
+  gh run download <run-id> -n "$asset" -D dist
+done
+
+test "$(wc -l < expected.sha256)" -eq 3 &&
+  (cd dist && shasum -a 256 --check --strict ../expected.sha256)
+```
+
+**It must print exactly three lines, one per asset, each ending in `OK`.**
+No output means a leg's digest was not found, and `FAILED` means the file
+is not the one that leg built. In either case stop and upload nothing.
+
+Then look at the release:
+
+```bash
 gh release view v<version> --json isDraft --jq .isDraft
 ```
 
 | `gh release view` says | Do |
 |---|---|
-| `release not found` | `gh release create v<version> dist/inspectah-*/inspectah-* --draft --verify-tag --title v<version> --notes "Release notes pending."` |
-| `true` (a draft) | `gh release upload v<version> dist/inspectah-*/inspectah-* --clobber` |
+| `release not found` | `gh release create v<version> dist/inspectah-{darwin-arm64,linux-amd64,linux-arm64-bin} --draft --verify-tag --title v<version> --notes "Release notes pending."` |
+| `true` (a draft) | `gh release upload v<version> dist/inspectah-{darwin-arm64,linux-amd64,linux-arm64-bin} --clobber` |
 | `false` (published) | Stop. Replacing assets users may already have downloaded is Mark's decision, not a recovery step |
 
 `--clobber` deletes each existing asset before uploading its
@@ -434,15 +482,16 @@ replacement, so a replacement upload that fails leaves the draft
 *without* that asset. Repeat the upload until it succeeds.
 
 Before publishing, check the draft holds exactly the three assets and
-that they are the files from the run:
+that they are the files the build legs made:
 
 ```bash
 gh release view v<version> --json assets --jq '.assets[].name'
-gh release download v<version> -D /tmp/check-v<version>
-shasum -a 256 /tmp/check-v<version>/inspectah-* dist/*/inspectah-*
+gh release download v<version> -D check
+(cd check && shasum -a 256 --check --strict ../expected.sha256)
 ```
 
-Each name must appear once, and each digest twice.
+Each name must appear once, and the check must again print three `OK`
+lines.
 
 Re-running a failed tag run replays the workflow as it was at the tag,
 so a fix to `release.yml` on `main` does not reach that run.

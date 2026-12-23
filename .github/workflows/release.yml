@@ -104,6 +104,27 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # Artifacts belong to the run, not to the job that made them, so code
+      # running in `ci` could upload, replace or delete one. The digests come
+      # from the build legs' job outputs, which `ci` cannot write. dist must
+      # hold exactly these files: a changed, missing or extra file fails, and
+      # so does an empty digest, which matches no line sha256sum prints.
+      - name: Verify the artifacts are what the build legs made
+        working-directory: dist
+        env:
+          EXPECTED: |-
+            ${{ needs.build.outputs.inspectah-darwin-arm64 }}  inspectah-darwin-arm64
+            ${{ needs.build.outputs.inspectah-linux-amd64 }}  inspectah-linux-amd64
+            ${{ needs.build.outputs.inspectah-linux-arm64-bin }}  inspectah-linux-arm64-bin
+        run: |
+          set -euo pipefail
+          shopt -s dotglob
+          ACTUAL=$(sha256sum -- *)
+          if ! diff <(sort <<< "$EXPECTED") <(sort <<< "$ACTUAL"); then
+            echo "::error::the artifacts are not the files the build legs reported (< expected, > downloaded); nothing was attached" >&2
+            exit 1
+          fi
+
       # Each build leg checked its own binary. This checks all three carry
       # the bare `inspectah <tag version>`, which crates/cli/build.rs stamps
       # only when the commit built carries the tag, so it proves each was

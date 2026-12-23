@@ -6,7 +6,18 @@ name: Build binary
 # `install` names inspectah-darwin-arm64, so renaming one breaks the tap.
 on:
   workflow_dispatch:
+  # Each output is the SHA-256 of that release asset, computed by the leg that
+  # built it. release.yml compares the downloaded artifacts with them: any job
+  # in a run can upload, replace or delete an artifact, but only the build job
+  # can set these.
   workflow_call:
+    outputs:
+      inspectah-darwin-arm64:
+        value: ${{ jobs.build.outputs.inspectah-darwin-arm64 }}
+      inspectah-linux-amd64:
+        value: ${{ jobs.build.outputs.inspectah-linux-amd64 }}
+      inspectah-linux-arm64-bin:
+        value: ${{ jobs.build.outputs.inspectah-linux-arm64-bin }}
   push:
     branches: [main]
     paths:
@@ -48,6 +59,13 @@ jobs:
             os: macos-latest
             asset: inspectah-darwin-arm64
     runs-on: ${{ matrix.os }}
+    # One output per asset, not one shared name: matrix legs write to a single
+    # set of job outputs, and the last leg to set a name wins. Each leg sets
+    # only its own, and an unset one reaches the caller empty.
+    outputs:
+      inspectah-darwin-arm64: ${{ steps.stage.outputs.inspectah-darwin-arm64 }}
+      inspectah-linux-amd64: ${{ steps.stage.outputs.inspectah-linux-amd64 }}
+      inspectah-linux-arm64-bin: ${{ steps.stage.outputs.inspectah-linux-arm64-bin }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -59,7 +77,12 @@ jobs:
           rustup target add ${{ matrix.target }}
           rustup show active-toolchain
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Not on a tag. This cache holds compiled dependencies and ~/.cargo/bin,
+      # which cargo uses without checking them, and any job on the same ref or
+      # on main can write it, Rust CI included. A release build starts clean.
+      # The npm cache below stays: npm checks it against the lockfile hashes.
+      - if: github.ref_type != 'tag'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
 
@@ -119,11 +142,22 @@ jobs:
             echo "embedded: ${name}"
           done
 
+      # The release-digest line is what a maintainer finishing a release by
+      # hand reads from this job's log (process-docs/skills/release-process.md).
       - name: Stage under the release asset name
+        id: stage
         shell: bash
+        env:
+          BIN: target/${{ matrix.target }}/release/inspectah
+          ASSET: ${{ matrix.asset }}
         run: |
+          set -euo pipefail
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/inspectah" "dist/${{ matrix.asset }}"
+          cp "$BIN" "dist/$ASSET"
+          # shasum, not sha256sum: one leg runs on macOS.
+          DIGEST=$(shasum -a 256 "dist/$ASSET" | cut -d' ' -f1)
+          echo "release-digest ${DIGEST}  ${ASSET}"
+          echo "${ASSET}=${DIGEST}" >> "$GITHUB_OUTPUT"
 
       - name: Upload binary
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
