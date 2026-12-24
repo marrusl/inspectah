@@ -108,12 +108,16 @@ but different platforms).
 workflow outputs that carry each digest; in `release.yml` they are the
 `ASSETS` and `EXPECTED` lists. Rename nothing without changing all of them.
 
-**A tag build uses no Rust cache.** `rust-cache` restores compiled
-dependencies and `~/.cargo/bin`, which cargo uses without checking, and any
-job on the same ref or on `main` can write that cache. `build-binary.yml`
-skips it on a tag, which costs the macOS leg about two minutes. Do not turn
-it back on to save them: the digest check below cannot see a binary that a
-bad cache changed before it was hashed.
+**A tag build restores no Actions cache**, neither the Rust one nor the npm
+one. Any job on the same ref or on `main` can write a cache, and restoring
+one unpacks a tar archive whose entries can land anywhere the job can write,
+not only in the cache's own directories. A planted cache could replace the
+checked-out source or the build tools before cargo or npm runs, so npm
+checking packages against the lockfile hashes does not help.
+`build-binary.yml` turns both off on a tag; smoke builds on `main` keep
+them. Going without the Rust cache costs the macOS leg about two minutes. Do
+not turn either back on to save time: the digest check below cannot see a
+binary that a bad cache changed before it was hashed.
 
 **Never set `INSPECTAH_SKIP_UI=1` for these builds.** A release binary
 must embed the built frontend, so `crates/web/build.rs` has to run
@@ -444,7 +448,8 @@ First get the digest each build leg printed in its own log, then the three
 artifacts by exact name, and check one against the other. Read the digests
 from the build legs' logs and nowhere else: the artifacts and the digests
 GitHub lists for them could both come from another job in the run. Start in
-an empty directory:
+an empty directory inside the checkout, where `gh` reads the repository from
+the git remote. Anywhere else, run `export GH_REPO=marrusl/inspectah` first:
 
 ```bash
 for job in $(gh run view <run-id> --json jobs \

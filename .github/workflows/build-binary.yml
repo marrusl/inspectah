@@ -77,10 +77,11 @@ jobs:
           rustup target add ${{ matrix.target }}
           rustup show active-toolchain
 
-      # Not on a tag. This cache holds compiled dependencies and ~/.cargo/bin,
-      # which cargo uses without checking them, and any job on the same ref or
-      # on main can write it, Rust CI included. A release build starts clean.
-      # The npm cache below stays: npm checks it against the lockfile hashes.
+      # A tag build restores no Actions cache: not this one, and not the npm
+      # one below. Any job on the same ref or on main can write a cache, Rust
+      # CI included, and restoring one unpacks a tar archive that can write
+      # anywhere the job can, so it could replace the source or the tools
+      # before cargo or npm checks anything. A release build starts clean.
       - if: github.ref_type != 'tag'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -91,7 +92,13 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '26'
-          cache: 'npm'
+          # Empty on a tag, which turns caching off, restore and save both.
+          # Keep 'npm' in the middle: `== 'tag' && '' || 'npm'` is always
+          # 'npm', because an empty string is false.
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
+          # With `cache` empty the action would still cache if a root
+          # package.json ever named a packageManager.
+          package-manager-cache: false
           cache-dependency-path: crates/web/ui/package-lock.json
 
       - name: Install musl tools
